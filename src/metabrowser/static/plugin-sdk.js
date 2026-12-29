@@ -86,12 +86,15 @@
 //   Visual:
 //     icons.<name>                       — raw SVG strings for built-in icons
 //     icons.withClass(name, cls)         — returns SVG with extra class applied
-//     refChip/refChipHtml(name, opts?)    — structured refs with action menus
+//     refChip/refChipHtml(name, opts?)    — structured refs with action menus and optional
+//                                          compacted `displayLabel`
+//     compactRefLabel(label, opts?)       — corpus-aware compact ref label for tight rows
+//     compactRefLabels(labels, opts?)     — batch collision-avoiding compact ref labels
 //     mergeRefs(source, target, opts?)    — a merge as source → target, left to right
 //     mountRefMenus(primary, host)        — sibling controls; caller owns returned disposer
-//     actorIdentity(name, opts?)          — a person: an avatar's box, then the bold name,
-//                                          the person glyph in the box without an avatar
-//     actorIdentityHtml(name, opts?)      — its markup, the box holding the glyph
+//     actorIdentity(name, opts?)          — a person: avatar box (or glyph) and bold name,
+//                                          or icon-only (`iconOnly: true`)
+//     actorIdentityHtml(name, opts?)      — its markup
 //     mountCounterpart(slot, page)        — a page's View on GitHub button after its title
 //     prefetchCounterpart(page)           — ask for it before the header is drawn
 //     counterpartButton(counterpart)      — the button, from the server's answer

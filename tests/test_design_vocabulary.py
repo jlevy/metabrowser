@@ -362,6 +362,15 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
                 text("git-graph-meta", el("git-graph-age age-min")),
             ),
         ),
+        (
+            "Git history row",  # renderRow in git-panel.js
+            ".git-graph-meta",
+            el(
+                "git-graph-meta",
+                box("actor-identity actor-identity-icon-only", el("actor-avatar")),
+                text("git-graph-age age-min"),
+            ),
+        ),
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
@@ -1122,10 +1131,10 @@ def test_each_context_assigns_its_chip_kind() -> None:
     mapping = 'options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local"'
     assert views.count(mapping) == 1, "refChip and refChipHtml share a kind mapping"
     # A history row, a commit's summary, and its tooltip draw the wire's refs, all three
-    # marks included, through one function.
+    # marks included, through one function. Only history rows pass compacted display labels.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     badges = re.search(
-        r'function renderRefBadges\(refs, menu = "sibling", size = "compact"\) \{(.*?)\n  \}',
+        r'function renderRefBadges\(refs, menu = "sibling", size = "compact", displayLabels = null\) \{(.*?)\n  \}',
         panel,
         re.S,
     )
@@ -1133,11 +1142,12 @@ def test_each_context_assigns_its_chip_kind() -> None:
     for option in ("kind: ref.kind,", "head: ref.is_head,"):
         assert option in badges[1], f"history chips lost {option!r}"
     assert panel.count("refChipHtml(") == 1, "git history draws chips only in renderRefBadges"
-    assert "renderRefBadges(commit.refs || [])" in panel
+    assert 'renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))' in panel
     assert (
         'renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")'
         in panel
     )
+    assert 'renderRefBadges(refs, "inline", "standard")' in panel
     # A merge's two branches are the hosted repository's: remote, never trunk or HEAD. The
     # pull request's page draws them; a Pulls row names no branches.
     for name in ("pull-page.js",):
@@ -1410,7 +1420,7 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     )
     assert (
         "pluginSdk.actorIdentity(resolvedAuthor.name, { "
-        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", iconOnly: true, })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
     ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")

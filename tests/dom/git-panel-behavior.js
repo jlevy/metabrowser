@@ -393,14 +393,34 @@ class FakeElement {
   }
   matchesSelector(selector) {
     // Only the selector forms the panel actually uses.
-    if (/^[a-z][a-z0-9-]*$/i.test(selector)) {
-      return this.tagName === selector.toUpperCase();
+    if (selector.includes(" > ")) {
+      const parts = selector.split(" > ").map((part) => part.trim());
+      if (!this.matchesSelector(parts.at(-1))) {
+        return false;
+      }
+      return Boolean(this.parentNode?.matchesSelector(parts.slice(0, -1).join(" > ")));
     }
-    const classMatch = selector.match(/^\.([a-z0-9-]+)/i);
-    if (classMatch && !this.classNames.has(classMatch[1])) {
-      return false;
+    let rest = selector.trim();
+    const tagMatch = rest.match(/^([a-z][a-z0-9-]*)/i);
+    if (tagMatch) {
+      if (this.tagName !== tagMatch[1].toUpperCase()) {
+        return false;
+      }
+      rest = rest.slice(tagMatch[0].length);
     }
-    const attrMatch = selector.match(/\[data-([a-z-]+)(?:="([^"]*)")?\]/);
+    let matchedAny = Boolean(tagMatch);
+    while (rest.startsWith(".")) {
+      const classMatch = rest.match(/^\.([a-z0-9-]+)/i);
+      if (!classMatch) {
+        break;
+      }
+      if (!this.classNames.has(classMatch[1])) {
+        return false;
+      }
+      matchedAny = true;
+      rest = rest.slice(classMatch[0].length);
+    }
+    const attrMatch = rest.match(/\[data-([a-z-]+)(?:="([^"]*)")?\]/);
     if (attrMatch) {
       const key = attrMatch[1].replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
       if (this.dataset[key] === undefined) {
@@ -409,8 +429,9 @@ class FakeElement {
       if (attrMatch[2] !== undefined && this.dataset[key] !== attrMatch[2]) {
         return false;
       }
+      matchedAny = true;
     }
-    return Boolean(classMatch || attrMatch);
+    return matchedAny;
   }
 }
 
@@ -6716,24 +6737,6 @@ async function run() {
     const ghRequests = [];
     const origFetch = sandbox.fetch;
     const origRepoCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
-    const origActorIdentity = sandbox.metabrowser.actorIdentity;
-    sandbox.metabrowser.actorIdentity = (name, opts = {}) => {
-      const span = document.createElement("span");
-      span.className = "actor-identity";
-      const av = document.createElement("span");
-      av.className = "actor-avatar";
-      if (opts.avatar) {
-        const img = document.createElement("img");
-        img.setAttribute("src", opts.avatar);
-        img.setAttribute("alt", "");
-        av.append(img);
-      }
-      const strong = document.createElement("strong");
-      strong.className = opts.nameClass ? `actor-name ${opts.nameClass}` : "actor-name";
-      strong.textContent = name;
-      span.append(av, strong);
-      return span;
-    };
     const aliceCommit = {
       id: SHA_ALICE,
       short_id: SHA_ALICE.slice(0, 7),
@@ -6871,10 +6874,53 @@ async function run() {
       const aliceRowEl = document
         .getElementById("tab-git")
         ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
-      assertContains(
-        "contributor identity: Commits list row shows canonical GitHub display name",
-        aliceRowEl?.innerHTML ?? "",
-        "Alice Octocat",
+      const aliceRowIdentity = aliceRowEl?.querySelector(".git-graph-meta > .actor-identity");
+      assertEqual(
+        "contributor identity: Commits list row renders icon-only author identity (no .actor-name)",
+        {
+          iconOnly: aliceRowIdentity?.classList.contains("actor-identity-icon-only") ?? false,
+          role: aliceRowIdentity?.getAttribute("role") ?? null,
+          ariaLabel: aliceRowIdentity?.getAttribute("aria-label") ?? null,
+          title: aliceRowIdentity?.getAttribute("title") ?? null,
+          tip: aliceRowIdentity?.getAttribute("data-tip-text") ?? null,
+          actorName: aliceRowEl?.querySelector(".actor-name") ?? null,
+          avatarSrc:
+            aliceRowIdentity?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? null,
+          hasAge: Boolean(aliceRowEl?.querySelector(".git-graph-age")?.textContent),
+        },
+        {
+          iconOnly: true,
+          role: "img",
+          ariaLabel: "Alice Octocat",
+          title: null,
+          tip: null,
+          actorName: null,
+          avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+          hasAge: true,
+        },
+      );
+      const unlinkedRowEl = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_UNLINKED}"]`);
+      const unlinkedIdentity = unlinkedRowEl?.querySelector(".git-graph-meta > .actor-identity");
+      assertEqual(
+        "contributor identity: unattributed Commits list row renders icon-only glyph with accessible local name",
+        {
+          iconOnly: unlinkedIdentity?.classList.contains("actor-identity-icon-only") ?? false,
+          ariaLabel: unlinkedIdentity?.getAttribute("aria-label") ?? null,
+          actorName: unlinkedRowEl?.querySelector(".actor-name") ?? null,
+          avatarImg: unlinkedIdentity?.querySelector("img") ?? null,
+          hasGlyph: (unlinkedIdentity?.querySelector(".actor-avatar")?.innerHTML ?? "").includes(
+            "<svg",
+          ),
+        },
+        {
+          iconOnly: true,
+          ariaLabel: "Local Maintainer",
+          actorName: null,
+          avatarImg: null,
+          hasGlyph: true,
+        },
       );
       assertNotContains(
         "contributor identity: Commits list row never leaks raw email",
@@ -7016,12 +7062,20 @@ async function run() {
       internals.renderPanel();
       responses.set(`/api/git/commit/${SHA_ALICE}`, aliceDetail);
       await internals.selectCommit(SHA_ALICE);
-      assertContains(
-        "contributor identity: cold empty GET leaves local Git author name before hydration",
-        document
-          .getElementById("tab-git")
-          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
-        "alice-laptop",
+      const coldRowBefore = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      assertEqual(
+        "contributor identity: cold empty GET leaves icon-only local Git author label before hydration",
+        {
+          ariaLabel:
+            coldRowBefore
+              ?.querySelector(".git-graph-meta > .actor-identity")
+              ?.getAttribute("aria-label") ?? null,
+          actorName: coldRowBefore?.querySelector(".actor-name") ?? null,
+          avatarImg: coldRowBefore?.querySelector("img") ?? null,
+        },
+        { ariaLabel: "alice-laptop", actorName: null, avatarImg: null },
       );
       // Second call (304) still revalidates with cached ETag and does not latch empty.
       await internals.loadContributorIdentities();
@@ -7034,12 +7088,27 @@ async function run() {
         coldHeadersSeen,
         [null, '"cold-empty-1"', '"cold-empty-1"'],
       );
-      assertContains(
-        "contributor identity: list row repaints after cold-to-hydrated transition",
-        document
-          .getElementById("tab-git")
-          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
-        "Alice Octocat",
+      const coldRowAfter = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      assertEqual(
+        "contributor identity: list row repaints icon-only avatar and label after cold-to-hydrated transition",
+        {
+          ariaLabel:
+            coldRowAfter
+              ?.querySelector(".git-graph-meta > .actor-identity")
+              ?.getAttribute("aria-label") ?? null,
+          actorName: coldRowAfter?.querySelector(".actor-name") ?? null,
+          avatarSrc:
+            coldRowAfter?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? null,
+          hasAge: Boolean(coldRowAfter?.querySelector(".git-graph-age")?.textContent),
+        },
+        {
+          ariaLabel: "Alice Octocat",
+          actorName: null,
+          avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+          hasAge: true,
+        },
       );
       const coldByline = document
         .getElementById("preview-pane")
@@ -7146,10 +7215,56 @@ async function run() {
           aliceRowAfter === aliceRowBefore,
           true,
         );
-        assertContains(
-          "contributor identity: projection update repaints Commits row automatically",
-          aliceRowAfter?.innerHTML ?? "",
-          "Alice Octocat",
+        const aliceImgAfter = aliceRowAfter?.querySelector("img.actor-avatar-image") ?? null;
+        assertEqual(
+          "contributor identity: projection update repaints Commits row as icon-only avatar automatically",
+          {
+            ariaLabel:
+              aliceRowAfter
+                ?.querySelector(".git-graph-meta > .actor-identity")
+                ?.getAttribute("aria-label") ?? null,
+            actorName: aliceRowAfter?.querySelector(".actor-name") ?? null,
+            avatarSrc: aliceImgAfter?.getAttribute("src") ?? null,
+            hasAge: Boolean(aliceRowAfter?.querySelector(".git-graph-age")?.textContent),
+          },
+          {
+            ariaLabel: "Alice Octocat",
+            actorName: null,
+            avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+            hasAge: true,
+          },
+        );
+        // A later display-name change with the same avatar URL updates aria-label without
+        // replacing the mounted avatar <img> node.
+        projValue = {
+          ...projValue,
+          profiles: {
+            ...projValue.profiles,
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice M. Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+          },
+        };
+        for (const fn of [...projListeners]) {
+          fn();
+        }
+        assertEqual(
+          "contributor identity: name-only update preserves avatar img node and updates aria-label",
+          {
+            sameImg: aliceRowAfter?.querySelector("img.actor-avatar-image") === aliceImgAfter,
+            ariaLabel:
+              aliceRowAfter
+                ?.querySelector(".git-graph-meta > .actor-identity")
+                ?.getAttribute("aria-label") ?? null,
+            actorName: aliceRowAfter?.querySelector(".actor-name") ?? null,
+          },
+          {
+            sameImg: true,
+            ariaLabel: "Alice M. Octocat",
+            actorName: null,
+          },
         );
         // Arbitrary external avatar hosts are rejected while GitHub avatars render in tooltips.
         assertEqual(
@@ -7175,9 +7290,145 @@ async function run() {
     } finally {
       sandbox.fetch = origFetch;
       sandbox.METABROWSER_REPOSITORY_CONTEXT = origRepoCtx;
-      sandbox.metabrowser.actorIdentity = origActorIdentity;
       internals.teardown();
     }
+  }
+
+  // ── Tight-space nav row compaction vs full-length summary & hover ──
+  {
+    const SHA_C1 = "1".repeat(40);
+    const SHA_C2 = "2".repeat(40);
+    const SHA_C3 = "3".repeat(40);
+    const refCleanup = {
+      id: "refs/remotes/origin/consolidation/phase1-storage-cleanup",
+      name: "origin/consolidation/phase1-storage-cleanup",
+      kind: "remote",
+      revision: SHA_C1,
+    };
+    const refCache = {
+      id: "refs/remotes/origin/consolidation/phase1-query-cache",
+      name: "origin/consolidation/phase1-query-cache",
+      kind: "remote",
+      revision: SHA_C2,
+    };
+    const refMigrations = {
+      id: "refs/remotes/origin/consolidation/phase2-migrations",
+      name: "origin/consolidation/phase2-migrations",
+      kind: "remote",
+      revision: SHA_C3,
+    };
+    const refMain = {
+      id: "refs/heads/main",
+      name: "main",
+      kind: "branch",
+      revision: SHA_C1,
+      is_head: true,
+    };
+    const commits = [
+      {
+        id: SHA_C1,
+        parent_ids: [SHA_C2],
+        subject: "Clean up phase1 storage",
+        author: { name: "Ada" },
+        committed_at: 1700000300,
+        refs: [refMain, refCleanup],
+      },
+      {
+        id: SHA_C2,
+        parent_ids: [SHA_C3],
+        subject: "Add phase1 query cache",
+        author: { name: "Ada" },
+        committed_at: 1700000200,
+        refs: [refCache],
+      },
+      {
+        id: SHA_C3,
+        parent_ids: [],
+        subject: "Prepare phase2 migrations",
+        author: { name: "Ada" },
+        committed_at: 1700000100,
+        refs: [refMigrations],
+      },
+    ];
+    const nextState = internals.emptyState();
+    nextState.headRevision = SHA_C1;
+    internals.setStateForTests(nextState);
+    internals.appendPage(commits, null, {
+      is_repo: true,
+      page: 0,
+      scope_fingerprint: "compact-ref-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: SHA_C1,
+        scope_fingerprint: "compact-ref-fp",
+      },
+    });
+    const firstMap = internals.compactNavRefLabels();
+    const secondMap = internals.compactNavRefLabels();
+    assertTrue(
+      "compact nav refs: memoized map reused when corpus is unchanged",
+      firstMap !== null && firstMap === secondMap,
+    );
+    const panel = document.getElementById("tab-git") ?? document.createElement("div");
+    if (!panel.id) {
+      panel.id = "tab-git";
+      document.register("tab-git", panel);
+    }
+    internals.renderPanel();
+    const navHtml = panel.innerHTML;
+    // Commits nav rows render compacted <=18-char labels while preserving full names in
+    // data-tip-text and data-ref-menu.
+    for (const ref of [refCleanup, refCache, refMigrations]) {
+      const compacted = firstMap.get(ref.name);
+      assertTrue(
+        `compact nav row: ${ref.name} compacted to <=18 chars`,
+        typeof compacted === "string" &&
+          Array.from(compacted).length <= sandbox.metabrowser.DEFAULT_COMPACT_REF_MAX_CHARS &&
+          compacted.includes("…"),
+      );
+      assertContains(
+        `compact nav row: visible label is compacted for ${ref.name}`,
+        navHtml,
+        `<span class="git-ref-label" aria-hidden="true">${compacted}</span><span class="sr-only">${ref.name}</span>`,
+      );
+      assertContains(
+        `compact nav row: data-tip-text keeps full name for ${ref.name}`,
+        navHtml,
+        `data-tip-text="${ref.name}"`,
+      );
+      assertContains(
+        `compact nav row: data-ref-menu keeps full name for ${ref.name}`,
+        navHtml,
+        `&quot;label&quot;:&quot;${ref.name}&quot;`,
+      );
+    }
+    assertContains(
+      "compact nav row: short ref main stays untouched",
+      navHtml,
+      '<span class="git-ref-label">main</span>',
+    );
+    // Commit summary header and commit hover tooltip MUST keep full untruncated labels.
+    const detail = {
+      is_repo: true,
+      commit: commits[0],
+      body: "",
+      stats: { files_changed: 1, insertions: 2, deletions: 1 },
+    };
+    const fullSummaryHtml = internals.renderCommitSummary(detail);
+    assertContains(
+      "commit summary page: keeps full untruncated ref label",
+      fullSummaryHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    const hoverTooltipHtml = internals.renderCommitTooltip(detail);
+    assertContains(
+      "commit hover tooltip: keeps full untruncated ref label",
+      hoverTooltipHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    internals.teardown();
   }
 
   if (failures.length > 0) {

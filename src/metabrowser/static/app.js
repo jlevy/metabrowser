@@ -3507,7 +3507,11 @@ function tipAddsInformation(anchor) {
   }
   var repeated = false;
   for (var box of anchor.querySelectorAll("*")) {
-    if (box instanceof HTMLElement && tipComparable(box.textContent) === tip) {
+    if (
+      box instanceof HTMLElement &&
+      !box.classList.contains("sr-only") &&
+      tipComparable(box.textContent) === tip
+    ) {
       if (tipAnchorIsCut(box)) {
         return true;
       }

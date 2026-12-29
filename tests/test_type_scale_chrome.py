@@ -13,8 +13,7 @@ panels and the navigation column's foot, a file's and a folder's header, a commi
 its diff's file bars and its Diff summary's files, a pull request's Conversation and Checks,
 a tooltip, the settings menu, Help, and Quick Search, holds each to the table, and holds each
 piece of metadata to the size of the text it accompanies; a Pulls row's age column to holding
-"12mo" whole; and, in the narrowest pane, a commit row's age to staying whole while its
-author gives way.
+"12mo" whole; and, in the narrowest pane, a commit row's author icon and age to staying whole.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``). The test owns
 everything it starts: the server stops when its stdin closes, and the measuring Node process

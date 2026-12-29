@@ -501,8 +501,22 @@ type MetabrowserRemoteImagesRuntime = Readonly<{
   ): boolean;
 }>;
 
+type MetabrowserCompactRefOptions = {
+  /** Known sibling ref names used to identify and preferentially elide shared subsequences. */
+  allLabels?: Iterable<string>;
+  /** Visible character budget in Unicode code points, including the single `…` (U+2026). */
+  maxChars?: number;
+  /** Minimum leading Unicode code points preserved before any elision. */
+  minPrefix?: number;
+  /** Minimum trailing Unicode code points preserved after an elision when the budget allows. */
+  minSuffix?: number;
+};
+
 type MetabrowserRefChipOptions = {
   label?: string;
+  /** Compact visible text inside `.git-ref-label` for space-tight contexts; `label` remains the
+   *  full ref name for `data-tip-text`, `aria-label`, and the action menu payload. */
+  displayLabel?: string;
   kind?: string;
   head?: boolean;
   menu?: "inline" | "sibling" | false;
@@ -2293,6 +2307,14 @@ type MetabrowserSdk = {
   fileTypes: MetabrowserFileTypeTaxonomyRuntime;
   fileTypeClass(path: string): string;
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
+  readonly DEFAULT_COMPACT_REF_MAX_CHARS: number;
+  readonly DEFAULT_COMPACT_REF_MIN_PREFIX: number;
+  readonly DEFAULT_COMPACT_REF_MIN_SUFFIX: number;
+  compactRefLabel(label: string, options?: MetabrowserCompactRefOptions): string;
+  compactRefLabels(
+    labels: Iterable<string>,
+    options?: MetabrowserCompactRefOptions,
+  ): Map<string, string>;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;
   refChip(name: string, options?: MetabrowserRefChipOptions): HTMLElement;
   /** A standard (20px) or compact (16px) static status badge. */
@@ -2307,17 +2329,18 @@ type MetabrowserSdk = {
   /** Same overlay and disposal contract as mountRefMenus. */
   mountRefCopies(primary: HTMLElement, host: HTMLElement): () => void;
   /** A person, as every page draws one: an avatar's box, `--actor-avatar-size` square from
-   *  first paint, then the bold name in `.actor-name`. The box holds the avatar where
+   *  first paint, then the bold name in `.actor-name` (or icon-only with `iconOnly: true`,
+   *  carrying `name` in `role="img"` / `aria-label`). The box holds the avatar where
    *  `avatar` is an https address the caller vouches for, and the shell's person glyph
    *  where it is not or the image fails; `placeholder: false` draws no box without one
-   *  (docs/design-system.md, "Actor Identity"). */
+   *  when the name is shown (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
   /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
     options?: Pick<
       MetabrowserActorIdentityOptions,
-      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize" | "iconOnly"
     >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
@@ -6292,6 +6315,10 @@ declare global {
     placeholder?: boolean;
     /** Intrinsic pixel size written to `<img width height>` (defaults to 18). */
     avatarSize?: number;
+    /** True draws only the avatar's box (avatar image or person glyph) with no visible
+     *  `.actor-name`, carrying a non-empty `name` in `role="img"` / `aria-label` (never a
+     *  tooltip attribute), and always keeps the box even if `placeholder` is false. */
+    iconOnly?: boolean;
   };
 
   type MetabrowserChangedFilesSummary = {
