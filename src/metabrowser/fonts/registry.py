@@ -59,10 +59,10 @@ log = logging.getLogger(__name__)
 DEFAULT_FONTSET_ID: Final = "kpress"
 BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
     "kpress",
-    "hyperlegible",
-    "noto",
     "public",
     "hanken",
+    "hyperlegible",
+    "noto",
     "plex",
     "system",
 )
@@ -125,6 +125,8 @@ def format_fontset_role_summary(
         notes: list[str] = []
         if fontset.delivery == "cached" and not role.has_remote_sources:
             notes.append("system")
+        if role.size_adjust:
+            notes.append(role.size_adjust)
         if role.stretch:
             notes.append(f"stretch {role.stretch}")
         if role.feature_settings:
@@ -141,6 +143,8 @@ def format_fontset_role_summary(
             notes.append(f"{range_label}: {' '.join(parts)}")
         if role_name == "sans" and fontset.features.numerals == "proportional":
             notes.append("proportional digits")
+        if role_name == "serif" and fontset.weights.prose_regular != 400:
+            notes.append(f"w{fontset.weights.prose_regular}")
         if role_name == "mono" and fontset.weights.mono_regular != 400:
             notes.append(f"w{fontset.weights.mono_regular}")
         if role_name == "mono" and fontset.features.mono_ligatures:
@@ -246,7 +250,7 @@ class FontsetEntry:
 
 @cache
 def load_builtin_fontset_text(fontset_id: str) -> str:
-    """Read the raw YAML of a packaged built-in fontset (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`, `system`)."""
+    """Read the raw YAML of a packaged built-in fontset (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`, `system`)."""
 
     if fontset_id not in BUILTIN_FONTSET_IDS:
         raise KeyError(f"unknown built-in fontset: {fontset_id!r}")
@@ -548,7 +552,7 @@ class FontsetRegistry:
         )
 
     def list_entries(self) -> tuple[FontsetEntry, ...]:
-        """Return curated built-ins (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`, `system`) followed by custom sets."""
+        """Return curated built-ins (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`, `system`) followed by custom sets."""
 
         installed = self._discover_installed()
         entries: list[FontsetEntry] = []

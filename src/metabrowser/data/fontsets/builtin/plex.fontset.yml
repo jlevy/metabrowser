@@ -38,14 +38,14 @@ sizes:
   doc_body_px: 15
   prose_line_height: 1.60
   mono_block_px: 12
-  inline_code_scale: 0.92
+  inline_code_scale: 0.935
   code_block_scale: 0.86
 
 weights:
-  sans_light: 350
+  sans_light: 370
   sans_regular: 400
-  sans_medium: 520
-  sans_bold: 660
+  sans_medium: 470
+  sans_bold: 600
   prose_regular: 400
   prose_headings: 400
   prose_bold: 600

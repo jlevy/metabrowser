@@ -26,7 +26,7 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
-``fonts``      Curated cached fontsets (``kpress``, ``hyperlegible``, ``noto``, ``public``, ``hanken``, ``plex``)   warning
+``fonts``      Curated cached fontsets (``kpress``, ``public``, ``hanken``, ``hyperlegible``, ``noto``, ``plex``)   warning
                fontset YAML under ``fonts/installed/``; browsing falls back to
                system fonts when uncached or offline
 ``event_log``  This environment's event-log policy, saved storage, and what a    warning
@@ -1004,7 +1004,7 @@ def _font_size_text(size: int) -> str:
 
 
 def fonts_check() -> Check:
-    """Curated fontset cache health (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`) and edited YAML validity.
+    """Curated fontset cache health (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`) and edited YAML validity.
 
     Worst state is ``warning``: offline or uncached setups never fail ``metab doctor``,
     because Metabrowser falls back cleanly to platform system fonts until ``metab font

@@ -236,6 +236,7 @@ class FontRoleSpec(BaseModel):
     family: SafeFamilyStr
     fallback: SafeFamilyStr
     variable_weight: bool = False
+    size_adjust: FontSizeAdjustStr | None = None
     stretch: FontStretchStr | None = None
     feature_settings: OpenTypeFeaturesStr | None = None
     google_css: GoogleCssUrlStr | None = None

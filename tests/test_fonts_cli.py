@@ -105,20 +105,21 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     payload = json.loads(listed.stdout)
     assert payload["default"] == "kpress"
     ids = [item["id"] for item in payload["fontsets"]]
-    assert ids == ["kpress", "hyperlegible", "noto", "public", "hanken", "plex", "system"]
+    assert ids == ["kpress", "public", "hanken", "hyperlegible", "noto", "plex", "system"]
     statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
     assert statuses == {
         "kpress": "not_cached",
-        "hyperlegible": "not_cached",
-        "noto": "not_cached",
         "public": "not_cached",
         "hanken": "not_cached",
+        "hyperlegible": "not_cached",
+        "noto": "not_cached",
         "plex": "not_cached",
         "system": "system",
     }
     summaries = {item["id"]: item["roleSummary"] for item in payload["fontsets"]}
     assert summaries["hyperlegible"]["sans"] == "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)"
-    assert summaries["hyperlegible"]["mono"] == "Google Sans Code (ss01; w430)"
+    assert summaries["hyperlegible"]["serif"] == "Gelasio (97.6%)"
+    assert summaries["hyperlegible"]["mono"] == "Google Sans Code (93.3%; ss01; w460)"
     assert summaries["plex"] == {
         "sans": "IBM Plex Sans",
         "serif": "IBM Plex Serif",
@@ -175,7 +176,7 @@ def test_doctor_fonts_check_states_and_offline_safety(
     healthy = fonts_check()
     assert healthy.state == "ok"
     assert healthy.remedy is None
-    assert "kpress, hyperlegible, noto, public, hanken, plex" in healthy.summary
+    assert "kpress, public, hanken, hyperlegible, noto, plex" in healthy.summary
 
     # Edited URL without re-pull -> warning with pull remedy!
     stale_yaml = load_builtin_fontset("noto").model_copy(deep=True)

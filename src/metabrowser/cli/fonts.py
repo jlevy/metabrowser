@@ -194,6 +194,8 @@ def show_fontset(
             extras: list[str] = []
             if role.variable_weight:
                 extras.append("VF")
+            if role.size_adjust:
+                extras.append(f"size={role.size_adjust}")
             if role.stretch:
                 extras.append(f"stretch={role.stretch}")
             if role.feature_settings:

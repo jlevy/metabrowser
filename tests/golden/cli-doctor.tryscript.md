@@ -115,10 +115,10 @@ cache: ok: the cache directory is private and writable
 fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fontsets locally
   directory: [SANDBOX]/cache/fonts
   kpress: not cached
-  hyperlegible: not cached
-  noto: not cached
   public: not cached
   hanken: not cached
+  hyperlegible: not cached
+  noto: not cached
   plex: not cached
   system: system (zero network)
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
@@ -362,19 +362,19 @@ $ metab doctor --json
           "value": "not cached"
         },
         {
-          "name": "hyperlegible",
-          "value": "not cached"
-        },
-        {
-          "name": "noto",
-          "value": "not cached"
-        },
-        {
           "name": "public",
           "value": "not cached"
         },
         {
           "name": "hanken",
+          "value": "not cached"
+        },
+        {
+          "name": "hyperlegible",
+          "value": "not cached"
+        },
+        {
+          "name": "noto",
           "value": "not cached"
         },
         {

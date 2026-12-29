@@ -34,10 +34,10 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert DEFAULT_FONTSET_ID == "kpress"
     assert BUILTIN_FONTSET_IDS == (
         "kpress",
-        "hyperlegible",
-        "noto",
         "public",
         "hanken",
+        "hyperlegible",
+        "noto",
         "plex",
         "system",
     )
@@ -68,7 +68,9 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert ov.unicode_range == "U+0030-0039"
     assert ov.size_adjust == "93.6%"
     assert hyperlegible.roles.serif.family == "Gelasio"
+    assert hyperlegible.roles.serif.size_adjust == "97.6%"
     assert hyperlegible.roles.mono.family == "Google Sans Code"
+    assert hyperlegible.roles.mono.size_adjust == "93.3%"
     assert hyperlegible.roles.mono.feature_settings == '"ss01" 1'
 
     assert public.label == "Public"
@@ -81,7 +83,9 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert pub_ov.size_adjust == "101.3%"
     assert public.roles.serif.family == "Gelasio"
     assert public.roles.serif.variable_weight is True
+    assert public.roles.serif.size_adjust == "103.4%"
     assert public.roles.mono.family == "Google Sans Code"
+    assert public.roles.mono.size_adjust == "98.8%"
     # Public Sans uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
     assert public.roles.mono.feature_settings is None
 
@@ -91,7 +95,9 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert hanken.roles.sans.overrides == []
     assert hanken.roles.serif.family == "Charis SIL"
     assert hanken.roles.serif.variable_weight is False
+    assert hanken.roles.serif.size_adjust == "101%"
     assert hanken.roles.mono.family == "Google Sans Code"
+    assert hanken.roles.mono.size_adjust == "94.4%"
     # Hanken Grotesk uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
     assert hanken.roles.mono.feature_settings is None
 
@@ -135,18 +141,18 @@ def test_role_summary_surfaces_families_overrides_features_and_edits() -> None:
     }
     assert format_fontset_role_summary(load_builtin_fontset("hyperlegible")) == {
         "sans": "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)",
-        "serif": "Gelasio",
-        "mono": "Google Sans Code (ss01; w430)",
+        "serif": "Gelasio (97.6%)",
+        "mono": "Google Sans Code (93.3%; ss01; w460)",
     }
     assert format_fontset_role_summary(load_builtin_fontset("public")) == {
         "sans": "Public Sans (0–9: Noto Sans 101.3%)",
-        "serif": "Gelasio",
-        "mono": "Google Sans Code (w440)",
+        "serif": "Gelasio (103.4%)",
+        "mono": "Google Sans Code (98.8%; w450)",
     }
     assert format_fontset_role_summary(load_builtin_fontset("hanken")) == {
         "sans": "Hanken Grotesk",
-        "serif": "Charis SIL",
-        "mono": "Google Sans Code (w420)",
+        "serif": "Charis SIL (101%)",
+        "mono": "Google Sans Code (94.4%; w430)",
     }
     assert format_fontset_role_summary(load_builtin_fontset("plex")) == {
         "sans": "IBM Plex Sans",
@@ -165,8 +171,8 @@ def test_role_summary_surfaces_families_overrides_features_and_edits() -> None:
     edited_noto.features.mono_ligatures = True
     assert format_fontset_role_summary(edited_noto, edited=True, stock=stock_noto) == {
         "sans": "Noto Sans (custom weights)",
-        "serif": "Noto Serif",
-        "mono": "Google Sans Code (ss01; w430; ligatures)",
+        "serif": "Noto Serif (w380)",
+        "mono": "Google Sans Code (ss01; w410; ligatures)",
     }
 
 

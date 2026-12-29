@@ -81,12 +81,13 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert '  font-feature-settings: "ss01" 1;\n' in css
     assert ".structured-tree" in css
     assert "--mb-sans-light-weight: 370;" in css
-    assert "--weight-medium: 520;" in css
-    assert "--weight-bold: 670;" in css
-    assert "--mb-prose-heading-weight: 410;" in css
-    assert "--mb-prose-bold-weight: 660;" in css
-    assert "--mb-mono-body-weight: 430;" in css
-    assert "--mb-mono-bold-weight: 660;" in css
+    assert "--weight-medium: 500;" in css
+    assert "--weight-bold: 650;" in css
+    assert "--mb-prose-body-weight: 380;" in css
+    assert "--mb-prose-heading-weight: 380;" in css
+    assert "--mb-prose-bold-weight: 630;" in css
+    assert "--mb-mono-body-weight: 410;" in css
+    assert "--mb-mono-bold-weight: 680;" in css
     assert "--kpress-line-height-normal: 1.6;" in css
     # Alternating roman / italic headings with small caps disabled.
     assert ".kpress-prose h1" in css
@@ -141,7 +142,9 @@ def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_d
         '"Atkinson Hyperlegible Next (mb cache, sidebar)", var(--app-sans-system);' in css
     )
     assert 'font-family: "Gelasio (mb cache)";' in css
+    assert "size-adjust: 97.6%;" in css
     assert 'font-family: "Google Sans Code (mb cache)";' in css
+    assert "size-adjust: 93.3%;" in css
 
     # Duplicate family names across two roles are automatically disambiguated by role.
     dup = load_builtin_fontset("noto").model_copy(deep=True)

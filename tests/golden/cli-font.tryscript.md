@@ -18,8 +18,8 @@ before: >-
 ---
 # Golden tests: `metab font` subcommands
 
-Verifies the curated built-in fontsets (`kpress`, `hyperlegible`, `noto`, `public`,
-`hanken`, `plex`, `system`), structured JSON output, detailed inspection
+Verifies the curated built-in fontsets (`kpress`, `public`, `hanken`, `hyperlegible`,
+`noto`, `plex`, `system`), structured JSON output, detailed inspection
 (`metab font show`), and strict Fontset/v1 validation.
 
 ## Test: `metab font list` prints curated built-in fontsets
@@ -29,10 +29,10 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab font list
 ID            LABEL         SOURCE   DELIVERY  STATUS      SIZE
 ------------  ------------  -------  --------  ----------  ----
 kpress*       KPress        builtin  cached    not_cached     -
-hyperlegible  Hyperlegible  builtin  cached    not_cached     -
-noto          Noto          builtin  cached    not_cached     -
 public        Public        builtin  cached    not_cached     -
 hanken        Hanken        builtin  cached    not_cached     -
+hyperlegible  Hyperlegible  builtin  cached    not_cached     -
+noto          Noto          builtin  cached    not_cached     -
 plex          Plex          builtin  cached    not_cached     -
 system        System        builtin  system    system         -
 
@@ -59,9 +59,9 @@ roles:
   mono: Google Sans Code (VF, features="ss01" 1)
 
 weights:
-  sans: light=370 regular=400 medium=520 bold=670
-  prose: regular=400 headings=410 bold=660
-  mono: regular=430 bold=660
+  sans: light=370 regular=400 medium=500 bold=650
+  prose: regular=380 headings=380 bold=630
+  mono: regular=410 bold=680
 ? 0
 ```
 

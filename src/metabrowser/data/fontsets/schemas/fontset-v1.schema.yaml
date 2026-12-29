@@ -189,6 +189,11 @@ $defs:
         maxItems: 4
         title: Overrides
         type: array
+      size_adjust:
+        anyOf:
+        - $ref: '#/$defs/FontSizeAdjustStr'
+        - type: 'null'
+        default: null
       stretch:
         anyOf:
         - $ref: '#/$defs/FontStretchStr'
@@ -505,4 +510,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 8a5b105d7692d675e72adfb5c3d7dccd82e0d8724ae8f416f84ce9ec98de2b4a
+  schema_sha256: 29f302ecba02816a254d4d68085828d2c899372fe01227e249418e18f4d6738b

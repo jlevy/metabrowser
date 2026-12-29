@@ -273,6 +273,7 @@ def compile_fontset_css(
                         display="swap",
                         base_url=base_url,
                         feature_settings=role.feature_settings,
+                        size_adjust=role.size_adjust,
                     )
                 )
 
@@ -318,6 +319,7 @@ def compile_fontset_css(
                     display="optional",
                     base_url=base_url,
                     feature_settings=sans_role.feature_settings,
+                    size_adjust=sans_role.size_adjust,
                 )
             )
 

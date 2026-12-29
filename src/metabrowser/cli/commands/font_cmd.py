@@ -23,7 +23,7 @@ def _font_show(
     fontset_id: str = typer.Argument(
         ...,
         metavar="ID",
-        help="Fontset id (e.g. kpress, hyperlegible, noto, public, hanken, plex).",
+        help="Fontset id (e.g. kpress, public, hanken, hyperlegible, noto, plex).",
     ),
 ) -> None:
     """Show roles, weights, cache status, and editable YAML path for one fontset."""
@@ -38,7 +38,7 @@ def _font_pull(
     target: str | None = typer.Argument(
         None,
         metavar="[ID_OR_FILE]",
-        help="Fontset id (e.g. kpress, hyperlegible, noto, public, hanken, plex) or path to a .fontset.yml/.json file.",
+        help="Fontset id (e.g. kpress, public, hanken, hyperlegible, noto, plex) or path to a .fontset.yml/.json file.",
     ),
     pull_all: bool = typer.Option(
         False,

@@ -23,12 +23,14 @@ roles:
     family: Gelasio
     fallback: ui-serif, Georgia, "Times New Roman", serif
     variable_weight: true
+    size_adjust: "97.6%"
     google_css: "https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400..700;1,400..700&display=swap"
     subsets: [latin]
   mono:
     family: Google Sans Code
     fallback: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace
     variable_weight: true
+    size_adjust: "93.3%"
     feature_settings: '"ss01" 1'
     google_css: "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap"
     subsets: [latin]
@@ -36,7 +38,7 @@ roles:
 metrics:
   sans_ex_height: 0.496
   sans_char_advance: 0.454
-  serif_char_advance: 0.458
+  serif_char_advance: 0.447
 
 sizes:
   body_px: 14
@@ -49,15 +51,15 @@ sizes:
   code_block_scale: 0.86
 
 weights:
-  sans_light: 350
+  sans_light: 360
   sans_regular: 400
-  sans_medium: 520
-  sans_bold: 680
+  sans_medium: 500
+  sans_bold: 700
   prose_regular: 400
-  prose_headings: 420
-  prose_bold: 660
-  mono_regular: 430
-  mono_bold: 660
+  prose_headings: 400
+  prose_bold: 630
+  mono_regular: 460
+  mono_bold: 750
 
 headings:
   h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
