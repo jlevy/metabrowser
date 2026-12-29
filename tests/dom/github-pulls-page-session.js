@@ -9,6 +9,7 @@
 // `node tests/dom/github-pulls-page-session.js` prints the record;
 // `tests/test_github_pulls_page_session.py` holds it to its invariants.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -535,12 +536,22 @@ async function main() {
       },
       sandbox.metabrowser,
     );
-    const tipBefore = collectByClass(frame.slots.title, "github-pull-label")[0]?.dataset?.tipText;
+    const chipBefore = collectByClass(frame.slots.title, "github-pull-label")[0];
+    assert.ok(
+      chipBefore?.classList?.contains("github-pull-label-compact"),
+      "paintPullWideRow must render compact .github-pull-label-compact chips",
+    );
+    const tipBefore = chipBefore?.dataset?.tipText;
     painted.update({
       ...sameRepo,
       labels: [{ name: "bug", color: "d73a4a", style: null, tip: "New tip" }],
     });
-    const tipAfter = collectByClass(frame.slots.title, "github-pull-label")[0]?.dataset?.tipText;
+    const chipAfter = collectByClass(frame.slots.title, "github-pull-label")[0];
+    assert.ok(
+      chipAfter?.classList?.contains("github-pull-label-compact"),
+      "paintPullWideRow update must keep .github-pull-label-compact chips",
+    );
+    const tipAfter = chipAfter?.dataset?.tipText;
 
     steps.push({
       step: "pure describePullWideRow projections",

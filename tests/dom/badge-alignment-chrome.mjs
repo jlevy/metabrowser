@@ -89,7 +89,7 @@ const HTML = `<!doctype html>
   <div class="row" style="align-items: baseline;">
     <span id="tally-label">Ref</span>
     <span class="github-pull-stack-tally" id="tally"><span class="file-header-badge github-pull-badge" data-state="open">2 Open</span></span>
-    <span class="github-pull-wide-labels" id="wide-labels"><span class="github-pull-label github-pull-label-compact">bug</span></span>
+    <span class="github-pull-wide-labels" id="wide-labels"><span class="github-pull-label github-pull-label-compact" id="lbl-compact">bug</span></span>
     <span style="font-family: var(--font-mono); line-height: 2.2;"><span class="file-header-badge" id="mono-parent">Mono</span></span>
   </div>
   <div class="row" id="tiers">
@@ -318,20 +318,26 @@ const PROBE = `(() => {
       "fh-title", "fh-upper", "fh-lower",
       "pr-open", "pr-upper", "pr-lower",
       "pr-fail", "pr-ok", "pr-met",
-      "lbl-lower", "lbl-title", "req", "topic",
+      "lbl-lower", "lbl-title", "lbl-compact", "req", "topic",
     ].map((id) => boxMetrics(id)),
     labelDescender: (() => {
-      const el = document.getElementById("lbl-lower");
-      const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      const p = probe(el);
-      const ctx = document.createElement("canvas").getContext("2d");
-      ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-      const descent = ctx.measureText(el.textContent).actualBoundingBoxDescent;
-      const innerBottom = r.bottom - parseFloat(cs.borderBottomWidth);
+      const measure = (id) => {
+        const el = document.getElementById(id);
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const p = probe(el);
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        const descent = ctx.measureText(el.textContent).actualBoundingBoxDescent;
+        const innerBottom = r.bottom - parseFloat(cs.borderBottomWidth);
+        return {
+          clearance: +(innerBottom - p.base).toFixed(2),
+          descent: +descent.toFixed(2),
+        };
+      };
       return {
-        clearance: +(innerBottom - p.base).toFixed(2),
-        descent: +descent.toFixed(2),
+        standard: measure("lbl-lower"),
+        compact: measure("lbl-compact"),
       };
     })(),
     controls: {
@@ -724,9 +730,26 @@ try {
           );
         }
       }
+      const byBadgeId = new Map(m.badges.map((b) => [b.id, b]));
+      for (const id of ["lbl-lower", "lbl-title"]) {
+        assert.equal(
+          byBadgeId.get(id).outerH,
+          20,
+          `${label} ${id} standard .github-pull-label height must match 20px badge`,
+        );
+      }
+      assert.equal(
+        byBadgeId.get("lbl-compact").outerH,
+        16,
+        `${label} lbl-compact .github-pull-label-compact height must stay 16px`,
+      );
       assert(
-        m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
-        `${label} 20px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
+        m.labelDescender.standard.clearance >= m.labelDescender.standard.descent - 0.25,
+        `${label} 20px .github-pull-label "bug" descender clearance ${m.labelDescender.standard.clearance}px < descent ${m.labelDescender.standard.descent}px`,
+      );
+      assert(
+        m.labelDescender.compact.clearance >= m.labelDescender.compact.descent - 0.25,
+        `${label} 16px .github-pull-label-compact "bug" descender clearance ${m.labelDescender.compact.clearance}px < descent ${m.labelDescender.compact.descent}px`,
       );
 
       // Unified optical alignment across all control families (mb-pkkb):
