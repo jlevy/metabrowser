@@ -54,8 +54,11 @@ function computePairingScore(a, b) {
   const dXCap = Math.abs(xCapA - xCapB) / 0.08;
   const dXH = Math.abs(a.xHeight - b.xHeight) / 0.075;
 
-  // Measured 'e' eye harmony (crossbar height + eye vertical openness)
-  const dEyeY = Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) / 0.055;
+  // Measured 'e' eye harmony (crossbar height + eye vertical openness).
+  // Across Sans<->Serif, Transitional serifs (Charter / Charis SIL / STIX Two) naturally
+  // sit their 'e' crossbar slightly higher and draw rounder 'o' bowls than Neo-Grotesques.
+  const dEyeY =
+    Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) / (isSansSerif ? 0.075 : 0.055);
   const dEyeR = Math.abs((a.eEyeRatio ?? 0.28) - (b.eEyeRatio ?? 0.28)) / 0.06;
 
   // Measured 'c' aperture & 'o' bowl geometry harmony.
@@ -64,7 +67,9 @@ function computePairingScore(a, b) {
   const dAper =
     Math.abs((a.cAperture ?? 0.42) - (b.cAperture ?? 0.42)) /
     (isSansSerif ? 0.24 : 0.16);
-  const dOSq = Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) / 0.038;
+  const dOSq =
+    Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) /
+    (isSansSerif ? 0.052 : 0.038);
   const dOAsp = Math.abs((a.oAspect ?? 0.88) - (b.oAspect ?? 0.88)) / 0.14;
 
   // Letterform story structure ('a' and 'g').

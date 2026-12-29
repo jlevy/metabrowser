@@ -124,6 +124,7 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     for role in ("sans", "serif", "mono"):
         for opt in catalog[role]:
             assert profiles[opt["id"]]["role"] == role
+            assert not opt["label"].startswith(("KPress", "Clean")), opt["label"]
             assert opt["fallback"].strip(), opt["id"]
             if opt["source"] == "bundled":
                 assert opt["google_css"] is None, opt["id"]
@@ -336,6 +337,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
                 elif builtin_id == "public":
+                    assert round_tripped.roles.serif.family == "Charis SIL"
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
                     assert ov.family == "Mona Sans"
