@@ -1,6 +1,6 @@
 """The redesigned `metab` subcommand CLI application.
 
-Assembles all 17 top-level subcommands and resource groups under one unboxed, grouped,
+Assembles all 18 top-level subcommands and resource groups under one unboxed, grouped,
 `tbd`-style root command. Every subcommand is registered lazily via :class:`LazyCommandSpec`
 so `--version`, `--help`, and every single command only import the command module they
 need, avoiding Uvicorn, Starlette, and `server.py` on lightweight invocations.
@@ -32,7 +32,7 @@ from metabrowser.errors import CLIError
 COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Viewing & Serving", ("open", "serve", "remote", "fetch")),
     ("Inspecting Data", ("show", "api", "walk", "diff")),
-    ("State & Extensions", ("config", "cache", "recent", "plugins", "logs")),
+    ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs")),
     ("Diagnostics & Docs", ("doctor", "check", "docs", "help")),
 )
 
@@ -86,6 +86,11 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
         "metabrowser.cli.commands.cache_cmd",
         "build_cache_command",
         "Manage the repository cache (list, clean).",
+    ),
+    "font": LazyCommandSpec(
+        "metabrowser.cli.commands.font_cmd",
+        "build_font_command",
+        "Manage font themes and local cache (list, show, pull, validate, remove).",
     ),
     "recent": LazyCommandSpec(
         "metabrowser.cli.commands.recent_cmd",

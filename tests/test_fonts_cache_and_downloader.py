@@ -1,0 +1,408 @@
+"""Downloader, content-addressed cache, live-reload, and single-flight concurrency tests."""
+
+from __future__ import annotations
+
+import hashlib
+import http.server
+import socketserver
+import threading
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from metabrowser.fonts import (
+    WOFF2_MAGIC,
+    FontDownloadError,
+    FontsetRegistry,
+    blob_path,
+    compile_fontset_css,
+    parse_fontset_text,
+    parse_google_fonts_css,
+    pull_fontset,
+    remove_fontset,
+)
+from metabrowser.fonts.cache import installed_fontset_path, manifest_path
+from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
+
+
+def _fake_woff2(tag: bytes) -> bytes:
+    return WOFF2_MAGIC + b"\x00\x01\x00\x00" + tag
+
+
+class _FontTestServer:
+    """Loopback HTTP server serving fake Google Fonts CSS2 stylesheets and `.woff2` blobs."""
+
+    def __init__(
+        self, routes: dict[str, tuple[int, dict[str, str], bytes]], *, delay_s: float = 0.0
+    ) -> None:
+        self.routes = routes
+        self.delay_s = delay_s
+        self.hits: dict[str, int] = {}
+        self._lock = threading.Lock()
+        parent = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                with parent._lock:
+                    parent.hits[self.path] = parent.hits.get(self.path, 0) + 1
+                if parent.delay_s > 0:
+                    time.sleep(parent.delay_s)
+                entry = parent.routes.get(self.path)
+                if entry is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    self.wfile.write(b"not found")
+                    return
+                status, headers, body = entry
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        class ReusableServer(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+
+        self._server = ReusableServer(("127.0.0.1", 0), Handler)
+        self.port = self._server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=2.0)
+
+
+@contextmanager
+def _serve(
+    routes: dict[str, tuple[int, dict[str, str], bytes]], *, delay_s: float = 0.0
+) -> Generator[_FontTestServer]:
+    server = _FontTestServer(routes, delay_s=delay_s)
+    server.start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+def _loopback_fontset_yaml(
+    *,
+    fontset_id: str,
+    base_url: str,
+    mono_woff2_path: str = "/mono-v1.woff2",
+    sans_medium: int = 520,
+) -> str:
+    doc: dict[str, Any] = {
+        "softschema": {"contract": "metabrowser.fonts:Fontset/v1"},
+        "id": fontset_id,
+        "label": "Test Custom",
+        "description": "Loopback test fontset.",
+        "delivery": "cached",
+        "roles": {
+            "sans": {
+                "family": "Test Sans",
+                "fallback": "sans-serif",
+                "variable_weight": True,
+                "google_css": f"{base_url}/css2/sans",
+                "subsets": ["latin"],
+            },
+            "serif": {
+                "family": "Test Serif",
+                "fallback": "serif",
+                "variable_weight": False,
+            },
+            "mono": {
+                "family": "Test Mono",
+                "fallback": "monospace",
+                "variable_weight": True,
+                "feature_settings": '"ss01" 1',
+                "faces": [
+                    {
+                        "url": f"{base_url}{mono_woff2_path}",
+                        "weight": "300 800",
+                        "style": "normal",
+                    }
+                ],
+            },
+        },
+        "metrics": {
+            "sans_ex_height": 0.52,
+            "sans_char_advance": 0.48,
+            "serif_char_advance": 0.49,
+        },
+        "weights": {
+            "sans_light": 370,
+            "sans_regular": 400,
+            "sans_medium": sans_medium,
+            "sans_bold": 670,
+            "prose_regular": 400,
+            "prose_headings": 410,
+            "prose_bold": 660,
+            "mono_regular": 400,
+            "mono_bold": 650,
+        },
+    }
+    return yaml.safe_dump(doc, sort_keys=False)
+
+
+def test_parse_google_fonts_css_filters_to_requested_subsets() -> None:
+    css = """
+    /* cyrillic */
+    @font-face {
+      font-family: 'Noto Sans';
+      font-style: normal;
+      font-weight: 200 900;
+      src: url(https://fonts.gstatic.com/s/notosans/cyrillic.woff2) format('woff2');
+      unicode-range: U+0301, U+0400-045F;
+    }
+    /* latin */
+    @font-face {
+      font-family: 'Noto Sans';
+      font-style: normal;
+      font-weight: 200 900;
+      src: url(https://fonts.gstatic.com/s/notosans/latin.woff2) format('woff2');
+      unicode-range: U+0000-00FF;
+    }
+    /* latin */
+    @font-face {
+      font-family: 'Noto Sans';
+      font-style: italic;
+      font-weight: 300 800;
+      src: url(https://fonts.gstatic.com/s/notosans/latin-italic.woff2) format('woff2');
+      unicode-range: U+0000-00FF;
+    }
+    """
+    faces = parse_google_fonts_css(
+        css, base_url="https://fonts.googleapis.com/css2?family=Noto+Sans", subsets=["latin"]
+    )
+    assert len(faces) == 2
+    assert [f.style for f in faces] == ["normal", "italic"]
+    assert all("latin" in f.url for f in faces)
+    assert all("cyrillic" not in f.url for f in faces)
+
+
+def test_pull_offline_hit_live_edit_and_stale_repull_sweep(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    sans_upright = _fake_woff2(b"sans-upright-v1")
+    sans_italic = _fake_woff2(b"sans-italic-v1")
+    mono_v1 = _fake_woff2(b"mono-v1")
+    mono_v2 = _fake_woff2(b"mono-v2-replacement")
+
+    css_body = (
+        b"/* cyrillic */\n"
+        b"@font-face { font-family: 'Test Sans'; font-style: normal; font-weight: 200 900; "
+        b"src: url(/sans-cyrillic.woff2) format('woff2'); unicode-range: U+0400-045F; }\n"
+        b"/* latin */\n"
+        b"@font-face { font-family: 'Test Sans'; font-style: normal; font-weight: 200 900; "
+        b"src: url(/sans-latin.woff2) format('woff2'); unicode-range: U+0000-00FF; }\n"
+        b"/* latin */\n"
+        b"@font-face { font-family: 'Test Sans'; font-style: italic; font-weight: 300 800; "
+        b"src: url(/sans-latin-italic.woff2) format('woff2'); unicode-range: U+0000-00FF; }\n"
+    )
+
+    routes = {
+        "/css2/sans": (200, {"Content-Type": "text/css"}, css_body),
+        "/sans-latin.woff2": (200, {"Content-Type": "font/woff2"}, sans_upright),
+        "/sans-latin-italic.woff2": (200, {"Content-Type": "font/woff2"}, sans_italic),
+        "/mono-v1.woff2": (200, {"Content-Type": "font/woff2"}, mono_v1),
+        "/mono-v2.woff2": (200, {"Content-Type": "font/woff2"}, mono_v2),
+    }
+
+    registry = FontsetRegistry(cache_root=cache_root, allow_loopback=True)
+    mono_v1_sha = hashlib.sha256(mono_v1).hexdigest()
+    mono_v2_sha = hashlib.sha256(mono_v2).hexdigest()
+
+    with _serve(routes) as srv:
+        raw_yaml = _loopback_fontset_yaml(fontset_id="custom-lab", base_url=srv.base_url)
+        fs = parse_fontset_text(raw_yaml, allow_loopback=True)
+        pulled = pull_fontset(
+            fs,
+            cache_root=cache_root,
+            source_yaml_text=raw_yaml,
+            allow_loopback=True,
+        )
+        assert pulled.status == "cached"
+        assert pulled.face_count == 3  # 2 latin sans + 1 mono (cyrillic excluded!)
+        assert pulled.downloaded_bytes == len(sans_upright) + len(sans_italic) + len(mono_v1)
+        assert "/sans-cyrillic.woff2" not in srv.hits
+        assert (cache_root / CACHEDIR_TAG_PATH).read_bytes() == CACHEDIR_TAG_CONTENT
+        assert blob_path(cache_root, mono_v1_sha).is_file()
+        assert manifest_path(cache_root, "custom-lab").is_file()
+        inst = installed_fontset_path(cache_root, "custom-lab")
+        assert inst.is_file()
+
+        entry_before = registry.get("custom-lab")
+        assert entry_before is not None
+        assert entry_before.status == "cached"
+
+    # Server is now STOPPED: offline second load and idempotent pull require zero network!
+    offline_entry = registry.get("custom-lab")
+    assert offline_entry is not None
+    assert offline_entry.status == "cached"
+    idempotent = pull_fontset(offline_entry.fontset, cache_root=cache_root, allow_loopback=True)  # type: ignore[arg-type]
+    assert idempotent.downloaded_bytes == 0
+    assert idempotent.face_count == 3
+
+    # Live-edit weights in fonts/installed/custom-lab.fontset.yml (no URL change) -> instant ETag & CSS update, zero network!
+    edited_yaml = raw_yaml.replace("sans_medium: 520", "sans_medium: 580")
+    inst.write_text(edited_yaml, encoding="utf-8")
+    edited_entry = registry.get("custom-lab")
+    assert edited_entry is not None
+    assert edited_entry.status == "cached"
+    assert edited_entry.etag != offline_entry.etag
+    assert edited_entry.fontset is not None
+    assert edited_entry.fontset.weights.sans_medium == 580
+    css = compile_fontset_css(edited_entry.fontset, edited_entry.manifest)
+    assert "--weight-medium: 580;" in css
+
+    # Live-edit font URL -> registry detects stale status, re-pull fetches new blob & sweeps orphan v1 blob!
+    with _serve(routes) as srv2:
+        stale_yaml = _loopback_fontset_yaml(
+            fontset_id="custom-lab",
+            base_url=srv2.base_url,
+            mono_woff2_path="/mono-v2.woff2",
+            sans_medium=580,
+        )
+        inst.write_text(stale_yaml, encoding="utf-8")
+        stale_entry = registry.get("custom-lab")
+        assert stale_entry is not None
+        assert stale_entry.status == "stale"
+        assert stale_entry.fontset is not None
+
+        repulled = pull_fontset(stale_entry.fontset, cache_root=cache_root, allow_loopback=True)
+        assert repulled.status == "cached"
+        assert mono_v1_sha in repulled.swept_blobs
+        assert not blob_path(cache_root, mono_v1_sha).exists()
+        assert blob_path(cache_root, mono_v2_sha).is_file()
+        refreshed = registry.get("custom-lab")
+        assert refreshed is not None
+        assert refreshed.status == "cached"
+
+    # Remove fontset -> removes manifest + installed YAML + sweeps remaining blobs!
+    removed = remove_fontset("custom-lab", cache_root=cache_root)
+    assert removed.removed_manifest is True
+    assert removed.removed_installed is True
+    assert mono_v2_sha in removed.swept_blobs
+    assert not blob_path(cache_root, mono_v2_sha).exists()
+    assert registry.get("custom-lab") is None
+
+
+def test_corrupt_edited_builtin_falls_back_gracefully(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    inst = installed_fontset_path(cache_root, "noto")
+    inst.parent.mkdir(parents=True, exist_ok=True)
+    inst.write_text("id: noto\nweights:\n  sans_bold: 9999\n", encoding="utf-8")
+
+    registry = FontsetRegistry(cache_root=cache_root)
+    entry = registry.get("noto")
+    assert entry is not None
+    assert entry.status == "invalid"
+    assert entry.errors
+    # Effective fontset falls back to packaged Noto without raising!
+    assert entry.effective_fontset is not None
+    assert entry.effective_fontset.id == "noto"
+    assert entry.effective_fontset.roles.mono.feature_settings == '"ss01" 1'
+
+
+def test_downloader_rejects_non_woff2_oversized_and_off_allowlist_redirects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import downloader
+
+    cache_root = tmp_path / "cache"
+    routes = {
+        "/css2/sans": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'S'; font-weight: 400; src: url(/ok.woff2) format('woff2'); }\n",
+        ),
+        "/ok.woff2": (200, {"Content-Type": "font/woff2"}, _fake_woff2(b"ok")),
+        "/bad-magic.woff2": (200, {"Content-Type": "text/html"}, b"<html>not a font</html>"),
+        "/huge.woff2": (200, {"Content-Type": "font/woff2"}, _fake_woff2(b"A" * 1024)),
+        "/redirect-evil.woff2": (302, {"Location": "https://evil.example/steal.woff2"}, b""),
+    }
+
+    with _serve(routes) as srv:
+        bad_magic_fs = parse_fontset_text(
+            _loopback_fontset_yaml(
+                fontset_id="bad-magic", base_url=srv.base_url, mono_woff2_path="/bad-magic.woff2"
+            ),
+            allow_loopback=True,
+        )
+        with pytest.raises(FontDownloadError, match="not a valid WOFF2"):
+            pull_fontset(bad_magic_fs, cache_root=cache_root, allow_loopback=True)
+
+        redirect_fs = parse_fontset_text(
+            _loopback_fontset_yaml(
+                fontset_id="bad-redir",
+                base_url=srv.base_url,
+                mono_woff2_path="/redirect-evil.woff2",
+            ),
+            allow_loopback=True,
+        )
+        with pytest.raises(FontDownloadError, match="not an allowlisted font URL"):
+            pull_fontset(redirect_fs, cache_root=cache_root, allow_loopback=True)
+
+        monkeypatch.setattr(downloader, "MAX_FONT_FILE_BYTES", 128)
+        huge_fs = parse_fontset_text(
+            _loopback_fontset_yaml(
+                fontset_id="too-big", base_url=srv.base_url, mono_woff2_path="/huge.woff2"
+            ),
+            allow_loopback=True,
+        )
+        with pytest.raises(FontDownloadError, match="exceeded limit"):
+            pull_fontset(huge_fs, cache_root=cache_root, allow_loopback=True)
+
+
+def test_concurrent_pulls_coalesce_via_single_flight_lock(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    sans_blob = _fake_woff2(b"concurrent-sans")
+    mono_blob = _fake_woff2(b"concurrent-mono")
+    routes = {
+        "/css2/sans": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'S'; font-weight: 400; src: url(/s.woff2) format('woff2'); }\n",
+        ),
+        "/s.woff2": (200, {"Content-Type": "font/woff2"}, sans_blob),
+        "/mono-v1.woff2": (200, {"Content-Type": "font/woff2"}, mono_blob),
+    }
+
+    with _serve(routes, delay_s=0.03) as srv:
+        raw = _loopback_fontset_yaml(fontset_id="shared-race", base_url=srv.base_url)
+        fs = parse_fontset_text(raw, allow_loopback=True)
+        outcomes: list[int] = []
+        errors: list[Exception] = []
+
+        def worker() -> None:
+            try:
+                res = pull_fontset(fs, cache_root=cache_root, allow_loopback=True)
+                outcomes.append(res.downloaded_bytes)
+            except Exception as exc:  # pragma: no cover
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(5)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+
+        assert not errors
+        assert len(outcomes) == 5
+        # Exactly one thread performed the download; the other 4 observed the cached manifest!
+        assert sorted(outcomes) == [0, 0, 0, 0, len(sans_blob) + len(mono_blob)]
+        assert srv.hits["/s.woff2"] == 1
+        assert srv.hits["/mono-v1.woff2"] == 1

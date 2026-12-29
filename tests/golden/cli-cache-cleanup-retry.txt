@@ -38,6 +38,7 @@ Total: <SIZE> bytes allocated
 Matching: <SIZE> bytes allocated
 Staging: <SIZE> bytes allocated
 Plugins: <SIZE> bytes allocated
+Fonts: <SIZE> bytes allocated
 Pending cleanup: <SIZE> bytes allocated
 Selected: store github-com-pallets-flask-apnenfl1h0x  <SIZE> bytes allocated
   Sources: github-com-pallets-flask-gga4r9z0oe0, github-com-pallets-flask-wl2qiw4376x

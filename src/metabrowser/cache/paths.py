@@ -17,6 +17,7 @@ from metabrowser.config_file import CONFIG_MAX_BYTES, CONFIG_RECORD
 CACHE_ROOT: Final = "."
 LAYOUT_RECORD: Final = "layout.yml"
 STAGING: Final = "staging"
+FONTS: Final = "fonts"
 SOURCES: Final = "sources"
 # The directory of the repository stores, one per Git database. Its name is `repos`, and
 # the code still says "repository store" for an entry of it. An `f02` home named it
@@ -183,6 +184,7 @@ __all__ = [
     "CACHE_ROOT",
     "CONFIG_MAX_BYTES",
     "CONFIG_RECORD",
+    "FONTS",
     "LAYOUT_RECORD",
     "MAX_PULL_REQUEST_NUMBER",
     "PROVIDER_STORES",

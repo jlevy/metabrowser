@@ -112,6 +112,13 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
+fonts: warning: curated fontsets are not yet cached locally (clean, noto); system fallbacks are used until pulled
+  directory: [SANDBOX]/cache/fonts
+  clean: not cached
+  system: system (zero network)
+  noto: not cached
+  offline behavior: browsing continues cleanly with system fallback fonts when uncached
+  fix: Download curated fontsets into the local cache: metab font pull --all
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
@@ -337,6 +344,39 @@ $ metab doctor --json
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "fonts",
+      "title": "Fonts",
+      "state": "warning",
+      "summary": "curated fontsets are not yet cached locally (clean, noto); system fallbacks are used until pulled",
+      "details": [
+        {
+          "name": "directory",
+          "value": "/tmp/metabrowser-doctor-golden-never-created/cache/fonts"
+        },
+        {
+          "name": "clean",
+          "value": "not cached"
+        },
+        {
+          "name": "system",
+          "value": "system (zero network)"
+        },
+        {
+          "name": "noto",
+          "value": "not cached"
+        },
+        {
+          "name": "offline behavior",
+          "value": "browsing continues cleanly with system fallback fonts when uncached"
+        }
+      ],
+      "remedy": {
+        "text": "Download curated fontsets into the local cache:",
+        "command": "metab font pull --all",
+        "url": null
+      }
     },
     {
       "id": "event_log",
@@ -729,6 +769,14 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
         "command": null,
         "url": null
       }
+    },
+    {
+      "id": "fonts",
+      "title": "Fonts",
+      "state": "warning",
+      "summary": "the cache directory, which holds local fonts, does not resolve: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components.",
+      "details": [],
+      "remedy": null
     },
     {
       "id": "event_log",

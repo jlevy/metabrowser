@@ -1,0 +1,330 @@
+"""Deterministic CSS compiler turning a validated :class:`Fontset` + manifest into CSS.
+
+Every `@font-face` rule points exclusively to same-origin `/api/fonts/blobs/<sha256>.woff2`.
+Every token value comes from validated Pydantic fields — never raw user CSS.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from metabrowser.fonts.schema import (
+    FontRoleName,
+    Fontset,
+    FontsetManifest,
+    HeadingCaps,
+    HeadingLayerSpec,
+    HeadingLevelName,
+    ResolvedFontFace,
+)
+
+_CAPS_STYLES: Final[dict[HeadingCaps, tuple[str, str, str, str | None]]] = {
+    "normal": ("none", "normal", "normal", None),
+    "small-caps": ("none", "small-caps", '"smcp" 1', "0.025em"),
+    "all-small-caps": ("none", "all-small-caps", '"c2sc" 1, "smcp" 1', "0.03em"),
+    "uppercase": ("uppercase", "normal", "normal", "var(--kpress-caps-spacing, 0.021em)"),
+}
+
+_HEADING_DEFAULT_WEIGHT_VAR: Final[dict[HeadingLevelName, str]] = {
+    "h1": "var(--mb-prose-heading-weight)",
+    "h2": "var(--mb-prose-heading-weight)",
+    "h3": "var(--weight-medium)",
+    "h4": "var(--weight-medium)",
+    "h5": "var(--mb-prose-bold-weight)",
+    "h6": "var(--mb-prose-heading-weight)",
+}
+
+
+def _fmt_num(value: float) -> str:
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+def _scoped_family(fontset_id: str, role: str) -> str:
+    return f"MB-{fontset_id}-{role}"
+
+
+def _emit_font_face(
+    family: str,
+    face: ResolvedFontFace,
+    *,
+    display: str,
+    base_url: str,
+) -> str:
+    lines = [
+        "@font-face {",
+        f'  font-family: "{family}";',
+        f"  font-style: {face.style};",
+        f"  font-weight: {face.weight};",
+    ]
+    if face.stretch:
+        lines.append(f"  font-stretch: {face.stretch};")
+    lines.append(f"  font-display: {display};")
+    lines.append(f'  src: url("{base_url}/api/fonts/blobs/{face.sha256}.woff2") format("woff2");')
+    if face.unicode_range:
+        lines.append(f"  unicode-range: {face.unicode_range};")
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def _compose_mono_features(fontset: Fontset) -> str:
+    parts = [
+        '"liga" 1, "clig" 1, "calt" 1, "dlig" 1'
+        if fontset.features.mono_ligatures
+        else '"liga" 0, "calt" 0'
+    ]
+    extra = fontset.roles.mono.feature_settings
+    if extra:
+        parts.append(extra)
+    return ", ".join(parts)
+
+
+def _emit_heading_rule(
+    selector_prefix: str,
+    level: HeadingLevelName,
+    spec: HeadingLayerSpec,
+) -> list[str]:
+    family = "var(--kpress-font-sans)" if spec.face == "sans" else "var(--kpress-font-prose)"
+    weight = str(spec.weight) if spec.weight is not None else _HEADING_DEFAULT_WEIGHT_VAR[level]
+    transform, caps, features, default_spacing = _CAPS_STYLES[spec.caps]
+    spacing = spec.letter_spacing if spec.letter_spacing is not None else default_spacing
+
+    if level == "h1":
+        selectors = (
+            f"{selector_prefix} .kpress .kpress-doc-header h1,\n"
+            f"{selector_prefix} .kpress .kpress-source-header h1,\n"
+            f"{selector_prefix} .kpress .kpress-prose h1"
+        )
+    else:
+        selectors = f"{selector_prefix} .kpress .kpress-prose {level}"
+
+    decls = [
+        f"  font-family: {family};",
+        f"  font-weight: {weight};",
+    ]
+    if spec.style != "auto":
+        decls.append(f"  font-style: {spec.style};")
+    decls.append(f"  text-transform: {transform};")
+    decls.append(f"  font-variant-caps: {caps};")
+    decls.append(f"  font-feature-settings: {features};")
+    if spacing is not None:
+        decls.append(f"  letter-spacing: {spacing};")
+    if spec.line_height is not None:
+        decls.append(f"  line-height: {_fmt_num(spec.line_height)};")
+    if spec.size is not None and level != "h1":
+        decls.append(f"  font-size: calc(var(--kpress-font-size-base) * {_fmt_num(spec.size)});")
+
+    rules = [f"{selectors} {{\n" + "\n".join(decls) + "\n}"]
+
+    if level == "h1" and spec.size is not None:
+        rules.append(
+            f"{selector_prefix} .kpress .kpress-prose h1 {{\n"
+            f"  font-size: calc(var(--kpress-font-size-base) * {_fmt_num(spec.size)});\n"
+            f"}}"
+        )
+        lo = _fmt_num(spec.size * 1.03)
+        hi = _fmt_num(spec.size * 1.35)
+        rules.append(
+            f"{selector_prefix} .kpress .kpress-doc-header h1,\n"
+            f"{selector_prefix} .kpress .kpress-source-header h1 {{\n"
+            f"  font-size: clamp(\n"
+            f"    calc(var(--kpress-font-size-base) * {lo}),\n"
+            f"    4.5vw,\n"
+            f"    calc(var(--kpress-font-size-base) * {hi})\n"
+            f"  );\n"
+            f"}}"
+        )
+
+    if spec.style == "auto":
+        if spec.face == "sans":
+            rules.append(f"{selectors} {{\n  font-style: normal;\n}}")
+        else:
+            rules.append(f"{selectors} {{\n  font-style: italic;\n}}")
+            rules.append(
+                f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-prose {level} {{\n'
+                f"  font-style: normal;\n"
+                f"}}"
+            )
+    return rules
+
+
+def compile_fontset_css(
+    fontset: Fontset,
+    manifest: FontsetManifest | None,
+    *,
+    base_url: str = "",
+) -> str:
+    """Compile *fontset* (and optional *manifest*) into a deterministic CSS stylesheet."""
+
+    blocks: list[str] = [f"/* Compiled fontset: {fontset.id} ({fontset.label}) */"]
+    faces_by_role: dict[FontRoleName, list[ResolvedFontFace]] = {
+        "sans": [],
+        "serif": [],
+        "mono": [],
+    }
+    if fontset.delivery == "cached" and manifest is not None:
+        for face in manifest.faces:
+            faces_by_role[face.role].append(face)
+        for role_name in ("sans", "serif", "mono"):
+            family = _scoped_family(fontset.id, role_name)
+            for face in faces_by_role[role_name]:
+                blocks.append(_emit_font_face(family, face, display="swap", base_url=base_url))
+        # Sidebar anti-FOUT alias: font-display: optional pointing at the same local sans blobs.
+        sidebar_family = _scoped_family(fontset.id, "sidebar-sans")
+        for face in faces_by_role["sans"]:
+            blocks.append(
+                _emit_font_face(sidebar_family, face, display="optional", base_url=base_url)
+            )
+
+    def role_stack(role_name: FontRoleName) -> str:
+        role = fontset.roles.by_name(role_name)
+        if faces_by_role[role_name]:
+            return f'"{_scoped_family(fontset.id, role_name)}", {role.fallback}'
+        return role.fallback
+
+    sans_stack = role_stack("sans")
+    serif_stack = role_stack("serif")
+    mono_stack = role_stack("mono")
+    sidebar_stack = (
+        f'"{_scoped_family(fontset.id, "sidebar-sans")}", {fontset.roles.sans.fallback}'
+        if faces_by_role["sans"]
+        else sans_stack
+    )
+    numerals = (
+        "proportional-nums" if fontset.features.numerals == "proportional" else "tabular-nums"
+    )
+    mono_features = _compose_mono_features(fontset)
+    mono_stretch = fontset.roles.mono.stretch or "100%"
+    sel = f'html[data-app-font="{fontset.id}"]'
+    s = fontset.sizes
+    w = fontset.weights
+    m = fontset.metrics
+
+    root_decls = [
+        f"  --app-sans: {sans_stack};",
+        f"  --font-sans: {sans_stack};",
+        f"  --prose-sans-font: {sans_stack};",
+        f"  --font-sans-ex-height: {_fmt_num(m.sans_ex_height)};",
+        f"  --sans-char-advance: {_fmt_num(m.sans_char_advance)};",
+        f"  --doc-char-advance: {_fmt_num(m.serif_char_advance)};",
+        f"  --app-mono: {mono_stack};",
+        f"  --font-mono: {mono_stack};",
+        f"  --kpress-host-font-sans: {sans_stack};",
+        f"  --kpress-host-font-body: {sans_stack};",
+        f"  --kpress-host-font-serif: {serif_stack};",
+        f"  --kpress-host-font-prose: {serif_stack};",
+        f"  --kpress-host-font-mono: {mono_stack};",
+        f"  --body-font-size: {_fmt_num(s.body_px)}px;",
+        f"  --nav-font-size: {_fmt_num(s.nav_px)}px;",
+        f"  --ui-small-font-size: {_fmt_num(s.ui_small_px)}px;",
+        f"  --document-body-font-size: {_fmt_num(s.doc_body_px)}px;",
+        f"  --kpress-host-font-size-base: {_fmt_num(s.doc_body_px)}px;",
+        f"  --mono-block-font-size: {_fmt_num(s.mono_block_px)}px;",
+        f"  --inline-code-scale: {_fmt_num(s.inline_code_scale)};",
+        f"  --code-block-scale: {_fmt_num(s.code_block_scale)};",
+        f"  --weight-normal: {w.sans_regular};",
+        f"  --weight-medium: {w.sans_medium};",
+        f"  --weight-bold: {w.sans_bold};",
+        f"  --mb-sans-light-weight: {w.sans_light};",
+        f"  --mb-prose-body-weight: {w.prose_regular};",
+        f"  --mb-prose-heading-weight: {w.prose_headings};",
+        f"  --mb-prose-bold-weight: {w.prose_bold};",
+        f"  --mb-mono-body-weight: {w.mono_regular};",
+        f"  --mb-mono-bold-weight: {w.mono_bold};",
+        f"  --tabular-numerals: {numerals};",
+        f"  --font-mono-stretch: {mono_stretch};",
+        f"  --font-mono-features: {mono_features};",
+    ]
+    if s.page_title_px is not None:
+        root_decls.append(f"  --page-title-font-size: {_fmt_num(s.page_title_px)}px;")
+    blocks.append(f"{sel} {{\n" + "\n".join(root_decls) + "\n}")
+
+    blocks.append(
+        f'{sel}[data-prose-font="sans"] {{\n'
+        f"  --kpress-host-font-prose: {sans_stack};\n"
+        f"  --doc-char-advance: {_fmt_num(m.sans_char_advance)};\n"
+        f"}}"
+    )
+
+    if faces_by_role["sans"]:
+        blocks.append(
+            f"{sel} .tree-pane,\n"
+            f"{sel} .tree-pane #tab-files {{\n"
+            f"  --font-sans: {sidebar_stack};\n"
+            f"}}"
+        )
+
+    blocks.append(
+        f"{sel} .kpress,\n"
+        f"{sel} .kpress-page-main,\n"
+        f"{sel} .kpress-tooltip {{\n"
+        f"  --kpress-font-weight-sans-light: var(--mb-sans-light-weight);\n"
+        f"  --kpress-font-weight-sans-regular: var(--weight-normal);\n"
+        f"  --kpress-font-weight-sans-medium: var(--weight-medium);\n"
+        f"  --kpress-font-weight-sans-bold: var(--weight-bold);\n"
+        f"  --_kpress-font-weight-prose: var(--mb-prose-body-weight);\n"
+        f"}}"
+    )
+    blocks.append(
+        f"{sel} .chrome-prose .kpress {{\n  --_kpress-font-weight-prose: var(--weight-normal);\n}}"
+    )
+
+    # Monospace weights, stretch, and OpenType features (composing ligatures + feature_settings).
+    ligature_mode = (
+        "contextual common-ligatures discretionary-ligatures"
+        if fontset.features.mono_ligatures
+        else "none"
+    )
+    blocks.append(
+        f"{sel} :where(code, pre, pre code, .kpress code, .kpress pre, .kpress pre code, "
+        f".code-block, .code-block code, .diff-line, .diff-code, .diff-line-text, "
+        f".github-pull-hunk-line, .data-literal) {{\n"
+        f"  font-weight: var(--mb-mono-body-weight);\n"
+        f"  font-stretch: var(--font-mono-stretch);\n"
+        f"  font-variant-ligatures: {ligature_mode};\n"
+        f"  font-feature-settings: var(--font-mono-features);\n"
+        f"}}"
+    )
+    blocks.append(
+        f"{sel} .kpress-code :is(.kpress-token-k, .kpress-token-kc, .kpress-token-kd, "
+        f".kpress-token-kn, .kpress-token-kp, .kpress-token-kr, .kpress-token-kt, "
+        f".kpress-token-nc, .kpress-token-ne, .kpress-token-ni, .kpress-token-nt, "
+        f".kpress-token-gs, .kpress-token-gh, .kpress-token-gu),\n"
+        f"{sel} :is(strong, b) code,\n"
+        f"{sel} code :is(strong, b),\n"
+        f"{sel} .hljs-keyword,\n"
+        f"{sel} .hljs-strong {{\n"
+        f"  font-weight: var(--mb-mono-bold-weight);\n"
+        f"}}"
+    )
+
+    # Optional H1-H6 heading layer rules (only emitted for configured levels so Clean leaves
+    # KPress defaults completely unchanged).
+    heading_items = fontset.headings.items()
+    if heading_items:
+        for level, spec in heading_items:
+            blocks.extend(_emit_heading_rule(sel, level, spec))
+        # Inline code inside styled headings stays upright and literal-case while keeping mono OpenType features.
+        blocks.append(
+            f"{sel} .kpress :is(h1, h2, h3, h4, h5, h6) code {{\n"
+            f"  font-style: normal;\n"
+            f"  text-transform: none;\n"
+            f"  font-variant-caps: normal;\n"
+            f"  font-feature-settings: var(--font-mono-features);\n"
+            f"  letter-spacing: normal;\n"
+            f"}}"
+        )
+        # Keep .chrome-prose headings isolated to UI Sans weights/style.
+        blocks.append(
+            f"{sel} .chrome-prose .kpress .kpress-prose :is(h1, h2, h3, h4, h5, h6) {{\n"
+            f"  font-family: var(--kpress-font-sans);\n"
+            f"  font-style: normal;\n"
+            f"  text-transform: none;\n"
+            f"  font-variant-caps: normal;\n"
+            f"  font-feature-settings: normal;\n"
+            f"  letter-spacing: normal;\n"
+            f"}}"
+        )
+
+    return "\n\n".join(blocks) + "\n"

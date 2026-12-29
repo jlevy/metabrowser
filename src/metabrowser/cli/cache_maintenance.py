@@ -41,6 +41,7 @@ from metabrowser.cache.maintenance_tree import (
     require_atomic_rename,
 )
 from metabrowser.cache.paths import (
+    FONTS,
     LAYOUT_RECORD,
     REPOSITORY_GIT,
     REPOSITORY_STORES,
@@ -80,7 +81,7 @@ from metabrowser.home import (
 PLUGINS: Final = "plugins"
 CLEANUP: Final = "cleanup"
 _ADMISSION: Final = "legacy-admission-v1"
-_AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, PLUGINS)
+_AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, PLUGINS, FONTS)
 _TOP_LEVEL: Final = frozenset(
     (*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP, FINDER_METADATA)
 )
@@ -161,6 +162,7 @@ class CacheResult(TypedDict):
     matching: SizeResult
     staging: SizeResult
     plugins: SizeResult
+    fonts: SizeResult
     legacy_areas: dict[str, SizeResult]
     pending_cleanup: PendingResult
     incomplete: bool
@@ -197,7 +199,11 @@ class _Target:
 
     @property
     def opaque_at(self) -> int | None:
-        return len(self.path) + 1 if self.original[0] == PLUGINS else None
+        if self.original[0] == PLUGINS:
+            return len(self.path) + 1
+        if self.original[0] == FONTS:
+            return len(self.path)
+        return None
 
     @property
     def git_payload(self) -> bool:
@@ -951,6 +957,7 @@ def _result(
         "matching": _size(_sum([item.target for item in rows])),
         "staging": _area_size(inventory, STAGING),
         "plugins": _area_size(inventory, PLUGINS),
+        "fonts": _area_size(inventory, FONTS),
         "legacy_areas": {
             area: _area_size(inventory, area) for area in _AREAS if area in inventory.areas
         }
@@ -993,6 +1000,7 @@ class _Request:
     min_size: int | None
     whole: bool
     admit_legacy: bool
+    fonts_only: bool = False
 
     @property
     def threshold(self) -> bool:
@@ -1009,8 +1017,18 @@ class _Plan:
 
 def _plan(tree: CacheTree | None, inventory: _Inventory, request: _Request) -> _Plan:
     rows = inventory.candidates
+    if request.fonts_only:
+        selected: list[_Target] = [item for item in inventory.pending if item.original == (FONTS,)]
+        fonts_target = inventory.areas.get(FONTS)
+        if (
+            fonts_target is not None
+            and tree is not None
+            and (fonts_target.measure is None or tree.names((FONTS,), absent_ok=False))
+        ):
+            selected.append(fonts_target)
+        return _Plan([], selected, [], [])
     if request.whole:
-        selected: list[_Target] = [*inventory.pending]
+        selected = [*inventory.pending]
         if tree is not None:
             for area, target in inventory.areas.items():
                 if target.measure is None or tree.names((area,), absent_ok=False):
@@ -1171,7 +1189,7 @@ def _apply(
         if request.whole:
             # Keep the published payload skeleton available even when an earlier apply
             # stopped after a move and before recreating one of these directories.
-            for area in (SOURCES, REPOSITORY_STORES, STAGING, PLUGINS):
+            for area in (SOURCES, REPOSITORY_STORES, STAGING, PLUGINS, FONTS):
                 if area in inventory.root.names or any(
                     item.original == (area,) for item in remaining
                 ):
@@ -1233,19 +1251,20 @@ def _run_cleanup(
     if root.admission == "empty":
         inventory = _empty()
         return _cleanup_result(resolved, inventory, _plan(None, inventory, request), "applied")
-    if root.admission == "legacy" and not request.admit_legacy:
+    if root.admission == "legacy" and not request.admit_legacy and not request.fonts_only:
         raise CacheMaintenanceError(
             "Close older Metabrowser sessions and reopen a cached source with this release, "
             "or review whole-cache cleanup and use --all --apply --admit-legacy."
         )
-    admit = root.admission == "legacy"
+    admit = root.admission == "legacy" and not request.fonts_only
+    create_lease = admit or (root.admission == "legacy" and request.fonts_only)
     if admit:
         # Validate every payload before installing the lease in a legacy root. Repeat
         # the verification once exclusive access actually protects the selection.
         inventory = _inventory(tree, root)
         _validate_plan(tree, inventory, request, _plan(tree, inventory, request))
     _recheck_home(tree, resolved)
-    with exclusive_cache_lease(tree.home, create=admit, root_fd=tree.root_fd):
+    with exclusive_cache_lease(tree.home, create=create_lease, root_fd=tree.root_fd):
         _recheck_home(tree, resolved)
         locked_root = _root(tree)
         if locked_root.blocked or locked_root.admission != root.admission:
@@ -1265,6 +1284,7 @@ def cache_cleanup(
     cutoff: str | None = None,
     min_size: int | None = None,
     all_entries: bool = False,
+    fonts_only: bool = False,
     apply: bool = False,
     admit_legacy: bool = False,
 ) -> CleanupResult:
@@ -1273,9 +1293,11 @@ def cache_cleanup(
     exact = frozenset(
         [*((_SOURCE, name) for name in sources), *((_STORE, name) for name in stores)]
     )
-    request = _Request(exact, cutoff, min_size, all_entries, admit_legacy)
-    if sum((bool(exact), request.threshold, all_entries)) != 1:
-        raise CacheMaintenanceError("Select exact entries, thresholds, or the whole cache.")
+    request = _Request(exact, cutoff, min_size, all_entries, admit_legacy, fonts_only=fonts_only)
+    if sum((bool(exact), request.threshold, all_entries, fonts_only)) != 1:
+        raise CacheMaintenanceError(
+            "Select exact entries, thresholds, --fonts, or the whole cache."
+        )
     if admit_legacy and not (apply and all_entries):
         raise CacheMaintenanceError("Legacy admission requires whole-cache apply.")
     if not all(is_slug(name) for name in sources) or not all(is_store_key(name) for name in stores):

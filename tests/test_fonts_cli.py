@@ -1,0 +1,189 @@
+"""CLI tests for `metab font`, `metab doctor` fonts check, and `metab cache clean --fonts`."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from metabrowser.cli.app import run_cli
+from metabrowser.cli.doctor import fonts_check
+from metabrowser.fonts import WOFF2_MAGIC, FontsetManifest, ResolvedFontFace, load_builtin_fontset
+from metabrowser.fonts.cache import (
+    _atomic_write_private_bytes,
+    _dump_manifest_yaml,
+    blob_path,
+    installed_fontset_path,
+    manifest_path,
+)
+from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
+
+
+@dataclass(frozen=True)
+class _CliResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+
+
+def _run_metab(args: list[str], *, env: dict[str, str]) -> _CliResult:
+    saved: dict[str, str | None] = {}
+    for key, value in env.items():
+        saved[key] = os.environ.get(key)
+        os.environ[key] = value
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    exit_code = 0
+    try:
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            try:
+                run_cli(args, prog_name="metab")
+            except SystemExit as exc:
+                exit_code = exc.code if isinstance(exc.code, int) else 1
+    finally:
+        for key, old in saved.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+    return _CliResult(
+        exit_code=exit_code, stdout=stdout_buf.getvalue(), stderr=stderr_buf.getvalue()
+    )
+
+
+def _seed_cached_builtin(cache_root: Path, fontset_id: str) -> None:
+    fs = load_builtin_fontset(fontset_id)
+    raw = WOFF2_MAGIC + f"seed-{fontset_id}".encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    _atomic_write_private_bytes(cache_root / CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    _atomic_write_private_bytes(blob_path(cache_root, digest), raw)
+    manifest = FontsetManifest(
+        fontset_id=fontset_id,
+        sources_digest=fs.sources_digest(),
+        pulled_at="2026-12-28T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="400",
+                style="normal",
+                sha256=digest,
+                size_bytes=len(raw),
+                source_url="https://fonts.gstatic.com/seed.woff2",
+            )
+        ],
+    )
+    _atomic_write_private_bytes(
+        manifest_path(cache_root, fontset_id), _dump_manifest_yaml(manifest).encode("utf-8")
+    )
+
+
+def _storage_env(tmp_path: Path) -> dict[str, str]:
+    cache_dir = tmp_path / "cache"
+    config_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    for path in (cache_dir, config_dir, state_dir):
+        path.mkdir(mode=0o700, exist_ok=True)
+    return {
+        "METABROWSER_CACHE_DIR": str(cache_dir),
+        "METABROWSER_CONFIG_DIR": str(config_dir),
+        "METABROWSER_STATE_DIR": str(state_dir),
+    }
+
+
+def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+
+    listed = _run_metab(["font", "list", "--json"], env=env)
+    assert listed.exit_code == 0, listed.stderr
+    payload = json.loads(listed.stdout)
+    assert payload["default"] == "clean"
+    ids = [item["id"] for item in payload["fontsets"]]
+    assert ids == ["clean", "system", "noto"]
+    statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
+    assert statuses == {"clean": "not_cached", "system": "system", "noto": "not_cached"}
+
+    shown = _run_metab(["font", "show", "noto"], env=env)
+    assert shown.exit_code == 0, shown.stderr
+    assert "Google Sans Code" in shown.stdout
+    assert '"ss01" 1' in shown.stdout
+
+    valid_builtin = _run_metab(["font", "validate", "clean", "--json"], env=env)
+    assert valid_builtin.exit_code == 0
+    assert json.loads(valid_builtin.stdout)["valid"] is True
+
+    bad_file = tmp_path / "bad.fontset.yml"
+    bad_file.write_text("id: Bad_ID\ndelivery: cached\n", encoding="utf-8")
+    invalid = _run_metab(["font", "validate", str(bad_file), "--json"], env=env)
+    assert invalid.exit_code == 1
+    assert json.loads(invalid.stdout)["valid"] is False
+
+
+def test_doctor_fonts_check_states_and_offline_safety(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _storage_env(tmp_path)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    cache_dir = Path(env["METABROWSER_CACHE_DIR"])
+
+    # Uncached -> warning (never problem!), actionable remedy command.
+    uncached = fonts_check()
+    assert uncached.id == "fonts"
+    assert uncached.state == "warning"
+    assert uncached.remedy is not None
+    assert uncached.remedy.command == "metab font pull --all"
+
+    # Seed clean + noto -> ok!
+    _seed_cached_builtin(cache_dir, "clean")
+    _seed_cached_builtin(cache_dir, "noto")
+    healthy = fonts_check()
+    assert healthy.state == "ok"
+    assert healthy.remedy is None
+
+    # Invalid edited YAML -> warning pointing to validate, never problem!
+    broken = installed_fontset_path(cache_dir, "noto")
+    broken.parent.mkdir(parents=True, exist_ok=True)
+    broken.write_text("not: valid: fontset\n", encoding="utf-8")
+    warned = fonts_check()
+    assert warned.state == "warning"
+    assert "noto" in warned.summary
+
+
+def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+    cache_dir = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(cache_dir, "clean")
+    _seed_cached_builtin(cache_dir, "noto")
+
+    # `metab cache list` reports Fonts area size.
+    cache_list = _run_metab(["cache", "list", "--json"], env=env)
+    assert cache_list.exit_code == 0, cache_list.stderr
+    inv = json.loads(cache_list.stdout)
+    assert inv["fonts"]["apparent_bytes"] > 0
+
+    # `metab font remove noto` sweeps noto's manifest and blob while keeping clean cached.
+    removed = _run_metab(["font", "remove", "noto", "--json"], env=env)
+    assert removed.exit_code == 0, removed.stderr
+    rem_data = json.loads(removed.stdout)
+    assert rem_data["removed_manifest"] is True
+    assert len(rem_data["swept_blobs"]) == 1
+
+    # `metab cache clean --fonts` preview leaves clean intact; `--apply` wipes fonts/.
+    preview = _run_metab(["cache", "clean", "--fonts", "--json"], env=env)
+    assert preview.exit_code == 0, preview.stderr
+    prev_data = json.loads(preview.stdout)
+    assert prev_data["status"] == "preview"
+    assert len(prev_data["selected"]) == 1
+    assert manifest_path(cache_dir, "clean").is_file()
+
+    applied = _run_metab(["cache", "clean", "--fonts", "--apply", "--json"], env=env)
+    assert applied.exit_code == 0, applied.stderr
+    app_data = json.loads(applied.stdout)
+    assert app_data["status"] == "applied"
+    assert not manifest_path(cache_dir, "clean").exists()
