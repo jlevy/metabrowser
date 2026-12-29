@@ -26,7 +26,6 @@ import yaml
 from pydantic import ValidationError
 from softschema.validate import parse_yaml_text
 
-from metabrowser.cache.paths import FONTS
 from metabrowser.fonts.downloader import FetchBytesFn, download_fontset_faces
 from metabrowser.fonts.schema import (
     FONTSET_ID_RE,
@@ -48,6 +47,9 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None
 
+# Matches `metabrowser.cache.paths.FONTS` without importing `metabrowser.cache.*`, so
+# ordinary local folder browsing keeps repository-cache modules unloaded.
+FONTS_DIRNAME: Final = "fonts"
 BLOBS_DIRNAME: Final = "blobs"
 INSTALLED_DIRNAME: Final = "installed"
 MANIFESTS_DIRNAME: Final = "manifests"
@@ -144,7 +146,7 @@ def font_cache_root(cache_root: Path | None = None) -> Path:
     """Return `<application_cache()>/fonts` without creating it on disk."""
 
     base = cache_root if cache_root is not None else application_cache()
-    return base / FONTS
+    return base / FONTS_DIRNAME
 
 
 def blobs_dir(cache_root: Path | None = None) -> Path:

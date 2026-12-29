@@ -406,3 +406,10 @@ def test_concurrent_pulls_coalesce_via_single_flight_lock(tmp_path: Path) -> Non
         assert sorted(outcomes) == [0, 0, 0, 0, len(sans_blob) + len(mono_blob)]
         assert srv.hits["/s.woff2"] == 1
         assert srv.hits["/mono-v1.woff2"] == 1
+
+
+def test_fonts_dirname_matches_cache_layout_constant() -> None:
+    from metabrowser.cache.paths import FONTS
+    from metabrowser.fonts.cache import FONTS_DIRNAME
+
+    assert FONTS_DIRNAME == FONTS
