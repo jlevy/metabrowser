@@ -138,15 +138,23 @@
   host.getStoredInterfaceFont = getStoredInterfaceFont;
   host.applyInterfaceFont = applyInterfaceFont;
 
+  const active = document.documentElement.getAttribute("data-app-font") || "";
   const fontSelect = /** @type {HTMLSelectElement | null} */ (
     document.getElementById("app-font-select")
   );
   if (fontSelect) {
-    const stored = getStoredInterfaceFont();
-    if (stored && Array.from(fontSelect.options).some((opt) => opt.value === stored)) {
-      fontSelect.value = stored;
-    } else if (!fontSelect.value && fontSelect.options.length > 0) {
-      fontSelect.selectedIndex = 0;
+    const validIds = new Set(Array.from(fontSelect.options, (opt) => opt.value));
+    // If the reader already changed #app-font-select while this on-demand script was
+    // loading, honor their selection instead of overwriting it with the prior cookie.
+    if (fontSelect.value && fontSelect.value !== active && validIds.has(fontSelect.value)) {
+      applyInterfaceFont(fontSelect.value, true);
+    } else {
+      const stored = getStoredInterfaceFont();
+      if (stored && validIds.has(stored)) {
+        fontSelect.value = stored;
+      } else if (!fontSelect.value && fontSelect.options.length > 0) {
+        fontSelect.selectedIndex = 0;
+      }
     }
     fontSelect.addEventListener("change", (event) => {
       const target = event.currentTarget;
@@ -158,8 +166,8 @@
 
   // If the active fontset was edited to point at new font URLs (`stale`), refresh blobs
   // asynchronously after reload and hot-swap `#app-fontset-css` once cached.
-  const active = document.documentElement.getAttribute("data-app-font") || "";
-  if (active && fontsets[active]?.status === "stale") {
-    void pullFontset(active);
+  const currentActive = document.documentElement.getAttribute("data-app-font") || "";
+  if (currentActive && fontsets[currentActive]?.status === "stale") {
+    void pullFontset(currentActive);
   }
 })();

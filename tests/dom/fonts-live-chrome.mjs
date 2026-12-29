@@ -116,6 +116,7 @@ async function main() {
 
     await browser.send("Page.reload", { ignoreCache: false });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
+    await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
     await browser.waitFor(
       `getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim() === "610"`,
       WAIT_MS,
