@@ -30,6 +30,7 @@ on:
       - "src/metabrowser/static/styles.css"
       - "src/metabrowser/builtin_plugins/github/styles.css"
       - "src/metabrowser/builtin_plugins/diff/styles.css"
+      - "src/metabrowser/builtin_plugins/event_log/styles.css"
   pull_request:
     paths:
       - "apps/macos/**"
@@ -51,6 +52,7 @@ on:
       - "src/metabrowser/static/styles.css"
       - "src/metabrowser/builtin_plugins/github/styles.css"
       - "src/metabrowser/builtin_plugins/diff/styles.css"
+      - "src/metabrowser/builtin_plugins/event_log/styles.css"
 
 permissions:
   contents: read
