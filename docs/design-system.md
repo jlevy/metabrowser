@@ -347,7 +347,7 @@ toggling between Serif and Sans reading modes makes letters jump in height; inli
 `<code>` feels too light or too tall beside heavier sans faces; and CSS bold weights
 produce inconsistent contrast across typefaces whose `wght` axes have different slopes.
 Every non-baseline curated fontset
-(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable five-step
+(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable six-step
 optical calibration procedure anchored to its own sans face (`kpress` keeps stock KPress
 values unchanged as the reference default):
 
@@ -413,7 +413,23 @@ values unchanged as the reference default):
    by default so document headings share the calibrated prose anchor unless a theme
    intentionally lifts them.
 
-5. **Tune prose leading and verify wrapped inline-code clearance.** Tall-em-box webfont
+5. **Normalize all-caps weighted UI labels (`sizes.label_caps_scale`).** Every all-caps
+   weighted label across the shell and built-in plugins — navigation tabs, menu group
+   headings, table headers, section and visualization headers, and KPress’s embedded
+   eyebrow titles (`--kpress-caps-label-size`) — consumes one semantic token:
+   `--label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale))`.
+   Because sans typefaces vary by nearly 10% in uppercase cap height at the same nominal
+   `12px` (`Source Sans 3` `0.660em` versus `Public Sans` `0.723em`), calibrate
+   `sizes.label_caps_scale` as the cap-height ratio against the `KPress` reference
+   baseline:
+
+   $$\text{label\_caps\_scale} = \frac{C_{\text{ref}}}{C_{\text{sans}}}, \quad
+   C_{\text{ref}} = 0.660\text{ em}$$
+
+   This keeps all-caps weighted labels visually consistent (`~7.9px` cap height) across
+   every fontset without hard-coding rules for individual tabs or panels.
+
+6. **Tune prose leading and verify wrapped inline-code clearance.** Tall-em-box webfont
    monospaces (`hhea` line height `1.25–1.30em`, versus `SF Mono`’s compact macOS box)
    can cause consecutive wrapped `<code>` pill borders to nearly touch at
    `line-height: 1.5`. Combine tightened inline `<code>` `padding-block` in
