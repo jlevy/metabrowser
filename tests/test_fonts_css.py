@@ -85,7 +85,9 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert "--weight-bold: 670;" in css
     assert "--mb-prose-heading-weight: 410;" in css
     assert "--mb-prose-bold-weight: 660;" in css
-    assert "--mb-mono-bold-weight: 650;" in css
+    assert "--mb-mono-body-weight: 430;" in css
+    assert "--mb-mono-bold-weight: 660;" in css
+    assert "--kpress-line-height-normal: 1.6;" in css
     # Alternating roman / italic headings with small caps disabled.
     assert ".kpress-prose h1" in css
     assert ".kpress-prose h2" in css

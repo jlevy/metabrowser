@@ -387,6 +387,7 @@ def compile_fontset_css(
         f"  --ui-small-font-size: {_fmt_num(s.ui_small_px)}px;",
         f"  --document-body-font-size: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-host-font-size-base: {_fmt_num(s.doc_body_px)}px;",
+        f"  --kpress-line-height-normal: {_fmt_num(s.prose_line_height)};",
         f"  --mono-block-font-size: {_fmt_num(s.mono_block_px)}px;",
         f"  --inline-code-scale: {_fmt_num(s.inline_code_scale)};",
         f"  --code-block-scale: {_fmt_num(s.code_block_scale)};",
@@ -428,6 +429,7 @@ def compile_fontset_css(
         f"{sel} .kpress,\n"
         f"{sel} .kpress-page-main,\n"
         f"{sel} .kpress-tooltip {{\n"
+        f"  --kpress-line-height-normal: {_fmt_num(s.prose_line_height)};\n"
         f"  --kpress-font-weight-sans-light: var(--mb-sans-light-weight);\n"
         f"  --kpress-font-weight-sans-regular: var(--weight-normal);\n"
         f"  --kpress-font-weight-sans-medium: var(--weight-medium);\n"

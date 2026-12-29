@@ -141,6 +141,8 @@ def format_fontset_role_summary(
             notes.append(f"{range_label}: {' '.join(parts)}")
         if role_name == "sans" and fontset.features.numerals == "proportional":
             notes.append("proportional digits")
+        if role_name == "mono" and fontset.weights.mono_regular != 400:
+            notes.append(f"w{fontset.weights.mono_regular}")
         if role_name == "mono" and fontset.features.mono_ligatures:
             notes.append("ligatures")
         if edited and stock is not None:

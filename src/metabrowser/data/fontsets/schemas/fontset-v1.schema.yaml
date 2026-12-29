@@ -277,6 +277,12 @@ $defs:
         - type: 'null'
         default: null
         title: Page Title Px
+      prose_line_height:
+        default: 1.5
+        maximum: 2.0
+        minimum: 1.2
+        title: Prose Line Height
+        type: number
       ui_small_px:
         default: 12.0
         maximum: 16.0
@@ -499,4 +505,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 6e03a284d1b501ffe99959186dec2377b03e026d58976e6bae48a3f377c9003a
+  schema_sha256: 8a5b105d7692d675e72adfb5c3d7dccd82e0d8724ae8f416f84ce9ec98de2b4a

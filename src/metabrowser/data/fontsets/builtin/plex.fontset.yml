@@ -36,6 +36,7 @@ sizes:
   nav_px: 13
   ui_small_px: 12
   doc_body_px: 15
+  prose_line_height: 1.60
   mono_block_px: 12
   inline_code_scale: 0.92
   code_block_scale: 0.86

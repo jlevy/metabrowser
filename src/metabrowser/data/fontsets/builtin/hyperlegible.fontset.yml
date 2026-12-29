@@ -43,6 +43,7 @@ sizes:
   nav_px: 13
   ui_small_px: 12
   doc_body_px: 15
+  prose_line_height: 1.55
   mono_block_px: 12
   inline_code_scale: 0.92
   code_block_scale: 0.86
@@ -55,8 +56,8 @@ weights:
   prose_regular: 400
   prose_headings: 420
   prose_bold: 660
-  mono_regular: 400
-  mono_bold: 650
+  mono_regular: 430
+  mono_bold: 660
 
 headings:
   h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
