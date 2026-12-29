@@ -101,6 +101,11 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
+  active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
+  (`Clean`, `System`, `Noto`), a content-addressed local `.woff2` cache with
+  live-editable cached manifests, `metab font` CLI management, dynamic `/api/fonts/*`
+  serving, and macOS setup warmup
 - [Design system playground](specs/active/plan-2026-12-28-design-system-playground.md):
   active plan under epic `mb-moo3` (`mb-hnnf`) for a dev-only Starlette workbench under
   `devtools/design_playground/` reusing Metabrowser’s live server routes, KPress
