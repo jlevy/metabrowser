@@ -211,8 +211,9 @@
   padding: 0;
   border-bottom: 0;
   display: inline-flex;
-  align-items: center;
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  max-width: 100%;
 }
 
 .folder-pulse-chart-controls {

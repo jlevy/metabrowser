@@ -4839,6 +4839,16 @@ Sub-section headings that introduce a multi-row list and drill-down link still u
 of column width; muted `--label-font-size` labels are reserved for inline key/value
 metadata.
 
+**Heading-plus-action rows.** Pair a `.section-heading` (with optional `.heading-tally`)
+and a trailing drill-down link or control inside `.section-heading-row` (or a
+`flex-wrap: wrap` heading container).
+Both sit on one baseline when the column is wide enough and wrap cleanly onto two lines
+when it narrows (such as the 15 rem companion rail or split digest columns); neither
+flex child sets unclipped `min-width: 0` over `white-space: nowrap`, so tallies and
+trailing links never collide or truncate beside each other
+(`test_section_heading_rows_wrap_and_never_collide` and
+`tests/test_repo_pulse_chrome.py`).
+
 ### Overview Summarizes Peer Tabs
 
 Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer

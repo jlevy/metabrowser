@@ -2559,6 +2559,35 @@ summary {
 .heading-tally-figure {
   font-weight: var(--count-numeral-weight);
 }
+/* ── Section heading row — heading + trailing action that never collide ──
+   Pairs a `.section-heading` (with optional `.heading-tally`) and a trailing link or
+   control on one baseline when both fit, wrapping the trailing action onto the next line
+   whenever the column narrows (such as a 15 rem companion rail or split digest column).
+   Because neither flex child sets unclipped `min-width: 0` inside a nowrap container, the
+   heading can never shrink beneath its painted text to collide with its trailing link, and
+   the trailing link never truncates beside the tally. */
+.section-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.section-heading-row > .section-heading {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.section-heading-row > :not(.section-heading) {
+  flex: none;
+  max-width: 100%;
+}
 /* ── Fold expander — a run of content withheld until asked for ───
    A full-width row at row height, hovering with the shared token like every other
    clickable row, that leads with the expand/contract pair KPress's table of contents

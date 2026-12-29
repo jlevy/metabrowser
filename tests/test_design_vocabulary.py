@@ -6356,6 +6356,62 @@ def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
     assert lead.get("min-height") == "1lh"
 
 
+def test_section_heading_rows_wrap_and_never_collide() -> None:
+    """Heading-plus-action rows wrap instead of squeezing or colliding tallies and links."""
+
+    styles_rules = dict(_rules_of(STATIC / "styles.css"))
+    row = styles_rules[".section-heading-row"]
+    assert row.get("display") == "flex"
+    assert row.get("flex-wrap") == "wrap"
+    assert row.get("justify-content") == "space-between"
+
+    row_heading = styles_rules[".section-heading-row > .section-heading"]
+    assert row_heading.get("flex-wrap") == "wrap"
+    assert row_heading.get("min-width") != "0"
+    assert row_heading.get("white-space") != "nowrap"
+
+    row_trailing = styles_rules[".section-heading-row > :not(.section-heading)"]
+    assert row_trailing.get("flex") == "none"
+
+    pulse_js = _strip_js_comments(
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "repo-pulse-panel.js").read_text(encoding="utf-8")
+    )
+    assert "section-heading-row repo-pulse-col-head" in pulse_js
+    assert "section-heading-row repo-pulse-rail-releases-head" in pulse_js
+
+    wrapping_heading_rows = (
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css", ".folder-overview-panel-heading"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse-tab.css", ".folder-pulse-chart-head"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "agents" / "agents-views.css", ".agents-heading-row"),
+        (
+            REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css",
+            ".github-pull-guide-outline-head",
+        ),
+    )
+    for css_path, selector in wrapping_heading_rows:
+        merged: dict[str, str] = {}
+        for sel, decls in _rules_of(css_path):
+            if sel == selector:
+                merged.update(decls)
+        assert merged.get("flex-wrap") == "wrap", f"{css_path.name} {selector} must wrap"
+
+    # Unclipped `min-width: 0` + `white-space: nowrap` on a heading flex item lets its text
+    # paint past its box right over an adjacent action link.
+    heading_selectors = (
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css", ".repo-pulse-rail-label"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css", ".repo-pulse-col-heading"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse-tab.css", ".folder-pulse-chart-heading"),
+    )
+    for css_path, selector in heading_selectors:
+        for sel, rule in _rules_of(css_path):
+            if sel != selector:
+                continue
+            assert rule.get("min-width") != "0" or any(
+                k in rule and any(v in rule[k] for v in ("hidden", "clip"))
+                for k in ("overflow", "overflow-x", "overflow-inline")
+            ), f"{css_path.name} {selector} shrinks below painted text without clipping: {rule}"
+
+
 def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     """Structural gates for Issues sidebar chrome, row alignment, and static GitHub pills."""
 
