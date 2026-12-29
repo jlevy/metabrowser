@@ -26,6 +26,10 @@ on:
       # What metab answers the app, which the app's own readers are held to
       # (AppContractTests): a change to it is a change the app must still read.
       - "tests/golden/app-contract.txt"
+      # Production stylesheets checked in real WKWebView by HeaderLayoutWebKitTests (mb-ufsl).
+      - "src/metabrowser/static/styles.css"
+      - "src/metabrowser/builtin_plugins/github/styles.css"
+      - "src/metabrowser/builtin_plugins/diff/styles.css"
   pull_request:
     paths:
       - "apps/macos/**"
@@ -43,6 +47,10 @@ on:
       # What metab answers the app, which the app's own readers are held to
       # (AppContractTests): a change to it is a change the app must still read.
       - "tests/golden/app-contract.txt"
+      # Production stylesheets checked in real WKWebView by HeaderLayoutWebKitTests (mb-ufsl).
+      - "src/metabrowser/static/styles.css"
+      - "src/metabrowser/builtin_plugins/github/styles.css"
+      - "src/metabrowser/builtin_plugins/diff/styles.css"
 
 permissions:
   contents: read
