@@ -320,19 +320,32 @@ A role may declare optional `size_adjust`, `stretch`, `feature_settings`, and
 `overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`, and
 `feature_settings`) emitted directly onto its compiled `@font-face` rules: `public`
 pairs Public Sans, Gelasio (`8.3°` italic matching Public Sans’s `8.1°` within `Δ0.2°`),
-and Google Sans Code (native two-story `g` matching Public Sans) with a `Noto Sans`
-`U+0030-0039` override to tighten Public Sans’s tabular numerals without introducing a
-slashed zero; `hanken` pairs Hanken Grotesk, Charis SIL, and Google Sans Code (native
-two-story `g` matching Hanken Grotesk); `hyperlegible` pairs Atkinson Hyperlegible Next,
-Gelasio, and Google Sans Code (`ss01` single-story `g` matching Atkinson) with a
-`Noto Sans` `U+0030-0039` override so its `0` aligns with Google Sans Code instead of
-Atkinson’s reverse-slashed zero; `noto` pulls Noto Sans, Noto Serif, and Google Sans
-Code (`ss01` single-story `g` matching Noto Sans); and `plex` pairs the complete IBM
-Plex superfamily (IBM Plex Sans VF, IBM Plex Serif, and IBM Plex Mono, sharing identical
-cap-height, x-height, and `2a/2g` anatomy across all three roles).
+and Google Sans Code (native two-story `g` matching Public Sans) with an `Arimo`
+`U+0030-0039` override to tighten Public Sans’s wide tabular numerals without
+introducing a slashed zero; `hanken` pairs Hanken Grotesk, Charis SIL, and Google Sans
+Code (native two-story `g` matching Hanken Grotesk); `hyperlegible` pairs Atkinson
+Hyperlegible Next, Gelasio, and Google Sans Code (`ss01` single-story `g` matching
+Atkinson) with a `Radio Canada` `U+0030-0039` override so its wide unslashed `0`
+harmonizes with Google Sans Code instead of Atkinson’s reverse-slashed zero; `noto`
+pulls Noto Sans, Noto Serif, and Google Sans Code (`ss01` single-story `g` matching Noto
+Sans); and `plex` pairs the complete IBM Plex superfamily (IBM Plex Sans VF, IBM Plex
+Serif, and IBM Plex Mono, sharing identical cap-height, x-height, and `2a/2g` anatomy
+across all three roles).
 `kpress` preserves stock KPress defaults and preloads its cached primary sans face (or
 KPress’s bundled same-origin Source Sans 3 when uncached), while `system` uses
 platform-native faces with no preload or network requests.
+
+Rendered KPress math follows the active fontset and reading mode uniformly through
+KPress’s Math Text contract (`src/metabrowser/fonts/css.py` and the on-demand module
+`src/metabrowser/static/kpress-math.js`, loaded only when a rendered document contains
+`.kpress-math-render` nodes so non-math pages pay zero startup bytes): `kpress` uses
+KPress’s native PT Serif and Source Sans 3 math composites and tables; `system` sets
+`data-kpress-math-text="katex"` on `<html>` so math uses stock KaTeX Computer Modern
+without overriding Metabrowser’s host prose font stack; and every other cached fontset
+compiles scoped `"MB Math Text - <id>"` and `"MB Math Text Sans - <id>"` composites
+(preserving role `size_adjust`, OpenType features, and numeral overrides) paired at
+runtime with offscreen-canvas KaTeX glyph measurements and cap-height/x-height scaled
+KaTeX Greek `@font-face` rules.
 A preload fetches a face even when the selected CSS stack never uses it, so the shell
 reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
@@ -347,9 +360,10 @@ toggling between Serif and Sans reading modes makes letters jump in height; inli
 `<code>` feels too light or too tall beside heavier sans faces; and CSS bold weights
 produce inconsistent contrast across typefaces whose `wght` axes have different slopes.
 Every non-baseline curated fontset
-(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable six-step
-optical calibration procedure anchored to its own sans face (`kpress` keeps stock KPress
-values unchanged as the reference default):
+(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable
+seven-step optical calibration procedure anchored to its own sans face (`kpress` keeps
+stock KPress values unchanged as the reference default, aside from optically balancing
+`mono_bold`):
 
 1. **Fix the Sans anchor (`100%`, `sans_regular: 400`).** Measure the cached regular
    `.woff2` outlines directly from the font file: actual inked uppercase height (`A`,
@@ -409,8 +423,20 @@ values unchanged as the reference default):
    - **Regular (`sans_regular`, `prose_regular`, `mono_regular`):** `1.00×`
    - **Medium (`sans_medium`):** `1.22×` (matching `Source Sans 3`’s baseline `500`
      step)
-   - **Bold (`sans_bold`, `prose_bold`, `mono_bold`):** `1.58×` (matching
-     `Source Sans 3` and hitting `600` cleanly across the static `IBM Plex` superfamily)
+   - **Bold (`sans_bold`, `prose_bold`):** `1.58×` (matching `Source Sans 3` and hitting
+     `600` cleanly across the static `IBM Plex` superfamily)
+   - **Bold inline and block monospace (`mono_bold`) and heading code:** Fixed-pitch
+     glyphs inside a tinted inline `<code>` pill read noticeably darker than
+     proportional bold prose at the same numeric weight (and Menlo or SF Mono snaps
+     weights above `600` directly to `700` bold).
+     Target a calmer `mono_bold` (`580`–`600`, matching `IBM Plex Mono`’s semibold
+     `600`) so bold inline code balances visually beside both bold Serif
+     (`--mb-prose-bold-weight`) and bold Sans (`--weight-bold`, which
+     `html[data-prose-font="sans"]` applies explicitly to `<strong>`/`<b>` instead of
+     inheriting serif `prose_bold`). Inline `<code>` inside headings (`h1`–`h4`, `h6`,
+     and `dt`) inherits the enclosing heading’s weight (`font-weight: inherit`) and
+     stays upright and literal-case (`font-style: normal; text-transform: none`) across
+     every fontset.
 
    Round each variable weight to the nearest `10` inside its `wght` axis bounds, and
    snap static-weight roles to the closest available static weight (`600` on `IBM Plex`,
@@ -444,6 +470,43 @@ values unchanged as the reference default):
    (`make playground`) that wrapped inline-code borders maintain at least `2.0px`
    vertical clearance in both Serif and Sans prose and that uppercase `A` / lowercase
    `s` baselines read harmoniously before finalizing minor optical tweaks by eye.
+
+7. **Curate `U+0030-0039` numeral overrides when native digits break tabular layout or
+   zero harmony.** Leave sans families with clean native tabular digits unoverridden
+   (`Source Sans 3`, `Noto Sans`, `Hanken Grotesk`, and `IBM Plex Sans`). Add a
+   `roles.sans.overrides[]` entry only when native `tnum` digits are prohibitively wide
+   (`Public Sans` at `0.700em`) or carry a permanent zero glyph clash with the paired
+   monospace (`Atkinson Hyperlegible Next`’s un-toggleable reverse-slashed `0`). Select
+   the donor face by measuring candidate `.woff2` outlines (`fontTools` and HarfBuzz
+   shaping across light, regular, medium, bold, and italic) on five criteria:
+   - **Zero bold width shift:** `400 → 700` tabular advance delta must equal `0.000em`
+     so bold column totals remain vertically aligned.
+   - **Plain `0` and uniform tabular digits:** Unslashed zero and uniform `0`–`9`
+     advance box.
+   - **Cap-height `size_adjust` and matched stem density:** Scale the donor by
+     $C_{\text{host}} / C_{\text{donor}}$, then minimize scaled vertical-stem delta
+     against the host’s `H`/`O` stems and internal sidebearing air so digits do not look
+     spindly or loose (for example, `public` uses `Arimo` at `size_adjust: 105.1%`,
+     matching Public Sans’s neo-grotesque stems within `−3%/0%/−4%` across `400/550/700`
+     with `16.1%` air; `hyperlegible` uses `Radio Canada` at `size_adjust: 96.8%`,
+     matching Atkinson’s stems within `−1%/−2%/+2%` with wide `0.74` hyperlegible
+     ovals).
+   - **Weight range and true italic slant:** Cover the fontset’s `sans_light` through
+     `sans_bold` weights and match the host’s italic angle with a true italic face
+     (`Radio Canada` covers `300..700` and matches Atkinson’s `12.0°` italic exactly).
+   - **Keep `,` and `.` native to the host font:** Scope overrides strictly to
+     `U+0030-0039`. Because CSS `unicode-range` is context-blind, overriding commas or
+     periods replaces every prose comma and full stop, breaking 18–23
+     letter-to-punctuation GPOS kerning pairs (`T.`, `V.`, `W.`, `Y.`, `F.`, `P.`, `r,`)
+     per font and disrupting dot-shape harmony (square dots in `Public Sans` versus
+     round dots in `Atkinson Hyperlegible Next`).
+
+**Design System Playground parity:** Whenever a new primary or numeral-override typeface
+is added to a built-in fontset (`src/metabrowser/data/fontsets/builtin/*.fontset.yml`),
+add it to `devtools/design_playground/fonts.py` with Chrome-measured optical, numeral,
+and glyph-geometry profiles in `devtools/design_playground/profiles.py` so the
+Playground’s Font Matrix, Tuner, and `.fontset.yml` round-trip stay consistent with the
+shipped fontsets.
 
 ### Serif Is for Documents
 

@@ -1179,8 +1179,8 @@ Legacy admission can run offline without cloning.
 Metabrowser ships seven curated fontsets (`kpress` as the default, `public`, `hanken`,
 `hyperlegible`, `noto`, `plex`, and `system`) defined by the `Fontset/v1` schema
 (`src/metabrowser/fonts/schema.py`), supporting per-role `size_adjust`, OpenType
-features, and `unicode-range` glyph overrides (such as `public`’s and `hyperlegible`’s
-`Noto Sans` `U+0030-0039` numeral overrides).
+features, and `unicode-range` glyph overrides (such as `public`’s `Arimo` and
+`hyperlegible`’s `Radio Canada` `U+0030-0039` numeral overrides).
 Pull curated or custom `.fontset.yml` / `.fontset.json` definitions into the
 content-addressed local cache (`application_cache() / "fonts"`) so pages serve every
 `.woff2` binary same-origin from `/api/fonts/blobs/` under `"<Family> (mb cache)"`
@@ -1199,6 +1199,11 @@ Editable copies of pulled fontsets live under
 heading layers, or OpenType features takes effect on browser reload without restarting
 the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
 while sweeping unreferenced `.woff2` files.
+Each manifest (`fonts/manifests/<id>.yml`) records the `packaged_sha256` of the built-in
+YAML it was materialized from: when `metab` upgrades, untouched built-in fontsets serve
+the new packaged defaults immediately and refresh their cached copy on the next
+`metab font pull` (including the macOS app’s background `FontWarmup`), while any
+user-edited `.fontset.yml` is preserved untouched.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
 ### Content Trust

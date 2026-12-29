@@ -8,6 +8,9 @@
   `KPress`, `Public`, `Hanken`, `Hyperlegible`, `Noto`, `Plex`, and `System` fontsets
   (plus custom installed fontsets) with a muted three-line Sans/Serif/Mono role and
   customization summary beneath the chooser, `"<Family> (mb cache)"` `@font-face`
-  naming, per-role `size_adjust` and `unicode-range` glyph overrides, optical
-  height/weight calibration, per-fontset `prose_line_height`, and live reload when
-  editing cached `.fontset.yml` files.
+  naming, per-role `size_adjust` and curated `U+0030-0039` numeral overrides (`Arimo`
+  for `Public`, `Radio Canada` for `Hyperlegible`), optical height/weight and heading or
+  bold inline-code calibration, KPress Math Text support across all cached fontsets and
+  reading modes, per-fontset `prose_line_height`, automatic upgrade refresh for
+  untouched built-in fontsets via `packaged_sha256`, and live reload when editing cached
+  `.fontset.yml` files.
