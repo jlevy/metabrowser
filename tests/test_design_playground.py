@@ -200,7 +200,8 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     presets_by_id = {preset["id"]: preset for preset in catalog["presets"]}
     assert presets_by_id["kpress-google-sans-code"].get("monoFeatures") is None
     assert not (
-        {"kpress", "hyperlegible", "noto", "public", "hanken", "system"} & set(presets_by_id)
+        {"kpress", "hyperlegible", "noto", "public", "hanken", "plex", "system"}
+        & set(presets_by_id)
     )
 
     # Unified 9-rung weights using production --mb-* / --weight-* tokens.
@@ -239,12 +240,13 @@ def test_playground_asgi_serves_shell_assets_and_real_metabrowser_routes(tmp_pat
             assert payload["repo_name"] == REPO_ROOT.name
             assert any(doc["path"] == "docs/design-system.md" for doc in payload["docs"])
             fontset_ids = [item["id"] for item in payload["fontsets"]]
-            assert fontset_ids[:6] == [
+            assert fontset_ids[:7] == [
                 "kpress",
                 "hyperlegible",
                 "noto",
                 "public",
                 "hanken",
+                "plex",
                 "system",
             ]
 
@@ -282,12 +284,13 @@ def test_playground_handles_non_git_folder_cleanly(tmp_path: Path) -> None:
             payload = config_resp.json()
             assert payload["commits"] == []
             assert payload["docs"] == [{"path": "notes.md", "label": "notes.md"}]
-            assert [item["id"] for item in payload["fontsets"]][:6] == [
+            assert [item["id"] for item in payload["fontsets"]][:7] == [
                 "kpress",
                 "hyperlegible",
                 "noto",
                 "public",
                 "hanken",
+                "plex",
                 "system",
             ]
 
@@ -305,15 +308,16 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
             listing_data = listing.json()
             assert listing_data["default"] == "kpress"
             by_id = {item["id"]: item for item in listing_data["fontsets"]}
-            assert [item["id"] for item in listing_data["fontsets"]][:6] == [
+            assert [item["id"] for item in listing_data["fontsets"]][:7] == [
                 "kpress",
                 "hyperlegible",
                 "noto",
                 "public",
                 "hanken",
+                "plex",
                 "system",
             ]
-            for builtin_id in ("kpress", "hyperlegible", "noto", "public", "hanken"):
+            for builtin_id in ("kpress", "hyperlegible", "noto", "public", "hanken", "plex"):
                 assert by_id[builtin_id]["fontset"] is not None
 
                 yaml_resp = await client.post(
@@ -341,7 +345,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
                 elif builtin_id == "public":
-                    assert round_tripped.roles.serif.family == "Noto Serif"
+                    assert round_tripped.roles.serif.family == "Gelasio"
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
                     assert ov.family == "Noto Sans"
@@ -350,6 +354,11 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.roles.mono.feature_settings is None
                 elif builtin_id == "hanken":
                     assert round_tripped.roles.serif.family == "Charis SIL"
+                    assert round_tripped.roles.mono.feature_settings is None
+                elif builtin_id == "plex":
+                    assert round_tripped.roles.sans.family == "IBM Plex Sans"
+                    assert round_tripped.roles.serif.family == "IBM Plex Serif"
+                    assert round_tripped.roles.mono.family == "IBM Plex Mono"
                     assert round_tripped.roles.mono.feature_settings is None
 
             # Invalid fontset schema returns 422 with structured error list.

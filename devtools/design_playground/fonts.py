@@ -1117,18 +1117,20 @@ MONO_OPTIONS: list[FontOption] = [
     },
     {
         "id": "ibm-plex-mono",
-        "label": "IBM Plex Mono (Fontsource)",
-        "stack": f'"IBM Plex Mono PG", {PLATFORM_MONO_STACK}',
+        "label": "IBM Plex Mono (400–700)",
+        "stack": f'"IBM Plex Mono", {PLATFORM_MONO_STACK}',
         "fallback": PLATFORM_MONO_STACK,
-        "source": "cdn",
-        "probe": "IBM Plex Mono PG",
-        "google_css": None,
-        "faces": _fs_static("ibm-plex-mono", (400, 500, 600, 700)),
+        "source": "google",
+        "probe": "IBM Plex Mono",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;"
+            "1,400;1,600&display=swap"
+        ),
         "variable_weight": False,
         "popular": True,
         "license": "OFL-1.1",
         "metrics": {"advance": 0.6, "cap": 0.698, "xHeight": 0.516},
-        "note": "IBM Plex technical mono (400–700).",
+        "note": "IBM Plex technical mono (400–700) with true italic (9.0°).",
     },
     {
         "id": "fira-code",
