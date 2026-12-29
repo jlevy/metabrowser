@@ -109,6 +109,21 @@ const BUTTON_SOURCE = `(slot) => {
   const button = slot ? slot.querySelector(':scope > .counterpart') : null;
   if (!button) return { button: null, hooks: null, buttonInks: null, want: null, markBox: null };
   const round = (n) => Math.round(n * 100) / 100;
+  const svgInkMid = (svg) => {
+    if (!svg) return null;
+    const b = svg.getBBox();
+    const vb = svg.viewBox.baseVal;
+    const r = svg.getBoundingClientRect();
+    const tf = getComputedStyle(svg).transform;
+    if (tf && tf !== 'none') {
+      const m = new DOMMatrix(tf);
+      const cx = b.x + b.width / 2 - (vb.x + vb.width / 2);
+      const cy = b.y + b.height / 2 - (vb.y + vb.height / 2);
+      const rcy = m.b * cx + m.d * cy;
+      return round(r.top + r.height / 2 + rcy * (r.height / vb.height));
+    }
+    return round(r.top + (b.y + b.height / 2 - vb.y) * (r.height / vb.height));
+  };
   const box = (el) => {
     if (!el) return null;
     const r = el.getBoundingClientRect();
@@ -132,6 +147,8 @@ const BUTTON_SOURCE = `(slot) => {
   return {
     button: box(group),
     markBox: box(button.querySelector('.counterpart-mark svg')),
+    markInkMid: svgInkMid(button.querySelector('.counterpart-mark svg')),
+    chevInkMid: svgInkMid(button.querySelector('.counterpart-more svg')),
     hooks: {
       root: button.hasAttribute('data-view-on-github'),
       label: open ? open.getAttribute('aria-label') : null,
@@ -261,6 +278,23 @@ const READ = `(() => {
     probe.remove();
     return round(y);
   };
+  const exMid = (el, atStart) => {
+    if (!el) return null;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'display:inline-block;vertical-align:baseline;width:0;height:1ex';
+    if (atStart) el.prepend(probe);
+    else el.append(probe);
+    const r = probe.getBoundingClientRect();
+    probe.remove();
+    return round(r.bottom - r.height / 2);
+  };
+  const svgInkMid = (svg) => {
+    if (!svg) return null;
+    const b = svg.getBBox();
+    const vb = svg.viewBox.baseVal;
+    const r = svg.getBoundingClientRect();
+    return round(r.top + (b.y + b.height / 2 - vb.y) * (r.height / vb.height));
+  };
   const title = q('.view-header-title');
   const group = title ? title.parentElement : null;
   const line = q('.view-header-line');
@@ -307,11 +341,14 @@ const READ = `(() => {
     standingRowHeight: q('.view-header-standing') ? parseFloat(style(q('.view-header-standing')).minHeight) : 0,
     icon: box(q('.view-header-icon')),
     iconGlyph: box(q('.view-header-icon svg')),
+    iconInkMid: svgInkMid(q('.view-header-icon svg')),
     group: box(group),
     title: box(title),
     titleText: title ? title.textContent : null,
     titleTextRects: textRects,
     titleLines: textLines,
+    titleFirstExMid: exMid(title, true),
+    titleLastExMid: exMid(title, false),
     // The title's line height, which the heading row's first line is.
     titleLineHeight: title ? parseFloat(style(title).lineHeight) : null,
     // Cut short: an ellipsis, or a box whose text runs past it.

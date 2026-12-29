@@ -1162,6 +1162,9 @@ export function mountIssuePage(container, ctx, mb) {
   const { row: stateRow, details: stateDetails } = meta;
 
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // One title-row wrapper for the page's lifetime so header repaints update children in place
+  // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
+  const titleRow = h("div", { class: "github-pull-title-row" });
   const stickySlot = h("div", { class: "github-sticky-slot" });
   const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
@@ -1505,8 +1508,9 @@ export function mountIssuePage(container, ctx, mb) {
         statusLine.failed(statusRow, Boolean(model.failure));
         statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
+        placeChildren(titleRow, [heading, counterpartCorner]);
         /** @type {HTMLElement[]} */
-        const parts = [heading, counterpartCorner];
+        const parts = [titleRow];
         if (seed !== null) {
           placeChildren(openedRow, [
             issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
@@ -1636,8 +1640,9 @@ export function mountIssuePage(container, ctx, mb) {
     statusLine.failed(statusRow, Boolean(model.failure && !model.failureHold));
     statusRow.hidden = !statusMsg && end.childNodes.length === 0;
 
+    placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [heading, counterpartCorner, openedRow, stateRow];
+    const headerChildren = [titleRow, openedRow, stateRow];
     if (issue.labels.length > 0) {
       headerChildren.push(labelsRow);
     }

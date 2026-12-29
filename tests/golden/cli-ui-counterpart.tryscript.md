@@ -76,7 +76,7 @@ $ node tests/dom/counterpart-session.js
                 "tag": "span",
                 "class": "counterpart-mark",
                 "aria-hidden": "true",
-                "html": "<svg viewBox=\"-1.5 -1.5 19 19\" fill=\"currentColo…"
+                "html": "<svg viewBox=\"-1.5 -1.75 19 19\" fill=\"currentCol…"
               }
             ]
           },

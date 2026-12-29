@@ -124,10 +124,20 @@ public nonisolated enum RootMark: String, CaseIterable, Sendable {
         }
     }
 
+    /// The SVG `viewBox` origin that centers each glyph's ink vertically in its 24-point box,
+    /// matching `static/source-kind-glyphs.json` and `static/icons.js`.
+    public var viewBox: String {
+        switch self {
+        case .folder, .plainFolder: "0 -0.5 24 24"
+        case .gitCheckout: "0 0.5 24 24"
+        case .mirror: "0 0 24 24"
+        }
+    }
+
     /// The glyph as a standalone SVG document, with the stroke Lucide's glyphs share
     /// (`SA` in `static/icons.js`) in black, which a template image reads as its shape.
     public var svg: String {
-        let open = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" "#
+        let open = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="\#(viewBox)" fill="none" "#
             + #"stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#
         return open + markup + "</svg>"
     }

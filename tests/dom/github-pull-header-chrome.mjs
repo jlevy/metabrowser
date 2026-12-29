@@ -3047,8 +3047,8 @@ async function main() {
               }
               check(`${where}: the pane does not scroll sideways`, !read.paneScrolls);
               check(
-                `${where}: both link and chevron are muted at rest with no fill`,
-                states.open.ink === want.muted &&
+                `${where}: link uses primary text ink and chevron is muted at rest with no fill`,
+                states.open.ink === want.text &&
                   states.more.ink === want.muted &&
                   states.open.fill === "rgba(0, 0, 0, 0)" &&
                   states.more.fill === "rgba(0, 0, 0, 0)",

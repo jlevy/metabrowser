@@ -229,7 +229,10 @@ const MEASURE = `(width) => {
       view: view ? { left: box(view).left, right: box(view).right, top: box(view).top } : null,
       chooser: chooser ? { right: box(chooser).right, top: box(chooser).top } : null,
       nameToStats: statsText.left - nameText.right,
-      statsToView: viewText && viewText.top === statsText.top ? viewText.left - statsText.right : null,
+      statsToView:
+        viewText && Math.abs(viewText.top - statsText.top) < ${TOLERANCE_PX}
+          ? viewText.left - statsText.right
+          : null,
       basis: parseFloat(getComputedStyle(host).getPropertyValue("--diff-file-lead-basis")),
     };
   });

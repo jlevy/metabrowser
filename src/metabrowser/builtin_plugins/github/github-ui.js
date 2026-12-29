@@ -830,7 +830,7 @@ export function minimizedDisclosure(reason, content) {
       : "minimized";
   return h("details", { class: "github-minimized-disclosure" }, [
     h("summary", { class: "fold-expander disclosure-toggle github-minimized-summary" }, [
-      `This comment was hidden as ${normalized}.`,
+      h("span", {}, [`This comment was hidden as ${normalized}.`]),
     ]),
     h("div", { class: "github-minimized-body" }, [content]),
   ]);

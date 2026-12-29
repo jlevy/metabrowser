@@ -196,7 +196,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder-dot
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -218,7 +218,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder-git-2
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -261,7 +261,7 @@ icon_catalog:
       family: lucide
       id: folder-dot
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     stroke_width: 2
   - id: folderGit2
     table: source-kinds
@@ -278,7 +278,7 @@ icon_catalog:
       family: lucide
       id: folder-git-2
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     stroke_width: 2
   - id: folderCloud
     table: source-kinds
@@ -309,7 +309,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -332,7 +332,7 @@ icon_catalog:
       family: lucide
       id: folder
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     stroke_width: 2
   - id: gitPullRequest
     table: git-and-github-objects
@@ -502,7 +502,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: message-square
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -528,10 +528,10 @@ icon_catalog:
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
-      x: 2.0
+      x: 3.0
       y: 3.0
-      width: 20.0
-      height: 19.0
+      width: 19.0
+      height: 18.0
   - id: listTodo
     table: git-and-github-objects
     source: Plugin
@@ -569,7 +569,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: check-check
-    view_box: 0 0 24 24
+    view_box: 0 -0.25 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -577,8 +577,8 @@ icon_catalog:
       y: 6.0
       width: 20.0
       height: 11.5
-    optical_notes: Wide Lucide double-check (20x11.5 in 24x24, y center 11.75); canonical
-      Lucide path preserved.
+    optical_notes: Wide Lucide double-check (20x11.5 in 24x24, viewBox min-y -0.25
+      centers y at 11.75); canonical Lucide path preserved.
   - id: gitMergeConflict
     table: git-and-github-objects
     source: Plugin
@@ -1035,14 +1035,14 @@ icon_catalog:
       page'
     defined_in:
     - static/plugin-sdk-views.js
-    ink: '`--muted` at rest (`--text` on hover/focus) on View on GitHub; the link’s elsewhere'
+    ink: '`--text` on View on GitHub; the link’s elsewhere'
     size: '`--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`)'
     usages:
     - git-and-github-objects
     upstream:
       family: octicon
       id: mark-github-16
-    view_box: -1.5 -1.5 19 19
+    view_box: -1.5 -1.75 19 19
     render_mode: fill
     stroke_width: null
     ink_bounds:
@@ -1157,7 +1157,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: star
-    view_box: 0 0 24 24
+    view_box: 0 -0.46 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -2041,7 +2041,7 @@ icon_catalog:
       id: check
     render_mode: stroke
     stroke_width: 2.5
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     ink_bounds:
       x: 4.0
       y: 6.0
@@ -2255,7 +2255,7 @@ icon_catalog:
       family: bespoke
       id: serif
       label: KPress `serif`
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
