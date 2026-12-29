@@ -11,6 +11,7 @@ from metabrowser.fonts.cache import (
     pull_fontset,
     read_manifest,
     remove_fontset,
+    save_fontset_yaml,
     sweep_unreferenced_blobs,
     write_font_cache_file,
 )
@@ -111,6 +112,7 @@ __all__ = [
     "read_bounded_file_bytes",
     "read_manifest",
     "remove_fontset",
+    "save_fontset_yaml",
     "sweep_unreferenced_blobs",
     "validate_fontset_text",
     "write_font_cache_file",

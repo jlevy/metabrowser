@@ -506,7 +506,7 @@ def compile_fontset_css(
 
     # Optional H1-H6 heading layer rules. When omitted, still bind prose_headings to
     # KPress's prose heading levels so live edits to weights.prose_headings take effect
-    # while leaving Clean's stock 400 defaults visually unchanged.
+    # while leaving KPress's stock 400 defaults visually unchanged.
     heading_items = fontset.headings.items()
     if heading_items:
         for level, spec in heading_items:

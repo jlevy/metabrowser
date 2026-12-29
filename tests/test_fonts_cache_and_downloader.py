@@ -663,3 +663,17 @@ def test_pull_downloads_role_glyph_overrides_and_records_override_index(tmp_path
     assert ov_faces[0].role == "sans"
     assert ov_faces[0].unicode_range == "U+0030-0039"
     assert ov_faces[0].sha256 == hashlib.sha256(ov_blob).hexdigest()
+
+    # Overwriting that cached ID with a delivery=system fontset removes its stale manifest
+    # and sweeps all orphaned blobs atomically.
+    sys_override = load_builtin_fontset("system").model_copy(update={"id": "hyper-local"})
+    sys_res = pull_fontset(
+        sys_override,
+        cache_root=cache_root,
+        materialize_installed=True,
+        overwrite_installed=True,
+    )
+    assert sys_res.status == "system"
+    assert read_manifest(cache_root, "hyper-local") is None
+    assert len(sys_res.swept_blobs) == 3
+    assert list((cache_root / "fonts/blobs").glob("*.woff2")) == []

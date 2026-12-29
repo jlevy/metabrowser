@@ -402,6 +402,28 @@ def _materialize_installed_unlocked(
     return base / rel
 
 
+def save_fontset_yaml(
+    fontset: Fontset,
+    *,
+    cache_root: Path | None = None,
+    source_yaml_text: str | None = None,
+) -> Path:
+    """Atomically write ``fonts/installed/<id>.fontset.yml`` under the cache locks.
+
+    Removes sibling ``.fontset.yaml`` / ``.fontset.json`` files via verified ``dir_fd``
+    regular-file unlinks and ensures ``CACHEDIR.TAG`` exists on the cache root.
+    """
+
+    base = _ensure_cache_root_tag(cache_root)
+    with _fontset_pull_lock(base, fontset.id), _store_lock(base):
+        return _materialize_installed_unlocked(
+            base,
+            fontset,
+            source_yaml_text=source_yaml_text,
+            overwrite_installed=True,
+        )
+
+
 def pull_fontset(
     fontset: Fontset,
     *,
@@ -423,8 +445,10 @@ def pull_fontset(
 
     if fontset.delivery == "system":
         installed: Path | None = None
+        swept: tuple[str, ...] = ()
         if materialize_installed and overwrite_installed:
             base = _ensure_cache_root_tag(cache_root)
+            manifests_rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}"
             with _fontset_pull_lock(base, fontset.id), _store_lock(base):
                 installed = _materialize_installed_unlocked(
                     base,
@@ -432,6 +456,8 @@ def pull_fontset(
                     source_yaml_text=source_yaml_text,
                     overwrite_installed=True,
                 )
+                if _unlink_regular_in_dir(base, manifests_rel, f"{fontset.id}.yml"):
+                    swept = _sweep_unreferenced_blobs_unlocked(base)
         return PullResult(
             fontset_id=fontset.id,
             status="system",
@@ -440,6 +466,7 @@ def pull_fontset(
             face_count=0,
             manifest_path=None,
             installed_path=installed,
+            swept_blobs=swept,
         )
 
     base = _ensure_cache_root_tag(cache_root)
