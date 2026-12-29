@@ -177,6 +177,34 @@ try {
     ]`),
     [2, 0],
   );
+  // Document cards collapse outer terminal margins against the references box while preserving
+  // a 12px gap between consecutive documents and stripping inner `.diff-root > .diff-file` margins.
+  same(
+    "document cards collapse outer margins and strip inner .diff-file vertical margins",
+    await evaluate(`(() => {
+      const docs = [...document.querySelectorAll(".github-pull-guide-step:not(.github-pull-guide-incoming) .github-pull-guide-document")];
+      return {
+        firstTop: getComputedStyle(docs[0]).marginTop,
+        firstBottom: getComputedStyle(docs[0]).marginBottom,
+        lastTop: getComputedStyle(docs[1]).marginTop,
+        lastBottom: getComputedStyle(docs[1]).marginBottom,
+        innerMargins: docs.map((d) => {
+          const cs = getComputedStyle(d.querySelector(".diff-root > .diff-file"));
+          return [cs.marginTop, cs.marginBottom];
+        }),
+      };
+    })()`),
+    {
+      firstTop: "0px",
+      firstBottom: "12px",
+      lastTop: "12px",
+      lastBottom: "0px",
+      innerMargins: [
+        ["0px", "0px"],
+        ["0px", "0px"],
+      ],
+    },
+  );
   same(
     "its Markdown document is Docs' drawing of the file",
     await drawn(DOCUMENT("docs/new.md"), "docs/new.md"),

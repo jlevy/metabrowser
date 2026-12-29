@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from devtools.check_ci import (
+    check_macos_webkit_stylesheet_triggers,
     expressions,
     interpreters,
     jobs,
@@ -975,3 +976,24 @@ def test_the_nightly_keeps_ci_yml_s_interpreter_and_limit(
     nightly = NIGHTLY_TEXT[:at] + new + NIGHTLY_TEXT[at + len(old) :]
 
     assert message in verify(_repository(tmp_path, nightly=nightly))
+
+
+def test_macos_app_workflow_triggers_every_webkit_layout_stylesheet(tmp_path: Path) -> None:
+    """Every stylesheet loaded by HeaderLayoutWebKitTests triggers macos-app.yml on push and PR."""
+
+    assert check_macos_webkit_stylesheet_triggers(ROOT) == []
+
+    workflow_rel = Path(".github/workflows/macos-app.yml")
+    test_rel = Path("apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift")
+    (tmp_path / workflow_rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / test_rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / test_rel, tmp_path / test_rel)
+    original = (ROOT / workflow_rel).read_text(encoding="utf-8")
+    broken = original.replace('      - "src/metabrowser/builtin_plugins/diff/styles.css"\n', "", 1)
+    (tmp_path / workflow_rel).write_text(broken, encoding="utf-8")
+
+    errors = check_macos_webkit_stylesheet_triggers(tmp_path)
+    assert any(
+        "on.push.paths is missing 'src/metabrowser/builtin_plugins/diff/styles.css'" in e
+        for e in errors
+    )

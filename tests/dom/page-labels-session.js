@@ -102,6 +102,7 @@ preview.children.set(":scope > .view-header", file);
 for (const name of [
   "navigation.js",
   "pull-route.js",
+  "issue-route.js",
   "formatters.js",
   "plugin-sdk-views.js",
   "icons.js",
@@ -169,6 +170,29 @@ commit(":scope > .pull-request-list-host", new Element());
 show("empty pulls host waits for mounted page");
 commit(":scope > .pull-request-list-host > .github-pulls-page", new Element());
 show("pulls overview and filter");
+address("/pulls?q=crash");
+show("pulls overview with search query");
+
+const issue = new Element();
+const issueHost = new Element({ class: "content-body issue-host github-pull github-issue-page" });
+issue.closest = () => issueHost;
+issue.children.set(".github-pull-title-text", new Element({}, "Fix overview return"));
+issue.children.set(".github-pull-number", new Element({}, "#42"));
+const issueState = new Element({ "data-state": "completed" });
+issue.children.set(".github-issue-state-icon", issueState);
+address("/issue/42", "popstate");
+commit(
+  ":scope > .issue-host > .page-header .github-pull-title, :scope > .github-issue-page > .page-header .github-pull-title",
+  issue,
+);
+show("issue commits with its completed icon and number context");
+issueState.attributes["data-state"] = "not_planned";
+observer([{ target: preview }]);
+show("issue updates to not_planned icon");
+
+address("/issues?state=closed&q=crash", "popstate");
+commit(":scope > .issue-list-host", new Element());
+show("issues overview with filter and search query");
 
 history.state = { gitLanding: true };
 preview.dataset.previewOwner = "git";

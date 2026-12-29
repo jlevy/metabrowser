@@ -196,7 +196,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder-dot
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -218,7 +218,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder-git-2
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -261,7 +261,7 @@ icon_catalog:
       family: lucide
       id: folder-dot
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     stroke_width: 2
   - id: folderGit2
     table: source-kinds
@@ -278,7 +278,7 @@ icon_catalog:
       family: lucide
       id: folder-git-2
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     stroke_width: 2
   - id: folderCloud
     table: source-kinds
@@ -309,7 +309,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: folder
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -332,7 +332,7 @@ icon_catalog:
       family: lucide
       id: folder
     render_mode: stroke
-    view_box: 0 0 24 24
+    view_box: 0 -0.5 24 24
     stroke_width: 2
   - id: gitPullRequest
     table: git-and-github-objects
@@ -502,7 +502,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: message-square
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -528,10 +528,10 @@ icon_catalog:
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
-      x: 2.0
+      x: 3.0
       y: 3.0
-      width: 20.0
-      height: 19.0
+      width: 19.0
+      height: 18.0
   - id: listTodo
     table: git-and-github-objects
     source: Plugin
@@ -569,7 +569,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: check-check
-    view_box: 0 0 24 24
+    view_box: 0 -0.25 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -577,8 +577,8 @@ icon_catalog:
       y: 6.0
       width: 20.0
       height: 11.5
-    optical_notes: Wide Lucide double-check (20x11.5 in 24x24, y center 11.75); canonical
-      Lucide path preserved.
+    optical_notes: Wide Lucide double-check (20x11.5 in 24x24, viewBox min-y -0.25
+      centers y at 11.75); canonical Lucide path preserved.
   - id: gitMergeConflict
     table: git-and-github-objects
     source: Plugin
@@ -1035,14 +1035,14 @@ icon_catalog:
       page'
     defined_in:
     - static/plugin-sdk-views.js
-    ink: '`--muted` at rest (`--text` on hover/focus) on View on GitHub; the link’s elsewhere'
+    ink: '`--text` on View on GitHub; the link’s elsewhere'
     size: '`--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`)'
     usages:
     - git-and-github-objects
     upstream:
       family: octicon
       id: mark-github-16
-    view_box: -1.5 -1.5 19 19
+    view_box: -1.5 -1.75 19 19
     render_mode: fill
     stroke_width: null
     ink_bounds:
@@ -1157,7 +1157,7 @@ icon_catalog:
     upstream:
       family: lucide
       id: star
-    view_box: 0 0 24 24
+    view_box: 0 -0.46 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -1782,6 +1782,42 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: symbol
+  - id: smallcircle.filled.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: An open issue or Issues overview in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: checkmark.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A completed closed issue in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: circle.slash
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A closed not-planned issue in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
   - id: square.3.layers.3d
     table: ui-chrome-and-actions
     source: SF Symbol
@@ -2023,6 +2059,30 @@ icon_catalog:
       width: 18.0
       height: 18.0
     view_box: 0 0 24 24
+  - id: .chip-group[data-select]:not([data-check="off"]) > .chip::before
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: 'Selected-state check mark inside `.chip-group[data-select]` and `.chip-toggle`
+      selection chips, in a budgeted leading slot (`opacity: 0` when unselected, `1`
+      when selected; disabled by `showCheck: false` / `data-check="off"`)'
+    defined_in:
+    - static/styles.css
+    ink: '`--link` via `currentcolor` (`CanvasText` in forced colors)'
+    size: '`--chip-check-size`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: check
+    render_mode: stroke
+    stroke_width: 2.5
+    view_box: 0 -0.5 24 24
+    ink_bounds:
+      x: 4.0
+      y: 6.0
+      width: 16.0
+      height: 11.0
   - id: copy
     table: ui-chrome-and-actions
     source: Registry
@@ -2231,7 +2291,7 @@ icon_catalog:
       family: bespoke
       id: serif
       label: KPress `serif`
-    view_box: 0 0 24 24
+    view_box: 0 0.5 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
@@ -2267,10 +2327,11 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: eager
-    meaning: The parent folder, in the parent navigation button
+    meaning: The parent folder or overview page, in the parent navigation button
     defined_in:
     - static/view-header.js
     - builtin_plugins/folder/treemap.js
+    - builtin_plugins/github/github-ui.js
     ink: '`--muted`'
     size: '`--ui-small-font-size`'
     usages:

@@ -597,6 +597,11 @@ $ node tests/dom/pulls-nav-session.js
         ]
       },
       {
+        "a filter chosen at a filtered list keeps query params": [
+          "pushed /pulls?state=closed&q=crash&label=bug&density=compact"
+        ]
+      },
+      {
         "a filter chosen on a pull request's page is the panel's": []
       },
       {

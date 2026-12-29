@@ -609,8 +609,9 @@ const LAYOUT_PROJECTION_BATCH_FILES = 100;
 export const SPLIT_MIN_WIDTH_EM = 44;
 const FILE_BORDER_PX = 2;
 // How much more room going back to Split takes. Drawing the other layout changes the page's
-// height, and so whether the pane has a scrollbar, which takes width: 11 px in the same
-// Chrome. With no margin, a pane within that of the limit could flip for as long as it stayed.
+// height, and so whether the pane has a scrollbar, which takes width (--scrollbar-width in
+// Chromium and WebKit, up to ~15 px on classic OS scrollbars). With no margin, a pane within
+// that of the limit could flip for as long as it stayed.
 export const SPLIT_RETURN_MARGIN_PX = 20;
 const SPLIT_TOO_NARROW_TIP =
   "Too narrow for Split, so this shows Unified. Choose Split to scroll sideways.";
@@ -1365,6 +1366,58 @@ export function createFileState(change, patch, api, body, unfold = false, gaps =
 }
 
 /**
+ * Compute the digit budget for a file body's line-number gutter (minimum 4, expanding
+ * automatically for 5+ digit files so leading digits never crowd the add/del bar; mb-3fot).
+ *
+ * @param {FileViewState} state
+ * @returns {number}
+ */
+export function lineNumberDigits(state) {
+  let maxLine = 0;
+  for (const hunk of state.renderModel.hunks) {
+    const oldEnd = (hunk.oldStart ?? 0) + Math.max(0, (hunk.oldCount ?? 0) - 1);
+    const newEnd = (hunk.newStart ?? 0) + Math.max(0, (hunk.newCount ?? 0) - 1);
+    if (oldEnd > maxLine) {
+      maxLine = oldEnd;
+    }
+    if (newEnd > maxLine) {
+      maxLine = newEnd;
+    }
+    for (const line of hunk.lines) {
+      if (line.oldNumber !== null && line.oldNumber > maxLine) {
+        maxLine = line.oldNumber;
+      }
+      if (line.newNumber !== null && line.newNumber > maxLine) {
+        maxLine = line.newNumber;
+      }
+    }
+  }
+  if (state.full.rows !== null && state.full.rows.length > maxLine) {
+    maxLine = state.full.rows.length;
+  }
+  // Scan materialized gap lines (not `gapLines.lineCount`, which reflects whole-file length
+  // even when only an early upward gap is open) so trailing gap expansion past 9,999 widens
+  // the gutter across incremental fills and later layout reprojections (mb-4y7j).
+  for (const line of state.gapLines?.byNumber?.values() ?? []) {
+    if (line.oldNumber !== null && line.oldNumber > maxLine) {
+      maxLine = line.oldNumber;
+    }
+    if (line.newNumber !== null && line.newNumber > maxLine) {
+      maxLine = line.newNumber;
+    }
+  }
+  return Math.max(4, String(maxLine).length);
+}
+
+/**
+ * Sync the file body's `--diff-line-number-digits` CSS variable with its widest rendered line.
+ * @param {FileViewState} state
+ */
+function syncLineNumberDigits(state) {
+  state.body.style?.setProperty?.("--diff-line-number-digits", String(lineNumberDigits(state)));
+}
+
+/**
  * Render one active projection from cached source and token facts.
  * @param {FileViewState} state
  * @param {Projection} layout
@@ -1381,6 +1434,7 @@ export function renderFileBody(state, layout) {
     "diffMount:fileProjection",
     () => {
       state.body.replaceChildren();
+      syncLineNumberDigits(state);
       state.textHosts = [];
       state.drawn = layout;
       if (state.gapLines.refused) {
@@ -2325,6 +2379,7 @@ function renderGapFold(state, gap, toward, detail, renderRow, parent) {
     const draw = () => {
       // What it drew before, a loading box among it, goes in the same change.
       cancel();
+      syncLineNumberDigits(state);
       own = records.length;
       if (rest !== null) {
         step = renderGapFold(state, rest, toward, "", renderRow, view);

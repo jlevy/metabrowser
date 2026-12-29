@@ -19,8 +19,8 @@ tests named beside each primitive.
 The page is a header, a [tab bar](../../design-system.md#the-tab-bar), and a body, in
 that order; native stack navigation is part of the header.
 The header is a [page header](../../design-system.md#page-headers), as a commit’s
-summary is: the title, then the row of ages, which ends in the stack chip, the author’s
-row, the branches, the labels, the status line while it has something to say, and the
+summary is: the title, then the row of ages, which ends in the stack chip, the labels,
+the author’s row, the branches, the status line while it has something to say, and the
 Diff summary, every line under the title at the body size and one gap under the one
 before. It shares the title, the author, the age, and the Diff summary with a commit’s
 page, in that order, and keeps the state, the branches, the labels, the stack chip, and
@@ -37,10 +37,11 @@ icon at the title’s font size.
 The text wraps under its first line while the icon stays beside the first line, to two
 lines at most, and one cut short there carries the whole of it in its tooltip.
 The title is as tall as its own lines.
-The state and ages sit `--page-title-gap` below it, followed by the author and branches
-([Page Headers](../../design-system.md#page-headers)). A two-line title puts the tab bar
-one line lower. The cold page’s title is the Pulls tab’s row for the pull request where
-the list has one, icon, text, and number, so it takes the record’s lines.
+The state and ages sit `--page-title-gap` below it, followed by any labels, the author,
+and the branches ([Page Headers](../../design-system.md#page-headers)). A two-line title
+puts the tab bar one line lower.
+The cold page’s title is the Pulls tab’s row for the pull request where the list has
+one, icon, text, and number, so it takes the record’s lines.
 Where the list has none it is “Pull request #7”, held at two lines, the most a record’s
 title takes, and a record that lands after the cold page was seen keeps those two lines
 on that page, so it lands moving nothing; a one-line title then has an empty second line
@@ -66,14 +67,14 @@ widest verdict, or its glyph alone in a narrow row
 Browse code, and ends in the stack chip’s slot (see native stack navigation below), one
 line at a chip’s height whose ages are cut short at their end, the links after them
 whole down to 420 px, or 560 px beside two stacks’ chips, below which they are clipped
-at the row’s end; the author’s row is one line with the author and the sentence,
-followed by a progress or connectivity note when needed; where that row has no room
-left, the note leaves it first, whole, and then the sentence is cut short at its end,
-the action first and then the author, never moved or wrapped; the branches have the line
-under it to themselves, one line in every state, their names cut short rather than
-wrapping it; a pull request with labels has a row of them, one line at a label’s height,
-and one with none has no labels row and no gap for it; and a cold page keeps every row,
-empty, at its height.
+at the row’s end; a pull request with labels has a row of them directly below the row of
+ages, one line at a label’s height, and one with none has no labels row and no gap for
+it; the author’s row is one line with the author and the sentence, followed by a
+progress or connectivity note when needed; where that row has no room left, the note
+leaves it first, whole, and then the sentence is cut short at its end, the action first
+and then the author, never moved or wrapped; the branches have the line under it to
+themselves, one line in every state, their names cut short rather than wrapping it; and
+a cold page keeps every row, empty, at its height.
 The notice is muted after a muted dot, at the sentence’s size.
 In steady state the author’s row ends with the author’s sentence.
 The navigation’s Refresh tooltip reports when the displayed record was fetched and shows
@@ -483,12 +484,18 @@ read ahead and kept.
 
 ### Label Colors
 
-**A label is colored exactly as github.com colors it, in our chip’s box.** GitHub gives
-each label a color, six hex digits, and a description, and a reader who knows a
-repository’s labels by their colors on github.com should find the same colors here.
-Colored and neutral chips share the same
-[compact box](../../design-system.md#chip-sizes) and `--ui-small-font-size`. The header
-reserves that box’s height while waiting for labels.
+**A label is colored exactly as github.com colors it, in a standard status badge’s
+box.** GitHub gives each label a color, six hex digits, and a description, and a reader
+who knows a repository’s labels by their colors on github.com should find the same
+colors here. Colored and neutral detail-page labels share `.file-header-badge`’s
+[standard badge box](../../design-system.md#chip-sizes) (`--badge-height`,
+`--badge-padding-inline`, `--weight-bold`, `--radius-chrome`) and
+`--ui-small-font-size`, and sit directly below the status/ages row (`[ Open ]`) on pull
+request, issue, and stack headers.
+Pull-request and stack headers reserve `--page-header-row-height` for
+`.github-pull-labels` while waiting for labels on a cold load.
+Dense `/pulls` and `/issues` overview rows opt into `.github-pull-label-compact`
+(`--compact-chip-height`).
 
 The colors are github.com’s own formula, read from its stylesheets (its global
 `.hx_IssueLabel` and Primer React’s `.prc-Token-IssueLabel`, which agree, on
@@ -1212,17 +1219,29 @@ the staged `{ ready, activate, cancelPending, dispose }` handoff lifecycle throu
 `static/pull-route.js` and `static/issue-route.js` so switching across tabs produces no
 blank frames or redundant reloads.
 
-Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with
-live Open / Closed / All `.tab-btn` filters (carrying the canonical counts so unfiltered
-`.view-header-line` stays non-duplicative and speaks only for filtered matching counts
-or delayed refresh status) and the View on GitHub button after the title, and mounts its
-rows through `mb.objects.mountList` (`static/object-list.js`). Each `/pulls` wide row
-displays the state icon, title (`mb.titleNodes`), pull request number, actor identity
-(`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched
-from `GET labels` when uncolored labels appear), updated age (`mb.ageLabel`), and
-reserved trailing slots for `changes` (`mb.changeLineNodes`) and `readiness`
-(`readinessIcon`) facets that fill in place without moving layout or replacing avatar
-DOM nodes ([Object Data Model](arch-object-model.md)).
+Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with a
+clickable `owner/repo` eyebrow crumb linking to `/view/`, sentence-case title
+(`"Pull requests"` or `"Issues"`), live Open / Closed / All `.tab-btn` filters (carrying
+the canonical counts so unfiltered `.view-header-line` stays non-duplicative and speaks
+only for filtered matching counts or delayed refresh status), and the View on GitHub
+button after the title, and mounts its rows through `mb.objects.mountList`
+(`static/object-list.js`, relying on the delayed skeleton during pending loads).
+Whenever `/pulls` or `/issues` holds the main pane,
+`url.state === page.state === sidebar.state` holds across both surfaces: toggling
+`Open`, `Closed`, or `All` in either the sidebar toolbar or `.view-header-tabs`
+preserves active `?q=`, facets, sort, order, and `?density=` query parameters.
+Detail pages (`/pull/<n>`, `/stack/<n>`, and `/issue/<n>`) mount the shared
+`.view-header-eyebrow` breadcrumb (`detailEyebrow` in `github-ui.js`:
+`[↑] owner/repo / Pull requests /` or `[↑] owner/repo / Issues /`) outside
+`.github-pull-cold` so its divider rule aligns with `.app-header` on frame 0 and `U`
+(`header.parent`) navigates up to the matching overview list even when the navigation
+pane is hidden. Each `/pulls` wide row displays the state icon, title (`mb.titleNodes`),
+pull request number, actor identity (`mb.actorIdentity`), `head → base` merge refs
+(`mb.mergeRefs`), labels (lazily enriched from `GET labels` when uncolored labels
+appear), updated age (`mb.ageLabel`), and reserved trailing slots for `changes`
+(`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill in place
+without moving layout or replacing avatar DOM nodes
+([Object Data Model](arch-object-model.md)).
 
 **Under a filter the page shows a window of the saved list, read beside the list.** With
 a search, a facet filter, or an order the reader chose, its rows are the server’s answer
@@ -1434,6 +1453,17 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   No one branch holds a stack, the page reads the stack on its own poll, and the page is
   the stack the chip would open; the row ends in the chip’s hidden strut (`rowStrut`),
   so it is as tall as a pull request’s.
+- **Labels:** adapted, placed directly below the row of ages.
+  Every label a member carries, top first, each once by its name, in a pull request’s
+  chips (`labelChip`); a label read from a cached list row alone has no color or
+  description, and is the neutral chip until a record gives it one (`labels`). The
+  answer says `null` while any member has neither a record nor a list row.
+  The row is decided at first paint from the labels the Pulls tab’s snapshot of the
+  stack names (`knownLabels`: the stacks route’s `labels`, each member’s record’s or
+  list row’s, by name), so a stack whose members carry none has no labels row from first
+  paint. Where the snapshot does not know every member’s labels the row is held a line
+  tall, empty, as a pull request’s is while its record is on its way, and an answer that
+  says the stack has none takes it away, as a pull request’s record does.
 - **Author’s row and its offline notice:** adapted.
   The pull request’s sentence (`actorSentence`), said of the stack (`stackSentence`):
   every member’s author, top first, each once and a comma between, then “wants to merge”
@@ -1452,17 +1482,6 @@ Each part of a pull request’s page, and what the stack’s page does with it:
 - **Branches:** kept. The merge the stack makes, the top member’s head → the stack’s
   base, in the shell’s merge refs, held a line tall until the stack’s answer names the
   head.
-- **Labels:** adapted.
-  Every label a member carries, top first, each once by its name, in a pull request’s
-  chips (`labelChip`); a label read from a cached list row alone has no color or
-  description, and is the neutral chip until a record gives it one (`labels`). The
-  answer says `null` while any member has neither a record nor a list row.
-  The row is decided at first paint from the labels the Pulls tab’s snapshot of the
-  stack names (`knownLabels`: the stacks route’s `labels`, each member’s record’s or
-  list row’s, by name), so a stack whose members carry none has no labels row from first
-  paint. Where the snapshot does not know every member’s labels the row is held a line
-  tall, empty, as a pull request’s is while its record is on its way, and an answer that
-  says the stack has none takes it away, as a pull request’s record does.
 - **Status notices:** adapted.
   Each condition has its own [notice box](../../design-system.md#notices): a failed
   read, a quiet change note after auto-following a newer comparison (with Show earlier

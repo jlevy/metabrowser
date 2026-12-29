@@ -83,6 +83,7 @@ import {
   botBadge,
   commitRef,
   describeLabel,
+  detailEyebrow,
   editedCue,
   h,
   holdLiftText,
@@ -97,6 +98,7 @@ import {
   pullAge,
   reactionsBar,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   safeInternalHref,
@@ -211,6 +213,7 @@ export {
   authorLabel,
   avatarUrl,
   describeLabel,
+  detailEyebrow,
   h,
   holdLiftText,
   isPlainClick,
@@ -223,6 +226,7 @@ export {
   RENDERED_PART_CHARS,
   RENDERED_PARTS,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   safeInternalHref,
@@ -5593,6 +5597,9 @@ const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
  */
 export function mountPullPage(container, ctx, mb) {
   const requests = createOperationalRequests(mb.errors);
+  // Disposing a page ends its work: a superseded page's requests are cancelled, whatever
+  // answer they were waiting for, and its listeners go with them.
+  const listening = new AbortController();
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
@@ -5721,10 +5728,11 @@ export function mountPullPage(container, ctx, mb) {
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   body.classList.add("github-detail-main");
   const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
+  const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(header, stickySlot, detailLayout, live);
+  container.replaceChildren(eyebrow.element, header, stickySlot, detailLayout, live);
 
   /** @type {PullEnvelope | null} */
   let latestEnvelope = null;
@@ -7183,6 +7191,10 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model @param {Set<string>} [changes] */
   function paintHeader(model, changes = new Set()) {
+    const repo = model.pull?.baseRepository ?? repoNameFromSource(latestEnvelope?.source ?? null);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     holdColdPage(model);
     /** @type {Element[]} */
     const children = [];
@@ -7276,7 +7288,22 @@ export function mountPullPage(container, ctx, mb) {
         stackColumn,
       ]);
       placeChildren(titleRow, [title, counterpartSlot]);
-      children.push(titleRow, openedRow, paintStateRow(pull), branchesRow);
+      children.push(titleRow, openedRow);
+      // The labels sit right below the status/ages row (`[ Open ]`, mb-fj2i) and take no
+      // row or gap if absent. They come with the record or core, so the row is decided
+      // with the record's first paint; a label's color and tooltip, which the repository's
+      // set may bring later, change no chip's box.
+      if (pull.labels.length > 0) {
+        placeChildren(
+          labelList,
+          headerPart("labels", pull.labels, () => pull.labels.map((label) => labelChip(label))),
+        );
+        children.push(labelsRow);
+        if (changes.has("labels")) {
+          highlightShownChange(labelsRow);
+        }
+      }
+      children.push(paintStateRow(pull), branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
         ["branches", branchesRow],
@@ -7284,20 +7311,6 @@ export function mountPullPage(container, ctx, mb) {
       ])) {
         if (changes.has(name)) {
           highlightShownChange(node);
-        }
-      }
-      // The labels follow the branches and take no row or gap if absent. They come
-      // with its record or core, so the row is decided with the record's first paint; a
-      // label's color and tooltip, which the repository's set may bring later, change no
-      // chip's box.
-      if (pull.labels.length > 0) {
-        placeChildren(
-          labelList,
-          headerPart("labels", pull.labels, () => pull.labels.map(labelChip)),
-        );
-        children.push(labelsRow);
-        if (changes.has("labels")) {
-          highlightShownChange(labelsRow);
         }
       }
     } else {
@@ -7337,7 +7350,7 @@ export function mountPullPage(container, ctx, mb) {
           stackColumn,
         ]);
         placeChildren(labelList, []);
-        children.push(openedRow, stateRow, branchesRow, labelsRow);
+        children.push(openedRow, labelsRow, stateRow, branchesRow);
       }
     }
     // Tier 1: when a cached pull request is already visible, ambient connectivity failures
@@ -10919,9 +10932,6 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  // Disposing a page ends its work: a superseded page's requests are cancelled, whatever
-  // answer they were waiting for, and its listeners go with them.
-  const listening = new AbortController();
   window.addEventListener?.(
     "metabrowser:pin-changed",
     () => {

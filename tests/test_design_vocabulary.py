@@ -362,6 +362,15 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
                 text("git-graph-meta", el("git-graph-age age-min")),
             ),
         ),
+        (
+            "Git history row",  # renderRow in git-panel.js
+            ".git-graph-meta",
+            el(
+                "git-graph-meta",
+                box("actor-identity actor-identity-icon-only", el("actor-avatar")),
+                text("git-graph-age age-min"),
+            ),
+        ),
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
@@ -451,12 +460,12 @@ def test_row_text_shares_one_baseline() -> None:
     # sits on the title's baseline as text does (docs/design-system.md, "View Headers"). No
     # flex baseline rule reaches either: an item holding only a pending skeleton, aligned
     # as a flex item, would sit the skeleton's bottom edge on the baseline.
-    # The title's button slot (`.view-header-end`) is neither row: a box in the title's run
-    # that holds the View on GitHub mark and no text, so it has no baseline to set on the
-    # title's and sits on the bottom of the title's line instead (static/styles.css).
-    # tests/dom/view-header-chrome.mjs measures it after the title, at its slot's height.
+    # The title's button slot (`.view-header-end`) sits on the title's x-height centerline via
+    # `vertical-align: middle`, and `.view-header-heading` uses `align-items: first baseline`
+    # solely to anchor `.view-header-icon`'s zero-width strut onto line 1's baseline (never
+    # the metadata line or pending skeleton, which stays inline inside `.view-header-title-group`).
     for selector, _is_items in rules:
-        if selector.startswith(".view-header-end"):
+        if selector.startswith(".view-header-end") or selector == ".view-header-heading":
             continue
         assert not re.search(r"\.(?:file-header|view-header)", selector), (
             f"{selector} aligns a view header's text to a baseline"
@@ -552,15 +561,16 @@ def test_branch_chips_are_bold_and_square() -> None:
 
 
 def test_badges_center_their_capitals_in_the_box_they_had() -> None:
-    """A badge trims its line to the capitals and the baseline, and centers what is left.
+    """A badge trims its line to its capital band via `--text-box-trim` and centers it.
 
     Core and GitHub status badges share `--badge-height` (20px) and `--badge-padding-inline`,
-    while compact badges opt into `--compact-chip-height` (16px).
+    while compact badges opt into `--compact-chip-height` (16px). All text-bearing chrome
+    trims via the single `--text-box-trim` (`trim-both cap alphabetic`) token.
     """
     shell = dict(_rules_of(STATIC / "styles.css"))
     base = shell[".file-header-badge"]
     assert base["display"] == "inline-block", "text-box trims a block container's line"
-    assert base["text-box"] == "trim-both cap alphabetic"
+    assert base["text-box"] == "var(--text-box-trim)"
     assert base["align-content"] == "center"
     assert base["white-space"] == "nowrap", "a fixed-height badge holds one line"
     assert base["padding"] == "0 var(--badge-padding-inline)" and "border" not in base
@@ -570,6 +580,8 @@ def test_badges_center_their_capitals_in_the_box_they_had() -> None:
     pull = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))[".github-pull-badge"]
     assert pull["padding-block"] == "0" and pull["border"].startswith("1px ")
     assert pull["block-size"] == "var(--badge-height)"
+    for selector in (".tab-btn", ".kbd", ".tree-container-badge"):
+        assert shell[selector]["text-box"] == "var(--text-box-trim)", selector
 
 
 def test_row_targets_share_the_hover_token() -> None:
@@ -1064,7 +1076,6 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
     for static_tag in (
         shell[".source-ref-selector-badge"],
-        github[".github-pull-label"],
         github[".github-pull-required"],
     ):
         assert (
@@ -1073,6 +1084,22 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         assert static_tag["border"] == "var(--chip-border) solid var(--border)"
         assert static_tag["padding"] == chip["padding"]
         assert static_tag["border-radius"] == "var(--radius-chrome)"
+    # Standard GitHub labels share `.file-header-badge` / `[ Open ]` geometry and bold weight,
+    # while `.github-pull-label-compact` fits dense overview wide rows (mb-fj2i).
+    gh_label = github[".github-pull-label"]
+    assert gh_label["block-size"] == "var(--badge-height)"
+    assert gh_label["padding"] == "0 var(--badge-padding-inline)"
+    assert gh_label["border"] == "var(--chip-border) solid var(--border)"
+    assert gh_label["border-radius"] == "var(--radius-chrome)"
+    assert gh_label["font-weight"] == "var(--weight-bold)"
+    assert gh_label["line-height"] == "calc(var(--badge-height) - 2 * var(--chip-border))"
+    gh_label_compact = github[".github-pull-label-compact"]
+    assert gh_label_compact["block-size"] == "var(--compact-chip-height)"
+    assert gh_label_compact["padding"] == "0 var(--compact-chip-padding-inline)"
+    assert (
+        gh_label_compact["line-height"]
+        == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    )
     assert pulse[".repo-pulse-topic"]["border-radius"] == "var(--radius-chrome)"
     table_ref = table[".table-ref"]
     assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
@@ -1122,10 +1149,10 @@ def test_each_context_assigns_its_chip_kind() -> None:
     mapping = 'options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local"'
     assert views.count(mapping) == 1, "refChip and refChipHtml share a kind mapping"
     # A history row, a commit's summary, and its tooltip draw the wire's refs, all three
-    # marks included, through one function.
+    # marks included, through one function. Only history rows pass compacted display labels.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     badges = re.search(
-        r'function renderRefBadges\(refs, menu = "sibling", size = "compact"\) \{(.*?)\n  \}',
+        r'function renderRefBadges\(refs, menu = "sibling", size = "compact", displayLabels = null\) \{(.*?)\n  \}',
         panel,
         re.S,
     )
@@ -1133,11 +1160,12 @@ def test_each_context_assigns_its_chip_kind() -> None:
     for option in ("kind: ref.kind,", "head: ref.is_head,"):
         assert option in badges[1], f"history chips lost {option!r}"
     assert panel.count("refChipHtml(") == 1, "git history draws chips only in renderRefBadges"
-    assert "renderRefBadges(commit.refs || [])" in panel
+    assert 'renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))' in panel
     assert (
         'renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")'
         in panel
     )
+    assert 'renderRefBadges(refs, "inline", "standard")' in panel
     # A merge's two branches are the hosted repository's: remote, never trunk or HEAD. The
     # pull request's page draws them; a Pulls row names no branches.
     for name in ("pull-page.js",):
@@ -1410,7 +1438,7 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     )
     assert (
         "pluginSdk.actorIdentity(resolvedAuthor.name, { "
-        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", iconOnly: true, })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
     ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
@@ -1605,9 +1633,9 @@ def test_every_tab_is_the_tab_primitive() -> None:
         assert f"var({token})" in tab, f".tab-btn lost {token}"
     active = _rule(styles, ".tab-btn.active")
     assert "border-bottom-color: var(--tab-active-color)" in active
-    # A tab that is an address renders as the same tab.
+    # A tab that is an address renders as the same tab and inherits `.tab-btn`'s fallback line-height.
     link = _rule(styles, "a.tab-btn")
-    assert "text-decoration: none" in link and "line-height: normal" in link
+    assert "text-decoration: none" in link and "line-height" not in link
     assert "outline: var(--focus-ring-width) solid var(--focus-ring-color)" in _rule(
         styles, ".tab-btn:focus-visible"
     )
@@ -1654,6 +1682,7 @@ _TYPE_SCALE_TOKENS = frozenset(
         "--label-font-size",
         "--mono-block-font-size",
         "--inline-code-font-size",
+        "--code-block-font-size",
         "--git-ref-font-size",
         "--micro-font-size",
     }
@@ -1951,6 +1980,121 @@ def test_exclusive_choices_share_one_answer_to_each_state() -> None:
     assert "chip.isConnected === false" in controls
 
 
+def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks() -> None:
+    """Selection widgets enforce three invariants by construction across core and plugins:
+
+    1. Neutral borders: selected/active chips never recolor borders or interior dividers.
+    2. Constant weight: `.chip` holds `--weight-medium` across rest and selected states (and
+       `.menu-item[aria-checked="true"]` never shifts weight), so toggling causes 0 px shift.
+    3. Core-owned budgeted check mark: `static/styles.css` owns the single `--chip-check-size`
+       `::before` mask (opt-out via `showCheck: false` / `data-check="off"`), and no plugin
+       overrides chip borders/weights or hand-rolls check marks.
+    """
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "--chip-check-size:" in styles
+    chip_base = _rule(styles, ".chip")
+    assert "font-weight: var(--weight-medium);" in chip_base
+
+    # Core stylesheet owns the budgeted-space check mark mask once, with forced-colors support.
+    mask_selector = (
+        '.chip-group[data-select]:not([data-check="off"]) > .chip::before,\n'
+        '.chip-toggle:not([data-check="off"])::before'
+    )
+    mask_rule = _rule(styles, mask_selector)
+    assert "width: var(--chip-check-size);" in mask_rule
+    assert "height: var(--chip-check-size);" in mask_rule
+    assert "opacity: 0;" in mask_rule
+    assert "data:image/svg+xml" in mask_rule
+    shown_selector = (
+        '.chip-group[data-select="one"]:not([data-check="off"]) > .chip[aria-checked="true"]::before,\n'
+        '.chip-group[data-select="many"]:not([data-check="off"]) > .chip[aria-pressed="true"]::before,\n'
+        '.chip-toggle:not([data-check="off"])[aria-pressed="true"]::before'
+    )
+    assert "opacity: 1;" in _rule(styles, shown_selector)
+
+    # Across every shipped stylesheet, no selected/active chip rule changes border color or
+    # font weight, no dropdown row shifts weight when checked, and no plugin stylesheet
+    # overrides `.chip-group` borders or dividers.
+    def is_border_style_prop(prop: str) -> bool:
+        return prop == "border" or (
+            prop.startswith("border-")
+            and not prop.endswith("-radius")
+            and not prop.startswith("border-start-")
+            and not prop.startswith("border-end-")
+        )
+
+    selected_chip_state = re.compile(
+        r"""(?:\.chip(?:-group|-toggle|-menu-trigger)?[^\s,{]*)"""
+        r"""(?:\[aria-checked="true"\]|\[aria-pressed="true"\]|\[data-active="true"\])"""
+    )
+    for sheet in _stylesheets():
+        is_plugin = sheet.parent != STATIC
+        for selector, declarations in _rules_of(sheet):
+            if ".menu-item" in selector and '[aria-checked="true"]' in selector:
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not shift font-weight on selection"
+                )
+            if selected_chip_state.search(selector) and "::before" not in selector:
+                bad_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                assert not bad_borders, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must keep neutral borders "
+                    f"on selection (found {', '.join(bad_borders)})"
+                )
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not change font-weight "
+                    "on selection (`.chip` already holds constant `--weight-medium`)"
+                )
+            if is_plugin and (
+                ".chip-group" in selector or ".chip-toggle" in selector or ".chip" in selector
+            ):
+                if ".chip-group" in selector:
+                    bad_group_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                    assert not bad_group_borders, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override "
+                        f"chip-group borders (found {', '.join(bad_group_borders)})"
+                    )
+                if ".table-chip" not in selector and "chip-remove" not in selector:
+                    assert not (
+                        "::before" in selector
+                        and (
+                            "mask" in declarations
+                            or "mask-image" in declarations
+                            or "✓" in declarations.get("content", "")
+                            or "✔" in declarations.get("content", "")
+                        )
+                    ), (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not hand-roll a chip check mark"
+                    )
+                if (
+                    "[aria-checked" in selector
+                    or "[aria-pressed" in selector
+                    or "[data-active" in selector
+                ):
+                    assert "font-weight" not in declarations, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override chip weight"
+                    )
+
+    # No plugin JS hand-rolls check-mark characters inside filterControls group/toggle calls.
+    for path in sorted((REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"\.(?:groupHtml|toggleHtml)\(\{", text):
+            window = text[match.start() : match.start() + 600]
+            assert "✓" not in window and "✔" not in window, (
+                f"{path.relative_to(REPO_ROOT)}: hand-rolled check mark in filterControls call; "
+                "rely on the core chip check primitive"
+            )
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    for token in (
+        "--chip-check-size",
+        "showCheck",
+        'data-check="off"',
+        "test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks",
+    ):
+        assert token in doc, f"docs/design-system.md must document {token}"
+
+
 def test_every_prose_surface_reads_the_measure() -> None:
     """Prose wraps at the reader's "Max text width", wherever it is, as "Reading Width" says.
 
@@ -2168,7 +2312,19 @@ def test_a_fold_expander_draws_the_pair_not_the_chevron() -> None:
         r'h\("summary", \{ class: "fold-expander disclosure-toggle" \}, \[\s*'
         r'h\("span", \{ class: "github-pull-fold-closed" \}',
         page,
-    ), "a review comment's fold summary holds its words alone"
+    ), "a review comment's fold summary wraps its label in a direct <span>"
+    github_ui = (plugins / "github/github-ui.js").read_text(encoding="utf-8")
+    assert re.search(
+        r'h\("summary",\s*\{ class: "fold-expander disclosure-toggle github-minimized-summary" \},\s*\[\s*'
+        r'h\("span",',
+        github_ui,
+    ), "minimized disclosure summary wraps its label in a direct <span> for .fold-expander > span"
+    conv_view = (plugins / "github/conversation-view.js").read_text(encoding="utf-8")
+    assert re.search(
+        r'h\("summary",\s*\{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" \},\s*\[\s*'
+        r'h\("span",',
+        conv_view,
+    ), "resolved thread summary wraps its label in a direct <span> for .fold-expander > span"
     doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
     assert "test_a_fold_expander_draws_the_pair_not_the_chevron" in doc
 
@@ -3298,9 +3454,10 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
         == "auto minmax(0, 1fr) auto"
     ), "the number is a track of its own, after the title it is never clamped with"
     title_icon = github[".github-pull-title > .github-pull-state-icon"]
-    assert (title_icon["width"], title_icon["height"]) == ("1em", "1lh")
+    assert (title_icon["width"], title_icon["height"]) == ("1em", "auto")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
     assert (title_glyph["width"], title_glyph["height"]) == ("1em", "1em")
+    assert title_glyph["vertical-align"] == "middle"
     # Links take the link token rather than the browser's blue, all but the title's View on
     # GitHub button, which is a chip and takes a chip's ink (mb-4wqh).
     assert github[".github-pull-header a:not(:where(.view-header-end *))"]["color"] == (
@@ -3921,6 +4078,14 @@ _SERIF = re.compile(
 _FACE_TOKEN = re.compile(r"--kpress-(?:host-)?font-")
 # A rule on KPress's own elements, which would set a document's face around its hooks.
 _KPRESS_CLASS = re.compile(r"\.kpress(?:-[\w-]+)?\b")
+# Code elements inside KPress may declare the shared monospace face or inherit it from an
+# enclosing `<pre>` block; prose elements inside KPress never declare a font-family.
+_KPRESS_CODE_SUBJECT = re.compile(
+    r"(?:^|[\s>+~])"
+    r"(?:pre|code|kbd|samp|:is\((?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*"
+    r"(?:,\s*(?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*)*\))"
+    r"(?::[\w-]+(?:\([^)]*\))?)*$"
+)
 # The rules on <html> that hold the reading font and the font sets, and the face tokens
 # each declares; every face rule outside them is refused.
 _FACE_ROOTS = {
@@ -4045,9 +4210,13 @@ def test_serif_is_only_for_documents() -> None:
             else:
                 assert _SERIF.search(family) is None, f"{where} sets a serif: {family}"
                 assert "--prose-sans-font" not in family, f"{where} sets chrome prose's face"
-                assert not (family and _KPRESS_CLASS.search(selector)), (
-                    f"{where} sets a face on KPress's own element: {family}"
-                )
+                is_kpress_code_mono = family in {
+                    "var(--font-mono)",
+                    "inherit",
+                } and bool(_KPRESS_CODE_SUBJECT.search(selector))
+                assert not (
+                    family and _KPRESS_CLASS.search(selector) and not is_kpress_code_mono
+                ), f"{where} sets a face on KPress's own element: {family}"
             # Only chrome prose sets a face by context, so no rule on a page reaches a
             # document it shows.
             assert not faces, f"{where} sets a face token: {sorted(faces)}"
@@ -5497,9 +5666,8 @@ def _expand_is_branches(selector: str) -> list[str]:
 def test_no_icon_has_double_vertical_offset() -> None:
     """An icon gets one vertical alignment mechanism, never `vertical-align` plus `translate`.
 
-    `.github-pull-badge-glyph` and `svg.category-icon` previously combined a non-baseline
-    `vertical-align` with a `translate: 0 var(--text-icon-offset-y)` on the SVG itself,
-    pushing glyphs ~2px above the lowercase e-crossbar (`mb-n4hn`).
+    Combining a non-baseline `vertical-align` with a `translate` on the SVG itself previously
+    pushed glyphs ~2px above the lowercase e-crossbar (`mb-n4hn`).
     """
 
     vertical_align_icons: set[str] = set()
@@ -5521,10 +5689,8 @@ def test_no_icon_has_double_vertical_offset() -> None:
             if not has_translate:
                 continue
             for branch in _expand_is_branches(selector):
-                # Scoped flex headings ignore vertical-align via align-self: center, and
-                # .link-destination-icon explicitly subtracts --link-icon-baseline-sink
-                # inside its local --text-icon-offset-y formula (test_text_icons_chrome.py).
-                if ".tree-section-heading" in branch or ".link-destination-icon" in branch:
+                # Scoped flex headings ignore vertical-align via align-self: center.
+                if ".tree-section-heading" in branch:
                     continue
                 if not _SVG_TYPE_RE.search(branch):
                     continue
@@ -6802,3 +6968,505 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
 
     # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
     assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))
+
+
+# ── Monospace optical scaling and <pre> typography guardrails ────────
+
+_APPROVED_MONO_ADJUST_VALUES = frozenset(
+    {
+        "var(--inline-code-x-height-ratio, none)",
+        "var(--inline-code-x-height-ratio)",
+        "var(--mono-block-font-size-adjust)",
+        "var(--font-sans-ex-height)",
+    }
+)
+# Iconography glyph using --font-mono, not readable text.
+_MONO_SCALE_EXEMPT = frozenset({("styles.css", ".compression-badge")})
+# Non-vendor browser JS/HTML sources that can construct <pre> elements.
+_PRE_CONSTRUCTION = re.compile(
+    r"""<pre\b(?P<html_attrs>[^>]*)>|"""
+    r"""\b(?:createElement|h|element|make|el)\(\s*["']pre["'](?P<call_rest>[^;]{0,120})""",
+    re.DOTALL,
+)
+# Every constructed <pre> in browser JS maps to one of these styled owners:
+# - class name -> stylesheet selector that explicitly declares both font-family and font-size
+#   (for `code-block`, owned by `pre.code-block code` to preserve unhighlighted 1lh and beat
+#   KPress's (0,1,1) `.kpress code` inside frontmatter excerpts)
+# - `log-event-raw` parent rule (`.log-event-raw pre` in agents/agent-log.css)
+_PRE_CLASS_OWNERS = {
+    "code-block": "pre.code-block code",
+    "data-literal": ".data-literal",
+    "event-log-attrs": ".event-log-attrs",
+    "github-commit-body-pre": ".github-commit-body-pre",
+    "github-pull-hunk": ".github-pull-hunk",
+}
+_STYLING_PRE_CLASSES = frozenset(_PRE_CLASS_OWNERS)
+_HTML_CLASS_ATTR = re.compile(r"""\bclass\s*=\s*["']([^"']*)["']""")
+_QUOTED_STRING_ARG = re.compile(r"""["'`]([^"'`]+)["'`]""")
+
+
+def test_every_monospace_rule_declares_an_optical_scale() -> None:
+    """Every --font-mono text rule sets an approved font-size-adjust optical role.
+
+    Without font-size-adjust, monospace faces drift 9-14% across font sets and engines,
+    and rules that omit font-size fall back to 14px (1.125x optical x-height in Clean).
+    """
+
+    offenders: list[str] = []
+    seen_mono_rules = 0
+    all_rules: dict[tuple[str, str], dict[str, str]] = {}
+    role2_pre_rules: list[tuple[str, str]] = []
+    mono_selectors: set[str] = set()
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            norm_selector = " ".join(selector.split())
+            all_rules.setdefault((name, norm_selector), {}).update(declarations)
+            family = declarations.get("font-family", "")
+            shorthand = declarations.get("font", "")
+            uses_mono = "--font-mono" in family or "--font-mono" in shorthand
+            if not uses_mono or (name, norm_selector) in _MONO_SCALE_EXEMPT:
+                continue
+            seen_mono_rules += 1
+            mono_selectors.add(norm_selector)
+            adjust = declarations.get("font-size-adjust")
+            if adjust not in _APPROVED_MONO_ADJUST_VALUES:
+                offenders.append(
+                    f"{name}: {norm_selector} declares --font-mono without an approved "
+                    f"font-size-adjust (got {adjust!r})"
+                )
+                continue
+            size = declarations.get("font-size")
+            if (
+                adjust == "var(--mono-block-font-size-adjust)"
+                and size != "var(--mono-block-font-size)"
+            ):
+                offenders.append(
+                    f"{name}: {norm_selector} uses --mono-block-font-size-adjust without "
+                    f"font-size: var(--mono-block-font-size) (got {size!r})"
+                )
+            elif adjust in {
+                "var(--inline-code-x-height-ratio, none)",
+                "var(--inline-code-x-height-ratio)",
+            }:
+                if size not in {
+                    "var(--inline-code-font-size, inherit)",
+                    "var(--inline-code-font-size)",
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    offenders.append(
+                        f"{name}: {norm_selector} uses --inline-code-x-height-ratio without an "
+                        f"optical size token (got {size!r})"
+                    )
+                elif size in {
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    role2_pre_rules.append((name, norm_selector))
+    assert seen_mono_rules >= 15, f"expected at least 15 monospace rules, saw {seen_mono_rules}"
+    assert not offenders, "\n  ".join(["unscaled monospace rules:", *offenders])
+
+    # Every Role 2 prose/tooltip <pre> block rule must have a matching child inheritance
+    # reset covering code, kbd, and samp so 1ex never compounds and late-loaded KPress
+    # (0,1,1) rules cannot override the block scale.
+    assert role2_pre_rules, "expected Role 2 --code-block-font-size rules"
+    for name, pre_selector in role2_pre_rules:
+        reset_selector = f"{pre_selector} :is(code, kbd:not(.kbd), samp)"
+        decls = all_rules.get((name, reset_selector), {})
+        assert decls.get("font-family") == "inherit", reset_selector
+        assert decls.get("font-size") == "inherit", reset_selector
+        assert decls.get("font-size-adjust") == "inherit", reset_selector
+
+    # Any rule that switches a monospace-styled selector back to --font-sans must reset
+    # font-size-adjust: none so monospace adjustments never leak onto proportional glyphs.
+    for (name, selector), decls in all_rules.items():
+        if "--font-sans" not in decls.get("font-family", ""):
+            continue
+        if any(
+            selector.startswith(f"{mono}[") or selector.startswith(f"{mono}.")
+            for mono in mono_selectors
+        ):
+            assert decls.get("font-size-adjust") == "none", f"{name}: {selector}"
+
+
+def test_no_unstyled_pre_class_omits_typography() -> None:
+    """Every constructed <pre> in browser JS maps to an explicit typography rule.
+
+    Prevents any <pre class="..."> (like the former .github-commit-body-pre bug) from
+    silently falling back to raw user-agent monospace at inherited body size (1.125x).
+    """
+
+    all_rules: dict[str, dict[str, str]] = {}
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            all_rules.setdefault(selector, {}).update(declarations)
+
+    # Every styling class a JS <pre> claims must explicitly declare font-family and
+    # font-size (for .code-block, owned by `pre.code-block code` to preserve unhighlighted 1lh).
+    for cls, owner in _PRE_CLASS_OWNERS.items():
+        decls = all_rules.get(owner, {})
+        assert "font-family" in decls and "font-size" in decls, (
+            f"pre owner {owner} (for .{cls}) must declare both font-family and font-size"
+        )
+    # Bare <pre> inside `.log-event-raw` is owned by `.log-event-raw pre`.
+    log_raw_pre = all_rules.get(".log-event-raw pre", {})
+    assert "font-family" in log_raw_pre and "font-size" in log_raw_pre
+    assert log_raw_pre.get("font-size-adjust") == "var(--mono-block-font-size-adjust)"
+
+    # Scan every non-vendor browser JS file for constructed <pre> elements.
+    js_files = sorted(
+        path
+        for root in (STATIC, REPO_ROOT / BUILTIN_PLUGINS)
+        for path in root.rglob("*.js")
+        if "vendor" not in path.relative_to(REPO_ROOT / "src" / "metabrowser").parts
+    )
+    unclassified: list[str] = []
+    found_sites = 0
+    for path in js_files:
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        # Strip block and line comments without eating `://` URLs inside string literals.
+        code = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        code = re.sub(r"(?<!:)//[^\n]*", "", code)
+        for match in _PRE_CONSTRUCTION.finditer(code):
+            found_sites += 1
+            snippet = match.group(0)
+            attrs = match.group("html_attrs") or ""
+            call_rest = match.group("call_rest") or ""
+            class_tokens: set[str] = set()
+            if attrs:
+                for cls_match in _HTML_CLASS_ATTR.finditer(attrs):
+                    class_tokens.update(cls_match.group(1).split())
+            else:
+                for str_match in _QUOTED_STRING_ARG.finditer(call_rest):
+                    class_tokens.update(str_match.group(1).split())
+            if class_tokens & _STYLING_PRE_CLASSES:
+                continue
+            # event-log-views.js scrollablePre(className, ...) passes className through;
+            # verify every call site passes event-log-attrs.
+            if rel.endswith("event_log/event-log-views.js") and 'make("pre", className' in snippet:
+                calls = re.findall(r"(?<!function )scrollablePre\(\s*([^\n)]+)", code)
+                assert calls and all("event-log-attrs" in call for call in calls), calls
+                continue
+            # agents/agent-log.js mounts bare <pre><code> directly inside `.log-event-raw`.
+            if (
+                rel.endswith("agents/agent-log.js")
+                and "rawEl.innerHTML" in code[max(0, match.start() - 40) : match.start()]
+            ):
+                continue
+            unclassified.append(f"{rel}: {snippet.strip()!r}")
+    assert found_sites >= 7, f"expected at least 7 <pre> construction sites, saw {found_sites}"
+    assert not unclassified, "\n  ".join(["unstyled <pre> elements:", *unclassified])
+
+
+# ── Optical vertical alignment and View on GitHub guardrails ─────────
+
+_ALLOWED_TEXT_BOX = frozenset({"var(--text-box-trim)"})
+_RETIRED_OFFSET_TOKENS = (
+    "--text-icon-offset-y",
+    "--nav-icon-lift",
+    "--badge-icon-vertical-align",
+    "--file-tab-align-adjust",
+    "--link-icon-baseline-sink",
+)
+_NUMERIC_VERTICAL_ALIGN_RE = re.compile(r"(?:^|[\s(])[-+]?\d|calc\(", re.IGNORECASE)
+_ICON_OR_SVG_SUBJECT_RE = re.compile(
+    r"(?:\.[a-z][\w-]*(?:icon|glyph|mark|caret|chevron)(?![\w-])|(?:^|[\s>+~:(,])svg(?![\w-]))"
+)
+
+
+_NOT_PSEUDO_RE = re.compile(r":not\([^()]*\)")
+_CLASS_TOKEN_RE = re.compile(r"\.([a-z][\w-]*)")
+# Cross-rule CSS flex overrides on `text-box`-bearing base classes that are verified either
+# icon-only (no text node) or explicitly trim their direct text flex items:
+_ALLOWED_TEXT_BOX_FLEX_CSS_OVERRIDES = frozenset(
+    {
+        # Icon-only split buttons (no text node inside `.counterpart-open` / `.counterpart-more`).
+        ("styles.css", ".counterpart-group > .chip"),
+        # `.header-home-name:not(:has(> .header-revision))` excludes this state; children
+        # `.path` and `.header-revision` carry `--text-box-trim`.
+        ("styles.css", ".header-home-name:has(> .header-revision)"),
+        # Child `.github-pull-guide-arrow-label` carries `--text-box-trim`.
+        ("github/styles.css", ".github-pull-guide-pager .btn:not([hidden])"),
+    }
+)
+# Multi-class JS elements pairing a `text-box`-bearing base class with a flex modifier class
+# whose text children are explicitly trimmed (or icon-only):
+_ALLOWED_TEXT_BOX_FLEX_JS_PAIRS = frozenset(
+    {
+        ("chip", "counterpart-open"),
+        ("chip", "counterpart-more"),
+        ("chip", "folder-activity-actor-chip"),
+        ("btn", "github-pull-guide-arrow"),
+        ("btn", "github-pull-stack-trigger"),
+        ("btn", "counterpart-open"),
+        ("btn", "event-log-more"),
+        ("section-disclosure-trigger", "github-rail-narrow-summary"),
+        ("github-pull-card-head", "github-pull-guide-outline-head"),
+        ("github-pull-card-head", "github-pull-guide-card-head"),
+    }
+)
+
+
+def _subject_classes(selector: str) -> set[str]:
+    classes: set[str] = set()
+    for branch in _expand_is_branches(selector):
+        compounds = _compounds(branch)
+        subject = compounds[-1] if compounds else branch
+        # Strip `:not(...)` and `:has(...)` so negated/descendant guards do not look like subject classes.
+        cleaned = re.sub(r":(?:not|has)\([^)]*\)", "", subject)
+        classes.update(_CLASS_TOKEN_RE.findall(cleaned))
+    return classes
+
+
+def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> None:
+    """`text-box` uses only `--text-box-trim` and never sits silently on a flex container.
+
+    CSS `text-box-trim` trims only block containers and is a silent no-op on `display: flex`
+    and `display: inline-flex` containers (`mb-pkkb`). Checks both same-rule declarations and
+    cross-rule/multi-class flex overrides across stylesheets and JS sources. Obsolete per-site
+    icon offset tokens remain retired across every stylesheet.
+    """
+    styles_path = STATIC / "styles.css"
+    root = _root_rule(styles_path)
+    assert root["--text-box-trim"] == "trim-both cap alphabetic"
+    assert "--text-box-trim-caps" not in root
+    assert root["--inline-icon-cap-align"] == "calc((1cap - var(--icon-glyph)) / 2)"
+    assert root["--chip-check-cap-align"] == "calc((1cap - var(--chip-check-size)) / 2)"
+
+    token_offenders: list[str] = []
+    flex_offenders: list[str] = []
+    retired_offenders: list[str] = []
+    text_box_classes: set[str] = set()
+    base_text_box_classes: set[str] = set()
+    flex_rules: list[tuple[str, str, set[str]]] = []
+    flex_classes: set[str] = set()
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        raw = sheet.read_text(encoding="utf-8")
+        for token in _RETIRED_OFFSET_TOKENS:
+            if token in raw:
+                retired_offenders.append(f"{name}: references retired token {token}")
+        for selector, declarations in _rules_of(sheet):
+            norm_sel = " ".join(selector.split())
+            display = declarations.get("display", "")
+            subj = _subject_classes(norm_sel)
+            if display in {"flex", "inline-flex"}:
+                flex_rules.append((name, norm_sel, subj))
+                # Record simple single-class flex modifiers (e.g. `.foo { display: inline-flex }`).
+                if re.fullmatch(r"\.[a-z][\w-]*", norm_sel):
+                    flex_classes.add(norm_sel[1:])
+            tb = declarations.get("text-box")
+            if tb is None:
+                continue
+            if tb not in _ALLOWED_TEXT_BOX:
+                token_offenders.append(f"{name} {norm_sel}: text-box: {tb}")
+            if display in {"flex", "inline-flex"}:
+                flex_offenders.append(f"{name} {norm_sel}: display: {display} with text-box: {tb}")
+            text_box_classes.update(subj)
+            if all(len(_compounds(branch)) == 1 for branch in _expand_is_branches(norm_sel)):
+                base_text_box_classes.update(subj)
+
+    for name, norm_sel, subj in flex_rules:
+        if (name, norm_sel) in _ALLOWED_TEXT_BOX_FLEX_CSS_OVERRIDES:
+            continue
+        overlap = sorted(subj & text_box_classes)
+        if overlap:
+            flex_offenders.append(
+                f"{name} {norm_sel}: flex override on text-box class(es) {overlap}"
+            )
+
+    # Also catch JS elements that combine a text-box base class with a flex modifier class,
+    # including DOM builders such as `make("button", "btn ...")` and `element("div", ..., "cls")`.
+    class_list_re = re.compile(
+        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*|make\(\s*["'][^"']+["']\s*,\s*|element\(\s*["'][^"']+["']\s*,\s*[^,]+,\s*)["']([^"'${}]+)["']"""
+    )
+    for source in _browser_sources():
+        key = _source_key(source)
+        text = source.read_text(encoding="utf-8")
+        for match in class_list_re.finditer(text):
+            tokens = set(match.group(1).split())
+            tb_hits = tokens & base_text_box_classes
+            fl_hits = tokens & flex_classes
+            for tb_cls in sorted(tb_hits):
+                for fl_cls in sorted(fl_hits):
+                    if tb_cls == fl_cls:
+                        continue
+                    if (tb_cls, fl_cls) not in _ALLOWED_TEXT_BOX_FLEX_JS_PAIRS:
+                        flex_offenders.append(
+                            f"{key}: element combines text-box .{tb_cls} with flex .{fl_cls}"
+                        )
+
+    assert not retired_offenders, "\n".join(retired_offenders)
+    assert not token_offenders, "\n".join(token_offenders)
+    assert not flex_offenders, "\n".join(flex_offenders)
+
+
+def test_icons_never_carry_ad_hoc_vertical_translates_or_numeric_vertical_align() -> None:
+    """Icons self-center in their SVG viewBox and align via flex or keyword `vertical-align`.
+
+    Ad-hoc pixel translates (`translate: 0 -1px`, `transform: translateY(...)`) and numeric
+    `vertical-align` nudges (`-0.2em`, `-0.125em`, `calc(...)`) are forbidden on icon/SVG
+    rules across core and plugin stylesheets (`mb-pkkb`).
+    """
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            branches = _expand_is_branches(selector)
+            if not any(_ICON_OR_SVG_SUBJECT_RE.search(branch) for branch in branches):
+                continue
+            va = declarations.get("vertical-align", "")
+            if va and _NUMERIC_VERTICAL_ALIGN_RE.search(va):
+                offenders.append(f"{name} {selector}: numeric vertical-align: {va}")
+            tr = declarations.get("translate", "")
+            tf = declarations.get("transform", "")
+            has_tr = bool(tr) and tr.lower() not in {"none", "0", "0px", "0 0"}
+            has_ty = bool(re.search(r"\btranslate(?:Y|3d)?\(", tf, re.IGNORECASE))
+            if has_tr or has_ty:
+                prop = f"translate: {tr}" if has_tr else f"transform: {tf}"
+                offenders.append(f"{name} {selector}: vertical {prop}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_view_on_github_ink_and_contrast() -> None:
+    """`.counterpart-open` uses full primary `--text` ink while `.counterpart-more` stays muted."""
+    styles_path = STATIC / "styles.css"
+    shell = dict(_rules_of(styles_path))
+    assert shell[".counterpart-open"]["color"] == "var(--text)"
+    assert "color" not in shell[".counterpart-more"]
+    assert shell['.counterpart-more[aria-expanded="true"]']["color"] == "var(--text)"
+
+    for theme, tokens in _theme_tokens().items():
+        open_ink = _resolved(tokens, "--text")
+        more_ink = _resolved(tokens, "--muted")
+        for surface in ("--viz-surface", "--hover-bg"):
+            bg = _resolved(tokens, surface)
+            open_ratio = _contrast(open_ink, bg)
+            more_ratio = _contrast(more_ink, bg)
+            assert open_ratio >= 10.0, (
+                f".counterpart-open ({theme}) on {surface}: {open_ratio:.2f}:1"
+            )
+            assert more_ratio >= _AA_GRAPHIC, (
+                f".counterpart-more ({theme}) on {surface}: {more_ratio:.2f}:1"
+            )
+
+
+def test_css_grids_never_use_last_baseline_alignment() -> None:
+    """CSS Grids must not use `last baseline` alignment, which collapses multi-line nested
+    grids / `-webkit-box` tracks to line 1 in WebKit (`WKWebView`, `mb-1x71`).
+
+    `.github-pull-title-row` and `.github-pull-title-with-state` align equal-line-height
+    title boxes via `end` / `start` so Blink and WebKit compute identical row heights and
+    optical centerlines.
+    """
+    box_alignment_props = (
+        "align-items",
+        "align-self",
+        "align-content",
+        "justify-items",
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content",
+    )
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            for prop in box_alignment_props:
+                val = declarations.get(prop, "")
+                if re.search(r"\blast\s+baseline\b", val, re.IGNORECASE):
+                    offenders.append(f"{name} {selector}: {prop}: {val}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_wrappable_buttons_never_fix_block_size() -> None:
+    """Buttons that can wrap text must never set a fixed `block-size`/`height` or zero
+    `.btn`'s `min-block-size` without fixing a single-line height (`mb-buex`).
+
+    A fixed single-line height on `.btn` lets wrapped text (such as long Guided Review
+    pager step titles) spill outside the button's border box; zeroing `min-height` /
+    `min-block-size` on a `.btn` modifier without fixing a height collapses the button
+    around its text (`.event-log-show`). Covers `.btn` itself and every modifier class
+    paired with `btn` in browser sources, matching strictly by CSS subject class.
+    """
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    btn = shell[".btn"]
+    assert "min-block-size" in btn, ".btn must set min-block-size, not fixed block-size"
+    assert "block-size" not in btn and "height" not in btn, (
+        f".btn must not fix block-size/height: {btn}"
+    )
+
+    # Discover every modifier class paired with `btn` in browser sources, covering static
+    # class strings, DOM helpers (`make`, `makeEl`, `element`), ternaries, and template
+    # literals (ignoring interpolated expressions and prose strings).
+    btn_literal_re = re.compile(
+        r"""(?:["']([^"'\n]*\bbtn\b[^"'\n]*)["']|`([^`\n]*\bbtn\b[^`\n]*)`)"""
+    )
+    valid_cls_re = re.compile(r"^[a-z][a-z0-9_-]*$")
+    btn_classes: set[str] = {"btn"}
+    for source in _browser_sources():
+        text = source.read_text(encoding="utf-8")
+        for match in btn_literal_re.finditer(text):
+            raw = match.group(1) if match.group(1) is not None else match.group(2)
+            cleaned = re.sub(r"\$\{[^}]*\}", " ", raw)
+            tokens = cleaned.split()
+            if "btn" in tokens and all(valid_cls_re.match(tok) for tok in tokens):
+                btn_classes.update(tokens)
+
+    # Aggregate only unconditional single-class modifier rules (`!= "btn"`) so a contextual
+    # `.foo .btn` rule can never pollute base `"btn"` or excuse other `.btn` rules.
+    modifier_has_fixed_height: set[str] = set()
+    modifier_has_nowrap: set[str] = set()
+    rules_for_btn: list[tuple[str, str, set[str], dict[str, str]]] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if "::" in selector:
+                continue
+            matched = _subject_classes(selector) & btn_classes
+            if not matched:
+                continue
+            rules_for_btn.append((name, selector, matched, declarations))
+            norm_sel = " ".join(selector.split())
+            single_mod = re.fullmatch(r"\.([a-z][\w-]*)", norm_sel)
+            if single_mod and single_mod.group(1) != "btn" and single_mod.group(1) in btn_classes:
+                mod = single_mod.group(1)
+                fixed = [
+                    prop
+                    for prop in ("block-size", "height")
+                    if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+                ]
+                if fixed:
+                    modifier_has_fixed_height.add(mod)
+                if declarations.get("white-space") == "nowrap":
+                    modifier_has_nowrap.add(mod)
+
+    offenders: list[str] = []
+    for name, selector, matched, declarations in rules_for_btn:
+        mods = matched - {"btn"}
+        fixed = [
+            prop
+            for prop in ("block-size", "height")
+            if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+        ]
+        if (
+            fixed
+            and declarations.get("white-space") != "nowrap"
+            and not (mods and mods <= modifier_has_nowrap)
+        ):
+            offenders.append(
+                f"{name} {selector}: fixed {fixed} on {sorted(matched)} without white-space: nowrap"
+            )
+        zeroed_min = [
+            prop
+            for prop in ("min-block-size", "min-height")
+            if prop in declarations and declarations[prop].strip() in {"0", "0px"}
+        ]
+        if zeroed_min and not fixed and not (mods and (mods & modifier_has_fixed_height)):
+            offenders.append(
+                f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
+            )
+    assert not offenders, "\n".join(offenders)

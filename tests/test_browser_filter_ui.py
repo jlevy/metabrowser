@@ -215,10 +215,18 @@ def test_treemap_pointer_activates_the_deepest_actionable_cell_under_it() -> Non
 
 def test_active_filter_chips_and_toggles_share_one_selected_vocabulary() -> None:
     """Every active/selected/pressed chip variant — single-select, multi-select,
-    standalone toggles, and active triggers — shares `--highlight-bg` and `--link`,
-    keeping `--hover-bg` strictly for hover."""
+    standalone toggles, and active triggers — shares `--highlight-bg` and `--link`
+    with neutral borders (no `--link` border or divider override) and constant
+    `--weight-medium` on `.chip`, keeping `--hover-bg` strictly for hover."""
 
     css = _read("styles.css")
+    chip_start = css.index("\n.chip {")
+    chip_block = css[chip_start : css.index("}", chip_start)]
+    assert "font-weight: var(--weight-medium);" in chip_block
+    assert "--chip-check-size:" in css
+    assert '> .chip[aria-checked="true"]\n  + .chip' not in css
+    assert '> .chip[aria-checked="true"] + .chip' not in css
+
     one_start = css.index('.chip-group[data-select="one"] > .chip[aria-checked="true"]')
     one_block = css[one_start : css.index("}", one_start)]
     many_start = css.index('.chip-group[data-select="many"] > .chip[aria-pressed="true"]')
@@ -231,9 +239,9 @@ def test_active_filter_chips_and_toggles_share_one_selected_vocabulary() -> None
 
     for label, block in (("one", one_block), ("many/toggle", many_block), ("active", active_block)):
         assert "background: var(--highlight-bg);" in block, label
-        assert "border-color: var(--link);" in block, label
         assert "color: var(--link);" in block, label
-        assert "font-weight: var(--weight-medium);" in block, label
+        assert "border-color:" not in block, label
+        assert "font-weight:" not in block, label
         assert "var(--hover-bg)" not in block, label
 
 

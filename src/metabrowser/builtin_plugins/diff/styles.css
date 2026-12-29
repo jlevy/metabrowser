@@ -12,6 +12,11 @@
   --diff-add-gutter: var(--status-success);
   --diff-del-gutter: var(--status-error);
   --diff-change-gutter-width: 3px;
+  /* Breathing room on both sides of diff line numbers (mb-3fot): keeps 3–6 digit line
+     numbers clearly separated from the 3 px add/del bar on the left and from the next
+     column on the right. */
+  --diff-line-number-pad-start: 8px;
+  --diff-line-number-pad-end: 8px;
   /* How far a Markdown change's band reaches past its text, above and below: the 4 px a
      row padded its block by before the band was drawn rather than laid out (mb-6d1s).
      Half the least space KPress puts between two blocks (8 px, from an h5 or h6 to its
@@ -365,7 +370,7 @@
   min-width: var(--tree-icon-slot);
   font-weight: var(--weight-bold);
   flex: none;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 
 /* Filename styling and truncation, matching the shell's file header
@@ -378,12 +383,12 @@
   color: var(--text);
   min-width: 0;
   /* Equal block padding keeps descenders (g, p, y, _) unclipped under overflow: hidden
-     while preserving exact cap-height optical centering. */
+     while preserving exact x-height optical centering. */
   padding-block: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 
 .metabrowser-diff-host .diff-file-note {
@@ -414,7 +419,7 @@
   white-space: nowrap;
 }
 .metabrowser-diff-host .diff-file-facts :is(.diff-file-note, .diff-stat-add, .diff-stat-del) {
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 
 .metabrowser-diff-host .diff-file-facts > :is(.diff-file-stats, .diff-file-note) {
@@ -453,7 +458,7 @@
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
   line-height: normal;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
@@ -542,18 +547,34 @@
   font-size: var(--mono-block-font-size);
 }
 
+/* Line-number columns resolve `1ch` against the row's own monospace font (with
+   `font-size-adjust`) and pick up `--diff-line-number-digits` from the file body
+   (`diff-view.js`, `lineNumberDigits`, default 4, expanding for 5+ digit files) so
+   leading digits always keep `--diff-line-number-pad-start` clear of the 3 px add/del
+   bar (mb-3fot). */
+.metabrowser-diff-host :is(.diff-line, .diff-split-side) {
+  --diff-line-number-col: calc(
+    var(--diff-line-number-pad-start) +
+    var(--diff-line-number-digits, 4) *
+    1ch +
+    var(--diff-line-number-pad-end)
+  );
+  --diff-line-number-col-first: calc(var(--diff-change-gutter-width) + var(--diff-line-number-col));
+}
+
 .metabrowser-diff-host .diff-line {
   display: grid;
-  grid-template-columns: 3.5em 3.5em 1.25em 1fr;
+  grid-template-columns: var(--diff-line-number-col-first) var(--diff-line-number-col) 1.25em 1fr;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }
 
 /* Current draws the new file's lines in one column, at their new numbers alone
    (`renderCurrentLine` in diff-view.js), so the row has one number column. */
 .metabrowser-diff-host .diff-hunk-current .diff-line {
-  grid-template-columns: 3.5em 1.25em 1fr;
+  grid-template-columns: var(--diff-line-number-col-first) 1.25em 1fr;
 }
 
 .metabrowser-diff-host .diff-hunk-split {
@@ -567,10 +588,11 @@
 
 .metabrowser-diff-host .diff-split-side {
   display: grid;
-  grid-template-columns: 3.5em 1.25em minmax(0, 1fr);
+  grid-template-columns: var(--diff-line-number-col-first) 1.25em minmax(0, 1fr);
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }
 
@@ -584,9 +606,11 @@
 }
 
 .metabrowser-diff-host .diff-line-number {
-  padding-right: 8px;
+  box-sizing: border-box;
+  padding-inline: var(--diff-line-number-pad-start) var(--diff-line-number-pad-end);
   text-align: right;
   color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
   -webkit-user-select: none;
   user-select: none;
 }

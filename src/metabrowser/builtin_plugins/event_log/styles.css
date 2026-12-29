@@ -181,6 +181,7 @@
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -188,6 +189,7 @@
 .event-log-name[data-prose="true"] {
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
+  font-size-adjust: none;
 }
 
 .event-log-semantic {
@@ -293,10 +295,10 @@
 }
 
 /* The way from a row seen out of its place to its place in the Timeline: a small button
-   beside the path, which wraps under it where the pane is narrow. */
+   beside the path, which wraps under it where the pane is narrow. Inherits `.btn`'s
+   `min-block-size` and vertical wrap padding so text never overflows the border. */
 .event-log-show {
-  min-height: 0;
-  padding: 0 8px;
+  padding-inline: 8px;
 }
 
 /* The row a person asked the Timeline to show: its tint is the selection's, held until
@@ -348,6 +350,8 @@
 
 .event-log-fact-value {
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   overflow-wrap: anywhere;
 }
 
@@ -364,6 +368,7 @@
   border: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .event-log-attrs:focus-visible {
@@ -386,6 +391,9 @@
   align-items: center;
   gap: var(--nav-metadata-gap);
   margin: 8px 0 8px calc(var(--event-log-depth, 0) * var(--event-log-indent));
+}
+.event-log-more-label {
+  text-box: var(--text-box-trim);
 }
 
 /* ── Distribution ───────────────────────────────────────────── */
@@ -485,6 +493,8 @@ th.event-log-cell:nth-child(7) {
 .event-log-cell-start {
   text-align: start;
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .event-log-cell-end {

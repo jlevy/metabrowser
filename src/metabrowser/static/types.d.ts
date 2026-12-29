@@ -118,11 +118,6 @@ type MetabrowserPullRoute = {
 
 type MetabrowserPullsNavHost = Readonly<{
   filter: string;
-  /**
-   * Whether the address is a switch's landing on the list, which the list replaces with its
-   * top pull request once it draws one (main-tabs.js, `openMainTab`).
-   */
-  landing?: () => boolean;
   current: number | null;
   /** The changed file the address names, or null. */
   file: string | null;
@@ -179,9 +174,11 @@ type MetabrowserIssuesNavHost = Readonly<{
 }>;
 
 type MetabrowserIssuesPanelHandle = Readonly<{
+  currentFilter?(): string;
   setShown(shown: boolean): void;
   setCurrent(number: number | null, options?: { preserveScroll?: boolean; again?: boolean }): void;
   setFilter?(state: string): void;
+  home?(options?: { resetFilter?: boolean }): void;
   move?(delta: -1 | 1): boolean;
   edge?(end: "first" | "last"): boolean;
   activateRow?(): boolean;
@@ -191,6 +188,7 @@ type MetabrowserIssuesPanelHandle = Readonly<{
 
 /** What the list's view hands the Pulls tab's host. */
 type MetabrowserPullsPanelHandle = Readonly<{
+  currentFilter?(): string;
   setShown(shown: boolean): void;
   setCurrent(
     number: number | null,
@@ -233,7 +231,7 @@ type MetabrowserPullsPanelHandle = Readonly<{
    * Home (static/main-tabs.js, `goHome`): the list as a fresh load of `/view/` draws it,
    * from the rows it holds and with no read. A view without it keeps what it shows.
    */
-  home?(): void;
+  home?(options?: { resetFilter?: boolean }): void;
   dispose(): void;
 }>;
 
@@ -501,8 +499,22 @@ type MetabrowserRemoteImagesRuntime = Readonly<{
   ): boolean;
 }>;
 
+type MetabrowserCompactRefOptions = {
+  /** Known sibling ref names used to identify and preferentially elide shared subsequences. */
+  allLabels?: Iterable<string>;
+  /** Visible character budget in Unicode code points, including the single `…` (U+2026). */
+  maxChars?: number;
+  /** Minimum leading Unicode code points preserved before any elision. */
+  minPrefix?: number;
+  /** Minimum trailing Unicode code points preserved after an elision when the budget allows. */
+  minSuffix?: number;
+};
+
 type MetabrowserRefChipOptions = {
   label?: string;
+  /** Compact visible text inside `.git-ref-label` for space-tight contexts; `label` remains the
+   *  full ref name for `data-tip-text`, `aria-label`, and the action menu payload. */
+  displayLabel?: string;
   kind?: string;
   head?: boolean;
   menu?: "inline" | "sibling" | false;
@@ -1045,11 +1057,15 @@ type MetabrowserPullStackNavigation = Readonly<{
 }>;
 
 type MetabrowserIssueRouteRuntime = Readonly<{
-  attachedHost(): { pageFor(number: number): unknown } | null;
+  attachedHost(): {
+    pageFor(number: number): unknown;
+    listPage?(): { applyStateFromSidebar?(state: string): boolean } | null;
+  } | null;
   onPageChange(listener: () => void): () => void;
   createIssuePageHost<
     Handle extends {
       activate?(): void;
+      applyStateFromSidebar?(state: string): boolean;
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
@@ -1114,6 +1130,8 @@ type MetabrowserIssueRouteRuntime = Readonly<{
 type MetabrowserPullRouteRuntime = Readonly<{
   createPullPageHost<
     Handle extends {
+      activate?(): void;
+      applyStateFromSidebar?(state: string): boolean;
       land?(route: { tab: string; file?: string }): void;
       setTab?(tab: string): void;
       showFile?(path: string): unknown;
@@ -1184,6 +1202,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
   attachedHost(): {
     pageFor(number: number): unknown;
     stackFor?(number: number): unknown;
+    listPage?(): { applyStateFromSidebar?(state: string): boolean } | null;
   } | null;
   onPageChange(listener: () => void): () => void;
   parsePull(pathname: string): Readonly<{ number: number; tab: string; file: string }> | null;
@@ -1581,6 +1600,8 @@ type MetabrowserFilterControls = {
     layout?: "joined" | "wrap";
     options: Array<MetabrowserFilterOption>;
     select?: string;
+    /** Budgeted leading check mark on selection chips (default true; false emits `data-check="off"`). */
+    showCheck?: boolean;
     value: MetabrowserFilterSelection;
   }): string;
   isSelected(current: MetabrowserFilterSelection, value: string): boolean;
@@ -1631,6 +1652,8 @@ type MetabrowserFilterControls = {
     key: string;
     label?: string;
     pressed?: boolean;
+    /** Budgeted leading check mark on text toggles (default true; false emits `data-check="off"`, ignored when `icon` is set). */
+    showCheck?: boolean;
     /** The tooltip, as `data-tip-text`; filter-controls.js reads `tip`, never `title`. */
     tip?: string;
   }): string;
@@ -2289,6 +2312,14 @@ type MetabrowserSdk = {
   fileTypes: MetabrowserFileTypeTaxonomyRuntime;
   fileTypeClass(path: string): string;
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
+  readonly DEFAULT_COMPACT_REF_MAX_CHARS: number;
+  readonly DEFAULT_COMPACT_REF_MIN_PREFIX: number;
+  readonly DEFAULT_COMPACT_REF_MIN_SUFFIX: number;
+  compactRefLabel(label: string, options?: MetabrowserCompactRefOptions): string;
+  compactRefLabels(
+    labels: Iterable<string>,
+    options?: MetabrowserCompactRefOptions,
+  ): Map<string, string>;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;
   refChip(name: string, options?: MetabrowserRefChipOptions): HTMLElement;
   /** A standard (20px) or compact (16px) static status badge. */
@@ -2303,17 +2334,18 @@ type MetabrowserSdk = {
   /** Same overlay and disposal contract as mountRefMenus. */
   mountRefCopies(primary: HTMLElement, host: HTMLElement): () => void;
   /** A person, as every page draws one: an avatar's box, `--actor-avatar-size` square from
-   *  first paint, then the bold name in `.actor-name`. The box holds the avatar where
+   *  first paint, then the bold name in `.actor-name` (or icon-only with `iconOnly: true`,
+   *  carrying `name` in `role="img"` / `aria-label`). The box holds the avatar where
    *  `avatar` is an https address the caller vouches for, and the shell's person glyph
    *  where it is not or the image fails; `placeholder: false` draws no box without one
-   *  (docs/design-system.md, "Actor Identity"). */
+   *  when the name is shown (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
   /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
     options?: Pick<
       MetabrowserActorIdentityOptions,
-      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize" | "iconOnly"
     >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
@@ -3789,6 +3821,7 @@ type MetabrowserShellKeymapShell = Readonly<{
   /** Home: the served folder's home view, as the folder's name's click goes there. */
   goHome(): void;
   openFolder(dir: string): void;
+  openRoute?(href: string): boolean;
   /** Hide or show the navigation pane, as its chevron's click does. */
   toggleNav(): void;
   /** The chevron that hides and shows the navigation pane, the key's target. */
@@ -5983,7 +6016,7 @@ declare global {
 
   type MetabrowserMainTabsDeps = {
     cancelPreview(): void;
-    flushPull(): void;
+    flushPage(): void;
     /** The Files panel came to the front: what waited while it was hidden may run. */
     filesShown(): void;
     /** The Files panel left the front, its toolbar with it. */
@@ -6012,7 +6045,7 @@ declare global {
     /** The route of the Files landing the navigation controller applies, read once. */
     landingRoute(source: "startup" | "user" | "popstate"): MetabrowserRevealRoute;
     onHistory(): void;
-    open(id: string): void;
+    open(id: string, options?: { fromClick?: boolean }): void;
     /** Open an address Pulls or Commits holds in place, as a link names it; see the SDK's. */
     openRoute(href: string): boolean;
     register(panel: MetabrowserNavPanel): void;
@@ -6288,6 +6321,10 @@ declare global {
     placeholder?: boolean;
     /** Intrinsic pixel size written to `<img width height>` (defaults to 18). */
     avatarSize?: number;
+    /** True draws only the avatar's box (avatar image or person glyph) with no visible
+     *  `.actor-name`, carrying a non-empty `name` in `role="img"` / `aria-label` (never a
+     *  tooltip attribute), and always keeps the box even if `placeholder` is false. */
+    iconOnly?: boolean;
   };
 
   type MetabrowserChangedFilesSummary = {
@@ -6590,11 +6627,11 @@ declare global {
       bindShortcuts(
         shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
       ): void;
+      currentFilter?(): string;
       dispose(): void;
       init(): Promise<void>;
+      overviewHref?(): string;
       routeChanged(options?: { preserveScroll?: boolean }): void;
-      /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
-      landingHref?(): string | null;
       /** Quick Search selected this pull request, which Enter opens: warm its page. */
       pickPull?(number: number): void;
     }>;
@@ -6603,8 +6640,10 @@ declare global {
       bindShortcuts(
         shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
       ): void;
+      currentFilter?(): string;
       dispose(): void;
       init(): Promise<void>;
+      overviewHref?(): string;
       routeChanged(options?: { preserveScroll?: boolean }): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;

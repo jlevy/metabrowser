@@ -382,7 +382,7 @@ vm.runInContext(fs.readFileSync(path.join(staticDir, "main-tabs.js"), "utf8"), m
 const tabs = mainCtx.MetabrowserMainTabs.create({
   isPullAddress: () => false,
   isGitHistoryLanding: () => false,
-  flushPull: () => {},
+  flushPage: () => {},
   cancelPreview: () => {},
   restore: async () => {},
   focusFilesRow: () => false,

@@ -1,22 +1,7 @@
-// Filter controls — the one chip family every filtering surface uses.
-// See docs/design-system.md ("Filter Controls") for the visual
-// contract and docs/project/specs/done/
-// plan-2026-08-09-nav-filter-controls.md for why it exists.
-//
-// Three shapes, one atom:
-//   .chip                        the pill itself
-//   .chip-group[data-layout=joined] single-row segmented control
-//   .chip-group[data-layout=wrap]   wrapping cluster of independent
-//                                   chips
-//   .chip-toggle                 a standalone boolean chip
-//
-// Single-select segments carry role="radio"/aria-checked and fill with
-// the accent tint; multi-select chips carry aria-pressed and fill
-// neutral. That split is the only way a user can tell the two apart
-// before clicking, so the ARIA and the styling must stay in step.
-//
-// This module owns markup and interaction, never state: it reports
-// what the user asked for and lets the caller decide what to store.
+// Filter controls — shared chip family (docs/design-system.md, "Filter Controls").
+// Shapes: .chip, .chip-group[data-layout=joined|wrap], .chip-toggle.
+// Single-select uses role="radio"/aria-checked; multi-select uses aria-pressed.
+// Owns markup and interaction only; callers own state.
 
 (() => {
   /** @param {unknown} value */
@@ -78,6 +63,9 @@
     return /^[a-z]$/.test(letter) ? ` data-menu-key="${letter}"` : "";
   }
 
+  /** @param {boolean | undefined} showCheck */
+  const checkAttr = (showCheck) => (showCheck === false ? ' data-check="off"' : "");
+
   /**
    * `key`, on a dropdown's option, is the letter that chooses its row while the menu is
    * open and has focus; the shell's keymap gives it to the shortcut registry.
@@ -86,7 +74,7 @@
    *            ageClass?: string, key?: string}} ChipOption
    * @typedef {{key: string, select?: string, layout?: string, label: string,
    *            options: ChipOption[], value: string | string[] | null,
-   *            className?: string}} ChipGroupSpec
+   *            className?: string, showCheck?: boolean}} ChipGroupSpec
    */
 
   /**
@@ -123,7 +111,7 @@
     const cls = spec.className ? ` ${esc(spec.className)}` : "";
     return (
       `<span class="chip-group${cls}" data-select="${select}" data-layout="${layout}"` +
-      ` data-chip-group="${esc(spec.key)}"` +
+      `${checkAttr(spec.showCheck)} data-chip-group="${esc(spec.key)}"` +
       ` role="${role}" aria-label="${esc(spec.label)}">${segments}</span>`
     );
   }
@@ -142,7 +130,7 @@
    *
    * @param {{key: string, label?: string, pressed?: boolean, badge?: number,
    *          tip?: string, className?: string, controls?: string,
-   *          icon?: string, ariaLabel?: string}} spec
+   *          icon?: string, ariaLabel?: string, showCheck?: boolean}} spec
    */
   function toggleHtml(spec) {
     const count = typeof spec.badge === "number" && spec.badge > 0 ? spec.badge : 0;
@@ -164,7 +152,7 @@
       );
     }
     return (
-      `<button type="button" class="chip chip-toggle${cls}"` +
+      `<button type="button" class="chip chip-toggle${cls}"${checkAttr(spec.showCheck)}` +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
       `${controls}${ariaLabel}${tip}>${esc(spec.label || "")}${badge}</button>`
     );

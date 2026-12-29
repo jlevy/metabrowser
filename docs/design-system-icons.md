@@ -331,7 +331,7 @@ in `/`, so neither draws a folder icon.
 | `arrowRight`, Lucide `arrow-right` | Plugin | Guided Review’s next step, in the step list’s head and after the way on below a step | `builtin_plugins/github/guided-review.js` | The button’s | `--icon-glyph` |
 | `pull`, Lucide `git-pull-request` | View bundle | A link to a pull request whose state the page does not know, and the link card of one whose data gives none, which asks `decorateExternalLink` for it | `static/plugin-sdk-views.js` | The link’s; the tooltip’s muted ink in a link card (`.link-card-mark`) | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `issue`, Lucide `circle-dot` | View bundle | A link to a GitHub issue | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
-| `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | `--muted` at rest (`--text` on hover/focus) on View on GitHub; the link’s elsewhere | `--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`) |
+| `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | `--text` on View on GitHub; the link’s elsewhere | `--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
@@ -449,6 +449,9 @@ The title carries the meaning; the symbol only marks the tab.
 | `pencil.circle` | SF Symbol | A draft pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `xmark.circle` | SF Symbol | A closed pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `arrow.triangle.merge` | SF Symbol | A merged pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `smallcircle.filled.circle` | SF Symbol | An open issue or Issues overview in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `checkmark.circle` | SF Symbol | A completed closed issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `circle.slash` | SF Symbol | A closed not-planned issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `square.3.layers.3d` | SF Symbol | A stack in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `circle.circle` | SF Symbol | A commit in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `list.bullet` | SF Symbol | A list in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
@@ -465,6 +468,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `.fold-expander::before`, Lucide `chevrons-up-down` | CSS mask | Expand: a closed fold expander opens the content it withholds, in place. KPress’s table-of-contents expand-all glyph | `static/styles.css` | `--muted`, the expander’s ink, at rest; `--text` under the pointer or the focus ring | `--toggle-chevron-size`, leading the expander’s label where a chevron would |
 | `.fold-expander[aria-expanded="true"]::before`, Lucide `chevrons-down-up` | CSS mask | Contract: an open fold expander, a button’s `aria-expanded` or a native summary’s `details[open]`, folds its content back. KPress’s table-of-contents collapse-all glyph | `static/styles.css` | As `chevrons-up-down` | As `chevrons-up-down` |
 | `.mb-image-fallback::before`, Lucide `image` | CSS mask | An image a rendered document’s page does not load, drawn before its alt text | `static/styles.css` | The link’s own ink (`currentcolor`) | `1.1em` of the chip’s text |
+| `.chip-group[data-select]:not([data-check="off"]) > .chip::before`, Lucide `check` | CSS mask | Selected-state check mark inside `.chip-group[data-select]` and `.chip-toggle` selection chips, in a budgeted leading slot (`opacity: 0` when unselected, `1` when selected; disabled by `showCheck: false` / `data-check="off"`) | `static/styles.css` | `--link` via `currentcolor` (`CanvasText` in forced colors) | `--chip-check-size` |
 | `copy`, Lucide `copy` | Registry | Copy an identifier or a block’s content to the clipboard; also the Archives category’s shape | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
 | `PRINT_GLYPH`, Lucide `printer` | Plugin | Print the document | `builtin_plugins/markdown/print-indicator.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
 | `gear`, Lucide `settings` | Registry | Open the Metabrowser menu | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
@@ -475,7 +479,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `moon`, Lucide `moon` | Registry | The dark theme | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `serif`, KPress `serif` | Registry | The serif reading font: a vector “A” matching KPress’s `serif` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
-| `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
+| `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
 | `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
@@ -587,6 +591,9 @@ code:
   its definition’s comment names;
 - a registry row names each category and family that takes its shape, and the type
   registry’s schema permits exactly the shapes its categories and families take;
+- every drawn, shell, and masked SVG records its `view_box` and `ink_bounds` matching
+  computed geometry, and centers its ink vertically inside its `viewBox` within `0.15`
+  viewBox units so icons never need per-site CSS vertical translates;
 - every token a row’s ink or size names is declared by a shipped stylesheet.
 
 <!-- This document follows common-doc-guidelines.md.

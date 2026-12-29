@@ -3028,13 +3028,18 @@ async function headerShape(page) {
         container.querySelector(".tab-bar"),
         `${name} ${tab}: the tab bar is under the header from first paint`,
       );
-      assert.equal(header.parentNode.children.indexOf(header), 0);
+      assert.ok(
+        header.parentNode.children[0].classes.has("view-header-eyebrow"),
+        `${name} ${tab}: detail eyebrow sits first, outside cold hold`,
+      );
+      assert.equal(header.parentNode.children.indexOf(header), 1);
       shapes[`${name} ${tab || "conversation"}`] = rows(container).join(" ");
       assert.equal(
         rows(container).join(" "),
         [
-          "title opened meta branches",
+          "title opened",
           ...(labelled ? ["labels"] : []),
+          "meta branches",
           ...(name in STATUS ? ["status"] : []),
           // The size line, then the Diff summary under it (docs/design-system.md, "Change
           // Size Line").
@@ -3049,9 +3054,9 @@ async function headerShape(page) {
   assert.deepEqual(
     new Set(Object.values(shapes)),
     new Set([
-      "title opened meta branches labels size summary",
+      "title opened labels meta branches size summary",
       "title opened meta branches size summary",
-      "title opened meta branches labels status size summary",
+      "title opened labels meta branches status size summary",
       "title opened meta branches status size summary",
     ]),
     JSON.stringify(shapes, null, 2),
@@ -4585,12 +4590,14 @@ async function run() {
     // The button's slot sits right after the title inside `.github-pull-title-row`. State
     // and ages lead the metadata below.
     const opened = container.querySelector(".github-pull-opened");
+    const labels = container.querySelector(".github-pull-labels");
     const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
     assert.equal(titleRow.children[0], title);
     const slot = titleRow.children[1];
     assert.ok(slot.classes.has("view-header-end"));
     assert.equal(titleRow.parentNode.children[titleRowIndex + 1], opened);
-    assert.equal(titleRow.parentNode.children[titleRowIndex + 2], meta);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 2], labels);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 3], meta);
     // The author's row is its lead alone, the details then the freshness note (mb-ne91).
     const [lead] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));

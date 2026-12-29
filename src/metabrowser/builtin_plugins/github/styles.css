@@ -43,9 +43,19 @@
 .github-pull-header {
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--page-header-end-padding);
 }
+/* Shared detail-page eyebrow (`.view-header-eyebrow`, static/styles.css): stays at full pane
+   width so its bottom rule lines up with `.app-header` across the divider, while its inner
+   padding aligns the breadcrumb with `--reading-inset`. */
+.github-detail-eyebrow {
+  flex: none;
+}
 /* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
    "View on GitHub"). The row holds the empty second line, not the title, and packs both at
-   its top, so a held one-line title keeps the button beside it. */
+   its top, so a held one-line title keeps the button beside it. Uses `align-items: end`
+   rather than `last baseline`: WebKit collapses CSS Grid track height to line 1 when
+   sizing `last baseline` over a nested grid containing `-webkit-box` (mb-1x71), while
+   `.view-header-end` shares `--page-title-font-size` and `--page-title-line-height` so
+   `end` puts its strut on line N's exact baseline in both Blink and WebKit. */
 .github-pull-title-row {
   display: grid;
   grid-template-columns: minmax(0, auto) auto;
@@ -66,15 +76,23 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
+/* Anchor the split button to the title's last line's x-height centerline via a title-font
+   zero-width strut and `vertical-align: middle`, matching `.view-header-title-group` across
+   Clean and System fonts with no hardcoded line-height pixel arithmetic. */
 .github-pull-title-row > .view-header-end {
-  margin-block-end: calc(
-    (
-      var(--page-title-font-size) *
-      var(--page-title-line-height) -
-      var(--view-header-counterpart-height)
-    ) /
-    2
-  );
+  display: inline-block;
+  block-size: auto;
+  font-size: var(--page-title-font-size);
+  line-height: var(--page-title-line-height);
+  white-space: nowrap;
+}
+.github-pull-title-row > .view-header-end::before {
+  content: "\200b";
+}
+.github-pull-title-row > .view-header-end > .counterpart {
+  vertical-align: middle;
+  font-size: var(--body-font-size);
+  line-height: normal;
 }
 /* A page mounted with no record in hand holds its cold header and tab column out of sight
    for the shell's quiet period, and pull-page.js lifts the hold with the first header that
@@ -112,6 +130,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-content: start;
+  align-items: start;
   column-gap: 0.35em;
 }
 .github-pull-title-text {
@@ -307,6 +326,11 @@
   padding: 0 6px 0 var(--summary-toggle-pull);
   line-height: normal;
 }
+.github-pull-summary-brief > span:not(.change-line-group, .change-line-stats),
+.github-pull-summary-brief .change-line-group > span,
+.github-pull-summary-brief .change-line-stats > span {
+  text-box: var(--text-box-trim);
+}
 /* The pull request's state leads the row of its ages (mb-4ydo): the badge, as wide as the
    widest state's (`.github-pull-state-slot`), then when it was opened, updated, merged, or
    closed and Browse code, and at its right end the stack chip's (mb-646g, mb-dwha), which
@@ -463,22 +487,33 @@
   min-width: 0;
   overflow: hidden;
 }
-/* A name the pull request carries, not a filter: the tag corner, not a chip's pill. A label
-   without a color GitHub gave is this neutral chip. Center its capital band as for a file
-   header badge. The line height fills the inner box on engines without text-box. */
+/* A name the pull request, issue, or stack carries, not a filter: shares the exact box,
+   padding, weight, corners, and capital-band centering of `.file-header-badge` /
+   `.github-pull-badge` (`--badge-height`, `--badge-padding-inline`, `--weight-bold`,
+   `--radius-chrome`), while `[data-color]` paints GitHub's filled color formula (`mb-fj2i`).
+   Dense overview wide rows (`.github-pull-wide-labels`) opt into `.github-pull-label-compact`
+   (`--compact-chip-height`), mirroring `.file-header-badge` vs `.file-header-badge-compact`. */
 .github-pull-label {
   display: inline-block;
   flex: none;
-  block-size: var(--compact-chip-height);
-  padding: 0 var(--compact-chip-padding-inline);
+  block-size: var(--badge-height);
+  padding: 0 var(--badge-padding-inline);
   border: var(--chip-border) solid var(--border);
   border-radius: var(--radius-chrome);
   color: var(--muted);
+  font-family: var(--font-sans);
+  font-size-adjust: none;
   font-size: var(--ui-small-font-size);
-  font-weight: var(--weight-normal);
-  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  font-weight: var(--weight-bold);
+  line-height: calc(var(--badge-height) - 2 * var(--chip-border));
+  white-space: nowrap;
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
+}
+.github-pull-label-compact {
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
 }
 /* A label GitHub gave a color is painted as github.com paints it, in our chip's box: the
    formula of github.com's own label stylesheets (its global .hx_IssueLabel and Primer
@@ -732,13 +767,13 @@
   background: var(--sidebar-bg);
   font-size: var(--body-font-size);
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 /* Trim and vertically balance the author name beside its avatar inside card heads only,
    gated on text-box support so engines without it keep their single untrimmed line height. */
 @supports (text-box: trim-both cap alphabetic) {
   .github-pull-card-head .actor-identity > .actor-name {
-    text-box: trim-both cap alphabetic;
+    text-box: var(--text-box-trim);
     margin-block: max(0px, calc((var(--actor-avatar-size) - 1cap) / 2));
   }
 }
@@ -978,6 +1013,7 @@
   padding: var(--pane-header-padding-y) 0;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 .github-pull-hunk-line {
   min-height: 1lh;
@@ -1095,7 +1131,7 @@
   color: var(--muted);
   white-space: nowrap;
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 /* The Checks tab's Merge status section, which opens it: the verdict's badge and sentence,
    then a row for each requirement, as a check's row is, its status's badge in a column as
@@ -1219,31 +1255,25 @@
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* PR and issue titles, list rows, status labels and stack links use the shell's text-adjacent
-   optical alignment. Only ink moves; slots, badges and their hit targets do not.
-   Badge glyphs align via --badge-icon-vertical-align instead of translate, and standalone
-   20x20 wide-row cells sit already centered with no offset. */
-.github-pull-state-icon > svg,
-.github-issue-state-icon > svg,
-.github-pull-readiness-icon > svg,
-.github-pull-stack-icon > svg {
-  translate: 0 var(--text-icon-offset-y);
-}
-.github-pull-wide-state > .github-pull-state-icon > svg,
-.github-issue-wide-state > .github-issue-state-icon > svg,
-.github-pull-wide-readiness > .github-pull-readiness-icon > svg {
-  translate: none;
-}
-/* Center the title-size glyph in the first line even when the title wraps. */
+/* Anchor the title-size state icon to line 1's x-height centerline via a zero-width
+   inline strut and `vertical-align: middle`, matching `.view-header-icon`. */
 .github-pull-title > .github-pull-state-icon,
 .github-pull-title > .github-issue-state-icon {
+  display: inline-block;
   width: 1em;
-  height: 1lh;
+  height: auto;
+  white-space: nowrap;
+}
+.github-pull-title > .github-pull-state-icon::before,
+.github-pull-title > .github-issue-state-icon::before {
+  content: "\200b";
 }
 .github-pull-title > .github-pull-state-icon svg,
 .github-pull-title > .github-issue-state-icon svg {
+  display: inline-block;
   width: 1em;
   height: 1em;
+  vertical-align: middle;
 }
 
 /* ── A pull request's status ─────────────────────────────────────
@@ -1298,15 +1328,15 @@
   color: var(--muted);
 }
 /* A chip's glyph, before its label (pull-readiness.js, `chip`): the app's one glyph size,
-   aligned via --badge-icon-vertical-align to the midpoint between cap and x-height centers
-   (extending slightly below baseline), so the glyph neither moves the label nor grows the
-   box. A sizer's is the same box, empty. */
+   aligned via `--inline-icon-cap-align` onto the capital centerline, matching the badge's
+   `--text-box-trim` label without moving the label or growing the box. A sizer's is the
+   same box, empty. */
 .github-pull-badge-glyph {
   display: inline-block;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-end: 4px;
-  vertical-align: var(--badge-icon-vertical-align);
+  vertical-align: var(--inline-icon-cap-align);
 }
 .github-pull-badge-glyph > svg {
   display: block;
@@ -1370,8 +1400,15 @@
   max-width: 100%;
 }
 .github-pulls-filters .chip {
+  block-size: auto;
+  min-block-size: var(--chip-height);
   overflow-wrap: anywhere;
   white-space: normal;
+}
+/* Joined segmented groups draw `--chip-border` on the outer `.chip-group` pill, so their
+   chips stay `var(--chip-height) - 2 * var(--chip-border)` inside it (`static/styles.css`). */
+.github-pulls-filters .chip-group:not([data-layout="wrap"], [data-fit="wrap"]) > .chip {
+  min-block-size: calc(var(--chip-height) - 2 * var(--chip-border));
 }
 /* In the navigation's toolbar slot the filters are a toolbar row (`.nav-toolbar-row` in
    static/styles.css), which lays them out and wraps them in a narrow pane; the slot
@@ -1384,6 +1421,11 @@
 }
 .github-pulls-filters:where(.nav-toolbar > *) .chip {
   white-space: nowrap;
+}
+.github-pulls-filters:where(.nav-toolbar > *)
+  .chip-group:not([data-layout="wrap"], [data-fit="wrap"])
+  > .chip {
+  block-size: calc(var(--chip-height) - 2 * var(--chip-border));
 }
 /* The count and the connection are the shell's navigation metadata line (`.nav-metadata`
    in static/styles.css), which owns their box, type, and spacing: two lines of one band
@@ -1503,6 +1545,7 @@
    counts landed. */
 .github-pulls-filters .count {
   display: inline-block;
+  margin-inline-start: 2px;
   min-width: 3ch;
   font-variant-numeric: var(--tabular-numerals);
   text-align: end;
@@ -1780,10 +1823,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-block-size: 0;
   block-size: var(--badge-height);
   padding: 0 var(--badge-padding-inline);
   border-radius: var(--radius-pill);
   line-height: calc(var(--badge-height) - 2 * var(--btn-border-width));
+  white-space: nowrap;
   list-style: none;
   font-variant-numeric: var(--tabular-numerals);
 }
@@ -1847,14 +1892,17 @@
 .github-pull-stack-trigger > .github-pull-stack-icon > svg {
   width: var(--toggle-chevron-size);
   height: var(--toggle-chevron-size);
-  translate: none;
 }
 .github-pull-stack-trigger > .github-pull-stack-position {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-box: trim-both cap alphabetic;
-  padding-block: 4px;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .github-pull-stack-trigger > .github-pull-stack-position {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 /* Another stack named in a badge: the Layers glyph before its number, at the text's
    size, so the number never reads as the row's own pull request number. */
@@ -1863,7 +1911,7 @@
   width: 1em;
   height: 1em;
   margin-inline-end: 3px;
-  vertical-align: -0.125em;
+  vertical-align: middle;
 }
 .github-pull-stack-other svg {
   display: block;
@@ -2212,7 +2260,7 @@
   padding-block: 4px;
 }
 .github-pull-guide-card-head > :not(.github-pull-badge) {
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 .github-pull-guide-outline {
   margin-block-end: 1rem;
@@ -2222,7 +2270,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding-block: 2px;
 }
 .github-pull-guide-arrows {
   display: inline-flex;
@@ -2232,6 +2279,7 @@
 .github-pull-guide-position {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+  text-box: var(--text-box-trim);
 }
 .github-pull-guide-steps {
   margin: 0;
@@ -2243,7 +2291,7 @@
   align-items: baseline;
   gap: 0.5rem;
   width: 100%;
-  padding: 3px var(--github-pull-text-inset);
+  padding: 3px var(--github-pull-text-inset) 3px calc(var(--github-pull-text-inset) - 2px);
   border: 0;
   border-inline-start: 2px solid transparent;
   background: none;
@@ -2290,7 +2338,7 @@
    sheets load in. */
 .github-pull-guide-steps .github-pull-guide-steps-heading {
   padding-block: 6px 2px;
-  padding-inline: calc(var(--github-pull-text-inset) + 2px);
+  padding-inline: var(--github-pull-text-inset);
 }
 .github-pull-guide-steps-members {
   margin: 0;
@@ -2340,8 +2388,14 @@
 .github-pull-guide-arrow {
   justify-content: center;
   min-width: var(--icon-btn-size);
-  min-height: var(--icon-btn-size);
+  min-block-size: var(--icon-btn-size);
   padding: 2px 6px;
+}
+.github-pull-guide-pager .btn:not([hidden]) {
+  max-width: 100%;
+  /* Compact rectangular radius (matching `.git-ref`) keeps long wrapped step titles crisp. */
+  border-radius: var(--radius-tag);
+  text-align: start;
 }
 .github-pull-guide-arrow:disabled,
 .github-pull-guide-pager .btn:disabled {
@@ -2353,8 +2407,15 @@
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
+.github-pull-guide-arrow-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-box: var(--text-box-trim);
+}
 .github-pull-guide-pager {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   margin-block: 1rem;
@@ -2381,12 +2442,39 @@
 /* A sentence in a card, under the bar or in what the bar folds. */
 .github-pull-guide-reference > p,
 .github-pull-guide-reference > .diff-file-body > p {
-  padding-inline: 10px;
+  padding: 8px 10px;
 }
 /* A step's excerpts sit inside its card at its text's inset, as a review comment's hunk
-   does. */
+   does. Omit the block when empty so prose-only steps keep symmetric bottom padding, and
+   strip redundant outer padding/margins on nested diff toolbars and terminal file cards
+   so the controls line up flush with the cards below them (mb-buex). */
 .github-pull-guide-references {
   padding: 0 var(--github-pull-text-inset) var(--content-padding-y);
+}
+.github-pull-guide-references:empty {
+  display: none;
+}
+/* Three-class selector outranks `.metabrowser-diff-host .diff-toolbar` in `diff/styles.css`,
+   which lazy-loads after `github/styles.css` in production, while keeping the `.github-`
+   prefix required by `tests/test_pull_page_route.py`. */
+.github-pull-guide-references.metabrowser-diff-host > .diff-toolbar {
+  padding: 0;
+  margin-block-end: 8px;
+}
+.github-pull-guide-document {
+  margin: 12px 0;
+}
+.github-pull-guide-references > .github-pull-guide-reference:first-child,
+.github-pull-guide-references > .diff-toolbar + .github-pull-guide-reference {
+  margin-top: 0;
+}
+.github-pull-guide-references > .github-pull-guide-reference:last-child {
+  margin-bottom: 0;
+}
+/* Inner `.diff-file` sits inside `.diff-root` between `hydrationFailure` and `.diff-end-spacer`,
+   so `.github-pull-guide-document` owns outer card spacing and this outranks `diff/styles.css`. */
+.github-pull-guided-review .github-pull-guide-document .diff-root > .diff-file {
+  margin-block: 0;
 }
 
 /* A file of another pull request names that pull request before its path, in a pull request
@@ -3113,6 +3201,10 @@
   display: none;
 }
 
+.github-rail-narrow-summary > .companion-rail-heading {
+  text-box: var(--text-box-trim);
+}
+
 .github-rail-narrow-summary:hover > .companion-rail-heading {
   color: var(--text);
 }
@@ -3129,6 +3221,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--label-font-size);
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .github-rail-narrow-summary > .github-rail-narrow-summary-bits {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 
 /* Compact wrapping grid when expanded on narrow panes so metadata stays scannable above
@@ -3784,6 +3883,9 @@
   margin-top: 4px;
 }
 
+/* Commit-message prose stays in the chrome sans face, matching .git-commit-body-plain
+   on /commit/<sha> (docs/design-system.md, "Faces: Chrome Is Sans, Content Is Mono"),
+   so the <pre> preserves authored line breaks without falling back to raw UA monospace. */
 .github-commit-body-pre {
   margin: 0;
   padding: 8px 10px;
@@ -3791,6 +3893,9 @@
   border-radius: var(--radius-tag);
   background: var(--sidebar-bg);
   color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }

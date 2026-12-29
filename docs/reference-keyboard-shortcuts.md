@@ -25,7 +25,7 @@ work.
 | `H` | The Commits tab: commit History | The served folder is a Git repository’s root, or a repository opened by its URL |
 | `J` or `K` | Down or up a row | A tree, Commits, Pulls, Issues, changed-file, or table row has focus |
 | `Control-N` or `Control-P` | Next or previous item one level up: the pull requests of a stack | A pull request in a stack is open, outside text fields, on macOS and iOS |
-| `U` | Up: the parent folder | A file, or a folder below the root, is shown |
+| `U` | Up: the parent folder, or the Pull requests or Issues list | A file, a folder below the root, or a pull request, stack, or issue page is shown |
 | `W` | Open the branch or tag chooser below Files and Commits | A repository opened by its URL, or a folder that is a repository’s root, is shown |
 | `V` | The rendered view: Document, Diagram, Preview, Table, Tree, Timeline, or Log | A file’s tab bar is shown |
 | `A` | Values: structured JSON or YAML values | A JSON or YAML file is shown |
@@ -94,6 +94,7 @@ Each control is numbered only while it is shown:
 | Every tab | Refresh, the circular arrow at the top of the navigation pane, which is `1` under every tab: it refreshes everything the page shows, what is on screen first, and keeps its number while it waits |
 | The Files tab | After Refresh: Group by, Modified within (Any age), and File type (Any type), whether the filter drawer is open or closed; a Git pin has Modified within, and Group by age, only where its Git can read file ages |
 | The Pulls tab | After Refresh: Open, Closed, and All |
+| The Issues tab | After Refresh: Open, Closed, and All |
 | A pull request page | The header’s links and actions, such as Browse code, the status line’s Retry or Fetch where it offers one, and Browse the checkout, in the order the header shows them; Retry keeps its number while it waits |
 | A stack page | The status line’s Retry where it offers one, then Show the new comparison where it offers that |
 

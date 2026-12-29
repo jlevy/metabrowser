@@ -307,12 +307,15 @@ def test_the_built_in_plugins_keys_are_not_reserved() -> None:
         "diff/diff-type-filter.js",
         "diff/diff-view.js",
         "diff/diff-view.js",
+        "github/issues-panel.js",
         "github/pull-page.js",
         "github/pull-page.js",
         "github/pulls-panel.js",
     ]
     panel = (_BUILTIN_PLUGINS / "github" / "pulls-panel.js").read_text(encoding="utf-8")
     assert panel.count("numbered: true,") == 1, "the Pulls panel's call takes no letter"
+    issues_panel = (_BUILTIN_PLUGINS / "github" / "issues-panel.js").read_text(encoding="utf-8")
+    assert issues_panel.count("numbered: true,") == 1, "the Issues panel's call takes no letter"
     letters = _builtin_plugin_letters()
     assert set(letters) == {"c", "d", "e", "g", "l", "m", "n", "r", "y"}
     served = serialize_reserved_shell_keys()

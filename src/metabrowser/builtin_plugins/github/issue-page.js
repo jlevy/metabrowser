@@ -32,6 +32,7 @@ import {
   authorLabel,
   avatarUrl,
   describeLabel,
+  detailEyebrow,
   h,
   holdLiftText,
   issueStateBadge,
@@ -43,6 +44,7 @@ import {
   placeChildren,
   pullAge,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   safeInternalHref,
@@ -1161,7 +1163,11 @@ export function mountIssuePage(container, ctx, mb) {
   } = pageHeaderParts();
   const { row: stateRow, details: stateDetails } = meta;
 
+  const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // One title-row wrapper for the page's lifetime so header repaints update children in place
+  // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
+  const titleRow = h("div", { class: "github-pull-title-row" });
   const stickySlot = h("div", { class: "github-sticky-slot" });
   const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
@@ -1169,7 +1175,7 @@ export function mountIssuePage(container, ctx, mb) {
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
 
-  container.replaceChildren(stickySlot, header, shell, live);
+  container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
 
   /** @type {IssueModel | null} */
   let shown = null;
@@ -1458,6 +1464,10 @@ export function mountIssuePage(container, ctx, mb) {
 
   /** @param {IssueModel} model */
   function paintHeader(model) {
+    const repo = repoNameFromSource(model.source);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     const pathname = window.location.pathname;
     if (typeof mb.mountCounterpart === "function" && pathname !== mountedCounterpartPath) {
       mountedCounterpartPath = pathname;
@@ -1505,8 +1515,9 @@ export function mountIssuePage(container, ctx, mb) {
         statusLine.failed(statusRow, Boolean(model.failure));
         statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
+        placeChildren(titleRow, [heading, counterpartCorner]);
         /** @type {HTMLElement[]} */
-        const parts = [heading, counterpartCorner];
+        const parts = [titleRow];
         if (seed !== null) {
           placeChildren(openedRow, [
             issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
@@ -1636,11 +1647,13 @@ export function mountIssuePage(container, ctx, mb) {
     statusLine.failed(statusRow, Boolean(model.failure && !model.failureHold));
     statusRow.hidden = !statusMsg && end.childNodes.length === 0;
 
+    placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [heading, counterpartCorner, openedRow, stateRow];
+    const headerChildren = [titleRow, openedRow];
     if (issue.labels.length > 0) {
       headerChildren.push(labelsRow);
     }
+    headerChildren.push(stateRow);
     if (!statusRow.hidden) {
       headerChildren.push(statusRow);
     }

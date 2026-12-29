@@ -40,7 +40,7 @@ def _function(source: str, name: str) -> str:
 
 
 def test_both_panes_keep_their_scrollbar_gutter() -> None:
-    """Scrollbars are classic, so a pane that starts overflowing narrowed by 11 px."""
+    """Scrollbars are classic, so a pane that starts overflowing narrowed by --scrollbar-width."""
 
     css = _css()
     assert "*::-webkit-scrollbar {" in css, "scrollbars are no longer classic; revisit this"
@@ -418,8 +418,8 @@ def test_labels_have_a_row_while_unknown_or_present() -> None:
     assert 'labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },' in ui
     # A pull request with no labels has no labels row, and no gap for it.
     assert "if (pull.labels.length > 0) {" in page
-    # While the record is on its way the row is held, empty, with the rows it may have.
-    assert "children.push(openedRow, stateRow, branchesRow, labelsRow);" in page
+    # While the record is on its way the row is held, empty, right below openedRow.
+    assert "children.push(openedRow, labelsRow, stateRow, branchesRow);" in page
 
 
 def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:

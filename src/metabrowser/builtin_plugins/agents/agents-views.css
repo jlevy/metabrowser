@@ -398,6 +398,7 @@ th[aria-sort="descending"] .agents-sort::after {
   background: var(--agent-log-surface);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .agents-event-replay {

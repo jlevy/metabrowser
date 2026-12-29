@@ -9,7 +9,9 @@ Use the [token layers](#token-layers) for colors and spacing and the
 The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
 object.
 [Reader Messages](design-system-messages.md) covers errors, notices, and recovery
-instructions.
+instructions. To tune typefaces, numeric variable-font weights, monospace scales,
+scrollbars, and widgets live against real repository docs, diffs, and overviews, run
+`make playground` (`python -m devtools.design_playground`).
 
 ## Principles
 
@@ -191,8 +193,9 @@ repeats.
 
 In a list row with an age and no size, a timestamp or an age ends the row, right-aligned
 at its end, so the ages of a list read as one column a reader scans down for what
-changed last. A Commits row’s age ends its line after the author (`.git-graph-age`), a
-ref selector row’s after its commit (`.source-ref-selector-age`), an agents session
+changed last.
+A Commits row’s age ends its line after the author icon (`.git-graph-age`),
+a ref selector row’s after its commit (`.source-ref-selector-age`), an agents session
 row’s after its title (`.agents-row-age`), and a guide’s commit row’s after its subject.
 A table, such as the agents Sessions table or an event log’s rows, gives its times a
 column of their own, so they read as one wherever its columns put it.
@@ -284,9 +287,14 @@ timestamps stay sans and use `--tabular-numerals`.
 One stack, `--app-mono`, serves all of it: `--font-mono` and KPress’s
 `--kpress-host-font-mono` hook both read it, so highlighted source and the code in a
 rendered Markdown document draw in the same face.
-The face still depends on the engine: SF Mono in WebKit (Safari and the macOS app), and
-Menlo in Chromium on a Mac unless the user installed SF Mono.
-The measurement behind that order sits beside the token in `static/styles.css`.
+The platform face depends on the engine: SF Mono in WebKit (Safari and the macOS app),
+and Menlo in Chromium on a Mac unless the user installed SF Mono.
+Every monospace text rule normalizes rendered glyph height with `font-size-adjust`, so
+optical x-height against enclosing prose stays invariant across monospace faces,
+interface font sets, reading fonts, and rendering engines.
+Commit-message prose (`.git-commit-body-plain` and `.github-commit-body-pre`) stays in
+the chrome sans face, while code inside a commit body uses the monospace role.
+The measurement behind the stack order sits beside `--app-mono` in `static/styles.css`.
 
 The authoritative rule, the current list of deliberate exceptions, and the reasoning for
 each live in the `── Typography roles ──` block of `static/styles.css`, next to the
@@ -409,8 +417,9 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
-| Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (unboxed in chrome, tinted box in prose) |
+| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull requests, issues, rendered diffs, KPress tooltips, and fallback `.md-body`, at `--code-block-scale` of enclosing `1ex`, with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
+| Monospace blocks | `--mono-block-font-size` | Standalone chrome monospace blocks — Source, Diff code lines (`.diff-line`, `.diff-split-side`), review hunks, Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables, Agent Log headers/raw payloads, and Binary bytes — at nominal `--ui-small-font-size` with `--mono-block-font-size-adjust` (`--mono-block-scale` of `--body-font-size` sans `1ex`). Diff hunk headers (`.diff-hunk-header`) and gap fold detail (`.diff-fold-detail`) take `--mono-block-font-size` in unadjusted chrome sans |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
 
@@ -429,31 +438,61 @@ Document (rendered prose) sizes are a single token:
   Anything a reader reads as prose takes it, a pull request’s description and comments
   as much as a README, so the same text is the same size wherever it appears.
 
-KPress derives the sizes of secondary text, table cells, captions, footnotes, and code
-blocks from `--kpress-host-font-size-base` on `:root`. Its graded families preserve the
-size differences among these contexts.
+KPress derives the proportional sizes of secondary text, table cells, captions,
+footnotes, and headings from `--kpress-host-font-size-base` on `:root`. Its graded
+families preserve the size differences among these contexts.
 The Contents label uses `--label-font-size` to match app labels.
 
-Inline code uses the shared monospace face and follows the surrounding text’s x-height,
-the height of a lowercase x. The shared `--inline-code-scale` in `static/styles.css`
-keeps fixed-width glyphs slightly smaller than the text around them.
-Code follows the size of its heading, paragraph, or table cell, including inside a link.
-The same rule applies to rendered Markdown in pull request descriptions, comparisons,
-commit bodies, and plugin prose.
+Metabrowser owns optical monospace scaling across four explicit roles using
+`font-size-adjust` so perceived glyph height stays face-independent across font sets,
+reading fonts, and rendering engines:
 
-Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
-same token and line-height as the rendered rows, so deferred mounting reserves the
-height the code occupies.
+- **Inline monospace (`--inline-code-scale`):** One universal rule sizes inline `<code>`
+  (and Markdown `<kbd>`/`<samp>` inside `.kpress` and `.kpress-tooltip`) to
+  `--inline-code-scale` of the enclosing text’s x-height (`1ex`), normalized via
+  `--inline-code-x-height-ratio`. The same rule covers headings, links, paragraphs,
+  lists, table cells, footnotes, KPress tooltips, fallback `.md-body`, chrome notices,
+  Event Log Details, and dialogs.
+  Prose inline code keeps its tinted box; chrome inline code stays unboxed.
+- **Prose-embedded monospace blocks (`--code-block-scale`):** `<pre>` blocks in KPress
+  prose, fallback `.md-body`, and KPress tooltips scale to `--code-block-scale` of their
+  enclosing prose’s `1ex`, sitting one quiet step below inline code.
+  Nested `pre code` resets `font-family`, `font-size`, and `font-size-adjust` to
+  `inherit` so `1ex` never compounds.
+  Bare 4-space indented `<pre>` blocks in KPress prose receive the same surface frame as
+  fenced `.kpress-code` blocks.
+- **Standalone chrome monospace blocks (`--mono-block-font-size` and
+  `--mono-block-font-size-adjust`):** Source, Diff code lines, PR review hunks,
+  Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables,
+  Agent Log headers/raw payloads, and Binary bytes keep nominal `--ui-small-font-size`
+  so Diff row reservation and Source line-number gutters retain fixed geometry, while
+  `--mono-block-font-size-adjust` scales x-height to `--mono-block-scale` of
+  `--body-font-size` sans `1ex` — matching commit-body code blocks optically to the diff
+  lines directly beneath them.
+  Sans-serif elements nested inside monospace containers (`.file-header-badge`,
+  `.tok-meta`, `.event-log-name[data-prose="true"]`, `.table-stored-mark`) reset
+  `font-size-adjust: none`.
+- **Short commit IDs (`.git-commit-sha`):** Inherit their line’s size with
+  `font-size-adjust: var(--font-sans-ex-height)` so every ID matches the x-height of the
+  sans line around it.
+
 Browser zoom scales the whole interface.
 Diff code uses the app’s type scale even when the browser’s root font preference
 changes.
 
 Use the ramp for new size roles.
-Keep KPress’s graded sizes on its existing base-size hook.
+Keep KPress’s proportional sizes on its existing base-size hook.
 
 `test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
-`tests/test_prose_faces_chrome.py` checks the inline size and face against the
-surrounding text and checks that code blocks keep their size roles.
+`tests/test_prose_faces_chrome.py` verifies optical x-height ratios within the test’s
+optical tolerance across all four font-set and reading-font combinations for inline
+code, fenced and 4-space indented prose code blocks, KPress tooltips, fallback
+`.md-body`, chrome notices/details/dialogs, standalone chrome blocks, PR commit prose,
+and commit-to-diff continuity.
+`test_every_monospace_rule_declares_an_optical_scale` and
+`test_no_unstyled_pre_class_omits_typography` in `tests/test_design_vocabulary.py`
+enforce statically that every `--font-mono` text rule sets an approved optical scale and
+every constructed `<pre>` maps to an explicit typography rule.
 
 `test_font_sizes_come_from_the_type_scale` in `tests/test_design_vocabulary.py` holds
 every stylesheet the app ships to this, plugins included.
@@ -497,8 +536,10 @@ Keep these roles distinct:
 - byte counts, durations, timestamps, and numeric table columns use tabular numerals;
 - the numbers of a count summary are bold, and its words regular
   ([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers));
-- code uses monospaced text without forcing prose into a code style, and paths stay in
-  the sans navigation face.
+- code uses monospaced text with optical x-height scaling (universal inline code
+  anywhere in prose or chrome, prose code blocks, and standalone chrome blocks) without
+  forcing prose into a code style; commit-message prose stays sans while code inside a
+  commit body uses the monospace role, and paths stay in the sans navigation face.
 
 Do not shrink essential text to fit.
 Prefer truncation with an accessible full-value tooltip or allow a panel to scroll.
@@ -582,6 +623,14 @@ A file’s or a folder’s name is whole, never cut short: a name too long for t
 wraps, anywhere, so it has no tooltip, since none of it is hidden
 ([Tooltips Add Information](#tooltips-add-information)), and the icon stays beside its
 first line. A pull request’s title is cut short at two lines.
+`.view-header-icon`, the title’s x-height centerline, and `.view-header-end` (View on
+GitHub) share one vertical centerline on single-line titles: `.view-header-heading`
+anchors `.view-header-icon` to line 1’s baseline with `align-items: first baseline` and
+a zero-width inline strut (`::before`), and both the icon’s self-centered SVG and
+`.view-header-end` align to the title’s x-height band via `vertical-align: middle`. When
+a title wraps, `.view-header-icon` stays on line 1’s x-height centerline while
+`.view-header-end` follows the last line’s x-height centerline, and `.view-header-line`
+remains locked to the title’s alphabetic baseline.
 The served root’s header leads with the root’s kind mark, the one the navigation’s
 heading draws, because the root is a root wherever its name stands; a folder inside it
 leads with the ordinary folder’s ([Source Kind Marks](#source-kind-marks)). The row
@@ -670,10 +719,19 @@ stays after the name.
 
 ### Page Headers
 
-A commit’s page, a pull request’s page, and a native stack’s page open with one kind of
-header, a `.page-header`: the title, then its lines, the first `--page-title-gap` under
-the title, the space a view header leaves between its title and the metadata line after
-it, and the rest one gap apart.
+A commit’s page, a pull request’s page, an issue’s page, and a native stack’s page open
+with one kind of header, a `.page-header`: the title, then its lines, the first
+`--page-title-gap` under the title, the space a view header leaves between its title and
+the metadata line after it, and the rest one gap apart.
+Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
+`issue-page.js`) wrap their heading and `.view-header-end` together in
+`.github-pull-title-row`, anchoring the leading state icon to line 1’s x-height
+centerline and the trailing View on GitHub split button to the title’s last line’s
+x-height centerline via `align-items: end` (`align-items: start` on
+`.github-pull-title-with-state` and `align-self: end` on `.github-pull-number`) over
+equal-line-height title boxes and a title-font strut, matching file and folder view
+headers across both font sets while avoiding CSS Grid `last baseline` (which collapses
+multi-line clamped grid tracks in WebKit).
 The title is as tall as its own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
@@ -697,7 +755,9 @@ badge and a label at theirs
 a revision takes the line’s size
 ([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)).
 
-A pull request leads with its state and ages, then shows its author and branches.
+A pull request leads with its state and ages, then its labels (when present), then its
+author and branches.
+An issue leads with its state and ages, then its labels (when present), then its author.
 A commit shows its author, revision, and age in that order.
 A stack says the same of all its members, in the same order, and adds the members
 themselves, under a toggle above its Diff summary.
@@ -756,13 +816,18 @@ The glyph lives beside the component in the view bundle, not in the eager icon r
 `static/icons.js`, which every folder’s first paint fetches
 ([Icons and Icon Buttons](#icons-and-icon-buttons)). The box is there from first paint
 either way, so the name starts at one x and an avatar that arrives later or fails moves
-nothing. A commit’s page, commit hover card, and Commits sidebar rows draw their author
-through the markup form (`actorIdentityHtml`), resolving cached GitHub contributor
-avatars when present and falling back to the person glyph otherwise; the GitHub plugin’s
-`authorLabel` builds every author on pull request and issue pages (headers, Conversation
-cards and inline commit rows, the Commits tab, the metadata rail, Pulls and Issues rows,
-and stack menu members) through the nodes form, so the box is one size on every surface
-and core reaches no plugin for it.
+nothing. Passing `iconOnly: true` renders only the avatar’s box (always kept even if
+`placeholder` is false) with no visible `.actor-name`, carrying a non-empty `name` as
+its accessible label (`role="img"` and `aria-label`, never a tooltip attribute) and
+marking an unnamed icon `aria-hidden="true"`. A commit’s page and commit hover card draw
+their full author through the markup form (`actorIdentityHtml`), resolving cached GitHub
+contributor avatars when present and falling back to the person glyph otherwise; Commits
+sidebar rows draw an icon-only `actorIdentity` (`iconOnly: true`) so the nav list stays
+compact while the commit page and hover card carry the full author name; the GitHub
+plugin’s `authorLabel` builds every author on pull request and issue pages (headers,
+Conversation cards and inline commit rows, the Commits tab, the metadata rail, Pulls and
+Issues rows, and stack menu members) through the nodes form, so the box is one size on
+every surface and core reaches no plugin for it.
 A pull request’s or commit’s author with no usable avatar shows the person glyph so
 every surface reads consistently whether GitHub gave an avatar or not.
 `tests/dom/actor-identity-session.js` holds what each form draws
@@ -917,9 +982,11 @@ The app pins all sizes in px and deliberately does not scale with the browser’
 default-font-size preference.
 Standalone KPress documents preserve browser-preference scaling through a `1rem` base,
 but its embedded type system consumes the host’s px value through
-`--kpress-host-font-size-base`. Within a container-query band, every rendered font size
-and bullet offset derives from KPress’s internal base variable, so changing the browser
-root size cannot distort the embedded document’s type ratios.
+`--kpress-host-font-size-base`. Within a container-query band, every proportional font
+size and bullet offset derives from KPress’s internal base variable, while monospace
+inline and block elements derive optically from their enclosing element’s `1ex` via
+`font-size-adjust`, so changing the browser root size cannot distort the embedded
+document’s type or monospace ratios.
 The host hook lives on `:root` so body-portaled KPress overlays inherit the same scale,
 and KPress can still re-root its internal base to the print size on paper.
 KPress deliberately keeps layout lengths and container-query thresholds root-relative; a
@@ -1349,18 +1416,24 @@ its metadata.
 
 It is a split button, a [joined chip group](#control-families) of two parts:
 
-- **The link**, an icon-only muted gray provider mark (`--counterpart-icon-size`,
-  `--muted` at rest, `--text` on hover or focus) with the provider label in
-  `aria-label`. It is a real link to the counterpart, so a new tab, a copied address,
-  and a screen reader all get the address; in a browser it opens the page in a new tab,
-  and its tooltip is the address.
-- **The chevron**, a chip menu’s trigger with the shell’s caret, muted until the pointer
-  is on it or its menu is open.
-  The menu shows the full destination URL above **Copy Link** and **Open in Browser**.
-  Copy Link puts the address on the clipboard and says “Link copied”, or “Copy failed”,
-  for a moment in a status line under the button, where the menu was, which a screen
-  reader announces as a polite live region; Open in Browser is a link to the same
-  address in a new tab.
+- **The link**, an icon-only provider mark (`--counterpart-icon-size`) in full primary
+  ink (`--text` at rest, hover, and focus) with the provider label in `aria-label`.
+  Using `--text` at rest is an explicit design-system exception for a primary
+  external-navigation landmark anchored beside the page title, giving the solid GitHub
+  mark sufficient visual weight beside the bold `--text` heading in both themes.
+  It is a real link to the counterpart, so a new tab, a copied address, and a screen
+  reader all get the address; in a browser it opens the page in a new tab, and its
+  tooltip is the address.
+- **The chevron**, a chip menu’s trigger with the shell’s caret, stays muted (`--muted`)
+  at rest and rises to `--text` on hover, focus, or when its menu is open, matching
+  every other disclosure chevron in the shell.
+  Both internal glyphs sit centered on the split button’s vertical midpoint with zero
+  vertical translate because every SVG centers its own ink inside its `viewBox`. The
+  menu shows the full destination URL above **Copy Link** and **Open in Browser**. Copy
+  Link puts the address on the clipboard and says “Link copied”, or “Copy failed”, for a
+  moment in a status line under the button, where the menu was, which a screen reader
+  announces as a polite live region; Open in Browser is a link to the same address in a
+  new tab.
 
 Both parts take a chip’s hover fill and focus ring, from tokens in both themes.
 The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button and always
@@ -1444,10 +1517,10 @@ Every page also has none when the served folder has no repository on github.com
 `CounterpartReason`, beside `PAGES`, says what each reason means.
 A file and a folder are told apart by the commit’s tree, not by the trailing slash.
 There is no page of a branch’s commits to map: the Commits tab is a pane, not an
-address. The pull requests’ list, `/pulls`, has a counterpart but no header to hold the
-button yet. Every other page in the table draws it: a file’s, a folder’s, and the served
-root’s view header, each of a pull request’s tabs and the changed file Changes is at, a
-commit’s page, and each of a native stack’s tabs.
+address. Every page in the table draws the button: a file’s, a folder’s, and the served
+root’s view header, the `/pulls` and `/issues` overview pages, each of a pull request’s
+tabs and the changed file Changes is at, each issue page, a commit’s page, and each of a
+native stack’s tabs.
 A stack’s page, each of its tabs, and each file its Changes is at open GitHub’s page of
 the whole stack, `stack/<n>`: the stack is the page’s subject, and its top member’s pull
 request is one member of it
@@ -1459,7 +1532,7 @@ Every button belongs to one role-specific primitive:
 
 | Role | Primitive |
 | --- | --- |
-| Labelled action | `.btn` (add `.btn-primary` for one emphasized action beside neutral buttons) |
+| Labelled action | `.btn` (add `.btn-primary` for one emphasized action beside neutral buttons; uses `min-block-size` and vertical padding, never a fixed `block-size` without `white-space: nowrap`, so wrapped labels such as long Guided Review pager step names stay enclosed inside the button border) |
 | Icon-only action | `.icon-btn` |
 | Bordered text entry | `.field-input` (single-line) and `.field-textarea` (multiline) |
 | Bordered card or panel surface | `.panel-card` with `.panel-card-head` and `.panel-card-body` |
@@ -1475,9 +1548,20 @@ Every button belongs to one role-specific primitive:
 
 These primitives share the type scale, radii, semantic colors, focus treatment, and
 motion tokens, while their shapes communicate different interaction roles.
-A use-site class may add positioning, visibility, or domain state, but it must carry the
-primitive class in the markup and must not recreate the primitive’s border, fill,
-typography, or focus rules.
+Every text-bearing control also shares one **optical vertical-alignment contract**
+(`static/styles.css`): every chip, badge, button, tab, keycap, card header, and tree row
+trims and centers on the capital band (`--text-box-trim`, `trim-both cap alphabetic`)
+inside a block container (`display: inline-block; align-content: center;`) or a child
+text flex item (never directly on a `display: flex` or `inline-flex` container, where
+CSS `text-box-trim` is a no-op).
+Inline icons inside cap-trimmed block-container controls align to the same capital
+centerline via `--inline-icon-cap-align` (and `--chip-check-cap-align` for selection
+check marks), and engines without `text-box` support fall back cleanly to symmetric
+`line-height` centering.
+`tests/test_design_vocabulary.py` enforces token usage and rejects `text-box` on flex
+containers. A use-site class may add positioning, visibility, or domain state, but it
+must carry the primitive class in the markup and must not recreate the primitive’s
+border, fill, typography, or focus rules.
 Every non-submit button declares `type="button"`, and every icon-only button has an
 accessible action name.
 `test_every_plugin_button_carries_a_control_family_class` and
@@ -1605,7 +1689,9 @@ console line or an error’s own text is not held to it.
 ### Link Destination Icons
 
 An icon that identifies a link’s destination goes before its label in reading order.
-The icon stays on the same line as the adjacent label text.
+The icon stays on the same line as the adjacent label text and aligns to the surrounding
+text’s x-height centerline via `vertical-align: middle` in both chrome sans and KPress
+prose (`PT Serif` and sans), with no pixel translates or baseline-sink formulas.
 The rest of the link wraps with the surrounding prose.
 Inline icons use their glyph’s natural width and a CSS inline-padding thin-space gap
 (`--link-icon-gap` in `src/metabrowser/static/styles.css`, never a generated Unicode
@@ -1696,9 +1782,9 @@ at a target large enough to hit in a popup.
 
 | State | Text and fill | Also |
 | --- | --- | --- |
-| Rest | `--muted`, no fill |  |
-| Hover | `--text` on `--hover-bg` |  |
-| Selected | `--link` on `--highlight-bg` | A chip’s word takes `--weight-medium` |
+| Rest | `--muted`, no fill | Constant `--weight-medium` on `.chip`; neutral `--viz-border` frame and `--viz-border-subtle` dividers; budgeted `--chip-check-size` check slot at `opacity: 0` on selection chips |
+| Hover | `--text` on `--hover-bg` | Borders, dividers, and weight unchanged |
+| Selected | `--link` on `--highlight-bg` | Borders and interior dividers stay neutral (`--viz-border` / `--viz-border-subtle`); weight stays `--weight-medium` (zero width or letter-spacing shift); selection chips reveal the budgeted `::before` check mark at `opacity: 1` unless `showCheck: false` (`data-check="off"`) |
 | Keyboard focus | Unchanged | A 2px `--link` ring, inset 2px |
 
 Build a chip group with `metabrowser.filterControls.groupHtml` and `bind`, including
@@ -1715,8 +1801,11 @@ Where only Source can be shown, Rendered stays dimmed and `aria-disabled`. Its t
 and accessible name say why.
 
 `test_a_toggle_cannot_fork_the_family` fails when a stylesheet or a source states a
-toggle’s ARIA outside this family, and
-`test_exclusive_choices_share_one_answer_to_each_state` holds the table above.
+toggle’s ARIA outside this family,
+`test_exclusive_choices_share_one_answer_to_each_state` holds the table above, and
+`test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks` holds
+the neutral-border, constant-weight, and check-mark ownership invariants across the core
+and plugin stylesheets.
 
 ### Links Have a Base Color
 
@@ -1787,9 +1876,9 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
-| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in pull-request and stack headers, `/pulls` wide rows, and commit headers |
-| Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, `/pulls` overview wide rows, Repo Overview, ref-chooser menus, and dense tables), compact GitHub labels (`.github-pull-label-compact` in `/pulls` and `/issues` wide rows), `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in detail page headers (pull-request, stack, and commit headers) |
+| Standard status badges and GitHub labels | `--badge-height` | `.file-header-badge`, pull-request and issue state, readiness, review, check, requirement, stack tally, GitHub labels (`.github-pull-label` on detail headers and timelines), and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
 Compact chips share `--compact-chip-padding-inline`, and standard inverse branch chips
@@ -1799,14 +1888,30 @@ square corners (`--radius-chrome`), clickable button-like badges and image chips
 full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
 ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its
 line inside the shared height.
-For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
-Center the capital-height band with `text-box: trim-both cap alphabetic` and
-`align-content: center`, the same approach as file-header badges.
-Keep the line height equal to the space inside the border for engines without text-box
-support.
+For GitHub labels, standard header and timeline labels share `.file-header-badge`’s
+`--badge-height`, `--badge-padding-inline`, and `--weight-bold` with GitHub’s filled
+color ground, while dense overview wide rows opt into `.github-pull-label-compact`
+(`--compact-chip-height`). Center chip and badge labels on the capital band with
+`text-box: var(--text-box-trim)` and `align-content: center` on block containers (or on
+the text child of a flex chip such as `.git-ref-label` and `.table-chip-label`), which
+balances capitals, digits, slashes, and ascenders visually inside compact and standard
+pills and aligns inline badge glyphs (`--inline-icon-cap-align`) onto the exact same
+horizontal centerline.
+Keep the line height equal to the space inside the border for engines without `text-box`
+support, and gate `overflow: hidden` descender padding inside
+`@supports (text-box: trim-both cap alphabetic)`.
 
 The tag notch has extra leading room.
-A ref chip shows its full name in a tooltip when its label is cut off horizontally.
+A ref chip shows its full name in a tooltip whenever its label is compacted or cut off
+horizontally.
+In space-tight contexts—currently only Commits tab navigation rows—long ref
+labels use the corpus-aware compactor `mb.compactRefLabels`
+(`DEFAULT_COMPACT_REF_MAX_CHARS`, `DEFAULT_COMPACT_REF_MIN_PREFIX`, and
+`DEFAULT_COMPACT_REF_MIN_SUFFIX` in `static/plugin-sdk-views.js`), passing the compacted
+text as `displayLabel` while keeping the full name in `data-tip-text`, interactive
+`aria-label` / non-button `.sr-only` text, and the action menu
+([Compact Labels in Tight Spaces](project/architecture/arch-interface-git-history.md#compact-labels-in-tight-spaces));
+every other surface displays full-length ref names.
 
 A status chip beside running text shares the text’s alphabetic baseline
 ([Row Text Shares a Baseline](#row-text-shares-a-baseline)). Its own size and the
@@ -1817,7 +1922,10 @@ centering of its label inside its box stay the same.
 A status or file-type badge takes its fill and ink from a `--badge-<tone>-bg` and
 `--badge-<tone>-text` pair, themed for both themes and held to 4.5:1 by
 `test_status_and_badge_inks_read_in_both_themes`; a failure and a front-matter error are
-one tone, `--badge-failed-*`. Ref chooser tags use the outlined form in the row’s muted
+one tone, `--badge-failed-*`. Badges center their labels on the capital band with
+`text-box: var(--text-box-trim)` and `align-content: center`, and any leading badge
+glyph (`.github-pull-badge-glyph`) aligns to the same centerline via
+`--inline-icon-cap-align`. Ref chooser tags use the outlined form in the row’s muted
 ink, at the shared [compact chip size](#chip-sizes).
 A badge is static, except where it is a link’s content, as a pull request’s readiness is
 ([Clickable and Static Chips](#clickable-and-static-chips)).
@@ -1848,12 +1956,14 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Labelled text buttons (`.btn`) take `--radius-button` (pointing to `--radius-pill` on
-  `:root` so button rounding stays decoupled from static chrome and tunable in one
-  place). Clickable button-like badges (such as the pull-request Checks readiness link),
-  the pull-request stack trigger, clickable table refs, image fallback chips, filter
-  pills, and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are
-  an explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Labelled text buttons (`.btn`) take `--radius-button` (capped at half a single-line
+  `.btn`’s height via `min(var(--radius-pill), …)` on `:root` so single-line buttons
+  stay full pills while multi-line wrapped buttons never clip text across curved
+  corners, decoupled from static chrome and tunable in one place).
+  Clickable button-like badges (such as the pull-request Checks readiness link), the
+  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
+  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
+  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid
@@ -2079,7 +2189,7 @@ unsettled rather than consistently offset.
 | Row | Text on the shared baseline | Boxes that stay centered |
 | --- | --- | --- |
 | File tree row, in Files and Recent | Name, age, size, and a container child’s change letter | Icon, chevron, activity spinner, loading skeletons |
-| Git history row | Subject, author, and age | Graph gutter, ref chips |
+| Git history row | Subject and age | Graph gutter, ref chips, author icon |
 | Diff file bar | Change letter and path; change stats and notes, inside their box | Chevron, copy button, the box of change stats and notes, a Markdown, YAML, or JSON file’s **Rendered** \| **Source** chooser and its spinner, View file or View on branch control |
 
 The row keeps `align-items: center`, and each text child opts in with
@@ -2089,10 +2199,14 @@ Where a text slot can hold a box instead (a loading skeleton, or an age the acti
 spinner replaces), the opt-in selector excludes it with `:not()` rather than a later
 rule overriding it, so neither rule order nor specificity decides where a box sits.
 
-Baseline alignment places the text group at the top of the row’s content box, so the
-group reads as centered only while that box is no taller than the group.
-A tree row’s `--ui-row-height` is the name’s line box plus the row’s 2px pads, so change
-the row height and the name’s line height together.
+Baseline alignment places the text group at the top of the row’s content box.
+Inside a file tree row (`.tree-item`), `@supports (text-box: trim-both cap alphabetic)`
+trims `.tree-item-name` and `.tree-item-size` with `var(--text-box-trim)` and pads
+`.tree-item-name` symmetrically inside `--ui-row-height` so the baseline-aligned text
+group’s capital centerline coincides with `.tree-toggle` chevrons and `.tree-item-icon`
+glyphs across both font sets while keeping descenders unclipped under
+`overflow: hidden`. `.tree-container-badge` trims its uppercase letter via
+`var(--text-box-trim)` on the same shared baseline.
 
 A chip has a text baseline too.
 A centered flex or grid row that puts chip labels beside text uses `.inline-text-row` in
@@ -2105,7 +2219,7 @@ still fits the envelope.
 The pull request and stack ages and a guided review’s chip beside its step label use
 this rule. Inline prose already shares a baseline, and Checks and requirement rows use
 baseline flex or grid alignment.
-Standalone chips keep their own capital centering.
+Standalone chips keep their own optical centering (`--text-box-trim`).
 
 **Leading icons and disclosures align to the first line on multiline rows.** When a
 leading icon or disclosure chevron applies to a multi-row or wrapping item
@@ -2139,13 +2253,16 @@ A [view header](#view-headers)’s eyebrow sets its text at one size and centers
 Its heading row sets the title and the metadata line after it at two sizes, and puts the
 line on the title’s baseline by setting both as one run of inline text rather than by
 these rules: aligned as a flex item, an item holding only a pending skeleton would sit
-the skeleton’s bottom edge on the baseline.
-The title’s View on GitHub button holds a mark and no text, so it sits on the bottom of
-the title’s line, in a view header’s and a commit’s title, and centered on the line
-beside a pull request’s number, rather than set on its baseline.
-The Git commit summary’s metadata line sets a monospace revision beside sans text, and
-aligning the two faces on one baseline would grow the line, so it stays centered; that
-was measured before a revision took its line’s size, and has not been measured again.
+the skeleton’s bottom edge on the baseline (only `.view-header-heading` uses
+`align-items: first baseline` to anchor the leading `.view-header-icon`’s strut to line
+1’s baseline). The title’s View on GitHub button holds a mark and no text, so it aligns
+to the title’s x-height centerline via `vertical-align: middle`, in a view header’s and
+a commit’s title, and via a title-font strut inside `.github-pull-title-row` beside a
+pull request’s, stack’s, or issue’s number, sharing one horizontal axis with the leading
+title icon. The Git commit summary’s metadata line sets a monospace revision beside sans
+text, and aligning the two faces on one baseline would grow the line, so it stays
+centered; that was measured before a revision took its line’s size, and has not been
+measured again.
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#row-baselines)
 has the offsets behind these decisions.
 A [Pulls](project/architecture/arch-plugin-github-interface.md#the-pulls-tab) row left
@@ -2739,9 +2856,12 @@ For alternative keys, emit one `.kbd` per key, joined by the word “or,” so e
 its own border.
 
 The component, its tokens, and its markup contract are documented in the
-`── Keyboard keys ──` blocks of `static/styles.css`. The Shift reveal’s badges are
-keycaps too: the `.kbd-badge` modifier changes only their paint, as
-[Badge Targets and the Shift Reveal](#badge-targets-and-the-shift-reveal) describes.
+`── Keyboard keys ──` blocks of `static/styles.css`. Because `.kbd` enforces uppercase
+by contract (`--kbd-text-transform`), it centers its capital band with
+`display: inline-block; align-content: center; text-box: var(--text-box-trim);`. The
+Shift reveal’s badges are keycaps too: the `.kbd-badge` modifier changes only their
+paint, as [Badge Targets and the Shift Reveal](#badge-targets-and-the-shift-reveal)
+describes.
 
 #### Canonical Key Names
 
@@ -3139,27 +3259,22 @@ mark on a tree or palette row, or a menu row’s leading mark.
 Never inline a pixel size at a use site.
 Where an icon reserves a column in a palette or menu row, or a file identity’s, the
 alignment box around it is `--icon-box`, one step wider than the glyph, so the mark sits
-optically centered. In a text heading, lay out adjacent icons on one flex centerline and
-align their ink with the visual center of the text.
-Apply any optical adjustment to the SVG inside its slot so the click target stays
-centered in the row.
-Centered text-adjacent marks read `--text-icon-offset-y` in `static/styles.css`. Files
-navigation applies `--nav-icon-lift` to its fixed slots.
-Inline links use the surrounding font’s capital height to center their glyphs.
-A drawing taller than that band extends below the baseline.
-Icon-only controls retain their geometric center.
-`tests/test_text_icons_chrome.py` checks the production CSS and renderers with the
-shipped fonts, including ordinary navigation beside KPress prose, enlarged text, file
-and PR titles, and PR rows.
-The test checks inline position against the text baseline and the effect of moving
-centered glyphs without repositioning slots or labels.
-In the sidebar header (`.app-header`), the source mark’s ink, the Info button, the
-Settings gear (grouped on the left beside Info), Refresh, and Cloud Status (grouped on
-the right) all share the header’s single flex centerline.
-The folder and Git source-kind glyphs carry small SVG-only ink offsets inside their
-shared 24-unit boxes (`.header-root-kind[data-root-kind="folder"] > svg` and
-`[data-root-kind="git"] > svg`) so their ink aligns with Info, the Settings gear, and
-the right-hand utility icons without displacing any button or its hit target.
+optically centered. Every drawn, shell, and masked SVG centers its own ink inside its
+`viewBox` (held by `tests/test_icon_catalog.py`), eliminating per-site pixel translates
+and numeric `vertical-align` nudges across core and plugin stylesheets.
+In untrimmed inline prose, destination icons align to the adjacent text’s x-height
+centerline via `vertical-align: middle`; in cap-trimmed block controls, inline icons
+align via `--inline-icon-cap-align` (or `--chip-check-cap-align` for selection check
+marks); and in flex rows and icon-only controls, icons center on the flex axis while
+adjacent text trims with `var(--text-box-trim)` so icon ink center and text capital
+center coincide. `tests/test_text_icons_chrome.py` and
+`tests/test_badge_alignment_chrome.py` verify true `getBBox()` SVG ink centers against
+text capital centers (and x-height centers in untrimmed prose) in Chrome across both
+themes and both font sets (`clean` and `system`). In the sidebar header (`.app-header`),
+the source mark’s ink, the Info button, the Settings gear (grouped on the left beside
+Info), Refresh, and Cloud Status (grouped on the right) all share the header’s single
+flex centerline with no per-kind CSS translates, because each source-kind glyph carries
+its centered `viewBox` in `static/source-kind-glyphs.json`.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change
@@ -3430,25 +3545,58 @@ compete with the selected-state mark instead of helping anyone scan the list.
 
 ### Selection Kind Is Visible Before the Click
 
-A group declares its kind in `data-select`, and shape/layout communicates single- versus
-multi-select before a click, while every active, selected, or pressed chip shares one
-consistent selected vocabulary (`--highlight-bg` fill with `--link` border and ink) so
-`--hover-bg` stays strictly hover:
+A group declares its kind in `data-select`, and shape and layout communicate single-
+versus multi-select before a click.
+Every active, selected, or pressed chip shares one consistent selected vocabulary
+(`--highlight-bg` fill and `--link` ink), keeping `--hover-bg` strictly for hover while
+preserving neutral borders, constant font weight, and a budgeted-space check mark on
+selection chips:
 
-| Kind | Layout & ARIA | Active / selected fill |
+| Kind | Layout and ARIA | Active / selected cue |
 | --- | --- | --- |
-| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
-| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` / `--link` |
-| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` / `--link` |
+| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` fill, `--link` ink (no check slot) |
 
-Using `--highlight-bg` and `--link` across every active chip variant matches
-`.menu-seg[aria-checked="true"]` and avoids subtle gray active pills that blend into
-hover or resting surfaces.
+Three invariants hold across every selection chip by construction (`static/styles.css`
+and `static/filter-controls.js`):
+
+- **Neutral borders on selected cells.** Outer pill frames and standalone pill borders
+  stay `--viz-border`, and interior dividers between joined segments stay
+  `--viz-border-subtle`, across rest, hover, and selected states.
+  Selection never recolors a border or an interior divider.
+- **Constant `--weight-medium` across rest and selected states.** `.chip` sets
+  `font-weight: var(--weight-medium)` at rest and keeps it unchanged on selection,
+  press, and active states; dropdown rows (`.chip-menu-item`) keep constant
+  `--weight-normal`, and icon-only `.menu-seg` buttons hold no text.
+  Never use a font weight change as a selection cue: changing weight widens glyphs,
+  alters letter spacing, and shifts neighboring segments when a reader toggles a choice.
+- **Budgeted-space check mark (`--chip-check-size`, `::before` CSS mask).** Selection
+  chips (`.chip-group[data-select="one"] > .chip`,
+  `.chip-group[data-select="many"] > .chip`, and `.chip-toggle`) reserve a leading check
+  slot in `static/styles.css` using a Lucide `check` CSS mask (drawn in `CanvasText`
+  under `forced-colors: active` and cataloged in the
+  [Icon Catalog](design-system-icons.md#ui-chrome-and-actions)). The slot stays at
+  `opacity: 0` when unselected and transitions to `opacity: 1` when selected, giving
+  monochrome and color-vision-deficiency readers a non-color selection signal with zero
+  horizontal text shift.
+  Non-selection chips (`.counterpart-group`, `.chip-menu-trigger`, `.chip-clear`,
+  `.table-chip`, and icon-only `.icon-btn` toggles) never draw the check slot.
+  Pass `showCheck: false` to `filterControls.groupHtml` or `filterControls.toggleHtml`
+  to emit `data-check="off"` and omit the check slot when a chip already carries its own
+  leading state indicator, as the traffic-category swatch chips
+  (`.chip.event-log-traffic-chip`) do.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
 inaccessibly.
+`test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks` in
+`tests/test_design_vocabulary.py`, `tests/test_browser_filter_ui.py`,
+`tests/dom/filter-controls-behavior.js`, and `tests/test_badge_alignment_chrome.py`
+enforce the neutral-border, constant-weight, `0.00px` toggle-shift, and check-mark
+ownership rules statically and in headless Chrome across both themes, both font sets,
+and `forced-colors: active`.
 
 ### One State Mechanism, With One Exception
 
@@ -3820,6 +3968,9 @@ itself requires independent horizontal or virtual scrolling.
 A tab is `.tab-btn` in a `.tab-bar`, everywhere: OVERVIEW and TREEMAP, DOCUMENT and
 SOURCE, FILES and COMMITS, and CONVERSATION and CHANGES. Markup keeps the label’s
 natural case, and the caps are presentational.
+Every tab holds the fixed `--section-bar-height` block size across both font sets and
+centers its uppercase label symmetrically above the active bottom indicator with
+`display: inline-block; align-content: center; text-box: var(--text-box-trim);`.
 `.active` paints the selected tab; under `role="tab"`, `aria-selected` says the same to
 assistive technology, and both are set together.
 
@@ -3840,17 +3991,23 @@ views keep adjacent tabs tight without jumping or re-wrapping as a divider is dr
 `.tab-bar.nav-tab-bar` cancels `var(--tab-padding-x)` in its left padding so the first
 tab’s label stays on `--pane-header-padding-x` across every width.
 
-Files and Pulls each keep their last selection and navigation scroll position.
-A reader who switches to one returns to that tab’s destination, or to its default on the
-first visit. Pulls’ default is its top pull request, the first row its list draws, as
-Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
-that only said to choose one read as a page that had not loaded.
-A switch that would land on the list lands there instead.
-While the list holds no pull request yet, the switch lands on the list, marked as a
-landing, and the list replaces that entry with its top pull request once it draws one,
-as Commits replaces its landing with the newest commit, so the pane never stays on a
-prompt to choose. A direct URL or a browser history step selects the tab that owns the
-destination and reveals the item there, as every route to an item does
+Files, Pulls, and Issues each keep their last selection and navigation scroll position.
+A reader who switches to one from another tab returns to that tab’s saved destination,
+or to its overview page on the first visit and after Home (`0`): `/view/` for Files,
+`/pulls` for Pulls, and `/issues` for Issues.
+Re-clicking the already-active Pulls or Issues tab returns from any detail page
+(`/pull/<n>`, `/stack/<n>`, or `/issue/<n>`) to `/pulls` or `/issues` (matching the
+sidebar’s active `Open`, `Closed`, or `All` state), resets a filtered or non-default
+overview to the default `/pulls` or `/issues` list (preserving `?density=compact` when
+set), and scrolls `#preview-pane` to top without pushing history when already on the
+clean default overview.
+While active on a detail page, the tab button carries a `data-tip-text` cue
+(`"Show all pull requests"` or `"Show all issues"`). Pressing `P` or `I` while that tab
+is already active keeps the current page and moves focus to the sidebar’s roving row
+(`P` then `↓` or `I` then `↓`), while `U` (`header.parent`) navigates up through the
+detail page’s `.view-header-eyebrow` breadcrumb (`[↑] owner/repo / Pull requests /` or
+`[↑] owner/repo / Issues /`). A direct URL or a browser history step selects the tab
+that owns the destination and reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
 Switching to Commits always selects the newest commit, the top row, and shows its
@@ -4304,7 +4461,7 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   empty under each toolbar, the tab fills, and which shows only while its toolbar does.
   The scroller reserves its scrollbar’s gutter (`scrollbar-gutter: stable`) and clips
   what it holds at its padding box, so a line inside it ended its rule a gutter short of
-  the pane’s edge, 11 px with classic scrollbars, at every pane width.
+  the pane’s edge, by `--scrollbar-width` (`static/styles.css`), at every pane width.
   While the panel says it could not load, the band gives way to that alert, as the lines
   went with it when they were the panel’s; they show again with the next list.
   The cost, accepted: a line that comes or goes while the reader has scrolled, such as a
@@ -4495,6 +4652,48 @@ on short pages. Multi-column body/rail grids live on an inner band with
 `align-content: start` (`tests/test_companion_rail_chrome.py` and
 `test_companion_rails_and_vertical_rhythm_share_one_contract` hold these invariants).
 
+### Scrollbars
+
+Every scrollable surface in the app—the navigation column, preview panes, menus,
+popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
+inserts—shares one slim geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-border-width`, `--scrollbar-thumb-radius`,
+`--scrollbar-thumb`, `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` tokens.
+
+- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
+  the thumb paints `background-color` clipped to `content-box` inside a
+  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
+  thumb keeps the full track as its pointer hit target while reading narrower than the
+  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
+  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
+  Hover rules update `background-color` rather than the `background` shorthand so
+  `background-clip: content-box` is never reset.
+- **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
+  `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
+  classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
+  and `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (for
+  Firefox) and resets KPress’s `scrollbar-width: thin` rules on embedded code, table,
+  math, diagram, tab, and annotation scrollers back to `auto` inside
+  `@supports selector(::-webkit-scrollbar)` so KPress inserts inherit the same slim bar
+  everywhere KPress renders.
+- **Stable gutters and intentional hides.** Primary panes (`.tree-content`,
+  `.preview-pane`, and `.network-status-body`) reserve their gutter with
+  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
+  Surfaces whose scrollbars are intentionally hidden—the wide-band docked KPress table
+  of contents ([Embedded Document Navigation](#embedded-document-navigation)) and the
+  horizontal network-status tab strip—pair `scrollbar-width: none` with
+  `::-webkit-scrollbar { display: none; }` so both engine paths keep them hidden while
+  the narrow overlay table-of-contents drawer retains its slim visible bar.
+- **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
+  `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
+  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  expanding past their inset.
+
+`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
+headless Chrome; `tests/test_reserved_chrome.py` and
+`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
+
 ## Overlays, Menus, and Dialogs
 
 “Overlay” describes shared placement and lifecycle, not accessibility semantics.
@@ -4595,6 +4794,11 @@ ellipsizing element its full text as a tip and the reader sees it only when the 
 hides some of it (`tipAddsInformation` in `static/app.js`). A tip that is the text of a
 box inside the element, as a changed file’s row holds its name beside its status letter
 and counts, shows only while that box is cut short.
+When a ref chip displays a compacted `displayLabel`, its `data-tip-text` stays the full
+ref name, which differs from the visible label and therefore always appears on hover—and
+`mb.mountRefMenus` in `static/plugin-sdk-views.js` mirrors that `data-tip-text` onto the
+sibling `.git-ref-menu-hit` overlay only when its underlying chip is compacted,
+ellipsized, or clipped by its row.
 `devtools/check_tooltips.py` fails a literal tip that is its element’s literal text.
 `tests/dom/github-pulls-stacks-chrome.mjs` checks the shell’s rule in Chrome, through
 the document’s own listener and the tooltip it shows, on a changed file’s row among
@@ -5537,7 +5741,7 @@ These rows have a steady background while their controls appear.
 | --- | --- |
 | `.data-grid` | The table: chrome in `--font-sans` at the body size, a hairline in `--border` under each row, the header in the resting label type and on `--bg`, staying at the top of its scroll box, and `--hover-bg` under the pointer |
 | `.data-num` | A number, or a numeric column’s cell or header: right-aligned, in `--tabular-numerals`, never wrapped |
-| `.data-literal` | A literal value, a key, timestamp, hex, JSON, or `null`, in `--font-mono` at `--mono-block-font-size` |
+| `.data-literal` | A literal value, a key, timestamp, hex, JSON, or `null`, in `--font-mono` at `--mono-block-font-size` with `--mono-block-font-size-adjust` |
 | `.data-label` | The resting label type a header has, for a heading that is not a `.data-grid` header, as a Distribution group’s is |
 
 **Every value is visible, and none is mistaken for another.**
@@ -6484,6 +6688,10 @@ These references describe how specific features use the shared design rules abov
 ##### Action Menu
 
 [Action Menu interface reference](project/architecture/arch-interface-git-history.md#action-menu).
+
+##### Compact Labels in Tight Spaces
+
+[Compact Labels in Tight Spaces interface reference](project/architecture/arch-interface-git-history.md#compact-labels-in-tight-spaces).
 
 #### Merge Direction
 

@@ -81,6 +81,7 @@ import {
   changedPaths,
   changesDocuments,
   describeLabel,
+  detailEyebrow,
   FAST_POLL_MS,
   h,
   headerSentence,
@@ -97,6 +98,7 @@ import {
   paintSizeLine,
   pullAge,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   SLOW_POLL_MS,
@@ -1930,9 +1932,9 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     rows: [
       "title",
       "opened",
+      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       "meta",
       "merge",
-      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       ...(status.length === 0 ? [] : ["status"]),
       ...sized,
       ...(members === null && envelope !== null ? [] : ["members"]),
@@ -2167,8 +2169,9 @@ export function mountStackPage(container, ctx, mb) {
   const body = h("div", { class: "github-pull-body page-reading-column" });
   const bodyProgress = mb.createLoadingProgress("missing", "Loading the stack comparison");
   const headerProgress = mb.createLoadingProgress("updating", "Updating the stack comparison");
+  const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
-  container.replaceChildren(header, tabColumn, body, live);
+  container.replaceChildren(eyebrow.element, header, tabColumn, body, live);
 
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
   // choice decides once the stack is read.
@@ -2547,7 +2550,7 @@ export function mountStackPage(container, ctx, mb) {
     const key = JSON.stringify(model.labels);
     if (key !== labelsKey) {
       labelsKey = key;
-      labelList.replaceChildren(...(model.labels ?? []).map(labelChip));
+      labelList.replaceChildren(...(model.labels ?? []).map((label) => labelChip(label)));
     }
   }
 
@@ -2776,6 +2779,10 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
+    const repo = repoNameFromSource(knownSource ?? envelope?.github_url ?? null);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     const offline = isOffline();
     const rawNotices = statusNotices(envelope, shown, error, failed);
     // Tier 1: while offline with a rendered stack comparison already visible, suppress
@@ -2819,8 +2826,8 @@ export function mountStackPage(container, ctx, mb) {
       summary: summaryRow,
     };
     // The status line stays in the header while hidden, as a pull request's does, where it
-    // would be: after the labels, or the merge for a stack with none.
-    const after = model.rows.indexOf(model.rows.includes("labels") ? "labels" : "merge") + 1;
+    // would be: after the merge row.
+    const after = model.rows.indexOf("merge") + 1;
     const names = model.rows.includes("status")
       ? model.rows
       : [...model.rows.slice(0, after), "status", ...model.rows.slice(after)];

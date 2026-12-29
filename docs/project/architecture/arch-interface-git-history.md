@@ -52,15 +52,16 @@ A row is the graph, then the commit, then who and when:
 | Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
 | Subject | Bold, with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
-| Author | Right-aligned in a column bounded by `.git-graph-meta`’s `max-width`, sliding outward as the panel widens; it ellipsizes in that column first |
+| Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |
 | Age | Fixed, at the column’s end; never cut |
 
 When a row cannot fit everything, the order it gives way in is **subject, then chips,
-then the author, never the age**: an age pushed off the row is information lost, an
-ellipsized message or name still reads, and a halved branch name does not.
+never the author icon or the age**: an age pushed off the row is information lost, an
+ellipsized message still reads, and a halved branch name does not.
 Rows are independent, with no shared column, which is also what lets a new page of
 history be appended to the list instead of rebuilding every row above it.
-The subject, the author, and the age share the row’s size and a baseline; see
+The subject and the age share the row’s size and a baseline, while the graph gutter, ref
+chips, and author icon stay centered; see
 [Row Text Shares a Baseline](../../design-system.md#row-text-shares-a-baseline) and
 [Type Scale](../../design-system.md#type-scale).
 
@@ -75,7 +76,8 @@ every line under the subject at the body size; its anatomy has one order:
    ([Titles](arch-plugin-github-interface.md#titles));
 2. the author, `.git-commit-byline`, as the shell’s
    [actor identity](../../design-system.md#actor-identity): the avatar’s box, holding
-   the person glyph, then the bold name, where a pull request has its author;
+   the resolved contributor avatar or the person glyph, then the bold full author name
+   (with a muted `@login` handle when distinct), where a pull request has its author;
 3. the identity group, `.git-commit-revision-line`: the short revision, its copy button,
    and the refs, which wrap under it when there are many, where a pull request has its
    branches;
@@ -90,7 +92,8 @@ every line under the subject at the body size; its anatomy has one order:
 6. the commit description, when present.
 
 The compact summary keeps one line of metadata, `.git-commit-meta`: the identity group,
-then the author’s name and the age, with no avatar’s box, since a hover card is bounded.
+then the full [actor identity](../../design-system.md#actor-identity) (avatar box and
+bold author name) and the age.
 
 The identity group shows the commit’s refs as the Git history row does, with the same
 kinds, trunk, and HEAD marks ([Branch Chips](#branch-chips)). The full summary makes the
@@ -250,15 +253,17 @@ ref it is, whether it is trunk, and whether `HEAD` is on it.
 Ref chips come in two explicit named builder forms, never restyled from their
 surrounding context:
 
-- **Compact (default `.git-ref`):** Used in space-tight contexts—the Files-tab branch
-  chooser trigger (`source-ref-selector.js`), Git commit history lines, ref-chooser
-  dropdown menus and list rows, hover cards, and dense tables—where the box uses
-  `--compact-chip-height`, `--compact-chip-padding-inline`, and `--git-ref-font-size` in
-  `src/metabrowser/static/styles.css`.
+- **Compact (default `.git-ref`):** Used in space-tight and list/overview contexts—the
+  Files-tab branch chooser trigger (`source-ref-selector.js`), Git commit history lines,
+  `/pulls` overview wide rows, Repo Overview, ref-chooser dropdown menus and list rows,
+  hover cards, and dense tables—where the box uses `--compact-chip-height`,
+  `--compact-chip-padding-inline`, and `--git-ref-font-size` in
+  `src/metabrowser/static/styles.css`. Overview rows keep full-width names, while only
+  space-tight Commits nav rows compact long labels via `compactRefLabels`.
 - **Standard (`.git-ref-standard` via `{ size: "standard" }`):** Used in prominent
-  headers—pull-request headers, stack headers, `/pulls` wide rows, and commit page
-  headers—where the box uses `--badge-height`, trimmer `--tag-padding-inline`, and
-  `--nav-font-size` in `src/metabrowser/static/styles.css`.
+  detail page headers—pull-request headers, stack headers, and commit page headers—where
+  the box uses `--badge-height`, trimmer `--tag-padding-inline`, and `--nav-font-size`
+  in `src/metabrowser/static/styles.css`.
 
 Nothing about a chip follows the text it sits in.
 When the type was a ratio of that text and the box stayed one height, a name sat level
@@ -369,6 +374,42 @@ available in the mirror.
 **Open on GitHub** shows the destination and uses the same external arrow as the
 repository menu. The remote action appears when the app can identify the matching GitHub
 repository and ref.
+
+#### Compact Labels in Tight Spaces
+
+In space-tight contexts—currently only Commits tab navigation rows (`.git-graph-row`,
+via `compactNavRefLabels` in `static/git-panel.js`)—long ref names are compacted before
+rendering so narrow navigation columns keep room for the graph gutter, commit subject,
+and author/age metadata.
+Every other surface (commit summary headers, commit hover cards, pull-request and stack
+headers, the Files revision row and chooser, and folder views) keeps full-length labels.
+
+The shared helpers `mb.compactRefLabel` and `mb.compactRefLabels` in
+`static/plugin-sdk-views.js` own the rule, governed by `DEFAULT_COMPACT_REF_MAX_CHARS`,
+`DEFAULT_COMPACT_REF_MIN_PREFIX`, and `DEFAULT_COMPACT_REF_MIN_SUFFIX` in the same file:
+
+- Labels already within `DEFAULT_COMPACT_REF_MAX_CHARS` Unicode code points pass through
+  unchanged.
+- Longer labels replace one contiguous window with a single ellipsis (`…`, U+2026)
+  counted inside the budget, segmenting by grapheme clusters so combining marks, flags,
+  and ZWJ emoji are never split, never cutting before `DEFAULT_COMPACT_REF_MIN_PREFIX`
+  grapheme clusters, and keeping at least `DEFAULT_COMPACT_REF_MIN_SUFFIX` trailing
+  grapheme clusters when the budget allows.
+- Candidate windows are scored against the corpus of known ref names in the view,
+  preferring to elide shared subsequences (minimizing unique characters lost first, then
+  favoring more common shared runs and delimiter boundaries, with clean tail-favoring
+  middle elision as the tie-breaker) and resolving collisions deterministically across
+  distinct refs via bipartite matching.
+
+`mb.refChip` and `mb.refChipHtml` accept `displayLabel` for the visible `.git-ref-label`
+text while keeping the full `label` in `data-tip-text`, interactive `aria-label` (and
+`.sr-only` text on non-button compacted spans), and `data-ref-menu`, so tooltips,
+assistive names, the action menu header, copy actions, in-app navigation, and GitHub
+links always use the complete ref name.
+`mb.mountRefMenus` mirrors the full `label` onto `.git-ref-menu-hit`’s `data-tip-text`
+whenever the underlying chip is compacted, CSS-ellipsized, or clipped by its row, and
+omits it on unclipped full-length chips
+([Tooltips Add Information](../../design-system.md#tooltips-add-information)).
 
 ### Merge Direction
 

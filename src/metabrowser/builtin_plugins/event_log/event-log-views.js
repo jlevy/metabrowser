@@ -1236,7 +1236,9 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     if (line.kind === "more") {
       const more = make("button", "btn event-log-more", [
-        `Show more (${mb.formatInteger(line.remaining)} left)`,
+        make("span", "event-log-more-label", [
+          `Show more (${mb.formatInteger(line.remaining)} left)`,
+        ]),
       ]);
       more.setAttribute("type", "button");
       more.style.setProperty("--event-log-depth", String(line.depth));
@@ -2193,6 +2195,7 @@ export function createLiveMinibrowser(container, options, mb) {
       layout: "wrap",
       label: "Traffic categories",
       className: "event-log-traffic-chips",
+      showCheck: false,
       options: TRAFFIC_CHIP_SPECS.map((spec) => ({
         value: spec.value,
         label: spec.label,

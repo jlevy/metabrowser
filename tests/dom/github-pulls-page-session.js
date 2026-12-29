@@ -9,6 +9,7 @@
 // `node tests/dom/github-pulls-page-session.js` prints the record;
 // `tests/test_github_pulls_page_session.py` holds it to its invariants.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -535,12 +536,22 @@ async function main() {
       },
       sandbox.metabrowser,
     );
-    const tipBefore = collectByClass(frame.slots.title, "github-pull-label")[0]?.dataset?.tipText;
+    const chipBefore = collectByClass(frame.slots.title, "github-pull-label")[0];
+    assert.ok(
+      chipBefore?.classList?.contains("github-pull-label-compact"),
+      "paintPullWideRow must render compact .github-pull-label-compact chips",
+    );
+    const tipBefore = chipBefore?.dataset?.tipText;
     painted.update({
       ...sameRepo,
       labels: [{ name: "bug", color: "d73a4a", style: null, tip: "New tip" }],
     });
-    const tipAfter = collectByClass(frame.slots.title, "github-pull-label")[0]?.dataset?.tipText;
+    const chipAfter = collectByClass(frame.slots.title, "github-pull-label")[0];
+    assert.ok(
+      chipAfter?.classList?.contains("github-pull-label-compact"),
+      "paintPullWideRow update must keep .github-pull-label-compact chips",
+    );
+    const tipAfter = chipAfter?.dataset?.tipText;
 
     steps.push({
       step: "pure describePullWideRow projections",
@@ -2397,6 +2408,59 @@ async function main() {
     } finally {
       handle?.dispose();
       assert.equal(registeredHealth.size, 0, "/pulls unregisters health provider on dispose");
+      globalThis.fetch = prevFetch;
+      globalThis.document = prevDoc;
+    }
+  }
+
+  // Sidebar Open/Closed/All toggle via `applyStateFromSidebar` preserves filtered query params.
+  {
+    const assert = require("node:assert/strict");
+    const prevDoc = globalThis.document;
+    const prevFetch = globalThis.fetch;
+    globalThis.document = doc;
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(String(url), "http://localhost");
+      const state = parsed.searchParams.get("state") ?? "open";
+      const rows =
+        state === "closed"
+          ? [makePullObject(901, { state: "closed", title: "closed filtered item" })]
+          : [makePullObject(902, { state: "open", title: "open filtered item" })];
+      return {
+        status: 200,
+        headers: { get: () => `"sync-${state}"` },
+        async json() {
+          return makeEnvelope(state, rows, {
+            matched: rows.length,
+            total: rows.length,
+          });
+        },
+      };
+    };
+    locationObj.pathname = "/pulls";
+    locationObj.search = "?q=filtered&label=bug&density=compact";
+    locationObj.href = "http://localhost/pulls?q=filtered&label=bug&density=compact";
+    const host = doc.createElement("div");
+    let handle = null;
+    try {
+      handle = pageMod.mountPullsPage(host, {}, sandbox.metabrowser);
+      await handle.ready;
+      await settle();
+      const synced = handle.applyStateFromSidebar("closed");
+      await settle();
+      assert.equal(synced, true, "applyStateFromSidebar accepts valid state");
+      assert.equal(
+        `${locationObj.pathname}${locationObj.search}`,
+        "/pulls?state=closed&q=filtered&label=bug&density=compact",
+        "applyStateFromSidebar preserves ?q=, ?label=, and ?density=compact",
+      );
+      steps.push({
+        step: "pulls page applyStateFromSidebar preserves filtered query params",
+        synced,
+        url: `${locationObj.pathname}${locationObj.search}`,
+      });
+    } finally {
+      handle?.dispose();
       globalThis.fetch = prevFetch;
       globalThis.document = prevDoc;
     }

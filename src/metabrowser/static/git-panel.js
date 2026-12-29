@@ -71,6 +71,7 @@
    * @property {MetabrowserGitHistoryWindowRange | null} mountedRange
    * @property {string} scopeFingerprint
    * @property {Map<number, string>} cursorByPage Replay cursor for every visited page.
+   * @property {Set<string>} loadedRefNames Distinct ref names observed on loaded history pages.
    * @property {{commitCount: number, firstCommitAt: number | null} | null} summary
    */
 
@@ -109,6 +110,7 @@
       // single request. Growth is one entry per LOG_LIMIT rows walked —
       // about 1 MiB at the validated 1,454,667-row corpus — not per row.
       cursorByPage: new Map(),
+      loadedRefNames: new Set(),
       // The header tally, loaded off the render path like the file
       // tree's summary row; null renders the pending shimmer.
       summary: null,
@@ -121,6 +123,10 @@
   let commitDiffHandle = null;
   /** @type {Map<string, string>} */
   let refColors = new Map();
+  /** @type {string[]} Known ref names from `/api/git/refs` for corpus-aware nav chip compaction. */
+  let repoRefNames = [];
+  /** @type {{repoRefs: string[], signature: string, labels: Map<string, string>} | null} */
+  let compactNavRefCache = null;
   /** @type {Map<string, MetabrowserGitCommitDetail>} */
   const detailCache = new Map();
   /** @type {Map<string, Promise<MetabrowserGitCommitDetail | null>>} */
@@ -524,11 +530,28 @@
       if (!existing || typeof existing.replaceWith !== "function") {
         continue;
       }
-      const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
-        avatar: resolved.avatarUrl,
-        loading: "eager",
-      });
-      existing.replaceWith(nextIdentity);
+      const existingImgSrc =
+        existing.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? "";
+      const nextAvatarKey = resolved.avatarUrl ?? "";
+      if (nextAvatarKey && existingImgSrc === nextAvatarKey) {
+        const labelText = resolved.name.trim();
+        if (labelText) {
+          existing.setAttribute("role", "img");
+          existing.setAttribute("aria-label", labelText);
+          existing.removeAttribute("aria-hidden");
+        } else {
+          existing.removeAttribute("role");
+          existing.removeAttribute("aria-label");
+          existing.setAttribute("aria-hidden", "true");
+        }
+      } else {
+        const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+          avatar: resolved.avatarUrl,
+          loading: "eager",
+          iconOnly: true,
+        });
+        existing.replaceWith(nextIdentity);
+      }
       if (rowEl.dataset) {
         rowEl.dataset.mbAuthorKey = nextKey;
       }
@@ -1150,19 +1173,39 @@
 
   /** @returns {Promise<void>} */
   async function loadRefColors() {
+    const requestGeneration = historyGeneration;
     try {
-      const response = await apiFetch("/api/git/refs");
+      const response = await apiFetch("/api/git/refs", undefined, {
+        signal: historyAbortController.signal,
+      });
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       if (!response.ok) {
         refColors = graphModule().buildRefColors(null);
+        repoRefNames = [];
+        compactNavRefCache = null;
         return;
       }
       const payload = await response.json();
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       /** @type {MetabrowserGitRef[]} */
       const refs = payload.refs || [];
       const headRef = refs.find((ref) => ref.is_head);
       refColors = graphModule().buildRefColors(headRef ? headRef.id : null);
+      repoRefNames = refs
+        .map((ref) => ref.name)
+        .filter((name) => typeof name === "string" && name.length > 0);
+      compactNavRefCache = null;
     } catch {
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       refColors = graphModule().buildRefColors(null);
+      repoRefNames = [];
+      compactNavRefCache = null;
     }
   }
 
@@ -1242,6 +1285,18 @@
       previousCursor: wirePage.previous_cursor ?? null,
     });
     state.scopeFingerprint = fingerprint;
+    let addedRefName = false;
+    for (const commit of commits) {
+      for (const ref of commit.refs || []) {
+        if (ref.name && !state.loadedRefNames.has(ref.name)) {
+          state.loadedRefNames.add(ref.name);
+          addedRefName = true;
+        }
+      }
+    }
+    if (addedRefName) {
+      compactNavRefCache = null;
+    }
     adoptRowRefs(commits);
     if (!refreshing && !recoveringSession) {
       void revalidateMountedSummary();
@@ -3288,7 +3343,11 @@
     // subject does, and long before the age does: a row that cannot fit
     // everything should drop chip text, then ellipsize the subject, and
     // never push the age off the row.
-    const refs = renderRefBadges(commit.refs || []);
+    const rowRefs = commit.refs || [];
+    const refs =
+      rowRefs.length > 0
+        ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
+        : "";
     if (refs) {
       const refsEl = document.createElement("span");
       refsEl.className = "git-graph-refs";
@@ -3310,6 +3369,7 @@
         pluginSdk.actorIdentity(resolvedAuthor.name, {
           avatar: resolvedAuthor.avatarUrl,
           loading: "eager",
+          iconOnly: true,
         }),
       );
     } else {
@@ -3317,6 +3377,7 @@
       fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
         avatar: resolvedAuthor.avatarUrl,
         loading: "eager",
+        iconOnly: true,
       });
       metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
     }
@@ -3343,23 +3404,86 @@
   }
 
   /**
+   * Compute (and memoize per distinct ref-corpus signature) the compacted visible labels
+   * used ONLY by Commits navigation rows (`.git-graph-row`). Every other surface
+   * (commit summary header, hover card, pull request header, Files revision selector)
+   * keeps full-length ref labels.
+   *
+   * @param {MetabrowserGitRef[]} [rowRefs]
+   * @returns {Map<string, string> | null}
+   */
+  function compactNavRefLabels(rowRefs = []) {
+    const compactor = sdk()?.compactRefLabels;
+    if (typeof compactor !== "function") {
+      return null;
+    }
+    if (
+      compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
+      rowRefs.every((ref) => !ref.name || compactNavRefCache?.labels.has(ref.name))
+    ) {
+      return compactNavRefCache.labels;
+    }
+    if (state.loadedRefNames.size === 0 && state.rowCount > 0) {
+      for (const pageNumber of state.pageCache.keys()) {
+        const page = state.pageCache.peek(pageNumber);
+        if (!page) {
+          continue;
+        }
+        for (const commit of page.commits) {
+          for (const ref of commit.refs || []) {
+            if (ref.name) {
+              state.loadedRefNames.add(ref.name);
+            }
+          }
+        }
+      }
+    }
+    /** @type {Set<string>} */
+    const targets = new Set(state.loadedRefNames);
+    for (const ref of rowRefs) {
+      if (ref.name) {
+        targets.add(ref.name);
+      }
+    }
+    if (targets.size === 0) {
+      return null;
+    }
+    const sortedTargets = [...targets].sort();
+    const signature = sortedTargets.join("\0");
+    if (
+      compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
+      compactNavRefCache.signature === signature
+    ) {
+      return compactNavRefCache.labels;
+    }
+    const labels = compactor(sortedTargets, { allLabels: repoRefNames });
+    compactNavRefCache = { repoRefs: repoRefNames, signature, labels };
+    return labels;
+  }
+
+  /**
    * @param {MetabrowserGitRef[]} refs
    * @param {"inline"|"sibling"|false} [menu]
    * @param {"compact"|"standard"} [size]
+   * @param {ReadonlyMap<string, string> | null} [displayLabels]
    * @returns {string}
    */
-  function renderRefBadges(refs, menu = "sibling", size = "compact") {
+  function renderRefBadges(refs, menu = "sibling", size = "compact", displayLabels = null) {
     return refs
-      .map((ref) =>
-        window.metabrowser.refChipHtml(ref.name, {
+      .map((ref) => {
+        const displayLabel = displayLabels?.get(ref.name);
+        return window.metabrowser.refChipHtml(ref.name, {
           label: ref.name,
+          ...(displayLabel !== undefined && displayLabel !== ref.name ? { displayLabel } : {}),
           kind: ref.kind,
           head: ref.is_head,
           ref: ref.id,
           menu,
           size,
-        }),
-      )
+        });
+      })
       .join("");
   }
 
@@ -4381,6 +4505,7 @@
     }
     disposeHistoryState(state);
     state = emptyState();
+    compactNavRefCache = null;
     state.selectedId = options.selectedId ?? null;
     // The detail cache is keyed by object id, but a commit's *payload*
     // is not immutable: its refs move as branches and tags do. Keeping
@@ -4622,6 +4747,8 @@
     newestLanding = null;
     waitingReveal = null;
     refColors = new Map();
+    repoRefNames = [];
+    compactNavRefCache = null;
     resetContributorIdentities();
     started = false;
     viewHelpersReady = false;
@@ -5021,6 +5148,7 @@
       renderFileRow,
       renderPanel,
       renderVirtualRows,
+      compactNavRefLabels,
       renderRefBadges,
       historyOrigin,
       invalidateHistoryOrigin,
@@ -5046,6 +5174,8 @@
         }
         staleAutoRefreshes = 0;
         staleRecoveryPlace = null;
+        repoRefNames = [];
+        compactNavRefCache = null;
         state = next;
       },
       stateForTests: () => {

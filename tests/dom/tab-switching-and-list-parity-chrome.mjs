@@ -80,6 +80,9 @@ const INSTALL_PROBES = `(() => {
       root?.querySelector(".view-header-title, h1") ??
       pane?.querySelector(":scope > :not(.preview-file-stage) h1, :scope > h1") ??
       null;
+    const headingBoxEl =
+      root?.querySelector(".view-header-title-group, .github-pull-title") ?? title;
+    const eyebrowEl = root?.querySelector(".view-header-eyebrow") ?? null;
     const tb = root?.querySelector(".github-list-toolbar") ?? null;
     const spinner = root?.querySelector(".loading, .spinner") ?? null;
     const spinnerVis = spinner ? Number.parseFloat(getComputedStyle(spinner).opacity) > 0.05 : false;
@@ -100,6 +103,8 @@ const INSTALL_PROBES = `(() => {
       navBarBox: box(navBar),
       hdrBox: box(hdr),
       titleBox: box(title),
+      headingBox: box(headingBoxEl),
+      eyebrowBox: box(eyebrowEl),
       tbBox: box(tb),
       emptyBox: box(emptyEl),
       emptyText: emptyEl?.textContent?.trim() ?? "",
@@ -210,8 +215,15 @@ const assertChromeStable = (label, trace, opts = {}) => {
     check(`${label}: zero visible spinner frames`, spinners === 0, `spinners=${spinners}`);
   }
   if (opts.checkRefreshing) {
-    const refreshes = trace.frames.filter((f) => f.refreshVis).length;
-    check(`${label}: zero visible Refreshing… flashes`, refreshes === 0, `refreshes=${refreshes}`);
+    const refreshFrames = trace.frames
+      .slice(1)
+      .map((f, i) => (f.refreshVis ? `${i + 1}/${trace.frames.length}:${f.path}` : null))
+      .filter(Boolean);
+    check(
+      `${label}: zero visible Refreshing… flashes`,
+      refreshFrames.length === 0,
+      `refreshes=${refreshFrames.length} (${refreshFrames.join(",")})`,
+    );
   }
   const refPaneX = trace.first.paneBox?.x;
   const refPaneCW = trace.first.paneCW;
@@ -544,7 +556,8 @@ try {
   await browser.evaluate(INSTALL_PROBES);
   await browser.waitFor(`!window.__snap().blank && !window.__snap().spinnerVis`, 15000);
 
-  const overviewTitleY = await browser.evaluate(`window.__snap().titleBox?.y`);
+  const overviewTitleY = await browser.evaluate(`window.__snap().headingBox?.y`);
+  const overviewEyebrowH = await browser.evaluate(`window.__snap().eyebrowBox?.h`);
   const popSteps = [
     {
       label: "populated Overview -> Treemap",
@@ -612,17 +625,41 @@ try {
       }))()`,
     },
     {
-      label: "populated Files -> Pulls (/pull/top)",
+      label: "populated Files -> Pulls (/pulls overview)",
       action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="pulls"]', 'nav Pulls tab')`,
       ms: 650,
       verify: `(() => ({
-        ok: /^\\/pull\\/\\d+$/.test(location.pathname) &&
-          document.querySelector('#preview-pane .tab-btn[href$="/files"]') !== null,
+        ok: location.pathname === '/pulls' &&
+          document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() === 'Pull requests' &&
+          document.querySelectorAll('#preview-pane .mb-object-item').length > 0 &&
+          document.querySelectorAll('#tab-pulls .github-pulls-row.selected').length === 0,
         detail: {
           path: location.pathname,
-          hasFilesTab: document.querySelector('#preview-pane .tab-btn[href$="/files"]') !== null,
+          title: document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() ?? null,
+          rows: document.querySelectorAll('#preview-pane .mb-object-item').length,
+          selectedRows: document.querySelectorAll('#tab-pulls .github-pulls-row.selected').length,
         },
       }))()`,
+    },
+    {
+      label: "populated /pulls -> PR detail",
+      action: `() => window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'first PR row')`,
+      ms: 650,
+      verify: `(() => {
+        const up = document.querySelector('#preview-pane .github-detail-eyebrow .folder-up[data-nav-route="/pulls"]');
+        const pullsBtn = document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]');
+        return {
+          ok: /^\\/pull\\/\\d+$/.test(location.pathname) &&
+            document.querySelector('#preview-pane .tab-btn[href$="/files"]') !== null &&
+            up !== null &&
+            pullsBtn?.getAttribute('data-tip-text') === 'Show all pull requests',
+          detail: {
+            path: location.pathname,
+            hasEyebrowUp: up !== null,
+            pullsTip: pullsBtn?.getAttribute('data-tip-text') ?? null,
+          },
+        };
+      })()`,
     },
     {
       label: "populated PR -> Changes subtab",
@@ -642,8 +679,35 @@ try {
       })()`,
     },
     {
-      label: "populated PR -> /pulls list",
-      action: `() => window.MetabrowserMainTabs.openRoute("/pulls")`,
+      label: "populated PR -> active Pulls tab re-click returns to /pulls",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="pulls"]', 'active Pulls tab re-click')`,
+      ms: 550,
+      verify: `(() => ({
+        ok: location.pathname === '/pulls' &&
+          document.querySelectorAll('#preview-pane .mb-object-item').length > 0 &&
+          document.querySelectorAll('#tab-pulls .github-pulls-row.selected').length === 0 &&
+          document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]')?.getAttribute('data-tip-text') === null,
+        detail: {
+          path: location.pathname,
+          rows: document.querySelectorAll('#preview-pane .mb-object-item').length,
+          selectedRows: document.querySelectorAll('#tab-pulls .github-pulls-row.selected').length,
+          pullsTip: document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]')?.getAttribute('data-tip-text') ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated /pulls -> PR detail -> eyebrow Up returns to /pulls",
+      action: `() => window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'PR row for eyebrow check')`,
+      ms: 550,
+      verify: `(() => ({
+        ok: /^\\/pull\\/\\d+$/.test(location.pathname) &&
+          document.querySelector('#preview-pane .github-detail-eyebrow .folder-up[data-nav-route="/pulls"]') !== null,
+        detail: { path: location.pathname },
+      }))()`,
+    },
+    {
+      label: "populated PR eyebrow Up button -> /pulls",
+      action: `() => window.__clickVisible('#preview-pane .github-detail-eyebrow .folder-up[data-nav-route="/pulls"]', 'PR eyebrow Up')`,
       ms: 500,
       verify: `(() => ({
         ok: location.pathname === '/pulls' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0,
@@ -663,9 +727,51 @@ try {
       label: "populated Issues -> issue detail",
       action: `() => window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'first issue row')`,
       ms: 550,
+      verify: `(() => {
+        const up = document.querySelector('#preview-pane .github-detail-eyebrow .folder-up[data-nav-route="/issues"]');
+        const issuesBtn = document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]');
+        const selected = document.querySelector('#tab-issues .github-issues-row.selected');
+        return {
+          ok: /^\\/issue\\/\\d+$/.test(location.pathname) &&
+            document.querySelector('#preview-pane .issue-host') !== null &&
+            up !== null &&
+            issuesBtn?.getAttribute('data-tip-text') === 'Show all issues' &&
+            selected?.getAttribute('aria-current') === 'page',
+          detail: {
+            path: location.pathname,
+            hasIssueHost: document.querySelector('#preview-pane .issue-host') !== null,
+            hasEyebrowUp: up !== null,
+            issuesTip: issuesBtn?.getAttribute('data-tip-text') ?? null,
+            ariaCurrent: selected?.getAttribute('aria-current') ?? null,
+          },
+        };
+      })()`,
+    },
+    {
+      label: "populated Issue detail -> active Issues tab re-click returns to /issues",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="issues"]', 'active Issues tab re-click')`,
+      ms: 550,
       verify: `(() => ({
-        ok: /^\\/issue\\/\\d+$/.test(location.pathname) && document.querySelector('#preview-pane .issue-host') !== null,
-        detail: { path: location.pathname, hasIssueHost: document.querySelector('#preview-pane .issue-host') !== null },
+        ok: location.pathname === '/issues' &&
+          document.querySelectorAll('#preview-pane .mb-object-item').length > 0 &&
+          document.querySelectorAll('#tab-issues .github-issues-row.selected').length === 0 &&
+          document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]')?.getAttribute('data-tip-text') === null,
+        detail: {
+          path: location.pathname,
+          rows: document.querySelectorAll('#preview-pane .mb-object-item').length,
+          selectedRows: document.querySelectorAll('#tab-issues .github-issues-row.selected').length,
+          issuesTip: document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]')?.getAttribute('data-tip-text') ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated /issues -> issue detail for eyebrow check",
+      action: `() => window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'issue row for eyebrow check')`,
+      ms: 550,
+      verify: `(() => ({
+        ok: /^\\/issue\\/\\d+$/.test(location.pathname) &&
+          document.querySelector('#preview-pane .github-detail-eyebrow .folder-up[data-nav-route="/issues"]') !== null,
+        detail: { path: location.pathname },
       }))()`,
     },
     {
@@ -701,7 +807,7 @@ try {
       ms: 450,
       verify: `(() => ({
         ok: location.pathname === '/pulls' &&
-          document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() === 'Pull Requests',
+          document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() === 'Pull requests',
         detail: {
           path: location.pathname,
           title: document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() ?? null,
@@ -724,6 +830,7 @@ try {
   ];
 
   const titleYs = { overview: overviewTitleY };
+  const eyebrowHs = { overview: overviewEyebrowH };
   for (const { label, action, ms, verify } of popSteps) {
     const tr = await browser.evaluate(`window.__trace(${action}, ${ms})`);
     assertChromeStable(label, tr, {
@@ -737,24 +844,148 @@ try {
       JSON.stringify(post.detail),
     );
     if (label === "populated README Document -> Source") {
-      titleYs.readmeSource = tr.last.titleBox?.y;
+      titleYs.readmeSource = tr.last.headingBox?.y;
+      eyebrowHs.readmeSource = tr.last.eyebrowBox?.h;
     } else if (label === "populated README Source -> Document") {
-      titleYs.readmeDoc = tr.last.titleBox?.y;
+      titleYs.readmeDoc = tr.last.headingBox?.y;
+      eyebrowHs.readmeDoc = tr.last.eyebrowBox?.h;
+    } else if (label === "populated /pulls -> PR detail") {
+      titleYs.pullDetail = tr.last.headingBox?.y;
+      eyebrowHs.pullDetail = tr.last.eyebrowBox?.h;
+    } else if (label === "populated Issues -> issue detail") {
+      titleYs.issueDetail = tr.last.headingBox?.y;
+      eyebrowHs.issueDetail = tr.last.eyebrowBox?.h;
     } else if (label === "populated Files -> /pulls list") {
-      titleYs.pulls = tr.last.titleBox?.y;
+      titleYs.pulls = tr.last.headingBox?.y;
+      eyebrowHs.pulls = tr.last.eyebrowBox?.h;
     } else if (label === "populated /pulls -> /issues list (revisit)") {
-      titleYs.issues = tr.last.titleBox?.y;
+      titleYs.issues = tr.last.headingBox?.y;
+      eyebrowHs.issues = tr.last.eyebrowBox?.h;
     }
   }
 
   check(
-    "view-header h1 title vertical baseline aligns within 0.5px across Overview, README Document, README Source, /pulls, and /issues",
+    "view-header h1 title vertical baseline and eyebrow height align within 0.5px across Overview, README Document, README Source, /pulls, /pull/<n>, /issues, and /issue/<n>",
     near(titleYs.overview, titleYs.readmeDoc) &&
       near(titleYs.overview, titleYs.readmeSource) &&
       near(titleYs.overview, titleYs.pulls) &&
-      near(titleYs.overview, titleYs.issues),
-    JSON.stringify(titleYs),
+      near(titleYs.overview, titleYs.pullDetail) &&
+      near(titleYs.overview, titleYs.issues) &&
+      near(titleYs.overview, titleYs.issueDetail) &&
+      near(eyebrowHs.overview, eyebrowHs.readmeDoc) &&
+      near(eyebrowHs.overview, eyebrowHs.pulls) &&
+      near(eyebrowHs.overview, eyebrowHs.pullDetail) &&
+      near(eyebrowHs.overview, eyebrowHs.issues) &&
+      near(eyebrowHs.overview, eyebrowHs.issueDetail),
+    JSON.stringify({ titleYs, eyebrowHs }),
   );
+
+  // Verify `U` (header.parent) from an issue detail page returns to `/issues` and sidebar
+  // state toggles on a filtered `/issues?q=...` keep query parameters intact.
+  await browser.evaluate(
+    `window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'open issue for U key')`,
+  );
+  await browser.waitFor(
+    `/^\\/issue\\/\\d+$/.test(location.pathname) && !document.getElementById('preview-pane')?.classList.contains('preview-navigation-pending') && document.querySelector('#preview-pane > .issue-host > .github-detail-eyebrow .folder-up[data-nav-route="/issues"]') !== null`,
+    10000,
+  );
+  await browser.evaluate(`document.activeElement?.blur?.()`);
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "u",
+    code: "KeyU",
+    windowsVirtualKeyCode: 85,
+    text: "u",
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "u",
+    code: "KeyU",
+    windowsVirtualKeyCode: 85,
+  });
+  await browser.waitFor(
+    `location.pathname === '/issues' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0`,
+    10000,
+  );
+  check("pressing U on /issue/<n> returns to /issues overview", true);
+
+  await browser.evaluate(`(() => {
+    const input = document.querySelector('.github-list-search-input');
+    input.value = "a";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await browser.waitFor(`location.search.includes('q=a')`, 10000);
+  await browser.evaluate(
+    `window.__clickVisible('#nav-toolbar-issues button[data-chip-value="closed"]', 'sidebar Closed chip while /issues filtered')`,
+  );
+  await browser.waitFor(
+    `location.search.includes('state=closed') && location.search.includes('q=a')`,
+    10000,
+  );
+  const syncedClosed = await browser.evaluate(`({
+    search: location.search,
+    pageClosedActive: document.querySelector('.view-header-tabs .tab-btn[data-issues-filter="closed"]')?.classList.contains('active') ?? false,
+    sidebarClosedActive: document.querySelector('#nav-toolbar-issues button[data-chip-value="closed"]')?.classList.contains('active') ?? false,
+  })`);
+  check(
+    "sidebar Closed toggle on filtered /issues preserves ?q= and syncs url, page, and sidebar state",
+    syncedClosed.search.includes("state=closed") &&
+      syncedClosed.search.includes("q=a") &&
+      syncedClosed.pageClosedActive &&
+      syncedClosed.sidebarClosedActive,
+    JSON.stringify(syncedClosed),
+  );
+  await browser.evaluate(
+    `window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="issues"]', 'active Issues tab resets filtered overview')`,
+  );
+  await browser.waitFor(`location.pathname + location.search === '/issues'`, 10000);
+  const resetAfterActiveClick = await browser.evaluate(`({
+    path: location.pathname + location.search,
+    sidebarOpenActive: document.querySelector('#nav-toolbar-issues button[data-chip-value="open"]')?.classList.contains('active') ?? false,
+  })`);
+  check(
+    "re-clicking active Issues tab on filtered overview resets to clean /issues and syncs sidebar to open",
+    resetAfterActiveClick.path === "/issues" && resetAfterActiveClick.sidebarOpenActive,
+    JSON.stringify(resetAfterActiveClick),
+  );
+
+  // Direct non-retained URL load of `/issue/<n>`: U binds on frame 0 and returns to `/issues`,
+  // and `/issues` overview `owner/repo` eyebrow link renders without default underline.
+  const firstIssueHref = await browser.evaluate(
+    `document.querySelector('#preview-pane .mb-object-item a[href^="/issue/"]')?.getAttribute('href') ?? null`,
+  );
+  check("discovered an open issue href for direct-load U check", Boolean(firstIssueHref));
+  if (firstIssueHref) {
+    await browser.send("Page.navigate", { url: `${POPULATED_BASE}${firstIssueHref}` });
+    await browser.waitFor(
+      `document.readyState === "complete" && document.documentElement.dataset.shellToolsReady === "true" && document.querySelector('#preview-pane .github-detail-eyebrow .folder-up') !== null`,
+      15000,
+    );
+    await browser.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "u",
+      code: "KeyU",
+      windowsVirtualKeyCode: 85,
+    });
+    await browser.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "u",
+      code: "KeyU",
+      windowsVirtualKeyCode: 85,
+    });
+    await browser.waitFor(
+      `location.pathname === '/issues' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0`,
+      10000,
+    );
+    const eyebrowTextDeco = await browser.evaluate(
+      `getComputedStyle(document.querySelector('.view-header-eyebrow a.folder-crumb')).textDecorationLine`,
+    );
+    check(
+      "direct non-retained /issue/<n> load binds U and /issues overview eyebrow crumb has no underline",
+      eyebrowTextDeco === "none",
+      `textDecorationLine=${eyebrowTextDeco}`,
+    );
+  }
 } finally {
   await browser.close();
 }

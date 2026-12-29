@@ -87,6 +87,9 @@ uv --config-file uv.toml run --frozen metab check ./tests/manual-fixtures
 
 # Start the development server with the manual browser corpus.
 uv --config-file uv.toml run --frozen metab serve ./tests/manual-fixtures --no-open
+
+# Launch the interactive Design System Playground (fonts, numeric weights, tokens, diffs, docs).
+make playground
 ```
 
 [End-to-End Testing](dev-e2e-testing.md) covers the test layers, the four parts of

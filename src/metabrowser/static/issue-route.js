@@ -95,7 +95,7 @@
   }
 
   /**
-   * @type {{pageFor: (number: number) => unknown} | null}
+   * @type {{pageFor: (number: number) => unknown, listPage?: () => {applyStateFromSidebar?: (state: string) => boolean} | null} | null}
    */
   let attached = null;
   /** @type {Set<() => void>} */
@@ -112,6 +112,7 @@
    *
    * @template {{
    *   activate?: () => void,
+   *   applyStateFromSidebar?: (state: string) => boolean,
    *   flush?: () => void,
    *   ready?: Promise<void>,
    *   cancelPending?: () => void,
@@ -128,7 +129,7 @@
    * }} deps
    */
   function createIssuePageHost(deps) {
-    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean} | null} */
+    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>} | null} */
     let active = null;
 
     function shown() {
@@ -187,7 +188,7 @@
         active = null;
         prev.handle?.dispose?.();
       }
-      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean}} */
+      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>}} */
       const mine = { claim, number, handle: null, ready: false };
       active = mine;
       notifyPage();
@@ -229,18 +230,13 @@
      */
     async function open(route) {
       const href = issueHref(route.number);
-      const current = shown();
-      if (current !== null && current.number === route.number) {
-        if (deps.pathname() !== href) {
-          (route.replace ? deps.replaceHref : deps.pushHref)(href);
+      if (deps.pathname() !== href) {
+        shown()?.handle?.flush?.();
+        if (route.replace) {
+          deps.replaceHref(href);
+        } else {
+          deps.pushHref(href);
         }
-        current.handle?.activate?.();
-        return { status: "opened" };
-      }
-      if (route.replace) {
-        deps.replaceHref(href);
-      } else {
-        deps.pushHref(href);
       }
       return show({ number: route.number });
     }
@@ -255,12 +251,21 @@
         current.handle?.activate?.();
         return { status: "opened" };
       }
-      return take(route.number, (claim) => deps.mount(claim, route, open));
+      if (active !== null && active.number === route.number && deps.isCurrent(active.claim)) {
+        return active.opening ?? { status: "cancelled" };
+      }
+      const opening = take(route.number, (claim) => deps.mount(claim, route, open));
+      if (active?.number === route.number) {
+        active.opening = opening;
+      }
+      return opening;
     }
 
     /** @returns {Promise<{status: "opened" | "cancelled"}>} */
     async function showList() {
-      if (shown()?.number === "list") {
+      const current = shown();
+      if (current?.number === "list") {
+        current.handle?.activate?.();
         return { status: "opened" };
       }
       return take("list", deps.mountList);
@@ -292,6 +297,10 @@
       release,
       onHistory,
       open,
+      listPage: () => {
+        const current = shown();
+        return current !== null && current.number === "list" ? current.handle : null;
+      },
       page: () => {
         const current = shown();
         return current !== null && typeof current.number === "number" ? current.handle : null;
@@ -392,6 +401,11 @@
       if (!shell.isCurrent(claim)) {
         dispose();
         return null;
+      }
+      if (!retained) {
+        // Non-retained direct loads already mounted `host` before `view.render` populated its
+        // frame-0 eyebrow; sync pane shortcuts now so `U` works before `instance.ready` settles.
+        shell.endNavigation(claim);
       }
       const ready = Promise.resolve(instance.ready).then(
         () => {

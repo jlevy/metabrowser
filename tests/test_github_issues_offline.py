@@ -147,8 +147,14 @@ def test_work_offline_what_is_saved_keeps_its_last_refresh(stand: Stand) -> None
     assert stand.says() == stale
 
     stand.work_offline(False)
-    assert stand.ask("issues-refresh") == "started"
+    # Ask the issue before the list: a completed list refresh vouches for an unchanged
+    # catalog row as current, which makes an automatic issue refresh return not_due.
     assert stand.ask("issue-refresh", number=_ISSUE) == "started"
+    assert stand.ask("issues-refresh") == "started"
+    assert {name: state for name, (state, _) in stand.says().items()} == {
+        "list": "current",
+        "issue": "current",
+    }
 
 
 def test_work_offline_no_visible_issue_is_fetched_ahead(stand: Stand) -> None:

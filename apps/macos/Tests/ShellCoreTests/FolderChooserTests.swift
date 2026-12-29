@@ -20,9 +20,23 @@ import Testing
         return String(icons[icons.index(after: start.lowerBound)..<end.lowerBound])
     }
 
+    /// The `viewBox` attribute of the entry `id` in `icons.js`.
+    private static func pageViewBox(_ id: String) -> String? {
+        guard let key = icons.range(of: "\n    \(id):"),
+              let end = icons.range(of: "</svg>", range: key.upperBound..<icons.endIndex)
+        else { return nil }
+        let slice = icons[key.upperBound..<end.lowerBound]
+        if let attr = slice.range(of: #"viewBox=""#),
+           let close = slice[attr.upperBound...].firstIndex(of: "\"")
+        {
+            return String(slice[attr.upperBound..<close])
+        }
+        return slice.contains("${SA}") ? "0 0 24 24" : nil
+    }
+
     /// The page's glyph for each kind of root, by `kind` in `GET /api/identity`: what the
     /// server writes into the page's first paint (`source-kind-glyphs.json`).
-    private static let kindGlyphs: [String: (id: String, elements: String)] = {
+    private static let kindGlyphs: [String: (id: String, viewBox: String, elements: String)] = {
         let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         let file = package.appending(path: "../../src/metabrowser/static/source-kind-glyphs.json").standardizedFileURL
@@ -31,7 +45,7 @@ import Testing
         else { return [:] }
         return object.compactMapValues { entry in
             guard let id = entry["id"], let elements = entry["elements"] else { return nil }
-            return (id, elements)
+            return (id, entry["viewBox"] ?? "0 0 24 24", elements)
         }
     }()
 
@@ -44,6 +58,7 @@ import Testing
             let mark = RootMark(kind)
             #expect(mark.kind == kind)
             #expect(page.elements == mark.markup, "RootMark.\(mark) matches the page's \(page.id)")
+            #expect(page.viewBox == mark.viewBox, "RootMark.\(mark) matches the page's viewBox for \(page.id)")
             #expect(page.id == mark.glyphID)
         }
     }
@@ -52,18 +67,23 @@ import Testing
         #expect(!Self.icons.isEmpty, "static/icons.js is readable from the test")
         #expect(Self.icons.contains("Lucide v1.17.0"), "the page's glyphs are the version the marks copy")
         let page = try #require(Self.pageMarkup("folder"), "icons.js has a `folder` entry")
+        let viewBox = try #require(Self.pageViewBox("folder"), "icons.js has a viewBox for `folder`")
         #expect(page == RootMark.folder.markup)
+        #expect(viewBox == RootMark.folder.viewBox)
         #expect(Self.icons.contains("// Lucide `\(RootMark.folder.glyphID)`"))
         #expect(RootMark.folder.kind == nil)
     }
 
     @Test func theMarksDrawWithTheStrokeThePageGivesItsGlyphs() {
         for attribute in [
-            #"viewBox="0 0 24 24""#, #"fill="none""#, #"stroke-width="2""#, #"stroke-linecap="round""#,
+            #"fill="none""#, #"stroke-width="2""#, #"stroke-linecap="round""#,
             #"stroke-linejoin="round""#,
         ] {
             #expect(Self.icons.contains(attribute), "icons.js draws with \(attribute)")
             for mark in RootMark.allCases { #expect(mark.svg.contains(attribute)) }
+        }
+        for mark in RootMark.allCases {
+            #expect(mark.svg.contains(#"viewBox="\#(mark.viewBox)""#))
         }
     }
 

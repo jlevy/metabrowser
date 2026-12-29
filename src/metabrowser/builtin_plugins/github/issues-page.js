@@ -33,7 +33,13 @@ import {
   issuesRequest,
   subscribeActiveIssuesPanel,
 } from "./issues-panel.js";
-import { avatarUrl, labelChip, labelColorProperties, tipWhenCut } from "./pull-page.js";
+import {
+  avatarUrl,
+  isPlainClick,
+  labelChip,
+  labelColorProperties,
+  tipWhenCut,
+} from "./pull-page.js";
 import { repositoryName } from "./pulls-panel.js";
 
 const VALID_ISSUE_STATES = new Set(["open", "closed"]);
@@ -339,7 +345,7 @@ export function paintIssueWideRow(frame, initial, mb) {
       } else {
         labelsEl.hidden = false;
         const { visible, overflowCount, overflowTip } = partitionRowLabels(desc.labels);
-        const chips = visible.map((label) => labelChip(label));
+        const chips = visible.map((label) => labelChip(label, { compact: true }));
         if (overflowCount > 0) {
           const more = doc.createElement("span");
           more.className = "github-label-overflow";
@@ -496,6 +502,9 @@ export function createIssuesCollectionSource(getController, options = {}) {
         return "pending";
       }
       const m = ctrl.model();
+      if (!m.hasIssuesEnabled) {
+        return "absent";
+      }
       if (
         m.rows.length === 0 &&
         (m.state === "pending" || m.refreshing || (m.switching && m.operation === null))
@@ -665,6 +674,11 @@ export function mountIssuesPage(container, _ctx, mb) {
         formatInteger: (value) =>
           typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
         onFilterChanged: () => syncIssuesLocation(pageQuery),
+        onIssuesDisabled: () => {
+          issuesDisabled = true;
+          syncChrome();
+          listHandle?.sync();
+        },
       },
       { query },
     );
@@ -684,10 +698,11 @@ export function mountIssuesPage(container, _ctx, mb) {
     standalone = makeOwnedController(pageQuery);
   } else {
     activeSession.ensureStarted?.();
+    if (activeSession.controller.query().state !== pageQuery.state) {
+      activeSession.controller.setFilter(pageQuery.state, { fromAddress: true });
+    }
     if (hasCustomServerQuery("issue", pageQuery)) {
       filteredController = makeOwnedController(pageQuery);
-    } else if (activeSession.controller.query().state !== pageQuery.state) {
-      activeSession.controller.setFilter(pageQuery.state, { fromAddress: true });
     }
   }
 
@@ -799,10 +814,39 @@ export function mountIssuesPage(container, _ctx, mb) {
     }
   }
 
-  function syncChrome() {
+  /** @param {string | null} name */
+  function repoEyebrowHtml(name) {
+    return name
+      ? `<span class="file-header-path folder-breadcrumb"><a class="folder-crumb folder-crumb-root" href="/view/"><bdi>${mb.escapeHtml(name)}</bdi></a></span>`
+      : "";
+  }
+
+  headerHost.addEventListener(
+    "click",
+    (event) => {
+      const target =
+        event.target instanceof Element
+          ? event.target.closest('a.folder-crumb[href="/view/"]')
+          : null;
+      if (!target || !isPlainClick(event)) {
+        return;
+      }
+      event.preventDefault();
+      if (typeof mb.navigation?.open === "function") {
+        void mb.navigation.open({ path: "" });
+      } else {
+        window.location.assign("/view/");
+      }
+    },
+    { signal },
+  );
+
+  /** @param {{cancelSearch?: boolean}} [opts] */
+  function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
     }
+    const cancelSearch = opts.cancelSearch === true;
     const ctrl = currentController();
     if (!ctrl) {
       if (issuesDisabled) {
@@ -824,7 +868,7 @@ export function mountIssuesPage(container, _ctx, mb) {
           }
         }
         filterTabs?.sync(pageQuery.state, null);
-        toolbar.sync(pageQuery);
+        toolbar.sync(pageQuery, undefined, { cancelSearch });
       }
       return;
     }
@@ -846,7 +890,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     operationalStatus?.update(model.operation);
     advisoryEl.textContent = model.advisory ?? "";
     advisoryEl.hidden = model.advisory === null;
-    toolbar.sync(pageQuery, effectiveFacets);
+    toolbar.sync(pageQuery, effectiveFacets, { cancelSearch });
     root.dataset.density = pageQuery.density;
 
     const repo = repositoryName(model.source ?? baseModel?.source ?? null);
@@ -854,10 +898,7 @@ export function mountIssuesPage(container, _ctx, mb) {
       repoName = repo;
     }
     if (headerFrame !== null) {
-      const eyebrowHtml = repoName
-        ? `<span class="file-header-path">${mb.escapeHtml(repoName)}</span>`
-        : "";
-      headerFrame.update({ eyebrowHtml });
+      headerFrame.update({ eyebrowHtml: repoEyebrowHtml(repoName) });
       const hasFilters = hasActiveListFilters("issue", pageQuery);
       const count =
         hasFilters && model.state !== "absent"
@@ -905,7 +946,7 @@ export function mountIssuesPage(container, _ctx, mb) {
 
   /**
    * @param {import("./github-list-chrome.js").ListQueryState} nextQuery
-   * @param {{fromAddress?: boolean}} [opts]
+   * @param {{fromAddress?: boolean, cancelSearch?: boolean}} [opts]
    */
   function applyIssuesQuery(nextQuery, opts = {}) {
     if (stopped || disposed) {
@@ -926,8 +967,15 @@ export function mountIssuesPage(container, _ctx, mb) {
     if (!opts.fromAddress) {
       syncIssuesLocation(pageQuery);
     }
+    if (opts.fromAddress === true || opts.cancelSearch === true) {
+      toolbar.sync(pageQuery, undefined, { cancelSearch: true });
+    }
 
     if (activeSession !== null) {
+      // Keep `url.state === page.state === sidebar.state` even when a filtered controller is active.
+      if (activeSession.controller.query().state !== pageQuery.state) {
+        activeSession.controller.setFilter(pageQuery.state, { fromAddress: true });
+      }
       if (hasCustomServerQuery("issue", pageQuery)) {
         if (filteredController === null) {
           filteredController = makeOwnedController(pageQuery);
@@ -937,16 +985,10 @@ export function mountIssuesPage(container, _ctx, mb) {
           filteredController.setQuery(pageQuery, { fromAddress: true });
         }
       } else {
-        const targetState = pageQuery.state;
         const prevFiltered = filteredController;
         if (prevFiltered !== null) {
           prevFiltered.dispose();
           filteredController = null;
-        }
-        if (activeSession.controller.query().state !== targetState) {
-          activeSession.controller.setFilter(targetState, { fromAddress: true });
-        }
-        if (prevFiltered !== null) {
           bindController();
           notifyControllerChanged();
         }
@@ -1007,12 +1049,12 @@ export function mountIssuesPage(container, _ctx, mb) {
         const prevStandalone = standalone;
         standalone = null;
         activeSession = next;
+        if (next.controller.query().state !== pageQuery.state) {
+          next.controller.setFilter(pageQuery.state, { fromAddress: true });
+        }
         if (hasCustomServerQuery("issue", pageQuery)) {
           filteredController = prevStandalone;
         } else {
-          if (next.controller.query().state !== pageQuery.state) {
-            next.controller.setFilter(pageQuery.state, { fromAddress: true });
-          }
           prevStandalone.dispose();
         }
         bindController();
@@ -1040,7 +1082,7 @@ export function mountIssuesPage(container, _ctx, mb) {
       issuesDisabled = false;
       activeSession = next;
       next.ensureStarted?.();
-      if (filteredController === null && next.controller.query().state !== pageQuery.state) {
+      if (next.controller.query().state !== pageQuery.state) {
         next.controller.setFilter(pageQuery.state, { fromAddress: true });
       }
       bindController();
@@ -1114,9 +1156,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     typeof mb.mountViewHeaderFrame === "function"
       ? mb
           .mountViewHeaderFrame(headerHost, {
-            eyebrowHtml: repoName
-              ? `<span class="file-header-path">${mb.escapeHtml(repoName)}</span>`
-              : "",
+            eyebrowHtml: repoEyebrowHtml(repoName),
             iconHtml,
             title: "Issues",
             lineHtml: "",
@@ -1203,7 +1243,8 @@ export function mountIssuesPage(container, _ctx, mb) {
             ariaLabel: "Issues",
             emptyText: "No issues match this filter.",
             renderEmpty(emptyContainer) {
-              if (issuesDisabled) {
+              const model = currentController()?.model();
+              if (issuesDisabled || model?.hasIssuesEnabled === false) {
                 const empty = describeListEmptyState("issue", {
                   state: pageQuery.state,
                   hasIssuesEnabled: false,
@@ -1214,25 +1255,28 @@ export function mountIssuesPage(container, _ctx, mb) {
                 });
                 return;
               }
-              const model = currentController()?.model();
-              if (!model || (model.operation !== null && !model.empty.canClearFilters)) {
+              if (
+                !model ||
+                model.state === "pending" ||
+                model.refreshing ||
+                (model.operation !== null && !model.empty.canClearFilters)
+              ) {
                 emptyContainer.replaceChildren();
                 return;
               }
-              const text =
-                model.state === "pending" || model.refreshing
-                  ? "Fetching issues…"
-                  : model.empty.text;
               renderListPageEmpty(emptyContainer, doc, {
-                text,
+                text: model.empty.text,
                 canClearFilters: model.empty.canClearFilters,
                 onClearFilters() {
                   const defaults = defaultListQuery("issue");
-                  applyIssuesQuery({
-                    ...defaults,
-                    state: pageQuery.state,
-                    density: pageQuery.density,
-                  });
+                  applyIssuesQuery(
+                    {
+                      ...defaults,
+                      state: pageQuery.state,
+                      density: pageQuery.density,
+                    },
+                    { cancelSearch: true },
+                  );
                 },
               });
             },
@@ -1320,9 +1364,30 @@ export function mountIssuesPage(container, _ctx, mb) {
 
   return Object.freeze({
     ready,
+    /** Sync sidebar Open/Closed/All toggle into the mounted `/issues` query without dropping filters. */
+    applyStateFromSidebar(/** @type {string} */ state) {
+      if (stopped || disposed || !VALID_FILTERS.has(state)) {
+        return false;
+      }
+      const nextState = /** @type {import("./github-list-chrome.js").ListStateFilter} */ (state);
+      applyIssuesQuery({
+        ...pageQuery,
+        state: nextState,
+        substate: nextState !== pageQuery.state ? null : pageQuery.substate,
+      });
+      return true;
+    },
     activate() {
       if (stopped || disposed) {
         return;
+      }
+      if (typeof window !== "undefined" && window.location?.pathname === "/issues") {
+        const nextQuery = parseListQueryFromSearch("issue", window.location.search ?? "");
+        if (JSON.stringify(nextQuery) !== JSON.stringify(pageQuery)) {
+          applyIssuesQuery(nextQuery, { fromAddress: true });
+        } else {
+          toolbar.sync(pageQuery, undefined, { cancelSearch: true });
+        }
       }
       listHandle?.sync();
       const rows = currentController()?.rows() ?? [];

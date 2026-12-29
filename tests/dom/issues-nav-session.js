@@ -235,6 +235,7 @@ async function main() {
           setShown: (v) => navLog.push(`setShown:${v}`),
           setCurrent: (n, opts) => navLog.push(`setCurrent:${n}:${opts?.preserveScroll === true}`),
           setFilter: (f) => navLog.push(`setFilter:${f}`),
+          home: () => navLog.push("home"),
           move: (d) => {
             navLog.push(`move:${d}`);
             return true;
@@ -277,6 +278,71 @@ async function main() {
 
   capturedHost.filterChanged("closed");
   assert.equal(loc.search, "?state=closed");
+  assert.equal(nav.overviewHref(), "/issues?state=closed");
+
+  // Sidebar state toggle on a filtered `/issues?...` preserves q, facets, and density.
+  loc = { pathname: "/issues", search: "?q=crash&label=bug&density=compact" };
+  nav.routeChanged();
+  capturedHost.filterChanged("closed");
+  assert.equal(loc.search, "?state=closed&q=crash&label=bug&density=compact");
+  assert.equal(nav.overviewHref(), "/issues?state=closed");
+
+  // Regression: when main-pane filter drifts without changing `lastPlace`, returning to `/issues`
+  // still calls `handle.setFilter("open")` instead of skipping on `place === lastPlace`.
+  {
+    let liveFilter = "open";
+    const setFilterCalls = [];
+    let regLoc = { pathname: "/issues", search: "" };
+    const regNav = issuesNav.createIssuesNav({
+      routes,
+      location: () => regLoc,
+      pushHref: (href) => {
+        const [p, q = ""] = href.split("?");
+        regLoc = { pathname: p, search: q ? `?${q}` : "" };
+      },
+      activeTab: () => "issues",
+      registerPanel: () => {},
+      removePanel: () => {},
+      activate: () => {},
+      loadView: async () => ({
+        render: async () => ({
+          currentFilter: () => liveFilter,
+          setShown: () => {},
+          setCurrent: () => {},
+          setFilter: (f) => {
+            setFilterCalls.push(f);
+            liveFilter = f;
+          },
+          home: () => {},
+          move: () => false,
+          edge: () => false,
+          activateRow: () => false,
+          released: () => {},
+          dispose: () => {},
+        }),
+      }),
+      container: () => ({ querySelector: () => null }),
+      scrollRoot: () => null,
+      openIssue: async () => {},
+      pageFor: () => null,
+      schedulePrefetch: () => () => {},
+      cancelPrefetch: (cancel) => cancel(),
+      showFailure: () => {},
+      onDisabled: () => {},
+    });
+    regNav.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    regNav.routeChanged();
+    liveFilter = "closed";
+    regNav.routeChanged();
+    assert.deepEqual(setFilterCalls, ["open"]);
+    assert.equal(regNav.overviewHref(), "/issues");
+    regNav.dispose();
+  }
+
+  // Home delegates to the panel handle's `home()` and resets overviewHref() to `/issues`.
+  registeredPanel.home();
+  assert.equal(nav.overviewHref(), "/issues");
 
   // Keyboard bindings via real registry.
   const listeners = new Map();
@@ -318,6 +384,46 @@ async function main() {
   capturedHost.onIssuesDisabled();
   assert.equal(nav.isDisabled(), true);
   assert.equal(activeTab, "files");
+
+  // Regression (B5): issue-route open() must join an in-flight mount for the same issue
+  // without pushing a duplicate history entry, and flush outgoing page before pushHref.
+  {
+    let claimCounter = 0;
+    let pathname = "/issues";
+    const events = [];
+    let releaseMount = null;
+    const host = routes.createIssuePageHost({
+      claim: () => ++claimCounter,
+      isCurrent: (c) => c === claimCounter,
+      pathname: () => pathname,
+      pushHref: (href) => {
+        events.push(`push:${href}`);
+        pathname = href;
+      },
+      replaceHref: (href) => {
+        events.push(`replace:${href}`);
+        pathname = href;
+      },
+      mount: async (_claim, route) => {
+        events.push(`mount:${route.number}`);
+        await new Promise((resolve) => {
+          releaseMount = resolve;
+        });
+        return {
+          flush: () => events.push(`flush:${route.number}`),
+          dispose: () => {},
+        };
+      },
+      mountList: async () => ({ dispose: () => {} }),
+    });
+    const first = host.open({ number: 42 });
+    const second = host.open({ number: 42 });
+    releaseMount();
+    const [r1, r2] = await Promise.all([first, second]);
+    assert.equal(r1.status, "opened");
+    assert.equal(r2.status, "opened");
+    assert.deepEqual(events, ["push:/issue/42", "mount:42"]);
+  }
 
   // 5. issue-state.js canonical 3-way state derivation and listed state cache.
   const issueState = await import(

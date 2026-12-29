@@ -1058,6 +1058,7 @@ try {
       hasCheckBtn: checkBtn !== null,
       firstTabId,
       fullBtnRadius: parseFloat(getComputedStyle(fullBtn).borderTopLeftRadius) || 0,
+      fullBtnHeight: fullBtn.getBoundingClientRect().height,
       wideSpansFullRow: Math.abs(wmRect.width - mRect.width) <= 1,
       wideHasDivider: wideMeter.querySelector(".nav-network-meter-divider") !== null,
       liveSlotUnboxed:
@@ -1089,6 +1090,9 @@ try {
       onlineSwatchColor: localChipBeforeCs
         ? localChipBeforeCs.borderTopColor || localChipBeforeCs.backgroundColor
         : "",
+      localChipMaskImage: localChipBeforeCs?.maskImage ?? "",
+      trafficChipsCheckOff:
+        legend?.querySelector(".event-log-traffic-chips")?.getAttribute("data-check") === "off",
       wideLiveTip: wideLiveBar?.dataset.tipText ?? "",
       panelHeight: Math.round(panel.getBoundingClientRect().height * 10) / 10,
       viewportHeight: window.innerHeight,
@@ -1105,7 +1109,7 @@ try {
       popoverHeaderVisuals.offlineBesideBadge &&
       !popoverHeaderVisuals.hasCheckBtn &&
       popoverHeaderVisuals.firstTabId === "timeline" &&
-      popoverHeaderVisuals.fullBtnRadius >= 99 &&
+      popoverHeaderVisuals.fullBtnRadius >= popoverHeaderVisuals.fullBtnHeight / 2 - 0.5 &&
       popoverHeaderVisuals.wideSpansFullRow &&
       !popoverHeaderVisuals.wideHasDivider &&
       popoverHeaderVisuals.liveSlotUnboxed &&
@@ -1140,6 +1144,8 @@ try {
       popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
       popoverHeaderVisuals.bwUp.endsWith("/s") &&
       popoverHeaderVisuals.bwTotals.startsWith("2m ↑ ") &&
+      popoverHeaderVisuals.localChipMaskImage === "none" &&
+      popoverHeaderVisuals.trafficChipsCheckOff &&
       popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 5s):") &&
       popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,

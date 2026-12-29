@@ -108,13 +108,13 @@ $ node tests/dom/github-stack-guide-mount-session.js
         "opened": "  "
       },
       {
+        "labels": []
+      },
+      {
         "meta": "·"
       },
       {
         "merge": ""
-      },
-      {
-        "labels": []
       },
       {
         "size": "(pending)"
@@ -140,17 +140,17 @@ $ node tests/dom/github-stack-guide-mount-session.js
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },
       {
-        "meta": "maintainer wants to merge 2 commits·"
-      },
-      {
-        "merge": "wip → topic"
-      },
-      {
         "labels": [
           "bugfix",
           "shared design",
           "earnings analysis"
         ]
+      },
+      {
+        "meta": "maintainer wants to merge 2 commits·"
+      },
+      {
+        "merge": "wip → topic"
       },
       {
         "size": "1 file changed"
@@ -359,13 +359,13 @@ $ node tests/dom/github-stack-guide-mount-session.js
         "opened": "  "
       },
       {
+        "labels": []
+      },
+      {
         "meta": "·"
       },
       {
         "merge": ""
-      },
-      {
-        "labels": []
       },
       {
         "size": "(pending)"
@@ -388,17 +388,17 @@ $ node tests/dom/github-stack-guide-mount-session.js
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },
       {
-        "meta": "maintainer wants to merge 2 commits·"
-      },
-      {
-        "merge": "wip → topic"
-      },
-      {
         "labels": [
           "bugfix",
           "shared design",
           "earnings analysis"
         ]
+      },
+      {
+        "meta": "maintainer wants to merge 2 commits·"
+      },
+      {
+        "merge": "wip → topic"
       },
       {
         "size": "1 file changed"

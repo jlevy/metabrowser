@@ -375,11 +375,15 @@ export function labelColorProperties(color) {
  * Build a colored GitHub label chip with optional description tooltip.
  *
  * @param {PullLabel} label
+ * @param {{ compact?: boolean }} [options]
  * @returns {HTMLElement}
  */
-export function labelChip(label) {
+export function labelChip(label, options) {
+  const compact = options?.compact === true;
   /** @type {Record<string, string>} */
-  const attributes = { class: "github-pull-label" };
+  const attributes = {
+    class: compact ? "github-pull-label github-pull-label-compact" : "github-pull-label",
+  };
   if (label.color !== null && label.style !== null) {
     attributes["data-color"] = label.color;
     attributes.style = label.style;
@@ -830,7 +834,7 @@ export function minimizedDisclosure(reason, content) {
       : "minimized";
   return h("details", { class: "github-minimized-disclosure" }, [
     h("summary", { class: "fold-expander disclosure-toggle github-minimized-summary" }, [
-      `This comment was hidden as ${normalized}.`,
+      h("span", {}, [`This comment was hidden as ${normalized}.`]),
     ]),
     h("div", { class: "github-minimized-body" }, [content]),
   ]);
@@ -1088,4 +1092,163 @@ export function entityMention(options) {
     parts.push(h("span", { class: "github-pull-quiet" }, ["·"]), options.ageNode);
   }
   return h("span", { class: "github-entity-mention" }, parts);
+}
+
+/**
+ * Build the shared `.view-header-eyebrow` breadcrumb bar mounted at the top of GitHub
+ * detail pages (`/pull/<n>`, `/stack/<n>`, `/issue/<n>`):
+ *   `[↑] owner/repo / Pull requests /`  or  `[↑] owner/repo / Issues /`
+ *
+ * Mounts synchronously on frame 0 outside `.github-pull-cold` so the eyebrow divider rule
+ * stays aligned with `.app-header` and the title baseline never shifts when the record lands.
+ *
+ * @param {{
+ *   entity: "pull" | "issue",
+ *   repoName?: string | null,
+ *   overviewHref?: () => string,
+ *   mb: MetabrowserPublicSdk,
+ *   onOpenRoute?: (href: string) => boolean,
+ *   signal?: AbortSignal,
+ * }} options
+ */
+export function detailEyebrow(options) {
+  const isPull = options.entity === "pull";
+  const defaultHref = isPull ? "/pulls" : "/issues";
+  const listLabel = isPull ? "Pull requests" : "Issues";
+  const upLabel = `Open ${listLabel}`;
+  const resolveOverview = () => {
+    if (typeof options.overviewHref === "function") {
+      return options.overviewHref() || defaultHref;
+    }
+    return isPull
+      ? (window.MetabrowserPullsNav?.overviewHref?.() ?? defaultHref)
+      : (window.MetabrowserIssuesNav?.overviewHref?.() ?? defaultHref);
+  };
+  const openOverview = () => {
+    const href = resolveOverview();
+    if (options.onOpenRoute?.(href) === true) {
+      return;
+    }
+    if (options.mb.navigation?.openRoute?.(href) === true) {
+      return;
+    }
+    window.location.assign(href);
+  };
+  const openRoot = () => {
+    if (typeof options.mb.navigation?.open === "function") {
+      void options.mb.navigation.open({ path: "" });
+      return;
+    }
+    window.location.assign("/view/");
+  };
+
+  const upBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "icon-btn folder-up",
+      "data-nav-route": defaultHref,
+      "data-tip-text": upLabel,
+      "aria-label": upLabel,
+    },
+    [h("span", { class: "parent-nav-arrow", "aria-hidden": "true" }, ["↑"])],
+  );
+  upBtn.addEventListener(
+    "click",
+    (event) => {
+      if (!isPlainClick(event)) {
+        return;
+      }
+      event.preventDefault();
+      openOverview();
+    },
+    { signal: options.signal },
+  );
+
+  const listCrumb = h("a", { class: "folder-crumb", href: defaultHref }, [listLabel]);
+  listCrumb.addEventListener(
+    "click",
+    (event) => {
+      if (!isPlainClick(event)) {
+        return;
+      }
+      event.preventDefault();
+      openOverview();
+    },
+    { signal: options.signal },
+  );
+  const trailSep = h("span", { class: "folder-crumb-sep", "aria-hidden": "true" }, ["/"]);
+
+  const breadcrumb = h("span", { class: "file-header-path folder-breadcrumb" });
+  /** @type {string | null} */
+  let shownRepo = null;
+  let rendered = false;
+
+  /** @param {string | null | undefined} nextRepo */
+  function setRepo(nextRepo) {
+    const clean = typeof nextRepo === "string" && nextRepo.trim() ? nextRepo.trim() : null;
+    if (rendered && clean === shownRepo) {
+      return;
+    }
+    rendered = true;
+    shownRepo = clean;
+    if (clean !== null) {
+      const repoCrumb = tipWhenCut(
+        h("a", { class: "folder-crumb folder-crumb-root", href: "/view/" }, [
+          h("bdi", {}, [clean]),
+        ]),
+        options.signal,
+      );
+      repoCrumb.addEventListener(
+        "click",
+        (event) => {
+          if (!isPlainClick(event)) {
+            return;
+          }
+          event.preventDefault();
+          openRoot();
+        },
+        { signal: options.signal },
+      );
+      const repoSep = h("span", { class: "folder-crumb-sep", "aria-hidden": "true" }, ["/"]);
+      breadcrumb.replaceChildren(repoCrumb, repoSep, listCrumb, trailSep);
+    } else {
+      breadcrumb.replaceChildren(listCrumb, trailSep);
+    }
+  }
+
+  const repoCtx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : undefined;
+  const initialRepo =
+    options.repoName ??
+    (repoCtx && typeof repoCtx.owner === "string" && typeof repoCtx.name === "string"
+      ? `${repoCtx.owner}/${repoCtx.name}`
+      : null);
+  setRepo(initialRepo);
+
+  const element = h(
+    "div",
+    { class: "view-header-eyebrow github-detail-eyebrow", "data-kbd-badge-anchor": "" },
+    [upBtn, breadcrumb],
+  );
+  return { element, setRepo };
+}
+
+/**
+ * Extract `owner/repo` from a GitHub source URL (`https://github.com/owner/repo`), or null.
+ *
+ * @param {string | null | undefined} source
+ * @returns {string | null}
+ */
+export function repoNameFromSource(source) {
+  if (typeof source !== "string" || !source) {
+    return null;
+  }
+  try {
+    const parts = new URL(source).pathname.replace(/^\/+|\/+$/g, "").split("/");
+    return parts.length >= 2 && parts[0] && parts[1]
+      ? `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`
+      : null;
+  } catch {
+    return null;
+  }
 }

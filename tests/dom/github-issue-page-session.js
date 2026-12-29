@@ -602,8 +602,36 @@ async function runDomMountChecks(issuePage, sdkMb) {
   const headerEl = container.querySelector(".github-pull-header");
   assert.match(headerEl.textContent, /Catalog seeded title/);
   assert.equal(headerEl.classList.contains("github-pull-cold"), true);
+  const titleRowCold = headerEl.querySelector(".github-pull-title-row");
+  const counterpartCold = titleRowCold?.querySelector(".view-header-end");
+  assert.ok(titleRowCold && counterpartCold, "cold header mounts counterpart inside title row");
 
   await handle.ready;
+  assert.equal(
+    headerEl.querySelector(".github-pull-title-row"),
+    titleRowCold,
+    "loaded header paint must reuse the same .github-pull-title-row node",
+  );
+  assert.equal(
+    titleRowCold.querySelector(".view-header-end"),
+    counterpartCold,
+    "loaded header paint must keep counterpartCorner mounted without detaching it",
+  );
+  // Loaded issue header places `.github-pull-labels` directly below `.github-pull-opened`
+  // and above `.github-pull-meta` (author/state row), using standard 20px `.github-pull-label`.
+  const headerClasses = headerEl.children.map((el) => el.className);
+  const openedIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-opened"));
+  const labelsIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-labels"));
+  const metaIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-meta"));
+  assert.ok(
+    openedIdx >= 0 && labelsIdx === openedIdx + 1 && metaIdx > labelsIdx,
+    `expected opened -> labels -> meta order on issue header, got ${JSON.stringify(headerClasses)}`,
+  );
+  const headerLabelChip = headerEl.querySelector(".github-pull-label");
+  assert.ok(
+    headerLabelChip && !headerLabelChip.classList.contains("github-pull-label-compact"),
+    "issue detail header labels must use standard .github-pull-label (not compact)",
+  );
   // Before issue-markdown resolves, every unrendered text slot carries `.chrome-prose` and
   // renders its plain fallback in a `<div>` (not `<pre>`) so it inherits `--prose-sans-font`.
   const initialPlainNodes = container.querySelectorAll(".github-pull-plain");
@@ -670,11 +698,47 @@ async function runDomMountChecks(issuePage, sdkMb) {
     await new Promise((r) => setImmediate(r));
   }
   assert.equal(diagramDisposed, diagramsBefore304, "revision change must dispose prior diagrams");
+  assert.equal(
+    headerEl.querySelector(".github-pull-title-row"),
+    titleRowCold,
+    "refresh paint must keep the persistent .github-pull-title-row wrapper",
+  );
 
   // Unmount disposes remaining Mermaid diagrams cleanly.
   const totalCreated = diagramCreated;
   handle.dispose();
   assert.equal(diagramDisposed, totalCreated, "dispose must clean up all Mermaid diagrams");
+
+  // An issue with no labels omits `.github-pull-labels` from `.github-pull-header`.
+  {
+    const noLabelsEnv = {
+      ...SAMPLE_ENVELOPE,
+      record: {
+        ...SAMPLE_ENVELOPE.record,
+        issue: { ...SAMPLE_ENVELOPE.record.issue, labels: [] },
+      },
+    };
+    timers.clear();
+    globalThis.fetch = async (_route, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        return { status: 200, headers: { get: () => null }, json: async () => noLabelsEnv };
+      }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ refresh: "not_due", issue: noLabelsEnv }),
+      };
+    };
+    const noLabelsBox = new MiniNode("div");
+    const noLabelsHandle = issuePage.mountIssuePage(noLabelsBox, { number: 42 }, mb);
+    await noLabelsHandle.ready;
+    assert.equal(
+      noLabelsBox.querySelector(".github-pull-header .github-pull-labels"),
+      null,
+      "unlabelled issue header must omit .github-pull-labels",
+    );
+    noLabelsHandle.dispose();
+  }
 
   // Absent issue + later poll read failure must render "Retry" (GET) with failed styling,
   // never "Fetch issue" (POST); saved issue with prior last_refresh + 429 refusal must show

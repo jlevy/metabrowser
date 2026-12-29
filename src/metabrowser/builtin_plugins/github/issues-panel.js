@@ -22,7 +22,12 @@ import {
   renderCommentCount,
   renderListNavTotalLine,
 } from "./github-list-chrome.js";
-import { displayIssueState, issueStateIcon, noteListedIssues } from "./issue-state.js";
+import {
+  displayIssueState,
+  issueStateIcon,
+  listedIssueAnywhere,
+  noteListedIssues,
+} from "./issue-state.js";
 import { browserRequests, nextReadMs } from "./operational-requests.js";
 import { avatarUrl, isPlainClick } from "./pull-page.js";
 import {
@@ -119,6 +124,7 @@ export function issuesRequest(mb, owner) {
  *   isOnline?: () => boolean,
  *   formatInteger?: (value: number) => string,
  *   onFilterChanged?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
+ *   onFilterSelected?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
  *   onIssuesDisabled?: () => void,
  * }} deps
  * @param {{query?: Partial<import("./github-list-chrome.js").ListQueryState>}} [initial]
@@ -448,6 +454,8 @@ export function createIssuesController(deps, initial = {}) {
     }
     if (body.has_issues_enabled === false) {
       hasIssuesEnabled = false;
+      listState = "absent";
+      reason = typeof body.reason === "string" ? body.reason : "issues_disabled";
       rows = [];
       rowsSnapshot = Object.freeze([]);
       objectsByNumber.clear();
@@ -854,6 +862,9 @@ export function createIssuesController(deps, initial = {}) {
     }
     etag = null;
     nextAfter = null;
+    if (next.state !== prevState) {
+      deps.onFilterSelected?.(next.state);
+    }
     if (!opts.fromAddress && next.state !== prevState) {
       deps.onFilterChanged?.(next.state);
     }
@@ -1026,6 +1037,7 @@ export function createIssuesController(deps, initial = {}) {
       reason,
       source,
       hasIssuesEnabled,
+      querySettled: heldQuery === serverQuery(),
       refreshing: working,
       switching: switchingEmpty,
       loadingMore: activeRead?.more === true,
@@ -1112,6 +1124,18 @@ export function mountIssuesPanel(container, ctx, mb) {
   /** @type {number | null} */
   let currentIssueNumber = host.current ?? null;
   let focusedIndex = 0;
+  /** @type {{number: number, switchedFilter: boolean} | null} */
+  let pendingReveal =
+    currentIssueNumber !== null ? { number: currentIssueNumber, switchedFilter: false } : null;
+  let scrollPendingOnShow = false;
+  /** @type {AbortController | null} */
+  let soughtAbort = null;
+
+  function cancelPendingReveal() {
+    pendingReveal = null;
+    soughtAbort?.abort();
+    soughtAbort = null;
+  }
 
   const listEl = doc.createElement("ul");
   listEl.className = "github-issues-list";
@@ -1131,6 +1155,19 @@ export function mountIssuesPanel(container, ctx, mb) {
   container.classList.add("github-issues");
   container.replaceChildren(listEl, emptyEl, footEl);
 
+  /** @type {Array<{chip: HTMLButtonElement, value: "open" | "closed" | "all", tally: HTMLElement}>} */
+  let filterTallies = [];
+
+  /** @param {import("./github-list-chrome.js").ListStateFilter} activeState */
+  function syncFilterChips(activeState) {
+    for (const { chip, value } of filterTallies) {
+      const active = activeState === value;
+      chip.classList.toggle("active", active);
+      chip.setAttribute("aria-checked", String(active));
+      chip.tabIndex = active ? 0 : -1;
+    }
+  }
+
   const controller = createIssuesController(
     {
       objects: mb.objects ?? null,
@@ -1146,6 +1183,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: (state) => host.filterChanged(state),
+      onFilterSelected: (state) => syncFilterChips(state),
       onIssuesDisabled: () => host.onIssuesDisabled(),
     },
     {
@@ -1173,8 +1211,6 @@ export function mountIssuesPanel(container, ctx, mb) {
   let filtersEl = null;
   /** @type {(() => void) | null} */
   let unbindFilters = null;
-  /** @type {Array<{chip: HTMLButtonElement, value: "open" | "closed" | "all", tally: HTMLElement}>} */
-  let filterTallies = [];
   if (
     host.toolbar &&
     controls &&
@@ -1209,11 +1245,27 @@ export function mountIssuesPanel(container, ctx, mb) {
           key === ISSUE_FILTER_GROUP &&
           (value === "open" || value === "closed" || value === "all")
         ) {
+          cancelPendingReveal();
           controller.setFilter(value);
         }
       },
     });
     host.toolbar.replaceChildren(filtersEl);
+    // Attach situational 1-9 numbers to the sidebar state chips, matching `pulls-panel.js`.
+    if (typeof mb.shortcuts?.attach === "function") {
+      for (const { chip, value } of filterTallies) {
+        mb.shortcuts.attach(chip, {
+          activate() {
+            cancelPendingReveal();
+            controller.setFilter(value);
+            chip.focus();
+          },
+          id: `github.issues.filter.${value}`,
+          numbered: true,
+          signal,
+        });
+      }
+    }
   }
 
   // Metadata band: mount `.nav-metadata` line inside `#nav-metadata-issues` (matching
@@ -1382,7 +1434,138 @@ export function mountIssuesPanel(container, ctx, mb) {
       const isCurrent = currentIssueNumber === num;
       rec.link.classList.toggle("selected", isCurrent);
       rec.link.setAttribute("aria-selected", isCurrent ? "true" : "false");
+      if (isCurrent) {
+        rec.link.setAttribute("aria-current", "page");
+      } else {
+        rec.link.removeAttribute("aria-current");
+      }
       rec.link.tabIndex = i === focusedIndex ? 0 : -1;
+    }
+  }
+
+  /** @param {HTMLElement | undefined} link */
+  function scrollRowIntoView(link) {
+    if (link && typeof link.scrollIntoView === "function") {
+      link.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  /** @param {{scroll: boolean}} opts */
+  function revealCurrentIfPresent({ scroll }) {
+    if (currentIssueNumber === null) {
+      syncSelectionMarks();
+      return false;
+    }
+    if (!controller.model().querySettled) {
+      syncSelectionMarks();
+      return false;
+    }
+    const idx = paintedOrder.indexOf(currentIssueNumber);
+    if (idx < 0) {
+      syncSelectionMarks();
+      return false;
+    }
+    focusedIndex = idx;
+    syncSelectionMarks();
+    if (scroll) {
+      if (panelShown) {
+        scrollPendingOnShow = false;
+        scrollRowIntoView(painted.get(currentIssueNumber)?.link);
+      } else {
+        scrollPendingOnShow = true;
+      }
+    }
+    cancelPendingReveal();
+    return true;
+  }
+
+  /**
+   * Look up an opened issue missing from the active sidebar filter (in-memory state first,
+   * then strictly offline `GET /api/plugin/github/issue?number=<n>`) and switch filter when
+   * its state sits outside the current list. Unlike Pulls (`?at=<n>` position probe), the
+   * Issues list API does not expose an `all`-list offset, so missing issues switch directly
+   * to their canonical `"open"` / `"closed"` bucket (narrowing away from `"all"` as well
+   * when an issue sits past page 1 of `"all"`).
+   *
+   * @param {number} number
+   */
+  async function lookupOutOfFilterIssue(number) {
+    if (disposed || pendingReveal?.number !== number || currentIssueNumber !== number) {
+      return;
+    }
+    const activeFilter = controller.query().state;
+    const listed = listedIssueAnywhere(number);
+    /** @type {"open" | "closed" | null} */
+    let knownState = listed !== null ? (listed.state === "open" ? "open" : "closed") : null;
+    if (knownState === null) {
+      const stored = mb.objects?.get?.({ type: "issue", id: String(number) });
+      if (stored && typeof stored.state === "string") {
+        const lower = stored.state.toLowerCase();
+        if (lower === "open" || lower === "closed") {
+          knownState = lower;
+        }
+      }
+    }
+    if (knownState !== null) {
+      if (knownState !== activeFilter) {
+        pendingReveal.switchedFilter = true;
+        controller.setFilter(knownState);
+      } else {
+        cancelPendingReveal();
+      }
+      return;
+    }
+    const lookup = new AbortController();
+    soughtAbort = lookup;
+    try {
+      const read = issuesRequest(mb, lookup.signal);
+      const res = await read("GET", `/api/plugin/github/issue?number=${number}`, {
+        signal: lookup.signal,
+      });
+      if (
+        disposed ||
+        lookup.signal.aborted ||
+        pendingReveal?.number !== number ||
+        currentIssueNumber !== number
+      ) {
+        return;
+      }
+      const rawState = res.body?.record?.issue?.state;
+      const lower = typeof rawState === "string" ? rawState.toLowerCase() : "";
+      const target = lower === "open" || lower === "closed" ? lower : null;
+      if (target !== null && target !== controller.query().state) {
+        pendingReveal.switchedFilter = true;
+        controller.setFilter(target);
+      } else {
+        cancelPendingReveal();
+      }
+    } catch {
+      if (soughtAbort === lookup) {
+        cancelPendingReveal();
+      }
+    } finally {
+      if (soughtAbort === lookup) {
+        soughtAbort = null;
+      }
+    }
+  }
+
+  /** @param {ReturnType<ReturnType<typeof createIssuesController>["model"]>} model */
+  function continuePendingReveal(model) {
+    if (pendingReveal === null || pendingReveal.number !== currentIssueNumber) {
+      return;
+    }
+    if (!model.querySettled) {
+      return;
+    }
+    if (revealCurrentIfPresent({ scroll: true })) {
+      return;
+    }
+    if (pendingReveal.switchedFilter || soughtAbort !== null) {
+      return;
+    }
+    if (model.state === "current" || model.state === "stale") {
+      void lookupOutOfFilterIssue(pendingReveal.number);
     }
   }
 
@@ -1474,6 +1657,7 @@ export function mountIssuesPanel(container, ctx, mb) {
           model.state === "pending" || model.refreshing ? "Fetching issues…" : model.empty.text;
       }
       loadMoreBtn.hidden = true;
+      continuePendingReveal(model);
       return;
     }
 
@@ -1527,6 +1711,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       }
     }
     syncSelectionMarks();
+    continuePendingReveal(model);
     loadMoreBtn.hidden = !model.canLoadMore;
     loadMoreBtn.disabled = model.loadingMore;
     if (panelShown && model.rows.length > 0) {
@@ -1614,7 +1799,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     controller.start({ shown: panelShown });
   }
 
-  if (panelShown) {
+  if (panelShown || currentIssueNumber !== null) {
     ensureStarted();
   } else {
     window.addEventListener("metabrowser:overview-primary-settled", ensureStarted, {
@@ -1647,6 +1832,7 @@ export function mountIssuesPanel(container, ctx, mb) {
   }
 
   return Object.freeze({
+    currentFilter: () => controller.query().state,
     /** @param {boolean} shown */
     setShown(shown) {
       panelShown = shown === true;
@@ -1657,24 +1843,77 @@ export function mountIssuesPanel(container, ctx, mb) {
       controller.setShown(panelShown);
       operationalStatus?.update(panelShown ? controller.model().operation : null);
       if (panelShown) {
+        if (scrollPendingOnShow && currentIssueNumber !== null) {
+          const rec = painted.get(currentIssueNumber);
+          if (rec) {
+            scrollPendingOnShow = false;
+            scrollRowIntoView(rec.link);
+          }
+        }
         const rows = controller.rows();
         if (rows.length > 0) {
           queuePanelPrefetch(rows);
         }
       }
     },
-    /** @param {number | null} number */
-    setCurrent(number) {
-      if (currentIssueNumber === number) {
+    /** @param {number | null} number @param {{preserveScroll?: boolean, again?: boolean}} [options] */
+    setCurrent(number, options = {}) {
+      if (number === null) {
+        cancelPendingReveal();
+        scrollPendingOnShow = false;
+        if (currentIssueNumber === null) {
+          return;
+        }
+        currentIssueNumber = null;
+        syncSelectionMarks();
+        return;
+      }
+      const again = options.again === true;
+      const preserveScroll = options.preserveScroll === true;
+      if (currentIssueNumber === number && !again) {
+        if (preserveScroll) {
+          scrollPendingOnShow = false;
+          if (pendingReveal?.number === number) {
+            cancelPendingReveal();
+            revealCurrentIfPresent({ scroll: false });
+          }
+        } else if (pendingReveal !== null) {
+          ensureStarted();
+          continuePendingReveal(controller.model());
+        }
         return;
       }
       currentIssueNumber = number;
-      syncSelectionMarks();
+      ensureStarted();
+      cancelPendingReveal();
+      scrollPendingOnShow = false;
+      if (preserveScroll) {
+        revealCurrentIfPresent({ scroll: false });
+        return;
+      }
+      pendingReveal = { number, switchedFilter: false };
+      if (revealCurrentIfPresent({ scroll: true })) {
+        return;
+      }
+      continuePendingReveal(controller.model());
     },
     /** @param {string} state */
     setFilter(state) {
       if (state === "open" || state === "closed" || state === "all") {
+        cancelPendingReveal();
+        scrollPendingOnShow = false;
         controller.setFilter(state, { fromAddress: true });
+      }
+    },
+    home() {
+      cancelPendingReveal();
+      scrollPendingOnShow = false;
+      currentIssueNumber = null;
+      focusedIndex = 0;
+      if (controller.query().state !== "open") {
+        controller.setFilter("open", { fromAddress: true });
+      } else {
+        syncSelectionMarks();
       }
     },
     /** @param {-1 | 1} delta */
@@ -1699,6 +1938,7 @@ export function mountIssuesPanel(container, ctx, mb) {
         return;
       }
       disposed = true;
+      cancelPendingReveal();
       listening.abort();
       window.clearInterval(ageTimer);
       if (deferredStartTimer !== null) {

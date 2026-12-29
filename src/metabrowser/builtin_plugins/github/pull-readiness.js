@@ -252,7 +252,7 @@ const STROKE =
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 const GLYPHS = Object.freeze({
   checkCheck: // Lucide `check-check`
-  `<svg ${STROKE}><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>`,
+    '<svg viewBox="0 -0.25 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>',
   gitMergeConflict: // Lucide `git-merge-conflict`
   `<svg ${STROKE}><path d="M12 6h4a2 2 0 0 1 2 2v7"/><path d="M6 12v9"/><path d="M9 3 3 9"/><path d="M9 9 3 3"/><circle cx="18" cy="18" r="3"/></svg>`,
   merge: // Lucide `merge`

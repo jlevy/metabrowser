@@ -394,22 +394,36 @@ extension BrowserWindowController {
     }
 
     private static func historyFallback(_ item: WKBackForwardListItem) -> (title: String, icon: String?) {
-        let parts = item.url.pathComponents.dropFirst()
-        if let kind = parts.first, let value = parts.dropFirst().first, !value.isEmpty {
-            switch kind {
-            case "pull": return ("PR #\(value)", "gitPullRequest")
-            case "stack": return ("Stack #\(value)", "layers")
-            case "commit": return (String(value.prefix(7)), "gitCommit")
-            case "view": return (item.url.lastPathComponent, "file")
-            default: break
+        historyFallback(url: item.url, title: item.title)
+    }
+
+    internal static func historyFallback(url: URL, title itemTitle: String?) -> (title: String, icon: String?) {
+        let parts = url.pathComponents.dropFirst()
+        if let kind = parts.first {
+            let value = parts.dropFirst().first
+            if let value, !value.isEmpty {
+                switch kind {
+                case "pull": return ("PR #\(value)", "gitPullRequest")
+                case "stack": return ("Stack #\(value)", "layers")
+                case "issue": return ("Issue #\(value)", "circleDot")
+                case "commit": return (String(value.prefix(7)), "gitCommit")
+                case "view": return (url.lastPathComponent, "file")
+                default: break
+                }
+            } else {
+                switch kind {
+                case "pulls": return ("Pull requests", "gitPullRequest")
+                case "issues": return ("Issues", "circleDot")
+                default: break
+                }
             }
         }
-        let last = item.url.lastPathComponent
-        let title = item.title.flatMap { $0.isEmpty ? nil : $0 }
+        let last = url.lastPathComponent
+        let title = itemTitle.flatMap { $0.isEmpty ? nil : $0 }
         return (title ?? (last.isEmpty || last == "/" ? "Project" : last), "list")
     }
 
-    private static func historyIcon(_ name: String?) -> NSImage? {
+    internal static func historyIcon(_ name: String?) -> NSImage? {
         let icon: NSImage? = switch name {
         case "folder": RootMark.folder.image
         case "folderDot": RootMark.plainFolder.image
@@ -423,6 +437,12 @@ extension BrowserWindowController {
             NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
         case "gitMerge":
             NSImage(systemSymbolName: "arrow.triangle.merge", accessibilityDescription: nil)
+        case "circleDot":
+            NSImage(systemSymbolName: "smallcircle.filled.circle", accessibilityDescription: nil)
+        case "circleCheck":
+            NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
+        case "circleSlash":
+            NSImage(systemSymbolName: "circle.slash", accessibilityDescription: nil)
         case "layers", "stack":
             NSImage(systemSymbolName: "square.3.layers.3d", accessibilityDescription: nil)
         case "gitCommit", "commit":

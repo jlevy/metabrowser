@@ -17,6 +17,11 @@ navRows.id = "tab-files";
 navPane.append(navRows);
 const proseColumn = document.createElement("div");
 samples.append(navPane, proseColumn);
+const folderRow = document.createElement("div");
+folderRow.className = "tree-item tree-folder";
+folderRow.id = "folder-row";
+folderRow.innerHTML = `<span class="tree-toggle">${window.MetabrowserIcons.toggle}</span><span class="tree-item-name">docs</span>`;
+navRows.append(folderRow);
 const pairedSamples = [];
 for (const size of [null, 13, 16, 20]) {
   for (const name of ["README.md", "config.json", "table.csv"]) {
@@ -70,11 +75,14 @@ for (const state of ["open", "merged", "draft", "closed"]) {
   pulls.append(row);
 }
 const other = document.createElement("div");
-other.innerHTML = `<div class="menu-item"><span class="menu-item-icon">${window.MetabrowserIcons.file}</span>Menu item</div>
+other.innerHTML = `<div class="menu-item"><span class="menu-item-icon">${window.MetabrowserIcons.file}</span><span class="menu-item-label">Menu item</span></div>
 <div class="search-palette-option"><span class="search-palette-icon">${window.MetabrowserIcons.file}</span><span>Search result</span></div>
-<div><span id="category"></span>Category</div>
-<span class="counterpart"><span class="counterpart-group"><a class="chip counterpart-open"><span class="counterpart-mark">${window.MetabrowserIcons.file}</span><span class="counterpart-label">View on GitHub</span></a></span></span>
-<span class="github-pull-stack-trigger"><span class="github-pull-stack-icon">${mb.pulseGlyph("layers")}</span>Stack</span>`;
+<div id="category-row"><span id="category"></span>Category</div>
+<div class="view-header-standing"><span class="view-header-standing-item" id="standing-row"><span class="view-header-standing-icon">${mb.pulseGlyph("star")}</span><span class="summary-number">42</span> stars</span></div>
+<div class="link-card-name" id="link-card-row"><span class="link-card-mark">${window.MetabrowserIcons.doc}</span><span>README.md</span></div>
+<header class="app-header"><a class="header-path" id="header-home-row"><span class="header-root-kind" data-root-kind="folder">${window.MetabrowserIcons.folder}</span><span class="header-home-name">workspace</span></a></header>
+<span class="counterpart"><span class="counterpart-group"><a class="chip counterpart-open"><span class="counterpart-mark">${window.MetabrowserIcons.file}</span></a></span></span>
+<span class="github-pull-stack-trigger"><span class="github-pull-stack-icon">${mb.pulseGlyph("layers")}</span><span class="github-pull-stack-position">Stack</span></span>`;
 const category = new DOMParser().parseFromString(window.MetabrowserIcons.doc, "text/html").body
   .firstElementChild;
 category.classList.add("category-icon");
@@ -112,21 +120,35 @@ window.__textIconProbe = () => {
     const r = element.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   };
-  const baseline = (before) => {
+  const exMetrics = (after) => {
     const marker = document.createElement("span");
-    marker.style.cssText = "display:inline-block;vertical-align:baseline;width:0;height:0";
-    before.after(marker);
-    const y = rect(marker).y;
-    marker.remove();
-    return y;
-  };
-  const capHeight = (after) => {
-    const marker = document.createElement("span");
-    marker.style.cssText = "display:inline-block;height:0;width:1cap";
+    marker.style.cssText = "display:inline-block;vertical-align:baseline;width:1cap;height:1ex";
     after.after(marker);
-    const width = rect(marker).width;
+    const r = rect(marker);
     marker.remove();
-    return width;
+    const base = r.y + r.height;
+    return {
+      base,
+      cap: r.width,
+      ex: r.height,
+      exMid: r.y + r.height / 2,
+      capMid: base - r.width / 2,
+    };
+  };
+  const exOf = (el) => {
+    const marker = document.createElement("span");
+    marker.style.cssText = "display:inline-block;vertical-align:baseline;width:1cap;height:1ex";
+    el.append(marker);
+    const r = rect(marker);
+    marker.remove();
+    const base = r.y + r.height;
+    return {
+      base,
+      cap: r.width,
+      ex: r.height,
+      exMid: r.y + r.height / 2,
+      capMid: base - r.width / 2,
+    };
   };
   const svgInk = (svg) => {
     const b = svg.getBBox();
@@ -144,16 +166,28 @@ window.__textIconProbe = () => {
     .menu-item-icon > svg, .search-palette-icon > svg, .counterpart-mark > svg,
     .link-destination-icon > svg, .github-pull-stack-icon > svg,
     .github-pull-readiness-icon > svg, .github-pull-badge-glyph > svg,
+    .view-header-standing-icon > svg, .link-card-mark > svg, .header-root-kind > svg,
     svg.category-icon, #standalone svg`),
   ].map((element) => ({
     box: rect(element),
     slot: rect(element.parentElement),
     ink: getComputedStyle(element).color,
-    usesCenteredLift:
-      !element.closest(
-        "#standalone,.link-destination-icon,.github-pull-badge-glyph,.github-pull-stack-trigger > .github-pull-stack-icon",
-      ) && !(element.matches("svg.category-icon") && !element.closest(".tree-section-heading")),
+    translate: getComputedStyle(element).translate,
   }));
+  const folderToggleSvg = folderRow.querySelector("svg");
+  const folderName = folderRow.querySelector(".tree-item-name");
+  const folderEx = exOf(folderName);
+  const folderRowRect = rect(folderRow);
+  const folderChevron = {
+    inkCenter: svgInk(folderToggleSvg).center,
+    rowMid: folderRowRect.y + folderRowRect.height / 2,
+    capMid: folderEx.capMid,
+    deltaToCap: +(svgInk(folderToggleSvg).center - folderEx.capMid).toFixed(2),
+    deltaToRowMid: +(
+      svgInk(folderToggleSvg).center -
+      (folderRowRect.y + folderRowRect.height / 2)
+    ).toFixed(2),
+  };
   const pairs = pairedSamples.map(({ name, size, row, prose }) => {
     const nav = row.querySelector("svg");
     const inline = prose.querySelector("svg");
@@ -161,14 +195,10 @@ window.__textIconProbe = () => {
     const iconGap = parseFloat(slotStyle.paddingInlineEnd);
     const afterContent = getComputedStyle(inline.parentElement, "::after").content;
     const navText = row.querySelector(".tree-item-name");
-    const tail = document.createElement("span");
-    navText.append(tail);
-    const navBase = baseline(tail);
-    const navCap = capHeight(tail);
-    tail.remove();
-    const inlineBase = baseline(inline.parentElement);
-    const inlineCap = capHeight(inline.parentElement);
+    const navM = exOf(navText);
+    const inlineM = exMetrics(inline.parentElement);
     const inlineBox = rect(inline);
+    const rowBox = rect(row);
     return {
       name,
       size,
@@ -182,12 +212,50 @@ window.__textIconProbe = () => {
       proseFont: getComputedStyle(prose).fontSize,
       navInk: getComputedStyle(nav).color,
       inlineInk: getComputedStyle(inline).color,
-      navInkDeltaToCapCenter: Math.abs(svgInk(nav).center - (navBase - navCap / 2)),
-      inlineCapHeight: inlineCap,
-      inlineCenterFromBaseline: inlineBox.y + inlineBox.height / 2 - inlineBase,
-      inlineInkBottomFromBaseline: svgInk(inline).bottom - inlineBase,
+      navInkDeltaToCapCenter: +(svgInk(nav).center - navM.capMid).toFixed(2),
+      navInkDeltaToRowMid: +(svgInk(nav).center - (rowBox.y + rowBox.height / 2)).toFixed(2),
+      inlineInkDeltaToExCenter: +(svgInk(inline).center - inlineM.exMid).toFixed(2),
+      inlineExHeight: inlineM.ex,
+      inlineCenterFromBaseline: inlineBox.y + inlineBox.height / 2 - inlineM.base,
+      inlineInkBottomFromBaseline: svgInk(inline).bottom - inlineM.base,
     };
   });
+  const outsideRows = [
+    {
+      name: "category-icon",
+      delta: +(
+        svgInk(document.querySelector("#category-row svg")).center -
+        exOf(document.querySelector("#category-row")).capMid
+      ).toFixed(2),
+    },
+    {
+      name: "view-header-standing-icon",
+      delta: +(
+        svgInk(document.querySelector("#standing-row svg")).center -
+        exOf(document.querySelector("#standing-row")).capMid
+      ).toFixed(2),
+    },
+    {
+      name: "link-card-mark",
+      delta: +(
+        svgInk(document.querySelector("#link-card-row svg")).center -
+        exOf(document.querySelector("#link-card-row > span:last-child")).capMid
+      ).toFixed(2),
+    },
+    {
+      name: "header-root-kind",
+      delta: +(
+        svgInk(document.querySelector("#header-home-row svg")).center -
+        exOf(document.querySelector("#header-home-row .header-home-name")).capMid
+      ).toFixed(2),
+    },
+  ];
+  const standaloneBtn = document.getElementById("standalone");
+  const standaloneBox = rect(standaloneBtn);
+  const standaloneInkErr = +(
+    svgInk(standaloneBtn.querySelector("svg")).center -
+    (standaloneBox.y + standaloneBox.height / 2)
+  ).toFixed(2);
   const inkHeight = (svg) => {
     const b = svg.getBBox();
     const view = svg.viewBox.baseVal;
@@ -197,7 +265,11 @@ window.__textIconProbe = () => {
     offset: getComputedStyle(document.documentElement)
       .getPropertyValue("--text-icon-offset-y")
       .trim(),
+    navLift: getComputedStyle(document.documentElement).getPropertyValue("--nav-icon-lift").trim(),
     marks,
+    folderChevron,
+    outsideRows,
+    standaloneInkErr,
     pairs,
     text: [
       ...document.querySelectorAll(

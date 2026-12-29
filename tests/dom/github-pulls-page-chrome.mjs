@@ -454,7 +454,7 @@ try {
   for (const theme of ["light", "dark"]) {
     const result = await browser.evaluate(`(${RUN_THEME})(${JSON.stringify(theme)})`);
     themes[theme] = result;
-    check(`${theme}: header title is Pull Requests`, result.before.headerTitle === "Pull Requests");
+    check(`${theme}: header title is Pull requests`, result.before.headerTitle === "Pull requests");
     check(
       `${theme}: unfiltered header line omits duplicate tab counts and tabs carry exact counts`,
       result.before.headerLineText === "" &&

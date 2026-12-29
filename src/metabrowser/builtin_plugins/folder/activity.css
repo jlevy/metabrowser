@@ -118,6 +118,10 @@
   gap: 4px;
 }
 
+.folder-activity-actor-chip > span:not(.folder-activity-chip-remove) {
+  text-box: var(--text-box-trim);
+}
+
 .folder-activity-chip-remove {
   display: inline-flex;
   align-items: center;
@@ -237,7 +241,7 @@
   font-weight: var(--weight-normal);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
   white-space: nowrap;
 }
 
