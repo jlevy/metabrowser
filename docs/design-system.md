@@ -1952,12 +1952,14 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Labelled text buttons (`.btn`) take `--radius-button` (pointing to `--radius-pill` on
-  `:root` so button rounding stays decoupled from static chrome and tunable in one
-  place). Clickable button-like badges (such as the pull-request Checks readiness link),
-  the pull-request stack trigger, clickable table refs, image fallback chips, filter
-  pills, and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are
-  an explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Labelled text buttons (`.btn`) take `--radius-button` (capped at half a single-line
+  `.btn`’s height via `min(var(--radius-pill), …)` on `:root` so single-line buttons
+  stay full pills while multi-line wrapped buttons never clip text across curved
+  corners, decoupled from static chrome and tunable in one place).
+  Clickable button-like badges (such as the pull-request Checks readiness link), the
+  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
+  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
+  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid

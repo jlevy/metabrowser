@@ -7399,21 +7399,27 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
         f".btn must not fix block-size/height: {btn}"
     )
 
-    class_list_re = re.compile(
-        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*|make\(\s*["'][^"']+["']\s*,\s*|element\(\s*["'][^"']+["']\s*,\s*[^,]+,\s*)["']([^"'${}]+)["']"""
+    # Discover every modifier class paired with `btn` in browser sources, covering static
+    # class strings, DOM helpers (`make`, `makeEl`, `element`), ternaries, and template
+    # literals (ignoring interpolated expressions and prose strings).
+    btn_literal_re = re.compile(
+        r"""(?:["']([^"'\n]*\bbtn\b[^"'\n]*)["']|`([^`\n]*\bbtn\b[^`\n]*)`)"""
     )
+    valid_cls_re = re.compile(r"^[a-z][a-z0-9_-]*$")
     btn_classes: set[str] = {"btn"}
     for source in _browser_sources():
         text = source.read_text(encoding="utf-8")
-        for match in class_list_re.finditer(text):
-            tokens = set(match.group(1).split())
-            if "btn" in tokens:
+        for match in btn_literal_re.finditer(text):
+            raw = match.group(1) if match.group(1) is not None else match.group(2)
+            cleaned = re.sub(r"\$\{[^}]*\}", " ", raw)
+            tokens = cleaned.split()
+            if "btn" in tokens and all(valid_cls_re.match(tok) for tok in tokens):
                 btn_classes.update(tokens)
 
-    # Aggregate per-selector-group and per-class declarations so split rules (e.g. nowrap
-    # declared on one rule and height on another for the same modifier class) are respected.
-    class_has_fixed_height: set[str] = set()
-    class_has_nowrap: set[str] = set()
+    # Aggregate only unconditional single-class modifier rules (`!= "btn"`) so a contextual
+    # `.foo .btn` rule can never pollute base `"btn"` or excuse other `.btn` rules.
+    modifier_has_fixed_height: set[str] = set()
+    modifier_has_nowrap: set[str] = set()
     rules_for_btn: list[tuple[str, str, set[str], dict[str, str]]] = []
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
@@ -7424,18 +7430,23 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
             if not matched:
                 continue
             rules_for_btn.append((name, selector, matched, declarations))
-            fixed = [
-                prop
-                for prop in ("block-size", "height")
-                if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
-            ]
-            if fixed:
-                class_has_fixed_height.update(matched)
-            if declarations.get("white-space") == "nowrap":
-                class_has_nowrap.update(matched)
+            norm_sel = " ".join(selector.split())
+            single_mod = re.fullmatch(r"\.([a-z][\w-]*)", norm_sel)
+            if single_mod and single_mod.group(1) != "btn" and single_mod.group(1) in btn_classes:
+                mod = single_mod.group(1)
+                fixed = [
+                    prop
+                    for prop in ("block-size", "height")
+                    if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+                ]
+                if fixed:
+                    modifier_has_fixed_height.add(mod)
+                if declarations.get("white-space") == "nowrap":
+                    modifier_has_nowrap.add(mod)
 
     offenders: list[str] = []
     for name, selector, matched, declarations in rules_for_btn:
+        mods = matched - {"btn"}
         fixed = [
             prop
             for prop in ("block-size", "height")
@@ -7444,7 +7455,7 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
         if (
             fixed
             and declarations.get("white-space") != "nowrap"
-            and not (matched <= class_has_nowrap)
+            and not (mods and mods <= modifier_has_nowrap)
         ):
             offenders.append(
                 f"{name} {selector}: fixed {fixed} on {sorted(matched)} without white-space: nowrap"
@@ -7454,7 +7465,7 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
             for prop in ("min-block-size", "min-height")
             if prop in declarations and declarations[prop].strip() in {"0", "0px"}
         ]
-        if zeroed_min and not fixed and not (matched & class_has_fixed_height):
+        if zeroed_min and not fixed and not (mods and (mods & modifier_has_fixed_height)):
             offenders.append(
                 f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
             )

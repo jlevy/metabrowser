@@ -2455,8 +2455,9 @@
   display: none;
 }
 /* Three-class selector outranks `.metabrowser-diff-host .diff-toolbar` in `diff/styles.css`,
-   which lazy-loads after `github/styles.css` in production. */
-.metabrowser-diff-host.github-pull-guide-references > .diff-toolbar {
+   which lazy-loads after `github/styles.css` in production, while keeping the `.github-`
+   prefix required by `tests/test_pull_page_route.py`. */
+.github-pull-guide-references.metabrowser-diff-host > .diff-toolbar {
   padding: 0;
   margin-block-end: 8px;
 }
