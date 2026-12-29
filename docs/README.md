@@ -43,9 +43,9 @@ It routes to [Presenting Targets](agent-presenting-targets.md),
   sources, addresses, models, and views.
 - [Metabrowser System Design and Principles](metabrowser-system-design.md) explains the
   product’s purpose and the choices behind its shared reading model.
-- [Design System](design-system.md), [Icon Catalog](design-system-icons.md), and
-  [Reader Messages](design-system-messages.md) define the interface’s visual and
-  interaction rules.
+- [Design System](design-system.md), [Icon Catalog](design-system-icons.md),
+  [Reader Messages](design-system-messages.md), and [Font Notes](font-notes/README.md)
+  define the interface’s visual, typographic, and interaction rules.
 
 ## Plugin Authoring
 
