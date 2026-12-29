@@ -1,0 +1,18 @@
+---
+type: is
+id: is-01mb1rb8d9s0zdwj42vx2e2hr5
+title: "Phase 1-2: Deterministic R1-R6 subsumption engine, anchored_now, and v2 multi-span Git paging"
+kind: feature
+status: open
+priority: 2
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+labels: []
+dependencies:
+  - type: blocks
+    target: is-01mb1rb90shybcbs8n1ejpqdd5
+parent_id: is-01mb1n7k8yt2038tye9jscvydz
+created_at: 2026-12-29T20:37:24.520Z
+updated_at: 2026-12-29T20:37:25.142Z
+---
+Implement src/metabrowser/updates/subsumption.py (R1 Release->Tag, R2 PR Merged->Commit+BranchDeleted, R3 PR Opened->BranchCreated+InitialPush, R4 PR Closed->BranchDeleted, R5 Open-PR push context, R6 Stack Landed/Opened->Member PRs), grouped=1|0 + parent_event provenance, anchored_now + v2 span-continuation cursors in clump.py/composer.py/sources.py/routes.py, /api/updates/item type=event resolution, unit tests, and CLI API goldens.

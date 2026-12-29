@@ -1,0 +1,18 @@
+---
+type: is
+id: is-01mb1rb90shybcbs8n1ejpqdd5
+title: "Phase 2: Virtualized infinite-scrolling Activity tab and Associated events disclosures"
+kind: feature
+status: open
+priority: 2
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+labels: []
+dependencies:
+  - type: blocks
+    target: is-01mb1rb9qjzkszd1nhg5vm0t5c
+parent_id: is-01mb1n7k8yt2038tye9jscvydz
+created_at: 2026-12-29T20:37:25.142Z
+updated_at: 2026-12-29T20:37:25.873Z
+---
+Pin anchored_now in plugin-sdk-views.js updates projection, harden object-list.js windowed:true disclosure measurement, upgrade activity-model.js/activity-view.js/activity.css with verb-first wide rows, gitMerge checkmark, Phase 0B comment tally, pre-collapsed Associated events (N) toggle (inline + lazy /api/updates/item, arrow keys), mb.mountInfiniteScrollSentinel infinite scroll, source-horizon dividers, Comments + conditional Stacks chips, auto-ungroup + Raw toggle, All default window (latency-verified), DOM/golden/Chrome tests.

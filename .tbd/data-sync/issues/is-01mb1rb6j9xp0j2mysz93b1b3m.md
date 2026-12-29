@@ -1,0 +1,18 @@
+---
+type: is
+id: is-01mb1rb6j9xp0j2mysz93b1b3m
+title: "Phase 0B-2: Unify Issue and PR nav, overview, and detail header/sticky rendering with parity tests"
+kind: feature
+status: open
+priority: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+labels: []
+dependencies:
+  - type: blocks
+    target: is-01mb1rb90shybcbs8n1ejpqdd5
+parent_id: is-01mb1n7k8yt2038tye9jscvydz
+created_at: 2026-12-29T20:37:22.632Z
+updated_at: 2026-12-29T20:37:25.142Z
+---
+Update issues-panel.js and pulls-panel.js compact nav rows (avatar-only profile icon, no author name, followed immediately by [icon N]); align issues-page.js and pulls-page.js wide rows with semantic review verdicts (no raw review count); unify issue-page.js and pull-page.js detail headers ([icon N comments] smooth conversation anchor + PR breakdown tooltip) and sticky bars ([icon N]); add tests/test_github_entity_presentation.py, DOM/Chrome tests, and arch docs.
