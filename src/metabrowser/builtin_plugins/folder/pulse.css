@@ -847,7 +847,7 @@ a.pulse-commit-bracket--stack:hover {
   white-space: nowrap;
 }
 
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .repo-pulse-activity-title {
     padding-block: 4px;
     text-box: var(--text-box-trim);

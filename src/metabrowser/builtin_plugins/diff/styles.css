@@ -365,7 +365,7 @@
   min-width: var(--tree-icon-slot);
   font-weight: var(--weight-bold);
   flex: none;
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
 }
 
 /* Filename styling and truncation, matching the shell's file header

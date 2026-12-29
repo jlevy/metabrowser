@@ -97,7 +97,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .table-chip-label {
     padding-block: 4px;
     text-box: var(--text-box-trim);

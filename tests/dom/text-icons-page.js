@@ -126,7 +126,14 @@ window.__textIconProbe = () => {
     after.after(marker);
     const r = rect(marker);
     marker.remove();
-    return { base: r.y + r.height, cap: r.width, ex: r.height, exMid: r.y + r.height / 2 };
+    const base = r.y + r.height;
+    return {
+      base,
+      cap: r.width,
+      ex: r.height,
+      exMid: r.y + r.height / 2,
+      capMid: base - r.width / 2,
+    };
   };
   const exOf = (el) => {
     const marker = document.createElement("span");
@@ -134,7 +141,14 @@ window.__textIconProbe = () => {
     el.append(marker);
     const r = rect(marker);
     marker.remove();
-    return { base: r.y + r.height, cap: r.width, ex: r.height, exMid: r.y + r.height / 2 };
+    const base = r.y + r.height;
+    return {
+      base,
+      cap: r.width,
+      ex: r.height,
+      exMid: r.y + r.height / 2,
+      capMid: base - r.width / 2,
+    };
   };
   const svgInk = (svg) => {
     const b = svg.getBBox();
@@ -167,8 +181,8 @@ window.__textIconProbe = () => {
   const folderChevron = {
     inkCenter: svgInk(folderToggleSvg).center,
     rowMid: folderRowRect.y + folderRowRect.height / 2,
-    exMid: folderEx.exMid,
-    deltaToEx: +(svgInk(folderToggleSvg).center - folderEx.exMid).toFixed(2),
+    capMid: folderEx.capMid,
+    deltaToCap: +(svgInk(folderToggleSvg).center - folderEx.capMid).toFixed(2),
     deltaToRowMid: +(
       svgInk(folderToggleSvg).center -
       (folderRowRect.y + folderRowRect.height / 2)
@@ -198,7 +212,7 @@ window.__textIconProbe = () => {
       proseFont: getComputedStyle(prose).fontSize,
       navInk: getComputedStyle(nav).color,
       inlineInk: getComputedStyle(inline).color,
-      navInkDeltaToExCenter: +(svgInk(nav).center - navM.exMid).toFixed(2),
+      navInkDeltaToCapCenter: +(svgInk(nav).center - navM.capMid).toFixed(2),
       navInkDeltaToRowMid: +(svgInk(nav).center - (rowBox.y + rowBox.height / 2)).toFixed(2),
       inlineInkDeltaToExCenter: +(svgInk(inline).center - inlineM.exMid).toFixed(2),
       inlineExHeight: inlineM.ex,
@@ -211,28 +225,28 @@ window.__textIconProbe = () => {
       name: "category-icon",
       delta: +(
         svgInk(document.querySelector("#category-row svg")).center -
-        exOf(document.querySelector("#category-row")).exMid
+        exOf(document.querySelector("#category-row")).capMid
       ).toFixed(2),
     },
     {
       name: "view-header-standing-icon",
       delta: +(
         svgInk(document.querySelector("#standing-row svg")).center -
-        exOf(document.querySelector("#standing-row")).exMid
+        exOf(document.querySelector("#standing-row")).capMid
       ).toFixed(2),
     },
     {
       name: "link-card-mark",
       delta: +(
         svgInk(document.querySelector("#link-card-row svg")).center -
-        exOf(document.querySelector("#link-card-row > span:last-child")).exMid
+        exOf(document.querySelector("#link-card-row > span:last-child")).capMid
       ).toFixed(2),
     },
     {
       name: "header-root-kind",
       delta: +(
         svgInk(document.querySelector("#header-home-row svg")).center -
-        exOf(document.querySelector("#header-home-row .header-home-name")).exMid
+        exOf(document.querySelector("#header-home-row .header-home-name")).capMid
       ).toFixed(2),
     },
   ];

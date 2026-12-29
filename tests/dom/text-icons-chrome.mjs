@@ -123,8 +123,8 @@ try {
             `${ctx}: standalone icon-btn ink err ${m.standaloneInkErr}px exceeds 0.25px`,
           );
           assert(
-            Math.abs(m.folderChevron.deltaToEx) <= 0.5,
-            `${ctx}: folder chevron vs exMid ${m.folderChevron.deltaToEx}px exceeds 0.5px`,
+            Math.abs(m.folderChevron.deltaToCap) <= 0.5,
+            `${ctx}: folder chevron vs capMid ${m.folderChevron.deltaToCap}px exceeds 0.5px`,
           );
           for (const pair of m.pairs) {
             close(pair.nav.height, pair.inline.height);
@@ -136,8 +136,8 @@ try {
             );
             if (pair.size === "default") {
               assert(
-                Math.abs(pair.navInkDeltaToExCenter) <= 0.5,
-                `${ctx} ${pair.name}: nav ink vs exMid ${pair.navInkDeltaToExCenter}px`,
+                Math.abs(pair.navInkDeltaToCapCenter) <= 0.5,
+                `${ctx} ${pair.name}: nav ink vs capMid ${pair.navInkDeltaToCapCenter}px`,
               );
               assert(
                 Math.abs(pair.navInkDeltaToRowMid - m.folderChevron.deltaToRowMid) <= 0.35,
@@ -164,7 +164,7 @@ try {
           for (const row of m.outsideRows) {
             assert(
               Math.abs(row.delta) <= 0.5,
-              `${ctx} ${row.name}: svgInkMid vs exMid ${row.delta}px exceeds 0.5px`,
+              `${ctx} ${row.name}: svgInkMid vs capMid ${row.delta}px exceeds 0.5px`,
             );
           }
           close(m.wide.width, 2 * m.wide.height);

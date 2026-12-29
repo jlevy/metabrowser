@@ -616,14 +616,17 @@
   --icon-box: 16px;
   --icon-btn-size: 24px;
   /* Optical vertical centering of text inside controls and beside icons:
-     mixed-case and lowercase labels center on the lowercase x-height band
-     (the crossbar of lowercase "e"); explicitly uppercase-only chrome
-     (tabs, keycaps, uppercase change/container badges) centers on cap height.
-     Every SVG centers its drawn ink inside its own viewBox (tests/test_icon_catalog.py),
-     so icons align to the same centerline via flex centering or `vertical-align: middle`
-     with no per-site pixel translates. */
-  --text-box-trim: trim-both ex alphabetic;
-  --text-box-trim-caps: trim-both cap alphabetic;
+     every chip, badge, button, tab, keycap, card header, and tree row trims
+     to its capital band (`trim-both cap alphabetic`) so mixed-case labels,
+     branch/tag chips with ascenders/digits/slashes, and uppercase chrome all
+     share one vertical centerline without riding high. Every SVG centers its
+     drawn ink inside its own viewBox (tests/test_icon_catalog.py), so flex
+     icons align via `align-items: center` and inline-block icons inside
+     cap-trimmed controls align to the same cap centerline via
+     `--inline-icon-cap-align` / `--chip-check-cap-align`. */
+  --text-box-trim: trim-both cap alphabetic;
+  --inline-icon-cap-align: calc((1cap - var(--icon-glyph)) / 2);
+  --chip-check-cap-align: calc((1cap - var(--chip-check-size)) / 2);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
@@ -2030,7 +2033,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .header-home-name:not(:has(> .header-revision)),
   .header-home-name:has(> .header-revision) > :is(.path, .header-revision) {
     padding-block: 4px;
@@ -2245,7 +2248,7 @@ body {
   color: var(--muted);
   font-size: var(--ui-small-font-size);
   line-height: 1;
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
 }
 .parent-nav-btn:hover .parent-nav-arrow,
 .parent-nav-btn:focus-visible .parent-nav-arrow {
@@ -2876,13 +2879,13 @@ details[open] > summary.fold-expander::before {
    --icon-glyph, and it takes the heading's ink through currentColor, the gray every
    category heading reads in, never its format's colour. The heading's type is
    unchanged. In a flex heading it centers on the line; in a block one it aligns to
-   the x-height centerline via `vertical-align: middle`. */
+   the capital centerline via `--inline-icon-cap-align`. */
 .category-icon {
   flex: none;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-right: var(--category-icon-gap);
-  vertical-align: middle;
+  vertical-align: var(--inline-icon-cap-align);
 }
 .tree-section-heading .category-icon {
   align-self: center;
@@ -3150,7 +3153,7 @@ html.theme-anim .menu {
   line-height: 1.5;
   text-align: center;
   align-content: center;
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
   vertical-align: baseline;
 }
 
@@ -4298,13 +4301,13 @@ html[data-prose-font="sans"] .kpress-prose h2,
 .tree-item:not(.file-active) > .tree-item-age-inline:not(:has(> .tally-pending)) {
   align-self: baseline;
 }
-/* Center the baseline-aligned text group's x-height band onto the 24px row's
+/* Center the baseline-aligned text group's capital band onto the 24px row's
    vertical midpoint (matching .tree-toggle and .tree-item-icon at 0.00px in both
    Clean and System fonts) while keeping descenders unclipped under overflow: hidden. */
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .tree-item > .tree-item-name {
     text-box: var(--text-box-trim);
-    padding-block: calc((var(--ui-row-height) - 4px - 1ex) / 2);
+    padding-block: calc((var(--ui-row-height) - 4px - 1cap) / 2);
   }
   .tree-item > .tree-item-size:not(.tally-pending) {
     text-box: var(--text-box-trim);
@@ -4552,7 +4555,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   letter-spacing: var(--label-letter-spacing);
   line-height: calc(var(--section-bar-height) - var(--tab-active-border-width));
   align-content: center;
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
   color: var(--muted);
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
@@ -4704,8 +4707,8 @@ a.tab-btn {
    and `.chip-toggle`). Non-selection chips (`.counterpart-group`, `.chip-menu-trigger`,
    `.chip-clear`, `.table-chip`) and `data-check="off"` opt-outs keep symmetric 9px
    inline padding and no `::before` slot. Keeps `display: inline-block` from `.chip` so
-   `text-box: var(--text-box-trim)` trims the label onto `exMid`, and `::before` shares
-   the exact same centerline via `vertical-align: middle`. */
+   `text-box: var(--text-box-trim)` trims the label onto `capMid`, and `::before` shares
+   the exact same centerline via `--chip-check-cap-align`. */
 .chip-group[data-select]:not([data-check="off"]) > .chip,
 .chip-toggle:not([data-check="off"]) {
   padding-inline: 5px 8px;
@@ -4717,7 +4720,7 @@ a.tab-btn {
   width: var(--chip-check-size);
   height: var(--chip-check-size);
   margin-inline-end: 2px;
-  vertical-align: middle;
+  vertical-align: var(--chip-check-cap-align);
   background-color: currentcolor;
   opacity: 0;
   transition: opacity var(--transition-fast);
@@ -4835,7 +4838,7 @@ a.tab-btn {
 }
 .chip-menu-trigger {
   /* Keeps `display: inline-block` and `text-box: var(--text-box-trim)` from `.chip` so
-     bare label text trims cleanly onto `exMid` beside the `vertical-align: middle` caret. */
+     bare label text trims cleanly onto `capMid` beside the `--inline-icon-cap-align` caret. */
 }
 /* A trigger holding a value, or an active dismissible filter chip, shares the same
    `--highlight-bg` + `--link` active vocabulary with neutral borders and constant
@@ -4856,7 +4859,7 @@ a.tab-btn {
   height: var(--icon-glyph);
   align-items: center;
   justify-content: center;
-  vertical-align: middle;
+  vertical-align: var(--inline-icon-cap-align);
   margin-inline-start: 4px;
   margin-inline-end: -2px;
   opacity: 0.7;
@@ -5563,7 +5566,7 @@ a.tab-btn {
 .view-header-eyebrow > .file-header-path {
   font-weight: var(--weight-normal);
 }
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .view-header-eyebrow
     > .file-header-path
     > :is(.folder-crumb, .folder-crumb-sep, .file-header-root),
@@ -5770,7 +5773,7 @@ a.tab-btn {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-end: 4px;
-  vertical-align: middle;
+  vertical-align: var(--inline-icon-cap-align);
   color: var(--muted);
 }
 .view-header-standing-icon > svg {
@@ -6107,14 +6110,13 @@ a.tab-btn {
 .file-header-size {
   flex-shrink: 0;
 }
-/* A badge is one word or two on one line, and centers its x-height band, not
-   the font's untrimmed line box. `--text-box-trim` (`trim-both ex alphabetic`)
-   trims the line to x-height and baseline, and `align-content: center` centers
-   it inside the fixed box so mixed-case and lowercase badges share the exact
-   optical axis of adjacent icons (`vertical-align: middle`) and keep descenders
-   clear of the bottom border in compact 16px pills. An engine without text-box
-   keeps the untrimmed line centered via `line-height`. A variant that changes
-   the block pads or border restates `block-size` to match. */
+/* A badge is one word or two on one line, and centers its capital band, not
+   the font's untrimmed line box. `--text-box-trim` (`trim-both cap alphabetic`)
+   trims the line to capitals and baseline, and `align-content: center` centers
+   it inside the fixed box so mixed-case badges, branch chips, and uppercase
+   chrome share one optical axis with adjacent icons (`--inline-icon-cap-align`).
+   An engine without text-box keeps the untrimmed line centered via `line-height`.
+   A variant that changes the block pads or border restates `block-size` to match. */
 .file-header-badge {
   display: inline-block;
   flex-shrink: 0;
@@ -8017,7 +8019,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   display: inline-block;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
-  vertical-align: middle;
+  vertical-align: var(--inline-icon-cap-align);
 }
 /* A label in a tooltip, as a File Overview segment names its category: the label type
    in the tooltip's muted ink. Measured in Chrome on 2026-11-23, light theme, on the
@@ -8323,7 +8325,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   font-weight: var(--weight-bold);
   text-align: center;
   align-content: center;
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
   white-space: nowrap;
 }
 .tree-empty-note {
@@ -9761,14 +9763,14 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .git-ref-label {
     text-box: var(--text-box-trim);
     /* Fill the chip's full vertical box so horizontal ellipsis never clips descenders early. */
-    padding-block: calc((var(--compact-chip-height) - 1ex) / 2);
+    padding-block: calc((var(--compact-chip-height) - 1cap) / 2);
   }
   .git-ref-standard > .git-ref-label {
-    padding-block: calc((var(--badge-height) - 1ex) / 2);
+    padding-block: calc((var(--badge-height) - 1cap) / 2);
   }
 }
 :where(.git-ref-action) {

@@ -1540,16 +1540,15 @@ Every button belongs to one role-specific primitive:
 These primitives share the type scale, radii, semantic colors, focus treatment, and
 motion tokens, while their shapes communicate different interaction roles.
 Every text-bearing control also shares one **optical vertical-alignment contract**
-(`static/styles.css`): mixed-case and lowercase controls trim and center on the
-lowercase x-height band (`--text-box-trim`, `trim-both ex alphabetic`) inside a block
-container (`display: inline-block; align-content: center;`) or a child text flex item
-(never directly on a `display: flex` or `inline-flex` container, where CSS
-`text-box-trim` is a no-op), while explicitly uppercase-only chrome (`.tab-btn`, `.kbd`,
-`.tree-container-badge`, `.diff-file-kind`) trims on the capital band
-(`--text-box-trim-caps`, `trim-both cap alphabetic`). Inline icons inside
-block-container controls align to the same x-height centerline via
-`vertical-align: middle`, and engines without `text-box` support fall back cleanly to
-symmetric `line-height` centering.
+(`static/styles.css`): every chip, badge, button, tab, keycap, card header, and tree row
+trims and centers on the capital band (`--text-box-trim`, `trim-both cap alphabetic`)
+inside a block container (`display: inline-block; align-content: center;`) or a child
+text flex item (never directly on a `display: flex` or `inline-flex` container, where
+CSS `text-box-trim` is a no-op).
+Inline icons inside cap-trimmed block-container controls align to the same capital
+centerline via `--inline-icon-cap-align` (and `--chip-check-cap-align` for selection
+check marks), and engines without `text-box` support fall back cleanly to symmetric
+`line-height` centering.
 `tests/test_design_vocabulary.py` enforces token usage and rejects `text-box` on flex
 containers. A use-site class may add positioning, visibility, or domain state, but it
 must carry the primitive class in the markup and must not recreate the primitive’s
@@ -1881,14 +1880,14 @@ full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
 ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its
 line inside the shared height.
 For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
-Center natural-case and lowercase chip and badge labels on the x-height band with
-`text-box: var(--text-box-trim)` and `align-content: center` on block containers (or on
-the text child of a flex chip such as `.git-ref-label` and `.table-chip-label`), which
-keeps descenders clear of the bottom border in compact chips and aligns inline badge
-glyphs (`vertical-align: middle`) onto the exact same horizontal centerline.
+Center chip and badge labels on the capital band with `text-box: var(--text-box-trim)`
+and `align-content: center` on block containers (or on the text child of a flex chip
+such as `.git-ref-label` and `.table-chip-label`), which balances capitals, digits,
+slashes, and ascenders visually inside compact and standard pills and aligns inline
+badge glyphs (`--inline-icon-cap-align`) onto the exact same horizontal centerline.
 Keep the line height equal to the space inside the border for engines without `text-box`
 support, and gate `overflow: hidden` descender padding inside
-`@supports (text-box: trim-both ex alphabetic)`.
+`@supports (text-box: trim-both cap alphabetic)`.
 
 The tag notch has extra leading room.
 A ref chip shows its full name in a tooltip whenever its label is compacted or cut off
@@ -1911,11 +1910,11 @@ centering of its label inside its box stay the same.
 A status or file-type badge takes its fill and ink from a `--badge-<tone>-bg` and
 `--badge-<tone>-text` pair, themed for both themes and held to 4.5:1 by
 `test_status_and_badge_inks_read_in_both_themes`; a failure and a front-matter error are
-one tone, `--badge-failed-*`. Badges center their labels on the x-height band with
+one tone, `--badge-failed-*`. Badges center their labels on the capital band with
 `text-box: var(--text-box-trim)` and `align-content: center`, and any leading badge
 glyph (`.github-pull-badge-glyph`) aligns to the same centerline via
-`vertical-align: middle`. Ref chooser tags use the outlined form in the row’s muted ink,
-at the shared [compact chip size](#chip-sizes).
+`--inline-icon-cap-align`. Ref chooser tags use the outlined form in the row’s muted
+ink, at the shared [compact chip size](#chip-sizes).
 A badge is static, except where it is a link’s content, as a pull request’s readiness is
 ([Clickable and Static Chips](#clickable-and-static-chips)).
 
@@ -2187,13 +2186,13 @@ spinner replaces), the opt-in selector excludes it with `:not()` rather than a l
 rule overriding it, so neither rule order nor specificity decides where a box sits.
 
 Baseline alignment places the text group at the top of the row’s content box.
-Inside a file tree row (`.tree-item`), `@supports (text-box: trim-both ex alphabetic)`
+Inside a file tree row (`.tree-item`), `@supports (text-box: trim-both cap alphabetic)`
 trims `.tree-item-name` and `.tree-item-size` with `var(--text-box-trim)` and pads
 `.tree-item-name` symmetrically inside `--ui-row-height` so the baseline-aligned text
-group’s x-height centerline coincides with `.tree-toggle` chevrons and `.tree-item-icon`
+group’s capital centerline coincides with `.tree-toggle` chevrons and `.tree-item-icon`
 glyphs across both font sets while keeping descenders unclipped under
 `overflow: hidden`. `.tree-container-badge` trims its uppercase letter via
-`var(--text-box-trim-caps)` on the same shared baseline.
+`var(--text-box-trim)` on the same shared baseline.
 
 A chip has a text baseline too.
 A centered flex or grid row that puts chip labels beside text uses `.inline-text-row` in
@@ -2845,8 +2844,8 @@ its own border.
 The component, its tokens, and its markup contract are documented in the
 `── Keyboard keys ──` blocks of `static/styles.css`. Because `.kbd` enforces uppercase
 by contract (`--kbd-text-transform`), it centers its capital band with
-`display: inline-block; align-content: center; text-box: var(--text-box-trim-caps);`.
-The Shift reveal’s badges are keycaps too: the `.kbd-badge` modifier changes only their
+`display: inline-block; align-content: center; text-box: var(--text-box-trim);`. The
+Shift reveal’s badges are keycaps too: the `.kbd-badge` modifier changes only their
 paint, as [Badge Targets and the Shift Reveal](#badge-targets-and-the-shift-reveal)
 describes.
 
@@ -3249,17 +3248,19 @@ alignment box around it is `--icon-box`, one step wider than the glyph, so the m
 optically centered. Every drawn, shell, and masked SVG centers its own ink inside its
 `viewBox` (held by `tests/test_icon_catalog.py`), eliminating per-site pixel translates
 and numeric `vertical-align` nudges across core and plugin stylesheets.
-In inline prose and block headings, icons align to the adjacent text’s x-height
-centerline via `vertical-align: middle`; in flex rows and icon-only controls, icons
-center on the flex axis while adjacent text trims with `var(--text-box-trim)` so icon
-ink center and text x-height center coincide.
-`tests/test_text_icons_chrome.py` and `tests/test_badge_alignment_chrome.py` verify true
-`getBBox()` SVG ink centers against text x-height centers in Chrome across both themes
-and both font sets (`clean` and `system`). In the sidebar header (`.app-header`), the
-source mark’s ink, the Info button, the Settings gear (grouped on the left beside Info),
-Refresh, and Cloud Status (grouped on the right) all share the header’s single flex
-centerline with no per-kind CSS translates, because each source-kind glyph carries its
-centered `viewBox` in `static/source-kind-glyphs.json`.
+In untrimmed inline prose, destination icons align to the adjacent text’s x-height
+centerline via `vertical-align: middle`; in cap-trimmed block controls, inline icons
+align via `--inline-icon-cap-align` (or `--chip-check-cap-align` for selection check
+marks); and in flex rows and icon-only controls, icons center on the flex axis while
+adjacent text trims with `var(--text-box-trim)` so icon ink center and text capital
+center coincide. `tests/test_text_icons_chrome.py` and
+`tests/test_badge_alignment_chrome.py` verify true `getBBox()` SVG ink centers against
+text capital centers (and x-height centers in untrimmed prose) in Chrome across both
+themes and both font sets (`clean` and `system`). In the sidebar header (`.app-header`),
+the source mark’s ink, the Info button, the Settings gear (grouped on the left beside
+Info), Refresh, and Cloud Status (grouped on the right) all share the header’s single
+flex centerline with no per-kind CSS translates, because each source-kind glyph carries
+its centered `viewBox` in `static/source-kind-glyphs.json`.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change
@@ -3955,7 +3956,7 @@ SOURCE, FILES and COMMITS, and CONVERSATION and CHANGES. Markup keeps the label�
 natural case, and the caps are presentational.
 Every tab holds the fixed `--section-bar-height` block size across both font sets and
 centers its uppercase label symmetrically above the active bottom indicator with
-`display: inline-block; align-content: center; text-box: var(--text-box-trim-caps);`.
+`display: inline-block; align-content: center; text-box: var(--text-box-trim);`.
 `.active` paints the selected tab; under `role="tab"`, `aria-selected` says the same to
 assistive technology, and both are set together.
 

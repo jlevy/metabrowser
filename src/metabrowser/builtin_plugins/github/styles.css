@@ -750,10 +750,10 @@
 }
 /* Trim and vertically balance the author name beside its avatar inside card heads only,
    gated on text-box support so engines without it keep their single untrimmed line height. */
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .github-pull-card-head .actor-identity > .actor-name {
     text-box: var(--text-box-trim);
-    margin-block: max(0px, calc((var(--actor-avatar-size) - 1ex) / 2));
+    margin-block: max(0px, calc((var(--actor-avatar-size) - 1cap) / 2));
   }
 }
 .github-pull-card-head .github-pull-age,
@@ -1307,7 +1307,7 @@
   color: var(--muted);
 }
 /* A chip's glyph, before its label (pull-readiness.js, `chip`): the app's one glyph size,
-   aligned via `vertical-align: middle` onto the x-height centerline, matching the badge's
+   aligned via `--inline-icon-cap-align` onto the capital centerline, matching the badge's
    `--text-box-trim` label without moving the label or growing the box. A sizer's is the
    same box, empty. */
 .github-pull-badge-glyph {
@@ -1315,7 +1315,7 @@
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-end: 4px;
-  vertical-align: middle;
+  vertical-align: var(--inline-icon-cap-align);
 }
 .github-pull-badge-glyph > svg {
   display: block;
@@ -1875,7 +1875,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .github-pull-stack-trigger > .github-pull-stack-position {
     padding-block: 4px;
     text-box: var(--text-box-trim);
@@ -3143,7 +3143,7 @@
 }
 
 .github-rail-narrow-summary > .companion-rail-heading {
-  text-box: var(--text-box-trim-caps);
+  text-box: var(--text-box-trim);
 }
 
 .github-rail-narrow-summary:hover > .companion-rail-heading {
@@ -3164,7 +3164,7 @@
   font-size: var(--label-font-size);
 }
 
-@supports (text-box: trim-both ex alphabetic) {
+@supports (text-box: trim-both cap alphabetic) {
   .github-rail-narrow-summary > .github-rail-narrow-summary-bits {
     padding-block: 4px;
     text-box: var(--text-box-trim);

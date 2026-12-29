@@ -280,6 +280,7 @@ const PROBE = `(() => {
       const smid = svgInkMid(svg);
       svgInfo = {
         midFromInner: +(smid - innerMid).toFixed(2),
+        midFromCap: capMid !== null ? +(smid - capMid).toFixed(2) : null,
         midFromEx: exMid !== null ? +(smid - exMid).toFixed(2) : null,
         botFromBase: p ? +(sr.bottom - p.base).toFixed(2) : null,
       };
@@ -443,6 +444,7 @@ const PROBE = `(() => {
           svgH: +svg.height.toFixed(2),
           svgTranslate: getComputedStyle(svgEl).translate,
           svgMidErr: +(svgInkMid(svgEl) - innerMid).toFixed(2),
+          capMidErr: +(pos.base - pos.cap / 2 - innerMid).toFixed(2),
           exMidErr: +(pos.base - pos.ex / 2 - innerMid).toFixed(2),
         };
       })(),
@@ -681,8 +683,8 @@ try {
 
       for (const b of m.badges) {
         assert(
-          Math.abs(b.exMidErr) <= 0.35,
-          `${label} ${b.id}: exMidErr ${b.exMidErr}px exceeds 0.35px`,
+          Math.abs(b.capMidErr) <= 0.35,
+          `${label} ${b.id}: capMidErr ${b.capMidErr}px exceeds 0.35px`,
         );
         if (b.svg) {
           assert(
@@ -690,8 +692,8 @@ try {
             `${label} ${b.id}: icon ink midFromInner ${b.svg.midFromInner}px exceeds 0.35px`,
           );
           assert(
-            Math.abs(b.svg.midFromEx) <= 0.35,
-            `${label} ${b.id}: icon ink midFromEx ${b.svg.midFromEx}px exceeds 0.35px`,
+            Math.abs(b.svg.midFromCap) <= 0.35,
+            `${label} ${b.id}: icon ink midFromCap ${b.svg.midFromCap}px exceeds 0.35px`,
           );
           assert(
             b.svg.botFromBase > 0,
@@ -705,9 +707,8 @@ try {
       );
 
       // Unified optical alignment across all control families (mb-pkkb):
-      // natural-case controls center on exMid (<= 0.35px); uppercase-only controls
-      // (.tab-btn, .kbd, .tree-container-badge) center on capMid (<= 0.35px);
-      // every SVG icon centers its true getBBox() ink on innerMid (<= 0.35px).
+      // every text-bearing control centers its capital band on innerMid (<= 0.35px),
+      // and every SVG icon centers its true getBBox() ink on innerMid / capMid (<= 0.35px).
       for (const [name, c] of [
         ["btn", m.controls.btn],
         ["chipJoined", m.controls.chipJoined],
@@ -720,8 +721,8 @@ try {
         ["livePill", m.controls.livePill],
       ]) {
         assert(
-          Math.abs(c.exMidErr) <= 0.35,
-          `${label} ${name}: exMidErr ${c.exMidErr}px exceeds 0.35px`,
+          Math.abs(c.capMidErr) <= 0.35,
+          `${label} ${name}: capMidErr ${c.capMidErr}px exceeds 0.35px`,
         );
         if (c.svg) {
           assert(
@@ -729,8 +730,8 @@ try {
             `${label} ${name}: svg ink midFromInner ${c.svg.midFromInner}px exceeds 0.35px`,
           );
           assert(
-            Math.abs(c.svg.midFromEx) <= 0.35,
-            `${label} ${name}: svg ink midFromEx ${c.svg.midFromEx}px exceeds 0.35px`,
+            Math.abs(c.svg.midFromCap) <= 0.35,
+            `${label} ${name}: svg ink midFromCap ${c.svg.midFromCap}px exceeds 0.35px`,
           );
         }
       }
@@ -777,8 +778,8 @@ try {
       ]) {
         assert.equal(h.outerH, 30, `${label} ${name} height`);
         assert(
-          Math.abs(h.exMidErr) <= 0.5,
-          `${label} ${name}: exMidErr ${h.exMidErr}px exceeds 0.5px`,
+          Math.abs(h.capMidErr) <= 0.5,
+          `${label} ${name}: capMidErr ${h.capMidErr}px exceeds 0.5px`,
         );
       }
       assert(
@@ -809,8 +810,8 @@ try {
         `${label} .github-pull-wide-labels baseline delta ${m.wideLabelsBaselineDelta}px`,
       );
       assert(
-        Math.abs(m.storedMark.exMidErr) <= 0.35,
-        `${label} .table-stored-mark exMidErr ${m.storedMark.exMidErr}px`,
+        Math.abs(m.storedMark.capMidErr) <= 0.35,
+        `${label} .table-stored-mark capMidErr ${m.storedMark.capMidErr}px`,
       );
       assert.equal(m.chipRemove.w, m.chipRemove.h, `${label} .table-chip-remove stays circular`);
       assert.equal(m.chipRemove.flexShrink, "0", `${label} .table-chip-remove does not shrink`);
@@ -850,15 +851,15 @@ try {
             `${label} ${name} clips descender ink (clearance ${ref.descenderClearance}px < descent ${ref.descent}px)`,
           );
         }
-        assert(Math.abs(ref.exMidErr) <= 0.35, `${label} ${name} exMidErr ${ref.exMidErr}px`);
+        assert(Math.abs(ref.capMidErr) <= 0.35, `${label} ${name} capMidErr ${ref.capMidErr}px`);
       }
       assert(
-        Math.abs(m.tiers.refCompact.exMidErr) <= 0.35,
-        `${label} .git-ref compact exMidErr ${m.tiers.refCompact.exMidErr}px`,
+        Math.abs(m.tiers.refCompact.capMidErr) <= 0.35,
+        `${label} .git-ref compact capMidErr ${m.tiers.refCompact.capMidErr}px`,
       );
       assert(
-        Math.abs(m.tiers.refStandard.exMidErr) <= 0.35,
-        `${label} .git-ref-standard exMidErr ${m.tiers.refStandard.exMidErr}px`,
+        Math.abs(m.tiers.refStandard.capMidErr) <= 0.35,
+        `${label} .git-ref-standard capMidErr ${m.tiers.refStandard.capMidErr}px`,
       );
       assert.equal(m.tiers.stackTrigger.h, 20, `${label} .github-pull-stack-trigger height`);
       assert.equal(m.tiers.stackTrigger.svgW, 12, `${label} stack trigger icon width`);
@@ -873,8 +874,8 @@ try {
         `${label} stack trigger icon center offset ${m.tiers.stackTrigger.svgMidErr}px`,
       );
       assert(
-        Math.abs(m.tiers.stackTrigger.exMidErr) <= 0.35,
-        `${label} stack trigger text center offset ${m.tiers.stackTrigger.exMidErr}px`,
+        Math.abs(m.tiers.stackTrigger.capMidErr) <= 0.35,
+        `${label} stack trigger text center offset ${m.tiers.stackTrigger.capMidErr}px`,
       );
       assert.equal(m.tiers.cpGroupH, 24, `${label} .counterpart-group height`);
       assert.equal(m.tiers.livePillH, 24, `${label} .table-live-pill height`);

@@ -561,12 +561,11 @@ def test_branch_chips_are_bold_and_square() -> None:
 
 
 def test_badges_center_their_capitals_in_the_box_they_had() -> None:
-    """A badge trims its line to its x-height band via `--text-box-trim` and centers it.
+    """A badge trims its line to its capital band via `--text-box-trim` and centers it.
 
     Core and GitHub status badges share `--badge-height` (20px) and `--badge-padding-inline`,
-    while compact badges opt into `--compact-chip-height` (16px). Explicitly uppercase-only
-    chrome (`.tab-btn`, `.kbd`, `.tree-container-badge`, `.diff-file-kind`) trims via
-    `--text-box-trim-caps`.
+    while compact badges opt into `--compact-chip-height` (16px). All text-bearing chrome
+    trims via the single `--text-box-trim` (`trim-both cap alphabetic`) token.
     """
     shell = dict(_rules_of(STATIC / "styles.css"))
     base = shell[".file-header-badge"]
@@ -582,7 +581,7 @@ def test_badges_center_their_capitals_in_the_box_they_had() -> None:
     assert pull["padding-block"] == "0" and pull["border"].startswith("1px ")
     assert pull["block-size"] == "var(--badge-height)"
     for selector in (".tab-btn", ".kbd", ".tree-container-badge"):
-        assert shell[selector]["text-box"] == "var(--text-box-trim-caps)", selector
+        assert shell[selector]["text-box"] == "var(--text-box-trim)", selector
 
 
 def test_row_targets_share_the_hover_token() -> None:
@@ -7148,7 +7147,7 @@ def test_no_unstyled_pre_class_omits_typography() -> None:
 
 # ── Optical vertical alignment and View on GitHub guardrails ─────────
 
-_ALLOWED_TEXT_BOX = frozenset({"var(--text-box-trim)", "var(--text-box-trim-caps)"})
+_ALLOWED_TEXT_BOX = frozenset({"var(--text-box-trim)"})
 _RETIRED_OFFSET_TOKENS = (
     "--text-icon-offset-y",
     "--nav-icon-lift",
@@ -7206,7 +7205,7 @@ def _subject_classes(selector: str) -> set[str]:
 
 
 def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> None:
-    """`text-box` uses only the two optical trim tokens and never sits silently on a flex container.
+    """`text-box` uses only `--text-box-trim` and never sits silently on a flex container.
 
     CSS `text-box-trim` trims only block containers and is a silent no-op on `display: flex`
     and `display: inline-flex` containers (`mb-pkkb`). Checks both same-rule declarations and
@@ -7215,8 +7214,10 @@ def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> Non
     """
     styles_path = STATIC / "styles.css"
     root = _root_rule(styles_path)
-    assert root["--text-box-trim"] == "trim-both ex alphabetic"
-    assert root["--text-box-trim-caps"] == "trim-both cap alphabetic"
+    assert root["--text-box-trim"] == "trim-both cap alphabetic"
+    assert "--text-box-trim-caps" not in root
+    assert root["--inline-icon-cap-align"] == "calc((1cap - var(--icon-glyph)) / 2)"
+    assert root["--chip-check-cap-align"] == "calc((1cap - var(--chip-check-size)) / 2)"
 
     token_offenders: list[str] = []
     flex_offenders: list[str] = []
