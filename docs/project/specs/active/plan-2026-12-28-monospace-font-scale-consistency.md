@@ -55,37 +55,40 @@ tables, logs, tooltips, and app chrome—identified two compounding problems:
    `Source Sans 3` and `PT Serif` everywhere else.
 
 This plan defines one unified monospace system across the shell, all built-in plugins,
-and embedded KPress views:
+and embedded KPress views, split cleanly into two decoupled parts (`mb-yw7h` Q5):
 
-- **Monospace font face by interface font set:** `Clean` mode uses KPress’s vendored
-  **`Planetaire Mono Text`** system-wide (loaded once in the shell `<head>` and
-  deduplicated with KPress); `System` mode uses the platform monospace stack with zero
-  `Planetaire Mono Text` font bytes fetched.
-- **Consistent optical x-height scaling via `font-size-adjust`:** Every monospace
-  surface belongs to one of four explicit optical roles—inline code (`0.92×` of
-  enclosing `1ex`), prose-embedded code blocks (`0.86×` of enclosing `1ex`), standalone
-  chrome monospace blocks (`0.92×` of `--body-font-size` `1ex` at a stable `12 px`
-  nominal line box), and short commit IDs (`1.00×` of line sans `1ex`). Because
-  `font-size-adjust` normalizes the rendered face’s x-height directly, both
-  `Planetaire Mono Text` (`0.560 ex/em`) and platform mono (`SF Mono` `0.526`–`0.530`,
-  `Menlo` `0.547`) hit the exact same optical scale factor in every font set and reading
-  mode.
+- **Phase 1 — Face-independent optical x-height scaling via `font-size-adjust`:** Every
+  monospace surface belongs to one of four explicit optical roles—inline code (`0.92×`
+  of enclosing `1ex`), prose-embedded code blocks (`0.86×` of enclosing `1ex`),
+  standalone chrome monospace blocks (`0.92×` of `--body-font-size` `1ex` at a stable
+  `--mono-block-font-size` nominal line box), and short commit IDs (`1.00×` of line sans
+  `1ex`). Because `font-size-adjust` normalizes the rendered face’s x-height directly,
+  every monospace face (`SF Mono` `0.526`–`0.530`, `Menlo` `0.547`,
+  `Planetaire Mono Text` `0.560`, or any candidate chosen later) hits the exact same
+  optical scale factor in every font set and reading mode.
+  `--app-mono` stays decoupled on platform monospace during Phase 1.
+- **Phase 2 (gated on Open Question 5 / `mb-yw7h` Q5) — Embedded `Clean` monospace face
+  selection:** Evaluate candidate monospace faces (including `Source Code Pro`,
+  `Google Sans Code`, `Commit Mono`, `IBM Plex Mono`, `Geist Mono`, and KPress’s
+  vendored `Planetaire Mono Text`) in the Design System Playground (`mb-hnnf`) before
+  wiring a `Clean`-mode face split (`--app-mono-clean` vs `--app-mono-system`) while
+  guaranteeing zero extra `.woff2` fetches in `System` mode.
 
 ## Goals
 
 - Eliminate every oversized monospace block and unscaled inline `<code>` surface across
   commit pages (`/commit/<sha>`, `/pull/<n>/commits`, `/pull/<n>/commits/<sha>`),
   Markdown documents, PRs, issues, tooltips, notices, dialogs, and logs.
-- Use KPress’s embedded `Planetaire Mono Text` as the system-wide monospace face in
-  `Clean` mode (shell, Source, Diff, Structured Tree, Tables, Logs, Short Commit IDs,
-  and KPress views) and the platform monospace stack in `System` mode, fetching zero
-  `Planetaire Mono Text` `.woff2` bytes in `System` mode.
+- Keep `--app-mono` decoupled during Phase 1 optical scaling so any candidate `Clean`
+  monospace face can be evaluated in the Design System Playground (`mb-hnnf`, `mb-yw7h`
+  Q5) and later adopted as `--app-mono-clean` (fetching zero `.woff2` bytes in `System`
+  mode) without touching a single scaling rule.
 - Express inline monospace, prose-embedded monospace blocks, and standalone chrome
   monospace blocks through shared CSS tokens and `font-size-adjust` so optical x-height
   ratios against enclosing non-mono text remain invariant across font sets (`Clean` and
   `System`), reading fonts (`Serif` and `Sans`), themes (`Light` and `Dark`), and
   rendering engines (Chromium and WebKit).
-- Preserve existing `12 px` nominal line-box geometry (`18 px` row pitch) for standalone
+- Preserve existing `--mono-block-font-size` nominal line-box geometry for standalone
   chrome monospace blocks so Diff row virtualization, Source line-number gutters, and
   anchored highlights require no layout-metric rewrite.
 - Update every affected section of [Design System](../../../design-system.md) atomically
@@ -96,12 +99,13 @@ and embedded KPress views:
 ## Non-Goals
 
 - **Redesigning keycap badges (`.kbd`, `.kbd-badge`).** Chrome keycaps deliberately use
-  `--kbd-font-family: var(--font-sans)` at `--kbd-font-size` (`12 px`), uppercase bold;
-  they belong to the keycap chrome role, not the monospace text role.
+  `--kbd-font-family: var(--font-sans)` at `--kbd-font-size`
+  (`src/metabrowser/static/styles.css`), uppercase bold; they belong to the keycap
+  chrome role, not the monospace text role.
   Only Markdown prose `<kbd>` and `<samp>` inside `.kpress` belong to inline monospace.
-- **Changing the proportional type scale or document measure.** `--body-font-size`
-  (`14 px`), `--nav-font-size` (`13 px`), `--ui-small-font-size` (`12 px`),
-  `--document-body-font-size` (`15 px`), and `--doc-measure` stay unchanged.
+- **Changing the proportional type scale or document measure.** `--body-font-size`,
+  `--nav-font-size`, `--ui-small-font-size`, `--document-body-font-size`, and
+  `--doc-measure` in `src/metabrowser/static/styles.css` stay unchanged.
 - **Adding KPress Markdown rendering to `/pull/<n>/commits` in this change.** Replacing
   the plain commit body in `pull-commits-view.js` with full KPress Markdown rendering is
   tracked separately under commit rendering parity (`mb-vpp6` in
@@ -184,7 +188,7 @@ cross-mode drift).
 | **Chrome inline `<code>` in notices, Event Details, modals** | `.notice code` (`app.js`), `.event-log-details-open code` (`styles.css`), `.modal-body code` | `14 px` / `none` (UA `monospace` except details) | `14` / `6.805` → `7.656`, **`1.125×`** | `6.805` → `7.656`, **`1.125×`** | `7.369` → `7.656`, **`1.039×`** | `7.369` → `7.656`, **`1.039×`** | **Oversized bug** (outside prose inline-code selector) |
 | **Event Log fact values and By-kind table names** | `.event-log-fact-value`, `.event-log-cell-start` (`event_log/styles.css`) | `14 px` / `none` | `14` / `6.805` → `7.656`, **`1.125×`** | `6.805` → `7.656`, **`1.125×`** | `7.369` → `7.656`, **`1.039×`** | `7.369` → `7.656`, **`1.039×`** | **Oversized bug** (forgot `--mono-block-font-size`) |
 | **Source view (highlighted, plain, line numbers) and Binary bytes** | `.code-block code`, `.source-line-numbers`, `.binary-bytes .code-block code` | `12 px` / `none` | `14` / `6.805` → `6.563`, `0.964×` (`0.988×` Planetaire) | `6.805` → `6.563`, `0.964×` | `7.369` → `6.563`, `0.891×` | `7.369` → `6.563`, `0.891×` | **Unadjusted** (`0.988×` under Planetaire!) |
-| **Diff view code lines and PR review hunks** | `.diff-line`, `.diff-split-side`, `.github-pull-hunk`, `.github-pull-guide-excerpt` | `12 px` / `none` | `14` / `6.805` → `6.563`, `0.964×` (vs bold bar `6.946`: `0.945×`) | `6.805` → `6.563`, `0.964×` | `7.369` → `6.563`, `0.891×` | `7.369` → `6.563`, `0.891×` | **Unadjusted** |
+| **Diff view code lines and PR review hunks** | `.diff-line`, `.diff-split-side`, `.github-pull-hunk` (`.github-pull-guide-excerpt` renders `.diff-line` rows via `diff/styles.css`) | `12 px` / `none` | `14` / `6.805` → `6.563`, `0.964×` (vs bold bar `6.946`: `0.945×`) | `6.805` → `6.563`, `0.964×` | `7.369` → `6.563`, `0.891×` | `7.369` → `6.563`, `0.891×` | **Unadjusted** |
 | **Diff hunk headers and gap fold detail** | `.diff-hunk-header`, `.diff-fold-detail` (`diff/styles.css`) | `12 px` / `none` (sans, not mono) | `14` / `6.946` → `5.833`, `0.840×` (sans) | `0.840×` (sans) | `0.857×` (sans) | `0.857×` (sans) | Chrome sans at `12 px` (intentionally not mono) |
 | **Structured Tree and Data Table literals** | `.structured-tree`, `.table-cell.data-literal` (`structured-tree.css`, `styles.css`) | `12 px` / `none` | `14` / `6.805` → `6.563`, `0.964×` | `6.805` → `6.563`, `0.964×` | `7.369` → `6.563`, `0.891×` | `7.369` → `6.563`, `0.891×` | **Unadjusted** |
 | **Event Log rows/blocks and Agent Log / Session rows** | `.event-log-name`, `.event-log-attrs`, `.log-event-header`, `.log-event-raw code`, `.agents-event` | `12 px` / `none` | `14` / `6.805` → `6.563`, `0.964×` | `6.805` → `6.563`, `0.964×` | `7.369` → `6.563`, `0.891×` | `7.369` → `6.563`, `0.891×` | **Unadjusted** |
@@ -222,10 +226,15 @@ Every monospace sizing defect traces to three structural gaps in the current sty
 
 ## Design
 
-### System-Wide Monospace Font Face (Clean vs. System)
+### System-Wide Monospace Font Face (Phase 2 — Gated on Open Question 5 / `mb-yw7h` Q5)
 
-Split `--app-mono` into explicit font-set tokens mirroring `--app-sans-clean` and
-`--app-sans-system` in `src/metabrowser/static/styles.css`:
+Phase 1 keeps `--app-mono` decoupled on the existing platform monospace stack while
+making every monospace surface face-independent through `font-size-adjust`. Once Open
+Question 5 (`mb-yw7h` Q5) selects an embedded `Clean` monospace face after comparison in
+the Design System Playground (`mb-hnnf`), Phase 2 splits `--app-mono` into explicit
+font-set tokens mirroring `--app-sans-clean` and `--app-sans-system` in
+`src/metabrowser/static/styles.css` (shown below using `Planetaire Mono Text` as the
+KPress-bundled illustration):
 
 ```css
 :root {
@@ -242,7 +251,7 @@ html[data-app-font="system"] {
 }
 ```
 
-#### Loading `Planetaire Mono Text` Consistently Without Wasting Bytes in `System` Mode
+#### Loading a `Clean` Monospace Face Without Wasting Bytes in `System` Mode (Phase 2)
 
 - **Shell `<head>` links the four KPress Planetaire stylesheets once.** In
   `src/metabrowser/server.py` (alongside `css/style-tokens.css`) and
@@ -312,7 +321,9 @@ monospace face is `Planetaire Mono Text` (`0.560`), `Menlo` (`0.547`), `SF Mono`
   --mono-block-scale: 0.92;
   /* Precomputed fallback literals per font set if an engine lacks calc() inside
      font-size-adjust (verified in HeadlessChrome 159; verify in WKWebView too):
-     Clean: 0.486 * 0.92 * 14 / 12 = 0.52164; System: 0.526 * 0.92 * 14 / 12 = 0.56457. */
+     Clean: 0.486 * 0.92 * 14 / 12 = 0.52164; System: 0.526 * 0.92 * 14 / 12 = 0.56457.
+     Pin the 14 / 12 ratio in tests/test_design_vocabulary.py against --body-font-size
+     and --mono-block-font-size so a base-size change cannot silently drift it. */
   --mono-block-font-size-adjust: calc(
     var(--font-sans-ex-height) * var(--mono-block-scale) * (14 / 12)
   );
@@ -389,10 +400,10 @@ Every proposed formula below was injected and measured directly in
        font-size-adjust: var(--mono-x-height-ratio, none);
      }
      ```
-   - Specificity check: `code:not(pre *):not(.git-commit-sha)` is `(0,1,3)`, strictly
-     outranking KPress’s `.kpress code` `(0,1,1)`, `.kpress-table code` `(0,1,1)`, and
-     `.kpress-tooltip code` `(0,1,1)` even when `document.css` and `components.css` load
-     dynamically after `styles.css`.
+   - Specificity check: `code:not(pre *):not(.git-commit-sha)` is `(0,1,2)` (`*`
+     contributes `0`), strictly outranking KPress’s `.kpress code` `(0,1,1)`,
+     `.kpress-table code` `(0,1,1)`, and `.kpress-tooltip code` `(0,1,1)` even when
+     `document.css` and `components.css` load dynamically after `styles.css`.
    - Keep prose inline-code box padding (`padding-block: 0.15em 0.05em`) scoped to
      `:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *)`.
    - Remove the redundant `font-family: var(--font-mono)` declaration on
@@ -409,21 +420,25 @@ Every proposed formula below was injected and measured directly in
      override `pre > code`:
      ```css
      :is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block),
-     .kpress-tooltip pre {
+     :root .kpress-tooltip pre {
        font-family: var(--font-mono);
        font-size: var(--code-block-font-size);
        font-size-adjust: var(--mono-x-height-ratio, none);
      }
      :is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block) code,
-     .kpress-tooltip pre code {
+     :root .kpress-tooltip pre code {
        font-family: inherit;
        font-size: inherit;
        font-size-adjust: inherit;
      }
      ```
-   - Specificity is `(0,2,1)` on `pre` and `(0,2,2)` on `pre code` (from `:is()`),
-     beating KPress’s `.kpress-code` `(0,1,0)`, `.kpress code` `(0,1,1)`, and
-     `.kpress-table pre`/`code` `(0,1,1)` regardless of load order.
+   - Specificity check: `:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host))`
+     takes its highest-specificity argument `(0,2,0)`, so the prose block selectors are
+     `(0,3,1)` on `pre` and `(0,3,2)` on `pre code`, and `:root .kpress-tooltip pre` /
+     `:root .kpress-tooltip pre code` are `(0,2,1)` / `(0,2,2)`—every selector strictly
+     beats KPress’s dynamically loaded `.kpress-code` `(0,1,0)`, `.kpress code`
+     `(0,1,1)`, `.kpress-table pre`/`code` `(0,1,1)`, and `.kpress-tooltip pre`/`code`
+     `(0,1,1)` regardless of load order.
    - Excluding `:not(.code-block)` prevents collisions with `.kpress-frontmatter`
      embedded `<pre class="code-block source-excerpt">`, which belongs to standalone
      chrome blocks.
@@ -443,17 +458,19 @@ Every proposed formula below was injected and measured directly in
      `font-family: var(--font-mono); font-size: var(--mono-block-font-size)` block rule:
      - `src/metabrowser/static/styles.css`: `.code-block code`, `.source-line-numbers`,
        `.data-literal` (and set `font-size: var(--mono-block-font-size)` on
-       `.code-block` itself only if needed; check `code.no-highlight` `1lh` preservation
-       in `styles.css` lines 6875–6900—leaving `<pre.code-block>`’s inherited `14 px`
-       unchanged preserves the documented `21 px` unhighlighted line height!).
+       `.code-block` itself only if needed; check the `code.no-highlight` `1lh`
+       preservation rule in `styles.css`—leaving `<pre.code-block>`’s inherited body
+       size unchanged preserves the documented unhighlighted line height).
      - `src/metabrowser/static/structured-tree.css`: `.structured-tree` (children
        inherit both `font-size` and `font-size-adjust`).
      - `src/metabrowser/builtin_plugins/diff/styles.css`:
        `.metabrowser-diff-host .diff-line` and
        `.metabrowser-diff-host .diff-split-side`. Leave `.diff-hunk-header` and
        `.diff-fold-detail` unadjusted because they render in `--font-sans`.
-     - `src/metabrowser/builtin_plugins/github/styles.css`: `.github-pull-hunk`,
-       `.github-pull-guide-excerpt`.
+       (`.github-pull-guide-excerpt` in `guided-review.js` renders inside
+       `.diff-file-body` with `.diff-line` rows, so it inherits the `.diff-line` rule
+       automatically without a separate GitHub plugin selector.)
+     - `src/metabrowser/builtin_plugins/github/styles.css`: `.github-pull-hunk`.
      - `src/metabrowser/builtin_plugins/event_log/styles.css`: `.event-log-name`,
        `.event-log-attrs`, **plus fix the two `1.125×` outliers**—give
        `.event-log-cell-start`
@@ -508,23 +525,25 @@ code:
      while keeping `@font-face` declarations registered for instant in-page font-set
      switches, and that `font-size-adjust` keeps rendered optical x-height identical
      across `Planetaire Mono Text` and platform monospace faces.
-2. **`### Type Scale`** (`docs/design-system.md#type-scale`):
+2. **`### Type Scale`** (`docs/design-system.md#type-scale` — name tokens and tests
+   without restating unpinned numeric values, per `AGENTS.md` “Values live in code”):
    - Update the type-scale role table:
      - **Inline code (`--inline-code-font-size`):** expand “Where” to include all inline
        code across rendered Markdown prose (headings, links, paragraphs, lists, tables,
        footnotes), KPress tooltips, fallback `.md-body`, KPress `<kbd>`/`<samp>`, and
-       app chrome prose (notices, Event Log Details, dialogs), at `--inline-code-scale`
-       (`0.92×`) of enclosing `1ex`.
+       app chrome prose (notices, Event Log Details, dialogs), scaled by
+       `--inline-code-scale` against enclosing `1ex`.
      - **Prose code blocks (`--code-block-font-size`):** add a table row for `<pre>` /
        `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull
-       requests, issues, rendered diffs, tooltips, and fallback `.md-body`, at
-       `--code-block-scale` (`0.86×`) of enclosing `1ex`.
+       requests, issues, rendered diffs, tooltips, and fallback `.md-body`, scaled by
+       `--code-block-scale` against enclosing `1ex`.
      - **Monospace blocks (`--mono-block-font-size`):** clarify that standalone chrome
        monospace blocks (Source, Diff code lines, review hunks, Structured Tree, Data
-       Table `.data-literal`, Event Log, Agent Log, Binary bytes) keep nominal `12 px`
-       and apply `--mono-block-font-size-adjust` (`--mono-block-scale`, `0.92×` of
-       `--body-font-size` sans `1ex`), while sans diff chrome (`.diff-hunk-header`,
-       `.diff-fold-detail`) takes the `12 px` size without monospace adjustment.
+       Table `.data-literal`, Event Log, Agent Log, Binary bytes) keep
+       `--mono-block-font-size` nominal sizing and apply `--mono-block-font-size-adjust`
+       (derived from `--mono-block-scale` and `--font-sans-ex-height`), while sans diff
+       chrome (`.diff-hunk-header`, `.diff-fold-detail`) takes `--mono-block-font-size`
+       without monospace adjustment.
      - **Keycaps and their hint strips (`--kbd-font-size`):** keep explicitly distinct
        as a sans chrome role, separate from Markdown inline `<kbd>`.
    - Update the prose paragraphs below the table:
@@ -561,11 +580,11 @@ code:
 
 | Component | File(s) | Responsibility |
 | --- | --- | --- |
-| Shell `<head>` and KPress asset preparation | `src/metabrowser/server.py`, `src/metabrowser/kpress_adapter.py` | Link and prepare KPress’s four `css/mono-planetaire-*.css` sheets once in `<head>`; verify deduplication in `src/metabrowser/static/plugin-sdk-views.js` |
-| Core typography tokens and universal inline/prose-block rules | `src/metabrowser/static/styles.css` | Split `--app-mono-clean` / `--app-mono-system`; define `--mono-x-height-ratio`, `--code-block-scale`, `--code-block-font-size`, `--mono-block-scale`, `--mono-block-font-size-adjust`; generalize inline `<code>` and prose `<pre>` rules; frame bare 4-space indented `.kpress-prose pre:not(.kpress-code)`; adjust `.code-block code`, `.source-line-numbers`, `.data-literal` |
+| Shell `<head>` and KPress asset preparation *(Phase 2, gated on Q5)* | `src/metabrowser/server.py`, `src/metabrowser/kpress_adapter.py` | If Q5 selects an embedded `Clean` mono face, link and prepare its stylesheets once in `<head>` and verify deduplication in `src/metabrowser/static/plugin-sdk-views.js` |
+| Core typography tokens and universal inline/prose-block rules | `src/metabrowser/static/styles.css` | Define `--mono-x-height-ratio`, `--code-block-scale`, `--code-block-font-size`, `--mono-block-scale`, `--mono-block-font-size-adjust`; generalize inline `<code>` and prose `<pre>` rules (including `:root .kpress-tooltip pre`); frame bare 4-space indented `.kpress-prose pre:not(.kpress-code)`; adjust `.code-block code`, `.source-line-numbers`, `.data-literal` (split `--app-mono-clean` / `--app-mono-system` in Phase 2 once Q5 settles) |
 | Structured Tree stylesheet | `src/metabrowser/static/structured-tree.css` | Add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.structured-tree` |
-| Diff plugin stylesheet | `src/metabrowser/builtin_plugins/diff/styles.css` | Add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.diff-line` and `.diff-split-side` (not sans `.diff-hunk-header`) |
-| GitHub plugin stylesheet | `src/metabrowser/builtin_plugins/github/styles.css` | Fix `.github-commit-body-pre`; add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.github-pull-hunk` and `.github-pull-guide-excerpt` |
+| Diff plugin stylesheet | `src/metabrowser/builtin_plugins/diff/styles.css` | Add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.diff-line` and `.diff-split-side` (also covering `.github-pull-guide-excerpt` diff lines; not sans `.diff-hunk-header`) |
+| GitHub plugin stylesheet | `src/metabrowser/builtin_plugins/github/styles.css` | Fix `.github-commit-body-pre`; add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.github-pull-hunk` |
 | Event Log plugin stylesheet | `src/metabrowser/builtin_plugins/event_log/styles.css` | Fix oversized `.event-log-fact-value` and `.event-log-cell-start`; add `font-size-adjust` to `.event-log-name` and `.event-log-attrs` |
 | Agents plugin stylesheets | `src/metabrowser/builtin_plugins/agents/agent-log.css`, `src/metabrowser/builtin_plugins/agents/agents-views.css` | Add `font-size-adjust: var(--mono-block-font-size-adjust)` on `.log-event-header`, `.log-event-raw code`, and `.agents-event` |
 | Design system documentation | `docs/design-system.md`, `explorations/performance-loop/design-rule-measurements.md` | Atomic update of every typography/type-scale/KPress-boundary section and measurement ledger |
@@ -579,25 +598,18 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
 
 ## Implementation Plan
 
-### Phase 1: System-Wide Planetaire Mono, Unified Optical Scale Tokens, Surface Fixes, Docs, and Guardrails
+### Phase 1: Face-Independent Optical Monospace Scaling, Surface Fixes, Docs, and Guardrails (`mb-43p3`)
 
-- [ ] **Shell and KPress asset wiring (`kpress_adapter.py`, `server.py`):** Add the four
-  `css/mono-planetaire-{400,700}-{normal,italic}.css` stylesheets to
-  `_BROWSER_SHELL_ASSET_PATHS` (prepared before serve startup alongside
-  `css/style-tokens.css`) and link them in `server.py` `<head>` before
-  `static/styles.css`. Confirm `plugin-sdk-views.js:_pageLinksStylesheet()` deduplicates
-  them on KPress renders and confirm zero `.woff2` fetches occur in `System` mode.
-- [ ] **Core monospace face and scale tokens (`src/metabrowser/static/styles.css`):**
-  Define `--app-mono-system`, `--app-mono-clean`, `--mono-x-height-ratio`,
-  `--code-block-scale`, `--code-block-font-size`, `--mono-block-scale`, and
-  `--mono-block-font-size-adjust`; repoint `--font-mono` and `--kpress-host-font-mono`
-  in `html[data-app-font="system"]`.
+- [ ] **Core optical scale tokens (`src/metabrowser/static/styles.css`):** Define
+  `--mono-x-height-ratio`, `--code-block-scale`, `--code-block-font-size`,
+  `--mono-block-scale`, and `--mono-block-font-size-adjust` while keeping `--app-mono`
+  decoupled (`mb-yw7h` Q5).
 - [ ] **Universal inline code and prose code block rules
   (`src/metabrowser/static/styles.css`):** Generalize inline
   `code:not(pre *):not(.git-commit-sha)`, `.kpress :is(kbd, samp):not(pre *)`, and
   `.kpress-tooltip :is(code, kbd, samp):not(pre *)` to `--inline-code-font-size` and
   `font-size-adjust: var(--mono-x-height-ratio)`; add non-compounding prose
-  `<pre:not(.code-block)>` and `pre:not(.code-block) code` rules at
+  `<pre:not(.code-block)>` and `:root .kpress-tooltip pre` / `code` rules at
   `--code-block-font-size`; frame bare 4-space indented
   `.kpress-prose pre:not(.kpress-code):not(.code-block)` blocks; remove the ad-hoc
   `.event-log-details-open code` font-family override and `.md-body pre code` separate
@@ -605,24 +617,32 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
 - [ ] **Standalone chrome block and plugin fixes:** Apply
   `font-size-adjust: var(--mono-block-font-size-adjust)` across `.code-block code`,
   `.source-line-numbers`, `.data-literal`, `.structured-tree`, `.diff-line`,
-  `.diff-split-side`, `.github-pull-hunk`, `.github-pull-guide-excerpt`,
-  `.event-log-name`, `.event-log-attrs`, `.log-event-header`, `.log-event-raw code`, and
-  `.agents-event`; fix oversized `.github-commit-body-pre`, `.event-log-fact-value`, and
-  `.event-log-cell-start`.
+  `.diff-split-side`, `.github-pull-hunk`, `.event-log-name`, `.event-log-attrs`,
+  `.log-event-header`, `.log-event-raw code`, and `.agents-event`; fix oversized
+  `.github-commit-body-pre`, `.event-log-fact-value`, and `.event-log-cell-start`.
 - [ ] **Verify `calc()` in `font-size-adjust` in macOS `WKWebView`:** Run a targeted
   `WKWebView` measurement through `apps/macos/webkit-gate` (or switch to per-font-set
   numeric `--mono-block-font-size-adjust` tokens if WebKit rejects `calc()` in
   `font-size-adjust`).
 - [ ] **Atomic documentation updates:** Update every section listed under
   [Atomic Documentation Updates](#atomic-documentation-updates-docsdesign-systemmd) in
-  `docs/design-system.md` and record the before/after measurements in
+  `docs/design-system.md` (naming tokens and tests rather than restating unpinned
+  values) and record the before/after measurements in
   `explorations/performance-loop/design-rule-measurements.md`.
 - [ ] **Static CSS and live Chrome tests:** Update and expand
   `tests/test_design_vocabulary.py`, `tests/test_chrome_typography.py`,
-  `tests/test_prose_faces_chrome.py` / `tests/dom/prose-faces-chrome.mjs`,
-  `tests/test_type_scale_chrome.py` / `tests/dom/type-scale-chrome.mjs`, and
-  `tests/test_browser_recent_ui.py`; add a changelog fragment in `changelog.d/`; run
-  `make verify`.
+  `tests/test_prose_faces_chrome.py` / `tests/dom/prose-faces-chrome.mjs`, and
+  `tests/test_type_scale_chrome.py` / `tests/dom/type-scale-chrome.mjs`; add a changelog
+  fragment in `changelog.d/`; run `make verify`.
+
+### Phase 2 (Gated on Open Question 5 / `mb-yw7h` Q5): Embedded `Clean` Monospace Face
+
+- [ ] After evaluating candidate faces in the Design System Playground (`mb-hnnf`), wire
+  the selected `Clean` monospace face (`--app-mono-clean` vs `--app-mono-system`), link
+  or bundle its `.woff2` assets once in `<head>` (with KPress deduplication if KPress
+  ships it), confirm zero `.woff2` fetches in `System` mode, and assert the rendered
+  `Clean` mono family in `tests/dom/prose-faces-chrome.mjs` and
+  `tests/test_browser_recent_ui.py`.
 
 ## Testing Strategy
 
@@ -630,6 +650,9 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
 
 1. **`tests/test_design_vocabulary.py`:**
    - Add `--code-block-font-size` to `_TYPE_SCALE_TOKENS`.
+   - Pin the `14 / 12` factor in `--mono-block-font-size-adjust` against
+     `--body-font-size` and `--mono-block-font-size` so changing either base size cannot
+     silently drift the ratio.
    - Add `test_every_monospace_rule_declares_an_optical_scale`: scan every host and
      built-in plugin stylesheet for every rule declaring `font-family: var(--font-mono)`
      (excluding `.compression-badge`) and assert it either sets an approved optical
@@ -640,12 +663,14 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
      commit.
    - Add `test_no_unstyled_pre_class_omits_typography`: scan all browser JS/HTML sources
      for `<pre` / `createElement("pre")` / `h("pre"` and verify every emitted `<pre>`
-     carries a styled class owned by one of the three block roles (`.code-block`,
-     `.kpress-code`, `.github-pull-hunk`, `.event-log-attrs`, `.github-commit-body-pre`,
-     or prose `<pre>` inside `.kpress-prose`/`.md-body`) whose stylesheet rule
-     explicitly declares `font-family` and `font-size`. This prevents another raw
-     UA-`monospace` `<pre>` like `.github-commit-body-pre` from ever slipping past
-     `test_chrome_typography.py`.
+     carries a styled class or wrapper owned by one of the three block roles
+     (`.code-block`, `.kpress-code`, `.github-pull-hunk`, `.event-log-attrs`,
+     `scrollablePre` in `builtin_plugins/event_log/event-log-views.js`,
+     `.github-commit-body-pre`, `.log-event-raw > pre` in
+     `builtin_plugins/agents/agent-log.js`, or prose `<pre>` inside
+     `.kpress-prose`/`.md-body`) whose stylesheet rule explicitly declares `font-family`
+     and `font-size`. This prevents another raw UA-`monospace` `<pre>` like
+     `.github-commit-body-pre` from ever slipping past `test_chrome_typography.py`.
 2. **`tests/test_chrome_typography.py`:**
    - Update `MONO_ALLOWED_SELECTORS` for the universal inline-code rule and prose
      `<pre>` rule, and remove the retired `.event-log-details-open code` one-off.
@@ -740,6 +765,16 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
      keep the tinted `1 px` border box scoped to `.kpress-prose` and `.md-body`.
    - *Alternative:* Give chrome inline `<code>` the same subtle `--code-bg` tint and
      `0.15em 0.25em` padding as Markdown inline code.
+
+5. **Embedded `Clean` monospace font face (`mb-yw7h` Q5):**
+   - *Recommended default (tentative):* Keep `--app-mono` decoupled on the platform
+     monospace stack during Phase 1 (`mb-43p3`) while comparing candidate faces
+     (`Source Code Pro`, `Google Sans Code`, `Commit Mono`, `IBM Plex Mono`,
+     `Geist Mono`, and KPress’s vendored `Planetaire Mono Text`) side by side in the
+     Design System Playground (`mb-hnnf`).
+   - *Alternative:* Pin KPress’s vendored `Planetaire Mono Text` immediately as
+     `--app-mono-clean` in `Clean` mode while keeping `--app-mono-system` on platform
+     mono with zero `.woff2` fetches in `System` mode.
 
 ## References
 

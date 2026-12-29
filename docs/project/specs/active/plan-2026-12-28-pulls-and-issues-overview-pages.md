@@ -76,7 +76,8 @@ shared `.view-header-eyebrow` breadcrumb and `U` parent shortcut.
   `/api/plugin/github/*` hooks already exist; this plan changes only internal shell,
   GitHub plugin, and macOS history-label modules shipped together.
 - **Adding write actions or changing GitHub catalog storage.** Metabrowser remains
-  read-only and keeps `CATALOG_SCHEMA = 9` unchanged.
+  read-only and keeps `CATALOG_SCHEMA` (`builtin_plugins/github/pull_catalog.py`)
+  unchanged.
 - **Putting search or facet menus inside the narrow sidebar.** Rich search, faceted
   filtering, sort, and row density belong on the full-width `/pulls` and `/issues`
   overview pages; the sidebars stay focused on quick scanning and `Open`, `Closed`, and
@@ -272,7 +273,7 @@ Every trigger below behaves identically across `Pulls` (`/pulls`, `/pull/<n>`,
 | **8. Press `P` or `I` keyboard shortcut** | Inactive tab: switches to tab (same as triggers 1–2) and focuses roving sidebar row. Already-active tab: keeps current page and moves focus to the roving sidebar row so `P` then `↓` or `I` then `↓` walks the list without leaving the current item (see [Open Questions](#open-questions)) | Symmetric across `P` and `I` | `pushState` only when switching from another tab | Focus moves to roving row (or tab button while list has no rows) |
 | **9. Click item in sidebar list** | On overview or another item | Opens `/pull/<n>`, `/stack/<n>`, or `/issue/<n>` | `pushState` | Selected row gets `.selected` and `aria-current="page"` |
 | **10. Click item in overview wide-row list** | On `/pulls[?...]` or `/issues[?...]` | Opens `/pull/<n>` or `/issue/<n>` | `pushState` | Focus stays in main pane; sidebar marks row, expands closed stack (Pulls), switches filter if out-of-filter, and scrolls row into view |
-| **11. Browser Back and Forward, macOS swipe, `⌘[`/`⌘]`, `⌘←`/`⌘→`, `[`/`]`** | Any history sequence (for example `/view/` → `/pulls?label=bug` → `/pull/42` → `/pulls`) | Restores exact pathname, search query, and fragment; activates owning tab; reveals detail item or clears row highlight on overview | Native `popstate` | Subtle 90 ms `#preview-pane` transition on macOS; accurate title-bar label and history icon |
+| **11. Browser Back and Forward, macOS swipe, `⌘[`/`⌘]`, `⌘←`/`⌘→`, `[`/`]`** | Any history sequence (for example `/view/` → `/pulls?label=bug` → `/pull/42` → `/pulls`) | Restores exact pathname, search query, and fragment; activates owning tab; reveals detail item or clears row highlight on overview | Native `popstate` | Subtle macOS `#preview-pane` history transition (`BrowserWindowController.swift`); accurate title-bar label and history icon |
 | **12. Direct URL load or reload** | `/pulls[?...]`, `/issues[?...]`, `/pull/<n>`, `/stack/<n>`, or `/issue/<n>` | SSR marks owning tab active; standalone list session hands off to sidebar controller with zero flicker; early click on active tab loads `main-tabs` and runs trigger 3/4/5 | Direct load | No duplicate history entries or redundant fetches |
 | **13. Home (`.header-path` click or `0`)** | From any tab or page | Clears `mainTabDestinations` and `navPanelScroll`; resets Files, Pulls, and Issues panels (filter → `open`, stacks expanded, files collapsed, roving focus → row 0); opens `/view/` | `pushState("/view/")` | Next visit to `Pulls` or `Issues` lands on `/pulls` or `/issues` |
 | **14. Overview, Pulse, Activity, or localized GitHub link to `/pulls` or `/issues`** | From Files Overview KPIs, Pulse velocity cards, or rendered Markdown | `openRoute("/pulls")` or `openRoute("/issues")` activates tab and opens overview page | `pushState` | Clears item highlight in sidebar |
@@ -319,14 +320,21 @@ Design rules for the eyebrow:
   `mb.navigation.openRoute`, while preserving native modified-click and context-menu
   behavior). When `METABROWSER_REPOSITORY_CONTEXT` is absent, the eyebrow omits
   `owner/repo /` and shows `[↑] Pull requests /` or `[↑] Issues /`.
-- **Unified `U` (`header.parent`) shortcut.** The leading `[↑]` button carries
-  `class="icon-btn folder-up"` and `data-nav-route="/pulls"` or
+- **Unified `U` (`header.parent`) shortcut.** The leading `[↑]` button reuses the
+  shell’s shared `.icon-btn.folder-up` arrow primitive (so if `plan-optical.md` Q3
+  migrates `.folder-up` from text `↑` to a Lucide `arrow-up` SVG, detail eyebrows stay
+  identical without hardcoding `"↑"`), carries `data-nav-route="/pulls"` or
   `data-nav-route="/issues"`, tooltip `"Open Pull requests"` or `"Open Issues"`, and
   `aria-label` matching the tooltip.
   `shell-keymap.js:headerParent()` recognizes both `.folder-up[data-nav-dir]` (files and
   folders) and `.folder-up[data-nav-route]` (PR, stack, and issue pages), attaching the
   existing `header.parent` (`U`) command and its Shift-reveal badge with zero new
   reserved keys and zero keymap collisions.
+  On non-retained direct loads (where `issue-route.js` and `pull-route.js` call
+  `shell.renderNode(host, claim)` before `await view.render(host, ...)` populates
+  `host`), `endPreviewNavigation` in `app.js` calls `shellKeymap?.syncPane()` once
+  `view.render()` settles so `U` attaches on direct URL loads as well as retained
+  navigations.
 - **Sticky scroll header stays intact.** `.github-sticky-slot` sits directly below the
   eyebrow inside `#preview-pane`, so scrolling past `.github-pull-header` still docks
   the condensed sticky bar cleanly at the top of `#preview-pane`.
@@ -449,8 +457,8 @@ page (`Open`, `Closed`, `All`, substate, `?q=`, facets, sort, order, density):
 | `src/metabrowser/static/main-tabs.js` | Remove `onList` / `landingHref` / `pullsLanding` hijack in `openMainTab`; support active-tab re-click (`{ fromClick: true }`) returning from detail pages to `/pulls[?state=...]` or `/issues[?state=...]`, resetting filtered/non-default overview to default overview, and scrolling `#preview-pane` to top when already on clean overview; update active-tab `data-tip-text` cue; flush active issue or pull page via `deps.flushPage()` | Deferred (`shell-tools`) |
 | `src/metabrowser/static/app.js` | In `initNavTabs()`, pass `{ fromClick: true }` and allow early click on active `pulls`/`issues` tabs to load `main-tabs`; replace `flushPull` with `flushPage` covering both hosts; make Quick Search `openIssue` await `loadIssuePageHost()` when `mainTabs` is not yet attached (matching `openQuickSearchPull`) | Eager (net byte reduction) |
 | `src/metabrowser/static/pulls-nav.js` | Remove `landing` / `landingHref`; add `currentFilter()` and `onFilterSelected` / list-page sync hook so sidebar state changes preserve overview query params when `/pulls` is mounted | Deferred (`shell-tools`) |
-| `src/metabrowser/static/issues-nav.js` | Add `currentFilter()`, `home()` delegation to `handle.home()`, and list-page sync hook matching `pulls-nav.js`; forward `{ preserveScroll, again }` to `handle.setCurrent` | Deferred (`shell-tools`) |
-| `src/metabrowser/static/shell-keymap.js` | Generalize `headerParent()` to recognize `.view-header-eyebrow > .folder-up[data-nav-route]` on `.pull-request-host`, `.pull-stack-host`, and `.issue-host`, dispatching through `shell.openRoute`; update `header.parent` Help copy | Deferred (`shell-tools`) |
+| `src/metabrowser/static/issues-nav.js` | Add `currentFilter()`, `home()` delegation to `handle.home()`, and list-page sync hook matching `pulls-nav.js` (`setCurrent` already forwards `{ preserveScroll, again }`) | Deferred (`shell-tools`) |
+| `src/metabrowser/static/shell-keymap.js` and `src/metabrowser/static/app.js` | Generalize `headerParent()` to recognize `.view-header-eyebrow > .folder-up[data-nav-route]` on `.pull-request-host`, `.pull-stack-host`, and `.issue-host`, dispatching through `shell.openRoute`; sync `shellKeymap?.syncPane()` in `endPreviewNavigation` so `U` attaches on non-retained direct loads; update `header.parent` Help copy | Deferred (`shell-tools`) / Eager |
 | `src/metabrowser/static/page-labels.js` | Fix `/issue/<n>` host selector (`.issue-host`, `.github-issue-page`) and `MutationObserver` filter; switch `/pulls` icon from `"list"` to `"gitPullRequest"` | Deferred (`shell-tools`) |
 | `src/metabrowser/builtin_plugins/github/pulls-panel.js` | Remove `landOnTop()` auto-navigation and `landing` dep while keeping `topPull()` as a private idle-prefetch target in `warmAhead()`; expose `currentFilter()` | On demand |
 | `src/metabrowser/builtin_plugins/github/issues-panel.js` | Implement full `setCurrent(number, options)` reveal (scroll into view respecting `preserveScroll` and `again`, update `focusedIndex`, switch sidebar filter when an opened issue sits outside the active filter via single-issue catalog lookup), add `aria-current="page"`, attach numbered shortcuts (`mb.shortcuts.attach`) to sidebar `Open`/`Closed`/`All` chips, and expose `home()` resetting `focusedIndex` and filter | On demand |
@@ -498,11 +506,15 @@ maps `/pulls` → `pulls`, `/issues` → `issues`, and `/issue/<n>` → `issues/
   `issues-nav.js`, `pulls-page.js`, and `issues-page.js` so toggling `Open`, `Closed`,
   or `All` from either surface preserves `?q=`, facets, sort, and `?density=` and keeps
   `url.state === page.state === sidebar.state`.
-- [ ] Add shared `detailEyebrow` in `builtin_plugins/github/github-ui.js` and mount
-  `.view-header-eyebrow` (`[↑] owner/repo / Pull requests /` and
-  `[↑] owner/repo / Issues /`) on `pull-page.js`, `stack-page.js`, and `issue-page.js`
-  (outside `.github-pull-cold`), wire `U` (`header.parent`) via `data-nav-route` in
-  `shell-keymap.js`, and make `owner/repo` on `/pulls` and `/issues` link to `/view/`.
+- [ ] Add shared `detailEyebrow` in `builtin_plugins/github/github-ui.js` (reusing the
+  shell’s `.folder-up` arrow primitive) and mount `.view-header-eyebrow`
+  (`[↑] owner/repo / Pull requests /` and `[↑] owner/repo / Issues /`) on
+  `pull-page.js`, `stack-page.js`, and `issue-page.js` (outside `.github-pull-cold`),
+  wire `U` (`header.parent`) via `data-nav-route` in `shell-keymap.js`, call
+  `shellKeymap?.syncPane()` in `app.js:endPreviewNavigation` so `U` attaches on
+  non-retained direct detail loads (pinned by a non-retained assertion in
+  `tests/dom/key-reveal-session.js`), and make `owner/repo` on `/pulls` and `/issues`
+  link to `/view/`.
 - [ ] Remove the `"Fetching issues…"` sentence in `issues-page.js:renderEmpty` so
   pending loads show the delayed skeleton matching `pulls-page.js`, and align `/pulls`
   title casing.
@@ -581,9 +593,11 @@ headless Chrome and native macOS tests:
     `.view-header-eyebrow` and verify Home (`0`) followed by `Pulls` / `Issues` lands on
     `/pulls` and `/issues`.
 - **Native macOS tests (`make -C apps/macos test`):**
-  - Extend `apps/macos/Tests/ShellCoreTests/FolderWindowTests.swift` (or a focused
-    history label test) to assert `historyFallback` and `historyIcon` for `/pulls`,
-    `/issues`, `/issue/<n>`, `circleDot`, `circleCheck`, and `circleSlash`.
+  - Widen `BrowserWindowController.historyFallback(_:)` and `historyIcon(_:)` from
+    `private static func` to `internal` (or extract them into `ShellCore`) and extend
+    `apps/macos/Tests/ShellCoreTests/FolderWindowTests.swift` (or a focused history
+    label test) to assert `historyFallback` and `historyIcon` for `/pulls`, `/issues`,
+    `/issue/<n>`, `circleDot`, `circleCheck`, and `circleSlash`.
 - **Repository gates:** `devtools/check_parity.py`, `devtools/check_startup_scripts.py`,
   `tests/test_keymap.py`, `tests/test_docs_discipline.py`, and full `make verify`.
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-28 (last updated 2026-12-28)
 
-**Author:** Joshua Levy, with Antigravity
+**Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Draft (bead `mb-fs7w`)
 
@@ -65,9 +65,10 @@ misalignment cannot silently return.
   `.github-pull-state-icon`, `.github-issue-state-icon`, `.github-pull-readiness-icon`,
   `.github-pull-stack-icon`, `.github-pull-card-head`, and `.diff-file-bar` to the same
   x-height centerline without per-site pixel translates.
-- **Self-centered SVG artwork:** normalize the `viewBox` vertical origin of all eight
-  off-center SVGs so every drawn icon in `icon-catalog.yaml` centers its ink within its
-  own `viewBox`, eliminating per-icon CSS compensations.
+- **Self-centered SVG artwork:** normalize the `viewBox` vertical origin of all nine
+  off-center SVGs (including the chip check CSS mask) and fix `_svg_markup_for_entry`’s
+  JSDoc match on `milestone` so every drawn icon in `icon-catalog.yaml` centers its ink
+  within its own `viewBox`, eliminating per-icon CSS compensations.
 - **Lockstep documentation and automated enforcement:** update every affected section of
   `docs/design-system.md` and `docs/design-system-icons.md` atomically with the code,
   and guard the invariants in `tests/test_design_vocabulary.py`,
@@ -83,8 +84,10 @@ misalignment cannot silently return.
   `--pane-header-row-height`) or semantic corner-radius policy established in
   [Badge, chip, and icon system rigor](../done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md).
 - Changing server API routes, CLI output schemas, or persisted cache formats.
-- Modifying native Swift/AppKit views in `apps/macos/` (macOS `RootMark.swift` consumes
-  `source-kind-glyphs.json` elements directly; verify native rendering stays intact if
+- Modifying native Swift/AppKit views in `apps/macos/` (macOS
+  `apps/macos/Sources/ShellCore/Folders/RootMark.swift` embeds its own Swift copy of
+  `markup` and `viewBox`, kept in sync with `source-kind-glyphs.json` by `RootMarkTests`
+  in `FolderChooserTests.swift`; verify `RootMarkTests` stays green if
   `source-kind-glyphs.json` adds a `viewBox` field).
 
 ## Background
@@ -154,7 +157,7 @@ Measured on a `24 px` bold title (`--page-title-line-height: 1.25` → `30 px` l
 
 Every pixel of header misalignment traces to five concrete defects:
 
-1. **`.view-header-end { vertical-align: bottom; }` (`styles.css:5515`):** pins the
+1. **`.view-header-end { vertical-align: bottom; }` (`static/styles.css`):** pins the
    `24 px` split button to the bottom of the `30 px` line box (`y = 6..30`, midpoint
    `18.00 px`), extending `8.00 px` below the Clean baseline (`+1.95 px` below `exMid`,
    `+3.91 px` below `capMid`).
@@ -165,16 +168,17 @@ Every pixel of header misalignment traces to five concrete defects:
    and leaves `folder`/`folderDot` (`-0.50 px`) and `folderGit2` (`+0.50 px`)
    uncompensated—producing a **`3.50–4.50 px` vertical step** between the leading folder
    icon and the trailing GitHub button on the same line.
-3. **`.counterpart-mark > svg` receives blanket `translate: 0 -1px` (`styles.css:4160`)
-   plus `-0.21 px` `viewBox` drift:** shifts the GitHub mark **`1.21 px` above** the
-   `.counterpart-open` inner center (`3.26 px` top clearance vs `5.69 px` bottom
-   clearance) and **`1.21 px` higher** than the chevron inside `.counterpart-more`
-   (`0.00 px`).
-4. **`.github-pull-title-row > .view-header-end` (`github/styles.css:69-77`):** uses
-   `margin-block-end: calc((24px * 1.25 - 24px) / 2) = 3px`, which centers on the
-   geometric `30 px` line-box midpoint (`15.00 px`) rather than `exMid` (`16.05 px`
-   Clean / `17.70 px` System), leaving the button `-1.05 px` (Clean) and `-2.70 px`
-   (System) high.
+3. **`.counterpart-mark > svg` receives blanket `translate: 0 -1px`
+   (`static/styles.css`) plus `-0.21 px` `viewBox` drift:** shifts the GitHub mark
+   **`1.21 px` above** the `.counterpart-open` inner center (`3.26 px` top clearance vs
+   `5.69 px` bottom clearance) and **`1.21 px` higher** than the chevron inside
+   `.counterpart-more` (`0.00 px`).
+4. **`.github-pull-title-row > .view-header-end`
+   (`builtin_plugins/github/styles.css`):** uses
+   `margin-block-end: calc((var(--page-title-font-size) * var(--page-title-line-height) - var(--view-header-counterpart-height)) / 2)`
+   (`3 px`), which centers on the geometric `30 px` line-box midpoint (`15.00 px`)
+   rather than `exMid` (`16.05 px` Clean / `17.70 px` System), leaving the button
+   `-1.05 px` (Clean) and `-2.70 px` (System) high.
 5. **Issue page structural defect (`builtin_plugins/github/issue-page.js:1509, 1640`):**
    appends `counterpartCorner` directly into the `.page-header` flex column instead of
    wrapping `[heading, counterpartCorner]` in `.github-pull-title-row` as `pull-page.js`
@@ -288,13 +292,17 @@ bottom border) across both font sets:
 
 Every SVG across `static/icons.js`, `static/plugin-sdk-views.js`,
 `static/source-kind-glyphs.json`, `shell_glyphs.py`, `static/styles.css` data URIs, and
-all built-in plugin JS files was rendered in Chrome and measured via `svg.getBBox()`.
-Fifty of fifty-eight drawn SVGs are already vertically centered (`dy = 0.00`), including
-`toggle` (`chevron-right` `<path d="m9 18 6-6-6-6"/>`), which remains at exact
-**`inkMidErr = 0.00 px`** under `rotate(0deg)`, `rotate(90deg)`, and `rotate(-90deg)`,
-and `CLOUD_SVG` (`dy = 0.00` both online without slash and offline with slash).
+all built-in plugin JS files checked by `tests/test_icon_catalog.py` was rendered in
+Chrome and measured via `svg.getBBox()`. Most catalog entries are already vertically
+centered (`dy = 0.00`), including `toggle` (`chevron-right`
+`<path d="m9 18 6-6-6-6"/>`), which remains at exact **`inkMidErr = 0.00 px`** under
+`rotate(0deg)`, `rotate(90deg)`, and `rotate(-90deg)`, and `CLOUD_SVG` (`dy = 0.00` both
+online without slash and offline with slash).
 
-Exactly **eight SVGs** have vertical `getBBox()` offset (`|dy| > 0.05` viewBox units):
+Nine SVGs have vertical `getBBox()` offset (`|dy| > 0.05` viewBox units)—plus
+`tests/test_icon_catalog.py:_svg_markup_for_entry` currently matches a JSDoc comment for
+`milestone` (`github-list-chrome.js`) and extracts `messageSquare`’s `<svg>`, which must
+be fixed alongside tightening the centering bound:
 
 | Icon ID | Defined In | Current `viewBox` | Chrome `getBBox()` (`x, y, w × h`) | `dy` (vb) | `dy` at `14 / 16 / 24 px` | Centered `viewBox` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -306,6 +314,7 @@ Exactly **eight SVGs** have vertical `getBBox()` offset (`|dy| > 0.05` viewBox u
 | `serif` | `static/icons.js` | `0 0 24 24` | `(5, 5, 14 × 15)` | `+0.50` | `+0.29 / +0.33 / +0.50 px` | `0 0.5 24 24` |
 | `checkCheck` | `builtin_plugins/github/pull-readiness.js` | `0 0 24 24` | `(2, 6, 20 × 11.5)` | `-0.25` | `-0.15 / -0.17 / -0.25 px` | `0 -0.25 24 24` |
 | `messageSquare` | `builtin_plugins/github/github-list-chrome.js` | `0 0 24 24` | `(2, 3, 20 × 19)` | `+0.50` | `+0.29 / +0.33 / +0.50 px` | `0 0.5 24 24` |
+| `.chip-group[data-select]:not([data-check="off"]) > .chip::before` | `static/styles.css` (CSS mask) | `0 0 24 24` | `(4, 6, 16 × 11)` | `-0.50` | `-0.21 px` at `10 px` | `0 -0.5 24 24` |
 
 Shifting `viewBox` min-y by `dy` preserves every upstream Lucide and Primer Octicons
 path byte-for-byte while guaranteeing `inkCy == vbCy` everywhere the icon renders—at
@@ -368,18 +377,22 @@ construction** from four orthogonal layers:
 
 #### 1. Self-Centered SVG Artwork (`viewBox` Normalization)
 
-- Update the `viewBox` origin on the eight off-center SVGs listed in Background §6:
+- Update the `viewBox` origin on the nine off-center SVGs listed in Background §6:
   - `static/icons.js`: `folder` (`0 -0.5 24 24`) and `serif` (`0 0.5 24 24`).
   - `static/source-kind-glyphs.json` and `src/metabrowser/source_kind_marks.py`: add an
     optional `viewBox` property per entry (`folderDot`: `0 -0.5 24 24`, `folderGit2`:
     `0 0.5 24 24`, `folderCloud`: `0 0 24 24`) and emit it in `source_kind_svg()` so
     first-paint server markup and copied `.view-header-icon` markup are both centered.
-    Retire `.header-root-kind[data-root-kind="folder"] > svg` and
-    `[data-root-kind="git"] > svg` translate rules in `styles.css:2037-2042`.
+    Retire the `.header-root-kind[data-root-kind="folder"] > svg` and
+    `[data-root-kind="git"] > svg` translate rules in `static/styles.css`.
   - `static/plugin-sdk-views.js`: `destinationGlyphs.github` (`-1.5 -1.75 19 19`) and
     `pulseGlyphs.star` (`0 -0.46 24 24`).
   - `builtin_plugins/github/pull-readiness.js`: `checkCheck` (`0 -0.25 24 24`).
   - `builtin_plugins/github/github-list-chrome.js`: `messageSquare` (`0 0.5 24 24`).
+  - `static/styles.css`: chip check CSS mask (`viewBox='0 -0.5 24 24'`).
+- Fix `tests/test_icon_catalog.py:_svg_markup_for_entry` so it requires an `<svg`
+  literal on the assignment (preventing the JSDoc `milestone: string | null,` match) and
+  refresh `milestone`’s recorded `ink_bounds` in `icon-catalog.yaml`.
 - Update `src/metabrowser/data/icons/icon-catalog.yaml` with the normalized `view_box`
   values and regenerate `docs/design-system-icons.md` tables via
   `devtools/render_icon_catalog.py`.
@@ -400,8 +413,8 @@ construction** from four orthogonal layers:
     on hover, focus, or `[aria-expanded="true"]`) so the primary mark leads and the
     trailing menu chevron stays quiet like every other disclosure chevron (Open Question
     2).
-  - Remove `.counterpart-mark` from the `:is(...) > svg` translate selector at
-    `styles.css:4156-4165` (which is retired altogether in Phase 2).
+  - Remove `.counterpart-mark` from the `:is(...) > svg` `--text-icon-offset-y`
+    translate selector in `static/styles.css` (which is retired altogether in Phase 2).
 - **View header (`.view-header` in `static/styles.css`):**
   - Set
     `font-size: var(--page-title-font-size); line-height: var(--page-title-line-height);`
@@ -430,15 +443,15 @@ construction** from four orthogonal layers:
   - Fix `builtin_plugins/github/issue-page.js` (both cold and ready header paths around
     lines 1509 and 1640) to wrap `[heading, counterpartCorner]` inside
     `<div class="github-pull-title-row">`, matching `pull-page.js` and `stack-page.js`.
-  - Replace the hardcoded `margin-block-end: calc((24px * 1.25 - 24px) / 2)` on
-    `.github-pull-title-row > .view-header-end` (`github/styles.css:69-77`) with
-    `align-items: last baseline` on `.github-pull-title-row` plus a title-font strut or
-    `vertical-align: middle` inside an inline-wrapped title row (or `margin-block-end`
-    derived from the font’s `0.5ex` via `align-self: last baseline` / inline flow), and
-    give `.github-pull-title > .github-pull-state-icon` and `.github-issue-state-icon`
-    the same first-baseline `::before` strut and `vertical-align: middle` SVG
-    construction as `.view-header-icon` so PR, stack, and issue headers match file and
-    folder headers in both Clean and System fonts.
+  - Replace the geometric midpoint `margin-block-end` formula on
+    `.github-pull-title-row > .view-header-end` (`builtin_plugins/github/styles.css`)
+    with `align-items: last baseline` on `.github-pull-title-row` plus a title-font
+    strut or `vertical-align: middle` inside an inline-wrapped title row (or
+    `margin-block-end` derived from the font’s `0.5ex` via `align-self: last baseline` /
+    inline flow), and give `.github-pull-title > .github-pull-state-icon` and
+    `.github-issue-state-icon` the same first-baseline `::before` strut and
+    `vertical-align: middle` SVG construction as `.view-header-icon` so PR, stack, and
+    issue headers match file and folder headers in both Clean and System fonts.
 
 #### 3. Shared Optical Control-Alignment Tokens and Primitives
 
@@ -491,11 +504,12 @@ plugins:
      controls (`.menu-item-icon > svg`, `.counterpart-mark > svg`,
      `.search-palette-icon > svg`, `.github-pull-stack-icon > svg`).
 3. **Explicitly uppercase-only controls (`--text-box-trim-caps`):**
-   - `.tab-btn`: replace asymmetric `--file-tab-padding-top: 7px` /
-     `--file-tab-padding-bottom: 4px` / `--file-tab-align-adjust: 3px` with explicit
-     `block-size: var(--section-bar-height); display: inline-flex; align-items: center;`
-     (or `display: inline-block; align-content: center;`) and
-     `text-box: var(--text-box-trim-caps);` so tabs always hold exact `30 px` height in
+   - `.tab-btn`: replace asymmetric `--file-tab-padding-top` /
+     `--file-tab-padding-bottom` / `--file-tab-align-adjust` with explicit
+     `block-size: var(--section-bar-height); display: inline-block; align-content: center; text-box: var(--text-box-trim-caps);`
+     (or, where a tab holds a count pill in an `inline-flex` container, wrap the label
+     in a child `<span>` carrying `text-box: var(--text-box-trim-caps)`—never on the
+     bare flex container itself) so tabs always hold exact `--section-bar-height` across
      both Clean and System fonts and center their uppercase labels symmetrically above
      the active bottom indicator.
    - `.kbd` and `.tree-container-badge`: use
@@ -520,14 +534,14 @@ standard rules:
 - **Inline flow icons (inside running text or block headings):**
   - `.category-icon` (block heading): `vertical-align: middle;` (retires
     `--badge-icon-vertical-align`; Chrome-verified `-0.01 px` from `exMid`).
-  - `.link-destination-icon` (`styles.css:9763-9799`): retire
-    `--link-icon-baseline-sink` and `--text-icon-offset-y` cap-centering formula; use
+  - `.link-destination-icon` (`static/styles.css`): retire `--link-icon-baseline-sink`
+    and `--text-icon-offset-y` cap-centering formula; use
     `display: inline-flex; align-items: center; vertical-align: middle; line-height: 0;`
     so file and external link marks align on `exMid` in both chrome sans and KPress
     prose (`PT Serif` and sans).
-  - `.github-pull-stack-other` (`github/styles.css:1866`): replace
+  - `.github-pull-stack-other` (`builtin_plugins/github/styles.css`): replace
     `vertical-align: -0.125em` with `vertical-align: middle`.
-  - `.mb-image-fallback::before` (`styles.css:6512`): replace `vertical-align: -0.2em`
+  - `.mb-image-fallback::before` (`static/styles.css`): replace `vertical-align: -0.2em`
     with `vertical-align: middle`.
 - **Flex-row icons beside text:**
   - `.view-header-standing-icon`, `.repo-pulse-inline-icon`,
@@ -600,8 +614,9 @@ modifies its behavior so the design system never drifts from implementation:
    CSS translates; document that every SVG centers its own ink inside its `viewBox`
    (held by `tests/test_icon_catalog.py`), eliminating per-site pixel lifts.
 9. **[The Tab Bar](../../../design-system.md#the-tab-bar):** document fixed
-   `--section-bar-height` (`30 px`) height across both font sets and symmetric
-   `--text-box-trim-caps` centering on `.tab-btn` (retiring `--file-tab-align-adjust`).
+   `--section-bar-height` height across both font sets and symmetric
+   `--text-box-trim-caps` centering on `.tab-btn` (retiring `--file-tab-align-adjust`,
+   naming the token rather than restating its pixel value).
 
 **In `docs/design-system-icons.md` (and
 `src/metabrowser/data/icons/icon-catalog.yaml`):**
@@ -614,7 +629,10 @@ modifies its behavior so the design system never drifts from implementation:
    update `github` ink in `icon-catalog.yaml` (`--text` on View on GitHub; the link’s
    elsewhere) and regenerate the marked tables via `devtools/render_icon_catalog.py`.
 3. **[The Check](../../../design-system-icons.md#the-check):** document the tightened
-   SVG `getBBox()` vertical-centering invariant (`<= 0.15` viewBox units).
+   SVG `getBBox()` vertical-centering invariant enforced by
+   `test_drawn_svg_ink_bounds_match_catalog_and_stay_centered` in
+   `tests/test_icon_catalog.py` (citing the test rather than restating an unpinned
+   numeric threshold).
 
 ### API Changes
 
@@ -633,9 +651,11 @@ modifies its behavior so the design system never drifts from implementation:
 
 ### Phase 1: Self-Centered SVGs, View on GitHub Ink and Header Alignment, and Issue Header Fix
 
-- [ ] Normalize `viewBox` origins on the eight off-center SVGs (`folder`, `folderDot`,
-  `folderGit2`, `github`, `star`, `serif`, `checkCheck`, `messageSquare`), wire per-kind
-  `viewBox` through `source-kind-glyphs.json` and `source_kind_marks.py`, retire the
+- [ ] Normalize `viewBox` origins on the nine off-center SVGs (`folder`, `folderDot`,
+  `folderGit2`, `github`, `star`, `serif`, `checkCheck`, `messageSquare`, and the chip
+  check CSS mask in `static/styles.css`), fix `_svg_markup_for_entry`’s JSDoc match on
+  `milestone` and refresh `milestone`’s `ink_bounds`, wire per-kind `viewBox` through
+  `source-kind-glyphs.json` and `source_kind_marks.py`, retire the
   `.header-root-kind[data-root-kind=...]` CSS translates, update `icon-catalog.yaml`,
   regenerate `docs/design-system-icons.md` tables, and tighten
   `test_drawn_svg_ink_bounds_match_catalog_and_stay_centered` to `<= 0.15` viewBox
