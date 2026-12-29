@@ -41,7 +41,10 @@ def unanswered() -> dict[str, Any]:
 
 def test_pull_commits_session_day_groups_detail_nav_and_disposal() -> None:
     result = run_session(SESSION)
-    assert result["dayHeadings"] == ["Commits on Dec 23, 2026", "Commits on Dec 24, 2026"]
+    assert result["dayHeadings"] == [
+        "Commits · 1d ago · Dec 23, 2026",
+        "Commits · 1d ago · Dec 24, 2026",
+    ]
     assert result["rowCount"] == 3
     assert result["checksPills"] == ["9/10"]
     assert result["detail2"] == {"index": 1, "prev": "1111111", "next": "3333333"}

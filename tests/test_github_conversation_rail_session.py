@@ -363,9 +363,9 @@ def test_python_to_js_timeline_wire_schema_parity() -> None:
 
     by_kind = data["renderedByKind"]
     assert "closed this as duplicate in 1234567" in by_kind["closed"][0]["text"]
-    assert "closed this as completed in Resolve root cause#99" in by_kind["closed"][1]["text"]
+    assert "closed this as completed in Resolve root cause #99" in by_kind["closed"][1]["text"]
     assert by_kind["closed"][1]["links"] == [{"href": "/pull/99", "external": None}]
-    assert "closed this as completed in Upstream fix#55other/repo" in by_kind["closed"][2]["text"]
+    assert "closed this as completed in Upstream fix #55 other/repo" in by_kind["closed"][2]["text"]
     assert by_kind["closed"][2]["links"] == [
         {"href": "https://github.com/other/repo/pull/55", "external": "true"}
     ]
@@ -378,20 +378,20 @@ def test_python_to_js_timeline_wire_schema_parity() -> None:
     )
     assert by_kind["cross_referenced"][0]["issueStates"] == ["not_planned"]
     assert by_kind["cross_referenced"][0]["links"] == [{"href": "/issue/55", "external": None}]
-    assert "linked Dup linked issue#77" in by_kind["connected"][0]["text"]
+    assert "linked Dup linked issue #77" in by_kind["connected"][0]["text"]
     assert by_kind["connected"][0]["issueStates"] == ["not_planned"]
     assert by_kind["connected"][0]["links"] == [
         {"href": "https://github.com/other/repo/issues/77", "external": "true"}
     ]
-    assert "unlinked Unlinked change#88" in by_kind["disconnected"][0]["text"]
+    assert "unlinked Unlinked change #88" in by_kind["disconnected"][0]["text"]
     assert by_kind["disconnected"][0]["links"] == [{"href": "/pull/88", "external": None}]
     assert "set the type to Bug" in by_kind["issue_type_added"][0]["text"]
     assert "changed the type from Bug to Task" in by_kind["issue_type_changed"][0]["text"]
     assert "removed the type Task" in by_kind["issue_type_removed"][0]["text"]
-    assert "added sub-issue Child task#120" in by_kind["sub_issue_added"][0]["text"]
+    assert "added sub-issue Child task #120" in by_kind["sub_issue_added"][0]["text"]
     assert by_kind["sub_issue_added"][0]["issueStates"] == ["not_planned"]
     assert by_kind["sub_issue_added"][0]["links"] == [{"href": "/issue/120", "external": None}]
-    assert "added parent issue Parent epic#10" in by_kind["parent_issue_added"][0]["text"]
+    assert "added parent issue Parent epic #10" in by_kind["parent_issue_added"][0]["text"]
     assert by_kind["parent_issue_added"][0]["links"] == [
         {"href": "https://github.com/other/repo/issues/10", "external": "true"}
     ]

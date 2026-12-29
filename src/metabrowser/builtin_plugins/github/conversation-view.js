@@ -956,6 +956,7 @@ export function renderTimelineEventRow(event, deps) {
     {
       class: `github-pull-event github-timeline-event github-timeline-event-${kind}`,
       "data-timeline-kind": kind,
+      ...(event.state_reason ? { "data-state-reason": event.state_reason } : {}),
       ...(event.id ? { "data-timeline-id": event.id } : {}),
     },
     content,

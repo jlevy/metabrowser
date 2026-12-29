@@ -3028,12 +3028,15 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     for name, lucide in (
         ("gitPullRequest", "git-pull-request"),
         ("gitPullRequestDraft", "git-pull-request-draft"),
-        ("gitMerge", "git-merge"),
         ("gitPullRequestClosed", "git-pull-request-closed"),
     ):
         assert f"{name}: // Lucide `{lucide}`" in state
         assert f'"{name}"' in state
         assert name not in icons, f"{name} is back in the shell's eager icon registry"
+    assert '"gitMerge"' in state and "m15 6.5 2 2 4-4" in state, (
+        "merged PR icon carries its upper-right completion check mark (Principle 10)"
+    )
+    assert "gitMerge" not in icons, "gitMerge is back in the shell's eager icon registry"
     assert 'fill="none" stroke="currentColor"' in state, "a state's glyph takes its color"
     # A row and its page match: one state's icon, from one module; a Pulls row draws its
     # icon with its fields (stack-member-row.js).
@@ -7477,3 +7480,26 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
                 f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
             )
     assert not offenders, "\n".join(offenders)
+
+
+def test_github_timeline_events_and_commit_day_headings_obey_design_system() -> None:
+    """PR/Issue timeline events wire into the shared vertical rail and PR commit day headings
+    never inherit browser UA h2 sizing."""
+
+    github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
+    timeline = github[".github-timeline-event"]
+    assert timeline["display"] == "block"
+    assert timeline["font-size"] == "var(--body-font-size)"
+    assert "var(--actor-avatar-size)" in timeline["padding"]
+    assert "var(--actor-identity-gap)" in timeline["padding"]
+    assert github[".github-timeline-event::after"]["left"] == (
+        "calc(var(--github-pull-rail) - var(--github-pull-node) / 2)"
+    )
+    assert github[".github-pull-commit-actor"]["align-self"] == "flex-start"
+
+    day_head = github[".github-commits-day-head"]
+    assert day_head["font-size"] == "var(--label-font-size)"
+    commits_js = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-commits-view.js").read_text(
+        encoding="utf-8"
+    )
+    assert '"group-heading github-commits-day-label"' in commits_js
