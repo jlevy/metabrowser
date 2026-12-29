@@ -2865,9 +2865,14 @@ async def index(
     }}
   }})();
   </script>"""
-    # The sidebar uses an optional-display alias of KPress's stamped Source Sans
-    # faces so a late response cannot move its tabs, filter bar, or root menu.
+    # Offline Clean falls back to KPress's bundled Source Sans faces, so keep the
+    # optional-display sidebar alias registered to guarantee zero CLS when a late
+    # response arrives after first paint.
+    italic_sans_url = kpress_adapter.kpress_static_url(
+        "fonts/source-sans-3-latin-wght-italic.woff2", prefix=kpress_prefix
+    )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
+    sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
     # System mode never consumes a webfont, so preload only when the active fontset has one.
     sans_preload = (
         f'<link rel="preload" as="font" type="font/woff2" crossorigin '
@@ -2876,7 +2881,16 @@ async def index(
         else ""
     )
     kpress_font_head = f"""{sans_preload}
-  <link rel="stylesheet" href="{tokens_url}">"""
+  <link rel="stylesheet" href="{tokens_url}">
+  <script>
+    if (typeof FontFace === "function" && document.fonts) {{
+      for (const [style, url] of {sidebar_sans_faces}) {{
+        document.fonts.add(new FontFace("Metabrowser Sidebar Sans", 'url("' + url + '")', {{
+          style, weight: "200 900", display: "optional",
+        }}));
+      }}
+    }}
+  </script>"""
     fontset_css_link = (
         f'<link rel="stylesheet" id="app-fontset-css" '
         f'href="{html_escape(font_bootstrap.active.css_url)}">'
