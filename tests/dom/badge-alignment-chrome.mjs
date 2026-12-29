@@ -114,6 +114,13 @@ const HTML = `<!doctype html>
     <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;"><span>Show 12 lines</span></button>
     <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
   </div>
+  <div id="wrapped-buttons" style="width: 280px;">
+    <button type="button" class="btn" id="ctrl-btn-wrap" style="max-width: 180px;">Retry loading this pull request comparison</button>
+    <div class="github-pull-guide-pager" id="guide-pager-wrap">
+      <button type="button" class="btn github-pull-guide-pager-previous" id="guide-prev-wrap">${CHEVRON}<span class="github-pull-guide-arrow-label">Step 1: Key decision: self-centered SVG viewBoxes and catalog alignment gate</span></button>
+      <button type="button" class="btn github-pull-guide-pager-next" id="guide-next-wrap"><span class="github-pull-guide-arrow-label">Step 3: Changes: plugin alignment and issue-page.js header row fix</span>${CHEVRON}</button>
+    </div>
+  </div>
   <div class="menu git-ref-menu" id="ref-menu-sample" style="position: static;">
     <div class="menu-link-url git-ref-menu-header"><div class="git-ref-menu-kind">Local branch</div><div class="git-ref-menu-name">codex/treemap-first-paint-geometry</div></div>
   </div>
@@ -528,6 +535,23 @@ const PROBE = `(() => {
           }),
         );
       })(),
+      wrappedButtons: ["ctrl-btn-wrap", "guide-prev-wrap", "guide-next-wrap"].map((id) => {
+        const el = document.getElementById(id);
+        const br = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const cr = range.getBoundingClientRect();
+        const rd = (v) => +v.toFixed(2);
+        return {
+          id,
+          outerH: rd(br.height),
+          contentH: rd(cr.height),
+          topOverflow: rd(br.top - cr.top),
+          botOverflow: rd(cr.bottom - br.bottom),
+          leftOverflow: rd(br.left - cr.left),
+          rightOverflow: rd(cr.right - br.right),
+        };
+      }),
     },
     relAge: (() => {
       const outer = getComputedStyle(document.getElementById("rel-age"));
@@ -795,6 +819,19 @@ try {
         assert(
           Math.abs(c.capMidErr) <= 0.35,
           `${label} ${name}: capMidErr ${c.capMidErr}px exceeds 0.35px`,
+        );
+      }
+      for (const wb of m.tiers.wrappedButtons) {
+        assert(
+          wb.outerH > 26,
+          `${label} ${wb.id}: expected multi-line wrap height > 26px, got ${wb.outerH}px`,
+        );
+        assert(
+          wb.topOverflow <= 0 &&
+            wb.botOverflow <= 0 &&
+            wb.leftOverflow <= 0 &&
+            wb.rightOverflow <= 0,
+          `${label} ${wb.id}: wrapped text overflows button border box (${JSON.stringify(wb)})`,
         );
       }
       assert.equal(m.controls.tabBtn.outerH, 30, `${label} .tab-btn height must stay 30px`);

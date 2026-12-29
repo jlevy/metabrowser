@@ -340,11 +340,42 @@ try {
   );
   await click("Previous step");
   await settled("Start with the count");
-  // The way on below a step names the next one.
+  // The way on below a step names the next one, and its button encloses wrapped text cleanly.
   same(
     "the way on below step 1",
     await evaluate(`document.querySelector(".github-pull-guide-pager-next").textContent`),
     "Step 2: Read the new guide",
+  );
+  const pagerGeometry = await evaluate(`(() => {
+    const pager = document.querySelector(".github-pull-guide-pager");
+    const next = pager.querySelector(".github-pull-guide-pager-next");
+    const label = next.querySelector(".github-pull-guide-arrow-label");
+    const saved = label.textContent;
+    const savedWidth = pager.style.maxWidth;
+    pager.style.maxWidth = "260px";
+    label.textContent = "Step 2: A deliberately long guided-review step title that wraps across multiple lines inside the pager button";
+    const br = next.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(next);
+    const cr = range.getBoundingClientRect();
+    const toolbar = document.querySelector(".github-pull-guide-references .diff-toolbar");
+    const refCard = document.querySelector(".github-pull-guide-references .diff-file");
+    const toolbarRightDelta =
+      toolbar && refCard
+        ? Math.abs(toolbar.getBoundingClientRect().right - refCard.getBoundingClientRect().right)
+        : 0;
+    label.textContent = saved;
+    pager.style.maxWidth = savedWidth;
+    return {
+      wrapped: br.height > 26,
+      enclosed: cr.top >= br.top && cr.bottom <= br.bottom && cr.left >= br.left && cr.right <= br.right,
+      toolbarRightDelta,
+    };
+  })()`);
+  check(
+    "long pager step titles wrap inside the button border and diff toolbar aligns flush with cards",
+    pagerGeometry.wrapped && pagerGeometry.enclosed && pagerGeometry.toolbarRightDelta <= 1,
+    JSON.stringify(pagerGeometry),
   );
   await evaluate(`document.querySelector(".github-pull-guide-pager-next").click()`);
   await settled("Read the new guide");

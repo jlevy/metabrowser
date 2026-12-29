@@ -1823,10 +1823,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-block-size: 0;
   block-size: var(--badge-height);
   padding: 0 var(--badge-padding-inline);
   border-radius: var(--radius-pill);
   line-height: calc(var(--badge-height) - 2 * var(--btn-border-width));
+  white-space: nowrap;
   list-style: none;
   font-variant-numeric: var(--tabular-numerals);
 }
@@ -2268,7 +2270,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding-block: 2px;
 }
 .github-pull-guide-arrows {
   display: inline-flex;
@@ -2290,7 +2291,7 @@
   align-items: baseline;
   gap: 0.5rem;
   width: 100%;
-  padding: 3px var(--github-pull-text-inset);
+  padding: 3px var(--github-pull-text-inset) 3px calc(var(--github-pull-text-inset) - 2px);
   border: 0;
   border-inline-start: 2px solid transparent;
   background: none;
@@ -2337,7 +2338,7 @@
    sheets load in. */
 .github-pull-guide-steps .github-pull-guide-steps-heading {
   padding-block: 6px 2px;
-  padding-inline: calc(var(--github-pull-text-inset) + 2px);
+  padding-inline: var(--github-pull-text-inset);
 }
 .github-pull-guide-steps-members {
   margin: 0;
@@ -2387,8 +2388,14 @@
 .github-pull-guide-arrow {
   justify-content: center;
   min-width: var(--icon-btn-size);
-  min-height: var(--icon-btn-size);
+  min-block-size: var(--icon-btn-size);
   padding: 2px 6px;
+}
+.github-pull-guide-pager .btn:not([hidden]) {
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: var(--radius-tag);
+  text-align: start;
 }
 .github-pull-guide-arrow:disabled,
 .github-pull-guide-pager .btn:disabled {
@@ -2401,10 +2408,14 @@
   height: var(--icon-glyph);
 }
 .github-pull-guide-arrow-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-box: var(--text-box-trim);
 }
 .github-pull-guide-pager {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   margin-block: 1rem;
@@ -2431,12 +2442,34 @@
 /* A sentence in a card, under the bar or in what the bar folds. */
 .github-pull-guide-reference > p,
 .github-pull-guide-reference > .diff-file-body > p {
-  padding-inline: 10px;
+  padding: 8px 10px;
 }
 /* A step's excerpts sit inside its card at its text's inset, as a review comment's hunk
-   does. */
+   does. Omit the block when empty so prose-only steps keep symmetric bottom padding, and
+   strip redundant outer padding/margins on nested diff toolbars and terminal file cards
+   so the controls line up flush with the cards below them (mb-buex). */
 .github-pull-guide-references {
   padding: 0 var(--github-pull-text-inset) var(--content-padding-y);
+}
+.github-pull-guide-references:empty {
+  display: none;
+}
+.github-pull-guide-references .diff-toolbar {
+  padding: 0;
+  margin-block-end: 8px;
+}
+.github-pull-guide-references > .github-pull-guide-reference:first-child,
+.github-pull-guide-references > .diff-toolbar + .github-pull-guide-reference {
+  margin-top: 0;
+}
+.github-pull-guide-references > .github-pull-guide-reference:last-child {
+  margin-bottom: 0;
+}
+.github-pull-guide-document > .github-pull-guide-document-body > .diff-file:first-child {
+  margin-top: 0;
+}
+.github-pull-guide-document > .github-pull-guide-document-body > .diff-file:last-child {
+  margin-bottom: 0;
 }
 
 /* A file of another pull request names that pull request before its path, in a pull request

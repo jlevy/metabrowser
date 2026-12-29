@@ -7378,3 +7378,35 @@ def test_css_grids_never_use_last_baseline_alignment() -> None:
                 if re.search(r"\blast\s+baseline\b", val, re.IGNORECASE):
                     offenders.append(f"{name} {selector}: {prop}: {val}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_wrappable_buttons_never_fix_block_size() -> None:
+    """Buttons that can wrap text must never set a fixed `block-size` or `height` (`mb-buex`).
+
+    A fixed single-line height on `.btn` lets wrapped text (such as long Guided Review
+    pager step titles) spill outside the button's border box. `.btn` uses `min-block-size`
+    plus vertical padding so single-line buttons keep exact 26 px centered geometry while
+    multi-line buttons grow to enclose their text by construction. Any `.btn` variant that
+    pins a fixed height must declare `white-space: nowrap`.
+    """
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    btn = shell[".btn"]
+    assert "min-block-size" in btn, ".btn must set min-block-size, not fixed block-size"
+    assert "block-size" not in btn and "height" not in btn, (
+        f".btn must not fix block-size/height: {btn}"
+    )
+
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if "::" in selector or not re.search(r"\.btn\b", selector):
+                continue
+            fixed = [
+                prop
+                for prop in ("block-size", "height")
+                if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+            ]
+            if fixed and declarations.get("white-space") != "nowrap":
+                offenders.append(f"{name} {selector}: fixed {fixed} without white-space: nowrap")
+    assert not offenders, "\n".join(offenders)

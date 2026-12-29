@@ -1532,7 +1532,7 @@ Every button belongs to one role-specific primitive:
 
 | Role | Primitive |
 | --- | --- |
-| Labelled action | `.btn` |
+| Labelled action | `.btn` (uses `min-block-size` and vertical padding—never a fixed `block-size` without `white-space: nowrap`—so wrapped labels such as long Guided Review pager step names always stay enclosed inside the button border) |
 | Icon-only action | `.icon-btn` |
 | Filter value or filter menu | `.chip` and its variants, with `.chip-clear` the quiet reset ([Filter Controls](#filter-controls)) |
 | Exclusive choice among labelled values | `.chip-group[data-select="one"]` |
