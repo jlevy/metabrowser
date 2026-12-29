@@ -154,16 +154,16 @@ def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_d
     css = compile_fontset_css(hyper, manifest)
 
     assert 'font-family: "Atkinson Hyperlegible Next (mb cache)";' in css
-    assert 'font-family: "Noto Sans (mb cache, sans override)";' in css
-    assert 'font-family: "Noto Sans (mb cache, sans override, sidebar)";' in css
-    assert "size-adjust: 93.6%;" in css
+    assert 'font-family: "Radio Canada (mb cache, sans override)";' in css
+    assert 'font-family: "Radio Canada (mb cache, sans override, sidebar)";' in css
+    assert "size-adjust: 96.8%;" in css
     assert "unicode-range: U+0030-0039;" in css
     assert (
-        '--font-sans: "Noto Sans (mb cache, sans override)", '
+        '--font-sans: "Radio Canada (mb cache, sans override)", '
         '"Atkinson Hyperlegible Next (mb cache)",' in css
     )
     assert (
-        '--font-sans: "Noto Sans (mb cache, sans override, sidebar)", '
+        '--font-sans: "Radio Canada (mb cache, sans override, sidebar)", '
         '"Atkinson Hyperlegible Next (mb cache, sidebar)", var(--app-sans-system);' in css
     )
     assert 'font-family: "Gelasio (mb cache)";' in css

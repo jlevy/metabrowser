@@ -265,35 +265,35 @@ def _emit_math_text_blocks(
         sans_doc = f'{sel} .kpress{_KPRESS_MATH_NOT_OPT_OUT} [data-kpress-math-face="sans"]'
         sans_tip = f'{sel} .kpress-tooltip[data-kpress-math-text="prose"].kpress-tooltip-footnote'
         blocks.append(
-            f"{sans_doc} .katex,\n"
+            f"{sans_doc} {katex_not_opt_out},\n"
             f"{sans_tip} {katex_not_opt_out} {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, "Times New Roman", serif;\n'
             f"  font-weight: {w.sans_regular};\n"
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .mathnormal,\n"
+            f"{sans_doc} {katex_not_opt_out} .mathnormal,\n"
             f"{sans_tip} {katex_not_opt_out} .mathnormal {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Math, serif;\n'
             f"  font-style: italic;\n"
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .mathit,\n"
+            f"{sans_doc} {katex_not_opt_out} .mathit,\n"
             f"{sans_tip} {katex_not_opt_out} .mathit {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
             f"  font-style: italic;\n"
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .mathbf,\n"
+            f"{sans_doc} {katex_not_opt_out} .mathbf,\n"
             f"{sans_tip} {katex_not_opt_out} .mathbf {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
             f"  font-weight: {w.sans_bold};\n"
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .boldsymbol,\n"
+            f"{sans_doc} {katex_not_opt_out} .boldsymbol,\n"
             f"{sans_tip} {katex_not_opt_out} .boldsymbol {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Math, serif;\n'
             f"  font-style: italic;\n"
@@ -301,13 +301,13 @@ def _emit_math_text_blocks(
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .textrm,\n"
+            f"{sans_doc} {katex_not_opt_out} .textrm,\n"
             f"{sans_tip} {katex_not_opt_out} .textrm {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
             f"}}"
         )
         blocks.append(
-            f"{sans_doc} .katex .mainrm,\n"
+            f"{sans_doc} {katex_not_opt_out} .mainrm,\n"
             f"{sans_tip} {katex_not_opt_out} .mainrm {{\n"
             f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
             f"  font-style: normal;\n"

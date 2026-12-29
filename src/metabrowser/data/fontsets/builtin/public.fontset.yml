@@ -3,7 +3,7 @@ softschema:
 
 id: public
 label: Public
-description: Public Sans (Noto Sans numerals), Gelasio, and Google Sans Code (two-story g).
+description: Public Sans (Arimo numerals), Gelasio, and Google Sans Code (two-story g).
 delivery: cached
 
 roles:
@@ -14,10 +14,10 @@ roles:
     google_css: "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;1,300..700&display=swap"
     subsets: [latin]
     overrides:
-      - family: Noto Sans
+      - family: Arimo
         unicode_range: "U+0030-0039"
-        size_adjust: "101.3%"
-        google_css: "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
+        size_adjust: "105.1%"
+        google_css: "https://fonts.googleapis.com/css2?family=Arimo:ital,wght@0,400..700;1,400..700&display=swap"
         subsets: [latin]
   serif:
     family: Gelasio

@@ -64,9 +64,9 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert hyperlegible.roles.sans.family == "Atkinson Hyperlegible Next"
     assert len(hyperlegible.roles.sans.overrides) == 1
     ov = hyperlegible.roles.sans.overrides[0]
-    assert ov.family == "Noto Sans"
+    assert ov.family == "Radio Canada"
     assert ov.unicode_range == "U+0030-0039"
-    assert ov.size_adjust == "93.6%"
+    assert ov.size_adjust == "96.8%"
     assert hyperlegible.roles.serif.family == "Gelasio"
     assert hyperlegible.roles.serif.size_adjust == "97.6%"
     assert hyperlegible.roles.mono.family == "Google Sans Code"
@@ -78,9 +78,9 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert public.roles.sans.family == "Public Sans"
     assert len(public.roles.sans.overrides) == 1
     pub_ov = public.roles.sans.overrides[0]
-    assert pub_ov.family == "Noto Sans"
+    assert pub_ov.family == "Arimo"
     assert pub_ov.unicode_range == "U+0030-0039"
-    assert pub_ov.size_adjust == "101.3%"
+    assert pub_ov.size_adjust == "105.1%"
     assert public.roles.serif.family == "Gelasio"
     assert public.roles.serif.variable_weight is True
     assert public.roles.serif.size_adjust == "103.4%"
@@ -140,12 +140,12 @@ def test_role_summary_surfaces_families_overrides_features_and_edits() -> None:
         "mono": "SF Mono (system)",
     }
     assert format_fontset_role_summary(load_builtin_fontset("hyperlegible")) == {
-        "sans": "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)",
+        "sans": "Atkinson Hyperlegible Next (0–9: Radio Canada 96.8%)",
         "serif": "Gelasio (97.6%)",
         "mono": "Google Sans Code (93.3%; ss01; w390)",
     }
     assert format_fontset_role_summary(load_builtin_fontset("public")) == {
-        "sans": "Public Sans (0–9: Noto Sans 101.3%)",
+        "sans": "Public Sans (0–9: Arimo 105.1%)",
         "serif": "Gelasio (103.4%)",
         "mono": "Google Sans Code (98.8%)",
     }

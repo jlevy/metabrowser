@@ -117,7 +117,9 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
         "system": "system",
     }
     summaries = {item["id"]: item["roleSummary"] for item in payload["fontsets"]}
-    assert summaries["hyperlegible"]["sans"] == "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)"
+    assert (
+        summaries["hyperlegible"]["sans"] == "Atkinson Hyperlegible Next (0–9: Radio Canada 96.8%)"
+    )
     assert summaries["hyperlegible"]["serif"] == "Gelasio (97.6%)"
     assert summaries["hyperlegible"]["mono"] == "Google Sans Code (93.3%; ss01; w390)"
     assert summaries["plex"] == {
@@ -134,12 +136,12 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     shown_hyper = _run_metab(["font", "show", "hyperlegible"], env=env)
     assert shown_hyper.exit_code == 0, shown_hyper.stderr
     assert "Atkinson Hyperlegible Next" in shown_hyper.stdout
-    assert "Noto Sans [U+0030-0039, 93.6%]" in shown_hyper.stdout
+    assert "Radio Canada [U+0030-0039, 96.8%]" in shown_hyper.stdout
 
     shown_public = _run_metab(["font", "show", "public"], env=env)
     assert shown_public.exit_code == 0, shown_public.stderr
     assert "Public Sans" in shown_public.stdout
-    assert "Noto Sans [U+0030-0039, 101.3%]" in shown_public.stdout
+    assert "Arimo [U+0030-0039, 105.1%]" in shown_public.stdout
 
     valid_builtin = _run_metab(["font", "validate", "kpress", "--json"], env=env)
     assert valid_builtin.exit_code == 0

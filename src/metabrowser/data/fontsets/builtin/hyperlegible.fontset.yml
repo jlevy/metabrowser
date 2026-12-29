@@ -3,7 +3,7 @@ softschema:
 
 id: hyperlegible
 label: Hyperlegible
-description: Atkinson Hyperlegible Next (Noto Sans numerals), Gelasio, and Google Sans Code (ss01).
+description: Atkinson Hyperlegible Next (Radio Canada numerals), Gelasio, and Google Sans Code (ss01).
 delivery: cached
 
 roles:
@@ -14,10 +14,10 @@ roles:
     google_css: "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,200..800;1,200..800&display=swap"
     subsets: [latin]
     overrides:
-      - family: Noto Sans
+      - family: Radio Canada
         unicode_range: "U+0030-0039"
-        size_adjust: "93.6%"
-        google_css: "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
+        size_adjust: "96.8%"
+        google_css: "https://fonts.googleapis.com/css2?family=Radio+Canada:ital,wght@0,300..700;1,300..700&display=swap"
         subsets: [latin]
   serif:
     family: Gelasio
