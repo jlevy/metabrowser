@@ -52,6 +52,7 @@ async function main() {
     await browser.send("Page.navigate", { url: `${base}/view/doc.md` });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
     await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
+    await browser.waitFor("Boolean(document.querySelector('.kpress .kpress-prose'))", WAIT_MS);
 
     const initial = await browser.evaluate(`(() => {
       const root = document.documentElement;
@@ -62,6 +63,7 @@ async function main() {
       const rowLabel = sel?.closest("label")?.firstChild?.textContent?.trim() ?? "";
       const link = document.getElementById("app-fontset-css");
       const style = getComputedStyle(root);
+      const kpressHost = document.querySelector(".kpress");
       const readDetails = () => ({
         sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
         serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
@@ -75,6 +77,9 @@ async function main() {
         options: Array.from(sel?.options ?? []).map((o) => [o.value, o.textContent]),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
+        kpressLineHeight: kpressHost
+          ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
+          : "",
         details: readDetails(),
         fontSelectWidth: fontRect ? Math.round(fontRect.width) : 0,
         diffSelectWidth: diffRect ? Math.round(diffRect.width) : 0,
@@ -100,6 +105,7 @@ async function main() {
     );
     assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");
+    assert.equal(initial.kpressLineHeight, "1.5");
     assert.deepEqual(initial.details, {
       sans: "Source Sans 3",
       serif: "PT Serif",
@@ -129,13 +135,55 @@ async function main() {
     const notoState = await browser.evaluate(`(() => {
       const root = document.documentElement;
       const style = getComputedStyle(root);
+      const kpressHost = document.querySelector(".kpress");
       const link = document.getElementById("app-fontset-css");
+      const measureWrappedCodeGap = (proseMode) => {
+        const prev = root.getAttribute("data-prose-font");
+        if (proseMode) root.setAttribute("data-prose-font", proseMode);
+        else root.removeAttribute("data-prose-font");
+        const prose = document.querySelector(".kpress-prose");
+        const p = document.createElement("p");
+        p.style.width = "320px";
+        p.innerHTML =
+          "Wrap <code>prose_line_height</code> beside <code>--kpress-line-height-normal</code> " +
+          "and <code>mono_regular</code> plus <code>padding-block</code> across consecutive " +
+          "lines with <code>font-size-adjust</code> and <code>ss01</code> tokens.";
+        prose.appendChild(p);
+        const rects = Array.from(p.querySelectorAll("code"))
+          .flatMap((el) => Array.from(el.getClientRects()))
+          .filter((r) => r.width > 0 && r.height > 0);
+        const rows = [];
+        for (const r of rects) {
+          let row = rows.find((g) => Math.abs(g.mid - (r.top + r.bottom) / 2) < 6);
+          if (!row) {
+            row = { top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2 };
+            rows.push(row);
+          } else {
+            row.top = Math.min(row.top, r.top);
+            row.bottom = Math.max(row.bottom, r.bottom);
+          }
+        }
+        rows.sort((a, b) => a.top - b.top);
+        let minGap = Infinity;
+        for (let i = 1; i < rows.length; i++) {
+          minGap = Math.min(minGap, rows[i].top - rows[i - 1].bottom);
+        }
+        p.remove();
+        if (prev === null) root.removeAttribute("data-prose-font");
+        else root.setAttribute("data-prose-font", prev);
+        return { rows: rows.length, minGap };
+      };
       return {
         appFont: root.getAttribute("data-app-font"),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
+        kpressLineHeight: kpressHost
+          ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
+          : "",
         monoFeatures: style.getPropertyValue("--font-mono-features").trim(),
         cookie: document.cookie,
+        wrappedSerif: measureWrappedCodeGap("serif"),
+        wrappedSans: measureWrappedCodeGap("sans"),
         details: {
           sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
           serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
@@ -147,12 +195,27 @@ async function main() {
     assert.equal(notoState.appFont, "noto");
     assert(notoState.cssHref.startsWith("/api/fonts/fontsets/noto.css?v="), notoState.cssHref);
     assert.equal(notoState.weightMedium, "520");
+    assert.equal(
+      notoState.kpressLineHeight,
+      "1.6",
+      "fontset prose_line_height overrides KPress .kpress default",
+    );
     assert(notoState.monoFeatures.includes('"ss01" 1'), notoState.monoFeatures);
     assert(notoState.cookie.includes("metabrowser.interfaceFont=noto"), notoState.cookie);
+    assert(notoState.wrappedSerif.rows >= 3, JSON.stringify(notoState.wrappedSerif));
+    assert(
+      notoState.wrappedSerif.minGap >= 2.0,
+      `wrapped inline code gap too tight in serif prose: ${JSON.stringify(notoState.wrappedSerif)}`,
+    );
+    assert(notoState.wrappedSans.rows >= 3, JSON.stringify(notoState.wrappedSans));
+    assert(
+      notoState.wrappedSans.minGap >= 2.0,
+      `wrapped inline code gap too tight in sans prose: ${JSON.stringify(notoState.wrappedSans)}`,
+    );
     assert.deepEqual(notoState.details, {
       sans: "Noto Sans",
       serif: "Noto Serif",
-      mono: "Google Sans Code (ss01)",
+      mono: "Google Sans Code (ss01; w430)",
     });
 
     // 3. Edit weights in cached fonts/installed/noto.fontset.yml and reload -> new weight immediately active!

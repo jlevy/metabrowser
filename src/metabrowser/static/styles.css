@@ -7323,9 +7323,10 @@ code:not(pre *):not(.git-commit-sha) {
 
 /* Prose inline code keeps its tinted box; chrome inline code stays unboxed. */
 :is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
-  /* Keep the typographic baseline and center the background on the capital
-     letters. WebKit and Chrome showed the symmetric box about 1px low. */
-  padding-block: 0.15em 0.05em;
+  /* Keep the typographic baseline while leaving >=2.5px vertical clearance
+     between wrapped inline-code borders on tall-em-box webfont monos (measured
+     in headless Chrome at 15px prose across all 7 curated fontsets). */
+  padding-block: 0.08em 0.02em;
 }
 
 /* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex

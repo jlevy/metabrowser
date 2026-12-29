@@ -90,7 +90,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert noto_meta["roleSummary"] == {
         "sans": "Noto Sans",
         "serif": "Noto Serif",
-        "mono": "Google Sans Code (ss01)",
+        "mono": "Google Sans Code (ss01; w430)",
     }
 
     css_resp = client.get("/api/fonts/fontsets/noto.css")
@@ -98,6 +98,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert css_resp.headers["content-type"].startswith("text/css")
     assert f"/api/fonts/blobs/{digest}.woff2" in css_resp.text
     assert "--weight-medium: 520;" in css_resp.text
+    assert "--kpress-line-height-normal: 1.6;" in css_resp.text
     etag1 = css_resp.headers["etag"]
 
     # Matching If-None-Match returns 304 Not Modified.

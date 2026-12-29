@@ -57,12 +57,12 @@ status: 200
     "hyperlegible": {
       "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
       "serif": "Gelasio",
-      "mono": "Google Sans Code (ss01)"
+      "mono": "Google Sans Code (ss01; w430)"
     },
     "public": {
       "sans": "Public Sans (0\u20139: Noto Sans 101.3%)",
       "serif": "Gelasio",
-      "mono": "Google Sans Code"
+      "mono": "Google Sans Code (w440)"
     },
     "plex": {
       "sans": "IBM Plex Sans",
