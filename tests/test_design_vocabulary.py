@@ -1076,7 +1076,6 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
     for static_tag in (
         shell[".source-ref-selector-badge"],
-        github[".github-pull-label"],
         github[".github-pull-required"],
     ):
         assert (
@@ -1085,6 +1084,22 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         assert static_tag["border"] == "var(--chip-border) solid var(--border)"
         assert static_tag["padding"] == chip["padding"]
         assert static_tag["border-radius"] == "var(--radius-chrome)"
+    # Standard GitHub labels share `.file-header-badge` / `[ Open ]` geometry and bold weight,
+    # while `.github-pull-label-compact` fits dense overview wide rows (mb-fj2i).
+    gh_label = github[".github-pull-label"]
+    assert gh_label["block-size"] == "var(--badge-height)"
+    assert gh_label["padding"] == "0 var(--badge-padding-inline)"
+    assert gh_label["border"] == "var(--chip-border) solid var(--border)"
+    assert gh_label["border-radius"] == "var(--radius-chrome)"
+    assert gh_label["font-weight"] == "var(--weight-bold)"
+    assert gh_label["line-height"] == "calc(var(--badge-height) - 2 * var(--chip-border))"
+    gh_label_compact = github[".github-pull-label-compact"]
+    assert gh_label_compact["block-size"] == "var(--compact-chip-height)"
+    assert gh_label_compact["padding"] == "0 var(--compact-chip-padding-inline)"
+    assert (
+        gh_label_compact["line-height"]
+        == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    )
     assert pulse[".repo-pulse-topic"]["border-radius"] == "var(--radius-chrome)"
     table_ref = table[".table-ref"]
     assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"

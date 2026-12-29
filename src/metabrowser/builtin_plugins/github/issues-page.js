@@ -345,7 +345,7 @@ export function paintIssueWideRow(frame, initial, mb) {
       } else {
         labelsEl.hidden = false;
         const { visible, overflowCount, overflowTip } = partitionRowLabels(desc.labels);
-        const chips = visible.map((label) => labelChip(label));
+        const chips = visible.map((label) => labelChip(label, { compact: true }));
         if (overflowCount > 0) {
           const more = doc.createElement("span");
           more.className = "github-label-overflow";

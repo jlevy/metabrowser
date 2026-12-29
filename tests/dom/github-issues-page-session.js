@@ -9,6 +9,7 @@
 //
 // `github-issues-unanswered-session.js` opens the same page on a recorded clock.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -616,6 +617,14 @@ async function main() {
     const initialRowNumbers = collectByClass(container, "github-issue-wide-number").map(
       (el) => el.textContent,
     );
+    const wideLabelChips = collectByClass(container, "github-pull-label");
+    assert.ok(wideLabelChips.length > 0, "expected rendered wide-row issue label chips");
+    for (const chip of wideLabelChips) {
+      assert.ok(
+        chip.classList.contains("github-pull-label-compact"),
+        "paintIssueWideRow must render compact .github-pull-label-compact chips",
+      );
+    }
     const overflowBadge =
       collectByClass(container, "github-label-overflow")[0]?.textContent ?? null;
 

@@ -487,22 +487,33 @@
   min-width: 0;
   overflow: hidden;
 }
-/* A name the pull request carries, not a filter: the tag corner, not a chip's pill. A label
-   without a color GitHub gave is this neutral chip. Center its capital band as for a file
-   header badge. The line height fills the inner box on engines without text-box. */
+/* A name the pull request, issue, or stack carries, not a filter: shares the exact box,
+   padding, weight, corners, and capital-band centering of `.file-header-badge` /
+   `.github-pull-badge` (`--badge-height`, `--badge-padding-inline`, `--weight-bold`,
+   `--radius-chrome`), while `[data-color]` paints GitHub's filled color formula (`mb-fj2i`).
+   Dense overview wide rows (`.github-pull-wide-labels`) opt into `.github-pull-label-compact`
+   (`--compact-chip-height`), mirroring `.file-header-badge` vs `.file-header-badge-compact`. */
 .github-pull-label {
   display: inline-block;
   flex: none;
-  block-size: var(--compact-chip-height);
-  padding: 0 var(--compact-chip-padding-inline);
+  block-size: var(--badge-height);
+  padding: 0 var(--badge-padding-inline);
   border: var(--chip-border) solid var(--border);
   border-radius: var(--radius-chrome);
   color: var(--muted);
+  font-family: var(--font-sans);
+  font-size-adjust: none;
   font-size: var(--ui-small-font-size);
-  font-weight: var(--weight-normal);
-  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  font-weight: var(--weight-bold);
+  line-height: calc(var(--badge-height) - 2 * var(--chip-border));
+  white-space: nowrap;
   align-content: center;
   text-box: var(--text-box-trim);
+}
+.github-pull-label-compact {
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
 }
 /* A label GitHub gave a color is painted as github.com paints it, in our chip's box: the
    formula of github.com's own label stylesheets (its global .hx_IssueLabel and Primer

@@ -375,11 +375,15 @@ export function labelColorProperties(color) {
  * Build a colored GitHub label chip with optional description tooltip.
  *
  * @param {PullLabel} label
+ * @param {{ compact?: boolean }} [options]
  * @returns {HTMLElement}
  */
-export function labelChip(label) {
+export function labelChip(label, options) {
+  const compact = options?.compact === true;
   /** @type {Record<string, string>} */
-  const attributes = { class: "github-pull-label" };
+  const attributes = {
+    class: compact ? "github-pull-label github-pull-label-compact" : "github-pull-label",
+  };
   if (label.color !== null && label.style !== null) {
     attributes["data-color"] = label.color;
     attributes.style = label.style;
