@@ -37,32 +37,32 @@ status: 200
   "default": "kpress",
   "ids": [
     "kpress",
-    "hyperlegible",
-    "noto",
     "public",
     "hanken",
+    "hyperlegible",
+    "noto",
     "plex",
     "system"
   ],
   "statuses": {
     "kpress": "not_cached",
-    "hyperlegible": "not_cached",
-    "noto": "not_cached",
     "public": "not_cached",
     "hanken": "not_cached",
+    "hyperlegible": "not_cached",
+    "noto": "not_cached",
     "plex": "not_cached",
     "system": "system"
   },
   "roleSummary": {
-    "hyperlegible": {
-      "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
-      "serif": "Gelasio",
-      "mono": "Google Sans Code (ss01; w430)"
-    },
     "public": {
       "sans": "Public Sans (0\u20139: Noto Sans 101.3%)",
-      "serif": "Gelasio",
-      "mono": "Google Sans Code (w440)"
+      "serif": "Gelasio (103.4%)",
+      "mono": "Google Sans Code (98.8%; w450)"
+    },
+    "hyperlegible": {
+      "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
+      "serif": "Gelasio (97.6%)",
+      "mono": "Google Sans Code (93.3%; ss01; w460)"
     },
     "plex": {
       "sans": "IBM Plex Sans",
@@ -86,7 +86,7 @@ $ grep -E '^(api:|status:|/\* Compiled|  --font-mono-features:|  --weight-medium
 api: /api/fonts/fontsets/noto.css
 status: 200
 /* Compiled fontset: noto */
-  --weight-medium: 520;
+  --weight-medium: 500;
   --font-mono-features: "liga" 0, "calt" 0, "ss01" 1;
 ? 0
 ```

@@ -77,10 +77,10 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert body["default"] == "kpress"
     assert [item["id"] for item in body["fontsets"]][:7] == [
         "kpress",
-        "hyperlegible",
-        "noto",
         "public",
         "hanken",
+        "hyperlegible",
+        "noto",
         "plex",
         "system",
     ]
@@ -89,15 +89,16 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert noto_meta["etag"]
     assert noto_meta["roleSummary"] == {
         "sans": "Noto Sans",
-        "serif": "Noto Serif",
-        "mono": "Google Sans Code (ss01; w430)",
+        "serif": "Noto Serif (w380)",
+        "mono": "Google Sans Code (ss01; w410)",
     }
 
     css_resp = client.get("/api/fonts/fontsets/noto.css")
     assert css_resp.status_code == 200
     assert css_resp.headers["content-type"].startswith("text/css")
     assert f"/api/fonts/blobs/{digest}.woff2" in css_resp.text
-    assert "--weight-medium: 520;" in css_resp.text
+    assert "--weight-medium: 500;" in css_resp.text
+    assert "--mb-prose-body-weight: 380;" in css_resp.text
     assert "--kpress-line-height-normal: 1.6;" in css_resp.text
     etag1 = css_resp.headers["etag"]
 
@@ -108,7 +109,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     # Live-edit weight in fonts/installed/noto.fontset.yml -> instant new ETag & CSS, no restart!
     inst = installed_fontset_path(cache_dir, "noto")
     inst.write_text(
-        inst.read_text(encoding="utf-8").replace("sans_medium: 520", "sans_medium: 615"),
+        inst.read_text(encoding="utf-8").replace("sans_medium: 500", "sans_medium: 615"),
         encoding="utf-8",
     )
     edited_resp = client.get("/api/fonts/fontsets/noto.css", headers={"If-None-Match": etag1})
@@ -120,7 +121,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     inst.write_text("id: noto\nweights: [broken\n", encoding="utf-8")
     fallback_resp = client.get("/api/fonts/fontsets/noto.css")
     assert fallback_resp.status_code == 200
-    assert "--weight-medium: 520;" in fallback_resp.text
+    assert "--weight-medium: 500;" in fallback_resp.text
 
 
 def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(

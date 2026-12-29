@@ -94,14 +94,14 @@ async function main() {
       initial.options.slice(0, 7),
       [
         ["kpress", "KPress"],
-        ["hyperlegible", "Hyperlegible"],
-        ["noto", "Noto"],
         ["public", "Public"],
         ["hanken", "Hanken"],
+        ["hyperlegible", "Hyperlegible"],
+        ["noto", "Noto"],
         ["plex", "Plex"],
         ["system", "System"],
       ],
-      "dropdown exposes KPress, Hyperlegible, Noto, Public, Hanken, Plex, and System in order",
+      "dropdown exposes KPress, Public, Hanken, Hyperlegible, Noto, Plex, and System in order",
     );
     assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");
@@ -128,7 +128,7 @@ async function main() {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
     await browser.waitFor(
-      `getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim() === "520"`,
+      `getComputedStyle(document.documentElement).getPropertyValue("--mb-prose-body-weight").trim() === "380"`,
       WAIT_MS,
     );
 
@@ -177,6 +177,7 @@ async function main() {
         appFont: root.getAttribute("data-app-font"),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
+        proseBodyWeight: style.getPropertyValue("--mb-prose-body-weight").trim(),
         kpressLineHeight: kpressHost
           ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
           : "",
@@ -194,7 +195,8 @@ async function main() {
 
     assert.equal(notoState.appFont, "noto");
     assert(notoState.cssHref.startsWith("/api/fonts/fontsets/noto.css?v="), notoState.cssHref);
-    assert.equal(notoState.weightMedium, "520");
+    assert.equal(notoState.weightMedium, "500");
+    assert.equal(notoState.proseBodyWeight, "380");
     assert.equal(
       notoState.kpressLineHeight,
       "1.6",
@@ -214,13 +216,13 @@ async function main() {
     );
     assert.deepEqual(notoState.details, {
       sans: "Noto Sans",
-      serif: "Noto Serif",
-      mono: "Google Sans Code (ss01; w430)",
+      serif: "Noto Serif (w380)",
+      mono: "Google Sans Code (ss01; w410)",
     });
 
     // 3. Edit weights in cached fonts/installed/noto.fontset.yml and reload -> new weight immediately active!
     const beforeYaml = fs.readFileSync(notoYamlPath, "utf8");
-    const editedYaml = beforeYaml.replace("sans_medium: 520", "sans_medium: 610");
+    const editedYaml = beforeYaml.replace("sans_medium: 500", "sans_medium: 610");
     assert.notEqual(editedYaml, beforeYaml);
     fs.writeFileSync(notoYamlPath, editedYaml, "utf8");
 
