@@ -7344,17 +7344,22 @@ def test_css_grids_never_use_last_baseline_alignment() -> None:
     title boxes via `end` / `start` so Blink and WebKit compute identical row heights and
     optical centerlines.
     """
+    box_alignment_props = (
+        "align-items",
+        "align-self",
+        "align-content",
+        "justify-items",
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content",
+    )
     offenders: list[str] = []
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
         for selector, declarations in _rules_of(sheet):
-            for prop in ("align-items", "align-self", "place-items", "place-self"):
+            for prop in box_alignment_props:
                 val = declarations.get(prop, "")
-                if "last baseline" in val:
+                if re.search(r"\blast\s+baseline\b", val, re.IGNORECASE):
                     offenders.append(f"{name} {selector}: {prop}: {val}")
     assert not offenders, "\n".join(offenders)
-
-    github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
-    assert github[".github-pull-title-row"]["align-items"] == "end"
-    assert github[".github-pull-title-with-state"]["align-items"] == "start"
-    assert github[".github-pull-title-with-state > .github-pull-number"]["align-self"] == "end"

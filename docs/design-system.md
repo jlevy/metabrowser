@@ -727,8 +727,11 @@ Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
 `issue-page.js`) wrap their heading and `.view-header-end` together in
 `.github-pull-title-row`, anchoring the leading state icon to line 1’s x-height
 centerline and the trailing View on GitHub split button to the title’s last line’s
-x-height centerline via `align-items: last baseline` and a title-font strut, matching
-file and folder view headers across both font sets.
+x-height centerline via `align-items: end` (`align-items: start` on
+`.github-pull-title-with-state` and `align-self: end` on `.github-pull-number`) over
+equal-line-height title boxes and a title-font strut, matching file and folder view
+headers across both font sets while avoiding CSS Grid `last baseline` (which collapses
+multi-line clamped grid tracks in WebKit).
 The title is as tall as its own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
