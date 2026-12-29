@@ -186,11 +186,13 @@ def compile_fontset_css(
     sans_stack = role_stack("sans")
     serif_stack = role_stack("serif")
     mono_stack = role_stack("mono")
-    sidebar_stack = (
-        f'"{_scoped_family(fontset.id, "sidebar-sans")}", {fontset.roles.sans.fallback}'
-        if faces_by_role["sans"]
-        else sans_stack
-    )
+    sidebar_stack: str | None = None
+    if faces_by_role["sans"]:
+        sidebar_stack = f'"{_scoped_family(fontset.id, "sidebar-sans")}", var(--app-sans-system)'
+    elif fontset.id == "clean":
+        # Offline Clean falls back to KPress's bundled Source Sans 3 registered in the
+        # shell with font-display: optional so a late font response causes zero CLS.
+        sidebar_stack = '"Metabrowser Sidebar Sans", var(--app-sans-system)'
     numerals = (
         "proportional-nums" if fontset.features.numerals == "proportional" else "tabular-nums"
     )
@@ -247,11 +249,13 @@ def compile_fontset_css(
         f"}}"
     )
 
-    if faces_by_role["sans"]:
+    if sidebar_stack is not None:
         blocks.append(
-            f"{sel} .tree-pane,\n"
+            f"{sel} .tree-pane\n"
+            f"  > :where(.app-header, .nav-tab-bar, .nav-source-ref, [data-nav-toolbar], .nav-metadata-band),\n"
             f"{sel} .tree-pane #tab-files {{\n"
             f"  --font-sans: {sidebar_stack};\n"
+            f"  font-family: var(--font-sans);\n"
             f"}}"
         )
 

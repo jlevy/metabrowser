@@ -44,12 +44,17 @@ def test_clean_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() -
     assert "/api/fonts/blobs/" in css
     assert 'font-family: "MB-clean-sans";' in css
     assert 'font-family: "MB-clean-sidebar-sans";' in css
+    assert '--font-sans: "MB-clean-sidebar-sans", var(--app-sans-system);' in css
     assert "font-display: optional;" in css
     assert 'html[data-app-font="clean"]' in css
     assert "--weight-normal: 400;" in css
     assert "--mb-sans-light-weight: 410;" in css
     # Clean emits no custom H1-H6 rules so stock KPress heading styles remain untouched.
     assert ".kpress-prose h2" not in css
+
+    # Uncached Clean still scopes the sidebar to the optional-display KPress fallback alias.
+    offline_css = compile_fontset_css(clean, None)
+    assert '--font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);' in offline_css
 
 
 def test_system_compiled_css_has_zero_font_faces() -> None:
