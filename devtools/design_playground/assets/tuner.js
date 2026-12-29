@@ -1775,13 +1775,15 @@
     }
     monoSa = Math.min(112, Math.max(88, Math.round(monoSa * 10) / 10));
 
-    // 2. Uniform 0.935x inline monospace height & KPress-normalized all-caps label scale.
-    const inlineScaleRaw = 0.935 * (monoSa / 100) * (xH(pMono) / sansX);
+    // 2. Uniform 0.92x inline monospace height & KPress-normalized all-caps label scale.
+    const inlineScaleRaw = 0.92 * (monoSa / 100) * (xH(pMono) / sansX);
     const inlineScale = Math.min(1.15, Math.max(0.75, Math.round(inlineScaleRaw * 200) / 200));
     const labelCapsRaw = 0.66 / Number(pSans.capHeight || sansA);
     const labelCaps = Math.min(1.1, Math.max(0.85, Math.round(labelCapsRaw * 100) / 100));
 
     // 3. Solve regular + uniform emboldening weights (0.90x / 1.00x / 1.22x / 1.58x).
+    // Match mono in em-relative stem proportion (not divided by inlineScale) so scaled-down
+    // inline code pills keep balanced optical grayness beside surrounding sans prose.
     const solveVarW = (prof, targetEmStem) => {
       const lo = Math.max(200, Number(prof.wMin || 400));
       const hi = Math.min(900, Number(prof.wMax || 700));
@@ -1796,7 +1798,6 @@
       return Math.min(hi, Math.max(lo, Math.round(w / 10) * 10));
     };
 
-    const effInlineEm = inlineScale * (sansX / xH(pMono));
     state.serifSizeAdjust = serifSa;
     state.monoSizeAdjust = monoSa;
     state.inlineCodeScale = inlineScale;
@@ -1808,8 +1809,8 @@
     state.proseBody = pSerif.vf ? solveVarW(pSerif, sansStem / (serifSa / 100)) : 400;
     state.proseHeading = state.proseBody;
     state.proseBold = solveVarW(pSerif, (sansStem * 1.58) / (serifSa / 100));
-    state.monoBody = pMono.vf ? solveVarW(pMono, sansStem / effInlineEm) : 400;
-    state.monoBold = solveVarW(pMono, (sansStem * 1.58) / effInlineEm);
+    state.monoBody = pMono.vf ? solveVarW(pMono, sansStem) : 400;
+    state.monoBold = solveVarW(pMono, sansStem * 1.58);
 
     syncDrawerInputs();
     applyState();

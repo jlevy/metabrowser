@@ -361,8 +361,8 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.roles.mono.size_adjust == "98.8%"
                     assert round_tripped.sizes.label_caps_scale == 0.91
                     assert round_tripped.sizes.prose_line_height == 1.58
-                    assert round_tripped.sizes.inline_code_scale == 0.935
-                    assert round_tripped.weights.mono_regular == 450
+                    assert round_tripped.sizes.inline_code_scale == 0.92
+                    assert round_tripped.weights.mono_regular == 400
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
                     assert ov.family == "Noto Sans"
