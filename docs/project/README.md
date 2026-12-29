@@ -101,6 +101,13 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Structured events model, event subsumption, infinite-scrolling feed, and overview highlights](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
+  draft plan (`mb-o1k5`) upgrading `/api/updates`, the root `Activity`/`Events` tab, and
+  Overview’s `Recent Activity` panel with a complete verb-first event taxonomy,
+  deterministic higher-level event subsumption (stacks landed/opened, releases subsuming
+  tags, PRs subsuming branch creation/deletion and merge commits) with pre-collapsed
+  `Associated events` disclosures, virtualized infinite scrolling with snapshot-anchored
+  multi-span cursors, and milestone-focused Overview highlights
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
