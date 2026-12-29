@@ -5,7 +5,7 @@ title: Pulls tab, pull request page, and commit page
 kind: epic
 status: in_progress
 priority: 2
-version: 91
+version: 92
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/506
@@ -179,10 +179,11 @@ child_order_hints:
   - is-01maz4cs91719b3heyq92be6zk
   - is-01mazkxfvmx5wyjx3jcwmf5dzn
   - is-01mazpefgcrh4zhhdh3qzgqft4
+  - is-01mazrz6k44482h7n1ss2ff495
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:37.632Z
-updated_at: 2026-12-29T01:25:44.075Z
+updated_at: 2026-12-29T02:09:49.155Z
 started_at: 2026-11-29T21:54:38.222Z
 extensions:
   linear:
