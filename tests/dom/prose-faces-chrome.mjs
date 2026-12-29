@@ -245,6 +245,10 @@ const MARK = `async (probes, waitMs, pollMs) => {
             "chrome-block",
           ),
           bodyPreEx: xHeight(commitBodyPre),
+          bodyPreEncEx: xHeight(commitBodyPre.parentElement),
+          bodyPreEncSize: Number.parseFloat(
+            getComputedStyle(commitBodyPre.parentElement).fontSize,
+          ),
           diffLineEx: xHeight(commitDiffLine),
           sha: {
             fontFamily: getComputedStyle(commitSha).fontFamily,
@@ -790,7 +794,8 @@ async function main() {
               (set === "clean" || cc.sansMatchesToken
                 ? Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05
                 : Math.abs(
-                    cc.bodyPreEx * (cc.fontSansExHeight / (cc.chromeBodyEx / 14)) - cc.diffLineEx,
+                    cc.bodyPreEx * (cc.fontSansExHeight / (cc.bodyPreEncEx / cc.bodyPreEncSize)) -
+                      cc.diffLineEx,
                   ) <= 0.05);
             check(
               `${where}: commit body code block and diff lines below it match within 0.05 px`,
