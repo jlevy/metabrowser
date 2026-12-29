@@ -302,19 +302,31 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
-The shell’s font preload and stylesheet follow the active interface fontset
-(`src/metabrowser/fonts/routes.py` and `src/metabrowser/static/fontset-switch.js`).
-Metabrowser ships three curated fontsets (`clean` as the default, `system`, and `noto`),
-compiled deterministically into `/api/fonts/fontsets/<id>.css?v=<etag>` and serving
-cached `.woff2` binaries exclusively from same-origin `/api/fonts/blobs/<sha256>.woff2`.
-`clean` preloads its cached sans face (or KPress’s bundled same-origin Source Sans 3
-when uncached), `noto` pulls Noto Sans, Noto Serif, and Google Sans Code (with OpenType
-`ss01` single-story `g` and an alternating roman/italic heading ladder), and `system`
-uses platform-native faces with no preload or network requests.
+The shell’s font preload, Settings `Fontset` chooser, and compiled stylesheet follow the
+active interface fontset (`src/metabrowser/fonts/routes.py`,
+`src/metabrowser/fonts/css.py`, and `src/metabrowser/static/fontset-switch.js`).
+Metabrowser ships four curated fontsets in fixed menu order (`kpress` as the default,
+`hyperlegible`, `noto`, and `system`), compiled deterministically into
+`/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
+from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
+the typeface’s original family name with an explicit cache tag — `"<Family> (mb cache)"`
+for primary roles, `"<Family> (mb cache, sidebar)"` for `font-display: optional` sidebar
+faces, and `"<Family> (mb cache, <role> override)"` for role glyph overrides — with
+automatic role disambiguation when two roles share a family, so DevTools font inspection
+always identifies both the real typeface and its local cache origin.
+A role may declare `overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`,
+and `feature_settings`) whose prepended `@font-face` rules substitute specific glyph
+ranges cleanly: `hyperlegible` pairs Atkinson Hyperlegible Next, Gelasio, and Google
+Sans Code (`ss01`) with a `Noto Sans` `U+0030-0039` (`size-adjust: 93.6%`) override so
+its `0` aligns with Google Sans Code instead of Atkinson’s reverse-slashed zero.
+`kpress` preloads its cached primary sans face (or KPress’s bundled same-origin Source
+Sans 3 when uncached), `noto` pulls Noto Sans, Noto Serif, and Google Sans Code (with
+OpenType `ss01` single-story `g` and an alternating roman/italic heading ladder), and
+`system` uses platform-native faces with no preload or network requests.
 A preload fetches a face even when the selected CSS stack never uses it, so the shell
 reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, Clean, System, Noto, and unrecognized preferences.
+head for default, KPress, Hyperlegible, Noto, System, and unrecognized preferences.
 
 ### Serif Is for Documents
 
@@ -1049,7 +1061,7 @@ Document tokens live on `:root`.
 | --- | --- |
 | `--doc-max-chars` | the reader’s setting; the menu writes it, the pre-paint script seeds it |
 | `--doc-char-advance` | average glyph advance per em for the current reading face |
-| `--sans-char-advance` | the calibrated advance of the clean sans |
+| `--sans-char-advance` | the calibrated advance of the KPress sans |
 | `--doc-measure` | the resolved length: base × chars × advance |
 
 `--doc-measure` converts the character setting to a length once.
@@ -3272,7 +3284,7 @@ adjacent text trims with `var(--text-box-trim)` so icon ink center and text capi
 center coincide. `tests/test_text_icons_chrome.py` and
 `tests/test_badge_alignment_chrome.py` verify true `getBBox()` SVG ink centers against
 text capital centers (and x-height centers in untrimmed prose) in Chrome across both
-themes and both font sets (`clean` and `system`). In the sidebar header (`.app-header`),
+themes and both fontsets (`kpress` and `system`). In the sidebar header (`.app-header`),
 the source mark’s ink, the Info button, the Settings gear (grouped on the left beside
 Info), Refresh, and Cloud Status (grouped on the right) all share the header’s single
 flex centerline with no per-kind CSS translates, because each source-kind glyph carries

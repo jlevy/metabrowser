@@ -578,7 +578,7 @@ def _font_pull_all(sandbox: _Sandbox) -> str:
     font_cache = sandbox.root / "font-cache"
     font_cache.mkdir(mode=0o700)
     write_font_cache_file(font_cache, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
-    for fontset_id in ("clean", "noto"):
+    for fontset_id in ("kpress", "hyperlegible", "noto"):
         fs = load_builtin_fontset(fontset_id)
         raw = WOFF2_MAGIC + f"contract-{fontset_id}".encode()
         digest = hashlib.sha256(raw).hexdigest()
