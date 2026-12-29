@@ -52,8 +52,8 @@ This plan sequences three foundational design-system and presentation cleanups (
    (`mb.mountInfiniteScrollSentinel`), converts all remaining manual-pagination lists to
    automatic scroll-triggered loading, adds a structural test gate banning manual
    list-pagination buttons outside huge-file raw partial-content bounds, and elevates
-   all three Phase 0 rules into `docs/design-system.md`’s top-level **Principles**
-   section.
+   all four foundational design rules (Principles 7–10) into `docs/design-system.md`’s
+   top-level **Principles** section.
 4. **Phases 1–3: Structured Events model, deterministic subsumption, infinite scrolling,
    and high-signal Overview highlights.** Metabrowser already composes local Git history
    and cached GitHub data into `/api/updates`, powering the root `Activity` (`Y`) tab
@@ -105,7 +105,7 @@ All design decisions across Phase 0 and Phases 1–3 are resolved and recorded i
   SDK scroll-sentinel helper (`mb.mountInfiniteScrollSentinel`), convert the Network
   Events dropdown / Event Log, `/pulls` and `/issues` overview pages, Issues sidebar,
   Contributors directory, Agent session logs, and expanded Pulse releases list to
-  auto-fetch on scroll, enforce the rule via static gate, and add Principles 7–9 to
+  auto-fetch on scroll, enforce the rule via static gate, and add Principles 7–10 to
   `docs/design-system.md`.
 - **Deliver true virtualized infinite scrolling (Phases 1–2).** Replace the
   `"Showing 50 items"` manual stop on the Activity/Events tab with automatic
@@ -289,7 +289,7 @@ None of those six explicitly forbids manual `"Show more"` pagination, inline
 `"Refreshing…"` prose, or divergent cross-density entity renderers, which is why each
 issue had to be caught by hand.
 
-Phase 0 promotes three companion principles directly into `docs/design-system.md`’s
+Phase 0 promotes four companion principles directly into `docs/design-system.md`’s
 top-level **Principles** list—each paired with its enforcing `make verify` gate so
 future contributors and agents never need to be reminded:
 
@@ -323,6 +323,20 @@ future contributors and agents never need to be reminded:
   full detail pages) without data loss.
   *(Enforced by `tests/test_github_entity_presentation.py` and single-source verb parity
   tests.)*
+- **Principle 10: Hold geometry steady and encode essential state on more than one
+  channel.** Never signal a state change by shifting font size, weight, spacing, or
+  border geometry (for example, bolding a selected chooser option so sibling labels jump
+  on selection), and never rely on color alone.
+  Pair at least two quiet, stable visual cues for every essential state difference—such
+  as a surface/ink change paired with a pre-budgeted checkmark in single-choice and
+  multi-choice controls, or a distinct completion mark paired with semantic hue and
+  shape in state icons (for example, the merged PR icon’s purple merge glyph plus an
+  upper-right checkmark, mirroring the closed PR icon’s upper-right `×` and the
+  completed issue icon’s checkmark)—so essential state is unmistakable, accessible on
+  monochrome displays and to readers with color-vision impairments, and free of
+  superfluous variation.
+  *(Enforced by chooser weight/layout and badge/icon contract checks in
+  `tests/test_design_vocabulary.py` and Chrome layout regression tests.)*
 
 ### Phase 0A: Loading States Are Shapes, Not Sentences (Structural Gate)
 
@@ -960,9 +974,9 @@ high-signal milestone digest:
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
-| **Phase 0A: Loading compliance and AST gate** | `tests/test_loading_states.py`, `tests/dom/reader-message-literals.mjs`, `static/plugin-sdk-views.js`, `static/app.js`, `static/revision-ages.js`, `static/source-freshness.js`, `static/search-palette.js`, `static/health-status.js`, `github/github-list-chrome.js`, `github/issue-page.js`, `github/issues-panel.js`, `github/pull-page.js`, `github/pull-files-view.js`, `agents/home.js`, `agents/home-model.js`, `agents/session.js`, `docs/design-system.md` | Replace all visible inline loading/refreshing/fetching status text with design-system shapes or breathing factual content; narrow `renderIndexProgress` and `treeLazyLoadingHtml`; enforce zero visible progressive-status text via TypeScript AST gate. |
+| **Phase 0A: Loading compliance, AST gate, and merged PR check glyph** | `tests/test_loading_states.py`, `tests/dom/reader-message-literals.mjs`, `static/plugin-sdk-views.js`, `static/app.js`, `static/revision-ages.js`, `static/source-freshness.js`, `static/search-palette.js`, `static/health-status.js`, `github/github-list-chrome.js`, `github/issue-page.js`, `github/issues-panel.js`, `github/pull-page.js`, `github/pull-files-view.js`, `github/pull-state.js`, `agents/home.js`, `agents/home-model.js`, `agents/session.js`, `docs/design-system.md`, `docs/design-system-icons.md` | Replace all visible inline loading/refreshing/fetching status text with design-system shapes or breathing factual content; narrow `renderIndexProgress` and `treeLazyLoadingHtml`; enforce zero visible progressive-status text via TypeScript AST and HTML template gate; add upper-right checkmark to `gitMerge` (`pull-state.js`) in `--github-pull-merged` purple. |
 | **Phase 0B: Unified Issue and PR presentation** | `github/entity-presentation.js` *(new)*, `github/github-list-chrome.js`, `github/issues-panel.js`, `github/issues-page.js`, `github/issue-page.js`, `github/pulls-panel.js`, `github/pulls-page.js`, `github/pull-page.js`, `github/styles.css`, `tests/test_github_entity_presentation.py` *(new)*, `docs/design-system.md` | Single canonical `GitHubEntityDescriptor`, unified `pullCommentsCount`, shared `renderCommentTally` (Lucide `message-square` glyph and tabular numeral), consistent 4-density rendering (nav head, overview row, detail header and sticky bar, events row), and structural parity tests. |
-| **Phase 0C: Automatic scroll pagination and principles** | `static/plugin-sdk-views.js`, `static/types.d.ts`, `event_log/event-log-views.js`, `github/github-list-chrome.js`, `github/issues-panel.js`, `folder/contributors-view.js`, `agents/session.js`, `folder/pulse-view.js`, `tests/test_design_vocabulary.py`, `docs/design-system.md` | Shared `mb.mountInfiniteScrollSentinel` SDK primitive, conversion of all six remaining manual `"Show more"` / `"Load more"` lists (starting with Network Events dropdown / Event Log), AST gate banning manual list-pagination buttons, and top-level Principles 7–9 in `docs/design-system.md`. |
+| **Phase 0C: Automatic scroll pagination and principles** | `static/plugin-sdk-views.js`, `static/types.d.ts`, `event_log/event-log-views.js`, `github/github-list-chrome.js`, `github/issues-panel.js`, `folder/contributors-view.js`, `agents/session.js`, `folder/pulse-view.js`, `tests/test_design_vocabulary.py`, `docs/design-system.md` | Shared `mb.mountInfiniteScrollSentinel` SDK primitive, conversion of all six remaining manual `"Show more"` / `"Load more"` lists (starting with Network Events dropdown / Event Log), AST gate banning manual list-pagination buttons, and top-level Principles 7–10 in `docs/design-system.md`. |
 | **Wire models and verb table** | `src/metabrowser/updates/models.py`, `src/metabrowser/updates/verbs.py` *(new)*, `src/metabrowser/updates/registry.py` | Extend `CANONICAL_UPDATE_KINDS` (`stack-merged`, `stack-opened`, `ready-for-review`); add `EventTier`, `EventRow.associated`, `associated_count`, `associated_truncated`, `tier`, `verb`, `UpdatesResponse.anchored_now`, `raw_counts_by_kind`; add pairing fields on `UpdateChange`. |
 | **Subsumption and multi-span paging** | `src/metabrowser/updates/subsumption.py` *(new)*, `src/metabrowser/updates/clump.py`, `src/metabrowser/updates/composer.py`, `src/metabrowser/updates/sources.py`, `src/metabrowser/updates/routes.py` | Pure deterministic R1–R6 subsumption engine; `grouped=1\|0` query parameter; `v2` span-continuation cursor for multi-span `CommitsUpdateSource` paging past `UPDATES_COMMITS_CAP`; `anchored_now` response field; `/api/updates/item` resolution for expanded `associated` events on `EventRow`. |
 | **GitHub update sources** | `src/metabrowser/builtin_plugins/github/activity.py` | Normalize `PullRequestReviewCommentEvent` and `PullRequestEvent` `ready_for_review`; enrich `IssuesUpdateSource` `issue-closed` closer actor from `IssuesEvent`; enable `include_stacks=True` in `_SharedUpdatesSnapshot`; remove baked-in verbs from emitted `title` strings. |
@@ -1036,7 +1050,13 @@ Phase 0 prerequisites before the Events model changes.
     `tests/dom/reader-message-literals.mjs` to AST-scan all progressive status verbs in
     visible text sinks across JS and HTML templates with an empty debt allowlist (`{}`)
     and negative probes.
-  - [ ] Add Principles 7–9 to `docs/design-system.md`’s top-level **Principles** list
+  - [ ] Add a crisp upper-right checkmark stroke (matching the `[14..21, 3..9]`
+    upper-right slot of `gitPullRequestClosed`’s `×` and inheriting
+    `--github-pull-merged` purple) to `gitMerge` in
+    `src/metabrowser/builtin_plugins/github/pull-state.js` (and any mirrored activity
+    glyph) and update `docs/design-system-icons.md`, making merged completion
+    unmistakably distinct from unmerged closed PRs per Principle 10.
+  - [ ] Add Principles 7–10 to `docs/design-system.md`’s top-level **Principles** list
     and clarify “Loading States Are Shapes, Not Sentences” and “Refreshing Content” so
     synthetic `"Refreshing…"` text is explicitly forbidden and the AST gate is cited.
 - [ ] **Phase 0B: Canonical Issue and Pull Request presentation model**

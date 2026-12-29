@@ -109,12 +109,12 @@ Implementation, review, and measurement work currently tracked.
   icon/tally cues across nav, overview, detail headers, and events; 0C: replacing manual
   `"Show more"` / `"Load more"` pagination buttons—including the Network Events
   dropdown, `/pulls`, `/issues`, Issues sidebar, Contributors, and Agent sessions—with a
-  shared `mb.mountInfiniteScrollSentinel` primitive, static gate, and top-level
-  Principles 7–9 in `docs/design-system.md`), followed by upgrading `/api/updates`, the
-  root `Activity` (`Y`) tab, and Overview’s `Recent Activity` panel with a verb-first
-  event taxonomy, deterministic higher-level event subsumption with pre-collapsed
-  `Associated events` disclosures, virtualized infinite scrolling with snapshot-anchored
-  multi-span cursors, and milestone-focused Overview highlights
+  shared `mb.mountInfiniteScrollSentinel` primitive, static gate, merged PR check glyph,
+  and top-level Principles 7–10 in `docs/design-system.md`), followed by upgrading
+  `/api/updates`, the root `Activity` (`Y`) tab, and Overview’s `Recent Activity` panel
+  with a verb-first event taxonomy, deterministic higher-level event subsumption with
+  pre-collapsed `Associated events` disclosures, virtualized infinite scrolling with
+  snapshot-anchored multi-span cursors, and milestone-focused Overview highlights
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
