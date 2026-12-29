@@ -84,6 +84,49 @@ try {
     await frames();
   };
   const read = (selector) => evaluate(`(${READ})(${JSON.stringify(selector)})`);
+  /** Measure a visible monospace block's nominal 12px size and 0.92x optical x-height (±1.5%). */
+  const opticalChromeBlock = async (where, selector) => {
+    const measured = await evaluate(`((selector) => {
+      const ex = (host) => {
+        const probe = document.createElement("span");
+        probe.style.cssText = "display:inline-block;position:absolute;width:100ex;height:0";
+        host.append(probe);
+        const width = probe.getBoundingClientRect().width / 100;
+        probe.remove();
+        return width;
+      };
+      const el = [...document.querySelectorAll(selector)].find((c) => c.getClientRects().length > 0);
+      if (!el) return null;
+      const bodyRef = document.createElement("span");
+      bodyRef.style.cssText =
+        "position:absolute;font-family:var(--font-sans);font-size:var(--body-font-size);font-size-adjust:none";
+      document.body.append(bodyRef);
+      const bodyEx = ex(bodyRef);
+      bodyRef.remove();
+      const style = getComputedStyle(el);
+      const scale = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--mono-block-scale"),
+      );
+      const elEx = ex(el);
+      return {
+        fontSize: Number.parseFloat(style.fontSize),
+        fontSizeAdjust: style.fontSizeAdjust,
+        ex: elEx,
+        bodyEx,
+        ratio: elEx / bodyEx,
+        expected: bodyEx * scale,
+      };
+    })(${JSON.stringify(selector)})`);
+    check(`${where}: ${selector} is drawn for optical measurement`, measured !== null);
+    if (measured !== null) {
+      check(
+        `${where}: ${selector} is 12px nominal and 0.92x optical x-height (±1.5%)`,
+        measured.fontSize === ROLE.mono &&
+          Math.abs(measured.ex - measured.expected) <= 0.015 * measured.expected,
+        JSON.stringify(measured),
+      );
+    }
+  };
   /** Hold one element of a role to the role's size. */
   const role = async (where, name, selector) => {
     const found = await read(selector);
@@ -209,6 +252,7 @@ try {
   await role(conversation, "reading text", ".github-pull-card-head");
   await role(conversation, "reading text", ".github-pull-card-head .github-pull-file");
   await role(conversation, "mono", ".github-pull-hunk");
+  await opticalChromeBlock(conversation, ".github-pull-hunk");
   await accompanies(
     conversation,
     ".github-pull-card-head .github-pull-age",
@@ -235,6 +279,111 @@ try {
   await role(checksTab, "control", ".github-pull-checks .github-pull-badge");
   await accompanies(checksTab, ".github-pull-checks li", ".github-pull-merge, .section-heading");
   phase("checks");
+
+  // Commits (/commits): live PR Commits view renders commit bodies (.github-commit-body-pre)
+  // in unadjusted 14px chrome sans, never raw UA monospace.
+  await click("#preview-pane .tab-bar .tab-btn[href$='/commits']");
+  await waitFor("document.querySelector('#preview-pane .github-pull-commits-host') !== null");
+  const prCommitBodySans = await evaluate(`(() => {
+    const host = document.querySelector("#preview-pane .github-pull-commits-host");
+    const pre = document.createElement("pre");
+    pre.className = "github-commit-body-pre";
+    pre.textContent = "Commit body prose in PR Commits view.";
+    host.append(pre);
+    const ref = document.createElement("span");
+    ref.style.cssText =
+      "position:absolute;font-family:var(--font-sans);font-size:var(--body-font-size);font-size-adjust:none";
+    document.body.append(ref);
+    const ex = (el) => {
+      const s = document.createElement("span");
+      s.style.cssText = "position:absolute;width:100ex;height:0";
+      el.append(s);
+      const w = s.getBoundingClientRect().width / 100;
+      s.remove();
+      return w;
+    };
+    const s = getComputedStyle(pre);
+    const refStyle = getComputedStyle(ref);
+    const read = {
+      size: Number.parseFloat(s.fontSize),
+      adj: s.fontSizeAdjust,
+      sans: s.fontFamily === refStyle.fontFamily,
+      ratio: ex(pre) / ex(ref),
+    };
+    pre.remove();
+    ref.remove();
+    return read;
+  })()`);
+  check(
+    "a pull request's Commits: .github-commit-body-pre renders in unadjusted 14px chrome sans (1.00x ±1.5%)",
+    prCommitBodySans.size === ROLE["reading text"] &&
+      prCommitBodySans.adj === "none" &&
+      prCommitBodySans.sans &&
+      Math.abs(prCommitBodySans.ratio - 1) <= 0.015,
+    JSON.stringify(prCommitBodySans),
+  );
+  // Chrome inline code and Event Log monospace blocks: verify 0.92x optical x-height (±1.5%).
+  const chromeOptical = await evaluate(`(async () => {
+    await window.metabrowser.ensureKindAssets("event-log");
+    const ex = (el) => {
+      const s = document.createElement("span");
+      s.style.cssText = "position:absolute;width:100ex;height:0";
+      el.append(s);
+      const w = s.getBoundingClientRect().width / 100;
+      s.remove();
+      return w;
+    };
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div class="notice">Run <code>metab config set</code></div>' +
+      '<div class="event-log-details-open">Open: <code>metab logs serve</code></div>' +
+      '<div class="event-log-row-head"><span class="event-log-name">GET /api/tree</span></div>' +
+      '<dl class="event-log-facts"><dt>Command</dt><dd class="event-log-fact-value">git status</dd></dl>' +
+      '<table class="event-log-table"><tbody><tr><td class="event-log-cell event-log-cell-start">git.log</td></tr></tbody></table>';
+    document.body.append(host);
+    const bodyRef = document.createElement("span");
+    bodyRef.style.cssText =
+      "position:absolute;font-family:var(--font-sans);font-size:var(--body-font-size);font-size-adjust:none";
+    document.body.append(bodyRef);
+    const bodyEx = ex(bodyRef);
+    const rootStyle = getComputedStyle(document.documentElement);
+    const inlineScale = Number.parseFloat(rootStyle.getPropertyValue("--inline-code-scale"));
+    const blockScale = Number.parseFloat(rootStyle.getPropertyValue("--mono-block-scale"));
+    const probe = (selector, targetScale, require12) => {
+      const el = host.querySelector(selector);
+      const s = getComputedStyle(el);
+      const elEx = ex(el);
+      const encEx = require12 ? bodyEx : ex(el.parentElement);
+      return {
+        selector,
+        size: Number.parseFloat(s.fontSize),
+        ratio: elEx / encEx,
+        targetScale,
+        require12,
+        ok:
+          (!require12 || Number.parseFloat(s.fontSize) === 12) &&
+          Math.abs(elEx - encEx * targetScale) <= 0.015 * encEx * targetScale,
+      };
+    };
+    const results = [
+      probe(".notice code", inlineScale, false),
+      probe(".event-log-details-open code", inlineScale, false),
+      probe(".event-log-name", blockScale, true),
+      probe(".event-log-fact-value", blockScale, true),
+      probe(".event-log-cell-start", blockScale, true),
+    ];
+    host.remove();
+    bodyRef.remove();
+    return results;
+  })()`);
+  for (const item of chromeOptical) {
+    check(
+      `chrome & Event Log: ${item.selector} matches ${item.targetScale}x optical x-height (±1.5%)`,
+      item.ok,
+      JSON.stringify(item),
+    );
+  }
+  phase("pr commits");
 
   // Files: a tree row's size and age, the totals over it, and a tooltip's detail lines.
   await click(".nav-tab-bar .tab-btn:nth-child(1)");
@@ -290,6 +439,11 @@ try {
   await role(fileHeader, "reading text", ".file-header .view-header-line");
   await role(fileHeader, "reading text", ".file-header .file-header-size");
   await accompanies(fileHeader, ".file-header .file-header-size", ".file-header .view-header-line");
+  // Switch README.md to its Source view and verify live .code-block code and line numbers.
+  await click('#preview-pane .tab-bar .tab-btn[data-view-key="s"]');
+  await waitFor("document.querySelector('#preview-pane pre.code-block > code') !== null");
+  await opticalChromeBlock("a file's Source view", "#preview-pane pre.code-block > code");
+  await opticalChromeBlock("a file's Source view", "#preview-pane .source-line-numbers");
   await click("#header-home");
   await waitFor("document.querySelector('.file-header .folder-header-count') !== null");
   const folderHeader = "a folder's header";
@@ -448,6 +602,34 @@ try {
     "#preview-pane .diff-file-bar .diff-file-stats",
     "#preview-pane .diff-file-bar .diff-file-path",
   );
+  // Switch the Markdown diff card to Source mode so live diff lines and hunk headers mount.
+  await evaluate(`(() => {
+    const sourceBtn = [...document.querySelectorAll("#preview-pane .diff-markdown-control button")]
+      .find((btn) => btn.textContent.trim() === "Source");
+    sourceBtn?.click();
+  })()`);
+  await waitFor(
+    "document.querySelector('#preview-pane :is(.diff-line, .diff-split-side)') !== null && document.querySelector('#preview-pane .diff-hunk-header') !== null",
+  );
+  await opticalChromeBlock(commitPage, "#preview-pane :is(.diff-line, .diff-split-side)");
+  const hunkSans = await evaluate(`(() => {
+    const el = [...document.querySelectorAll("#preview-pane .diff-hunk-header")].find(
+      (c) => c.getClientRects().length > 0,
+    );
+    if (!el) return null;
+    const ref = document.createElement("span");
+    ref.style.fontFamily = "var(--font-sans)";
+    document.body.append(ref);
+    const sans = getComputedStyle(ref).fontFamily;
+    ref.remove();
+    const s = getComputedStyle(el);
+    return { size: Number.parseFloat(s.fontSize), adj: s.fontSizeAdjust, sans: s.fontFamily === sans };
+  })()`);
+  check(
+    `${commitPage}: .diff-hunk-header stays unadjusted 12px sans`,
+    hunkSans !== null && hunkSans.size === ROLE.mono && hunkSans.adj === "none" && hunkSans.sans,
+    JSON.stringify(hunkSans),
+  );
   // Its Diff summary's files, opened: a tree's rows, list text, with their line counts.
   await click("#preview-pane .git-commit-diff-summary .diff-summary-toggle");
   await waitFor("document.querySelector('#preview-pane .changed-file-stats') !== null");
@@ -477,6 +659,24 @@ try {
   await role("Help", "list text", ".help-command-description");
   await role("Help", "label", ".modal-title");
   await accompanies("Help", ".help-command-description", ".help-command-label");
+  const kbdSans = await evaluate(`(() => {
+    const el = [...document.querySelectorAll(".help-command-binding .kbd")].find(
+      (c) => c.getClientRects().length > 0,
+    );
+    if (!el) return null;
+    const ref = document.createElement("span");
+    ref.style.fontFamily = "var(--font-sans)";
+    document.body.append(ref);
+    const sans = getComputedStyle(ref).fontFamily;
+    ref.remove();
+    const s = getComputedStyle(el);
+    return { size: Number.parseFloat(s.fontSize), adj: s.fontSizeAdjust, sans: s.fontFamily === sans };
+  })()`);
+  check(
+    "Help: .kbd keycaps stay unadjusted 12px sans",
+    kbdSans !== null && kbdSans.size === ROLE.control && kbdSans.adj === "none" && kbdSans.sans,
+    JSON.stringify(kbdSans),
+  );
   await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...escapeKey });
   await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...escapeKey });
   await frames();

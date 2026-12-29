@@ -87,9 +87,13 @@ _METAB = Path(sys.executable).with_name("metab")
 # which is all 8 under the sans reading font and the 4 chrome probes under the serif one;
 # and in each set, under the sans reading font, that each of the 6 h2s keeps its size,
 # weight and margins: 4 * (3 + 8 + 6 + 1) + 8 + 4 + 2 * 6.
-# Each pass also compares 16 inline and block code runs with their containing text
-# or block-size role, and compares their computed family with the shared mono face.
-CHECKS = 96 + 4 * 16
+# Each pass also verifies 55 optical monospace and sans-reset invariants across prose
+# inline code, prose fenced and 4-space indented code blocks, KPress tooltips, fallback
+# .md-body blocks, chrome inline code (notices, Event Log Details, modals), standalone
+# 12 px chrome blocks (Source, Diff unified & split, Structured Tree, Data Table literals,
+# PR hunks, Event Log), PR commit bodies (.github-commit-body-pre), and commit-to-diff
+# visual continuity.
+CHECKS = 96 + 4 * 55
 # The rendered diff session's checks: in each of its four passes, on each of its 2 pages,
 # that KPress's document.css loaded from the local version's address and that the diff
 # warned of nothing, and the face of the added paragraph, which in the clean set under the
@@ -101,16 +105,25 @@ def _repository(root: Path) -> str:
     """A repository with a document, a README, and a commit with a body; its commit ID."""
 
     (root / "doc.md").write_text(
-        "# Document (`settings`)\n\nA paragraph of document prose, in the Document view.\n\n"
+        "# Document (`settings`)\n\n"
+        "A paragraph of document prose, in the Document view. "
+        "Press <kbd>Ctrl</kbd> for <samp>ready</samp>.\n\n"
         "## A document section [`reload`](doc.md)\n\n"
         "Read the *`output`* value.\n\n"
+        "    indented --flag\n\n"
         "| Name `key` |\n| --- |\n| Sample `value` |\n\n"
         "```text\nexample --version\n```\n",
         encoding="utf-8",
     )
     (root / "README.md").write_text(
         "# Faces (`guide`)\n\nA paragraph of README prose, on the Overview. Use `help`.\n\n"
-        "## A README section\n\nMore of the README.\n",
+        "## A README section\n\nMore of the README.\n\n"
+        "    readme --indented\n\n"
+        "```text\nreadme --fenced\n```\n",
+        encoding="utf-8",
+    )
+    (root / "sample.py").write_text(
+        "def check(value: int) -> int:\n    return value\n",
         encoding="utf-8",
     )
     git = [
@@ -123,6 +136,15 @@ def _repository(root: Path) -> str:
         "user.email=faces@example.invalid",
     ]
     subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    subprocess.run([*git, "add", "sample.py"], check=True)
+    subprocess.run(
+        [*git, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Add sample.py"],
+        check=True,
+    )
+    (root / "sample.py").write_text(
+        "def check(value: int) -> int:\n    return value + 1\n",
+        encoding="utf-8",
+    )
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run(
         [
@@ -134,7 +156,8 @@ def _repository(root: Path) -> str:
             "-m",
             "Add the documents",
             "-m",
-            "A commit body paragraph, under the subject. Use `check`.",
+            "A commit body paragraph, under the subject. Use `check`.\n\n"
+            "```text\ncommit --verify\n```",
         ],
         check=True,
     )
@@ -214,6 +237,7 @@ def test_documents_read_in_the_reading_font_and_chrome_prose_in_sans(
     assert not result.timed_out, (
         f"the session ran past its {RUN_BUDGET_S} s: {result.stderr or result.stdout}"
     )
+    print(result.stderr)
     assert result.returncode == 0, result.stderr or result.stdout
     assert result.stdout == f"prose faces in Chrome: {CHECKS} checks passed\n", result.stdout
 

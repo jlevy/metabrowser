@@ -4,7 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (bead `mb-2t4w`).
+**Status:** In progress — optical monospace scaling, oversized-block fixes, docs, and
+static/Chrome guardrails implemented under `mb-43p3` (tracking epic `mb-2t4w`);
+switching `--app-mono` to an embedded `Clean` monospace face is deferred pending
+candidate evaluation in the Design Playground.
 
 ## Overview
 
@@ -598,51 +601,63 @@ All stylesheet and `<head>` updates ship inside one coordinated commit.
 
 ## Implementation Plan
 
-### Phase 1: Face-Independent Optical Monospace Scaling, Surface Fixes, Docs, and Guardrails (`mb-43p3`)
+### Phase 1 (`mb-43p3`): Unified Optical Scale Tokens, Surface Fixes, Docs, and Guardrails
 
-- [ ] **Core optical scale tokens (`src/metabrowser/static/styles.css`):** Define
-  `--mono-x-height-ratio`, `--code-block-scale`, `--code-block-font-size`,
-  `--mono-block-scale`, and `--mono-block-font-size-adjust` while keeping `--app-mono`
-  decoupled (`mb-yw7h` Q5).
-- [ ] **Universal inline code and prose code block rules
+> **Scope note:** Switching `--app-mono` to an embedded `Clean` monospace face (such as
+> `Planetaire Mono Text` or another neutral candidate) is deferred to Phase 2 while
+> monospace candidates are evaluated in the Design System Playground (`mb-hnnf`,
+> `mb-yw7h` Q5). `--app-mono` remains the platform monospace stack for now so the chosen
+> face drops cleanly into `--app-mono-clean` in a single follow-up commit; because all
+> four optical roles use `font-size-adjust`, optical x-height ratios are already
+> face-independent. The existing `@supports (font-size-adjust: 0.5)` token
+> `--inline-code-x-height-ratio` is reused for Roles 1 and 2, and `calc()` inside
+> `--mono-block-font-size-adjust` was verified in both HeadlessChrome and macOS 26.5
+> `WKWebView`.
+
+- [x] **Core monospace scale tokens (`src/metabrowser/static/styles.css`):** Define
+  `--code-block-scale`, `--code-block-font-size`, `--mono-block-scale`, and
+  `--mono-block-font-size-adjust` alongside `--inline-code-scale`,
+  `--inline-code-font-size`, and `--inline-code-x-height-ratio`.
+- [x] **Universal inline code and prose code block rules
   (`src/metabrowser/static/styles.css`):** Generalize inline
-  `code:not(pre *):not(.git-commit-sha)`, `.kpress :is(kbd, samp):not(pre *)`, and
-  `.kpress-tooltip :is(code, kbd, samp):not(pre *)` to `--inline-code-font-size` and
-  `font-size-adjust: var(--mono-x-height-ratio)`; add non-compounding prose
-  `<pre:not(.code-block)>` and `:root .kpress-tooltip pre` / `code` rules at
-  `--code-block-font-size`; frame bare 4-space indented
+  `code:not(pre *):not(.git-commit-sha)`, `.kpress :is(kbd:not(.kbd), samp):not(pre *)`,
+  and `:root .kpress-tooltip :is(code, kbd:not(.kbd), samp):not(pre *)` to
+  `--inline-code-font-size` and
+  `font-size-adjust: var(--inline-code-x-height-ratio, none)`; add non-compounding prose
+  `<pre:not(.code-block)>` and `pre:not(.code-block) code` rules (including
+  `:root .kpress-tooltip pre`) at `--code-block-font-size`; frame bare 4-space indented
   `.kpress-prose pre:not(.kpress-code):not(.code-block)` blocks; remove the ad-hoc
   `.event-log-details-open code` font-family override and `.md-body pre code` separate
   size override.
-- [ ] **Standalone chrome block and plugin fixes:** Apply
+- [x] **Standalone chrome block and plugin fixes:** Apply
   `font-size-adjust: var(--mono-block-font-size-adjust)` across `.code-block code`,
   `.source-line-numbers`, `.data-literal`, `.structured-tree`, `.diff-line`,
   `.diff-split-side`, `.github-pull-hunk`, `.event-log-name`, `.event-log-attrs`,
-  `.log-event-header`, `.log-event-raw code`, and `.agents-event`; fix oversized
-  `.github-commit-body-pre`, `.event-log-fact-value`, and `.event-log-cell-start`.
-- [ ] **Verify `calc()` in `font-size-adjust` in macOS `WKWebView`:** Run a targeted
-  `WKWebView` measurement through `apps/macos/webkit-gate` (or switch to per-font-set
-  numeric `--mono-block-font-size-adjust` tokens if WebKit rejects `calc()` in
-  `font-size-adjust`).
-- [ ] **Atomic documentation updates:** Update every section listed under
-  [Atomic Documentation Updates](#atomic-documentation-updates-docsdesign-systemmd) in
+  `.log-event-header`, `.log-event-raw pre`, `.log-event-raw code`, and `.agents-event`;
+  fix oversized `.github-commit-body-pre` (styled as sans prose),
+  `.event-log-fact-value`, and `.event-log-cell-start`; reset `font-size-adjust: none`
+  on sans children nested in monospace containers (`.file-header-badge`, `.tok-meta`,
+  `.event-log-name[data-prose="true"]`, `.table-stored-mark`).
+- [x] **Verify `calc()` in `font-size-adjust` in macOS `WKWebView`:** Verified on macOS
+  26.5 `WKWebView` (`CSS.supports("font-size-adjust", "calc(...)") === true`, computed
+  `0.52164`, rendered `ex = 6.2595 px`).
+- [x] **Atomic documentation updates:** Update every affected section in
   `docs/design-system.md` (naming tokens and tests rather than restating unpinned
   values) and record the before/after measurements in
   `explorations/performance-loop/design-rule-measurements.md`.
-- [ ] **Static CSS and live Chrome tests:** Update and expand
+- [x] **Static CSS and live Chrome tests:** Update and expand
   `tests/test_design_vocabulary.py`, `tests/test_chrome_typography.py`,
   `tests/test_prose_faces_chrome.py` / `tests/dom/prose-faces-chrome.mjs`, and
-  `tests/test_type_scale_chrome.py` / `tests/dom/type-scale-chrome.mjs`; add a changelog
-  fragment in `changelog.d/`; run `make verify`.
+  `tests/test_type_scale_chrome.py` / `tests/dom/type-scale-chrome.mjs`; add
+  `changelog.d/mb-43p3.md`.
 
-### Phase 2 (Gated on Open Question 5 / `mb-yw7h` Q5): Embedded `Clean` Monospace Face
+### Phase 2 (Gated on Open Question 5 / `mb-yw7h` Q5): Embedded `Clean` Monospace Font Face
 
-- [ ] After evaluating candidate faces in the Design System Playground (`mb-hnnf`), wire
-  the selected `Clean` monospace face (`--app-mono-clean` vs `--app-mono-system`), link
-  or bundle its `.woff2` assets once in `<head>` (with KPress deduplication if KPress
-  ships it), confirm zero `.woff2` fetches in `System` mode, and assert the rendered
-  `Clean` mono family in `tests/dom/prose-faces-chrome.mjs` and
-  `tests/test_browser_recent_ui.py`.
+- [ ] **Choose and wire embedded `Clean` mono face (`--app-mono-clean` /
+  `--app-mono-system`):** Once candidate evaluation in the Design System Playground
+  (`mb-hnnf`) completes, split `--app-mono` into `--app-mono-clean` and
+  `--app-mono-system`, link the chosen font stylesheets once in `server.py` /
+  `kpress_adapter.py`, and verify zero `.woff2` fetches in `System` mode.
 
 ## Testing Strategy
 

@@ -782,6 +782,43 @@ and No grouping 41–95 ms.
 Two groupings asked for at once each took twice as long there, 0.86 s against about 0.42
 s.
 
+## Monospace Scale
+
+For [Type Scale](../../docs/design-system.md#type-scale) and
+[Faces: Chrome Is Sans, Content Is Mono](../../docs/design-system.md#faces-chrome-is-sans-content-is-mono),
+recorded on 2026-12-28 (`mb-43p3`, tracking `mb-2t4w`), when every monospace surface
+adopted one of four face-independent optical roles via `font-size-adjust` and
+`.github-commit-body-pre` moved to chrome sans.
+
+Measured in headless Chrome 159 on macOS across all four
+`(clean | system) × (serif | sans)` combinations via `tests/test_prose_faces_chrome.py`
+(`316` checks) and `tests/test_type_scale_chrome.py`, reading `100ex / 100` on each
+element against its enclosing non-mono text (`±1.5%` gate).
+`calc()` inside `--mono-block-font-size-adjust`
+(`calc(var(--font-sans-ex-height) * var(--mono-block-scale) * (14 / 12))`) was also
+verified in macOS 26.5 `WKWebView`
+(`CSS.supports("font-size-adjust", "calc(...)") === true`, resolving to `0.52164`,
+rendered `ex = 6.260 px` on `12 px` SF Mono).
+
+| Surface | Before (Clean / System optical `ex` ratio) | After (Clean / System optical `ex` ratio) | Role |
+| --- | --- | --- | --- |
+| PR Commits `.github-commit-body-pre` | `1.125×` / `1.039×` (raw UA `14 px` mono) | `1.000×` / `1.000×` (`14 px` chrome sans) | Chrome sans prose |
+| Document inline `<code>` (`h1`, `h2`, `p`, `th`, `td`) | `0.919×`–`0.920×` | `0.920×` / `0.920×` | Role 1 (`0.92×`) |
+| KPress `<kbd>` and `<samp>` in prose | `0.897×`–`0.923×` / `0.852×`–`0.931×` | `0.919×`–`0.920×` / `0.919×`–`0.920×` | Role 1 (`0.92×`) |
+| KPress tooltip `<code>`, `<kbd>`, `<samp>` | `1.012×` / `0.934×` | `0.919×` / `0.919×` | Role 1 (`0.92×`) |
+| Chrome inline `<code>` (`.notice`, `.event-log-details-open`, `.modal-body`) | `1.125×` / `1.039×` | `0.919×` / `0.919×` (unboxed) | Role 1 (`0.92×`) |
+| KPress fenced code block (`.kpress-code`, docs and commits) | `0.897×`–`0.923×` / `0.852×`–`0.931×` | `0.860×` / `0.860×` | Role 2 (`0.86×`) |
+| Trusted KPress 4-space indented `<pre>` (box and `> code`) | `1.094×`–`1.125×` / `1.039×`–`1.136×` (unframed) | `0.860×` / `0.860×` (framed like `.kpress-code`) | Role 2 (`0.86×`) |
+| KPress tooltip `<pre>` and `pre > code` | `1.012×` / `0.934×` | `0.859×` / `0.860×` (zero compounding) | Role 2 (`0.86×`) |
+| Fallback `.md-body` `<pre>` and `pre > code` | `1.094×`–`1.125×` / `1.039×`–`1.136×` | `0.860×` / `0.860×` | Role 2 (`0.86×`) |
+| Standalone `12 px` chrome blocks (Source, Diff, Structured Tree, `.data-literal`, PR hunks, `.event-log-name`, `.event-log-attrs`) | `0.964×` / `0.891×` | `0.919×` / `0.919×` (`12 px` nominal) | Role 3 (`0.92×`) |
+| Event Log `.event-log-fact-value` and `.event-log-cell-start` | `1.125×` / `1.039×` (`14 px` unadjusted) | `0.919×` / `0.919×` (`12 px` nominal) | Role 3 (`0.92×`) |
+| Short commit ID `.git-commit-sha` | `1.000×` / `0.999×` | `1.000×` / `0.999×` | Role 4 (`1.00×`) |
+
+On `/commit/<sha>`, a `15 px` commit-body code block (`6.267 px` ex in Clean, `6.787 px`
+in System) matches the `12 px` diff lines directly beneath it (`6.256 px` Clean,
+`6.770 px` System) within `0.011–0.017 px`.
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->

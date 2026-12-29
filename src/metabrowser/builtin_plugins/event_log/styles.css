@@ -181,6 +181,7 @@
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -188,6 +189,7 @@
 .event-log-name[data-prose="true"] {
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
+  font-size-adjust: none;
 }
 
 .event-log-semantic {
@@ -348,6 +350,8 @@
 
 .event-log-fact-value {
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   overflow-wrap: anywhere;
 }
 
@@ -364,6 +368,7 @@
   border: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .event-log-attrs:focus-visible {
@@ -485,6 +490,8 @@ th.event-log-cell:nth-child(7) {
 .event-log-cell-start {
   text-align: start;
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .event-log-cell-end {

@@ -547,6 +547,7 @@
   grid-template-columns: 3.5em 3.5em 1.25em 1fr;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }
 
@@ -571,6 +572,7 @@
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }
 
