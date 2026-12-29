@@ -333,12 +333,17 @@ cap-height, and `2a/2g` anatomy across all three roles).
 Sans 3 when uncached), `noto` pulls Noto Sans, Noto Serif, and Google Sans Code (with
 OpenType `ss01` single-story `g` matching Noto Sans and an alternating roman/italic
 heading ladder), and `system` uses platform-native faces with no preload or network
-requests.
-A preload fetches a face even when the selected CSS stack never uses it, so the
-shell reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
-`test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, KPress, Hyperlegible, Noto, Public, Hanken, Plex, System, and
-unrecognized preferences.
+requests. Fontsets also calibrate `sizes.prose_line_height` (bound to
+`--kpress-line-height-normal` on `.kpress` hosts alongside tightened inline-`<code>`
+vertical padding in `static/styles.css`) so wrapped inline code borders stay separated
+across tall-em-box webfont monospaces, and variable monospace roles tune
+`weights.mono_regular` / `weights.mono_bold` optically against the paired sans face’s
+stem weight at inline scale (surfaced as `w<weight>` in the Settings role summary when
+non-400). A preload fetches a face even when the selected CSS stack never uses it, so
+the shell reads the same `metabrowser.interfaceFont` cookie as the pre-paint font
+selection. `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the
+generated head for default, KPress, Hyperlegible, Noto, Public, Hanken, Plex, System,
+and unrecognized preferences.
 
 ### Serif Is for Documents
 
