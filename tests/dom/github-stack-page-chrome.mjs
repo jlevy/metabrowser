@@ -746,10 +746,15 @@ try {
     );
   }
 
-  // The Pulls tab beside the page, its stacks grouped.
+  // The Pulls tab beside the page, its stacks grouped. `/stack/70` already activates the
+  // Pulls tab once pulls-nav mounts; only click if it is not yet active (clicking an already-
+  // active Pulls tab on a detail page navigates up to `/pulls`).
   await send("Page.navigate", { url: `${base}/stack/70` });
   await waitFor(pageReady);
-  await click('.nav-tab-bar [data-tab="pulls"]');
+  await evaluate(`(() => {
+    const btn = document.querySelector('.nav-tab-bar [data-tab="pulls"]');
+    if (btn && btn.getAttribute("aria-selected") !== "true") btn.click();
+  })()`);
   await waitFor(`document.querySelector(".github-pulls-stack-row") !== null`);
   await frames();
   phase("pulls");

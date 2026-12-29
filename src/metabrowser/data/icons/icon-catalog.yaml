@@ -1782,6 +1782,42 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: symbol
+  - id: smallcircle.filled.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: An open issue or Issues overview in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: checkmark.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A completed closed issue in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: circle.slash
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A closed not-planned issue in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
   - id: square.3.layers.3d
     table: ui-chrome-and-actions
     source: SF Symbol
@@ -2291,10 +2327,11 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: eager
-    meaning: The parent folder, in the parent navigation button
+    meaning: The parent folder or overview page, in the parent navigation button
     defined_in:
     - static/view-header.js
     - builtin_plugins/folder/treemap.js
+    - builtin_plugins/github/github-ui.js
     ink: '`--muted`'
     size: '`--ui-small-font-size`'
     usages:

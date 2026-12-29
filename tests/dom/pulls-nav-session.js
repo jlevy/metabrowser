@@ -276,6 +276,14 @@ async function run() {
   log.push({ "the list's address: its filter": page.take() });
   page.shell.host.filterChanged("closed");
   log.push({ "a filter chosen at the list's address is an address": page.take() });
+  // Sidebar state toggle while on a filtered `/pulls?...` preserves q, facets, and density.
+  page.shell.address = new URL("/pulls?q=crash&label=bug&density=compact", "http://x");
+  host.routeChanged();
+  page.take();
+  page.shell.host.filterChanged("closed");
+  assert.equal(page.shell.address.search, "?state=closed&q=crash&label=bug&density=compact");
+  assert.equal(host.overviewHref(), "/pulls?state=closed");
+  log.push({ "a filter chosen at a filtered list keeps query params": page.take() });
   page.shell.address = new URL("/pull/8", "http://x");
   host.routeChanged();
   page.take();

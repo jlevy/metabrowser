@@ -91,7 +91,7 @@ def test_pulls_page_mounts_counts_activation_facets_and_filter_sync(
     step = steps[
         "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal"
     ]
-    assert step["headerTitle"] == "Pull Requests"
+    assert step["headerTitle"] == "Pull requests"
     assert step["headerLineText"] == ""
     assert step["headerSummaryNumbers"] == []
     assert step["headerTabs"] == ["Open 2", "Closed 1", "All 3"]

@@ -428,23 +428,8 @@ function pageRig(page, envelope) {
     "the newest row, drawn with its stack further down, gives way to the next",
   );
   ahead.controller.dispose();
-  // A switch made before the list held a pull request landed on the list as a landing:
-  // the first paint with a pull request lands on the top one, replacing the list's address,
-  // once. A list shown without a landing opens nothing.
-  const landing = panelRig(panel);
-  landing.state.landing = true;
-  await landing.controller.start({ shown: true });
-  await settle();
-  facts.landedOnTop = landing.openRoutes.map(({ number, tab, replace }) => ({
-    number,
-    tab,
-    replace,
-  }));
-  assert.deepEqual(facts.landedOnTop, [{ number: 120, tab: "", replace: true }]);
-  await landing.controller.refresh?.();
-  await settle();
-  assert.equal(landing.opened.length, 1, "the landing replaces the list's address once");
-  landing.controller.dispose();
+  // Opening the Pulls tab shows the `/pulls` overview rather than auto-opening the top PR,
+  // while `topPull()` still identifies the first drawn row for hidden idle comparison warming.
   const unlanded = panelRig(panel);
   await unlanded.controller.start({ shown: true });
   await settle();

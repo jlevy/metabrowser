@@ -307,16 +307,119 @@ $ node tests/dom/nav-reveal-session.js
     "tab switches restored the address": 3
   },
   "tab landing": {
-    "the list holds pull requests: the top one's page": {
-      "address": "/pull/9",
-      "tab": "pulls",
-      "landing": false
-    },
-    "the list holds none yet: the list": {
+    "firstPulls": {
       "address": "/pulls",
       "tab": "pulls",
-      "landing": true
-    }
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 1,
+      "scrollTop": 0
+    },
+    "restoredFilteredPulls": {
+      "address": "/pulls?author=ada",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 4,
+      "scrollTop": 0
+    },
+    "resetFilteredPulls": {
+      "address": "/pulls",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 5,
+      "scrollTop": 0
+    },
+    "cleanPullsScroll": {
+      "address": "/pulls",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 5,
+      "scrollTop": 0
+    },
+    "onPullDetail": {
+      "address": "/pull/9",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": "Show all pull requests",
+      "issuesTip": null,
+      "pushed": 6,
+      "scrollTop": 0
+    },
+    "backFromPullDetail": {
+      "address": "/pulls?state=closed",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 7,
+      "scrollTop": 0
+    },
+    "firstIssues": {
+      "address": "/issues",
+      "tab": "issues",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 8,
+      "scrollTop": 0
+    },
+    "onIssueDetail": {
+      "address": "/issue/42",
+      "tab": "issues",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": "Show all issues",
+      "pushed": 9,
+      "scrollTop": 0
+    },
+    "backFromIssueDetail": {
+      "address": "/issues",
+      "tab": "issues",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 12,
+      "scrollTop": 0
+    },
+    "resetCompactIssues": {
+      "address": "/issues?density=compact",
+      "tab": "issues",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 14,
+      "scrollTop": 0
+    },
+    "pullsAfterHome": {
+      "address": "/pulls",
+      "tab": "pulls",
+      "state": null,
+      "pullsTip": null,
+      "issuesTip": null,
+      "pushed": 16,
+      "scrollTop": 0
+    },
+    "flushes": [
+      "/view/README.md",
+      "/pulls",
+      "/view/README.md",
+      "/pulls",
+      "/pull/9",
+      "/pulls",
+      "/issues",
+      "/issue/42",
+      "/view/README.md",
+      "/issue/42",
+      "/issues",
+      "/view/"
+    ]
   },
   "files tree": [
     {

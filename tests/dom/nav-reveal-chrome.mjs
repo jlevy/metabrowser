@@ -377,10 +377,10 @@ try {
   await frames();
 
   // 5. Quick Search to a pull request in a stack the reader closed, from the Pulls tab
-  // scrolled away from it. The switch lands on the top pull request (main-tabs.js,
+  // scrolled away from it. The first switch lands on the `/pulls` overview (main-tabs.js,
   // `openMainTab`), whose address Back and Forward step through below.
   await evaluate(`document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`);
-  await waitFor(`location.pathname.startsWith("/pull/")`, "Pulls lands on a pull request");
+  await waitFor(`location.pathname === "/pulls"`, "Pulls lands on /pulls overview");
   const landed = await evaluate("location.pathname");
   await waitFor(
     `document.querySelector('#tab-pulls .github-pulls-stack-row[data-stack="286"]') !== null`,
@@ -930,7 +930,7 @@ try {
     "pulls",
     null,
     // `/pulls` mounts the wide-row pull requests page inside the shared SDK view header.
-    paneShows("pull-request", ".github-pulls-page .view-header-title", "Pull Requests"),
+    paneShows("pull-request", ".github-pulls-page .view-header-title", "Pull requests"),
   );
   await shot("route-links");
 

@@ -118,11 +118,6 @@ type MetabrowserPullRoute = {
 
 type MetabrowserPullsNavHost = Readonly<{
   filter: string;
-  /**
-   * Whether the address is a switch's landing on the list, which the list replaces with its
-   * top pull request once it draws one (main-tabs.js, `openMainTab`).
-   */
-  landing?: () => boolean;
   current: number | null;
   /** The changed file the address names, or null. */
   file: string | null;
@@ -179,9 +174,11 @@ type MetabrowserIssuesNavHost = Readonly<{
 }>;
 
 type MetabrowserIssuesPanelHandle = Readonly<{
+  currentFilter?(): string;
   setShown(shown: boolean): void;
   setCurrent(number: number | null, options?: { preserveScroll?: boolean; again?: boolean }): void;
   setFilter?(state: string): void;
+  home?(options?: { resetFilter?: boolean }): void;
   move?(delta: -1 | 1): boolean;
   edge?(end: "first" | "last"): boolean;
   activateRow?(): boolean;
@@ -191,6 +188,7 @@ type MetabrowserIssuesPanelHandle = Readonly<{
 
 /** What the list's view hands the Pulls tab's host. */
 type MetabrowserPullsPanelHandle = Readonly<{
+  currentFilter?(): string;
   setShown(shown: boolean): void;
   setCurrent(
     number: number | null,
@@ -233,7 +231,7 @@ type MetabrowserPullsPanelHandle = Readonly<{
    * Home (static/main-tabs.js, `goHome`): the list as a fresh load of `/view/` draws it,
    * from the rows it holds and with no read. A view without it keeps what it shows.
    */
-  home?(): void;
+  home?(options?: { resetFilter?: boolean }): void;
   dispose(): void;
 }>;
 
@@ -1059,11 +1057,15 @@ type MetabrowserPullStackNavigation = Readonly<{
 }>;
 
 type MetabrowserIssueRouteRuntime = Readonly<{
-  attachedHost(): { pageFor(number: number): unknown } | null;
+  attachedHost(): {
+    pageFor(number: number): unknown;
+    listPage?(): { applyStateFromSidebar?(state: string): boolean } | null;
+  } | null;
   onPageChange(listener: () => void): () => void;
   createIssuePageHost<
     Handle extends {
       activate?(): void;
+      applyStateFromSidebar?(state: string): boolean;
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
@@ -1128,6 +1130,8 @@ type MetabrowserIssueRouteRuntime = Readonly<{
 type MetabrowserPullRouteRuntime = Readonly<{
   createPullPageHost<
     Handle extends {
+      activate?(): void;
+      applyStateFromSidebar?(state: string): boolean;
       land?(route: { tab: string; file?: string }): void;
       setTab?(tab: string): void;
       showFile?(path: string): unknown;
@@ -1198,6 +1202,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
   attachedHost(): {
     pageFor(number: number): unknown;
     stackFor?(number: number): unknown;
+    listPage?(): { applyStateFromSidebar?(state: string): boolean } | null;
   } | null;
   onPageChange(listener: () => void): () => void;
   parsePull(pathname: string): Readonly<{ number: number; tab: string; file: string }> | null;
@@ -3816,6 +3821,7 @@ type MetabrowserShellKeymapShell = Readonly<{
   /** Home: the served folder's home view, as the folder's name's click goes there. */
   goHome(): void;
   openFolder(dir: string): void;
+  openRoute?(href: string): boolean;
   /** Hide or show the navigation pane, as its chevron's click does. */
   toggleNav(): void;
   /** The chevron that hides and shows the navigation pane, the key's target. */
@@ -6010,7 +6016,7 @@ declare global {
 
   type MetabrowserMainTabsDeps = {
     cancelPreview(): void;
-    flushPull(): void;
+    flushPage(): void;
     /** The Files panel came to the front: what waited while it was hidden may run. */
     filesShown(): void;
     /** The Files panel left the front, its toolbar with it. */
@@ -6039,7 +6045,7 @@ declare global {
     /** The route of the Files landing the navigation controller applies, read once. */
     landingRoute(source: "startup" | "user" | "popstate"): MetabrowserRevealRoute;
     onHistory(): void;
-    open(id: string): void;
+    open(id: string, options?: { fromClick?: boolean }): void;
     /** Open an address Pulls or Commits holds in place, as a link names it; see the SDK's. */
     openRoute(href: string): boolean;
     register(panel: MetabrowserNavPanel): void;
@@ -6621,11 +6627,11 @@ declare global {
       bindShortcuts(
         shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
       ): void;
+      currentFilter?(): string;
       dispose(): void;
       init(): Promise<void>;
+      overviewHref?(): string;
       routeChanged(options?: { preserveScroll?: boolean }): void;
-      /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
-      landingHref?(): string | null;
       /** Quick Search selected this pull request, which Enter opens: warm its page. */
       pickPull?(number: number): void;
     }>;
@@ -6634,8 +6640,10 @@ declare global {
       bindShortcuts(
         shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
       ): void;
+      currentFilter?(): string;
       dispose(): void;
       init(): Promise<void>;
+      overviewHref?(): string;
       routeChanged(options?: { preserveScroll?: boolean }): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;

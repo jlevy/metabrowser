@@ -1337,6 +1337,10 @@ export function mountListToolbar(host, options) {
       },
       onClear() {
         openMenu = null;
+        if (searchTimer !== null) {
+          clearTimeout(searchTimer);
+          searchTimer = null;
+        }
         const defaults = defaultListQuery(entity);
         searchInput.value = "";
         searchClear.hidden = true;
@@ -1370,8 +1374,9 @@ export function mountListToolbar(host, options) {
     /**
      * @param {ListQueryState} nextQuery
      * @param {ListFacets | null | undefined} [nextFacets]
+     * @param {{cancelSearch?: boolean}} [options]
      */
-    sync(nextQuery, nextFacets) {
+    sync(nextQuery, nextFacets, options = {}) {
       if (stopped || disposed) {
         return;
       }
@@ -1389,8 +1394,18 @@ export function mountListToolbar(host, options) {
           facets = normalizedFacets;
         }
       }
+      const prevQ = current.q;
+      const cancelSearch = options.cancelSearch === true;
       current = next;
-      if (doc.activeElement !== searchInput && searchInput.value !== current.q) {
+      if ((cancelSearch || next.q !== prevQ) && searchTimer !== null) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      if (
+        searchTimer === null &&
+        (cancelSearch || next.q !== prevQ || doc.activeElement !== searchInput) &&
+        searchInput.value !== current.q
+      ) {
         searchInput.value = current.q;
         searchClear.hidden = current.q.length === 0;
       }

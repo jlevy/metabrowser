@@ -3028,7 +3028,11 @@ async function headerShape(page) {
         container.querySelector(".tab-bar"),
         `${name} ${tab}: the tab bar is under the header from first paint`,
       );
-      assert.equal(header.parentNode.children.indexOf(header), 0);
+      assert.ok(
+        header.parentNode.children[0].classes.has("view-header-eyebrow"),
+        `${name} ${tab}: detail eyebrow sits first, outside cold hold`,
+      );
+      assert.equal(header.parentNode.children.indexOf(header), 1);
       shapes[`${name} ${tab || "conversation"}`] = rows(container).join(" ");
       assert.equal(
         rows(container).join(" "),

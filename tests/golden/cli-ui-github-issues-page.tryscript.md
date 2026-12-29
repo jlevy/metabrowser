@@ -148,6 +148,40 @@ $ node tests/dom/github-issues-page-session.js
       "staleReturned": true,
       "requestsAfterStaleReload": 3,
       "disabledCalls": 1
+    },
+    {
+      "step": "issues sidebar reveal parity, numbered shortcuts, home, and filtered state sync",
+      "attachedShortcuts": [
+        {
+          "id": "github.issues.filter.open",
+          "numbered": true,
+          "value": "open"
+        },
+        {
+          "id": "github.issues.filter.closed",
+          "numbered": true,
+          "value": "closed"
+        },
+        {
+          "id": "github.issues.filter.all",
+          "numbered": true,
+          "value": "all"
+        }
+      ],
+      "ariaCurrent202": "page",
+      "tabIndex202": 0,
+      "scrolledOnAgain": true,
+      "filterAfterOutOfFilter": "closed",
+      "ariaCurrent301": "page",
+      "filterChanges": [
+        "closed"
+      ],
+      "filterAfterHome": "open",
+      "firstTabIndexAfterHome": 0,
+      "anySelectedAfterHome": false,
+      "synced": true,
+      "urlAfterSidebarSync": "/issues?state=closed&q=crash&label=bug&density=compact",
+      "sidebarFilterAfterSync": "closed"
     }
   ]
 }

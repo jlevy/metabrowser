@@ -32,6 +32,7 @@ import {
   authorLabel,
   avatarUrl,
   describeLabel,
+  detailEyebrow,
   h,
   holdLiftText,
   issueStateBadge,
@@ -43,6 +44,7 @@ import {
   placeChildren,
   pullAge,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   safeInternalHref,
@@ -1161,6 +1163,7 @@ export function mountIssuePage(container, ctx, mb) {
   } = pageHeaderParts();
   const { row: stateRow, details: stateDetails } = meta;
 
+  const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
@@ -1172,7 +1175,7 @@ export function mountIssuePage(container, ctx, mb) {
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
 
-  container.replaceChildren(stickySlot, header, shell, live);
+  container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
 
   /** @type {IssueModel | null} */
   let shown = null;
@@ -1461,6 +1464,10 @@ export function mountIssuePage(container, ctx, mb) {
 
   /** @param {IssueModel} model */
   function paintHeader(model) {
+    const repo = repoNameFromSource(model.source);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     const pathname = window.location.pathname;
     if (typeof mb.mountCounterpart === "function" && pathname !== mountedCounterpartPath) {
       mountedCounterpartPath = pathname;

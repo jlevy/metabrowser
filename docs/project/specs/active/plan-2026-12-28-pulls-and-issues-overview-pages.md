@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (bead `mb-g06n`).
+**Status:** Implemented (beads `mb-g06n`, `mb-zyh8`; tentative open-question defaults
+tracked in `mb-mfu6`).
 
 ## Overview
 
@@ -493,20 +494,20 @@ maps `/pulls` → `pulls`, `/issues` → `issues`, and `/issue/<n>` → `issues/
 
 ### Phase 1: Symmetric Overview Navigation, Active-Tab Return, and Detail Eyebrows (`mb-g06n`)
 
-- [ ] Retire `landOnTop()`, `pullsLanding`, and `landingHref()` across
+- [x] Retire `landOnTop()`, `pullsLanding`, and `landingHref()` across
   `src/metabrowser/static/main-tabs.js`, `src/metabrowser/static/pulls-nav.js`, and
   `src/metabrowser/builtin_plugins/github/pulls-panel.js` while retaining `topPull()`
   for hidden idle metadata warming (`warmAhead()`).
-- [ ] Implement active-tab-to-overview navigation in `main-tabs.js:openMainTab` (detail
+- [x] Implement active-tab-to-overview navigation in `main-tabs.js:openMainTab` (detail
   page → overview matching sidebar state; filtered or non-default overview → default
   overview; clean overview → scroll `#preview-pane` to top without pushing history), add
   the active-tab tooltip cue when on a detail page, and update `app.js:initNavTabs` so
   early clicks before `shell-tools` loads trigger the same flow.
-- [ ] Fix sidebar and main-pane filter synchronization across `pulls-nav.js`,
+- [x] Fix sidebar and main-pane filter synchronization across `pulls-nav.js`,
   `issues-nav.js`, `pulls-page.js`, and `issues-page.js` so toggling `Open`, `Closed`,
   or `All` from either surface preserves `?q=`, facets, sort, and `?density=` and keeps
   `url.state === page.state === sidebar.state`.
-- [ ] Add shared `detailEyebrow` in `builtin_plugins/github/github-ui.js` (reusing the
+- [x] Add shared `detailEyebrow` in `builtin_plugins/github/github-ui.js` (reusing the
   shell’s `.folder-up` arrow primitive) and mount `.view-header-eyebrow`
   (`[↑] owner/repo / Pull requests /` and `[↑] owner/repo / Issues /`) on
   `pull-page.js`, `stack-page.js`, and `issue-page.js` (outside `.github-pull-cold`),
@@ -515,10 +516,10 @@ maps `/pulls` → `pulls`, `/issues` → `issues`, and `/issue/<n>` → `issues/
   non-retained direct detail loads (pinned by a non-retained assertion in
   `tests/dom/key-reveal-session.js`), and make `owner/repo` on `/pulls` and `/issues`
   link to `/view/`.
-- [ ] Remove the `"Fetching issues…"` sentence in `issues-page.js:renderEmpty` so
+- [x] Remove the `"Fetching issues…"` sentence in `issues-page.js:renderEmpty` so
   pending loads show the delayed skeleton matching `pulls-page.js`, and align `/pulls`
   title casing.
-- [ ] Update existing tests that assert `landOnTop` (`nav-reveal-session.js`,
+- [x] Update existing tests that assert `landOnTop` (`nav-reveal-session.js`,
   `folder-home-chrome.mjs`, `tab-switching-and-list-parity-chrome.mjs`,
   `pulls-nav-session.js`, `github-pulls-panel-session.js`) and header geometry
   (`github-pull-header-chrome.mjs`), add full symmetric Pulls and Issues overview
@@ -529,20 +530,20 @@ maps `/pulls` → `pulls`, `/issues` → `issues`, and `/issue/<n>` → `issues/
 
 ### Phase 2: Issues Sidebar Reveal Parity and macOS History Polish (`mb-g06n`)
 
-- [ ] Upgrade `builtin_plugins/github/issues-panel.js` to reach full reveal and keyboard
+- [x] Upgrade `builtin_plugins/github/issues-panel.js` to reach full reveal and keyboard
   parity with `pulls-panel.js`: scroll revealed rows into view (`preserveScroll` and
   `again`), update `focusedIndex`, switch `Open`/`Closed`/`All` when opening an issue
   outside the active filter, set `aria-current="page"` on the active row, attach
   numbered shortcuts (`1`–`9`) to the sidebar filter chips, and add `home()` resetting
   `focusedIndex` to 0.
-- [ ] Align Quick Search `openIssue` in `src/metabrowser/static/app.js` with
+- [x] Align Quick Search `openIssue` in `src/metabrowser/static/app.js` with
   `openQuickSearchPull` so selecting an issue before `mainTabs` attaches awaits
   `loadIssuePageHost()`.
-- [ ] Fix `/issue/<n>` header selectors (`.issue-host`, `.github-issue-page`) and
+- [x] Fix `/issue/<n>` header selectors (`.issue-host`, `.github-issue-page`) and
   `/pulls` icon (`"gitPullRequest"`) in `src/metabrowser/static/page-labels.js`, and add
   `pulls`, `issues`, `issue` fallbacks and `circleDot`, `circleCheck`, `circleSlash` SF
   Symbols in `apps/macos/Sources/Metabrowser/BrowserWindowController.swift`.
-- [ ] Add browserless session, golden, Chrome, and Swift test coverage for Issues
+- [x] Add browserless session, golden, Chrome, and Swift test coverage for Issues
   sidebar reveal, `page-labels.js`, and macOS history icons, and add release entries in
   `changelog.d/` and `apps/macos/changelog.d/`.
 

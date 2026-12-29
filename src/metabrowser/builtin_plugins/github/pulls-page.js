@@ -25,7 +25,13 @@ import {
   renderMilestonePill,
 } from "./github-list-chrome.js";
 import { browserRequests } from "./operational-requests.js";
-import { avatarUrl, labelChip, labelColorProperties, tipWhenCut } from "./pull-page.js";
+import {
+  avatarUrl,
+  isPlainClick,
+  labelChip,
+  labelColorProperties,
+  tipWhenCut,
+} from "./pull-page.js";
 import { readinessForState, readinessIcon } from "./pull-readiness.js";
 import { displayState, PULL_STATES, pullStateIcon } from "./pull-state.js";
 import {
@@ -468,7 +474,6 @@ export function paintPullWideRow(frame, initial, mb) {
           mb.mergeRefs(
             { name: desc.headLabel, kind: "remote", menu: false, copy: false },
             { name: desc.baseLabel, kind: "remote", menu: false, copy: false },
-            { size: "standard" },
           ),
         );
       } else {
@@ -1341,8 +1346,35 @@ export function mountPullsPage(container, _ctx, mb) {
     pageRowReadiness?.want(readyRows, source);
   }
 
-  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. */
-  function syncChrome() {
+  /** @param {string | null} name */
+  function repoEyebrowHtml(name) {
+    return name
+      ? `<span class="file-header-path folder-breadcrumb"><a class="folder-crumb folder-crumb-root" href="/view/"><bdi>${mb.escapeHtml(name)}</bdi></a></span>`
+      : "";
+  }
+
+  headerHost.addEventListener(
+    "click",
+    (event) => {
+      const target =
+        event.target instanceof Element
+          ? event.target.closest('a.folder-crumb[href="/view/"]')
+          : null;
+      if (!target || !isPlainClick(event)) {
+        return;
+      }
+      event.preventDefault();
+      if (typeof mb.navigation?.open === "function") {
+        void mb.navigation.open({ path: "" });
+      } else {
+        window.location.assign("/view/");
+      }
+    },
+    { signal },
+  );
+
+  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. @param {{cancelSearch?: boolean}} [opts] */
+  function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
     }
@@ -1360,7 +1392,9 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     // The list's own answers are the newest; the window's stand in until it has one.
     const answer = filtered?.shown.answer ?? null;
-    toolbar?.sync(pageQuery, ctrl.facets?.() ?? answer?.facets ?? {});
+    toolbar?.sync(pageQuery, ctrl.facets?.() ?? answer?.facets ?? {}, {
+      cancelSearch: opts.cancelSearch === true,
+    });
     root.dataset.density = pageQuery.density;
 
     operationalStatus?.update(filtered === null ? model.operation : filtered.said.operation);
@@ -1371,10 +1405,7 @@ export function mountPullsPage(container, _ctx, mb) {
       viewState.repoName = repo;
     }
     if (headerFrame !== null) {
-      const eyebrowHtml = viewState.repoName
-        ? `<span class="file-header-path">${mb.escapeHtml(viewState.repoName)}</span>`
-        : "";
-      headerFrame.update({ eyebrowHtml });
+      headerFrame.update({ eyebrowHtml: repoEyebrowHtml(viewState.repoName) });
       const hasFilters = hasActiveListFilters("pull", pageQuery);
       const line =
         filtered === null
@@ -1438,7 +1469,7 @@ export function mountPullsPage(container, _ctx, mb) {
     }
   }
 
-  /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean}} [opts] */
+  /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean, cancelSearch?: boolean}} [opts] */
   function applyPullsQuery(nextQuery, opts = {}) {
     if (stopped || disposed) {
       return;
@@ -1450,16 +1481,14 @@ export function mountPullsPage(container, _ctx, mb) {
       syncPullsLocationQuery(pageQuery);
     }
     openPageQuery();
-    if (
-      filteredPulls.snapshot() === null &&
-      currentController()?.model().filter !== pageQuery.state
-    ) {
+    // Keep `url.state === page.state === sidebar.state` even when a filtered window is active.
+    if (currentController()?.model().filter !== pageQuery.state) {
       if (standalone !== null) {
         userChangedFilterInStandalone = true;
       }
       currentController()?.setFilter(pageQuery.state, { fromAddress: true });
     }
-    syncChrome();
+    syncChrome({ cancelSearch: opts.fromAddress === true || opts.cancelSearch === true });
     listHandle?.sync();
   }
 
@@ -1470,20 +1499,13 @@ export function mountPullsPage(container, _ctx, mb) {
     if (next !== null && standalone !== null) {
       const chosenFilter = userChangedFilterInStandalone
         ? standalone.controller.model().filter
-        : null;
+        : pageQuery.state;
       standalone.dispose();
       standalone = null;
       userChangedFilterInStandalone = false;
       activeSession = next;
-      if (chosenFilter !== null && next.controller.model().filter !== chosenFilter) {
-        const locationMatches =
-          typeof window !== "undefined" &&
-          window.location?.pathname === "/pulls" &&
-          filterFromLocation() === chosenFilter;
-        next.controller.setFilter(
-          chosenFilter,
-          locationMatches ? { fromAddress: true } : undefined,
-        );
+      if (next.controller.model().filter !== chosenFilter) {
+        next.controller.setFilter(chosenFilter, { fromAddress: true });
       }
       bindController();
       notifyControllerChanged();
@@ -1548,11 +1570,9 @@ export function mountPullsPage(container, _ctx, mb) {
     typeof mb.mountViewHeaderFrame === "function"
       ? mb
           .mountViewHeaderFrame(headerHost, {
-            eyebrowHtml: viewState.repoName
-              ? `<span class="file-header-path">${mb.escapeHtml(viewState.repoName)}</span>`
-              : "",
+            eyebrowHtml: repoEyebrowHtml(viewState.repoName),
             iconHtml,
-            title: "Pull Requests",
+            title: "Pull requests",
             lineHtml: "",
             tabsHtml: " ",
             counterpart: true,
@@ -1662,11 +1682,14 @@ export function mountPullsPage(container, _ctx, mb) {
                 canClearFilters: clear,
                 onClearFilters() {
                   const defaults = defaultListQuery("pull");
-                  applyPullsQuery({
-                    ...defaults,
-                    state: pageQuery.state,
-                    density: pageQuery.density,
-                  });
+                  applyPullsQuery(
+                    {
+                      ...defaults,
+                      state: pageQuery.state,
+                      density: pageQuery.density,
+                    },
+                    { cancelSearch: true },
+                  );
                 },
               });
             },
@@ -1758,9 +1781,30 @@ export function mountPullsPage(container, _ctx, mb) {
 
   return Object.freeze({
     ready,
+    /** Sync sidebar Open/Closed/All toggle into the mounted `/pulls` query without dropping filters. */
+    applyStateFromSidebar(/** @type {string} */ state) {
+      if (stopped || disposed || !VALID_FILTERS.has(state)) {
+        return false;
+      }
+      const nextState = /** @type {import("./github-list-chrome.js").ListStateFilter} */ (state);
+      applyPullsQuery({
+        ...pageQuery,
+        state: nextState,
+        substate: nextState !== pageQuery.state ? null : pageQuery.substate,
+      });
+      return true;
+    },
     activate() {
       if (stopped || disposed) {
         return;
+      }
+      if (typeof window !== "undefined" && window.location?.pathname === "/pulls") {
+        const nextQuery = parseListQueryFromSearch("pull", window.location.search ?? "");
+        if (JSON.stringify(nextQuery) !== JSON.stringify(pageQuery)) {
+          applyPullsQuery(nextQuery, { fromAddress: true });
+        } else {
+          toolbar?.sync(pageQuery, undefined, { cancelSearch: true });
+        }
       }
       listHandle?.sync();
       requestVisibleFacets();

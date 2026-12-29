@@ -1512,10 +1512,10 @@ Every page also has none when the served folder has no repository on github.com
 `CounterpartReason`, beside `PAGES`, says what each reason means.
 A file and a folder are told apart by the commit’s tree, not by the trailing slash.
 There is no page of a branch’s commits to map: the Commits tab is a pane, not an
-address. The pull requests’ list, `/pulls`, has a counterpart but no header to hold the
-button yet. Every other page in the table draws it: a file’s, a folder’s, and the served
-root’s view header, each of a pull request’s tabs and the changed file Changes is at, a
-commit’s page, and each of a native stack’s tabs.
+address. Every page in the table draws the button: a file’s, a folder’s, and the served
+root’s view header, the `/pulls` and `/issues` overview pages, each of a pull request’s
+tabs and the changed file Changes is at, each issue page, a commit’s page, and each of a
+native stack’s tabs.
 A stack’s page, each of its tabs, and each file its Changes is at open GitHub’s page of
 the whole stack, `stack/<n>`: the stack is the page’s subject, and its top member’s pull
 request is one member of it
@@ -1867,8 +1867,8 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
-| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in pull-request and stack headers, `/pulls` wide rows, and commit headers |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, `/pulls` overview wide rows, Repo Overview, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in detail page headers (pull-request, stack, and commit headers) |
 | Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
@@ -3977,17 +3977,23 @@ views keep adjacent tabs tight without jumping or re-wrapping as a divider is dr
 `.tab-bar.nav-tab-bar` cancels `var(--tab-padding-x)` in its left padding so the first
 tab’s label stays on `--pane-header-padding-x` across every width.
 
-Files and Pulls each keep their last selection and navigation scroll position.
-A reader who switches to one returns to that tab’s destination, or to its default on the
-first visit. Pulls’ default is its top pull request, the first row its list draws, as
-Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
-that only said to choose one read as a page that had not loaded.
-A switch that would land on the list lands there instead.
-While the list holds no pull request yet, the switch lands on the list, marked as a
-landing, and the list replaces that entry with its top pull request once it draws one,
-as Commits replaces its landing with the newest commit, so the pane never stays on a
-prompt to choose. A direct URL or a browser history step selects the tab that owns the
-destination and reveals the item there, as every route to an item does
+Files, Pulls, and Issues each keep their last selection and navigation scroll position.
+A reader who switches to one from another tab returns to that tab’s saved destination,
+or to its overview page on the first visit and after Home (`0`): `/view/` for Files,
+`/pulls` for Pulls, and `/issues` for Issues.
+Re-clicking the already-active Pulls or Issues tab returns from any detail page
+(`/pull/<n>`, `/stack/<n>`, or `/issue/<n>`) to `/pulls` or `/issues` (matching the
+sidebar’s active `Open`, `Closed`, or `All` state), resets a filtered or non-default
+overview to the default `/pulls` or `/issues` list (preserving `?density=compact` when
+set), and scrolls `#preview-pane` to top without pushing history when already on the
+clean default overview.
+While active on a detail page, the tab button carries a `data-tip-text` cue
+(`"Show all pull requests"` or `"Show all issues"`). Pressing `P` or `I` while that tab
+is already active keeps the current page and moves focus to the sidebar’s roving row
+(`P` then `↓` or `I` then `↓`), while `U` (`header.parent`) navigates up through the
+detail page’s `.view-header-eyebrow` breadcrumb (`[↑] owner/repo / Pull requests /` or
+`[↑] owner/repo / Issues /`). A direct URL or a browser history step selects the tab
+that owns the destination and reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
 Switching to Commits always selects the newest commit, the top row, and shows its

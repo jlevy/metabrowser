@@ -960,7 +960,6 @@ export function pinChanged(response) {
  *   markAnchor(previous: number | null, next: number | null, focus: boolean): void,
  *   reveal(number: number): void,
  *   openStack?(number: number, replace: boolean): void,
- *   landing?(): boolean,
  *   markOutside?(text: string | null): void,
  *   focusPlace?(): "list" | "body" | "elsewhere",
  *   open(route: {
@@ -2157,16 +2156,11 @@ export function createPullsController(deps, options = {}) {
       }
     }
     noteOutside();
-    landOnTop();
     if (!shown) {
-      // The landing may be another row now.
+      // Keep the top pull request warmed for fast opening from `/pulls` or the sidebar.
       warmAhead();
     }
   }
-
-  /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
-  /** @type {number | null} */
-  let landingTo = null;
 
   /** The first pull request row the list draws, under its filter and grouping, or null. */
   function topPull() {
@@ -2174,27 +2168,6 @@ export function createPullsController(deps, options = {}) {
       return null;
     }
     return grouping().keys.find((key) => key > 0) ?? null;
-  }
-
-  /**
-   * A switch to the tab made before the list held a pull request landed on the list
-   * (main-tabs.js, `openMainTab`), marked as a landing; the first paint with a pull request
-   * in it lands on that one, replacing the list's entry, as Commits replaces its landing
-   * with the newest commit. Replacing ends the landing, and so does any open of the reader's.
-   */
-  function landOnTop() {
-    if (deps.landing?.() !== true) {
-      landingTo = null;
-      return;
-    }
-    const top = topPull();
-    // A paint before the open replaces the address asks for the same landing again.
-    if (top === null || top === landingTo) {
-      return;
-    }
-    landingTo = top;
-    // Opened as a row is, so the page joins the record read the list already has.
-    void openRow(top, 0, true);
   }
 
   function clearTimer() {
@@ -3335,15 +3308,12 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (!live()) {
-      // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
-      // a pull request picked in Quick Search. Local comparison warming stays active offline.
+      // Hidden, the tab warms the top pull request (`topPull`) and a pull request picked
+      // in Quick Search. Local comparison warming stays active offline.
       if (!disposed && visible() && warming) {
-        const landing = topPull();
+        const top = topPull();
         deps.warmComparisons([
-          ...new Set([
-            ...(landing === null ? [] : [landing]),
-            ...(picked === null ? [] : [picked]),
-          ]),
+          ...new Set([...(top === null ? [] : [top]), ...(picked === null ? [] : [picked])]),
         ]);
       }
       return;
@@ -4519,10 +4489,11 @@ export function createPullsController(deps, options = {}) {
   }
 
   return Object.freeze({
+    /** Active sidebar state filter (`open`, `closed`, or `all`). */
+    currentFilter: () => filter,
     /**
-     * The pull request a switch to the tab lands on (main-tabs.js, `openMainTab`): the
-     * first pull request row the list draws, under its filter and grouping, or null while
-     * the list holds none.
+     * The first pull request row the list draws, under its filter and grouping, or null while
+     * the list holds none; used for hidden idle comparison warming (`warmAhead`).
      *
      * @returns {number | null}
      */
@@ -4592,11 +4563,22 @@ export function createPullsController(deps, options = {}) {
      * Home (static/main-tabs.js, `goHome`): the rows as a fresh load of `/view/` draws them,
      * from the rows held and with no read. Every stack opens, and the Tab stop goes to the
      * first row as no reader chose it. The address Home opens names no pull request, which
-     * `setCurrent` hears next and which keeps that row.
+     * `setCurrent` hears next and which keeps that row. When `resetFilter` is true (passed by
+     * `pulls-nav.js` `goHome`), also return `filter` to `"open"` with no read so the next
+     * switch back to Pulls lands on `/pulls`.
+     *
+     * @param {{resetFilter?: boolean}} [options]
      */
-    home() {
+    home(options = {}) {
       if (disposed) {
         return;
+      }
+      if (options.resetFilter === true && filter !== "open") {
+        seek(null);
+        cancelReads();
+        filter = "open";
+        prioritizeFilter = active();
+        painted = null;
       }
       closedStacks.clear();
       anchorChosen = false;
@@ -7108,7 +7090,6 @@ export function mountPullsPanel(container, ctx, mb) {
         return list.contains(active) ? "list" : "elsewhere";
       },
       open: (route) => nav.open(route),
-      landing: () => nav.landing?.() === true,
       openStack: (number, replace) => nav.open({ number, tab: "", stack: true, replace }),
       filterChanged: (state) => nav.filterChanged(state),
       warmComparisons: (numbers) => warmer?.want(numbers),
@@ -7753,7 +7734,7 @@ export function mountPullsPanel(container, ctx, mb) {
   setActivePullsPanel(sharedSession);
 
   return Object.freeze({
-    topPull: () => controller.topPull(),
+    currentFilter: () => controller.currentFilter(),
     /** Quick Search selected this pull request (`pick`). @param {number} number */
     pick: (number) => {
       if (!panelStarted) {
@@ -7927,13 +7908,14 @@ export function mountPullsPanel(container, ctx, mb) {
      * already read stay held, as the rows do, so a row opened again opens at once, with
      * the folders in it as the reader left them.
      */
-    home() {
+    /** @param {{resetFilter?: boolean}} [options] */
+    home(options = {}) {
       for (const key of Object.keys(expansion.snapshot())) {
         const number = Number(key);
         expansion.collapse(number);
         setExpanded(number, false);
       }
-      controller.home();
+      controller.home(options);
     },
     dispose() {
       if (activePullsPanel === sharedSession) {

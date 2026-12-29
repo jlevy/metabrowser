@@ -342,8 +342,39 @@
       });
     }
 
-    // Files and Pulls return to what they last showed. Commits keeps no destination: a
-    // switch to it always lands on the newest commit (openMainTab).
+    /** @param {string} panelId */
+    function overviewHrefFor(panelId) {
+      if (panelId === "pulls") {
+        return window.MetabrowserPullsNav?.overviewHref?.() ?? "/pulls";
+      }
+      if (panelId === "issues") {
+        return window.MetabrowserIssuesNav?.overviewHref?.() ?? "/issues";
+      }
+      return null;
+    }
+
+    function syncActiveTabTips() {
+      const { pathname } = window.location;
+      const pullsBtn = tabButton("pulls");
+      if (pullsBtn) {
+        if (activeNavPanelId === "pulls" && pathname !== "/pulls" && deps.isPullAddress(pathname)) {
+          pullsBtn.setAttribute?.("data-tip-text", "Show all pull requests");
+        } else {
+          pullsBtn.removeAttribute?.("data-tip-text");
+        }
+      }
+      const issuesBtn = tabButton("issues");
+      if (issuesBtn) {
+        if (activeNavPanelId === "issues" && pathname !== "/issues" && isIssueAddress(pathname)) {
+          issuesBtn.setAttribute?.("data-tip-text", "Show all issues");
+        } else {
+          issuesBtn.removeAttribute?.("data-tip-text");
+        }
+      }
+    }
+
+    // Files, Pulls, and Issues return to what they last showed. Commits keeps no destination:
+    // a switch to it always lands on the newest commit (openMainTab).
     function rememberMainTabAddress() {
       window.MetabrowserPageLabels?.addressChanged();
       const panel = mainTabAtAddress();
@@ -354,6 +385,7 @@
           state: window.history.state,
         });
       }
+      syncActiveTabTips();
     }
 
     /**
@@ -386,13 +418,56 @@
       }
     }
 
-    /** @param {string} panelId A click on one of the main navigation tabs. */
-    function openMainTab(panelId) {
+    function scrollPreviewTop() {
+      const preview = document.getElementById("preview-pane");
+      if (preview) {
+        preview.scrollTop = 0;
+      }
+    }
+
+    /**
+     * A click or shortcut on one of the main navigation tabs.
+     *
+     * @param {string} panelId
+     * @param {{fromClick?: boolean}} [options]
+     */
+    function openMainTab(panelId, options = {}) {
       // A press on another tab replaces a pending Commits press.
       if (panelId !== "git") {
         gitOpenPending = false;
       }
       if (panelId === activeNavPanelId) {
+        if (options.fromClick !== true || (panelId !== "pulls" && panelId !== "issues")) {
+          return;
+        }
+        const base = panelId === "pulls" ? "/pulls" : "/issues";
+        const { pathname, search, hash } = window.location;
+        const notifyOverview = () => {
+          if (panelId === "pulls") {
+            window.MetabrowserPullsNav?.routeChanged({ preserveScroll: true });
+          } else {
+            window.MetabrowserIssuesNav?.routeChanged({ preserveScroll: true });
+          }
+        };
+        if (pathname !== base) {
+          deps.flushPage();
+          const href = overviewHrefFor(panelId) ?? base;
+          land(panelId, href, null, () => {
+            notifyOverview();
+            scrollPreviewTop();
+          });
+          return;
+        }
+        const compact = new URLSearchParams(search).get("density") === "compact";
+        const cleanHref = compact ? `${base}?density=compact` : base;
+        if (`${pathname}${search}${hash}` === cleanHref) {
+          scrollPreviewTop();
+          return;
+        }
+        land(panelId, cleanHref, null, () => {
+          notifyOverview();
+          scrollPreviewTop();
+        });
         return;
       }
       // The server draws Commits for a repository before Git discovery registers it.
@@ -400,41 +475,25 @@
         gitOpenPending = true;
         return;
       }
-      deps.flushPull();
+      deps.flushPage();
       rememberMainTabAddress();
       const saved = mainTabDestinations.get(panelId);
       if (panelId === mainTabAtAddress()) {
         activateNavPanel(panelId);
         return;
       }
-      // A switch to Pulls that would land on the list, which shows no pull request, lands
-      // on the top pull request instead, as Commits lands on the newest commit: a pane that
-      // only said to choose one read as a page that had not loaded. While the list holds no
-      // pull request yet, it lands on the list with its entry marked as a landing, and the
-      // list replaces the entry with its top pull request once it draws one
-      // (pulls-panel.js, landOnTop).
-      const listed =
+      // First visit (or first visit after Home) opens each tab's overview page (`/pulls`,
+      // `/issues`, or `/view/`). Returning from another tab restores the saved destination
+      // verbatim, including query parameters and detail pages.
+      const href =
         saved?.href ??
-        (panelId === "pulls"
-          ? "/pulls"
-          : panelId === "issues"
-            ? "/issues"
-            : window.MetabrowserNavigationRoute.href({ path: "" }));
-      const onList = panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"));
-      const top = onList ? (window.MetabrowserPullsNav?.landingHref?.() ?? null) : null;
-      const href = top ?? listed;
+        overviewHrefFor(panelId) ??
+        window.MetabrowserNavigationRoute.href({ path: "" });
       // A switch to Commits names no commit, so it pushes the neutral history entry, which
       // has no route of its own, and the Git panel selects the newest commit there,
       // replacing the entry with that commit's address (git-panel.js, landOnNewestCommit).
       // The newest commit is the top row, so the panel starts from its top.
-      const state =
-        panelId === "git"
-          ? { gitLanding: true }
-          : top !== null
-            ? null
-            : onList
-              ? { pullsLanding: true }
-              : (saved?.state ?? null);
+      const state = panelId === "git" ? { gitLanding: true } : (saved?.state ?? null);
       if (panelId === "git") {
         navPanelScroll.delete("git");
       }
@@ -510,7 +569,7 @@
         }
         return true;
       }
-      deps.flushPull();
+      deps.flushPage();
       rememberMainTabAddress();
       land(panelId, `${pathname}${search}${hash}`, null, () => {
         void revealAtAddress("open").catch((error) => {
@@ -626,6 +685,7 @@
         panel?.onFirstShow?.();
       }
       panel?.onShow?.();
+      syncActiveTabTips();
     }
 
     /**
@@ -646,7 +706,7 @@
      * @returns {Promise<unknown>}
      */
     function goHome() {
-      deps.flushPull();
+      deps.flushPage();
       gitOpenPending = false;
       mainTabDestinations.clear();
       navPanelScroll.clear();
