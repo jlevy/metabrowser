@@ -503,10 +503,13 @@
   --count-numeral-weight: var(--weight-bold);
 
   /* All-caps label style (shared by tabs, table headers, stat labels,
-     section labels, and the embedded-document TOC title). Same size as
-     --ui-small-font-size on purpose: labels differ by caps treatment,
-     not by yet another size. */
-  --label-font-size: var(--ui-small-font-size);
+     section labels, viz headers, and the embedded-document TOC title via
+     --kpress-caps-label-size). Derived from --ui-small-font-size multiplied
+     by --label-caps-scale (default 1 for KPress's 0.660em Source Sans 3 cap
+     height; taller-cap fontsets tune --label-caps-scale optically so all-caps
+     weighted labels hold consistent visual cap height across fontsets). */
+  --label-caps-scale: 1;
+  --label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale));
   --label-font-weight: var(--weight-bold);
   --label-letter-spacing: 0.05em;
   --label-text-transform: uppercase;

@@ -1744,6 +1744,9 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".menu-item"): "a menu",
     ("styles.css", ".menu-link-url"): "the destination shown inside a menu",
     ("styles.css", ".menu-version"): "a menu's line",
+    ("styles.css", ".menu-fontset-details"): (
+        "a menu's three-line muted fontset role summary beneath the Fontset chooser"
+    ),
     ("styles.css", ".menu-select"): "a menu's control",
     ("styles.css", ".menu-row"): "a menu's line",
     ("styles.css", ".menu-number"): "a menu's control",
@@ -1780,13 +1783,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".chip-badge"): "a chip's count badge, a filled mark inside the chip",
-    ("styles.css", ".menu-fontset-details"): (
-        "a menu's three-line fontset role caption beneath the Fontset chooser"
-    ),
     ("github/styles.css", ".github-pull-stack-dot"): "the dot between a stack's badges",
 }
-# The role tokens that are the small size, each a role of its own.
-_SMALL_SIZE_TOKENS = frozenset({"--kbd-font-size", "--label-font-size", "--mono-block-font-size"})
+# The role tokens that derive directly from the small size, each a role of its own.
+_SMALL_SIZE_TOKENS = frozenset({"--kbd-font-size", "--mono-block-font-size"})
 # Metadata whose container sets the size it reads at, so it sets none and inherits it, and the
 # parts of a line whose box sets the line's size (a Pulls row's number and place). A size
 # restated here is a second place to change when the text beside it moves: the file header
@@ -1866,6 +1866,10 @@ def test_secondary_metadata_reads_at_its_texts_size() -> None:
         if value == "var(--ui-small-font-size)" and name.endswith("-font-size")
     }
     assert tokens == _SMALL_SIZE_TOKENS, tokens
+    assert root.get("--label-caps-scale") == "1", root.get("--label-caps-scale")
+    assert (
+        root.get("--label-font-size") == "calc(var(--ui-small-font-size) * var(--label-caps-scale))"
+    ), root.get("--label-font-size")
     assert "--tooltip-detail-font-size" not in root, "a tooltip's detail inherits its size"
 
     def sizes(selector: str) -> list[str | None]:

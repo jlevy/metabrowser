@@ -73,12 +73,15 @@ async function main() {
       const diffRect = diffSel?.getBoundingClientRect();
       const detailsEl = document.getElementById("app-font-details");
       const versionEl = document.querySelector("#settings-menu .menu-version");
+      const tabLabelEl = document.querySelector(".nav-tab-bar .tab-btn, .group-heading");
       return {
         appFont: root.getAttribute("data-app-font"),
         rowLabel,
         options: Array.from(sel?.options ?? []).map((o) => [o.value, o.textContent]),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
+        labelCapsScale: style.getPropertyValue("--label-caps-scale").trim(),
+        tabLabelFontSize: tabLabelEl ? Number.parseFloat(getComputedStyle(tabLabelEl).fontSize) : 0,
         kpressLineHeight: kpressHost
           ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
           : "",
@@ -109,6 +112,11 @@ async function main() {
     );
     assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");
+    assert.equal(initial.labelCapsScale, "1");
+    assert(
+      Math.abs(initial.tabLabelFontSize - 12) < 0.1,
+      `KPress all-caps label should be 12px, got ${initial.tabLabelFontSize}`,
+    );
     assert.equal(initial.kpressLineHeight, "1.5");
     assert.deepEqual(initial.details, {
       sans: "Source Sans 3",
@@ -183,11 +191,14 @@ async function main() {
         else root.setAttribute("data-prose-font", prev);
         return { rows: rows.length, minGap };
       };
+      const tabLabelEl = document.querySelector(".nav-tab-bar .tab-btn, .group-heading");
       return {
         appFont: root.getAttribute("data-app-font"),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
         proseBodyWeight: style.getPropertyValue("--mb-prose-body-weight").trim(),
+        labelCapsScale: style.getPropertyValue("--label-caps-scale").trim(),
+        tabLabelFontSize: tabLabelEl ? Number.parseFloat(getComputedStyle(tabLabelEl).fontSize) : 0,
         kpressLineHeight: kpressHost
           ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
           : "",
@@ -207,6 +218,11 @@ async function main() {
     assert(notoState.cssHref.startsWith("/api/fonts/fontsets/noto.css?v="), notoState.cssHref);
     assert.equal(notoState.weightMedium, "500");
     assert.equal(notoState.proseBodyWeight, "380");
+    assert.equal(notoState.labelCapsScale, "0.92");
+    assert(
+      Math.abs(notoState.tabLabelFontSize - 11.04) < 0.1,
+      `Noto all-caps label should scale to ~11.04px (12 * 0.92), got ${notoState.tabLabelFontSize}`,
+    );
     assert.equal(
       notoState.kpressLineHeight,
       "1.6",
