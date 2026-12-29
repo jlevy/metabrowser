@@ -45,7 +45,7 @@ _NODES_PARSE_CACHE_MAX_ENTRY_BYTES: Final = 2 * 1024 * 1024
 class _ParsedDocument:
     """One parsed JSON/YAML document tree, reusable across node expansions."""
 
-    error: dict[str, Any] | None = None
+    invalid_result: dict[str, Any] | None = None
     text: str = ""
     offsets: list[int] | None = None
     docs: list[_Value] | None = None
@@ -102,30 +102,30 @@ class _NodesParseCache:
         self._max_entries = max_entries
         self._max_bytes = max_bytes
         self._max_entry_bytes = max_entry_bytes
-        self._entries: OrderedDict[tuple[object, ...], _CacheEntry] = OrderedDict()
+        self._items: OrderedDict[tuple[object, ...], _CacheEntry] = OrderedDict()
         self._bytes = 0
 
     def get(self, key: tuple[object, ...]) -> _CacheEntry | None:
-        entry = self._entries.get(key)
+        entry = self._items.get(key)
         if entry is not None:
-            self._entries.move_to_end(key)
+            self._items.move_to_end(key)
         return entry
 
     def put(self, key: tuple[object, ...], entry: _CacheEntry) -> None:
         weight = max(1, entry.weight)
         if weight > self._max_entry_bytes:
             return
-        replaced = self._entries.pop(key, None)
+        replaced = self._items.pop(key, None)
         if replaced is not None:
             self._bytes -= max(1, replaced.weight)
-        self._entries[key] = entry
+        self._items[key] = entry
         self._bytes += weight
-        while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
-            _, dropped = self._entries.popitem(last=False)
+        while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
+            _, dropped = self._items.popitem(last=False)
             self._bytes -= max(1, dropped.weight)
 
     def clear(self) -> None:
-        self._entries.clear()
+        self._items.clear()
         self._bytes = 0
 
 
@@ -155,7 +155,10 @@ def _parse_document(
 
     if len(data) > projection_byte_limit(format, expanded_yaml=expanded_yaml):
         return _ParsedDocument(
-            error={"status": "too_large", "diagnostic": "Projection input exceeds its budget"},
+            invalid_result={
+                "status": "too_large",
+                "diagnostic": "Projection input exceeds its budget",
+            },
             weight=len(data),
         )
     unavailable = {"status": "too_large", "preview": True, "record_table": False}
@@ -165,16 +168,20 @@ def _parse_document(
         if truncated_yaml:
             boundary = _yaml_preview_boundary(text) if format == "yaml" else None
             if boundary is None:
-                return _ParsedDocument(error=unavailable, weight=len(data))
+                return _ParsedDocument(invalid_result=unavailable, weight=len(data))
             cut, partial_collection = boundary
             text = text[:cut]
     except UnicodeDecodeError as exc:
         return _ParsedDocument(
-            error={"status": "invalid", "diagnostic": "Invalid UTF-8", "error_byte": exc.start},
+            invalid_result={
+                "status": "invalid",
+                "diagnostic": "Invalid UTF-8",
+                "error_byte": exc.start,
+            },
             weight=len(data),
         )
     except (YAMLError, AssertionError, ValueError, RecursionError):
-        return _ParsedDocument(error=unavailable, weight=len(data))
+        return _ParsedDocument(invalid_result=unavailable, weight=len(data))
 
     offsets = [0]
     for char in text:
@@ -185,7 +192,7 @@ def _parse_document(
         )
     except _Refusal as exc:
         return _ParsedDocument(
-            error={
+            invalid_result={
                 "status": "too_large" if exc.budget else "invalid",
                 "diagnostic": str(exc),
                 "error_byte": offsets[exc.position],
@@ -202,7 +209,7 @@ def _parse_document(
                 keep_source=keep_source,
             )
         return _ParsedDocument(
-            error={
+            invalid_result={
                 "status": "too_large",
                 "diagnostic": "Projection exceeds its node or depth budget",
             },
@@ -210,7 +217,7 @@ def _parse_document(
         )
     except json.JSONDecodeError as exc:
         return _ParsedDocument(
-            error={
+            invalid_result={
                 "status": "invalid",
                 "diagnostic": exc.msg,
                 "error_byte": offsets[exc.pos],
@@ -218,13 +225,13 @@ def _parse_document(
             weight=len(data),
         )
     except MarkedYAMLError as exc:
-        error: dict[str, Any] = {"status": "invalid", "diagnostic": "Invalid YAML"}
+        invalid_payload: dict[str, Any] = {"status": "invalid", "diagnostic": "Invalid YAML"}
         if exc.problem_mark is not None:
-            error["error_byte"] = offsets[min(exc.problem_mark.index, len(text))]
-        return _ParsedDocument(error=error, weight=len(data))
+            invalid_payload["error_byte"] = offsets[min(exc.problem_mark.index, len(text))]
+        return _ParsedDocument(invalid_result=invalid_payload, weight=len(data))
     except (YAMLError, AssertionError, ValueError, OverflowError):
         return _ParsedDocument(
-            error={"status": "invalid", "diagnostic": "Invalid structured document"},
+            invalid_result={"status": "invalid", "diagnostic": "Invalid structured document"},
             weight=len(data),
         )
 
@@ -271,8 +278,8 @@ def _slice_parsed_document(
         return {"status": "invalid", "diagnostic": "Invalid projection parameters"}
     if len(selection.path) > YAML_MAX_DEPTH:
         return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
-    if parsed.error is not None:
-        return dict(parsed.error)
+    if parsed.invalid_result is not None:
+        return dict(parsed.invalid_result)
     assert parsed.docs is not None and parsed.offsets is not None
     unavailable = {"status": "too_large", "preview": True, "record_table": False}
     if parsed.truncated_yaml:
@@ -498,11 +505,13 @@ def _build_standalone_cache_entry(
             expanded_yaml=expanded,
             keep_source=keep_source and format == "yaml",
         )
-        error_byte = parsed.error.get("error_byte") if parsed.error is not None else None
+        error_byte = (
+            parsed.invalid_result.get("error_byte") if parsed.invalid_result is not None else None
+        )
         if (
             not has_more
-            and parsed.error is not None
-            and parsed.error.get("status") == "invalid"
+            and parsed.invalid_result is not None
+            and parsed.invalid_result.get("status") == "invalid"
             and len(data) <= projection_byte_limit(format)
             and isinstance(error_byte, int)
         ):

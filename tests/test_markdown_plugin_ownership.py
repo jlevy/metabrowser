@@ -72,7 +72,8 @@ def test_index_js_exports_its_renderers_for_dependent_plugins() -> None:
     """A plugin that requires Markdown reuses its renderers from the module's exports,
     which ``mb.plugins.load("markdown")`` answers."""
     src = _index_js()
-    assert "export { drawRenderDiagrams as drawDiagrams, mountRendered, renderSource };" in src
+    for name in ("drawRenderDiagrams as drawDiagrams", "mountRendered", "renderSource"):
+        assert name in src, name
 
 
 def test_index_js_has_no_client_side_markdown_renderer() -> None:

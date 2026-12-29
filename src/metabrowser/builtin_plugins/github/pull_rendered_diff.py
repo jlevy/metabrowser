@@ -51,7 +51,6 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from metabrowser import http_caching
 from metabrowser.builtin_plugins.github.pull_route import PullRequestError
 from metabrowser.builtin_plugins.github.pull_snapshot import (
     Snapshot,
@@ -99,13 +98,6 @@ from metabrowser.git.tree_source import (
     read_store_blob_sizes,
 )
 from metabrowser.git.wire import is_full_revision
-from metabrowser.http_caching import (
-    build_scoped_etag,
-    immutable_headers,
-    matches_if_none_match,
-    store_tag,
-)
-from metabrowser.kpress_adapter import kpress_asset_url_prefix
 from metabrowser.loading_cache import LoadingCache
 from metabrowser.server_timing import phase
 
@@ -591,6 +583,7 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
     )
     from metabrowser.builtin_plugins.github.pull_manifest import shared_pull_manifest
     from metabrowser.builtin_plugins.github.pull_stack import combined
+    from metabrowser.http_caching import store_tag
 
     params = request.query_params
     try:
@@ -696,42 +689,19 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
     async def load() -> _Kept:
         return _kept(await _project(published, snapshot, file_id, namespace, state, listed))
 
-    effective_view = "" if span is not None else (view or "full")
-    effective_span = f"{int(span[1])}-{int(span[2])}" if span is not None else ""
-    etag = build_scoped_etag(
-        "\0".join(
-            (
-                "pull-rendered-diff",
-                *key,
-                effective_view,
-                effective_span,
-                kpress_asset_url_prefix(),
-            )
-        )
-    )
-    immutable = params.get("build", "") == http_caching.BUILD_TAG and snapshot.store == store_tag(
-        published.git_dir
-    )
-    response_headers = (
-        immutable_headers(etag)
-        if immutable
-        else {"ETag": etag, "Cache-Control": "private, no-cache"}
-    )
-
     try:
         kept = await cache.get(key, lambda: slot.run(load))
         if kept.tree and (span is not None or view not in ("", "full")):
             # A tree has one view and no blocks: a refusal is the same for every view and
             # range, but a view or range asked of a tree is the client's error.
             return _invalid()
-        if kept.markdown and span is not None and int(span[2]) > len(kept.blocks):
-            return _invalid()
-        if matches_if_none_match(request, etag, wildcard=False):
-            return Response(status_code=304, headers=response_headers)
         if not kept.markdown:
             body = kept.body
         elif span is not None:
-            body = _range_answer(kept, int(span[1]), int(span[2]))
+            start, stop = int(span[1]), int(span[2])
+            if stop > len(kept.blocks):
+                return _invalid()
+            body = _range_answer(kept, start, stop)
         else:
             body = _view_answer(kept, cast("View", view or "full"))
     except _Unkept as answered:
@@ -740,7 +710,7 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
             stopped.move_to_end(key)
             while len(stopped) > _MAX_STOPPED:
                 stopped.popitem(last=False)
-        return Response(answered.body, media_type="application/json", headers=_NO_STORE)
+        body = answered.body
     except _Busy:
         return JSONResponse({"code": "rendered_diff_busy"}, status_code=429, headers=_NO_STORE)
     except (DiffSourceError, GitError):
@@ -748,8 +718,8 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
             {"code": "rendered_objects_unavailable"}, status_code=409, headers=_NO_STORE
         )
     except GitPathError:
-        return Response(_encoded(_fallback()), media_type="application/json", headers=_NO_STORE)
-    return Response(body, media_type="application/json", headers=response_headers)
+        body = _encoded(_fallback())
+    return Response(body, media_type="application/json", headers=_NO_STORE)
 
 
 def _invalid() -> Response:

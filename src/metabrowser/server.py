@@ -4922,30 +4922,30 @@ class _KpressRenderCache:
         self._max_entries = max_entries
         self._max_bytes = max_bytes
         self._max_entry_bytes = max_entry_bytes
-        self._entries: OrderedDict[tuple[object, ...], _CachedKpressRender] = OrderedDict()
+        self._items: OrderedDict[tuple[object, ...], _CachedKpressRender] = OrderedDict()
         self._bytes = 0
 
     def get(self, key: tuple[object, ...]) -> _CachedKpressRender | None:
-        entry = self._entries.get(key)
+        entry = self._items.get(key)
         if entry is not None:
-            self._entries.move_to_end(key)
+            self._items.move_to_end(key)
         return entry
 
     def put(self, key: tuple[object, ...], entry: _CachedKpressRender) -> None:
         weight = len(entry.body_bytes)
         if weight > self._max_entry_bytes:
             return
-        replaced = self._entries.pop(key, None)
+        replaced = self._items.pop(key, None)
         if replaced is not None:
             self._bytes -= len(replaced.body_bytes)
-        self._entries[key] = entry
+        self._items[key] = entry
         self._bytes += weight
-        while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
-            _, dropped = self._entries.popitem(last=False)
+        while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
+            _, dropped = self._items.popitem(last=False)
             self._bytes -= len(dropped.body_bytes)
 
     def clear(self) -> None:
-        self._entries.clear()
+        self._items.clear()
         self._bytes = 0
 
 

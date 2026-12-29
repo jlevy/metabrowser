@@ -216,7 +216,7 @@ function headingPlainText(heading) {
  * deduplication, and inline-formatting anchor semantics. Any heading anchors already
  * present (for example from a preprocessed transclusion) are preserved without
  * duplication. Never runs on inert/untrusted renders, whose allowlist forbids authored
- * IDs outside `user-content-*`.
+ * IDs outside the document anchor namespace.
  *
  * @param {ParentNode} root
  */
