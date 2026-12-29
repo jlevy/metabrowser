@@ -2393,7 +2393,7 @@
 }
 .github-pull-guide-pager .btn:not([hidden]) {
   max-width: 100%;
-  padding: 5px 10px;
+  /* Compact rectangular radius (matching `.git-ref`) keeps long wrapped step titles crisp. */
   border-radius: var(--radius-tag);
   text-align: start;
 }
@@ -2454,9 +2454,14 @@
 .github-pull-guide-references:empty {
   display: none;
 }
-.github-pull-guide-references .diff-toolbar {
+/* Three-class selector outranks `.metabrowser-diff-host .diff-toolbar` in `diff/styles.css`,
+   which lazy-loads after `github/styles.css` in production. */
+.metabrowser-diff-host.github-pull-guide-references > .diff-toolbar {
   padding: 0;
   margin-block-end: 8px;
+}
+.github-pull-guide-document {
+  margin: 12px 0;
 }
 .github-pull-guide-references > .github-pull-guide-reference:first-child,
 .github-pull-guide-references > .diff-toolbar + .github-pull-guide-reference {
@@ -2465,11 +2470,10 @@
 .github-pull-guide-references > .github-pull-guide-reference:last-child {
   margin-bottom: 0;
 }
-.github-pull-guide-document > .github-pull-guide-document-body > .diff-file:first-child {
-  margin-top: 0;
-}
-.github-pull-guide-document > .github-pull-guide-document-body > .diff-file:last-child {
-  margin-bottom: 0;
+/* Inner `.diff-file` sits inside `.diff-root` between `hydrationFailure` and `.diff-end-spacer`,
+   so `.github-pull-guide-document` owns outer card spacing and this outranks `diff/styles.css`. */
+.github-pull-guided-review .github-pull-guide-document .diff-root > .diff-file {
+  margin-block: 0;
 }
 
 /* A file of another pull request names that pull request before its path, in a pull request

@@ -7201,6 +7201,7 @@ _ALLOWED_TEXT_BOX_FLEX_JS_PAIRS = frozenset(
         ("btn", "github-pull-guide-arrow"),
         ("btn", "github-pull-stack-trigger"),
         ("btn", "counterpart-open"),
+        ("btn", "event-log-more"),
         ("section-disclosure-trigger", "github-rail-narrow-summary"),
         ("github-pull-card-head", "github-pull-guide-outline-head"),
         ("github-pull-card-head", "github-pull-guide-card-head"),
@@ -7276,9 +7277,10 @@ def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> Non
                 f"{name} {norm_sel}: flex override on text-box class(es) {overlap}"
             )
 
-    # Also catch JS elements that combine a text-box base class with a flex modifier class.
+    # Also catch JS elements that combine a text-box base class with a flex modifier class,
+    # including DOM builders such as `make("button", "btn ...")` and `element("div", ..., "cls")`.
     class_list_re = re.compile(
-        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*)["']([^"'${}]+)["']"""
+        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*|make\(\s*["'][^"']+["']\s*,\s*|element\(\s*["'][^"']+["']\s*,\s*[^,]+,\s*)["']([^"'${}]+)["']"""
     )
     for source in _browser_sources():
         key = _source_key(source)
@@ -7381,13 +7383,14 @@ def test_css_grids_never_use_last_baseline_alignment() -> None:
 
 
 def test_wrappable_buttons_never_fix_block_size() -> None:
-    """Buttons that can wrap text must never set a fixed `block-size` or `height` (`mb-buex`).
+    """Buttons that can wrap text must never set a fixed `block-size`/`height` or zero
+    `.btn`'s `min-block-size` without fixing a single-line height (`mb-buex`).
 
     A fixed single-line height on `.btn` lets wrapped text (such as long Guided Review
-    pager step titles) spill outside the button's border box. `.btn` uses `min-block-size`
-    plus vertical padding so single-line buttons keep exact 26 px centered geometry while
-    multi-line buttons grow to enclose their text by construction. Any `.btn` variant that
-    pins a fixed height must declare `white-space: nowrap`.
+    pager step titles) spill outside the button's border box; zeroing `min-height` /
+    `min-block-size` on a `.btn` modifier without fixing a height collapses the button
+    around its text (`.event-log-show`). Covers `.btn` itself and every modifier class
+    paired with `btn` in browser sources, matching strictly by CSS subject class.
     """
     shell = dict(_rules_of(STATIC / "styles.css"))
     btn = shell[".btn"]
@@ -7396,17 +7399,63 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
         f".btn must not fix block-size/height: {btn}"
     )
 
-    offenders: list[str] = []
+    class_list_re = re.compile(
+        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*|make\(\s*["'][^"']+["']\s*,\s*|element\(\s*["'][^"']+["']\s*,\s*[^,]+,\s*)["']([^"'${}]+)["']"""
+    )
+    btn_classes: set[str] = {"btn"}
+    for source in _browser_sources():
+        text = source.read_text(encoding="utf-8")
+        for match in class_list_re.finditer(text):
+            tokens = set(match.group(1).split())
+            if "btn" in tokens:
+                btn_classes.update(tokens)
+
+    # Aggregate per-selector-group and per-class declarations so split rules (e.g. nowrap
+    # declared on one rule and height on another for the same modifier class) are respected.
+    class_has_fixed_height: set[str] = set()
+    class_has_nowrap: set[str] = set()
+    rules_for_btn: list[tuple[str, str, set[str], dict[str, str]]] = []
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
         for selector, declarations in _rules_of(sheet):
-            if "::" in selector or not re.search(r"\.btn\b", selector):
+            if "::" in selector:
                 continue
+            matched = _subject_classes(selector) & btn_classes
+            if not matched:
+                continue
+            rules_for_btn.append((name, selector, matched, declarations))
             fixed = [
                 prop
                 for prop in ("block-size", "height")
                 if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
             ]
-            if fixed and declarations.get("white-space") != "nowrap":
-                offenders.append(f"{name} {selector}: fixed {fixed} without white-space: nowrap")
+            if fixed:
+                class_has_fixed_height.update(matched)
+            if declarations.get("white-space") == "nowrap":
+                class_has_nowrap.update(matched)
+
+    offenders: list[str] = []
+    for name, selector, matched, declarations in rules_for_btn:
+        fixed = [
+            prop
+            for prop in ("block-size", "height")
+            if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+        ]
+        if (
+            fixed
+            and declarations.get("white-space") != "nowrap"
+            and not (matched <= class_has_nowrap)
+        ):
+            offenders.append(
+                f"{name} {selector}: fixed {fixed} on {sorted(matched)} without white-space: nowrap"
+            )
+        zeroed_min = [
+            prop
+            for prop in ("min-block-size", "min-height")
+            if prop in declarations and declarations[prop].strip() in {"0", "0px"}
+        ]
+        if zeroed_min and not fixed and not (matched & class_has_fixed_height):
+            offenders.append(
+                f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
+            )
     assert not offenders, "\n".join(offenders)

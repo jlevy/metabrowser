@@ -359,22 +359,29 @@ try {
     range.selectNodeContents(next);
     const cr = range.getBoundingClientRect();
     const toolbar = document.querySelector(".github-pull-guide-references .diff-toolbar");
+    const toolbarEnd = toolbar?.querySelector(".diff-toolbar-end, .chip-group") ?? null;
     const refCard = document.querySelector(".github-pull-guide-references .diff-file");
+    const toolbarPadding = toolbar ? getComputedStyle(toolbar).padding : null;
     const toolbarRightDelta =
-      toolbar && refCard
-        ? Math.abs(toolbar.getBoundingClientRect().right - refCard.getBoundingClientRect().right)
-        : 0;
+      toolbarEnd && refCard
+        ? Math.abs(toolbarEnd.getBoundingClientRect().right - refCard.getBoundingClientRect().right)
+        : null;
     label.textContent = saved;
     pager.style.maxWidth = savedWidth;
     return {
       wrapped: br.height > 26,
       enclosed: cr.top >= br.top && cr.bottom <= br.bottom && cr.left >= br.left && cr.right <= br.right,
+      toolbarPadding,
       toolbarRightDelta,
     };
   })()`);
   check(
     "long pager step titles wrap inside the button border and diff toolbar aligns flush with cards",
-    pagerGeometry.wrapped && pagerGeometry.enclosed && pagerGeometry.toolbarRightDelta <= 1,
+    pagerGeometry.wrapped &&
+      pagerGeometry.enclosed &&
+      pagerGeometry.toolbarPadding === "0px" &&
+      pagerGeometry.toolbarRightDelta !== null &&
+      pagerGeometry.toolbarRightDelta <= 1,
     JSON.stringify(pagerGeometry),
   );
   await evaluate(`document.querySelector(".github-pull-guide-pager-next").click()`);
