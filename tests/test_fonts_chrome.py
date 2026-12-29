@@ -50,27 +50,47 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def _kpress_role_woff2(role: str) -> bytes:
+    """Return a real local WOFF2 binary shipped by KPress so Chrome decodes & measures fonts offline."""
+    import kpress
+
+    fonts_dir = Path(kpress.__file__).resolve().parent / "format" / "static" / "fonts"
+    filename = {
+        "sans": "source-sans-3-latin-wght-normal.woff2",
+        "serif": "pt-serif-latin-400-normal.woff2",
+        "mono": "planetaire-mono-text-latin-400-normal.woff2",
+    }[role]
+    data = (fonts_dir / filename).read_bytes()
+    assert data.startswith(WOFF2_MAGIC)
+    return data
+
+
 def _seed_cached_fontset(cache_dir: Path, fontset_id: str) -> Path:
     fs = load_builtin_fontset(fontset_id)
-    raw = WOFF2_MAGIC + f"chrome-e2e-{fontset_id}".encode()
-    digest = hashlib.sha256(raw).hexdigest()
     write_font_cache_file(cache_dir, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
-    write_font_cache_file(cache_dir, f"fonts/blobs/{digest}.woff2", raw)
-    manifest = FontsetManifest(
-        fontset_id=fontset_id,
-        sources_digest=fs.sources_digest(),
-        pulled_at="2026-12-28T00:00:00Z",
-        faces=[
+    faces: list[ResolvedFontFace] = []
+    for role in ("sans", "serif", "mono"):
+        if not fs.roles.by_name(role).has_remote_sources:
+            continue
+        raw = _kpress_role_woff2(role)
+        digest = hashlib.sha256(raw).hexdigest()
+        write_font_cache_file(cache_dir, f"fonts/blobs/{digest}.woff2", raw)
+        faces.append(
             ResolvedFontFace(
-                role="sans",
+                role=role,
                 weight="200 900",
                 style="normal",
                 unicode_range="U+0000-00FF",
                 sha256=digest,
                 size_bytes=len(raw),
-                source_url=f"https://fonts.gstatic.com/{fontset_id}.woff2",
+                source_url=f"https://fonts.gstatic.com/{fontset_id}-{role}.woff2",
             )
-        ],
+        )
+    manifest = FontsetManifest(
+        fontset_id=fontset_id,
+        sources_digest=fs.sources_digest(),
+        pulled_at="2026-12-28T00:00:00Z",
+        faces=faces,
     )
     write_font_cache_file(
         cache_dir,
@@ -123,7 +143,16 @@ def test_fontset_menu_switching_local_blobs_and_live_yaml_reload_in_chrome(
     chrome = require_chrome()
     served = tmp_path / "served"
     served.mkdir()
-    (served / "doc.md").write_text("# Heading\n\nBody text with `code`.\n", encoding="utf-8")
+    (served / "doc.md").write_text(
+        "# Heading\n\n"
+        "### Section with `parseTokens()`\n\n"
+        "##### Bold Heading with `boldCode()`\n\n"
+        "**Comparing Python `flock`-free locks too?** Inline math $E = mc^2$ and `code`.\n\n"
+        "| Metric | Formula |\n"
+        "| --- | --- |\n"
+        "| Norm | $x^2 + \\alpha_0$ |\n",
+        encoding="utf-8",
+    )
     cache_dir = tmp_path / "cache"
     config_dir = tmp_path / "config"
     cache_dir.mkdir(mode=0o700)

@@ -16,7 +16,7 @@ from metabrowser.connectivity import (
     current_connectivity,
     is_manual_offline,
 )
-from metabrowser.fonts.cache import blob_path, pull_fontset
+from metabrowser.fonts.cache import blob_path, packaged_yaml_digest, pull_fontset
 from metabrowser.fonts.css import compile_fontset_css
 from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, FontDownloadError
 from metabrowser.fonts.registry import (
@@ -223,16 +223,16 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
         )
 
     source_text = (
-        load_builtin_fontset_text(entry.id)
-        if entry.builtin and entry.installed_path is None
-        else None
+        load_builtin_fontset_text(entry.id) if entry.builtin and not entry.edited else None
     )
+    pkg_sha = packaged_yaml_digest(source_text.encode("utf-8")) if source_text is not None else None
     try:
         result = await asyncio.to_thread(
             pull_fontset,
             entry.fontset,
             cache_root=registry.cache_root,
             source_yaml_text=source_text,
+            packaged_sha256=pkg_sha,
             materialize_installed=True,
             overwrite_installed=False,
             force=force,

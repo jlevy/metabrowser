@@ -53,6 +53,10 @@ async function main() {
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
     await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
     await browser.waitFor("Boolean(document.querySelector('.kpress .kpress-prose'))", WAIT_MS);
+    await browser.waitFor(
+      "document.querySelectorAll('[data-kpress-math-rendered=\"true\"]').length === 2",
+      WAIT_MS,
+    );
 
     const initial = await browser.evaluate(`(() => {
       const root = document.documentElement;
@@ -146,7 +150,9 @@ async function main() {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
     await browser.waitFor(
-      `getComputedStyle(document.documentElement).getPropertyValue("--mb-prose-body-weight").trim() === "380"`,
+      `getComputedStyle(document.documentElement).getPropertyValue("--mb-prose-body-weight").trim() === "380" && ` +
+        `Boolean(document.querySelector(".kpress-prose > p .katex")) && ` +
+        `getComputedStyle(document.querySelector(".kpress-prose > p .katex")).fontFamily.includes("MB Math Text - noto")`,
       WAIT_MS,
     );
 
@@ -192,6 +198,13 @@ async function main() {
         return { rows: rows.length, minGap };
       };
       const tabLabelEl = document.querySelector(".nav-tab-bar .tab-btn, .group-heading");
+      const h3 = document.querySelector(".kpress-prose h3");
+      const h3Code = h3?.querySelector("code");
+      const h5Code = document.querySelector(".kpress-prose h5 code");
+      const strong = document.querySelector(".kpress-prose p strong");
+      const strongCode = strong?.querySelector("code");
+      const proseKatex = document.querySelector(".kpress-prose > p .katex");
+      const tableKatex = document.querySelector(".kpress-table .katex");
       return {
         appFont: root.getAttribute("data-app-font"),
         cssHref: link?.getAttribute("href") ?? "",
@@ -203,6 +216,13 @@ async function main() {
           ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
           : "",
         monoFeatures: style.getPropertyValue("--font-mono-features").trim(),
+        h3CodeWeight: h3Code ? getComputedStyle(h3Code).fontWeight : "",
+        h3CodeTransform: h3Code ? getComputedStyle(h3Code).textTransform : "",
+        h5CodeWeight: h5Code ? getComputedStyle(h5Code).fontWeight : "",
+        strongWeight: strong ? getComputedStyle(strong).fontWeight : "",
+        strongCodeWeight: strongCode ? getComputedStyle(strongCode).fontWeight : "",
+        proseKatexFont: proseKatex ? getComputedStyle(proseKatex).fontFamily.split(",")[0].trim() : "",
+        tableKatexFont: tableKatex ? getComputedStyle(tableKatex).fontFamily.split(",")[0].trim() : "",
         cookie: document.cookie,
         wrappedSerif: measureWrappedCodeGap("serif"),
         wrappedSans: measureWrappedCodeGap("sans"),
@@ -229,6 +249,15 @@ async function main() {
       "fontset prose_line_height overrides KPress .kpress default",
     );
     assert(notoState.monoFeatures.includes('"ss01" 1'), notoState.monoFeatures);
+    // Inline code tracks heading weight (h3=500) and uses optically balanced mono_bold (580) in h5/strong.
+    assert.equal(notoState.h3CodeWeight, "500");
+    assert.equal(notoState.h3CodeTransform, "none");
+    assert.equal(notoState.h5CodeWeight, "580");
+    assert.equal(notoState.strongWeight, "630");
+    assert.equal(notoState.strongCodeWeight, "580");
+    // KPress Math Text switches to Noto's serif + sans math composites.
+    assert.equal(notoState.proseKatexFont, '"MB Math Text - noto"');
+    assert.equal(notoState.tableKatexFont, '"MB Math Text Sans - noto"');
     assert(notoState.cookie.includes("metabrowser.interfaceFont=noto"), notoState.cookie);
     assert(notoState.wrappedSerif.rows >= 3, JSON.stringify(notoState.wrappedSerif));
     assert(
@@ -281,19 +310,30 @@ async function main() {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
     await browser.waitFor(
-      `document.documentElement.getAttribute("data-app-font") === "system" && getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim() === "500"`,
+      `document.documentElement.getAttribute("data-app-font") === "system" && ` +
+        `document.documentElement.getAttribute("data-kpress-math-text") === "katex" && ` +
+        `getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim() === "500" && ` +
+        `Boolean(document.querySelector(".kpress-prose > p .katex")) && ` +
+        `getComputedStyle(document.querySelector(".kpress-prose > p .katex")).fontFamily.includes("KaTeX_Main")`,
       WAIT_MS,
     );
-    const systemDetails = await browser.evaluate(`({
+    const systemState = await browser.evaluate(`({
+      kpressMathText: document.documentElement.getAttribute("data-kpress-math-text"),
+      proseKatexFont: getComputedStyle(document.querySelector(".kpress-prose > p .katex")).fontFamily.split(",")[0].trim(),
       sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
       serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
       mono: document.querySelector('#app-font-details [data-font-role="mono"]')?.textContent?.trim() ?? "",
     })`);
-    assert.deepEqual(systemDetails, {
-      sans: "System sans",
-      serif: "System serif",
-      mono: "System mono",
-    });
+    assert.equal(systemState.kpressMathText, "katex");
+    assert.equal(systemState.proseKatexFont, "KaTeX_Main");
+    assert.deepEqual(
+      { sans: systemState.sans, serif: systemState.serif, mono: systemState.mono },
+      {
+        sans: "System sans",
+        serif: "System serif",
+        mono: "System mono",
+      },
+    );
 
     // 5. Strict zero-external-network guarantee across all switches and reloads.
     assert.deepEqual(

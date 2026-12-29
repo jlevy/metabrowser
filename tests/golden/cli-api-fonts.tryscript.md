@@ -55,12 +55,12 @@ status: 200
   },
   "roleSummary": {
     "public": {
-      "sans": "Public Sans (0\u20139: Noto Sans 101.3%)",
+      "sans": "Public Sans (0\u20139: Arimo 105.1%)",
       "serif": "Gelasio (103.4%)",
       "mono": "Google Sans Code (98.8%)"
     },
     "hyperlegible": {
-      "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
+      "sans": "Atkinson Hyperlegible Next (0\u20139: Radio Canada 96.8%)",
       "serif": "Gelasio (97.6%)",
       "mono": "Google Sans Code (93.3%; ss01; w390)"
     },

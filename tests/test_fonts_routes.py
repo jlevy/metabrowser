@@ -266,3 +266,70 @@ def test_blob_route_refuses_symlink_and_css_etag_changes_on_invalid_override(
     bpath.unlink()
     bpath.symlink_to(outside)
     assert client.get(f"/api/fonts/blobs/{digest}.woff2").status_code == 404
+
+
+def test_pull_route_passes_packaged_sha256_only_for_untouched_builtins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import routes as font_routes
+    from metabrowser.fonts.cache import PullResult, packaged_yaml_digest
+
+    cache_dir = _setup_cache(tmp_path, monkeypatch)
+    _seed_fontset(cache_dir, "noto", WOFF2_MAGIC + b"noto-upgrade-bytes")
+    stale_text = load_builtin_fontset_text("noto").replace("mono_bold: 580", "mono_bold: 650")
+    stale_sha = packaged_yaml_digest(stale_text.encode("utf-8"))
+    # Simulate an untouched installed YAML from an older packaged release.
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/noto.fontset.yml",
+        stale_text.encode("utf-8"),
+    )
+    old_manifest = FontsetManifest(
+        fontset_id="noto",
+        sources_digest=load_builtin_fontset("noto").sources_digest(),
+        pulled_at="2026-12-28T00:00:00Z",
+        packaged_sha256=stale_sha,
+        faces=[],
+    )
+    write_font_cache_file(
+        cache_dir,
+        "fonts/manifests/noto.yml",
+        _dump_manifest_yaml(old_manifest).encode("utf-8"),
+    )
+
+    calls: list[dict[str, object]] = []
+
+    def fake_pull_fontset(*args: object, **kwargs: object) -> PullResult:
+        calls.append({"args": args, **kwargs})
+        return PullResult(
+            fontset_id="noto",
+            status="cached",
+            downloaded_bytes=0,
+            total_bytes=0,
+            face_count=0,
+            manifest_path=None,
+            installed_path=None,
+            swept_blobs=(),
+        )
+
+    monkeypatch.setattr(font_routes, "pull_fontset", fake_pull_fontset)
+    client = TestClient(server.app)
+
+    untouched_resp = client.post("/api/fonts/fontsets/noto/pull", json={})
+    assert untouched_resp.status_code == 200
+    assert calls[-1]["source_yaml_text"] == load_builtin_fontset_text("noto")
+    assert calls[-1]["packaged_sha256"] == packaged_yaml_digest(
+        load_builtin_fontset_text("noto").encode("utf-8")
+    )
+
+    # Now simulate a user edit: installed bytes no longer match manifest.packaged_sha256.
+    user_edited = stale_text.replace("sans_medium: 500", "sans_medium: 560")
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/noto.fontset.yml",
+        user_edited.encode("utf-8"),
+    )
+    edited_resp = client.post("/api/fonts/fontsets/noto/pull", json={})
+    assert edited_resp.status_code == 200
+    assert calls[-1]["source_yaml_text"] is None
+    assert calls[-1]["packaged_sha256"] is None

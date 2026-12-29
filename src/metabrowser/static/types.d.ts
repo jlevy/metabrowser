@@ -2497,6 +2497,8 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
+  kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
    * configuration, such as the narrow toggle's `visible` policy. */
   kpressInitToc(

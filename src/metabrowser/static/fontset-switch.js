@@ -31,6 +31,8 @@
   const fontsets = { ...(window.METABROWSER_SETTINGS?.FONTSETS ?? {}) };
   /** @type {Map<string, Promise<void>>} */
   const inflightPulls = new Map();
+  /** @type {Promise<void>} */
+  let cssLoadPromise = Promise.resolve();
 
   /** @param {string} name */
   function readCookie(name) {
@@ -76,17 +78,34 @@
     }
   }
 
-  /** @param {string} font */
+  /** @param {string} font @returns {Promise<void>} */
   function updateStylesheet(font) {
     const link = /** @type {HTMLLinkElement | null} */ (document.getElementById("app-fontset-css"));
     if (!link) {
-      return;
+      return Promise.resolve();
     }
     const meta = fontsets[font];
     const nextHref = meta?.cssUrl || `/api/fonts/fontsets/${encodeURIComponent(font)}.css`;
-    if (link.getAttribute("href") !== nextHref) {
-      link.setAttribute("href", nextHref);
+    if (link.getAttribute("href") === nextHref) {
+      return cssLoadPromise;
     }
+    cssLoadPromise = new Promise((resolve) => {
+      const done = () => resolve();
+      link.addEventListener("load", done, { once: true });
+      link.addEventListener("error", done, { once: true });
+    });
+    link.setAttribute("href", nextHref);
+    return cssLoadPromise;
+  }
+
+  /** @param {Promise<void>} cssReady */
+  function refreshRenderedMath(cssReady) {
+    if (!document.querySelector(".kpress-math-render")) {
+      return;
+    }
+    void cssReady.then(() => {
+      void window.metabrowser?.kpressInitMath?.(document, { force: true });
+    });
   }
 
   /** @param {string} font */
@@ -109,8 +128,9 @@
         if (data.fontset && typeof data.fontset.id === "string") {
           fontsets[data.fontset.id] = data.fontset;
           if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
-            updateStylesheet(data.fontset.id);
+            const cssReady = updateStylesheet(data.fontset.id);
             updateFontsetDetails(data.fontset.id);
+            refreshRenderedMath(cssReady);
           }
         }
       } catch {
@@ -132,7 +152,14 @@
    * @param {boolean} persist
    */
   function applyInterfaceFont(font, persist) {
-    document.documentElement.setAttribute("data-app-font", font);
+    const root = document.documentElement;
+    const meta = fontsets[font];
+    root.setAttribute("data-app-font", font);
+    if (meta?.delivery === "system" || font === "system") {
+      root.setAttribute("data-kpress-math-text", "katex");
+    } else {
+      root.removeAttribute("data-kpress-math-text");
+    }
     if (persist) {
       writeCookie(INTERFACE_FONT_KEY, font);
     }
@@ -142,9 +169,9 @@
     if (sel && sel.value !== font) {
       sel.value = font;
     }
-    updateStylesheet(font);
+    const cssReady = updateStylesheet(font);
     updateFontsetDetails(font);
-    const meta = fontsets[font];
+    refreshRenderedMath(cssReady);
     if (meta?.delivery !== "cached") {
       return;
     }

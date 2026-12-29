@@ -598,11 +598,16 @@ function applyThemeMode(mode, persist) {
 
 function applyProseFont(font, persist) {
   var normalized = normalizeProseFont(font);
+  var previous = document.documentElement.getAttribute("data-prose-font");
   document.documentElement.setAttribute("data-prose-font", normalized);
+  document.documentElement.setAttribute("data-kpress-prose-font", normalized);
   if (persist) {
     writePrefCookie(PROSE_FONT_KEY, normalized);
   }
   markChooserSegments("#settings-menu [data-font-choice]", "fontChoice", normalized);
+  if (previous !== normalized && document.querySelector(".kpress-math-render")) {
+    void window.metabrowser?.kpressInitMath?.(document, { force: true });
+  }
 }
 
 function applyDocMaxChars(chars, persist) {

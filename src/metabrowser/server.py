@@ -1655,10 +1655,14 @@ _THEME_BOOTSTRAP_TEMPLATE = """
     de.setAttribute("data-theme-mode", mode);
     de.setAttribute("data-theme", resolved);
     de.setAttribute("data-kpress-resolved-theme", resolved);
-    de.setAttribute("data-prose-font", cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif");
+    var prosePref = cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif";
+    de.setAttribute("data-prose-font", prosePref);
+    de.setAttribute("data-kpress-prose-font", prosePref);
     var fontSets = __FONT_VALUES__;
     var fontPref = cookie("metabrowser.interfaceFont");
-    de.setAttribute("data-app-font", fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__");
+    var activeFont = fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__";
+    de.setAttribute("data-app-font", activeFont);
+    if (activeFont === "system") de.setAttribute("data-kpress-math-text", "katex");
     // Reading width is also pre-paint. The exact browserless-tested state
     // machine is embedded above this bootstrap, so cookie normalization has
     // one implementation rather than a second copy of its bounds here.
