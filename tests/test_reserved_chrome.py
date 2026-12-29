@@ -40,7 +40,7 @@ def _function(source: str, name: str) -> str:
 
 
 def test_both_panes_keep_their_scrollbar_gutter() -> None:
-    """Scrollbars are classic, so a pane that starts overflowing narrowed by 11 px."""
+    """Scrollbars are classic, so a pane that starts overflowing narrowed by --scrollbar-width."""
 
     css = _css()
     assert "*::-webkit-scrollbar {" in css, "scrollbars are no longer classic; revisit this"

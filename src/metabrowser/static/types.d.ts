@@ -1581,6 +1581,8 @@ type MetabrowserFilterControls = {
     layout?: "joined" | "wrap";
     options: Array<MetabrowserFilterOption>;
     select?: string;
+    /** Budgeted leading check mark on selection chips (default true; false emits `data-check="off"`). */
+    showCheck?: boolean;
     value: MetabrowserFilterSelection;
   }): string;
   isSelected(current: MetabrowserFilterSelection, value: string): boolean;
@@ -1631,6 +1633,8 @@ type MetabrowserFilterControls = {
     key: string;
     label?: string;
     pressed?: boolean;
+    /** Budgeted leading check mark on text toggles (default true; false emits `data-check="off"`, ignored when `icon` is set). */
+    showCheck?: boolean;
     /** The tooltip, as `data-tip-text`; filter-controls.js reads `tip`, never `title`. */
     tip?: string;
   }): string;

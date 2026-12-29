@@ -1,4 +1,4 @@
-// A diff's file bars laid out by headless Chrome at bar widths from 1,063 px down to 171 px,
+// A diff's file bars laid out by headless Chrome at bar widths from 1,063 px down to 193 px,
 // under the shell's and the diff plugin's stylesheets and KPress's faces.
 //
 //   CHROME_BIN=/path/to/chrome CHROME_PROFILES=/dir/the/caller/removes \
@@ -43,9 +43,11 @@ const SHOTS = process.env.BAR_SHOTS;
 // Layout puts box edges on 1/64 px; half a pixel separates what text rendering rounds.
 const TOLERANCE_PX = 0.5;
 // The widths the review measured (A1), and the narrowest a bar can be with nothing cut,
-// which a Markdown file's Full | Concise | Source chooser sets: 150.8 px in Chrome, inside
-// the bar's 10 px pads (159 px held the two-chip Rendered | Source it replaced).
-const BAR_WIDTHS = [1063, 499, 399, 299, 199, 171];
+// which a Markdown file's Full | Concise | Source chooser sets: 172.6 px in Chrome with
+// budgeted check marks (--chip-check-size), inside the bar's 10 px / 6 px pads plus
+// .diff-file-end's 4 px flex gap = 192.6 px (171 px held the unchecked three-chip chooser,
+// and 159 px held the two-chip Rendered | Source it replaced).
+const BAR_WIDTHS = [1063, 499, 399, 299, 199, 193];
 const failures = [];
 let checks = 0;
 const check = (label, ok, detail = "") => {

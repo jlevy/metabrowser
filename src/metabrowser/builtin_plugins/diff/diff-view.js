@@ -609,8 +609,9 @@ const LAYOUT_PROJECTION_BATCH_FILES = 100;
 export const SPLIT_MIN_WIDTH_EM = 44;
 const FILE_BORDER_PX = 2;
 // How much more room going back to Split takes. Drawing the other layout changes the page's
-// height, and so whether the pane has a scrollbar, which takes width: 11 px in the same
-// Chrome. With no margin, a pane within that of the limit could flip for as long as it stayed.
+// height, and so whether the pane has a scrollbar, which takes width (--scrollbar-width in
+// Chromium and WebKit, up to ~15 px on classic OS scrollbars). With no margin, a pane within
+// that of the limit could flip for as long as it stayed.
 export const SPLIT_RETURN_MARGIN_PX = 20;
 const SPLIT_TOO_NARROW_TIP =
   "Too narrow for Split, so this shows Unified. Choose Split to scroll sideways.";

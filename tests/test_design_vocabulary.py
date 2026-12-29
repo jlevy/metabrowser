@@ -1951,6 +1951,121 @@ def test_exclusive_choices_share_one_answer_to_each_state() -> None:
     assert "chip.isConnected === false" in controls
 
 
+def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks() -> None:
+    """Selection widgets enforce three invariants by construction across core and plugins:
+
+    1. Neutral borders: selected/active chips never recolor borders or interior dividers.
+    2. Constant weight: `.chip` holds `--weight-medium` across rest and selected states (and
+       `.menu-item[aria-checked="true"]` never shifts weight), so toggling causes 0 px shift.
+    3. Core-owned budgeted check mark: `static/styles.css` owns the single `--chip-check-size`
+       `::before` mask (opt-out via `showCheck: false` / `data-check="off"`), and no plugin
+       overrides chip borders/weights or hand-rolls check marks.
+    """
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "--chip-check-size:" in styles
+    chip_base = _rule(styles, ".chip")
+    assert "font-weight: var(--weight-medium);" in chip_base
+
+    # Core stylesheet owns the budgeted-space check mark mask once, with forced-colors support.
+    mask_selector = (
+        '.chip-group[data-select]:not([data-check="off"]) > .chip::before,\n'
+        '.chip-toggle:not([data-check="off"])::before'
+    )
+    mask_rule = _rule(styles, mask_selector)
+    assert "width: var(--chip-check-size);" in mask_rule
+    assert "height: var(--chip-check-size);" in mask_rule
+    assert "opacity: 0;" in mask_rule
+    assert "data:image/svg+xml" in mask_rule
+    shown_selector = (
+        '.chip-group[data-select="one"]:not([data-check="off"]) > .chip[aria-checked="true"]::before,\n'
+        '.chip-group[data-select="many"]:not([data-check="off"]) > .chip[aria-pressed="true"]::before,\n'
+        '.chip-toggle:not([data-check="off"])[aria-pressed="true"]::before'
+    )
+    assert "opacity: 1;" in _rule(styles, shown_selector)
+
+    # Across every shipped stylesheet, no selected/active chip rule changes border color or
+    # font weight, no dropdown row shifts weight when checked, and no plugin stylesheet
+    # overrides `.chip-group` borders or dividers.
+    def is_border_style_prop(prop: str) -> bool:
+        return prop == "border" or (
+            prop.startswith("border-")
+            and not prop.endswith("-radius")
+            and not prop.startswith("border-start-")
+            and not prop.startswith("border-end-")
+        )
+
+    selected_chip_state = re.compile(
+        r"""(?:\.chip(?:-group|-toggle|-menu-trigger)?[^\s,{]*)"""
+        r"""(?:\[aria-checked="true"\]|\[aria-pressed="true"\]|\[data-active="true"\])"""
+    )
+    for sheet in _stylesheets():
+        is_plugin = sheet.parent != STATIC
+        for selector, declarations in _rules_of(sheet):
+            if ".menu-item" in selector and '[aria-checked="true"]' in selector:
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not shift font-weight on selection"
+                )
+            if selected_chip_state.search(selector) and "::before" not in selector:
+                bad_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                assert not bad_borders, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must keep neutral borders "
+                    f"on selection (found {', '.join(bad_borders)})"
+                )
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not change font-weight "
+                    "on selection (`.chip` already holds constant `--weight-medium`)"
+                )
+            if is_plugin and (
+                ".chip-group" in selector or ".chip-toggle" in selector or ".chip" in selector
+            ):
+                if ".chip-group" in selector:
+                    bad_group_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                    assert not bad_group_borders, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override "
+                        f"chip-group borders (found {', '.join(bad_group_borders)})"
+                    )
+                if ".table-chip" not in selector and "chip-remove" not in selector:
+                    assert not (
+                        "::before" in selector
+                        and (
+                            "mask" in declarations
+                            or "mask-image" in declarations
+                            or "✓" in declarations.get("content", "")
+                            or "✔" in declarations.get("content", "")
+                        )
+                    ), (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not hand-roll a chip check mark"
+                    )
+                if (
+                    "[aria-checked" in selector
+                    or "[aria-pressed" in selector
+                    or "[data-active" in selector
+                ):
+                    assert "font-weight" not in declarations, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override chip weight"
+                    )
+
+    # No plugin JS hand-rolls check-mark characters inside filterControls group/toggle calls.
+    for path in sorted((REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"\.(?:groupHtml|toggleHtml)\(\{", text):
+            window = text[match.start() : match.start() + 600]
+            assert "✓" not in window and "✔" not in window, (
+                f"{path.relative_to(REPO_ROOT)}: hand-rolled check mark in filterControls call; "
+                "rely on the core chip check primitive"
+            )
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    for token in (
+        "--chip-check-size",
+        "showCheck",
+        'data-check="off"',
+        "test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks",
+    ):
+        assert token in doc, f"docs/design-system.md must document {token}"
+
+
 def test_every_prose_surface_reads_the_measure() -> None:
     """Prose wraps at the reader's "Max text width", wherever it is, as "Reading Width" says.
 

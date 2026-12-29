@@ -909,7 +909,9 @@ Useful helpers include:
   with labels or colors from here;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
-  exclusive choice among labelled values;
+  exclusive choice among labelled values; `groupHtml` and text `toggleHtml` chips show a
+  budgeted leading check mark by default (pass `showCheck: false` to emit
+  `data-check="off"` when a chip carries its own leading indicator, such as a swatch);
 - `shortcuts.attach(element, spec)`; see [Keyboard Shortcuts](#keyboard-shortcuts);
 - `menus.dismissible(menu)`, how every menu closes; see [Menus](#menus);
 - `chart(container, type, data, options)`, `ensureAsset(name)`, `ensureModule(name)`,

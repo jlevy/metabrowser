@@ -452,3 +452,50 @@ def test_kpress_host_monospace_css_never_uses_a_dotted_border() -> None:
     )
     assert "border: 1px solid var(--kpress-code-border);" in _kpress_rule(document, ".kpress-code")
     assert not offenders, f"dotted KPress-host code borders: {offenders}"
+
+
+def test_host_resets_every_non_toc_kpress_scrollbar_width_rule() -> None:
+    """Every non-TOC KPress ``scrollbar-width`` rule is reset under ``::-webkit-scrollbar``.
+
+    Blink and WebKit ignore ``::-webkit-scrollbar`` whenever ``scrollbar-width`` is
+    anything other than ``auto``, so a future KPress release adding ``scrollbar-width:
+    thin`` to a new scroll surface would silently widen that bar unless ``styles.css``
+    resets it. ``.kpress-toc`` is intentionally excluded and pinned separately by the
+    print/TOC contract tests.
+    """
+
+    kpress_selectors: set[str] = set()
+    for asset in ("css/document.css", "css/components.css"):
+        css = get_static_asset(asset).content.decode("utf-8")
+        uncommented = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+        for selector_list, declarations in re.findall(r"([^{}@]+)\{([^{}]*)\}", uncommented):
+            width_match = re.search(r"scrollbar-width\s*:\s*([^;]+)", declarations)
+            if width_match is None or width_match.group(1).strip() == "auto":
+                continue
+            for raw_sel in selector_list.split(","):
+                sel = " ".join(raw_sel.split())
+                if sel and sel != ".kpress-toc":
+                    kpress_selectors.add(sel)
+
+    assert kpress_selectors, "expected KPress stylesheets to declare non-TOC scrollbar-width rules"
+
+    styles = (SOURCE_DIR / "static" / "styles.css").read_text(encoding="utf-8")
+    uncommented_styles = re.sub(r"/\*.*?\*/", "", styles, flags=re.DOTALL)
+    reset_match = re.search(
+        r"@supports\s+selector\(::-webkit-scrollbar\)\s*\{\s*:root\s*:is\(([^)]+)\)\s*\{([^}]*)\}\s*\}",
+        uncommented_styles,
+        re.DOTALL,
+    )
+    assert reset_match is not None, "missing @supports selector(::-webkit-scrollbar) KPress reset"
+    reset_selectors = {
+        " ".join(part.split()) for part in reset_match.group(1).split(",") if part.strip()
+    }
+    reset_decls = reset_match.group(2)
+    assert "scrollbar-width: auto;" in reset_decls
+    assert "scrollbar-color: auto;" in reset_decls
+
+    missing = sorted(kpress_selectors - reset_selectors)
+    assert not missing, (
+        "KPress non-TOC scrollbar-width selectors missing from styles.css ::-webkit-scrollbar reset: "
+        f"{missing}"
+    )

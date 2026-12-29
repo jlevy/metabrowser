@@ -3395,6 +3395,7 @@
           layout: "wrap",
           label: "Activity categories",
           className: "network-status-legend-chips event-log-traffic-chips",
+          showCheck: false,
           options: chipOptions,
           value: [...liveCategories],
         });

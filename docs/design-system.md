@@ -1692,9 +1692,9 @@ at a target large enough to hit in a popup.
 
 | State | Text and fill | Also |
 | --- | --- | --- |
-| Rest | `--muted`, no fill |  |
-| Hover | `--text` on `--hover-bg` |  |
-| Selected | `--link` on `--highlight-bg` | A chip’s word takes `--weight-medium` |
+| Rest | `--muted`, no fill | Constant `--weight-medium` on `.chip`; neutral `--viz-border` frame and `--viz-border-subtle` dividers; budgeted `--chip-check-size` check slot at `opacity: 0` on selection chips |
+| Hover | `--text` on `--hover-bg` | Borders, dividers, and weight unchanged |
+| Selected | `--link` on `--highlight-bg` | Borders and interior dividers stay neutral (`--viz-border` / `--viz-border-subtle`); weight stays `--weight-medium` (zero width or letter-spacing shift); selection chips reveal the budgeted `::before` check mark at `opacity: 1` unless `showCheck: false` (`data-check="off"`) |
 | Keyboard focus | Unchanged | A 2px `--link` ring, inset 2px |
 
 Build a chip group with `metabrowser.filterControls.groupHtml` and `bind`, including
@@ -1711,8 +1711,11 @@ Where only Source can be shown, Rendered stays dimmed and `aria-disabled`. Its t
 and accessible name say why.
 
 `test_a_toggle_cannot_fork_the_family` fails when a stylesheet or a source states a
-toggle’s ARIA outside this family, and
-`test_exclusive_choices_share_one_answer_to_each_state` holds the table above.
+toggle’s ARIA outside this family,
+`test_exclusive_choices_share_one_answer_to_each_state` holds the table above, and
+`test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks` holds
+the neutral-border, constant-weight, and check-mark ownership invariants across the core
+and plugin stylesheets.
 
 ### Links Have a Base Color
 
@@ -3426,25 +3429,58 @@ compete with the selected-state mark instead of helping anyone scan the list.
 
 ### Selection Kind Is Visible Before the Click
 
-A group declares its kind in `data-select`, and shape/layout communicates single- versus
-multi-select before a click, while every active, selected, or pressed chip shares one
-consistent selected vocabulary (`--highlight-bg` fill with `--link` border and ink) so
-`--hover-bg` stays strictly hover:
+A group declares its kind in `data-select`, and shape and layout communicate single-
+versus multi-select before a click.
+Every active, selected, or pressed chip shares one consistent selected vocabulary
+(`--highlight-bg` fill and `--link` ink), keeping `--hover-bg` strictly for hover while
+preserving neutral borders, constant font weight, and a budgeted-space check mark on
+selection chips:
 
-| Kind | Layout & ARIA | Active / selected fill |
+| Kind | Layout and ARIA | Active / selected cue |
 | --- | --- | --- |
-| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
-| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` / `--link` |
-| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` / `--link` |
+| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` fill, `--link` ink, leading check mark (default on) |
+| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` fill, `--link` ink (no check slot) |
 
-Using `--highlight-bg` and `--link` across every active chip variant matches
-`.menu-seg[aria-checked="true"]` and avoids subtle gray active pills that blend into
-hover or resting surfaces.
+Three invariants hold across every selection chip by construction (`static/styles.css`
+and `static/filter-controls.js`):
+
+- **Neutral borders on selected cells.** Outer pill frames and standalone pill borders
+  stay `--viz-border`, and interior dividers between joined segments stay
+  `--viz-border-subtle`, across rest, hover, and selected states.
+  Selection never recolors a border or an interior divider.
+- **Constant `--weight-medium` across rest and selected states.** `.chip` sets
+  `font-weight: var(--weight-medium)` at rest and keeps it unchanged on selection,
+  press, and active states; dropdown rows (`.chip-menu-item`) keep constant
+  `--weight-normal`, and icon-only `.menu-seg` buttons hold no text.
+  Never use a font weight change as a selection cue: changing weight widens glyphs,
+  alters letter spacing, and shifts neighboring segments when a reader toggles a choice.
+- **Budgeted-space check mark (`--chip-check-size`, `::before` CSS mask).** Selection
+  chips (`.chip-group[data-select="one"] > .chip`,
+  `.chip-group[data-select="many"] > .chip`, and `.chip-toggle`) reserve a leading check
+  slot in `static/styles.css` using a Lucide `check` CSS mask (drawn in `CanvasText`
+  under `forced-colors: active` and cataloged in the
+  [Icon Catalog](design-system-icons.md#ui-chrome-and-actions)). The slot stays at
+  `opacity: 0` when unselected and transitions to `opacity: 1` when selected, giving
+  monochrome and color-vision-deficiency readers a non-color selection signal with zero
+  horizontal text shift.
+  Non-selection chips (`.counterpart-group`, `.chip-menu-trigger`, `.chip-clear`,
+  `.table-chip`, and icon-only `.icon-btn` toggles) never draw the check slot.
+  Pass `showCheck: false` to `filterControls.groupHtml` or `filterControls.toggleHtml`
+  to emit `data-check="off"` and omit the check slot when a chip already carries its own
+  leading state indicator, as the traffic-category swatch chips
+  (`.chip.event-log-traffic-chip`) do.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
 inaccessibly.
+`test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks` in
+`tests/test_design_vocabulary.py`, `tests/test_browser_filter_ui.py`,
+`tests/dom/filter-controls-behavior.js`, and `tests/test_badge_alignment_chrome.py`
+enforce the neutral-border, constant-weight, `0.00px` toggle-shift, and check-mark
+ownership rules statically and in headless Chrome across both themes, both font sets,
+and `forced-colors: active`.
 
 ### One State Mechanism, With One Exception
 
@@ -4300,7 +4336,7 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   empty under each toolbar, the tab fills, and which shows only while its toolbar does.
   The scroller reserves its scrollbar’s gutter (`scrollbar-gutter: stable`) and clips
   what it holds at its padding box, so a line inside it ended its rule a gutter short of
-  the pane’s edge, 11 px with classic scrollbars, at every pane width.
+  the pane’s edge, by `--scrollbar-width` (`static/styles.css`), at every pane width.
   While the panel says it could not load, the band gives way to that alert, as the lines
   went with it when they were the panel’s; they show again with the next list.
   The cost, accepted: a line that comes or goes while the reader has scrolled, such as a
@@ -4490,6 +4526,48 @@ an unanchored CSS Grid whose implicit `auto` rows stretch across spare viewport 
 on short pages. Multi-column body/rail grids live on an inner band with
 `align-content: start` (`tests/test_companion_rail_chrome.py` and
 `test_companion_rails_and_vertical_rhythm_share_one_contract` hold these invariants).
+
+### Scrollbars
+
+Every scrollable surface in the app—the navigation column, preview panes, menus,
+popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
+inserts—shares one slim geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-border-width`, `--scrollbar-thumb-radius`,
+`--scrollbar-thumb`, `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` tokens.
+
+- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
+  the thumb paints `background-color` clipped to `content-box` inside a
+  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
+  thumb keeps the full track as its pointer hit target while reading narrower than the
+  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
+  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
+  Hover rules update `background-color` rather than the `background` shorthand so
+  `background-clip: content-box` is never reset.
+- **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
+  `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
+  classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
+  and `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (for
+  Firefox) and resets KPress’s `scrollbar-width: thin` rules on embedded code, table,
+  math, diagram, tab, and annotation scrollers back to `auto` inside
+  `@supports selector(::-webkit-scrollbar)` so KPress inserts inherit the same slim bar
+  everywhere KPress renders.
+- **Stable gutters and intentional hides.** Primary panes (`.tree-content`,
+  `.preview-pane`, and `.network-status-body`) reserve their gutter with
+  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
+  Surfaces whose scrollbars are intentionally hidden—the wide-band docked KPress table
+  of contents ([Embedded Document Navigation](#embedded-document-navigation)) and the
+  horizontal network-status tab strip—pair `scrollbar-width: none` with
+  `::-webkit-scrollbar { display: none; }` so both engine paths keep them hidden while
+  the narrow overlay table-of-contents drawer retains its slim visible bar.
+- **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
+  `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
+  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  expanding past their inset.
+
+`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
+headless Chrome; `tests/test_reserved_chrome.py` and
+`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
 

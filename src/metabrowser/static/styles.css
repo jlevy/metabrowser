@@ -675,6 +675,11 @@
      back, so the two cannot disagree. */
   --chip-padding-y: 2px;
   --chip-border: 1px;
+  /* Budgeted-space check mark inside selection chips (`.chip-group[data-select]`
+     and `.chip-toggle`), drawn as a CSS mask on `::before` so toggling stays 0 px
+     wide-shift and works without color (docs/design-system.md, "Selection Kind Is
+     Visible Before the Click"). */
+  --chip-check-size: 10px;
   /* Derived from the type it contains rather than measured off a rendered
      chip: the 1.5 line box of `--ui-small-font-size`, plus the box above. */
   --chip-height: calc(
@@ -998,20 +1003,18 @@
      in the spirit of Google Sheets filter views. */
   --filter-active-border: oklch(73.7% 0.1 154.1);
 
-  /* Scrollbar — shared geometry consumed by every scroll container
-     in the app via the global rules near the bottom of this file.
-     The thumb-border-width creates visual padding inside the track
-     so the visible thumb reads narrower than the track footprint,
-     which is what makes the bar feel subtle. --scrollbar-bg is the
-     per-site override: containers that sit on a non-default surface
-     (sidebar, code blocks) set it to their own background so the
-     scrollbar disappears into whatever surface it sits on. */
+  /* Scrollbar — shared geometry consumed by every scroll container in the
+     app via the global rules below. The transparent border with
+     `background-clip: content-box` creates visual inset inside the track so
+     the visible pill thumb reads narrower than the clickable track footprint
+     (7 px track − 2 × 2 px border = 3 px pill thumb) and blends into any
+     surface without per-container background overrides. */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
-  --scrollbar-width: 10px;
+  --scrollbar-thumb-border: transparent;
+  --scrollbar-width: 7px;
   --scrollbar-thumb-border-width: 2px;
-  --scrollbar-thumb-radius: 5px;
-  --scrollbar-bg: var(--bg);
+  --scrollbar-thumb-radius: var(--radius-pill);
 
   /* Skeleton cells — rendered when the inventory provider
      has not yet finalized a dir's aggregate. The slow opacity
@@ -1911,35 +1914,47 @@ body {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Global scrollbars — every scroll container in the app inherits
-   the same minimal style. Containers that sit on a non-default
-   surface override --scrollbar-bg locally (e.g. .tree-content sets
-   it to var(--sidebar-bg), .code-block to var(--code-bg)) so the
-   thumb's matching border and the track blend with the surface. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-bg);
+/* Global scrollbars — every scroll container in the app inherits the same
+   slim geometry. Chromium 121+ (Blink) and WebKit ignore `::-webkit-scrollbar`
+   whenever `scrollbar-width` is non-`auto` (reverting to an 11 px bar in
+   Chrome and 13 px in macOS WKWebView), so the standard properties are gated
+   to engines without `::-webkit-scrollbar` (Firefox). Transparent tracks and
+   a `content-box`-clipped transparent border let every scroll surface blend
+   into its own background by construction. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 *::-webkit-scrollbar {
   width: var(--scrollbar-width);
   height: var(--scrollbar-width);
-  background: var(--scrollbar-bg);
+  background: transparent;
 }
 *::-webkit-scrollbar-track {
-  background: var(--scrollbar-bg);
+  background: transparent;
   border: none;
   box-shadow: none;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-bg);
+  background-color: var(--scrollbar-thumb);
+  background-clip: content-box;
+  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-thumb-border);
   border-radius: var(--scrollbar-thumb-radius);
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
+  background-color: var(--scrollbar-thumb-hover);
 }
 *::-webkit-scrollbar-corner {
-  background: var(--scrollbar-bg);
+  background: transparent;
+}
+@media (forced-colors: active) {
+  :root {
+    --scrollbar-thumb: ButtonText;
+    --scrollbar-thumb-hover: Highlight;
+    --scrollbar-thumb-border: Canvas;
+  }
 }
 
 /* ── Header ──────────────────────────────────────────────────── */
@@ -2699,12 +2714,9 @@ details[open] > summary.fold-expander::before {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* Selected radio row (e.g. the active theme): tint the icon to the link
-   hue and bold the label so the current choice reads without a separate
-   checkmark column. */
-.menu-item[aria-checked="true"] {
-  font-weight: var(--weight-medium);
-}
+/* Selected radio/checkbox row: tint the icon to the link hue while keeping
+   font weight constant so toggling never shifts row width or letter spacing;
+   `.chip-menu-item` carries its own fixed-width check column. */
 .menu-item[aria-checked="true"] .menu-item-icon {
   color: var(--link);
 }
@@ -3241,7 +3253,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
      starts or stops overflowing would narrow or widen every row by the bar. */
   scrollbar-gutter: stable;
   padding: 0 0 8px;
-  --scrollbar-bg: var(--sidebar-bg);
 }
 
 .nav-shortcut-hints {
@@ -3989,8 +4000,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* A classic scrollbar: a file that overflows would otherwise be 11px narrower
-     than one that does not, and every line would rewrap on the switch. */
+  /* A classic scrollbar: a file that overflows would otherwise be narrowed by
+     --scrollbar-width compared with one that does not, and every line would
+     rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
   display: flex;
@@ -4608,12 +4620,17 @@ a.tab-btn {
      .chip-toggle                   a standalone boolean chip
 
    Shape and layout (`joined` segmented vs `wrap` independent pills)
-   carry single- vs multi-select, while `--highlight-bg` + `--link`
-   universally means active/selected/pressed across every chip variant
-   and `--hover-bg` stays strictly hover. */
+   carry single- vs multi-select. Selected/active chips use `--highlight-bg`
+   fill and `--link` ink while keeping outer borders (`--viz-border`),
+   interior dividers (`--viz-border-subtle`), and font weight
+   (`--weight-medium`) constant so toggling causes 0 px width or
+   letter-spacing shift; `--hover-bg` stays strictly hover. Selection chips
+   also reserve a leading `--chip-check-size` check slot (`::before` mask,
+   `opacity: 0` -> `1`) unless opted out with `data-check="off"`. */
 .chip {
   font: inherit;
   font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-medium);
   color: var(--muted);
   background: var(--viz-surface);
   border: var(--chip-border) solid var(--viz-border);
@@ -4627,6 +4644,45 @@ a.tab-btn {
     color var(--transition-fast),
     border-color var(--transition-fast),
     background var(--transition-fast);
+}
+/* Budgeted-space check mark owned once by selection chips (`.chip-group[data-select]`
+   and `.chip-toggle`). Non-selection chips (`.counterpart-group`, `.chip-menu-trigger`,
+   `.chip-clear`, `.table-chip`) and `data-check="off"` opt-outs keep symmetric 9px
+   inline padding and no `::before` slot. */
+.chip-group[data-select]:not([data-check="off"]) > .chip,
+.chip-toggle:not([data-check="off"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding-inline: 5px 8px;
+}
+.chip-group[data-select]:not([data-check="off"]) > .chip::before,
+.chip-toggle:not([data-check="off"])::before {
+  content: "";
+  flex: none;
+  width: var(--chip-check-size);
+  height: var(--chip-check-size);
+  background-color: currentcolor;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.chip-group[data-select="one"]:not([data-check="off"]) > .chip[aria-checked="true"]::before,
+.chip-group[data-select="many"]:not([data-check="off"]) > .chip[aria-pressed="true"]::before,
+.chip-toggle:not([data-check="off"])[aria-pressed="true"]::before {
+  opacity: 1;
+}
+/* Forced colors replace author backgrounds with Canvas, hiding a masked glyph
+   against its own ground; draw it in CanvasText instead (opacity still hides
+   the unselected slot). */
+@media (forced-colors: active) {
+  .chip-group[data-select]:not([data-check="off"]) > .chip::before,
+  .chip-toggle:not([data-check="off"])::before {
+    background-color: CanvasText;
+  }
 }
 .chip:hover {
   color: var(--text);
@@ -4684,12 +4740,11 @@ a.tab-btn {
   background: var(--hover-bg);
 }
 /* Single-select: standard active/selected vocabulary (`--highlight-bg` + `--link`),
-   matching `.menu-seg[aria-checked="true"]`. */
+   matching `.menu-seg[aria-checked="true"]`. Borders, interior dividers, and font
+   weight stay unchanged from resting `.chip`. */
 .chip-group[data-select="one"] > .chip[aria-checked="true"] {
   background: var(--highlight-bg);
-  border-color: var(--link);
   color: var(--link);
-  font-weight: var(--weight-medium);
 }
 /* A choice that cannot be made keeps its place, dimmed, and answers neither the pointer
    nor a press. Its tooltip and its accessible name say why, so it is `aria-disabled`,
@@ -4703,14 +4758,12 @@ a.tab-btn {
   opacity: var(--dimmed-content-opacity);
 }
 /* Multi-select and standalone toggles share the exact same active/selected vocabulary
-   (`--highlight-bg` + `--link`) so every active filter or toggle reads unmistakably
-   selected, while `--hover-bg` remains strictly hover. */
+   (`--highlight-bg` + `--link`) with neutral borders and constant `--weight-medium`,
+   while `--hover-bg` remains strictly hover. */
 .chip-group[data-select="many"] > .chip[aria-pressed="true"],
 .chip-toggle[aria-pressed="true"] {
   background: var(--highlight-bg);
-  border-color: var(--link);
   color: var(--link);
-  font-weight: var(--weight-medium);
 }
 /* ── Multi-select dropdown ───────────────────────────────────────
    A chip trigger over the shared .menu surface, with
@@ -4729,14 +4782,12 @@ a.tab-btn {
   gap: 4px;
 }
 /* A trigger holding a value, or an active dismissible filter chip, shares the same
-   `--highlight-bg` + `--link` active vocabulary as checked segments and pressed toggles so
-   every active constraint across the bar reads identically at a glance. */
+   `--highlight-bg` + `--link` active vocabulary with neutral borders and constant
+   weight as checked segments and pressed toggles. */
 .chip-menu-trigger[data-active="true"],
 .chip[data-active="true"] {
   background: var(--highlight-bg);
-  border-color: var(--link);
   color: var(--link);
-  font-weight: var(--weight-medium);
 }
 .chip-menu[aria-expanded="true"] .chip-menu-trigger {
   background: var(--hover-bg);
@@ -6429,6 +6480,34 @@ a.tab-btn {
   }
 }
 
+/* KPress's document.css and components.css load on demand after this sheet and
+   set `scrollbar-width: thin` on code blocks, tables, math, diagrams, tabs, and
+   annotations. In Chromium and WebKit, any non-`auto` `scrollbar-width` disables
+   `::-webkit-scrollbar` and reverts the element to the engine's classic thin bar
+   (11 px in Chrome, 13 px in macOS WKWebView). Reset those KPress scroll surfaces
+   to `auto` so they inherit `*::-webkit-scrollbar` everywhere KPress renders
+   (documents, PR/issue/commit prose, and rendered Markdown diffs), while leaving
+   `.kpress-toc` untouched so the docked rail's `scrollbar-width: none` above
+   continues hiding its scrollbar. */
+@supports selector(::-webkit-scrollbar) {
+  :root
+    :is(
+      .kpress-code,
+      .kpress-code-scroll,
+      .kpress-table-wrap,
+      .kpress-math-display,
+      .kpress-diagram-source,
+      .kpress-diagram-rendered,
+      .kpress-tab-list,
+      .kpress-tabs [role="tablist"],
+      .kpress-tab-panel,
+      .kpress .annotated-para .para-caption
+    ) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
 /* The CONTENTS title joins the app's single label tier (size arrives
    via the overridden --kpress-caps-label-size): same weight, color, and
    tracking as tabs, DIAGNOSTICS, FRONTMATTER, and table headers,
@@ -6727,7 +6806,6 @@ code.hljs {
   overflow: auto;
   padding: var(--content-padding-y) var(--content-padding-x);
   background: var(--code-bg);
-  --scrollbar-bg: var(--code-bg);
 }
 .code-block code {
   font-family: var(--font-mono);
@@ -6846,10 +6924,6 @@ pre.code-block code.hljs {
 .content-body > .code-block,
 .content-body > .code-block .hljs {
   background: var(--bg);
-}
-.content-copy-wrap > .code-block,
-.content-body > .code-block {
-  --scrollbar-bg: var(--bg);
 }
 
 /* Source views: a gutter of line numbers beside the code, and GitHub-style line
@@ -7083,7 +7157,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-radius: var(--radius-document);
   overflow-x: auto;
   margin: 0.5em 0;
-  --scrollbar-bg: var(--code-bg);
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
   font-size: var(--mono-block-font-size);
@@ -10570,6 +10643,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.network-status-nav .tab-bar::-webkit-scrollbar {
+  display: none;
 }
 .network-status-nav .tab-btn {
   flex: none;
