@@ -289,57 +289,68 @@ None of those six explicitly forbids manual `"Show more"` pagination, inline
 `"Refreshing…"` prose, or divergent cross-density entity renderers, which is why each
 issue had to be caught by hand.
 
-Phase 0 promotes four companion principles directly into `docs/design-system.md`’s
-top-level **Principles** list—each paired with its enforcing `make verify` gate so
-future contributors and agents never need to be reminded:
+Phase 0 structures **all ten** top-level principles in `docs/design-system.md` using one
+uniform pattern—a concise, reusable **high-level principle** followed by **concrete
+examples** (and, where applicable, the `make verify` gate that enforces it)—adding
+Principles 7–10 alongside Principles 1–6:
 
 - **Principle 7: Never make the user click for the obvious.** When the reader’s intent
-  is already clear—watching a live view receive new data or scrolling toward the end of
-  a list, feed, table, or dropdown—fetch and update automatically in place without
-  `"Show more"`, `"Load more"`, or `"New rows"` buttons.
-  Reserve explicit buttons strictly for real resource bounds (raw huge-file
-  partial-content chunks), explicit user pins or pauses, and error `Retry`. *(Enforced
-  by `test_live_updates_follow_automatically_by_construction` and
-  `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`.)*
-- **Principle 8: States are shapes, never status prose.** Transient waiting and
-  refreshing use quiet periods (`--loading-state-delay`), breathing placeholders,
-  breathing existing factual content, or one delayed neutral spinner
-  (`createLoadingProgress`)—never `"Loading…"`, `"Refreshing…"`, `"Fetching…"`,
-  `"Checking…"`, or bare `"Scanning…"` text painted onto the page.
-  Visible words beside a spinner are reserved strictly for measured numeric progress
-  (`"~1,200 files scanned"`, `"34 of 120 checked"`). *(Enforced by the TypeScript AST
-  and HTML template gate in `tests/test_loading_states.py`.)*
+  is already clear, fetch and update automatically in place rather than gating progress
+  behind a manual button; reserve explicit controls for real safety bounds, user pins or
+  pauses, and error recovery.
+  - *Examples:* Scrolling toward the end of the Activity feed, Network Events dropdown,
+    Event Log, `/pulls`, `/issues`, Issues sidebar, Contributors directory, or Agent
+    session log automatically loads the next page without `"Show more"` or `"Load more"`
+    buttons; live views update in place while preserving scroll position; only huge
+    raw-file partial-content chunks (`.metabrowser-load-more`) and failed-fetch `Retry`
+    controls ask for a click.
+  - *Enforced by:* `test_live_updates_follow_automatically_by_construction` and
+    `test_no_manual_pagination_buttons_in_lists` (`tests/test_design_vocabulary.py`).
+- **Principle 8: States are shapes, never status prose.** Communicate transient waiting
+  and background refreshing through silence inside the quiet period, breathing
+  placeholders, breathing existing factual data, or a single delayed neutral spinner—
+  never by writing status sentences onto the page.
+  - *Examples:* Missing lists or panels reserve space with
+    `createLoadingProgress("missing", ...)` placeholders; refreshing `/pulls`,
+    `/issues`, `/pull/<N>`, or `/issue/<N>` breathes the existing `"Updated 3 min ago"`
+    age or mounts a delayed neutral spinner instead of painting `"Refreshing…"`,
+    `"Fetching…"`, `"Checking…"`, or bare `"Scanning…"`; visible words beside a spinner
+    appear strictly for measured numeric progress (`"~1,200 files scanned"`,
+    `"34 of 120 checked"`).
+  - *Enforced by:* TypeScript AST and HTML template gate
+    (`tests/test_loading_states.py`, zero debt allowlist `{}`).
 - **Principle 9: Reflect the true underlying model consistently at every density.** Stay
-  faithful to how Git and GitHub actually work: never fabricate artificial abstractions
-  or hide underlying objects, yet expose each level of detail only where the reader has
-  space and intent to inspect it.
-  Every domain object (file, commit, branch, tag, issue, pull request, review, comment,
-  stack, release) keeps one canonical visual vocabulary across compact nav rows,
-  overview lists, detail headers, and activity feeds—showing high-signal cues at glance
-  densities (avatar-only icons with `[💬 N]` tallies, semantic review verdicts instead of
-  noisy wrapper counts, Tier-1 milestone events) while always letting the reader inspect
-  every real underlying Git and GitHub object type at inspection densities (constituent
-  tooltips, expanded `Associated events`, lower-level filter chips, `"Raw"` mode, and
-  full detail pages) without data loss.
-  *(Enforced by `tests/test_github_entity_presentation.py` and single-source verb parity
-  tests.)*
+  faithful to how Git and GitHub actually work without hiding real objects or dumping
+  low-level plumbing into tight spaces: keep one canonical visual vocabulary across
+  densities, lead with high-signal cues at a glance, and expose every underlying object
+  type cleanly on inspection.
+  - *Examples:* Issues and pull requests carry the same Lucide `message-square` comment
+    tally across nav (`[Avatar] [💬 N]`, avatar-only with no author name), overview wide
+    rows, detail headers (`[💬 N comments]`, with constituent `IssueComment` / `Review` /
+    `ReviewComment` breakdown in PR tooltips), and Activity rows; PR reviews show
+    semantic verdicts (`Approved`, `Changes requested`, `Review required`, plus
+    per-reviewer rail icons) rather than noisy wrapper-review counts; Activity leads
+    with Tier-1 milestones (`Stack landed`, `Released`, `Merged`, `Opened`) while
+    exposing every subsumed commit, tag, branch creation/deletion, and member PR under
+    **`Associated events`**, lower-level filter chips, and **`Raw`** mode.
+  - *Enforced by:* `tests/test_github_entity_presentation.py` and single-source verb
+    parity tests.
 - **Principle 10: Minimize visual tiers, and make real distinctions unmistakable across
-  more than one dimension.** Keep the visual vocabulary sparse: do not invent
-  near-duplicate font sizes, weights, or borders when fewer tiers are clearer (for
-  example, avoid three subtly different text sizes where two suffice, and keep chooser
-  options at identical font size and weight so selection never causes distracting layout
-  jitter). When two elements *do* carry a real difference in role or state, coordinate at
-  least two quiet, intentional dimensions rather than a timid single-axis tweak or color
-  alone: separate genuine fine print beneath serif prose by size, typeface (sans), and
-  muted ink together; signal chooser selection with both a surface/ink change and a
-  pre-budgeted checkmark; and pair semantic hue with shape and completion marks on state
-  icons (such as the merged PR icon’s purple merge glyph and upper-right checkmark,
-  mirroring the closed PR icon’s `×` and the completed issue icon’s checkmark).
-  Fewer tiers with redundant encoding removes visual noise while making essential
-  differences immediately legible—including on monochrome displays and for readers with
-  color-vision impairments.
-  *(Enforced by chooser weight/layout and badge/icon contract checks in
-  `tests/test_design_vocabulary.py` and Chrome layout regression tests.)*
+  more than one dimension.** Keep the visual vocabulary sparse—never invent
+  near-duplicate font sizes, weights, or borders when fewer tiers are clearer—and when
+  two elements carry an essential difference in role or state, coordinate at least two
+  quiet, intentional dimensions rather than a timid single-axis tweak or color alone.
+  - *Examples:* Avoid three subtly different text sizes where two suffice, and when
+    genuine fine print sits beneath serif prose, separate it across size, typeface
+    (sans), and muted ink together; keep chooser options at identical font size and
+    weight (zero layout jitter) while signaling selection through both a surface/ink
+    change and a pre-budgeted checkmark; distinguish merged PRs from unmerged closed PRs
+    by semantic hue, shape, and completion mark together (purple merge glyph plus
+    upper-right checkmark vs.
+    red glyph plus `×`, matching the completed issue checkmark)—ensuring legibility even
+    on monochrome displays and for readers with color-vision impairments.
+  - *Enforced by:* Chooser weight/layout and badge/icon contract checks
+    (`tests/test_design_vocabulary.py`) and Chrome layout regression tests.
 
 ### Phase 0A: Loading States Are Shapes, Not Sentences (Structural Gate)
 
@@ -1059,9 +1070,11 @@ Phase 0 prerequisites before the Events model changes.
     `src/metabrowser/builtin_plugins/github/pull-state.js` (and any mirrored activity
     glyph) and update `docs/design-system-icons.md`, making merged completion
     unmistakably distinct from unmerged closed PRs per Principle 10.
-  - [ ] Add Principles 7–10 to `docs/design-system.md`’s top-level **Principles** list
-    and clarify “Loading States Are Shapes, Not Sentences” and “Refreshing Content” so
-    synthetic `"Refreshing…"` text is explicitly forbidden and the AST gate is cited.
+  - [ ] Restructure `docs/design-system.md`’s top-level **Principles** section (1–10,
+    adding Principles 7–10) into the uniform **high-level principle and concrete
+    examples** format, and clarify “Loading States Are Shapes, Not Sentences” and
+    “Refreshing Content” so synthetic `"Refreshing…"` text is explicitly forbidden and
+    the AST gate is cited.
 - [ ] **Phase 0B: Canonical Issue and Pull Request presentation model**
   - [ ] Create `src/metabrowser/builtin_plugins/github/entity-presentation.js` defining
     `GitHubEntityDescriptor`, `pullCommentsCount`, and the shared `renderCommentTally`
