@@ -120,12 +120,12 @@ class PlaygroundCatalog(TypedDict):
 SYSTEM_SANS_STACK = (
     '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 )
-CLEAN_SANS_FALLBACK = (
+KPRESS_SANS_FALLBACK = (
     '"Source Sans 3 Variable", system-ui, -apple-system, BlinkMacSystemFont, '
     '"Segoe UI", Roboto, sans-serif'
 )
 SYSTEM_SERIF_STACK = 'ui-serif, "New York", Georgia, "Times New Roman", serif'
-CLEAN_SERIF_FALLBACK = '"PT Serif", ui-serif, Georgia, "Times New Roman", serif'
+KPRESS_SERIF_FALLBACK = '"PT Serif", ui-serif, Georgia, "Times New Roman", serif'
 PLATFORM_MONO_STACK = (
     'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, '
     '"Liberation Mono", "DejaVu Sans Mono", monospace'
@@ -177,9 +177,9 @@ def _fs_static(slug: str, weights: tuple[int, ...] = (400, 700)) -> list[FontFac
 SANS_OPTIONS: list[FontOption] = [
     {
         "id": "source-sans-3",
-        "label": "Clean — Source Sans 3 (bundled VF)",
+        "label": "KPress — Source Sans 3 (bundled VF)",
         "stack": f'"Source Sans 3 Variable", {SYSTEM_SANS_STACK}',
-        "fallback": CLEAN_SANS_FALLBACK,
+        "fallback": KPRESS_SANS_FALLBACK,
         "source": "bundled",
         "probe": "Source Sans 3 Variable",
         "google_css": None,
@@ -188,7 +188,7 @@ SANS_OPTIONS: list[FontOption] = [
             "1,200..900&display=swap"
         ),
         "variable_weight": True,
-        "note": "Metabrowser Clean bundled variable UI sans (200–900).",
+        "note": "Metabrowser KPress bundled variable UI sans (200–900).",
     },
     {
         "id": "system-sans",
@@ -544,9 +544,9 @@ SANS_OPTIONS: list[FontOption] = [
 SERIF_OPTIONS: list[FontOption] = [
     {
         "id": "pt-serif",
-        "label": "Clean — PT Serif (bundled)",
+        "label": "KPress — PT Serif (bundled)",
         "stack": f'"PT Serif", {SYSTEM_SERIF_STACK}',
-        "fallback": CLEAN_SERIF_FALLBACK,
+        "fallback": KPRESS_SERIF_FALLBACK,
         "source": "bundled",
         "probe": "PT Serif",
         "google_css": None,
@@ -1338,37 +1338,37 @@ PRESETS: list[PresetSpec] = [
         },
     },
     {
-        "id": "clean-google-sans-code",
-        "label": "Clean + Google Sans Code",
+        "id": "kpress-google-sans-code",
+        "label": "KPress + Google Sans Code",
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "google-sans-code",
         "monoFeatures": '"ss01" 1',
     },
     {
-        "id": "clean-source-code-pro",
-        "label": "Clean + Source Code Pro",
+        "id": "kpress-source-code-pro",
+        "label": "KPress + Source Code Pro",
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "source-code-pro",
     },
     {
-        "id": "clean-commit-mono",
-        "label": "Clean + Commit Mono",
+        "id": "kpress-commit-mono",
+        "label": "KPress + Commit Mono",
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "commit-mono",
     },
     {
-        "id": "clean-geist-mono",
-        "label": "Clean + Geist Mono",
+        "id": "kpress-geist-mono",
+        "label": "KPress + Geist Mono",
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "geist-mono",
     },
     {
-        "id": "clean-planetaire",
-        "label": "Clean + Planetaire",
+        "id": "kpress-planetaire",
+        "label": "KPress + Planetaire",
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "planetaire-mono",

@@ -298,7 +298,7 @@ function renderScatterSvg(rows, refRow, activeIds, simMap, xKey, yKey, lineageCo
   const sx = (v) => pad.left + ((v - xMin) / Math.max(xMax - xMin, 1e-6)) * plotW;
   const sy = (v) => pad.top + plotH - ((v - yMin) / Math.max(yMax - yMin, 1e-6)) * plotH;
 
-  const shortPlotName = (label) => label.replace(/^Clean\s*—\s*/, "");
+  const shortPlotName = (label) => label.replace(/^(?:KPress|Clean)\s*—\s*/, "");
 
   const pts = rows.map((r) => {
     const x = sx(Number(r[xKey]));

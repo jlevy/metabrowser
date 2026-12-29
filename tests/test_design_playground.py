@@ -158,19 +158,19 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     assert catalog["serif"][0]["google_css"] is None
     assert catalog["mono"][0]["google_css"] is None
 
-    # Clean bundled options expose export_google_css matching clean.fontset.yml.
-    clean = load_builtin_fontset("clean")
+    # KPress bundled options expose export_google_css matching kpress.fontset.yml.
+    kpress = load_builtin_fontset("kpress")
     sans_by_id = {item["id"]: item for item in catalog["sans"]}
     serif_by_id = {item["id"]: item for item in catalog["serif"]}
     mono_by_id = {item["id"]: item for item in catalog["mono"]}
-    assert sans_by_id["source-sans-3"].get("export_google_css") == clean.roles.sans.google_css
-    assert serif_by_id["pt-serif"].get("export_google_css") == clean.roles.serif.google_css
+    assert sans_by_id["source-sans-3"].get("export_google_css") == kpress.roles.sans.google_css
+    assert serif_by_id["pt-serif"].get("export_google_css") == kpress.roles.serif.google_css
 
     # Google Sans Code enables ss01 single-story g both on the option and preset.
     assert mono_by_id["google-sans-code"].get("feature_settings") == '"ss01" 1'
     presets_by_id = {preset["id"]: preset for preset in catalog["presets"]}
-    assert presets_by_id["clean-google-sans-code"].get("monoFeatures") == '"ss01" 1'
-    assert not ({"clean", "system", "noto"} & set(presets_by_id))
+    assert presets_by_id["kpress-google-sans-code"].get("monoFeatures") == '"ss01" 1'
+    assert not ({"kpress", "hyperlegible", "noto", "system"} & set(presets_by_id))
 
     # Unified 9-rung weights using production --mb-* / --weight-* tokens.
     assert len(catalog["weights"]) == 9
@@ -208,7 +208,7 @@ def test_playground_asgi_serves_shell_assets_and_real_metabrowser_routes(tmp_pat
             assert payload["repo_name"] == REPO_ROOT.name
             assert any(doc["path"] == "docs/design-system.md" for doc in payload["docs"])
             fontset_ids = [item["id"] for item in payload["fontsets"]]
-            assert fontset_ids[:3] == ["clean", "system", "noto"]
+            assert fontset_ids[:4] == ["kpress", "hyperlegible", "noto", "system"]
 
             for asset in (
                 "/playground/assets/playground.css",
@@ -244,7 +244,12 @@ def test_playground_handles_non_git_folder_cleanly(tmp_path: Path) -> None:
             payload = config_resp.json()
             assert payload["commits"] == []
             assert payload["docs"] == [{"path": "notes.md", "label": "notes.md"}]
-            assert [item["id"] for item in payload["fontsets"]][:3] == ["clean", "system", "noto"]
+            assert [item["id"] for item in payload["fontsets"]][:4] == [
+                "kpress",
+                "hyperlegible",
+                "noto",
+                "system",
+            ]
 
     asyncio.run(exercise())
 
@@ -258,10 +263,15 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
             listing = await client.get("/playground/api/fontsets")
             assert listing.status_code == 200
             listing_data = listing.json()
-            assert listing_data["default"] == "clean"
+            assert listing_data["default"] == "kpress"
             by_id = {item["id"]: item for item in listing_data["fontsets"]}
-            assert {"clean", "system", "noto"}.issubset(by_id)
-            for builtin_id in ("clean", "noto"):
+            assert [item["id"] for item in listing_data["fontsets"]][:4] == [
+                "kpress",
+                "hyperlegible",
+                "noto",
+                "system",
+            ]
+            for builtin_id in ("kpress", "hyperlegible", "noto"):
                 assert by_id[builtin_id]["fontset"] is not None
 
                 yaml_resp = await client.post(
@@ -279,6 +289,12 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 assert import_resp.status_code == 200
                 round_tripped = Fontset.model_validate(import_resp.json()["fontset"])
                 assert round_tripped == load_builtin_fontset(builtin_id)
+                if builtin_id == "hyperlegible":
+                    assert len(round_tripped.roles.sans.overrides) == 1
+                    ov = round_tripped.roles.sans.overrides[0]
+                    assert ov.family == "Noto Sans"
+                    assert ov.unicode_range == "U+0030-0039"
+                    assert ov.size_adjust == "93.6%"
 
             # Invalid fontset schema returns 422 with structured error list.
             bad_yaml = await client.post(

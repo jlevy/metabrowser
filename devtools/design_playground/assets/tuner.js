@@ -339,9 +339,9 @@
 
   function defaultPresetId() {
     const renderable = getRenderableFontsets();
-    const clean = renderable.find((e) => e.id === "clean");
-    if (clean) {
-      return clean.id;
+    const kpress = renderable.find((e) => e.id === "kpress");
+    if (kpress) {
+      return kpress.id;
     }
     if (renderable[0]) {
       return renderable[0].id;
@@ -349,7 +349,7 @@
     if (catalog.presets[0]) {
       return `${EXPLORE_PREFIX}${catalog.presets[0].id}`;
     }
-    return "clean";
+    return "kpress";
   }
 
   function getPresetOptions() {
@@ -569,6 +569,23 @@
                   license: f.license ?? null,
                 }))
               : null,
+            overrides:
+              Array.isArray(roleSpec.overrides) && roleSpec.overrides.length > 0
+                ? roleSpec.overrides.map((ov) => ({
+                    family: ov.family,
+                    unicode_range: ov.unicode_range,
+                    ...(ov.size_adjust ? { size_adjust: ov.size_adjust } : {}),
+                    ...(ov.stretch ? { stretch: ov.stretch } : {}),
+                    ...(ov.feature_settings ? { feature_settings: ov.feature_settings } : {}),
+                    ...(ov.google_css ? { google_css: ov.google_css } : {}),
+                    ...(Array.isArray(ov.subsets) && ov.subsets.length > 0
+                      ? { subsets: [...ov.subsets] }
+                      : {}),
+                    ...(Array.isArray(ov.faces) && ov.faces.length > 0
+                      ? { faces: ov.faces.map((f) => ({ ...f })) }
+                      : {}),
+                  }))
+                : null,
           }
         : null;
     }
@@ -751,6 +768,7 @@
 
   const loadedLinks = new Map();
   const installedFaceIds = new Set();
+  const overrideStyleCache = new Map();
   const statusEls = {};
   const roleWeightBadgeEls = {};
   const fontMenuPainters = {};
@@ -1167,6 +1185,114 @@
     idle(next);
   }
 
+  function activeRoleOverrides(role, opt) {
+    const extra =
+      preservedMeta.roleExtras[role]?.optionId === opt.id
+        ? preservedMeta.roleExtras[role]
+        : null;
+    return Array.isArray(extra?.overrides) && extra.overrides.length > 0
+      ? extra.overrides
+      : [];
+  }
+
+  function overrideFamilyName(role, idx, ov) {
+    const tag = slugifyId(`${ov.family}-${ov.unicode_range}-${ov.size_adjust || ""}`);
+    return `PG Override ${role} ${idx} ${tag}`;
+  }
+
+  function roleStackWithOverrides(role, opt) {
+    const overrides = activeRoleOverrides(role, opt);
+    if (overrides.length === 0) {
+      return opt.stack;
+    }
+    const prefix = overrides.map((ov, idx) => `"${cssStr(overrideFamilyName(role, idx, ov))}"`);
+    return `${prefix.join(", ")}, ${opt.stack}`;
+  }
+
+  async function ensureRoleOverridesLoaded(role, opt) {
+    const overrides = activeRoleOverrides(role, opt);
+    if (overrides.length === 0) {
+      return;
+    }
+    let style = document.getElementById("pg-override-faces");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "pg-override-faces";
+      document.head.append(style);
+    }
+    for (let idx = 0; idx < overrides.length; idx++) {
+      const ov = overrides[idx];
+      const fam = overrideFamilyName(role, idx, ov);
+      if (overrideStyleCache.has(fam)) {
+        continue;
+      }
+      const task = (async () => {
+        const extraDecls = [
+          `  unicode-range: ${ov.unicode_range};`,
+          ov.size_adjust ? `  size-adjust: ${ov.size_adjust};` : "",
+          ov.stretch ? `  font-stretch: ${ov.stretch};` : "",
+          ov.feature_settings ? `  font-feature-settings: ${ov.feature_settings};` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        const rules = [];
+        if (Array.isArray(ov.faces) && ov.faces.length > 0) {
+          for (const face of ov.faces) {
+            rules.push(
+              `@font-face {\n` +
+                `  font-family: "${cssStr(fam)}";\n` +
+                `  font-style: ${face.style || "normal"};\n` +
+                `  font-display: swap;\n` +
+                `  font-weight: ${face.weight || "400"};\n` +
+                `  src: url("${cssStr(face.url)}") format("woff2");\n` +
+                `${extraDecls}\n` +
+                `}`,
+            );
+          }
+        } else if (ov.google_css) {
+          try {
+            const resp = await fetch(ov.google_css);
+            if (!resp.ok) {
+              return;
+            }
+            const cssText = await resp.text();
+            const subsets = new Set(
+              Array.isArray(ov.subsets) && ov.subsets.length > 0 ? ov.subsets : ["latin"],
+            );
+            const re = /(?:\/\*\s*([a-z0-9-]+)\s*\*\/\s*)?@font-face\s*\{([^}]+)\}/gi;
+            let match;
+            while ((match = re.exec(cssText)) !== null) {
+              const subset = match[1] ? match[1].toLowerCase() : null;
+              if (subset && !subsets.has(subset)) {
+                continue;
+              }
+              const body = match[2]
+                .replace(/font-family\s*:[^;]+;?/gi, "")
+                .replace(/unicode-range\s*:[^;]+;?/gi, "")
+                .replace(/size-adjust\s*:[^;]+;?/gi, "")
+                .trim();
+              const normalizedBody = body.endsWith(";") ? body : `${body};`;
+              rules.push(
+                `@font-face {\n` +
+                  `  font-family: "${cssStr(fam)}";\n` +
+                  `  ${normalizedBody}\n` +
+                  `${extraDecls}\n` +
+                  `}`,
+              );
+            }
+          } catch (_err) {
+            return;
+          }
+        }
+        if (rules.length > 0) {
+          style.append(document.createTextNode(`\n${rules.join("\n")}\n`));
+          void document.fonts?.load(`400 16px "${fam}"`, "0123456789").catch(() => {});
+        }
+      })();
+      overrideStyleCache.set(fam, task);
+    }
+  }
+
   function applyState() {
     root.dataset.theme = state.theme;
     // Match production Metabrowser `html[data-prose-font="sans"]` so toggling
@@ -1179,22 +1305,25 @@
     const sans = findFont("sans", state.sans);
     const serif = findFont("serif", state.serif);
     const mono = findFont("mono", state.mono);
-    const proseStack = state.readingFont === "sans" ? sans.stack : serif.stack;
+    const sansStack = roleStackWithOverrides("sans", sans);
+    const serifStack = roleStackWithOverrides("serif", serif);
+    const monoStack = roleStackWithOverrides("mono", mono);
+    const proseStack = state.readingFont === "sans" ? sansStack : serifStack;
 
     // Update every production chrome + KPress host font token so changing UI Sans,
     // Doc Serif, or Monospace reaches chrome, headings, tables, metadata, and prose alike.
-    root.style.setProperty("--app-sans", sans.stack);
-    root.style.setProperty("--app-sans-clean", sans.stack);
-    root.style.setProperty("--app-sans-system", sans.stack);
-    root.style.setProperty("--font-sans", sans.stack);
-    root.style.setProperty("--prose-sans-font", sans.stack);
-    root.style.setProperty("--kpress-host-font-sans", sans.stack);
-    root.style.setProperty("--kpress-host-font-body", sans.stack);
-    root.style.setProperty("--kpress-host-font-serif", serif.stack);
+    root.style.setProperty("--app-sans", sansStack);
+    root.style.setProperty("--app-sans-kpress", sansStack);
+    root.style.setProperty("--app-sans-system", sansStack);
+    root.style.setProperty("--font-sans", sansStack);
+    root.style.setProperty("--prose-sans-font", sansStack);
+    root.style.setProperty("--kpress-host-font-sans", sansStack);
+    root.style.setProperty("--kpress-host-font-body", sansStack);
+    root.style.setProperty("--kpress-host-font-serif", serifStack);
     root.style.setProperty("--kpress-host-font-prose", proseStack);
-    root.style.setProperty("--app-mono", mono.stack);
-    root.style.setProperty("--font-mono", mono.stack);
-    root.style.setProperty("--kpress-host-font-mono", mono.stack);
+    root.style.setProperty("--app-mono", monoStack);
+    root.style.setProperty("--font-mono", monoStack);
+    root.style.setProperty("--kpress-host-font-mono", monoStack);
     root.style.setProperty("--font-mono-stretch", mono.stretch || "100%");
     root.style.setProperty("--pg-mono-fvs", mono.variation || "normal");
     const featParts = [
@@ -1304,6 +1433,9 @@
     void ensureFontLoaded("sans", sans);
     void ensureFontLoaded("serif", serif);
     void ensureFontLoaded("mono", mono);
+    void ensureRoleOverridesLoaded("sans", sans);
+    void ensureRoleOverridesLoaded("serif", serif);
+    void ensureRoleOverridesLoaded("mono", mono);
     writeHashState(state);
     measureMetrics();
     window.dispatchEvent(new CustomEvent("playground:state", { detail: { ...state } }));
@@ -1476,6 +1608,13 @@
           return faceObj;
         });
       }
+      if (Array.isArray(extra?.overrides) && extra.overrides.length > 0) {
+        roleObj.overrides = extra.overrides.map((ov) => ({
+          ...ov,
+          ...(Array.isArray(ov.subsets) ? { subsets: [...ov.subsets] } : {}),
+          ...(Array.isArray(ov.faces) ? { faces: ov.faces.map((f) => ({ ...f })) } : {}),
+        }));
+      }
       return roleObj;
     };
 
@@ -1487,7 +1626,8 @@
     const hasRemote = ["sans", "serif", "mono"].some(
       (roleName) =>
         Boolean(roles[roleName].google_css) ||
-        (Array.isArray(roles[roleName].faces) && roles[roleName].faces.length > 0),
+        (Array.isArray(roles[roleName].faces) && roles[roleName].faces.length > 0) ||
+        (Array.isArray(roles[roleName].overrides) && roles[roleName].overrides.length > 0),
     );
     const delivery = hasRemote ? "cached" : "system";
     const metrics = resolveCurrentMetrics(sans, serif);
