@@ -51,6 +51,7 @@ def _emit_font_face(
     *,
     display: str,
     base_url: str,
+    feature_settings: str | None = None,
 ) -> str:
     lines = [
         "@font-face {",
@@ -60,6 +61,8 @@ def _emit_font_face(
     ]
     if face.stretch:
         lines.append(f"  font-stretch: {face.stretch};")
+    if feature_settings:
+        lines.append(f"  font-feature-settings: {feature_settings};")
     lines.append(f"  font-display: {display};")
     lines.append(f'  src: url("{base_url}/api/fonts/blobs/{face.sha256}.woff2") format("woff2");')
     if face.unicode_range:
@@ -174,13 +177,29 @@ def compile_fontset_css(
             faces_by_role[face.role].append(face)
         for role_name in ("sans", "serif", "mono"):
             family = _scoped_family(fontset.id, role_name)
+            role_features = fontset.roles.by_name(role_name).feature_settings
             for face in faces_by_role[role_name]:
-                blocks.append(_emit_font_face(family, face, display="swap", base_url=base_url))
+                blocks.append(
+                    _emit_font_face(
+                        family,
+                        face,
+                        display="swap",
+                        base_url=base_url,
+                        feature_settings=role_features,
+                    )
+                )
         # Sidebar anti-FOUT alias: font-display: optional pointing at the same local sans blobs.
         sidebar_family = _scoped_family(fontset.id, "sidebar-sans")
+        sans_features = fontset.roles.sans.feature_settings
         for face in faces_by_role["sans"]:
             blocks.append(
-                _emit_font_face(sidebar_family, face, display="optional", base_url=base_url)
+                _emit_font_face(
+                    sidebar_family,
+                    face,
+                    display="optional",
+                    base_url=base_url,
+                    feature_settings=sans_features,
+                )
             )
 
     def role_stack(role_name: FontRoleName) -> str:
@@ -321,8 +340,11 @@ def compile_fontset_css(
     )
     blocks.append(
         f"{sel} :where(code, pre, pre code, .kpress code, .kpress pre, .kpress pre code, "
-        f".code-block, .code-block code, .diff-line, .diff-code, .diff-line-text, "
-        f".github-pull-hunk-line, .data-literal) {{\n"
+        f".kpress kbd, .kpress samp, .code-block, .code-block code, .structured-tree, "
+        f".diff-line, .diff-code, .diff-line-text, .diff-split-side, .source-line-numbers, "
+        f".git-commit-sha, .github-pull-hunk, .github-pull-hunk-line, .data-literal, "
+        f".log-event-header, .agents-event, .event-log-name, .event-log-fact-value, "
+        f".event-log-attrs, .event-log-cell-start) {{\n"
         f"  font-weight: var(--mb-mono-body-weight);\n"
         f"  font-stretch: var(--font-mono-stretch);\n"
         f"  font-variant-ligatures: {ligature_mode};\n"
@@ -376,11 +398,6 @@ def compile_fontset_css(
             f"{sel} .kpress .kpress-source-header h1,\n"
             f"{sel} .kpress .kpress-prose :is(h1, h2, h6) {{\n"
             f"  font-weight: var(--mb-prose-heading-weight);\n"
-            f"}}"
-        )
-        blocks.append(
-            f"{sel} .chrome-prose .kpress .kpress-prose :is(h1, h2, h6) {{\n"
-            f"  font-weight: var(--weight-bold);\n"
             f"}}"
         )
 

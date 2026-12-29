@@ -74,6 +74,11 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
 
     assert "https://" not in css
     assert '--font-mono-features: "liga" 0, "calt" 0, "ss01" 1;' in css
+    # Role feature_settings are baked directly into @font-face so every surface using
+    # MB-noto-mono (including plugins and structured trees) gets ss01 by construction.
+    assert '  font-family: "MB-noto-mono";\n' in css
+    assert '  font-feature-settings: "ss01" 1;\n' in css
+    assert ".structured-tree" in css
     assert "--mb-sans-light-weight: 370;" in css
     assert "--weight-medium: 520;" in css
     assert "--weight-bold: 670;" in css
@@ -117,6 +122,7 @@ def test_css_compiler_prevents_label_breakout_and_wires_prose_bold_headings_and_
     assert "font-weight: var(--mb-prose-bold-weight);" in css
     assert ".kpress .kpress-prose :is(h1, h2, h6)" in css
     assert "font-weight: var(--mb-prose-heading-weight);" in css
+    assert ".chrome-prose .kpress .kpress-prose :is(h1, h2, h6)" not in css
     assert 'font-feature-settings: "cv01" 1;' in css
     assert "font-stretch: 95%;" in css
 
