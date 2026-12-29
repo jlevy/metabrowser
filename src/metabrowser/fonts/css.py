@@ -34,6 +34,288 @@ _HEADING_DEFAULT_WEIGHT_VAR: Final[dict[HeadingLevelName, str]] = {
     "h6": "var(--mb-prose-heading-weight)",
 }
 
+# Match KPress's `katex-text-face.css` opt-out scope so custom math text composites
+# respect every KPress opt-out (system font mode, system fontset, explicit katex text).
+_KPRESS_MATH_NOT_OPT_OUT: Final[str] = (
+    ':not([data-kpress-fonts="system"], [data-kpress-font-set="system"], '
+    '[data-kpress-math-text="katex"], [data-kpress-fonts="system"] *, '
+    '[data-kpress-font-set="system"] *, [data-kpress-math-text="katex"] *)'
+)
+_MATH_UPRIGHT_RANGE: Final[str] = "U+0030-0039, U+0041-005A, U+0061-007A"
+_MATH_ITALIC_RANGE: Final[str] = "U+0041-005A, U+0061-007A"
+
+
+def _parse_weight_bounds(weight: str | int) -> tuple[int, int]:
+    if isinstance(weight, int):
+        return (weight, weight)
+    parts = [int(tok) for tok in weight.split() if tok.isdigit()]
+    if not parts:
+        return (400, 400)
+    if len(parts) == 1:
+        return (parts[0], parts[0])
+    return (min(parts[0], parts[-1]), max(parts[0], parts[-1]))
+
+
+def _range_intersects(unicode_range: str | None, codepoint_lo: int, codepoint_hi: int) -> bool:
+    if not unicode_range:
+        return True
+    for raw_part in unicode_range.split(","):
+        token = raw_part.strip().upper()
+        if not token.startswith("U+"):
+            continue
+        body = token[2:]
+        if "?" in body:
+            lo_hex = body.replace("?", "0")
+            hi_hex = body.replace("?", "F")
+            lo = int(lo_hex, 16)
+            hi = int(hi_hex, 16)
+        elif "-" in body:
+            lo_s, hi_s = body.split("-", 1)
+            lo = int(lo_s, 16)
+            hi = int(hi_s, 16)
+        else:
+            lo = hi = int(body, 16)
+        if lo <= codepoint_hi and hi >= codepoint_lo:
+            return True
+    return False
+
+
+def _covers_basic_latin(unicode_range: str | None) -> bool:
+    return _range_intersects(unicode_range, 0x0041, 0x007A)
+
+
+def _select_math_face(
+    faces: list[ResolvedFontFace],
+    *,
+    style: str,
+    target_weight: int,
+    require_latin: bool = True,
+) -> ResolvedFontFace | None:
+    if not faces:
+        return None
+    pool = [f for f in faces if f.style == style] or faces
+    if require_latin:
+        latin = [f for f in pool if _covers_basic_latin(f.unicode_range)]
+        if latin:
+            pool = latin
+
+    def distance(face: ResolvedFontFace) -> tuple[int, int]:
+        lo, hi = _parse_weight_bounds(face.weight)
+        if lo <= target_weight <= hi:
+            return (0, hi - lo)
+        return (min(abs(target_weight - lo), abs(target_weight - hi)), hi - lo)
+
+    return min(pool, key=distance)
+
+
+def _emit_math_text_blocks(
+    fontset: Fontset,
+    *,
+    primary_faces_by_role: dict[FontRoleName, list[ResolvedFontFace]],
+    override_faces_by_key: dict[tuple[FontRoleName, int], list[ResolvedFontFace]],
+    base_url: str,
+    sel: str,
+) -> list[str]:
+    """Emit KPress-compatible math text `@font-face` composites and `.katex` selectors.
+
+    KPress's own `kpress` fontset already ships native `KPress Math Text` (PT Serif) and
+    `KPress Math Text Sans` (Source Sans 3) composites with matching `katex-text-metrics.js`
+    tables, and `system` opts out to stock KaTeX Computer Modern via `data-kpress-font-set`.
+    Every other cached fontset gets scoped composites built from its own local `.woff2`
+    blobs (including `size-adjust`, OpenType features, and numeral overrides), paired at
+    runtime with exact canvas-measured KaTeX metrics and scaled Greek (`static/kpress-math.js`).
+    """
+    if fontset.delivery != "cached" or fontset.id == "kpress":
+        return []
+    serif_faces = primary_faces_by_role["serif"]
+    sans_faces = primary_faces_by_role["sans"]
+    if not serif_faces and not sans_faces:
+        return []
+
+    blocks: list[str] = []
+    w = fontset.weights
+    serif_family = f"MB Math Text - {fontset.id}"
+    serif_greek = f"MB Math Greek - {fontset.id}"
+    sans_family = f"MB Math Text Sans - {fontset.id}"
+    sans_greek = f"MB Math Greek Sans - {fontset.id}"
+
+    role_configs: tuple[tuple[FontRoleName, str, int, int], ...] = (
+        ("serif", serif_family, w.prose_regular, w.prose_bold),
+        ("sans", sans_family, w.sans_regular, w.sans_bold),
+    )
+    emitted_roles: set[FontRoleName] = set()
+
+    for role_name, composite_family, reg_weight, bold_weight in role_configs:
+        faces = primary_faces_by_role[role_name]
+        if not faces:
+            continue
+        role = fontset.roles.by_name(role_name)
+        emitted_roles.add(role_name)
+        slots: tuple[tuple[str, int, str], ...] = (
+            ("normal", reg_weight, _MATH_UPRIGHT_RANGE),
+            ("italic", reg_weight, _MATH_ITALIC_RANGE),
+            ("normal", bold_weight, _MATH_UPRIGHT_RANGE),
+            ("italic", bold_weight, _MATH_ITALIC_RANGE),
+        )
+        for style, slot_weight, target_range in slots:
+            chosen = _select_math_face(faces, style=style, target_weight=slot_weight)
+            if chosen is not None:
+                pinned = chosen.model_copy(update={"weight": str(slot_weight), "style": style})
+                blocks.append(
+                    _emit_font_face(
+                        composite_family,
+                        pinned,
+                        display="block",
+                        base_url=base_url,
+                        feature_settings=role.feature_settings,
+                        size_adjust=role.size_adjust,
+                        unicode_range_override=target_range,
+                        stretch_override=role.stretch,
+                    )
+                )
+            # Layer role overrides AFTER primary so CSS Fonts 4 resolves e.g. U+0030-0039
+            # numeral overrides first inside upright math slots.
+            for idx, override in enumerate(role.overrides):
+                ov_faces = override_faces_by_key.get((role_name, idx), [])
+                if not ov_faces:
+                    continue
+                if style == "normal":
+                    if not (
+                        _range_intersects(override.unicode_range, 0x0030, 0x0039)
+                        or _range_intersects(override.unicode_range, 0x0041, 0x007A)
+                    ):
+                        continue
+                elif not _range_intersects(override.unicode_range, 0x0041, 0x007A):
+                    continue
+                ov_chosen = _select_math_face(
+                    ov_faces,
+                    style=style,
+                    target_weight=slot_weight,
+                    require_latin=False,
+                )
+                if ov_chosen is None:
+                    continue
+                ov_pinned = ov_chosen.model_copy(
+                    update={"weight": str(slot_weight), "style": style}
+                )
+                blocks.append(
+                    _emit_font_face(
+                        composite_family,
+                        ov_pinned,
+                        display="block",
+                        base_url=base_url,
+                        feature_settings=override.feature_settings,
+                        size_adjust=override.size_adjust,
+                        unicode_range_override=override.unicode_range,
+                        stretch_override=override.stretch,
+                    )
+                )
+
+    katex_not_opt_out = '.katex:not([data-kpress-math-face="katex"] .katex)'
+
+    if "serif" in emitted_roles:
+        serif_scope = (
+            f"{sel} :is(.kpress{_KPRESS_MATH_NOT_OPT_OUT}, "
+            f'.kpress-tooltip[data-kpress-math-text="prose"])'
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Main, "Times New Roman", serif;\n'
+            f"  font-weight: {w.prose_regular};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .mathnormal {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Math, serif;\n'
+            f"  font-style: italic;\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .mathit {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Main, serif;\n'
+            f"  font-style: italic;\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .mathbf {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Main, serif;\n'
+            f"  font-weight: {w.prose_bold};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .boldsymbol {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Math, serif;\n'
+            f"  font-style: italic;\n"
+            f"  font-weight: {w.prose_bold};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .textrm {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Main, serif;\n'
+            f"}}"
+        )
+        blocks.append(
+            f"{serif_scope} {katex_not_opt_out} .mainrm {{\n"
+            f'  font-family: "{serif_family}", "{serif_greek}", KaTeX_Main, serif;\n'
+            f"  font-style: normal;\n"
+            f"}}"
+        )
+
+    if "sans" in emitted_roles:
+        sans_doc = f'{sel} .kpress{_KPRESS_MATH_NOT_OPT_OUT} [data-kpress-math-face="sans"]'
+        sans_tip = f'{sel} .kpress-tooltip[data-kpress-math-text="prose"].kpress-tooltip-footnote'
+        blocks.append(
+            f"{sans_doc} .katex,\n"
+            f"{sans_tip} {katex_not_opt_out} {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, "Times New Roman", serif;\n'
+            f"  font-weight: {w.sans_regular};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .mathnormal,\n"
+            f"{sans_tip} {katex_not_opt_out} .mathnormal {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Math, serif;\n'
+            f"  font-style: italic;\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .mathit,\n"
+            f"{sans_tip} {katex_not_opt_out} .mathit {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
+            f"  font-style: italic;\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .mathbf,\n"
+            f"{sans_tip} {katex_not_opt_out} .mathbf {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
+            f"  font-weight: {w.sans_bold};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .boldsymbol,\n"
+            f"{sans_tip} {katex_not_opt_out} .boldsymbol {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Math, serif;\n'
+            f"  font-style: italic;\n"
+            f"  font-weight: {w.sans_bold};\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .textrm,\n"
+            f"{sans_tip} {katex_not_opt_out} .textrm {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
+            f"}}"
+        )
+        blocks.append(
+            f"{sans_doc} .katex .mainrm,\n"
+            f"{sans_tip} {katex_not_opt_out} .mainrm {{\n"
+            f'  font-family: "{sans_family}", "{sans_greek}", KaTeX_Main, serif;\n'
+            f"  font-style: normal;\n"
+            f"}}"
+        )
+
+    return blocks
+
 
 def _fmt_num(value: float) -> str:
     if value == int(value):
@@ -441,15 +723,20 @@ def compile_fontset_css(
         f"}}"
     )
     blocks.append(
-        f"{sel} .chrome-prose .kpress {{\n  --_kpress-font-weight-prose: var(--weight-normal);\n}}"
+        f'{sel}[data-prose-font="sans"] .kpress,\n'
+        f"{sel} .chrome-prose .kpress {{\n"
+        f"  --_kpress-font-weight-prose: var(--weight-normal);\n"
+        f"}}"
     )
-    # Apply prose_bold to document prose strong/b while keeping .chrome-prose and tables on sans bold.
+    # Apply prose_bold to serif document prose strong/b while keeping sans reading mode,
+    # .chrome-prose, and tables on sans bold (--weight-bold).
     blocks.append(
         f"{sel} .kpress .kpress-prose :is(strong, b) {{\n"
         f"  font-weight: var(--mb-prose-bold-weight);\n"
         f"}}"
     )
     blocks.append(
+        f'{sel}[data-prose-font="sans"] .kpress .kpress-prose :is(strong, b),\n'
         f"{sel} .chrome-prose .kpress .kpress-prose :is(strong, b),\n"
         f"{sel} .kpress .kpress-prose .kpress-table :is(strong, b) {{\n"
         f"  font-weight: var(--weight-bold);\n"
@@ -496,13 +783,37 @@ def compile_fontset_css(
         f"  font-feature-settings: var(--font-mono-features);\n"
         f"}}"
     )
+    # Inline monospace inside headings, table headers, definition terms, summaries, and
+    # weighted chrome titles tracks enclosing heading weight while staying upright and
+    # literal-case (never inheriting italic or uppercase/small-caps from the heading).
+    blocks.append(
+        f"{sel} :where(h1, h2, h3, h4, h5, h6, th, dt, summary, .page-heading, "
+        f".view-header-title, .section-heading, .github-pull-title, .github-pulls-title, "
+        f".github-pull-stack-member-title, .github-issue-row-title, .github-pull-file) "
+        f"code:not(pre *) {{\n"
+        f"  font-weight: inherit;\n"
+        f"  font-style: normal;\n"
+        f"  text-transform: none;\n"
+        f"  font-variant-caps: normal;\n"
+        f"  font-feature-settings: var(--font-mono-features);\n"
+        f"  letter-spacing: normal;\n"
+        f"}}"
+    )
+    # Bold inline monospace (inside strong/b, bold h5, fallback Markdown headings, table
+    # headers, summaries, and bold chrome titles) uses the optically calibrated mono bold
+    # weight rather than snapping fixed/variable monos to an over-heavy 700/770 bold.
     blocks.append(
         f"{sel} .kpress-code :is(.kpress-token-k, .kpress-token-kc, .kpress-token-kd, "
         f".kpress-token-kn, .kpress-token-kp, .kpress-token-kr, .kpress-token-kt, "
         f".kpress-token-nc, .kpress-token-ne, .kpress-token-ni, .kpress-token-nt, "
         f".kpress-token-gs, .kpress-token-gh, .kpress-token-gu),\n"
-        f"{sel} :is(strong, b) code,\n"
-        f"{sel} code :is(strong, b),\n"
+        f"{sel} :where(.kpress-prose h5, .md-body:not(.metabrowser-kpress-host) "
+        f":is(h1, h2, h3, h4, h5, h6), th, summary, .page-heading, .view-header-title, "
+        f".section-heading, .github-pull-title, .github-pulls-title, "
+        f".github-pull-stack-member-title, .github-issue-row-title, .github-pull-file) "
+        f"code:not(pre *),\n"
+        f"{sel} :is(strong, b) code:not(pre *),\n"
+        f"{sel} code:not(pre *) :is(strong, b),\n"
         f"{sel} .hljs-keyword,\n"
         f"{sel} .hljs-strong {{\n"
         f"  font-weight: var(--mb-mono-bold-weight);\n"
@@ -516,16 +827,6 @@ def compile_fontset_css(
     if heading_items:
         for level, spec in heading_items:
             blocks.extend(_emit_heading_rule(sel, level, spec))
-        # Inline code inside styled headings stays upright and literal-case while keeping mono OpenType features.
-        blocks.append(
-            f"{sel} .kpress :is(h1, h2, h3, h4, h5, h6) code {{\n"
-            f"  font-style: normal;\n"
-            f"  text-transform: none;\n"
-            f"  font-variant-caps: normal;\n"
-            f"  font-feature-settings: var(--font-mono-features);\n"
-            f"  letter-spacing: normal;\n"
-            f"}}"
-        )
         # Keep .chrome-prose headings isolated to UI Sans weights/style.
         blocks.append(
             f"{sel} .chrome-prose .kpress .kpress-prose :is(h1, h2, h3, h4, h5, h6) {{\n"
@@ -545,5 +846,15 @@ def compile_fontset_css(
             f"  font-weight: var(--mb-prose-heading-weight);\n"
             f"}}"
         )
+
+    blocks.extend(
+        _emit_math_text_blocks(
+            fontset,
+            primary_faces_by_role=primary_faces_by_role,
+            override_faces_by_key=override_faces_by_key,
+            base_url=base_url,
+            sel=sel,
+        )
+    )
 
     return "\n\n".join(blocks) + "\n"

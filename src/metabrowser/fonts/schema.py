@@ -486,6 +486,7 @@ class FontsetManifest(BaseModel):
     schema_version: Literal[1] = 1
     fontset_id: Annotated[str, StringConstraints(pattern=FONTSET_ID_PATTERN)]
     sources_digest: Annotated[str, StringConstraints(pattern=SHA256_HEX_PATTERN)]
+    packaged_sha256: Annotated[str, StringConstraints(pattern=SHA256_HEX_PATTERN)] | None = None
     pulled_at: Annotated[str, StringConstraints(pattern=_RFC3339_UTC_PATTERN)]
     faces: list[ResolvedFontFace] = Field(default_factory=list)
 

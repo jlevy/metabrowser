@@ -61,7 +61,7 @@ roles:
 weights:
   sans: light=370 regular=400 medium=500 bold=650
   prose: regular=380 headings=380 bold=630
-  mono: regular=400 bold=650
+  mono: regular=400 bold=580
 ? 0
 ```
 

@@ -14,6 +14,7 @@ Layout under `<application_cache()>/fonts/`:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import stat
 import threading
@@ -30,6 +31,7 @@ from softschema.validate import parse_yaml_text
 from metabrowser.fonts.downloader import FetchBytesFn, download_fontset_faces
 from metabrowser.fonts.schema import (
     FONTSET_ID_RE,
+    FONTSET_MAX_BYTES,
     MANIFEST_MAX_BYTES,
     SHA256_HEX_RE,
     Fontset,
@@ -371,6 +373,24 @@ def _dump_manifest_yaml(manifest: FontsetManifest) -> str:
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
 
 
+def packaged_yaml_digest(content: str | bytes) -> str:
+    """Return a canonical SHA-256 digest of a packaged built-in fontset YAML document."""
+
+    raw = content.encode("utf-8") if isinstance(content, str) else content
+    return hashlib.sha256(raw.strip()).hexdigest()
+
+
+def _read_installed_digest(base: Path, inst_path: Path | None) -> str | None:
+    if inst_path is None:
+        return None
+    rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}/{inst_path.name}"
+    try:
+        raw = read_private_file_bounded(base, rel, max_bytes=FONTSET_MAX_BYTES, shared="keep")
+    except (OSError, PrivateStorageError, PrivateFileTooLargeError):
+        return None
+    return packaged_yaml_digest(raw)
+
+
 def _existing_installed_path(base: Path, fontset_id: str) -> Path | None:
     installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
     names = set(_list_regular_names(base, installed_rel))
@@ -429,6 +449,7 @@ def pull_fontset(
     *,
     cache_root: Path | None = None,
     source_yaml_text: str | None = None,
+    packaged_sha256: str | None = None,
     materialize_installed: bool = True,
     overwrite_installed: bool = False,
     force: bool = False,
@@ -440,7 +461,10 @@ def pull_fontset(
     Idempotent: when an existing manifest matches ``fontset.sources_digest()`` and every
     referenced blob is already present on disk (and *force* is False), no network request
     is issued. Editable YAML under `fonts/installed/` is only materialized or overwritten
-    after downloads succeed.
+    after downloads succeed. When *packaged_sha256* is supplied for a built-in fontset and
+    the existing file on disk still matches the previous manifest's ``packaged_sha256``
+    (never edited by the user), the installed YAML auto-refreshes to the newer packaged
+    built-in without requiring ``--reset``.
     """
 
     if fontset.delivery == "system":
@@ -481,21 +505,50 @@ def pull_fontset(
 
         expected_digest = fontset.sources_digest()
         existing = read_manifest(base, fontset.id)
+        inst_path: Path | None = _existing_installed_path(base, fontset.id)
+        inst_digest = _read_installed_digest(base, inst_path)
+        is_untouched_builtin = (
+            packaged_sha256 is not None
+            and existing is not None
+            and existing.packaged_sha256 is not None
+            and inst_digest is not None
+            and inst_digest == existing.packaged_sha256
+        )
+        should_overwrite = overwrite_installed or (
+            is_untouched_builtin and inst_digest != packaged_sha256
+        )
         if (
             not force
             and existing is not None
             and existing.sources_digest == expected_digest
             and manifest_blobs_present(base, existing)
         ):
-            inst_path: Path | None = _existing_installed_path(base, fontset.id)
-            if materialize_installed and (overwrite_installed or inst_path is None):
+            needs_materialize = materialize_installed and (should_overwrite or inst_path is None)
+            # Record packaged_sha256 when materializing/refreshing a built-in OR when backfilling
+            # a legacy manifest whose on-disk copy already matches the current packaged YAML.
+            record_packaged = (
+                packaged_sha256 is not None
+                and existing.packaged_sha256 != packaged_sha256
+                and (needs_materialize or inst_digest == packaged_sha256)
+            )
+            if needs_materialize or record_packaged:
                 with _store_lock(base):
-                    inst_path = _materialize_installed_unlocked(
-                        base,
-                        fontset,
-                        source_yaml_text=source_yaml_text,
-                        overwrite_installed=overwrite_installed,
-                    )
+                    if needs_materialize:
+                        inst_path = _materialize_installed_unlocked(
+                            base,
+                            fontset,
+                            source_yaml_text=source_yaml_text,
+                            overwrite_installed=should_overwrite,
+                        )
+                    if record_packaged:
+                        updated_manifest = existing.model_copy(
+                            update={"packaged_sha256": packaged_sha256}
+                        )
+                        write_private_file_atomic(
+                            base,
+                            f"{manifests_rel}/{fontset.id}.yml",
+                            _dump_manifest_yaml(updated_manifest).encode("utf-8"),
+                        )
             total = sum(face.size_bytes for face in existing.faces)
             return PullResult(
                 fontset_id=fontset.id,
@@ -544,9 +597,15 @@ def pull_fontset(
                     )
                 )
 
+            effective_packaged_sha256 = (
+                packaged_sha256
+                if packaged_sha256 is not None
+                else (existing.packaged_sha256 if existing is not None else None)
+            )
             new_manifest = FontsetManifest(
                 fontset_id=fontset.id,
                 sources_digest=expected_digest,
+                packaged_sha256=effective_packaged_sha256,
                 pulled_at=_utc_now(),
                 faces=resolved,
             )
@@ -556,12 +615,12 @@ def pull_fontset(
             )
 
             inst_path = _existing_installed_path(base, fontset.id)
-            if materialize_installed and (overwrite_installed or inst_path is None):
+            if materialize_installed and (should_overwrite or inst_path is None):
                 inst_path = _materialize_installed_unlocked(
                     base,
                     fontset,
                     source_yaml_text=source_yaml_text,
-                    overwrite_installed=overwrite_installed,
+                    overwrite_installed=should_overwrite,
                 )
 
             swept = _sweep_unreferenced_blobs_unlocked(base)

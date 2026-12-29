@@ -20,6 +20,7 @@ from metabrowser.fonts import (
     font_cache_root,
     load_builtin_fontset,
     load_builtin_fontset_text,
+    packaged_yaml_digest,
     parse_fontset_text,
     pull_fontset,
     read_bounded_file_bytes,
@@ -264,6 +265,7 @@ def _pull_one_entry(
             stock_model,
             cache_root=cache_root,
             source_yaml_text=stock_text,
+            packaged_sha256=packaged_yaml_digest(stock_text),
             materialize_installed=True,
             overwrite_installed=True,
             force=force,
@@ -280,14 +282,13 @@ def _pull_one_entry(
         raise CLIError(f"fontset {entry.id!r} has validation errors: {details}.{hint}")
 
     source_text = (
-        load_builtin_fontset_text(entry.id)
-        if entry.builtin and entry.installed_path is None
-        else None
+        load_builtin_fontset_text(entry.id) if entry.builtin and not entry.edited else None
     )
     return pull_fontset(
         entry.fontset,
         cache_root=cache_root,
         source_yaml_text=source_text,
+        packaged_sha256=packaged_yaml_digest(source_text) if source_text is not None else None,
         materialize_installed=True,
         overwrite_installed=False,
         force=force,

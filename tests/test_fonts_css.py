@@ -51,8 +51,12 @@ def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() 
     assert "--weight-normal: 400;" in css
     assert "--label-caps-scale: 1;" in css
     assert "--mb-sans-light-weight: 410;" in css
-    # KPress emits no custom H1-H6 rules so stock KPress heading styles remain untouched.
+    # KPress emits no custom H1-H6 rules or math overrides so stock KPress headings and
+    # KPress's native PT Serif / Source Sans 3 math text faces remain untouched.
     assert ".kpress-prose h2" not in css
+    assert "MB Math Text - kpress" not in css
+    # Heading inline code stays upright and tracks heading weight even without custom headings.
+    assert "font-weight: inherit;" in css
 
     # Uncached KPress still scopes the sidebar to the optional-display KPress fallback alias.
     offline_css = compile_fontset_css(kpress, None)
@@ -88,9 +92,15 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert "--mb-prose-heading-weight: 380;" in css
     assert "--mb-prose-bold-weight: 630;" in css
     assert "--mb-mono-body-weight: 400;" in css
-    assert "--mb-mono-bold-weight: 650;" in css
+    assert "--mb-mono-bold-weight: 580;" in css
     assert "--label-caps-scale: 0.92;" in css
     assert "--kpress-line-height-normal: 1.6;" in css
+    # Sans reading mode uses sans regular/bold rather than serif prose weights.
+    assert 'html[data-app-font="noto"][data-prose-font="sans"] .kpress' in css
+    assert (
+        'html[data-app-font="noto"][data-prose-font="sans"] .kpress .kpress-prose :is(strong, b)'
+        in css
+    )
     # Alternating roman / italic headings with small caps disabled.
     assert ".kpress-prose h1" in css
     assert ".kpress-prose h2" in css
@@ -100,7 +110,20 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert ".kpress-prose h6" in css
     assert "font-variant-caps: small-caps;" not in css
     assert ".chrome-prose .kpress .kpress-prose :is(h1, h2, h3, h4, h5, h6)" in css
-    assert ".kpress :is(h1, h2, h3, h4, h5, h6) code" in css
+    # Inline code in headings inherits enclosing weight and stays upright/literal-case.
+    assert "code:not(pre *)" in css
+    assert "font-weight: inherit;" in css
+    # KPress Math Text composites mirror KPress's serif + sans math text contract.
+    assert 'font-family: "MB Math Text - noto";' in css
+    assert 'font-family: "MB Math Text Sans - noto";' in css
+    assert (
+        'font-family: "MB Math Text - noto", "MB Math Greek - noto", KaTeX_Main, '
+        '"Times New Roman", serif;' in css
+    )
+    assert (
+        'font-family: "MB Math Text Sans - noto", "MB Math Greek Sans - noto", '
+        'KaTeX_Main, "Times New Roman", serif;' in css
+    )
 
 
 def test_mono_ligatures_enabled_preserves_custom_feature_settings() -> None:
@@ -147,6 +170,13 @@ def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_d
     assert "size-adjust: 97.6%;" in css
     assert 'font-family: "Google Sans Code (mb cache)";' in css
     assert "size-adjust: 93.3%;" in css
+    # Sans math composite layers the U+0030-0039 numeral override AFTER the primary sans face
+    # so CSS Fonts 4 resolves digits in upright sans math to the override face.
+    sans_math_start = css.index('font-family: "MB Math Text Sans - hyperlegible";')
+    sans_math_block = css[sans_math_start:]
+    primary_pos = sans_math_block.index("unicode-range: U+0030-0039, U+0041-005A, U+0061-007A;")
+    override_pos = sans_math_block.index("unicode-range: U+0030-0039;")
+    assert override_pos > primary_pos
 
     # Duplicate family names across two roles are automatically disambiguated by role.
     dup = load_builtin_fontset("noto").model_copy(deep=True)

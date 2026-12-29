@@ -677,3 +677,99 @@ def test_pull_downloads_role_glyph_overrides_and_records_override_index(tmp_path
     assert read_manifest(cache_root, "hyper-local") is None
     assert len(sys_res.swept_blobs) == 3
     assert list((cache_root / "fonts/blobs").glob("*.woff2")) == []
+
+
+def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path: Path) -> None:
+    from metabrowser.fonts import (
+        FontsetManifest,
+        ResolvedFontFace,
+        load_builtin_fontset_text,
+        packaged_yaml_digest,
+    )
+    from metabrowser.fonts.cache import _dump_manifest_yaml
+
+    cache_root = tmp_path / "cache"
+    cache_root.mkdir(mode=0o700)
+
+    current_text = load_builtin_fontset_text("public")
+    current_fs = load_builtin_fontset("public")
+    current_sha = packaged_yaml_digest(current_text)
+
+    # Simulate an untouched installed YAML written by an older metab release (different mono weight).
+    old_text = current_text.replace("mono_regular: 400", "mono_regular: 450")
+    assert old_text != current_text
+    old_sha = packaged_yaml_digest(old_text)
+
+    blob = _fake_woff2(b"public-upgrade-blob")
+    blob_sha = hashlib.sha256(blob).hexdigest()
+    write_font_cache_file(cache_root, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    write_font_cache_file(cache_root, f"fonts/blobs/{blob_sha}.woff2", blob)
+    write_font_cache_file(
+        cache_root, "fonts/installed/public.fontset.yml", old_text.encode("utf-8")
+    )
+    manifest = FontsetManifest(
+        fontset_id="public",
+        sources_digest=current_fs.sources_digest(),
+        packaged_sha256=old_sha,
+        pulled_at="2026-12-28T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="300 800",
+                style="normal",
+                unicode_range="U+0000-00FF",
+                sha256=blob_sha,
+                size_bytes=len(blob),
+                source_url="https://fonts.gstatic.com/public.woff2",
+            )
+        ],
+    )
+    write_font_cache_file(
+        cache_root,
+        "fonts/manifests/public.yml",
+        _dump_manifest_yaml(manifest).encode("utf-8"),
+    )
+
+    # 1. Registry immediately serves the upgraded packaged built-in without waiting for --reset.
+    registry = FontsetRegistry(cache_root=cache_root)
+    entry = registry.get("public")
+    assert entry is not None
+    assert entry.edited is False
+    assert entry.status == "cached"
+    assert entry.fontset is not None
+    assert entry.fontset.weights.mono_regular == 400
+
+    # 2. Regular pull (like macOS FontWarmup) refreshes the untouched file & updates packaged_sha256 offline.
+    pulled = pull_fontset(
+        current_fs,
+        cache_root=cache_root,
+        source_yaml_text=current_text,
+        packaged_sha256=current_sha,
+        materialize_installed=True,
+        overwrite_installed=False,
+    )
+    assert pulled.downloaded_bytes == 0
+    inst = installed_fontset_path(cache_root, "public")
+    assert packaged_yaml_digest(inst.read_bytes()) == current_sha
+    updated_manifest = read_manifest(cache_root, "public")
+    assert updated_manifest is not None
+    assert updated_manifest.packaged_sha256 == current_sha
+
+    # 3. Genuine user edit is honored by the registry and preserved by regular pull.
+    user_edited = current_text.replace("sans_medium: 550", "sans_medium: 605")
+    inst.write_text(user_edited, encoding="utf-8")
+    edited_entry = registry.get("public")
+    assert edited_entry is not None
+    assert edited_entry.edited is True
+    assert edited_entry.fontset is not None
+    assert edited_entry.fontset.weights.sans_medium == 605
+
+    pull_fontset(
+        edited_entry.fontset,
+        cache_root=cache_root,
+        source_yaml_text=None,
+        packaged_sha256=None,
+        materialize_installed=True,
+        overwrite_installed=False,
+    )
+    assert "sans_medium: 605" in inst.read_text(encoding="utf-8")

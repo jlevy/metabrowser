@@ -33,6 +33,7 @@ from metabrowser.fonts.cache import (
     MANIFESTS_DIRNAME,
     installed_dir,
     manifest_blobs_present,
+    packaged_yaml_digest,
     read_manifest,
 )
 from metabrowser.fonts.schema import (
@@ -428,6 +429,7 @@ class FontsetRegistry:
     ) -> FontsetEntry | None:
         parsed_inst = self._read_installed_file(inst_path) if inst_path is not None else None
         is_builtin = builtin_model is not None
+        raw_manifest = read_manifest(self.cache_root, fontset_id)
 
         if parsed_inst is not None and parsed_inst.fontset is not None:
             fontset = parsed_inst.fontset
@@ -443,9 +445,27 @@ class FontsetRegistry:
                     errors=errors,
                 )
             def_bytes = parsed_inst.raw_bytes
-            edited = is_builtin and (
-                builtin_bytes is None or def_bytes.strip() != builtin_bytes.strip()
+            # When an installed copy of a built-in still matches the previous release's
+            # `packaged_sha256` (never edited by the user), serve the newer packaged built-in
+            # immediately so upgrades never get shadowed by an untouched cached YAML.
+            inst_digest = packaged_yaml_digest(def_bytes)
+            builtin_digest = (
+                packaged_yaml_digest(builtin_bytes) if builtin_bytes is not None else None
             )
+            untouched_stale_builtin = (
+                builtin_model is not None
+                and builtin_bytes is not None
+                and raw_manifest is not None
+                and raw_manifest.packaged_sha256 is not None
+                and inst_digest == raw_manifest.packaged_sha256
+                and inst_digest != builtin_digest
+            )
+            if untouched_stale_builtin and builtin_model is not None and builtin_bytes is not None:
+                fontset = builtin_model
+                def_bytes = builtin_bytes
+                edited = False
+            else:
+                edited = is_builtin and (builtin_digest is None or inst_digest != builtin_digest)
             errors: tuple[str, ...] = ()
         elif parsed_inst is not None and parsed_inst.errors:
             log.warning(
@@ -487,7 +507,7 @@ class FontsetRegistry:
                 errors=errors,
             )
 
-        manifest = read_manifest(self.cache_root, fontset.id)
+        manifest = raw_manifest
         if manifest is not None and not manifest_blobs_present(self.cache_root, manifest):
             manifest = None
         manifest_bytes = self._read_manifest_bytes(fontset.id) if manifest is not None else b""

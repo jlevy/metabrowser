@@ -59,7 +59,7 @@ weights:
   prose_headings: 400
   prose_bold: 610
   mono_regular: 400
-  mono_bold: 680
+  mono_bold: 580
 
 headings:
   h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
