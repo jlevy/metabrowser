@@ -28,6 +28,7 @@ from metabrowser.fonts import (
     parse_fontset_text,
     parse_google_fonts_css,
     pull_fontset,
+    read_manifest,
     remove_fontset,
 )
 from metabrowser.fonts.cache import (
@@ -607,3 +608,58 @@ def test_registry_handles_missing_blobs_symlink_refusal_and_toctou(tmp_path: Pat
     assert restored.status == "cached"
     assert restored.manifest is not None
     assert restored.etag != missing.etag
+
+
+def test_pull_downloads_role_glyph_overrides_and_records_override_index(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    cache_root.mkdir(mode=0o700)
+    sans_blob = WOFF2_MAGIC + b"atkinson-primary"
+    ov_blob = WOFF2_MAGIC + b"noto-numeral-donor"
+    mono_blob = WOFF2_MAGIC + b"gsc-mono"
+    routes = {
+        "/css2/sans": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'Atkinson'; font-weight: 200 800; src: url(/atk.woff2) format('woff2'); unicode-range: U+0000-00FF; }\n",
+        ),
+        "/css2/override": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'Noto Sans'; font-weight: 200 900; src: url(/noto.woff2) format('woff2'); unicode-range: U+0000-00FF; }\n",
+        ),
+        "/atk.woff2": (200, {"Content-Type": "font/woff2"}, sans_blob),
+        "/noto.woff2": (200, {"Content-Type": "font/woff2"}, ov_blob),
+        "/mono-v1.woff2": (200, {"Content-Type": "font/woff2"}, mono_blob),
+    }
+    with _serve(routes) as srv:
+        raw_doc = yaml.safe_load(
+            _loopback_fontset_yaml(fontset_id="hyper-local", base_url=srv.base_url)
+        )
+        raw_doc["roles"]["sans"]["overrides"] = [
+            {
+                "family": "Noto Sans",
+                "unicode_range": "U+0030-0039",
+                "size_adjust": "93.6%",
+                "google_css": f"{srv.base_url}/css2/override",
+                "subsets": ["latin"],
+            }
+        ]
+        raw_yaml = yaml.safe_dump(raw_doc, sort_keys=False)
+        fs = parse_fontset_text(raw_yaml, allow_loopback=True)
+        res = pull_fontset(
+            fs,
+            cache_root=cache_root,
+            source_yaml_text=raw_yaml,
+            materialize_installed=True,
+            overwrite_installed=True,
+            allow_loopback=True,
+        )
+    assert res.status == "cached"
+    assert res.face_count == 3
+    manifest = read_manifest(cache_root, "hyper-local")
+    assert manifest is not None
+    ov_faces = [f for f in manifest.faces if f.override_index == 0]
+    assert len(ov_faces) == 1
+    assert ov_faces[0].role == "sans"
+    assert ov_faces[0].unicode_range == "U+0030-0039"
+    assert ov_faces[0].sha256 == hashlib.sha256(ov_blob).hexdigest()

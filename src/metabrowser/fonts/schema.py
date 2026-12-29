@@ -56,6 +56,8 @@ OPENTYPE_FEATURE_SETTINGS_PATTERN: Final = (
 OPENTYPE_FEATURE_SETTINGS_RE: Final = re.compile(OPENTYPE_FEATURE_SETTINGS_PATTERN)
 FONT_STRETCH_PATTERN: Final = r"^(?:[5-9][0-9]|1[0-9]{2}|200)%$"
 FONT_STRETCH_RE: Final = re.compile(FONT_STRETCH_PATTERN)
+FONT_SIZE_ADJUST_PATTERN: Final = r"^(?:[5-9][0-9]|1[0-9]{2}|200)(?:\.[0-9]{1,2})?%$"
+FONT_SIZE_ADJUST_RE: Final = re.compile(FONT_SIZE_ADJUST_PATTERN)
 RESOLVED_STRETCH_PATTERN: Final = (
     r"^(?:normal|ultra-condensed|extra-condensed|condensed|semi-condensed|"
     r"semi-expanded|expanded|extra-expanded|ultra-expanded|"
@@ -174,6 +176,11 @@ type OpenTypeFeaturesStr = Annotated[
     str, StringConstraints(pattern=OPENTYPE_FEATURE_SETTINGS_PATTERN)
 ]
 type FontStretchStr = Annotated[str, StringConstraints(pattern=FONT_STRETCH_PATTERN)]
+type FontSizeAdjustStr = Annotated[str, StringConstraints(pattern=FONT_SIZE_ADJUST_PATTERN)]
+type UnicodeRangeStr = Annotated[
+    str,
+    StringConstraints(max_length=UNICODE_RANGE_MAX_CHARS, pattern=UNICODE_RANGE_PATTERN),
+]
 type LetterSpacingStr = Annotated[str, StringConstraints(pattern=LETTER_SPACING_PATTERN)]
 type SubsetStr = Annotated[str, StringConstraints(pattern=SUBSET_NAME_PATTERN)]
 
@@ -198,6 +205,29 @@ class FontFaceSource(BaseModel):
     license: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
 
 
+class FontGlyphOverrideSpec(BaseModel):
+    """A `unicode-range` donor face prepended ahead of a role's primary family."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    family: SafeFamilyStr
+    unicode_range: UnicodeRangeStr
+    size_adjust: FontSizeAdjustStr | None = None
+    stretch: FontStretchStr | None = None
+    feature_settings: OpenTypeFeaturesStr | None = None
+    google_css: GoogleCssUrlStr | None = None
+    subsets: list[SubsetStr] = Field(default_factory=lambda: ["latin"], min_length=1, max_length=16)
+    faces: list[FontFaceSource] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def _check_override_source(self) -> Self:
+        if self.google_css is not None and self.faces:
+            raise ValueError("a glyph override may declare either google_css or faces, not both")
+        if self.google_css is None and not self.faces:
+            raise ValueError("a glyph override must declare either google_css or faces")
+        return self
+
+
 class FontRoleSpec(BaseModel):
     """One typography role (`sans`, `serif`, or `mono`) inside a fontset."""
 
@@ -211,6 +241,7 @@ class FontRoleSpec(BaseModel):
     google_css: GoogleCssUrlStr | None = None
     subsets: list[SubsetStr] = Field(default_factory=lambda: ["latin"], min_length=1, max_length=16)
     faces: list[FontFaceSource] = Field(default_factory=list, max_length=32)
+    overrides: list[FontGlyphOverrideSpec] = Field(default_factory=list, max_length=4)
 
     @model_validator(mode="after")
     def _check_source_exclusivity(self) -> Self:
@@ -220,7 +251,7 @@ class FontRoleSpec(BaseModel):
 
     @property
     def has_remote_sources(self) -> bool:
-        return self.google_css is not None or bool(self.faces)
+        return self.google_css is not None or bool(self.faces) or bool(self.overrides)
 
 
 class FontRolesSpec(BaseModel):
@@ -360,7 +391,7 @@ class FontsetSpec(BaseModel):
         payload: dict[str, Any] = {}
         for role_name in ("sans", "serif", "mono"):
             role = self.roles.by_name(role_name)
-            payload[role_name] = {
+            role_payload: dict[str, Any] = {
                 "google_css": role.google_css,
                 "subsets": list(role.subsets) if role.google_css is not None else [],
                 "faces": [
@@ -373,6 +404,25 @@ class FontsetSpec(BaseModel):
                     for face in role.faces
                 ],
             }
+            if role.overrides:
+                role_payload["overrides"] = [
+                    {
+                        "unicode_range": ov.unicode_range,
+                        "google_css": ov.google_css,
+                        "subsets": list(ov.subsets) if ov.google_css is not None else [],
+                        "faces": [
+                            {
+                                "url": face.url,
+                                "weight": str(face.weight),
+                                "style": face.style,
+                                "unicode_range": face.unicode_range,
+                            }
+                            for face in ov.faces
+                        ],
+                    }
+                    for ov in role.overrides
+                ]
+            payload[role_name] = role_payload
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
 
@@ -415,15 +465,10 @@ class ResolvedFontFace(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: FontRoleName
+    override_index: Annotated[int, Field(ge=0, le=15)] | None = None
     weight: WeightRangeStr
     style: Literal["normal", "italic"] = "normal"
-    unicode_range: (
-        Annotated[
-            str,
-            StringConstraints(max_length=UNICODE_RANGE_MAX_CHARS, pattern=UNICODE_RANGE_PATTERN),
-        ]
-        | None
-    ) = None
+    unicode_range: UnicodeRangeStr | None = None
     stretch: Annotated[str, StringConstraints(pattern=RESOLVED_STRETCH_PATTERN)] | None = None
     sha256: Annotated[str, StringConstraints(pattern=SHA256_HEX_PATTERN)]
     size_bytes: int = Field(ge=1)

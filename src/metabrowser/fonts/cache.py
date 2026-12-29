@@ -506,6 +506,7 @@ def pull_fontset(
                 resolved.append(
                     ResolvedFontFace(
                         role=face.role,
+                        override_index=face.override_index,
                         weight=face.weight,
                         style=face.style,
                         unicode_range=face.unicode_range,

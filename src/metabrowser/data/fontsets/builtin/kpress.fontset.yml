@@ -1,9 +1,9 @@
 softschema:
   contract: metabrowser.fonts:Fontset/v1
 
-id: clean
-label: Clean
-description: Source Sans 3, PT Serif, and platform monospace (Metabrowser default).
+id: kpress
+label: KPress
+description: Source Sans 3, PT Serif, and platform monospace (KPress default).
 delivery: cached
 
 roles:

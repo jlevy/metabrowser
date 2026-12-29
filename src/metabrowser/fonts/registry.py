@@ -55,8 +55,8 @@ from metabrowser.home import (
 log = logging.getLogger(__name__)
 
 # Unchanged default fontset so default Metabrowser rendering stays identical.
-DEFAULT_FONTSET_ID: Final = "clean"
-BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = ("clean", "system", "noto")
+DEFAULT_FONTSET_ID: Final = "kpress"
+BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = ("kpress", "hyperlegible", "noto", "system")
 _SUFFIX_RANK: Final[dict[str, int]] = {
     suffix: index for index, suffix in enumerate(INSTALLED_SUFFIXES)
 }
@@ -124,7 +124,7 @@ class FontsetEntry:
 
 @cache
 def load_builtin_fontset_text(fontset_id: str) -> str:
-    """Read the raw YAML of a packaged built-in fontset (`clean`, `system`, `noto`)."""
+    """Read the raw YAML of a packaged built-in fontset (`kpress`, `hyperlegible`, `noto`, `system`)."""
 
     if fontset_id not in BUILTIN_FONTSET_IDS:
         raise KeyError(f"unknown built-in fontset: {fontset_id!r}")
@@ -426,7 +426,7 @@ class FontsetRegistry:
         )
 
     def list_entries(self) -> tuple[FontsetEntry, ...]:
-        """Return curated built-ins (`clean`, `system`, `noto`) followed by custom installed sets."""
+        """Return curated built-ins (`kpress`, `hyperlegible`, `noto`, `system`) followed by custom sets."""
 
         installed = self._discover_installed()
         entries: list[FontsetEntry] = []

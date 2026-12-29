@@ -103,18 +103,28 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     listed = _run_metab(["font", "list", "--json"], env=env)
     assert listed.exit_code == 0, listed.stderr
     payload = json.loads(listed.stdout)
-    assert payload["default"] == "clean"
+    assert payload["default"] == "kpress"
     ids = [item["id"] for item in payload["fontsets"]]
-    assert ids == ["clean", "system", "noto"]
+    assert ids == ["kpress", "hyperlegible", "noto", "system"]
     statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
-    assert statuses == {"clean": "not_cached", "system": "system", "noto": "not_cached"}
+    assert statuses == {
+        "kpress": "not_cached",
+        "hyperlegible": "not_cached",
+        "noto": "not_cached",
+        "system": "system",
+    }
 
     shown = _run_metab(["font", "show", "noto"], env=env)
     assert shown.exit_code == 0, shown.stderr
     assert "Google Sans Code" in shown.stdout
     assert '"ss01" 1' in shown.stdout
 
-    valid_builtin = _run_metab(["font", "validate", "clean", "--json"], env=env)
+    shown_hyper = _run_metab(["font", "show", "hyperlegible"], env=env)
+    assert shown_hyper.exit_code == 0, shown_hyper.stderr
+    assert "Atkinson Hyperlegible Next" in shown_hyper.stdout
+    assert "Noto Sans [U+0030-0039, 93.6%]" in shown_hyper.stdout
+
+    valid_builtin = _run_metab(["font", "validate", "kpress", "--json"], env=env)
     assert valid_builtin.exit_code == 0
     assert json.loads(valid_builtin.stdout)["valid"] is True
 
@@ -139,13 +149,14 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert uncached.state == "ok"
     assert uncached.remedy is None
 
-    # Seed clean + noto -> ok!
-    _seed_cached_builtin(cache_dir, "clean")
+    # Seed kpress + hyperlegible + noto -> ok!
+    _seed_cached_builtin(cache_dir, "kpress")
+    _seed_cached_builtin(cache_dir, "hyperlegible")
     _seed_cached_builtin(cache_dir, "noto")
     healthy = fonts_check()
     assert healthy.state == "ok"
     assert healthy.remedy is None
-    assert "clean, noto" in healthy.summary
+    assert "kpress, hyperlegible, noto" in healthy.summary
 
     # Edited URL without re-pull -> warning with pull remedy!
     stale_yaml = load_builtin_fontset("noto").model_copy(deep=True)
@@ -173,7 +184,7 @@ def test_doctor_fonts_check_states_and_offline_safety(
 def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
     env = _storage_env(tmp_path)
     cache_dir = Path(env["METABROWSER_CACHE_DIR"])
-    _seed_cached_builtin(cache_dir, "clean")
+    _seed_cached_builtin(cache_dir, "kpress")
     _seed_cached_builtin(cache_dir, "noto")
 
     # `metab cache list` reports Fonts area size and classifies a fonts-only root as current (not legacy).
@@ -183,26 +194,26 @@ def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
     assert inv["fonts"]["apparent_bytes"] > 0
     assert inv["admission"] == "current"
 
-    # `metab font remove noto` sweeps noto's manifest and blob while keeping clean cached.
+    # `metab font remove noto` sweeps noto's manifest and blob while keeping kpress cached.
     removed = _run_metab(["font", "remove", "noto", "--json"], env=env)
     assert removed.exit_code == 0, removed.stderr
     rem_data = json.loads(removed.stdout)
     assert rem_data["removed_manifest"] is True
     assert len(rem_data["swept_blobs"]) == 1
 
-    # `metab cache clean --fonts` preview leaves clean intact; `--apply` wipes fonts/.
+    # `metab cache clean --fonts` preview leaves kpress intact; `--apply` wipes fonts/.
     preview = _run_metab(["cache", "clean", "--fonts", "--json"], env=env)
     assert preview.exit_code == 0, preview.stderr
     prev_data = json.loads(preview.stdout)
     assert prev_data["status"] == "preview"
     assert len(prev_data["selected"]) == 1
-    assert manifest_path(cache_dir, "clean").is_file()
+    assert manifest_path(cache_dir, "kpress").is_file()
 
     applied = _run_metab(["cache", "clean", "--fonts", "--apply", "--json"], env=env)
     assert applied.exit_code == 0, applied.stderr
     app_data = json.loads(applied.stdout)
     assert app_data["status"] == "applied"
-    assert not manifest_path(cache_dir, "clean").exists()
+    assert not manifest_path(cache_dir, "kpress").exists()
 
 
 def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
@@ -235,7 +246,7 @@ def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
 
     # METABROWSER_OFFLINE=1 refuses uncached font downloads without network traffic.
     offline_env = {**env, "METABROWSER_OFFLINE": "1"}
-    offline_pull = _run_metab(["font", "pull", "clean", "--json"], env=offline_env)
+    offline_pull = _run_metab(["font", "pull", "kpress", "--json"], env=offline_env)
     assert offline_pull.exit_code == 1
     offline_data = json.loads(offline_pull.stdout)
     assert any("offline" in item["error"].lower() for item in offline_data["errors"])

@@ -52,6 +52,52 @@ $defs:
         default: tabular
     title: FontFeaturesSpec
     type: object
+  FontGlyphOverrideSpec:
+    additionalProperties: false
+    description: A `unicode-range` donor face prepended ahead of a role's primary family.
+    properties:
+      faces:
+        items:
+          $ref: '#/$defs/FontFaceSource'
+        maxItems: 32
+        title: Faces
+        type: array
+      family:
+        $ref: '#/$defs/SafeFamilyStr'
+      feature_settings:
+        anyOf:
+        - $ref: '#/$defs/OpenTypeFeaturesStr'
+        - type: 'null'
+        default: null
+      google_css:
+        anyOf:
+        - $ref: '#/$defs/GoogleCssUrlStr'
+        - type: 'null'
+        default: null
+      size_adjust:
+        anyOf:
+        - $ref: '#/$defs/FontSizeAdjustStr'
+        - type: 'null'
+        default: null
+      stretch:
+        anyOf:
+        - $ref: '#/$defs/FontStretchStr'
+        - type: 'null'
+        default: null
+      subsets:
+        items:
+          $ref: '#/$defs/SubsetStr'
+        maxItems: 16
+        minItems: 1
+        title: Subsets
+        type: array
+      unicode_range:
+        $ref: '#/$defs/UnicodeRangeStr'
+    required:
+    - family
+    - unicode_range
+    title: FontGlyphOverrideSpec
+    type: object
   FontHeadingsSpec:
     additionalProperties: false
     description: Optional KPress document heading layer overrides (`h1`..`h6`).
@@ -137,6 +183,12 @@ $defs:
         - $ref: '#/$defs/GoogleCssUrlStr'
         - type: 'null'
         default: null
+      overrides:
+        items:
+          $ref: '#/$defs/FontGlyphOverrideSpec'
+        maxItems: 4
+        title: Overrides
+        type: array
       stretch:
         anyOf:
         - $ref: '#/$defs/FontStretchStr'
@@ -174,6 +226,9 @@ $defs:
     - serif
     title: FontRolesSpec
     type: object
+  FontSizeAdjustStr:
+    pattern: ^(?:[5-9][0-9]|1[0-9]{2}|200)(?:\.[0-9]{1,2})?%$
+    type: string
   FontSizesSpec:
     additionalProperties: false
     description: UI and document type-scale knobs (defaulting to Metabrowser's standard ramp).
@@ -392,6 +447,10 @@ $defs:
   SubsetStr:
     pattern: ^[a-z0-9][a-z0-9-]{0,31}$
     type: string
+  UnicodeRangeStr:
+    maxLength: 4096
+    pattern: ^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,[ \t]*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$
+    type: string
   WeightRangeStr:
     anyOf:
     - type: string
@@ -440,4 +499,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 97e7969449c5ec6e77b617c05c85a154793968d486be9ca05647617e564360d7
+  schema_sha256: 6e03a284d1b501ffe99959186dec2377b03e026d58976e6bae48a3f377c9003a

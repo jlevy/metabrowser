@@ -30,20 +30,34 @@ def test_fontset_softschema_has_no_drift() -> None:
 
 
 def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
-    assert DEFAULT_FONTSET_ID == "clean"
-    assert BUILTIN_FONTSET_IDS == ("clean", "system", "noto")
+    assert DEFAULT_FONTSET_ID == "kpress"
+    assert BUILTIN_FONTSET_IDS == ("kpress", "hyperlegible", "noto", "system")
 
-    clean = load_builtin_fontset("clean")
-    system = load_builtin_fontset("system")
+    kpress = load_builtin_fontset("kpress")
+    hyperlegible = load_builtin_fontset("hyperlegible")
     noto = load_builtin_fontset("noto")
+    system = load_builtin_fontset("system")
 
-    assert clean.softschema.contract == FONTSET_CONTRACT_ID
-    assert clean.delivery == "cached"
-    assert clean.roles.sans.family == "Source Sans 3"
-    assert clean.roles.serif.family == "PT Serif"
-    assert clean.roles.mono.has_remote_sources is False
-    # Clean leaves KPress heading defaults untouched.
-    assert clean.headings.items() == ()
+    assert kpress.softschema.contract == FONTSET_CONTRACT_ID
+    assert kpress.label == "KPress"
+    assert kpress.delivery == "cached"
+    assert kpress.roles.sans.family == "Source Sans 3"
+    assert kpress.roles.serif.family == "PT Serif"
+    assert kpress.roles.mono.has_remote_sources is False
+    # KPress leaves stock KPress heading defaults untouched.
+    assert kpress.headings.items() == ()
+
+    assert hyperlegible.label == "Hyperlegible"
+    assert hyperlegible.delivery == "cached"
+    assert hyperlegible.roles.sans.family == "Atkinson Hyperlegible Next"
+    assert len(hyperlegible.roles.sans.overrides) == 1
+    ov = hyperlegible.roles.sans.overrides[0]
+    assert ov.family == "Noto Sans"
+    assert ov.unicode_range == "U+0030-0039"
+    assert ov.size_adjust == "93.6%"
+    assert hyperlegible.roles.serif.family == "Gelasio"
+    assert hyperlegible.roles.mono.family == "Google Sans Code"
+    assert hyperlegible.roles.mono.feature_settings == '"ss01" 1'
 
     assert system.delivery == "system"
     assert all(
@@ -225,4 +239,27 @@ def test_url_allowlist_rejects_bad_ports_control_chars_and_malformed_ipv6() -> N
             sha256="a" * 64,
             size_bytes=128,
             source_url="https://fonts.gstatic.com/s/dmsans/v1.woff2",
+        )
+
+
+def test_glyph_override_validation_rejects_missing_source_and_bad_size_adjust() -> None:
+    from metabrowser.fonts import FontGlyphOverrideSpec
+
+    ok = FontGlyphOverrideSpec(
+        family="Noto Sans",
+        unicode_range="U+0030-0039",
+        size_adjust="93.6%",
+        google_css="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400&display=swap",
+    )
+    assert ok.size_adjust == "93.6%"
+
+    with pytest.raises(ValidationError):
+        FontGlyphOverrideSpec(family="Noto Sans", unicode_range="U+0030-0039")
+
+    with pytest.raises(ValidationError):
+        FontGlyphOverrideSpec(
+            family="Noto Sans",
+            unicode_range="U+0030-0039",
+            size_adjust="10%",
+            google_css="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400&display=swap",
         )

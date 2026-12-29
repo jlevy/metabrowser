@@ -198,6 +198,14 @@ def show_fontset(
                 extras.append(f"stretch={role.stretch}")
             if role.feature_settings:
                 extras.append(f"features={role.feature_settings}")
+            if role.overrides:
+                ov_desc = ", ".join(
+                    f"{ov.family} [{ov.unicode_range}"
+                    + (f", {ov.size_adjust}" if ov.size_adjust else "")
+                    + "]"
+                    for ov in role.overrides
+                )
+                extras.append(f"overrides={ov_desc}")
             suffix = f" ({', '.join(extras)})" if extras else ""
             out.text(f"  {pal.dim(role_name + ':')} {safe(role.family)}{suffix}")
         w = active.weights

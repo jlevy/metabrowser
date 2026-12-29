@@ -7,7 +7,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from http.client import HTTPResponse
 from typing import Final, Literal
@@ -19,6 +19,7 @@ from metabrowser.fonts.schema import (
     RESOLVED_STRETCH_RE,
     UNICODE_RANGE_MAX_CHARS,
     UNICODE_RANGE_RE,
+    FontFaceSource,
     FontRoleName,
     FontRoleSpec,
     Fontset,
@@ -86,6 +87,7 @@ class DownloadedFace:
     source_url: str
     sha256: str
     data: bytes
+    override_index: int | None = None
 
 
 class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -311,58 +313,95 @@ def _download_role_faces(
         seen_urls[url] = (digest, raw)
         return digest, raw
 
-    if role.google_css is not None:
-        if not is_allowed_font_url(
-            role.google_css, allowed_hosts=GOOGLE_CSS_HOSTS, allow_loopback=allow_loopback
-        ):
-            raise FontDownloadError(
-                f"google_css URL is not on fonts.googleapis.com: {role.google_css!r}"
+    def download_sources(
+        *,
+        google_css: str | None,
+        subsets: Sequence[str],
+        faces: Sequence[FontFaceSource],
+        override_index: int | None,
+        override_unicode_range: str | None,
+        source_label: str,
+    ) -> None:
+        if google_css is not None:
+            if not is_allowed_font_url(
+                google_css, allowed_hosts=GOOGLE_CSS_HOSTS, allow_loopback=allow_loopback
+            ):
+                raise FontDownloadError(
+                    f"google_css URL is not on fonts.googleapis.com: {google_css!r}"
+                )
+            css_bytes = fetch_css(google_css, MAX_CSS_BYTES)
+            css_text = css_bytes.decode("utf-8", errors="replace")
+            parsed_faces = parse_google_fonts_css(
+                css_text,
+                base_url=google_css,
+                subsets=list(subsets),
             )
-        css_bytes = fetch_css(role.google_css, MAX_CSS_BYTES)
-        css_text = css_bytes.decode("utf-8", errors="replace")
-        parsed_faces = parse_google_fonts_css(
-            css_text,
-            base_url=role.google_css,
-            subsets=role.subsets,
-        )
-        if not parsed_faces:
-            raise FontDownloadError(
-                f"no WOFF2 @font-face rules matched subsets {role.subsets!r} for role {role_name!r}"
-            )
-        if len(parsed_faces) > MAX_PARSED_FACES_PER_ROLE:
-            raise FontDownloadError(
-                f"stylesheet for role {role_name!r} declared too many faces "
-                f"({len(parsed_faces)} > {MAX_PARSED_FACES_PER_ROLE})"
-            )
-        for face in parsed_faces:
-            digest, raw = fetch_woff2(face.url)
+            if not parsed_faces:
+                raise FontDownloadError(
+                    f"no WOFF2 @font-face rules matched subsets {list(subsets)!r} for {source_label}"
+                )
+            if len(parsed_faces) > MAX_PARSED_FACES_PER_ROLE:
+                raise FontDownloadError(
+                    f"stylesheet for {source_label} declared too many faces "
+                    f"({len(parsed_faces)} > {MAX_PARSED_FACES_PER_ROLE})"
+                )
+            for face in parsed_faces:
+                digest, raw = fetch_woff2(face.url)
+                downloaded.append(
+                    DownloadedFace(
+                        role=role_name,
+                        override_index=override_index,
+                        weight=face.weight,
+                        style=face.style,
+                        unicode_range=(
+                            override_unicode_range
+                            if override_unicode_range is not None
+                            else face.unicode_range
+                        ),
+                        stretch=face.stretch,
+                        source_url=face.url,
+                        sha256=digest,
+                        data=raw,
+                    )
+                )
+            return
+
+        for face_spec in faces:
+            digest, raw = fetch_woff2(face_spec.url)
             downloaded.append(
                 DownloadedFace(
                     role=role_name,
-                    weight=face.weight,
-                    style=face.style,
-                    unicode_range=face.unicode_range,
-                    stretch=face.stretch,
-                    source_url=face.url,
+                    override_index=override_index,
+                    weight=str(face_spec.weight),
+                    style=face_spec.style,
+                    unicode_range=(
+                        override_unicode_range
+                        if override_unicode_range is not None
+                        else face_spec.unicode_range
+                    ),
+                    stretch=None,
+                    source_url=face_spec.url,
                     sha256=digest,
                     data=raw,
                 )
             )
-        return downloaded
 
-    for face_spec in role.faces:
-        digest, raw = fetch_woff2(face_spec.url)
-        downloaded.append(
-            DownloadedFace(
-                role=role_name,
-                weight=str(face_spec.weight),
-                style=face_spec.style,
-                unicode_range=face_spec.unicode_range,
-                stretch=None,
-                source_url=face_spec.url,
-                sha256=digest,
-                data=raw,
-            )
+    download_sources(
+        google_css=role.google_css,
+        subsets=role.subsets,
+        faces=role.faces,
+        override_index=None,
+        override_unicode_range=None,
+        source_label=f"role {role_name!r}",
+    )
+    for idx, override in enumerate(role.overrides):
+        download_sources(
+            google_css=override.google_css,
+            subsets=override.subsets,
+            faces=override.faces,
+            override_index=idx,
+            override_unicode_range=override.unicode_range,
+            source_label=f"role {role_name!r} override {idx}",
         )
     return downloaded
 

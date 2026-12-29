@@ -112,11 +112,12 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-fonts: ok: no cached fontsets yet; run metab font pull --all to cache clean and noto locally
+fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fontsets locally
   directory: [SANDBOX]/cache/fonts
-  clean: not cached
-  system: system (zero network)
+  kpress: not cached
+  hyperlegible: not cached
   noto: not cached
+  system: system (zero network)
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
@@ -347,23 +348,27 @@ $ metab doctor --json
       "id": "fonts",
       "title": "Fonts",
       "state": "ok",
-      "summary": "no cached fontsets yet; run metab font pull --all to cache clean and noto locally",
+      "summary": "no cached fontsets yet; run metab font pull --all to cache curated fontsets locally",
       "details": [
         {
           "name": "directory",
           "value": "/tmp/metabrowser-doctor-golden-never-created/cache/fonts"
         },
         {
-          "name": "clean",
+          "name": "kpress",
+          "value": "not cached"
+        },
+        {
+          "name": "hyperlegible",
+          "value": "not cached"
+        },
+        {
+          "name": "noto",
           "value": "not cached"
         },
         {
           "name": "system",
           "value": "system (zero network)"
-        },
-        {
-          "name": "noto",
-          "value": "not cached"
         }
       ],
       "remedy": null

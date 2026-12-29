@@ -18,20 +18,22 @@ before: >-
 ---
 # Golden tests: `metab font` subcommands
 
-Verifies the curated built-in fontsets (`clean`, `system`, `noto`), structured JSON
-output, detailed inspection (`metab font show`), and strict Fontset/v1 validation.
+Verifies the curated built-in fontsets (`kpress`, `hyperlegible`, `noto`, `system`),
+structured JSON output, detailed inspection (`metab font show`), and strict Fontset/v1
+validation.
 
 ## Test: `metab font list` prints curated built-in fontsets
 
 ```console
 $ METABROWSER_CACHE_DIR=$PWD/cache metab font list
-ID      LABEL   SOURCE   DELIVERY  STATUS      SIZE
-------  ------  -------  --------  ----------  ----
-clean*  Clean   builtin  cached    not_cached     -
-system  System  builtin  system    system         -
-noto    Noto    builtin  cached    not_cached     -
+ID            LABEL         SOURCE   DELIVERY  STATUS      SIZE
+------------  ------------  -------  --------  ----------  ----
+kpress*       KPress        builtin  cached    not_cached     -
+hyperlegible  Hyperlegible  builtin  cached    not_cached     -
+noto          Noto          builtin  cached    not_cached     -
+system        System        builtin  system    system         -
 
-Default: clean (*)
+Default: kpress (*)
 Cache:   [SANDBOX]/cache/fonts
 ? 0
 ```

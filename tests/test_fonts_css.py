@@ -35,25 +35,26 @@ def _dummy_manifest(fontset_id: str, roles: tuple[str, ...]) -> FontsetManifest:
     )
 
 
-def test_clean_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() -> None:
-    clean = load_builtin_fontset("clean")
-    manifest = _dummy_manifest("clean", ("sans", "serif"))
-    css = compile_fontset_css(clean, manifest)
+def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() -> None:
+    kpress = load_builtin_fontset("kpress")
+    manifest = _dummy_manifest("kpress", ("sans", "serif"))
+    css = compile_fontset_css(kpress, manifest)
 
     assert "https://" not in css
     assert "/api/fonts/blobs/" in css
-    assert 'font-family: "MB-clean-sans";' in css
-    assert 'font-family: "MB-clean-sidebar-sans";' in css
-    assert '--font-sans: "MB-clean-sidebar-sans", var(--app-sans-system);' in css
+    assert 'font-family: "Source Sans 3 (mb cache)";' in css
+    assert 'font-family: "Source Sans 3 (mb cache, sidebar)";' in css
+    assert 'font-family: "PT Serif (mb cache)";' in css
+    assert '--font-sans: "Source Sans 3 (mb cache, sidebar)", var(--app-sans-system);' in css
     assert "font-display: optional;" in css
-    assert 'html[data-app-font="clean"]' in css
+    assert 'html[data-app-font="kpress"]' in css
     assert "--weight-normal: 400;" in css
     assert "--mb-sans-light-weight: 410;" in css
-    # Clean emits no custom H1-H6 rules so stock KPress heading styles remain untouched.
+    # KPress emits no custom H1-H6 rules so stock KPress heading styles remain untouched.
     assert ".kpress-prose h2" not in css
 
-    # Uncached Clean still scopes the sidebar to the optional-display KPress fallback alias.
-    offline_css = compile_fontset_css(clean, None)
+    # Uncached KPress still scopes the sidebar to the optional-display KPress fallback alias.
+    offline_css = compile_fontset_css(kpress, None)
     assert '--font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);' in offline_css
 
 
@@ -75,8 +76,8 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert "https://" not in css
     assert '--font-mono-features: "liga" 0, "calt" 0, "ss01" 1;' in css
     # Role feature_settings are baked directly into @font-face so every surface using
-    # MB-noto-mono (including plugins and structured trees) gets ss01 by construction.
-    assert '  font-family: "MB-noto-mono";\n' in css
+    # Google Sans Code (mb cache) (including plugins and structured trees) gets ss01 by construction.
+    assert '  font-family: "Google Sans Code (mb cache)";\n' in css
     assert '  font-feature-settings: "ss01" 1;\n' in css
     assert ".structured-tree" in css
     assert "--mb-sans-light-weight: 370;" in css
@@ -107,14 +108,55 @@ def test_mono_ligatures_enabled_preserves_custom_feature_settings() -> None:
     assert "@font-face" not in css
 
 
+def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_duplicates() -> None:
+    hyper = load_builtin_fontset("hyperlegible")
+    manifest = _dummy_manifest("hyperlegible", ("sans", "serif", "mono"))
+    manifest.faces.append(
+        ResolvedFontFace(
+            role="sans",
+            override_index=0,
+            weight="200 900",
+            style="normal",
+            unicode_range="U+0030-0039",
+            sha256=hashlib.sha256(b"hyperlegible:sans:override:0").hexdigest(),
+            size_bytes=28_000,
+            source_url="https://fonts.gstatic.com/noto-sans.woff2",
+        )
+    )
+    css = compile_fontset_css(hyper, manifest)
+
+    assert 'font-family: "Atkinson Hyperlegible Next (mb cache)";' in css
+    assert 'font-family: "Noto Sans (mb cache, sans override)";' in css
+    assert 'font-family: "Noto Sans (mb cache, sans override, sidebar)";' in css
+    assert "size-adjust: 93.6%;" in css
+    assert "unicode-range: U+0030-0039;" in css
+    assert (
+        '--font-sans: "Noto Sans (mb cache, sans override)", '
+        '"Atkinson Hyperlegible Next (mb cache)",' in css
+    )
+    assert (
+        '--font-sans: "Noto Sans (mb cache, sans override, sidebar)", '
+        '"Atkinson Hyperlegible Next (mb cache, sidebar)", var(--app-sans-system);' in css
+    )
+    assert 'font-family: "Gelasio (mb cache)";' in css
+    assert 'font-family: "Google Sans Code (mb cache)";' in css
+
+    # Duplicate family names across two roles are automatically disambiguated by role.
+    dup = load_builtin_fontset("noto").model_copy(deep=True)
+    dup.roles.serif.family = dup.roles.sans.family
+    dup_css = compile_fontset_css(dup, _dummy_manifest("noto", ("sans", "serif", "mono")))
+    assert 'font-family: "Noto Sans (mb cache, sans)";' in dup_css
+    assert 'font-family: "Noto Sans (mb cache, serif)";' in dup_css
+
+
 def test_css_compiler_prevents_label_breakout_and_wires_prose_bold_headings_and_role_features() -> (
     None
 ):
-    clean = load_builtin_fontset("clean").model_copy(deep=True)
-    clean.label = '*/ @import url("https://evil.example/x.css"); /*'
-    clean.roles.sans.feature_settings = '"cv01" 1'
-    clean.roles.serif.stretch = "95%"
-    css = compile_fontset_css(clean, None)
+    kpress = load_builtin_fontset("kpress").model_copy(deep=True)
+    kpress.label = '*/ @import url("https://evil.example/x.css"); /*'
+    kpress.roles.sans.feature_settings = '"cv01" 1'
+    kpress.roles.serif.stretch = "95%"
+    css = compile_fontset_css(kpress, None)
 
     assert "@import" not in css
     assert "evil.example" not in css
