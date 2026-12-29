@@ -39,12 +39,16 @@ status: 200
     "kpress",
     "hyperlegible",
     "noto",
+    "public",
+    "hanken",
     "system"
   ],
   "statuses": {
     "kpress": "not_cached",
     "hyperlegible": "not_cached",
     "noto": "not_cached",
+    "public": "not_cached",
+    "hanken": "not_cached",
     "system": "system"
   }
 }

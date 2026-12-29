@@ -47,7 +47,7 @@ async function main() {
       }
     });
 
-    // 1. Default load -> KPress active, dropdown has KPress/Hyperlegible/Noto/System, zero external requests.
+    // 1. Default load -> KPress active, dropdown has KPress/Hyperlegible/Noto/Public/Hanken/System, zero external requests.
     await browser.send("Page.navigate", { url: `${base}/view/doc.md` });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
     await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
@@ -70,14 +70,16 @@ async function main() {
     assert.equal(initial.appFont, "kpress", "default fontset remains kpress");
     assert.equal(initial.rowLabel, "Fontset", "Settings chooser is labeled Fontset");
     assert.deepEqual(
-      initial.options.slice(0, 4),
+      initial.options.slice(0, 6),
       [
         ["kpress", "KPress"],
         ["hyperlegible", "Hyperlegible"],
         ["noto", "Noto"],
+        ["public", "Public"],
+        ["hanken", "Hanken"],
         ["system", "System"],
       ],
-      "dropdown exposes KPress, Hyperlegible, Noto, and System in order",
+      "dropdown exposes KPress, Hyperlegible, Noto, Public, Hanken, and System in order",
     );
     assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");

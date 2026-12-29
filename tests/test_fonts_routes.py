@@ -75,10 +75,12 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert listing.status_code == 200
     body = listing.json()
     assert body["default"] == "kpress"
-    assert [item["id"] for item in body["fontsets"]][:4] == [
+    assert [item["id"] for item in body["fontsets"]][:6] == [
         "kpress",
         "hyperlegible",
         "noto",
+        "public",
+        "hanken",
         "system",
     ]
     noto_meta = next(item for item in body["fontsets"] if item["id"] == "noto")

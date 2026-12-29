@@ -128,6 +128,8 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
         ("kpress", True, "kpress"),
         ("hyperlegible", False, "hyperlegible"),
         ("noto", False, "noto"),
+        ("public", False, "public"),
+        ("hanken", False, "hanken"),
         ("system", False, "system"),
         ("unknown", True, "kpress"),
     ],
@@ -160,6 +162,8 @@ def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
     assert '<option value="kpress"' in html
     assert '<option value="hyperlegible"' in html
     assert '<option value="noto"' in html
+    assert '<option value="public"' in html
+    assert '<option value="hanken"' in html
     assert '<option value="system"' in html
 
 

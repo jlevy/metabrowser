@@ -134,14 +134,14 @@
   /* Interface fontsets. The gear-menu Fontset dropdown writes the chosen set's
      id to [data-app-font] on <html> (cookie metabrowser.interfaceFont); the
      option list comes from the fontset registry (KPress, Hyperlegible, Noto,
-     System, plus any user fontsets). The built-in base sets here are:
+     Public, Hanken, System, plus any user fontsets). The built-in base sets here are:
        kpress - KPress's vendored faces everywhere: Source Sans 3 for chrome +
                 embedded UI, PT Serif for embedded prose. The @font-face rules
                 come from KPress's style-tokens.css, linked once in <head> (the
                 plugin SDK does not link it again), so the woff2 files download
                 a single time and are shared by the chrome and the embedded
                 document (no second copy, no FOUT once preloaded). Cached
-                fontsets (including pulled kpress, hyperlegible, noto, and
+                fontsets (including pulled kpress, hyperlegible, noto, public, hanken, and
                 custom user fontsets) layer their compiled stylesheet on top via
                 <link id="app-fontset-css">.
        system - the platform UI sans + platform serif (macOS: system-ui and
