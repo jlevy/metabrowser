@@ -331,9 +331,10 @@ pulls Noto Sans, Noto Serif, and Google Sans Code (`ss01` single-story `g` match
 Sans); and `plex` pairs the complete IBM Plex superfamily (IBM Plex Sans VF, IBM Plex
 Serif, and IBM Plex Mono, sharing identical cap-height, x-height, and `2a/2g` anatomy
 across all three roles).
-`kpress` preserves stock KPress defaults and preloads its cached primary sans face (or
-KPress’s bundled same-origin Source Sans 3 when uncached), while `system` uses
-platform-native faces with no preload or network requests.
+`kpress` preserves stock KPress defaults, and every `delivery: cached` fontset preloads
+its cached primary sans face (or falls back offline to bundled same-origin Source Sans 3
+and PT Serif with matching baseline metrics and preload until pulled), while `system`
+uses platform-native faces with no preload or network requests.
 
 Rendered KPress math follows the active fontset and reading mode uniformly through
 KPress’s Math Text contract (`src/metabrowser/fonts/css.py` and the on-demand module
