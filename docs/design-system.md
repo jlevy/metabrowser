@@ -103,8 +103,10 @@ interface and the check that holds it where one exists.
       change and a pre-budgeted checkmark; distinguish merged PRs from unmerged closed
       PRs by hue, shape, and completion mark together (purple merge glyph with
       upper-right checkmark vs.
-      red glyph with `×`, mirroring the completed issue checkmark)—ensuring legibility
-      on monochrome displays and for readers with color-vision impairments.
+      red glyph with `×`, mirroring the completed issue checkmark); and render merge
+      commits in the Commits tab at regular weight so substantive authored commits stand
+      out over integration merges—ensuring legibility on monochrome displays and for
+      readers with color-vision impairments.
 
 ## Token Layers
 

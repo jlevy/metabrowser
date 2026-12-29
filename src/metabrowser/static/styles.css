@@ -9208,6 +9208,13 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   font-weight: var(--weight-bold);
 }
 
+/* Merge commits (two or more parents) are usually integration plumbing rather than
+   primary authored changes, so their Commits-tab subject defaults to regular weight
+   while ordinary commits remain bold (docs/design-system.md, Principle 10). */
+.git-graph-row-merge .git-graph-subject {
+  font-weight: var(--weight-normal);
+}
+
 .git-graph-meta {
   display: flex;
   align-items: center;

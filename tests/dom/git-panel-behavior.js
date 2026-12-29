@@ -7462,6 +7462,87 @@ async function run() {
     internals.teardown();
   }
 
+  // Merge commits (two or more parents) carry `.git-graph-row-merge` so their subjects
+  // render at regular weight while ordinary single-parent and root commits stay bold.
+  {
+    const SHA_MERGE = "a".repeat(40);
+    const SHA_FEAT = "b".repeat(40);
+    const SHA_ROOT = "c".repeat(40);
+    const commits = [
+      {
+        id: SHA_MERGE,
+        short_id: SHA_MERGE.slice(0, 7),
+        parent_ids: [SHA_FEAT, SHA_ROOT],
+        subject: "Merge pull request #42 from feature/demo",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_300,
+        committed_at: 1_700_000_300,
+        refs: [],
+      },
+      {
+        id: SHA_FEAT,
+        short_id: SHA_FEAT.slice(0, 7),
+        parent_ids: [SHA_ROOT],
+        subject: "feat: add demo",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_200,
+        committed_at: 1_700_000_200,
+        refs: [],
+      },
+      {
+        id: SHA_ROOT,
+        short_id: SHA_ROOT.slice(0, 7),
+        parent_ids: [],
+        subject: "Initial commit",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_100,
+        committed_at: 1_700_000_100,
+        refs: [],
+      },
+    ];
+    const nextState = internals.emptyState();
+    nextState.headRevision = SHA_MERGE;
+    internals.setStateForTests(nextState);
+    internals.appendPage(commits, null, {
+      is_repo: true,
+      page: 0,
+      commits,
+      cursor: null,
+      has_more: false,
+      page_cursor: "merge-weight:0",
+      previous_cursor: null,
+      scope: "all",
+      scope_refs: [],
+      scope_fingerprint: "merge-weight-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: SHA_MERGE,
+        scope_fingerprint: "merge-weight-fp",
+      },
+    });
+    internals.renderPanel();
+    const tabGit = document.getElementById("tab-git");
+    const mergeRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_MERGE}"]`);
+    const featRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_FEAT}"]`);
+    const rootRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_ROOT}"]`);
+    assertEqual(
+      "merge commit row carries .git-graph-row-merge for non-bold subject styling",
+      {
+        mergeHasClass: Boolean(mergeRow?.classList.contains("git-graph-row-merge")),
+        featHasClass: Boolean(featRow?.classList.contains("git-graph-row-merge")),
+        rootHasClass: Boolean(rootRow?.classList.contains("git-graph-row-merge")),
+      },
+      {
+        mergeHasClass: true,
+        featHasClass: false,
+        rootHasClass: false,
+      },
+    );
+    internals.teardown();
+  }
+
   if (failures.length > 0) {
     console.error(`FAILURES (${failures.length}):`);
     for (const failure of failures) {

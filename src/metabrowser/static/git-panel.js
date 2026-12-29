@@ -3316,8 +3316,9 @@
    */
   function renderRow(row, ordinal) {
     const commit = row.commit;
+    const isMerge = Array.isArray(commit.parent_ids) && commit.parent_ids.length > 1;
     const element = document.createElement("div");
-    element.className = "git-graph-row";
+    element.className = isMerge ? "git-graph-row git-graph-row-merge" : "git-graph-row";
     element.dataset.revision = commit.id;
     element.dataset.ordinal = String(ordinal);
     element.setAttribute("role", "button");
