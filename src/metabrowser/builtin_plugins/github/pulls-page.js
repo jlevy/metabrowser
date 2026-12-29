@@ -841,10 +841,13 @@ export function mountPullsPage(container, _ctx, mb) {
   const doc = container.ownerDocument;
   const listening = new AbortController();
   const { signal } = listening;
+  const scrollRoot =
+    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
     entity: "pull",
     mb,
     signal,
+    scroller: scrollRoot,
     onLoadMore() {
       if (stopped || disposed) {
         return;
@@ -862,7 +865,7 @@ export function mountPullsPage(container, _ctx, mb) {
       if (filteredPulls.snapshot() !== null) {
         filteredPulls.more();
       } else {
-        void currentController()?.reachedEnd();
+        void currentController()?.retryWindow?.();
       }
     },
   });
@@ -1378,8 +1381,25 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     const { canLoadMore, loadingMore } = filtered === null ? model : filtered.said;
     const readyCanLoadMore = listHandle !== null && canLoadMore;
-    const footError = readyCanLoadMore && filtered !== null ? filtered.shown.failure : null;
-    shell.syncLoadMore(readyCanLoadMore, loadingMore, footError);
+    const filterTotal =
+      model.filter === "open"
+        ? (model.filterTotals?.open ?? null)
+        : model.filter === "closed"
+          ? (model.filterTotals?.closed ?? null)
+          : (model.filterTotals?.all ?? null);
+    const unfilteredReadFailure =
+      filtered === null &&
+      listHandle !== null &&
+      model.rows.length > 0 &&
+      model.connection?.state === "unavailable" &&
+      (filterTotal === null || model.rows.length < filterTotal);
+    const footError =
+      readyCanLoadMore && filtered !== null
+        ? filtered.shown.failure
+        : unfilteredReadFailure
+          ? model.connection?.summary || "Could not read the next page."
+          : null;
+    shell.syncLoadMore(readyCanLoadMore || unfilteredReadFailure, loadingMore, footError);
     retellAges();
     requestVisibleFacets();
     ensureLabelColors();
@@ -1596,9 +1616,6 @@ export function mountPullsPage(container, _ctx, mb) {
       },
     })
   );
-
-  const scrollRoot =
-    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
 
   const listReady =
     mb.objects && typeof mb.objects.mountList === "function"

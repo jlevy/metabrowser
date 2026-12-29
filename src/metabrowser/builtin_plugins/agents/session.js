@@ -429,6 +429,10 @@ export function mountSession(container, ctx, mb, withHeader) {
       loadingEvents = false;
       const failed = refusal(error);
       if (failed.code === CATALOG_INCOMPLETE) {
+        if (isMorePage) {
+          loadMoreError = failed.message || "The session catalog is still updating.";
+          more.hidden = false;
+        }
         moreSentinel.sync();
         showWaiting(failed.progress);
         return true;

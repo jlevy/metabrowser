@@ -724,10 +724,11 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   }
 
   async function loadNextPage() {
-    if (disposed || loadingMore || !baseDirHandle) {
+    const handle = baseDirHandle;
+    if (disposed || loadingMore || !handle) {
       return;
     }
-    const latestSnap = baseDirHandle.get();
+    const latestSnap = handle.get();
     const latestObj =
       latestSnap && typeof latestSnap === "object"
         ? /** @type {Record<string, unknown>} */ (latestSnap)
@@ -743,14 +744,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     loadMoreError = null;
     paginationSentinel.sync();
     try {
-      await baseDirHandle.refresh({ after: nextAfter });
+      await handle.refresh({ after: nextAfter });
     } catch {
-      if (!disposed) {
+      if (!disposed && baseDirHandle === handle) {
         loadMoreError = "Could not read the next page.";
       }
     } finally {
-      loadingMore = false;
-      if (!disposed) {
+      if (!disposed && baseDirHandle === handle) {
+        loadingMore = false;
         repaint();
       }
     }
@@ -2006,6 +2007,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       // a background ask was refused, or a commit pushed since, is asked for again.
       forgetEnrichment();
       repaint();
+      paginationSentinel.sync();
     }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {

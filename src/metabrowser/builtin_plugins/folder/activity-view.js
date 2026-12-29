@@ -1536,6 +1536,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
+    if (active) {
+      paginationSentinel.sync();
+    }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {
       return;

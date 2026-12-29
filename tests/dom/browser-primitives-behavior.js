@@ -1103,6 +1103,118 @@ for (const name of [
     );
     zeroHandle.dispose();
 
+    // 3b. Zero-progress / early-return auto-loads pause instead of looping unboundedly (A2),
+    // unexpected rejections surface error even with custom hasError (A2), Retry invokes once (A6),
+    // and CSS-hidden inactive tabs (`style.display = "none"`) do not fetch on scroll (A7).
+    {
+      const guardDoc = makeDom();
+      const guardSandbox = createSdkSandbox({ document: guardDoc });
+      guardDoc.defaultView = guardSandbox;
+      const guardScroller = guardDoc.createElement("div");
+      guardScroller.clientHeight = 500;
+      guardScroller.scrollHeight = 520;
+      guardScroller.scrollTop = 20;
+      const guardHost = guardDoc.createElement("div");
+      guardScroller.append(guardHost);
+      guardDoc.body.append(guardScroller);
+
+      let earlyCalls = 0;
+      const earlyHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(guardHost, {
+        scroller: guardScroller,
+        label: "Loading more rows",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        async onLoadMore() {
+          earlyCalls += 1;
+          // Early return without height growth or loading state.
+        },
+        doc: guardDoc,
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+      await flushMicrotasks();
+      check(
+        "early-return zero-progress onLoadMore pauses after one call instead of looping",
+        earlyCalls === 1,
+        `earlyCalls=${earlyCalls}`,
+      );
+      earlyHandle.dispose();
+
+      // Unexpected rejection with custom hasError pauses auto-loading in error state.
+      const errHost = guardDoc.createElement("div");
+      guardScroller.append(errHost);
+      let rejectCalls = 0;
+      let retryCalls = 0;
+      const errHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(errHost, {
+        scroller: guardScroller,
+        label: "Loading more rows",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        hasError: () => false,
+        onLoadMore() {
+          rejectCalls += 1;
+          return Promise.reject(new Error("boom"));
+        },
+        onRetry() {
+          retryCalls += 1;
+        },
+        doc: guardDoc,
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+      check(
+        "unexpected rejection enters error state even when hasError is provided",
+        rejectCalls === 1 && errHandle.element.dataset.state === "error",
+        `rejectCalls=${rejectCalls} state=${errHandle.element.dataset.state}`,
+      );
+      const findRetry = (node) => {
+        if (node?.tagName === "BUTTON") {
+          return node;
+        }
+        for (const c of node?.childNodes ?? []) {
+          const hit = findRetry(c);
+          if (hit) {
+            return hit;
+          }
+        }
+        return null;
+      };
+      findRetry(errHandle.element)?.listeners?.get("click")?.();
+      await flushMicrotasks();
+      check(
+        "Retry with void onRetry does not trigger duplicate onLoadMore",
+        retryCalls === 1 && rejectCalls === 1,
+        `retryCalls=${retryCalls} rejectCalls=${rejectCalls}`,
+      );
+      errHandle.dispose();
+
+      // Inactive folder tab hidden via style.display = "none" does not load on scroll.
+      const hiddenTab = guardDoc.createElement("div");
+      hiddenTab.style.display = "none";
+      const hiddenHost = guardDoc.createElement("div");
+      hiddenTab.append(hiddenHost);
+      guardScroller.append(hiddenTab);
+      let hiddenLoads = 0;
+      const hiddenHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(hiddenHost, {
+        scroller: guardScroller,
+        label: "Loading hidden tab",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        onLoadMore() {
+          hiddenLoads += 1;
+        },
+        doc: guardDoc,
+      });
+      guardScroller.dispatch("scroll");
+      await flushMicrotasks();
+      check(
+        "style.display=none inactive tab sentinel ignores scroll events",
+        hiddenLoads === 0,
+        `hiddenLoads=${hiddenLoads}`,
+      );
+      hiddenHandle.dispose();
+    }
+
     // 4. agents/session.js automatic scroll-driven pagination (auto-load, error Retry pause, completion, dispose).
     const { pathToFileURL } = require("node:url");
     const agentDoc = makeDom();

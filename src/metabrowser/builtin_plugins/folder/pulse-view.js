@@ -2524,6 +2524,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
+    if (active) {
+      releasesSentinel.sync();
+    }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {
       return;

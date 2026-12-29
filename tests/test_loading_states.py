@@ -272,6 +272,7 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'mb.createLoadingProgress("missing", "Fetching issues");',
         'mb.createLoadingProgress("updating", `Updating to ${ref}`);',
         'mb.renderIndexProgress(el, { label: "Scanning files", count: null, unit: "file" });',
+        'mb.mountInfiniteScrollSentinel(el, { label: "Loading more rows" });',
         'const op = { state: "working", text: "Fetching origin refs…" };',
         'chip.dataset.tipText = "Refreshing view";',
         'input.placeholder = "Searching…";',

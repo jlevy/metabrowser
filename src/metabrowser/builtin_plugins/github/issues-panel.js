@@ -1209,7 +1209,7 @@ export function mountIssuesPanel(container, ctx, mb) {
   }
 
   const scrollSentinel = mb.mountInfiniteScrollSentinel(footEl, {
-    scroller: host.scrollRoot ?? null,
+    ...(host.scrollRoot ? { scroller: host.scrollRoot } : {}),
     label: "Loading more issues",
     canLoadMore: () => controller.model().canLoadMore,
     isLoading: () => controller.model().loadingMore,
@@ -1963,6 +1963,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     currentFilter: () => controller.query().state,
     /** @param {boolean} shown */
     setShown(shown) {
+      const wasShown = panelShown;
       panelShown = shown === true;
       if (panelShown) {
         ensureStarted();
@@ -1971,6 +1972,9 @@ export function mountIssuesPanel(container, ctx, mb) {
       controller.setShown(panelShown);
       operationalStatus?.update(panelShown ? controller.model().operation : null);
       if (panelShown) {
+        if (!wasShown) {
+          scrollSentinel.sync();
+        }
         if (scrollPendingOnShow && currentIssueNumber !== null) {
           const rec = painted.get(currentIssueNumber);
           if (rec) {

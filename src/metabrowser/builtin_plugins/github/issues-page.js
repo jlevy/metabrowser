@@ -544,6 +544,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     entity: "issue",
     mb,
     signal,
+    scroller: scrollRoot,
     onLoadMore() {
       if (stopped || disposed) {
         return;

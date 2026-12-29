@@ -4565,6 +4565,11 @@ async function scenarioGithubOfflineResilienceInvariants() {
       escapeHtml: (/** @type {string} */ s) => s,
       formatTimestamp: (/** @type {number} */ t) => String(t),
       formatInteger: (/** @type {number} */ n) => String(n),
+      mountInfiniteScrollSentinel: (/** @type {any} */ host) => {
+        const element = fakeDoc.createElement("div");
+        host?.append?.(element);
+        return { element, sync() {}, check() {}, dispose() {} };
+      },
     };
     try {
       const handle = pullsPage.mountPullsPage(container, {}, /** @type {any} */ (mb));

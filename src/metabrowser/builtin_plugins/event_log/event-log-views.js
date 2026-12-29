@@ -1257,11 +1257,15 @@ export function mountEventLogView(container, ctx, mb, view) {
       onRetry: () => {
         const level = timeline.levels.get(key);
         if (level) {
-          level.error = null;
+          if (level.rows.length === 0 && !level.hasMore) {
+            timeline.levels.delete(key);
+          } else {
+            level.error = null;
+          }
         }
         return loadLevel(parent);
       },
-      rootMargin: compact ? "0px 0px 160px 0px" : "0px 0px 400px 0px",
+      ...(compact ? { rootMargin: "0px 0px 160px 0px" } : {}),
       signal: mount.abort.signal,
     });
     sentinels.set(key, { host, handle });
@@ -1374,9 +1378,7 @@ export function mountEventLogView(container, ctx, mb, view) {
    * Read the next page of a level, and draw it.
    *
    * @param {string | null} parent
-   * @param {{keepFocus?: boolean, through?: number}} [reach] `keepFocus`: the keyboard was on
-   *   the control that asked, which the page replaces, so it goes to the first row the page
-   *   added (or the control's replacement). `through`: the place of a row the level has to
+   * @param {{through?: number}} [reach] `through`: the place of a row the level has to
    *   hold, so the page is as long as that takes, to the server's most.
    */
   const loadLevel = async (parent, reach = {}) => {
@@ -1386,7 +1388,6 @@ export function mountEventLogView(container, ctx, mb, view) {
     const generation = mount.generation;
     const state = timeline;
     const params = pageParams(state, parent, filters, { through: reach.through, maxLimit });
-    const held = state.levels.get(parent ?? "")?.rows.length ?? 0;
     beginPage(state, parent);
     if (head.records !== undefined) {
       paintTimeline();
@@ -1424,13 +1425,6 @@ export function mountEventLogView(container, ctx, mb, view) {
       );
     }
     paintTimeline();
-    if (reach.keepFocus === true) {
-      const added = state.levels.get(parent ?? "")?.rows[held];
-      const next = added === undefined ? undefined : drawn.get(`row:${added.key}`)?.node;
-      if (added !== undefined) {
-        focusHead(next);
-      }
-    }
   };
 
   /** @param {EventRow} row */

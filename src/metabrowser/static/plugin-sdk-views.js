@@ -5387,7 +5387,12 @@
     let cur = node;
     while (cur) {
       const el = /** @type {HTMLElement} */ (cur);
-      if (el.hidden === true || el.classList?.contains("preview-file-stage")) {
+      if (
+        el.hidden === true ||
+        el.hasAttribute?.("hidden") === true ||
+        el.style?.display === "none" ||
+        el.classList?.contains("preview-file-stage")
+      ) {
         return true;
       }
       cur = cur.parentNode;
@@ -5425,24 +5430,19 @@
       ) {
         return el;
       }
-      if (getStyle) {
-        try {
-          const overflowY = getStyle(el)?.overflowY;
-          if (overflowY === "auto" || overflowY === "scroll") {
-            return el;
-          }
-        } catch {
-          // Minimal fake DOM elements may not support getComputedStyle.
-        }
-      } else if (
-        el.localName !== "body" &&
-        el.localName !== "html" &&
-        typeof el.scrollHeight === "number" &&
-        el.scrollHeight > 0
-      ) {
-        measuredFallback = el;
-      }
       if (el.localName !== "body" && el.localName !== "html") {
+        if (getStyle) {
+          try {
+            const overflowY = getStyle(el)?.overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              return el;
+            }
+          } catch {
+            // Minimal fake DOM elements may not support getComputedStyle.
+          }
+        } else if (typeof el.scrollHeight === "number" && el.scrollHeight > 0) {
+          measuredFallback = el;
+        }
         topElement = el;
       }
       cur = cur.parentNode;
@@ -5514,6 +5514,7 @@
 
     sentinel.append(progress, errorHost);
 
+    const MAX_CONSECUTIVE_AUTO_REFILLS = 4;
     let disposed = options.signal?.aborted === true;
     let intersecting = false;
     let prevLoading = false;
@@ -5521,6 +5522,11 @@
     let recheckQueued = false;
     let requestToken = 0;
     let activeToken = 0;
+    let sawLoadingDuringRequest = false;
+    let pausedForScroll = false;
+    /** @type {number | null} */
+    let pausedHeight = null;
+    let consecutiveAutoRefills = 0;
     /** @type {string | null} */
     let internalError = null;
     /** @type {string | null} */
@@ -5544,9 +5550,23 @@
       return findInfiniteScrollRoot(sentinel);
     }
 
+    /** @returns {number | null} */
+    function measureScrollHeight() {
+      const scroller = resolveScroller();
+      const target = scroller ?? doc.documentElement ?? doc.body ?? null;
+      const height = target?.scrollHeight;
+      return typeof height === "number" && Number.isFinite(height) ? height : null;
+    }
+
+    function resetAutoPause() {
+      pausedForScroll = false;
+      pausedHeight = null;
+      consecutiveAutoRefills = 0;
+    }
+
     /** @returns {boolean} */
     function currentHasError() {
-      return hasCustomError ? Boolean(options.hasError?.()) : internalError !== null;
+      return (hasCustomError && Boolean(options.hasError?.())) || internalError !== null;
     }
 
     /** @returns {string} */
@@ -5592,7 +5612,11 @@
               if (disposed) {
                 return;
               }
-              intersecting = entries.some((entry) => entry.isIntersecting);
+              const nextIntersecting = entries.some((entry) => entry.isIntersecting);
+              if (!nextIntersecting) {
+                resetAutoPause();
+              }
+              intersecting = nextIntersecting;
               if (intersecting) {
                 triggerLoadMore();
               }
@@ -5613,13 +5637,24 @@
       }
     }
 
-    /** @param {() => unknown} invoke */
-    function runRequest(invoke) {
+    /**
+     * @param {() => unknown} invoke
+     * @param {boolean} auto
+     * @returns {boolean} True when *invoke* returned a Promise.
+     */
+    function runRequest(invoke, auto) {
       if (disposed) {
-        return;
+        return false;
       }
       const token = ++requestToken;
       activeToken = token;
+      internalError = null;
+      sawLoadingDuringRequest = false;
+      const heightBefore = auto ? measureScrollHeight() : null;
+      const hadHeightMetric = heightBefore !== null && heightBefore > 0;
+      if (auto) {
+        consecutiveAutoRefills += 1;
+      }
       /** @type {unknown} */
       let result;
       try {
@@ -5628,11 +5663,12 @@
         if (activeToken === token) {
           activeToken = 0;
         }
-        if (!hasCustomError) {
-          internalError = "Could not read the next page.";
-          sync();
-        }
-        return;
+        internalError = "Could not read the next page.";
+        sync(false);
+        return false;
+      }
+      if (options.isLoading()) {
+        sawLoadingDuringRequest = true;
       }
       if (result && typeof (/** @type {Promise<unknown>} */ (result).then) === "function") {
         void Promise.resolve(result).then(
@@ -5640,28 +5676,62 @@
             if (activeToken === token) {
               activeToken = 0;
             }
-            if (!disposed) {
-              sync();
+            if (disposed) {
+              return;
             }
+            if (auto && options.canLoadMore() && !options.isLoading() && !currentHasError()) {
+              const heightAfter = measureScrollHeight();
+              const noHeightGrowth = hadHeightMetric && heightAfter === heightBefore;
+              const noLoadingTransition = !sawLoadingDuringRequest;
+              const hitCap = consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS;
+              if (noHeightGrowth || noLoadingTransition || hitCap) {
+                pausedForScroll = true;
+                pausedHeight = heightAfter;
+                sync(false);
+                return;
+              }
+            }
+            sync(true);
           },
           () => {
             if (activeToken === token) {
               activeToken = 0;
             }
-            if (!disposed && !hasCustomError) {
+            if (!disposed) {
               internalError = "Could not read the next page.";
-              sync();
+              sync(false);
             }
           },
         );
-      } else if (activeToken === token) {
+        return true;
+      }
+      if (activeToken === token) {
         activeToken = 0;
       }
+      if (
+        auto &&
+        !disposed &&
+        options.canLoadMore() &&
+        !options.isLoading() &&
+        !currentHasError()
+      ) {
+        const heightAfter = measureScrollHeight();
+        if (
+          !sawLoadingDuringRequest ||
+          (hadHeightMetric && heightAfter === heightBefore) ||
+          consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS
+        ) {
+          pausedForScroll = true;
+          pausedHeight = heightAfter;
+        }
+      }
+      return false;
     }
 
     function triggerLoadMore() {
       if (
         disposed ||
+        pausedForScroll ||
         activeToken !== 0 ||
         !options.canLoadMore() ||
         options.isLoading() ||
@@ -5670,7 +5740,7 @@
       ) {
         return;
       }
-      runRequest(options.onLoadMore);
+      runRequest(options.onLoadMore, true);
     }
 
     function handleRetry() {
@@ -5679,15 +5749,19 @@
       }
       internalError = null;
       renderedErrorText = null;
+      resetAutoPause();
       const retryFn = typeof options.onRetry === "function" ? options.onRetry : options.onLoadMore;
-      sync();
-      runRequest(retryFn);
+      const isAsync = runRequest(retryFn, false);
+      if (!disposed && !isAsync && !hasCustomError && !options.isLoading()) {
+        sync(false);
+      }
     }
 
     function onScrollFallback() {
       if (disposed || isHiddenInTree(sentinel)) {
         return;
       }
+      resetAutoPause();
       const scroller = resolveScroller();
       if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
         triggerLoadMore();
@@ -5695,7 +5769,7 @@
     }
 
     function queueRecheck() {
-      if (disposed || recheckQueued) {
+      if (disposed || recheckQueued || pausedForScroll) {
         return;
       }
       recheckQueued = true;
@@ -5703,6 +5777,7 @@
         recheckQueued = false;
         if (
           disposed ||
+          pausedForScroll ||
           activeToken !== 0 ||
           !options.canLoadMore() ||
           options.isLoading() ||
@@ -5712,6 +5787,7 @@
           return;
         }
         if (observer !== null) {
+          intersecting = false;
           observer.disconnect();
           observer.observe(sentinel);
           return;
@@ -5723,14 +5799,30 @@
       });
     }
 
-    function sync() {
+    /** @param {boolean} [allowRecheck] */
+    function sync(allowRecheck = true) {
       if (disposed) {
         return;
       }
       ensureObserver();
       const canMore = Boolean(options.canLoadMore());
       const loading = Boolean(options.isLoading());
+      if (loading) {
+        internalError = null;
+        if (activeToken !== 0) {
+          sawLoadingDuringRequest = true;
+        }
+      }
       const errored = currentHasError();
+
+      if (!canMore) {
+        resetAutoPause();
+      } else if (pausedForScroll && pausedHeight !== null) {
+        const currentHeight = measureScrollHeight();
+        if (currentHeight !== null && currentHeight !== pausedHeight) {
+          resetAutoPause();
+        }
+      }
 
       if (prevLoading && !loading) {
         activeToken = 0;
@@ -5788,7 +5880,7 @@
       prevLoading = loading;
       prevReady = nowReady;
 
-      if (nowReady && (becameReady || intersecting)) {
+      if (allowRecheck && nowReady && !pausedForScroll && (becameReady || intersecting)) {
         queueRecheck();
       }
     }
@@ -5797,6 +5889,7 @@
       if (disposed) {
         return;
       }
+      resetAutoPause();
       ensureObserver();
       if (
         activeToken !== 0 ||
@@ -5820,6 +5913,7 @@
         if (intersecting) {
           triggerLoadMore();
         } else {
+          intersecting = false;
           observer.disconnect();
           observer.observe(sentinel);
         }
