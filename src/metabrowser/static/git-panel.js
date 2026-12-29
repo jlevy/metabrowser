@@ -3637,10 +3637,24 @@
     node.className = "preview-empty preview-error git-commit-missing";
     node.dataset.state = model.state;
     node.setAttribute("role", model.state === "pending" ? "status" : "alert");
-    const title = document.createElement("strong");
-    title.className = "preview-error-title";
-    title.textContent = model.title;
-    node.appendChild(title);
+    if (model.state === "pending" && !model.title) {
+      const spoken = model.ariaLabel || "Fetching this commit";
+      const progress = sdk()?.createLoadingProgress?.("missing", spoken, document);
+      if (progress) {
+        node.appendChild(progress);
+      } else {
+        const fallback = document.createElement("div");
+        fallback.className = "recent-loading mb-delayed-loading";
+        fallback.setAttribute("role", "status");
+        fallback.setAttribute("aria-label", spoken);
+        node.appendChild(fallback);
+      }
+    } else if (model.title) {
+      const title = document.createElement("strong");
+      title.className = "preview-error-title";
+      title.textContent = model.title;
+      node.appendChild(title);
+    }
     if (model.detail) {
       const detail = document.createElement("span");
       detail.className = "preview-error-detail";

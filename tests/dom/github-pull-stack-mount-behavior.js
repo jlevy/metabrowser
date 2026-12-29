@@ -249,9 +249,9 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     "the page notes its fresher record back",
   );
   assert(warm.textContent.includes(current.body.record.pull.title));
-  // The note reports actual refresh progress.
+  // The note breathes the factual age while refreshing (zero synthetic "Refreshing…" text).
   const refreshing = warm.querySelector(".github-pull-note");
-  assert.equal(refreshing.querySelector(".github-pull-freshness").textContent, "Refreshing…");
+  assert.match(refreshing.querySelector(".github-pull-freshness").textContent, /^Updated /);
   // The stack's slot ends the row of ages: the page has no Refresh of its own (mb-ablv).
   assert.ok(
     warm.querySelector(".github-pull-opened").children.at(-1).classes.has("github-pull-stacks"),

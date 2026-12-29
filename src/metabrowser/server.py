@@ -3013,9 +3013,9 @@ async def index(
            change would talk over the polite index-progress row below. -->
       <div class="nav-shortcut-hints" id="nav-shortcut-hints" role="group"
            aria-label="Keyboard shortcuts" hidden></div>
-      <div class="index-progress" id="index-progress" role="status" aria-live="polite" hidden>
+      <div class="index-progress" id="index-progress" role="status" aria-live="polite" aria-label="Scanning files" hidden>
         <span class="index-progress-spinner" aria-hidden="true"></span>
-        <span class="index-progress-text">Scanning…</span>
+        <span class="index-progress-text" hidden></span>
       </div>
     </div>
     <div class="resize-handle" id="tree-resize"></div>

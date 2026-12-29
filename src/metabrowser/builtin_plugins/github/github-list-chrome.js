@@ -577,10 +577,14 @@ export function formatMatchingCountParts(entity, count, whole, mb) {
   return [{ number: `${formatted}${whole ? "" : "+"}` }, label];
 }
 
+/** @type {WeakMap<HTMLElement, HTMLElement>} */
+const headerProgressNodes = new WeakMap();
+
 /**
  * Paint `.view-header-line` identically for `/pulls` and `/issues`: only non-duplicative
  * filtered match counts (bold numerals via `mb.countPartsNodes`) and live refresh/update
- * progress (delayed by `--loading-state-delay` so fast local reads never flash).
+ * progress (a delayed neutral spinner kept mounted across updates so `--loading-state-delay`
+ * holds cleanly without flashing; zero visible status prose).
  *
  * @param {HTMLElement} lineSlot
  * @param {{
@@ -593,8 +597,8 @@ export function formatMatchingCountParts(entity, count, whole, mb) {
  * @param {Document} doc
  */
 export function renderListHeaderLine(lineSlot, { entity, count, refreshing, replacing }, mb, doc) {
-  /** @type {Node[]} */
-  const nodes = [];
+  /** @type {HTMLElement | null} */
+  let countEl = null;
   if (count !== null) {
     const item = doc.createElement("span");
     item.className = "view-header-item";
@@ -616,26 +620,36 @@ export function renderListHeaderLine(lineSlot, { entity, count, refreshing, repl
         .join("");
     }
     if (item.childNodes.length > 0 || (item.textContent ?? "").length > 0) {
-      nodes.push(item);
+      countEl = item;
     }
   }
-  if (refreshing) {
-    if (nodes.length > 0) {
-      const sep = doc.createElement("span");
-      sep.className = "summary-punctuation view-header-sep mb-delayed-loading";
-      sep.setAttribute("aria-hidden", "true");
-      sep.textContent = "·";
-      nodes.push(sep);
-    }
-    const status = doc.createElement("span");
-    status.className = "view-header-item mb-refreshing-text mb-delayed-loading";
-    status.textContent = "Refreshing…";
-    nodes.push(status);
-  } else if (replacing && typeof mb.createLoadingProgress === "function") {
+  const active = Boolean(refreshing || replacing);
+  if (active && typeof mb.createLoadingProgress === "function") {
     const plural = entity === "issue" ? "issues" : "pull requests";
-    nodes.push(mb.createLoadingProgress("updating", `Loading matching ${plural}`, doc));
+    const label = refreshing ? `Refreshing ${plural}` : `Loading matching ${plural}`;
+    let progress = headerProgressNodes.get(lineSlot) ?? null;
+    if (progress === null) {
+      progress = mb.createLoadingProgress("updating", label, doc);
+      headerProgressNodes.set(lineSlot, progress);
+    } else if (progress.getAttribute("aria-label") !== label) {
+      progress.setAttribute("aria-label", label);
+    }
+    if (progress.parentNode === lineSlot) {
+      for (const child of [...lineSlot.childNodes]) {
+        if (child !== progress) {
+          child.remove();
+        }
+      }
+      if (countEl !== null) {
+        lineSlot.insertBefore(countEl, progress);
+      }
+    } else {
+      lineSlot.replaceChildren(...(countEl === null ? [] : [countEl]), progress);
+    }
+    return;
   }
-  lineSlot.replaceChildren(...nodes);
+  headerProgressNodes.delete(lineSlot);
+  lineSlot.replaceChildren(...(countEl === null ? [] : [countEl]));
 }
 
 /**

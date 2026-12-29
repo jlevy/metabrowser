@@ -338,6 +338,7 @@ function paintOf(model) {
   const offer = model.offer;
   return {
     label: model.label,
+    ...(model.ariaLabel ? { ariaLabel: model.ariaLabel } : {}),
     tone: model.tone,
     detail: model.detail,
     offer:
@@ -434,8 +435,10 @@ async function runFolder() {
       `an origin branch's page did not ask loudly: ${JSON.stringify(opened.requests)}`,
     );
     assert(
-      opened.paint.label === "Refreshing…",
-      `an origin branch's page did not say Refreshing…: ${JSON.stringify(opened.paint)}`,
+      opened.paint.tone === "refreshing" &&
+        opened.paint.label === "" &&
+        opened.paint.ariaLabel === "Refreshing from origin",
+      `an origin branch's page did not mount refreshing progress: ${JSON.stringify(opened.paint)}`,
     );
     controller.dispose();
   }
@@ -1791,7 +1794,9 @@ async function run() {
       followed.follow?.ref === onHead.ref &&
         followed.follow.commit === onHead.pin &&
         followed.offer === null &&
-        followed.label === "Updating to pull request #7…" &&
+        followed.tone === "refreshing" &&
+        followed.label === "" &&
+        followed.ariaLabel === "Updating to pull request #7" &&
         followed.detail === "Pull request #7 has moved, and this page follows it.",
       `a pull request's head is followed, and named: ${JSON.stringify(followed)}`,
     );

@@ -240,6 +240,8 @@
     // The connection message an unreachable open left on screen, so a later
     // reconnect retires that message and nothing else.
     let unreachableStatus = "";
+    /** @type {string | null} */
+    let actionPendingLabel = null;
     let opening = false;
     let disposed = false;
     let actionSerial = 0;
@@ -366,8 +368,31 @@
       announceSearching = false;
     }
 
+    /** @param {string} label */
+    function paintStatusProgress(label) {
+      if (typeof window.metabrowser?.createLoadingProgress === "function") {
+        status.replaceChildren(
+          window.metabrowser.createLoadingProgress("updating", label, hostDocument),
+        );
+        return;
+      }
+      const progress = hostDocument.createElement("span");
+      progress.className = "mb-delayed-loading";
+      progress.setAttribute("role", "status");
+      progress.setAttribute("aria-label", label);
+      const spinner = hostDocument.createElement("span");
+      spinner.className = "spinner spinner-sm";
+      spinner.setAttribute("aria-hidden", "true");
+      progress.append(spinner);
+      status.replaceChildren(progress);
+    }
+
     function renderStatus() {
       const query = input.value.trim();
+      if (actionPendingLabel) {
+        paintStatusProgress(actionPendingLabel);
+        return;
+      }
       if (actionStatus) {
         status.textContent = actionStatus;
         return;
@@ -402,11 +427,7 @@
         }
         const snapshot = options.getCatalogSnapshot();
         const scope = fileCount(snapshot.observedCount, snapshot.complete ? "" : "indexed");
-        const spinner = hostDocument.createElement("span");
-        spinner.className = "spinner spinner-sm";
-        spinner.setAttribute("aria-hidden", "true");
-        const message = includesPulls ? "Searching…" : `Searching ${scope}…`;
-        status.replaceChildren(spinner, hostDocument.createTextNode(message));
+        paintStatusProgress(includesPulls ? "Searching" : `Searching ${scope}`);
         return;
       }
       const limitMessage = searchState.truncated ? " Showing the top matches." : "";
@@ -728,7 +749,8 @@
       const actionId = actionSerial;
       opening = true;
       const name = result.kind === "file" ? result.path : `#${result.number}`;
-      actionStatus = `Opening ${name}…`;
+      actionPendingLabel = `Opening ${name}`;
+      actionStatus = "";
       renderStatus();
       /** @type {OpenOutcome} */
       let outcome;
@@ -754,6 +776,7 @@
         return;
       }
       opening = false;
+      actionPendingLabel = null;
       if (outcome.status === "opened") {
         close(false);
         if (focusable(outcome.focusTarget)) {
@@ -808,6 +831,7 @@
       results = [];
       activeIndex = -1;
       selectedResultId = null;
+      actionPendingLabel = null;
       actionStatus = "";
       renderResults();
       renderStatus();
@@ -819,6 +843,7 @@
       clearCatalogRefresh();
       actionSerial += 1;
       opening = false;
+      actionPendingLabel = null;
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-activedescendant");
     }

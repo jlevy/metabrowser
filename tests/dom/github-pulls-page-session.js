@@ -2066,11 +2066,16 @@ async function main() {
           " ",
         ),
       );
+      const headerLine = collectByClass(host, "view-header-line")[0];
+      const headerText = visible(host, "view-header-line").join("");
+      const headerMark =
+        headerLine && collectByClass(headerLine, "mb-loading-mark").some((node) => !node.hidden);
+      const header = [headerText, headerMark ? "(mark)" : ""].filter(Boolean).join(" · ");
       const waiting = collectByClass(host, "mb-object-row-skeleton").length > 0;
       entries.push({
         when,
         reads,
-        header: visible(host, "view-header-line").join(""),
+        header,
         list:
           rows.length > 3
             ? `${rows.length} rows, ${rows[0]} to ${rows.at(-1)}`

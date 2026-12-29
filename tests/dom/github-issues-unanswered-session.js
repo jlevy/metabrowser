@@ -361,6 +361,7 @@ async function createTeller() {
         counts: () => text(metadata),
         emptyClass: "github-pulls-empty",
         rows: () => collectByClass(host, "github-issue-row-number").map(text),
+        loading: () => collectByClass(host, "mb-loading-block").some(visible),
       };
     },
   };

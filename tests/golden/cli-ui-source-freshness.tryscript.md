@@ -82,7 +82,8 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 1,
       "repaints": 1,
       "paint": {
-        "label": "Updating to topic…",
+        "label": "",
+        "ariaLabel": "Updating to topic",
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
@@ -99,9 +100,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       }
@@ -115,9 +117,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       }
@@ -131,9 +134,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       }
@@ -145,9 +149,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       }
@@ -161,9 +166,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       }
@@ -178,7 +184,8 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 1,
       "repaints": 1,
       "paint": {
-        "label": "Updating to topic…",
+        "label": "",
+        "ariaLabel": "Updating to topic",
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
@@ -195,7 +202,8 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Updating to topic…",
+        "label": "",
+        "ariaLabel": "Updating to topic",
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
@@ -321,7 +329,8 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "Address pending",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
@@ -415,7 +424,8 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "Address pending",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
@@ -450,17 +460,18 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       },
       "commit": {
         "repaints": 1,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -473,17 +484,18 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       },
       "commit": {
         "repaints": 0,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -580,17 +592,18 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       },
       "commit": {
         "repaints": 1,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -622,9 +635,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       },
@@ -635,8 +649,8 @@ $ node tests/dom/source-freshness-session.js
       "commit": {
         "repaints": 1,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -678,8 +692,8 @@ $ node tests/dom/source-freshness-session.js
       "commit": {
         "repaints": 0,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -692,17 +706,18 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 0,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       },
       "commit": {
         "repaints": 1,
         "state": "pending",
-        "title": "Fetching this commit…",
-        "detail": "It opens when it arrives.",
+        "title": "",
+        "detail": "",
         "offer": null
       }
     },
@@ -734,9 +749,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": "The server did not answer."
       },
@@ -792,9 +808,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       },
@@ -829,9 +846,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 6 d ago.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       },
@@ -1149,9 +1167,10 @@ $ node tests/dom/source-freshness-session.js asks
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 min ago.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       }
@@ -1166,7 +1185,8 @@ $ node tests/dom/source-freshness-session.js asks
       "reloads": 1,
       "repaints": 1,
       "paint": {
-        "label": "Updating to topic…",
+        "label": "",
+        "ariaLabel": "Updating to topic",
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
@@ -1352,9 +1372,10 @@ $ node tests/dom/source-freshness-session.js folder
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 d ago.",
+        "detail": "Origin refresh in progress; last fetched 5 d ago.",
         "offer": null,
         "error": null
       }
@@ -1404,9 +1425,10 @@ $ node tests/dom/source-freshness-session.js folder
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Refreshing…",
+        "label": "",
+        "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "Fetching from the origin, last fetched 5 d ago.",
+        "detail": "Origin refresh in progress; last fetched 5 d ago.",
         "offer": null,
         "error": null
       }
@@ -1467,7 +1489,8 @@ $ node tests/dom/source-freshness-session.js checkout-branch
       "reloads": 1,
       "repaints": 1,
       "paint": {
-        "label": "Updating to trunk…",
+        "label": "",
+        "ariaLabel": "Updating to trunk",
         "tone": "refreshing",
         "detail": "trunk has moved, and this page follows it.",
         "offer": null,
@@ -1515,7 +1538,8 @@ $ node tests/dom/source-freshness-session.js checkout-branch
       "reloads": 1,
       "repaints": 1,
       "paint": {
-        "label": "Updating to trunk…",
+        "label": "",
+        "ariaLabel": "Updating to trunk",
         "tone": "refreshing",
         "detail": "trunk has moved, and this page follows it.",
         "offer": null,

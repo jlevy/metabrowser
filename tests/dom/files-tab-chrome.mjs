@@ -1083,7 +1083,8 @@ try {
       trigger: trigger.textContent.trim(),
       // Breathing is an animation on the trigger, by any class.
       breathing: trigger.getAnimations().some((a) => a instanceof CSSAnimation) || trigger.classList.contains("mb-refreshing"),
-      progress: progress.hidden ? null : progress.querySelector(".index-progress-text").textContent,
+      progress: progress.hidden ? null : progress.getAttribute("aria-label"),
+      progressText: progress.hidden ? null : progress.querySelector(".index-progress-text").textContent,
       progressShown: !progress.hidden && getComputedStyle(progress).visibility === "visible",
       treeOpacity: tree ? Math.round(Number(getComputedStyle(tree).opacity) * 100) / 100 : null,
       busy: panel.getAttribute("aria-busy"),

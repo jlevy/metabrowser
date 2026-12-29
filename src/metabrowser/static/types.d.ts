@@ -2571,10 +2571,15 @@ type MetabrowserSdk = {
     label: string,
     document?: Document,
   ): HTMLElement;
-  /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
+  /**
+   * Paint the shared Files-scan progress row. When `count` is null or non-positive
+   * (with no positive `total`), paints only the neutral spinner with `aria-label = label`
+   * and zero visible status text; when a factual measured count is present, formats it
+   * (`~1,200 files scanned` or `34 of 120 checked`).
+   */
   renderIndexProgress(
     container: HTMLElement,
-    message: string,
+    progress: MetabrowserIndexProgress,
     options?: { delayed?: boolean },
   ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
@@ -2878,7 +2883,6 @@ type MetabrowserTreeFilterModel = {
     inFlight: { first: boolean; key: string } | null,
     asked: { first: boolean; key: string },
   ): "after" | "start";
-  regroupingStatusText(by: string): string;
   groupPrefetchUrl(
     value: string,
     state: MetabrowserFilterSnapshot | null,
@@ -5259,10 +5263,30 @@ declare global {
     ): Node[];
   }>;
 
+  type MetabrowserIndexProgress = {
+    /** Accessible name for the neutral spinner when no factual count is known yet. */
+    label: string;
+    /** Measured count so far, or null when no count is known yet. */
+    count: number | null;
+    /** Optional known total for "X of Y checked" progress. */
+    total?: number | null;
+    /** Singular unit noun, e.g. "file", "pull request", "session". */
+    unit: string;
+    /** Optional irregular plural unit noun (defaults to `${unit}s`). */
+    pluralUnit?: string;
+    /** Past-participle verb describing the measured count (defaults to "scanned" or "checked"). */
+    verb?: string;
+    /** Prefix single-value counts with `~` (e.g. "~1,200 files scanned"). */
+    approximate?: boolean;
+    /** Include the unit noun when `total` is set (defaults to false: "34 of 120 checked"). */
+    showUnit?: boolean;
+  };
+
   type MetabrowserSourceFreshnessModel = {
     visible: boolean;
     tone: "quiet" | "stale" | "refreshing" | "warning";
     label: string;
+    ariaLabel?: string;
     detail: string;
     offer: MetabrowserSourceOffer | null;
     error: string | null;
@@ -5291,6 +5315,7 @@ declare global {
   type MetabrowserMissingCommitModel = {
     state: "pending" | "not_found" | "not_full" | "fetch_failed" | "failed";
     title: string;
+    ariaLabel?: string;
     detail: string;
     retry: boolean;
   };

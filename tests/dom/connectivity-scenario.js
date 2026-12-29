@@ -5358,9 +5358,14 @@ async function scenarioClientDeadlinesAndWatchCatalogRecovery() {
       Promise,
       JSON,
       refMenuIsSwitching: false,
+      createLoadingProgress: (kind, label) => ({ kind, label }),
     });
     vm.runInContext(visitMatch[0], visitCtx, { filename: "plugin-sdk-views.js:visitRef" });
-    const statusEl = { textContent: "" };
+    const statusEl = {
+      textContent: "",
+      ownerDocument: {},
+      replaceChildren() {},
+    };
     const firstVisit = visitCtx.visitRef({ ref: "refs/heads/main" }, statusEl);
     await harness.advance(10_000);
     await firstVisit;

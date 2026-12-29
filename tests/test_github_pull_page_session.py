@@ -854,7 +854,7 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
         "headerShape": True,
         # Offline notes hold the width of their widest age.
         "widestNotes": {
-            "Refreshing…": "Refreshing…",
+            "Updated 3 min ago": "Updated 59 min ago",
             "Offline · fetched just now via GitHub CLI": (
                 "Offline · fetched 59 min ago via GitHub CLI"
             ),

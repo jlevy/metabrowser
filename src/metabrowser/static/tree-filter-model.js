@@ -719,17 +719,6 @@
   }
 
   /**
-   * What the scan row says while a grouping's first sections are on their way: the choice,
-   * in the words of its Group by row ("By file type" is "Grouping by file type…").
-   *
-   * @param {string} by "age" or "type"
-   * @returns {string}
-   */
-  function regroupingStatusText(by) {
-    return by === "age" ? "Grouping by age…" : "Grouping by file type…";
-  }
-
-  /**
    * The sections a grouped answer paints, in the order the server gave: one per group
    * that holds anything. A malformed answer is refused rather than painted partly.
    *
@@ -1990,7 +1979,6 @@
     graftOpenedFolders,
     groupPrefetchUrl,
     groupedLoadDecision,
-    regroupingStatusText,
     likelySectionKey,
     revealSectionOrder,
     sectionRowBudget,

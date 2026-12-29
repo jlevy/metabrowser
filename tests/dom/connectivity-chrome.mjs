@@ -992,10 +992,10 @@ try {
     const badgeRadius = getComputedStyle(badge).borderRadius;
     const inflightRadius = getComputedStyle(inflight).borderRadius;
 
-    // Measure fixed width across Idle, Refreshing, and N active labels (0 px shift).
+    // Measure fixed width across Idle, Active, and N active labels (0 px shift).
     const origInflightText = inflight.textContent;
     const widths = {};
-    for (const sample of ["Idle", "Refreshing", "3 active", "12 active"]) {
+    for (const sample of ["Idle", "Active", "3 active", "12 active"]) {
       inflight.textContent = sample;
       widths[sample] = Math.round(inflight.getBoundingClientRect().width * 10) / 10;
     }

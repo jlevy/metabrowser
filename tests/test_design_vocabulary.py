@@ -3060,7 +3060,8 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     assert 'class: "changed-file-name github-pull-file-name mb-refreshing-text"' in files
     assert 'group.classList.toggle("mb-refreshing-group", next.refreshing);' in files
     assert '"aria-busy"' not in files, "the usable tree group is never busy"
-    assert "spinner.hidden = !next.loading;" in files
+    assert "missing.hidden = !showMissing;" in files
+    assert "spinner.hidden = !(next.loading && showLineCount);" in files
     # A file the comparison does not hold is muted ink, so its name breathes as a muted line.
     muted_name = github[
         ".github-pull-files.mb-refreshing-group .github-pull-file-muted > .github-pull-file-name"
@@ -3570,11 +3571,14 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert "github-pull-timeline-loading" not in page
     assert 'class: "spinner spinner-sm"' not in page
     spinners = page.count('h("span", { class: "spinner", "aria-hidden": "true" })')
-    assert spinners == 2, "only the diff host and Changes with nothing cached spin"
+    assert spinners == 1, (
+        "only the diff host spins directly; Changes pending uses createLoadingProgress"
+    )
     assert '"loading mb-delayed-loading github-pull-diff-loading"' in page
-    assert '"loading mb-delayed-loading github-pull-changes-pending"' in page
+    assert 'mb.createLoadingProgress("missing", "Fetching changes")' in page
+    assert 'changesPendingNode.classList.add("github-pull-changes-pending")' in page
     assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in ui
-    assert 'meta.line.classList.toggle("mb-refreshing", busy);' in page
+    assert 'meta.line.classList.toggle("mb-refreshing", hasAge);' in page
     assert 'meta.line.setAttribute("aria-busy", "true");' in page
     assert 'status.setAttribute("aria-busy"' not in page, "the status line's controls stay usable"
     assert '"recent-loading github-pull-loading github-pull-section-loading"' in page

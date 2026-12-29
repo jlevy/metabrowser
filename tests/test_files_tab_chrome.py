@@ -562,7 +562,8 @@ def test_the_files_filter_menus_in_chrome(tmp_path: Path, chrome_profile: Path) 
     # it to 3.03:1 and 4.45:1 at its dimmest (mb-xlla).
     slow = waiting["slow"]
     assert slow["trigger"] == "By file type" and not slow["breathing"], slow
-    assert slow["progress"] == "Grouping by file type…" and slow["progressShown"], slow
+    assert slow["progress"] == "Grouping by file type" and slow["progressShown"], slow
+    assert slow["progressText"] == "", slow
     assert slow["treeOpacity"] == slow["loadingDimToken"] < 1, slow
     assert slow["busy"] == "true" and slow["sections"] == 0, slow
     assert waiting["triggerInk"] == waiting["triggerInkAfter"], waiting
@@ -588,8 +589,10 @@ def test_the_files_filter_menus_in_chrome(tmp_path: Path, chrome_profile: Path) 
     # A newer choice cancels the load on its way, and No grouping ends the wait at once;
     # the answers left behind arrive and paint nothing.
     assert waiting["chosen"] == {"type": "By file type", "age": "By age", "none": "No grouping"}
-    assert waiting["typeLoading"]["progress"] == "Grouping by file type…", waiting
-    assert waiting["ageLoading"]["progress"] == "Grouping by age…", waiting
+    assert waiting["typeLoading"]["progress"] == "Grouping by file type", waiting
+    assert waiting["typeLoading"]["progressText"] == "", waiting
+    assert waiting["ageLoading"]["progress"] == "Grouping by age", waiting
+    assert waiting["ageLoading"]["progressText"] == "", waiting
     for state in (waiting["cancelled"], waiting["stale"]):
         assert state["trigger"] == "No grouping" and state["sections"] == 0, state
         assert state["progress"] is None and state["treeOpacity"] == 1, state

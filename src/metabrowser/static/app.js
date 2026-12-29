@@ -1282,10 +1282,10 @@ function loadingStateDelayMs() {
 /**
  * Show, or end, the wait for a grouping's first sections (docs/design-system.md, "Grouping
  * the Files Tree", Waiting): the tree dims (`.tree-regrouping` in styles.css) and the scan
- * row says "Grouping by file type…" in its spinner and words, both after the quiet period.
- * A scan the row is already showing keeps its words through the quiet period, so an answer
- * inside it changes nothing the polite live region would announce, and comes back when the
- * wait ends.
+ * row shows only its delayed neutral spinner with an accessible `aria-label` (the active
+ * Group by control already names the grouping; zero visible status text). A scan the row is
+ * already showing keeps its factual count through the quiet period, so an answer inside it
+ * changes nothing the polite live region would announce, and comes back when the wait ends.
  *
  * @param {string | null} by
  */
@@ -1305,13 +1305,21 @@ function renderRegrouping(by) {
     renderIndexProgress(indexProgressLastRendered);
     return;
   }
-  var text = row.querySelector(".index-progress-text");
-  var words = treeFilterModel.regroupingStatusText(by);
+  const progressRow = row;
+  var text = /** @type {HTMLElement | null} */ (progressRow.querySelector(".index-progress-text"));
+  const applyRegroupingLabel = () => {
+    progressRow.setAttribute(
+      "aria-label",
+      by === "age" ? "Grouping by age" : "Grouping by file type",
+    );
+    if (text) {
+      text.textContent = "";
+      text.hidden = true;
+    }
+  };
   if (row.hidden === true) {
     // Hidden until the quiet period passes (.mb-delayed-loading).
-    if (text) {
-      text.textContent = words;
-    }
+    applyRegroupingLabel();
     row.classList.add("mb-delayed-loading");
     row.hidden = false;
     return;
@@ -1319,8 +1327,8 @@ function renderRegrouping(by) {
   row.classList.remove("mb-delayed-loading");
   _regroupingWordsTimer = setTimeout(() => {
     _regroupingWordsTimer = null;
-    if (text && _regroupingBy === by) {
-      text.textContent = words;
+    if (_regroupingBy === by) {
+      applyRegroupingLabel();
     }
   }, loadingStateDelayMs());
 }
@@ -2727,14 +2735,12 @@ function subtreeCacheKey(path, group) {
 }
 
 // A spinner alone says "loading"; the surrounding row already says what
-// is loading, so the generic label is left to screen readers. Callers
-// pass visible copy only for a state a spinner cannot express on its own
-// (see the still-scanning case in loadSubtree).
-function treeLazyLoadingHtml(message) {
+// is loading, so the label stays strictly in an sr-only span for screen readers.
+function treeLazyLoadingHtml() {
   return (
     '<div class="tree-lazy-placeholder mb-delayed-loading" role="status" aria-live="polite">' +
     '<span class="spinner spinner-sm" aria-hidden="true"></span>' +
-    (message ? `<span>${esc(message)}</span>` : '<span class="sr-only">Loading folder…</span>') +
+    '<span class="sr-only">Loading folder…</span>' +
     "</div>"
   );
 }
@@ -2989,7 +2995,7 @@ async function loadSubtree(path, childrenEl, options) {
     var tree = result.tree;
     if (result.scanning) {
       treeKeyboard?.prepareForMutation();
-      childrenEl.innerHTML = treeLazyLoadingHtml("Still scanning this folder…");
+      childrenEl.innerHTML = treeLazyLoadingHtml();
       startIndexProgressPolling();
       scheduleSubtreeRetry(path, childrenEl);
       synchronizeTreeNow();
@@ -4516,9 +4522,19 @@ function renderIndexProgress(meta) {
   if (!scanning) {
     return;
   }
-  var text = el.querySelector(".index-progress-text");
-  if (text) {
-    text.textContent = files == null ? "Scanning…" : `~${files.toLocaleString()} files scanned`;
+  var text = /** @type {HTMLElement | null} */ (el.querySelector(".index-progress-text"));
+  if (files == null) {
+    el.setAttribute("aria-label", "Scanning files");
+    if (text) {
+      text.textContent = "";
+      text.hidden = true;
+    }
+  } else {
+    el.removeAttribute("aria-label");
+    if (text) {
+      text.hidden = false;
+      text.textContent = `~${files.toLocaleString()} files scanned`;
+    }
   }
 }
 
@@ -5564,14 +5580,20 @@ function setRecentContinuityStatus(status) {
 function renderRecentList(data) {
   var tree = data.tree || [];
   if (tree.length === 0) {
+    if (fileAgesState === "dating") {
+      var pending = window.metabrowser?.createLoadingProgress?.("missing", "Reading file ages");
+      return `<div class="recent-empty">${
+        pending
+          ? pending.outerHTML
+          : '<div class="recent-loading mb-delayed-loading" role="status" aria-label="Reading file ages"></div>'
+      }</div>`;
+    }
     var emptyText =
-      fileAgesState === "dating"
-        ? "Reading file ages…"
-        : fileAgesState === "failed"
-          ? "No file ages to filter by."
-          : currentRecentWindow === "live"
-            ? `No files were modified in the past ${_RECENT_WINDOW_SECONDS.live} seconds.`
-            : "No files were modified during the selected time range.";
+      fileAgesState === "failed"
+        ? "No file ages to filter by."
+        : currentRecentWindow === "live"
+          ? `No files were modified in the past ${_RECENT_WINDOW_SECONDS.live} seconds.`
+          : "No files were modified during the selected time range.";
     return `<div class="recent-empty">${emptyText}</div>`;
   }
   // Reuse the Files-tab renderer with one mode flip: dir rows

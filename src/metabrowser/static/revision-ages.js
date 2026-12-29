@@ -181,11 +181,8 @@
    * @returns {string | null}
    */
   function noteText(ages, undated) {
-    if (!ages) {
+    if (!ages || ages.state === "dating") {
       return null;
-    }
-    if (ages.state === "dating") {
-      return "Reading file ages…";
     }
     if (ages.state === "failed") {
       const why = (ages.reason && REASONS[ages.reason]) || "File ages could not be read.";
@@ -220,7 +217,23 @@
     if (!line) {
       return;
     }
+    const existingProgress = line.querySelector(".file-ages-progress");
     line.querySelector(".file-ages-note")?.remove();
+    if (last?.ages?.state === "dating") {
+      if (!existingProgress) {
+        const progress = global.metabrowser?.createLoadingProgress?.(
+          "updating",
+          "Reading file ages",
+          global.document,
+        );
+        if (progress) {
+          progress.classList.add("file-ages-progress");
+          line.append(progress);
+        }
+      }
+      return;
+    }
+    existingProgress?.remove();
     const text = last ? noteText(last.ages, last.undated) : null;
     if (text === null) {
       return;

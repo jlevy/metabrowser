@@ -2881,7 +2881,7 @@ async function headerShape(page) {
   };
   /** What each variant's note says when there is an issue. */
   const NOTE = {
-    "stale, changed on GitHub": /^Refreshing…$/,
+    "stale, changed on GitHub": /^Updated /,
     "held by a rate limit": /^GitHub rate limit reached\. Next attempt after /,
     "no GitHub repository": /^This server serves no GitHub repository\.$/,
   };
@@ -4965,7 +4965,7 @@ async function run() {
   const acquiring = checkoutBody.querySelector(".github-pull-changes-pending");
   assert.match(acquiring?.getAttribute("aria-label") ?? "", /Fetching changes/);
   assert.ok(acquiring.classes.has("mb-delayed-loading"), "after the quiet period");
-  assert.ok(checkoutBody.querySelector(".spinner"));
+  assert.ok(acquiring.classes.has("mb-loading-block"));
   assert.equal(checkoutBody.querySelector(".github-pull-retry-changes"), null);
   resolveComparison({
     status: 429,
@@ -5183,7 +5183,7 @@ async function run() {
   // An offline note holds the width of its widest age. Other notices use their own width.
   const widestNotes = Object.fromEntries(
     [
-      "Refreshing…",
+      "Updated 3 min ago",
       "Offline · fetched just now via GitHub CLI",
       "Offline · fetched 12 d ago via GitHub CLI",
       "Offline · description fetched 7 min ago via GitHub CLI",

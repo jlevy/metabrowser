@@ -1144,6 +1144,17 @@ export function mountIssuesPanel(container, ctx, mb) {
   const emptyEl = doc.createElement("p");
   emptyEl.className = "github-pulls-empty";
   emptyEl.hidden = true;
+  const missingEl =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("missing", "Fetching issues", doc)
+      : (() => {
+          const fallback = doc.createElement("div");
+          fallback.className = "mb-delayed-loading";
+          fallback.setAttribute("role", "status");
+          fallback.setAttribute("aria-label", "Fetching issues");
+          return fallback;
+        })();
+  missingEl.hidden = true;
   const footEl = doc.createElement("div");
   footEl.className = "github-pulls-panel-foot";
   const loadMoreBtn = doc.createElement("button");
@@ -1153,7 +1164,7 @@ export function mountIssuesPanel(container, ctx, mb) {
   loadMoreBtn.hidden = true;
   footEl.append(loadMoreBtn);
   container.classList.add("github-issues");
-  container.replaceChildren(listEl, emptyEl, footEl);
+  container.replaceChildren(listEl, emptyEl, missingEl, footEl);
 
   /** @type {Array<{chip: HTMLButtonElement, value: "open" | "closed" | "all", tally: HTMLElement}>} */
   let filterTallies = [];
@@ -1651,10 +1662,15 @@ export function mountIssuesPanel(container, ctx, mb) {
       if ((model.operation !== null && !model.empty.canClearFilters) || model.switching) {
         emptyEl.hidden = true;
         emptyEl.textContent = "";
+        missingEl.hidden = true;
+      } else if (model.state === "pending" || model.refreshing) {
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
+        missingEl.hidden = false;
       } else {
+        missingEl.hidden = true;
         emptyEl.hidden = false;
-        emptyEl.textContent =
-          model.state === "pending" || model.refreshing ? "Fetching issues…" : model.empty.text;
+        emptyEl.textContent = model.empty.text;
       }
       loadMoreBtn.hidden = true;
       continuePendingReveal(model);
@@ -1663,6 +1679,7 @@ export function mountIssuesPanel(container, ctx, mb) {
 
     listEl.hidden = false;
     emptyEl.hidden = true;
+    missingEl.hidden = true;
 
     if (focusedIndex >= model.rows.length) {
       focusedIndex = Math.max(0, model.rows.length - 1);

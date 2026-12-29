@@ -561,15 +561,16 @@ def test_styles_css_has_no_duplicate_header_stats() -> None:
 
 def test_lazy_subtree_keeps_spinner_for_scanning_empty_subtree() -> None:
     js = _read_app_js()
-    assert "function treeLazyLoadingHtml(message)" in js
+    assert "function treeLazyLoadingHtml()" in js
     assert 'class="spinner spinner-sm"' in js
+    assert '<span class="sr-only">Loading folder…</span>' in js
     assert "const subtreeRetryTimers = new WeakMap()" in js
 
 
 def test_render_index_progress_gates_count_on_positive_value() -> None:
-    """``renderIndexProgress`` shows ``"Scanning…"`` until the scan reports
-    a positive ``indexed_files`` count; rendering ``"~0 files scanned"``
-    reads as a stuck scan.
+    """``renderIndexProgress`` paints only the neutral spinner (with ``aria-label``) until
+    the scan reports a positive ``indexed_files`` count; rendering ``"~0 files scanned"``
+    reads as a stuck scan, and bare ``"Scanning…"`` violates shape-only loading rules.
     """
 
     js = _read_app_js()
@@ -577,8 +578,9 @@ def test_render_index_progress_gates_count_on_positive_value() -> None:
     fn_block = js[fn_start : fn_start + 2000]
     # Positive-count gate present.
     assert "rawFiles > 0" in fn_block
-    # The "Scanning…" label is the fallback when no positive count exists.
-    assert '"Scanning…"' in fn_block or "'Scanning…'" in fn_block
+    # Zero visible status prose when no positive count exists: accessible aria-label only.
+    assert 'el.setAttribute("aria-label", "Scanning files")' in fn_block
+    assert '"Scanning…"' not in fn_block and "'Scanning…'" not in fn_block
 
 
 def test_enhance_after_optional_asset_only_schedules_highlight() -> None:
@@ -645,12 +647,11 @@ def test_user_visible_strings_dropped_crawling_label() -> None:
 
     fn_start = js.index("async function loadSubtree(path, childrenEl, options)")
     fn_block = js[fn_start : js.index("\n// ── Subtree prefetch", fn_start)]
-    # No visible label for the plain case: the spinner alone says "loading",
-    # and the row it replaces already says which folder. Only the
-    # still-scanning state below earns visible copy.
+    # No visible status text for either initial load or still-scanning retry: the delayed
+    # neutral spinner and sr-only label carry the state without inline prose.
     assert "childrenEl.innerHTML = treeLazyLoadingHtml()" in fn_block
     assert "if (result.scanning)" in fn_block
-    assert 'treeLazyLoadingHtml("Still scanning this folder…")' in fn_block
+    assert "Still scanning this folder" not in fn_block
     assert "scheduleSubtreeRetry(path, childrenEl)" in fn_block
 
 

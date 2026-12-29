@@ -203,10 +203,6 @@ $ node tests/dom/files-group-by-session.js
     "a choice, with nothing on its way": "start",
     "a refresh, with nothing on its way": "start"
   },
-  "regroupingStatus": {
-    "age": "Grouping by age…",
-    "type": "Grouping by file type…"
-  },
   "prefetchFor": {
     "No grouping, ungrouped": null,
     "By age, ungrouped": "/api/tree?group_by=age&depth=2",
