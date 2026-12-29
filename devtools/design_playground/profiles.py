@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 
 class FontProfile(TypedDict):
@@ -40,6 +40,11 @@ class FontProfile(TypedDict):
     oSquareness: float
     oAspect: float
     oContrast: float
+    capA: NotRequired[float]
+    lowerS: NotRequired[float]
+    nStem: NotRequired[float]
+    nStemSlope: NotRequired[float]
+    inkDensity: NotRequired[float]
 
 
 FONT_PROFILES: dict[str, FontProfile] = {
@@ -2798,3 +2803,111 @@ FONT_PROFILES: dict[str, FontProfile] = {
         "oContrast": 1.27,
     },
 }
+
+# Measured inked glyph heights (uppercase 'A', lowercase 's'), vertical stem width
+# (mean mid-stem of 'n' and 'I' at wght=400, in em), variable wght slope (em per +100 wght),
+# and ink density (ink/em^2) extracted directly from cached .woff2 outlines.
+_OPTICAL_MEASURED: dict[str, dict[str, float]] = {
+    "source-sans-3": {
+        "capA": 0.660,
+        "lowerS": 0.502,
+        "nStem": 0.0825,
+        "nStemSlope": 0.0217,
+        "inkDensity": 0.0909,
+    },
+    "public-sans": {
+        "capA": 0.723,
+        "lowerS": 0.537,
+        "nStem": 0.0925,
+        "nStemSlope": 0.0175,
+        "inkDensity": 0.1077,
+    },
+    "hanken-grotesk": {
+        "capA": 0.697,
+        "lowerS": 0.509,
+        "nStem": 0.0862,
+        "nStemSlope": 0.0138,
+        "inkDensity": 0.0980,
+    },
+    "atkinson-hyperlegible-next": {
+        "capA": 0.668,
+        "lowerS": 0.518,
+        "nStem": 0.0900,
+        "nStemSlope": 0.0175,
+        "inkDensity": 0.1022,
+    },
+    "noto-sans": {
+        "capA": 0.717,
+        "lowerS": 0.556,
+        "nStem": 0.0887,
+        "nStemSlope": 0.0204,
+        "inkDensity": 0.1097,
+    },
+    "ibm-plex-sans": {
+        "capA": 0.698,
+        "lowerS": 0.540,
+        "nStem": 0.0825,
+        "nStemSlope": 0.0238,
+        "inkDensity": 0.0987,
+    },
+    "pt-serif": {
+        "capA": 0.712,
+        "lowerS": 0.524,
+        "nStem": 0.0925,
+        "nStemSlope": 0.0183,
+        "inkDensity": 0.1018,
+    },
+    "gelasio": {
+        "capA": 0.704,
+        "lowerS": 0.516,
+        "nStem": 0.0950,
+        "nStemSlope": 0.0212,
+        "inkDensity": 0.1027,
+    },
+    "charis-sil": {
+        "capA": 0.687,
+        "lowerS": 0.506,
+        "nStem": 0.0963,
+        "nStemSlope": 0.0142,
+        "inkDensity": 0.1011,
+    },
+    "noto-serif": {
+        "capA": 0.714,
+        "lowerS": 0.555,
+        "nStem": 0.0975,
+        "nStemSlope": 0.0196,
+        "inkDensity": 0.1153,
+    },
+    "ibm-plex-serif": {
+        "capA": 0.698,
+        "lowerS": 0.540,
+        "nStem": 0.0838,
+        "nStemSlope": 0.0242,
+        "inkDensity": 0.1011,
+    },
+    "google-sans-code": {
+        "capA": 0.716,
+        "lowerS": 0.555,
+        "nStem": 0.0912,
+        "nStemSlope": 0.0204,
+        "inkDensity": 0.1190,
+    },
+    "ibm-plex-mono": {
+        "capA": 0.698,
+        "lowerS": 0.540,
+        "nStem": 0.0825,
+        "nStemSlope": 0.0221,
+        "inkDensity": 0.1049,
+    },
+    "platform-mono": {
+        "capA": 0.705,
+        "lowerS": 0.543,
+        "nStem": 0.0838,
+        "nStemSlope": 0.0183,
+        "inkDensity": 0.1041,
+    },
+}
+
+for _font_id, _optical in _OPTICAL_MEASURED.items():
+    if _font_id in FONT_PROFILES:
+        FONT_PROFILES[_font_id].update(_optical)  # type: ignore[typeddict-item]

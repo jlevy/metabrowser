@@ -92,6 +92,7 @@
 .kpress,
 .kpress-page-main,
 .kpress-tooltip {
+  --kpress-line-height-normal: var(--pg-prose-line-height, 1.5);
   --kpress-font-weight-sans-light: var(--mb-sans-light-weight);
   --kpress-font-weight-sans-regular: var(--weight-normal);
   --kpress-font-weight-sans-medium: var(--weight-medium);
@@ -1710,4 +1711,94 @@ html[data-pg-guides="on"] .pg-topbar :is(
 .pg-btn-danger {
   color: var(--status-error);
   border-color: color-mix(in srgb, var(--status-error) 45%, var(--border));
+}
+
+.pg-caps-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+}
+
+.pg-caps-item {
+  color: var(--label-color);
+  font-family: var(--font-sans);
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+}
+
+.pg-caps-item.is-active {
+  color: var(--text);
+  border-bottom: 2px solid var(--link);
+  padding-bottom: 2px;
+}
+
+.pg-optical-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+.pg-optical-sample {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.pg-optical-tag {
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-optical-sans {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-normal);
+}
+
+.pg-optical-serif {
+  font-family: var(--kpress-host-font-serif);
+  font-weight: var(--mb-prose-body-weight);
+}
+
+.pg-optical-mono {
+  font-family: var(--font-mono);
+  font-weight: var(--mb-mono-body-weight);
+}
+
+.pg-wrap-stress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+
+.pg-wrap-stress-label {
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-wrap-stress-box {
+  max-width: 340px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-chrome);
 }

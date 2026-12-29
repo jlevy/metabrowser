@@ -575,6 +575,7 @@
             family: roleSpec.family,
             fallback: roleSpec.fallback,
             subsets: Array.isArray(roleSpec.subsets) ? [...roleSpec.subsets] : null,
+            size_adjust: roleSpec.size_adjust ?? null,
             stretch: roleSpec.stretch ?? null,
             feature_settings: roleSpec.feature_settings ?? null,
             faceExtras: Array.isArray(roleSpec.faces)
@@ -607,6 +608,14 @@
     }
 
     base.monoFeatures = fontset.roles.mono?.feature_settings || "";
+    const parsedSerifSa = Number.parseFloat(String(fontset.roles.serif?.size_adjust || ""));
+    if (Number.isFinite(parsedSerifSa) && parsedSerifSa >= 50 && parsedSerifSa <= 200) {
+      base.serifSizeAdjust = parsedSerifSa;
+    }
+    const parsedMonoSa = Number.parseFloat(String(fontset.roles.mono?.size_adjust || ""));
+    if (Number.isFinite(parsedMonoSa) && parsedMonoSa >= 50 && parsedMonoSa <= 200) {
+      base.monoSizeAdjust = parsedMonoSa;
+    }
 
     if (fontset.metrics && typeof fontset.metrics === "object") {
       meta.metrics = {
@@ -636,6 +645,12 @@
       }
       if (Number.isFinite(Number(fontset.sizes.doc_body_px))) {
         base.docBodyPx = Number(fontset.sizes.doc_body_px);
+      }
+      if (Number.isFinite(Number(fontset.sizes.prose_line_height))) {
+        base.proseLineHeight = Number(fontset.sizes.prose_line_height);
+      }
+      if (Number.isFinite(Number(fontset.sizes.label_caps_scale))) {
+        base.labelCapsScale = Number(fontset.sizes.label_caps_scale);
       }
       if (Number.isFinite(Number(fontset.sizes.mono_block_px))) {
         base.monoBlockPx = Number(fontset.sizes.mono_block_px);
@@ -785,6 +800,8 @@
   const loadedLinks = new Map();
   const installedFaceIds = new Set();
   const overrideStyleCache = new Map();
+  const googleCssTextCache = new Map();
+  const scaledFaceKeys = new Set();
   const statusEls = {};
   const roleWeightBadgeEls = {};
   const fontMenuPainters = {};
@@ -1258,13 +1275,136 @@
     return `PG Override ${role} ${idx} ${tag} ${digest}`;
   }
 
+  function formatPercentStr(num) {
+    const val = Number(num);
+    if (!Number.isFinite(val)) {
+      return "100%";
+    }
+    return `${val.toFixed(1).replace(/\.0$/, "")}%`;
+  }
+
+  function formatScaleVal(spec, val) {
+    const n = Number(val);
+    if (spec.id === "proseLineHeight") {
+      return n.toFixed(2);
+    }
+    if (spec.id === "inlineCodeScale") {
+      return `${n.toFixed(3).replace(/0$/, "")}×`;
+    }
+    if (spec.unit === "%") {
+      return formatPercentStr(n);
+    }
+    return spec.unit === "" ? `${n.toFixed(2)}×` : `${n}${spec.unit}`;
+  }
+
+  function roleScalePct(role) {
+    if (role === "serif") {
+      return Number(state.serifSizeAdjust ?? 100);
+    }
+    if (role === "mono") {
+      return Number(state.monoSizeAdjust ?? 100);
+    }
+    return 100;
+  }
+
+  function scaledRoleFamilyName(role, opt, pct) {
+    return `PG Scaled ${role} ${opt.id} ${formatPercentStr(pct)}`;
+  }
+
   function roleStackWithOverrides(role, opt) {
     const overrides = activeRoleOverrides(role, opt);
-    if (overrides.length === 0) {
+    const parts = overrides.map((ov, idx) => `"${cssStr(overrideFamilyName(role, idx, ov))}"`);
+    const pct = roleScalePct(role);
+    const canScale =
+      Math.abs(pct - 100) >= 0.05 &&
+      Boolean(opt.google_css || opt.export_google_css || (Array.isArray(opt.faces) && opt.faces.length > 0));
+    if (canScale) {
+      parts.push(`"${cssStr(scaledRoleFamilyName(role, opt, pct))}"`);
+    }
+    if (parts.length === 0) {
       return opt.stack;
     }
-    const prefix = overrides.map((ov, idx) => `"${cssStr(overrideFamilyName(role, idx, ov))}"`);
-    return `${prefix.join(", ")}, ${opt.stack}`;
+    return `${parts.join(", ")}, ${opt.stack}`;
+  }
+
+  function fetchGoogleCssText(url) {
+    if (!googleCssTextCache.has(url)) {
+      googleCssTextCache.set(
+        url,
+        fetch(url)
+          .then((r) => (r.ok ? r.text() : null))
+          .catch(() => null),
+      );
+    }
+    return googleCssTextCache.get(url);
+  }
+
+  async function ensureRoleSizeAdjustLoaded(role, opt, pct) {
+    if (Math.abs(pct - 100) < 0.05) {
+      return;
+    }
+    const fam = scaledRoleFamilyName(role, opt, pct);
+    if (scaledFaceKeys.has(fam)) {
+      return;
+    }
+    const pctStr = formatPercentStr(pct);
+    const rules = [];
+    const cssUrl = opt.google_css || opt.export_google_css || null;
+    if (Array.isArray(opt.faces) && opt.faces.length > 0) {
+      for (const face of opt.faces) {
+        rules.push(
+          `@font-face {\n` +
+            `  font-family: "${cssStr(fam)}";\n` +
+            `  font-style: ${face.style || "normal"};\n` +
+            `  font-display: swap;\n` +
+            `  font-weight: ${face.weight || "400"};\n` +
+            `  size-adjust: ${pctStr};\n` +
+            `  src: url("${cssStr(face.url)}") format("${cssStr(face.format || "woff2")}");\n` +
+            (face.unicode_range ? `  unicode-range: ${face.unicode_range};\n` : "") +
+            `}`,
+        );
+      }
+    } else if (cssUrl) {
+      const cssText = await fetchGoogleCssText(cssUrl);
+      if (!cssText) {
+        return;
+      }
+      const re = /(?:\/\*\s*([a-z0-9-]+)\s*\*\/\s*)?@font-face\s*\{([^}]+)\}/gi;
+      let match;
+      while ((match = re.exec(cssText)) !== null) {
+        const subset = match[1] ? match[1].toLowerCase() : null;
+        if (subset && subset !== "latin") {
+          continue;
+        }
+        const body = match[2]
+          .replace(/font-family\s*:[^;]+;?/gi, "")
+          .replace(/size-adjust\s*:[^;]+;?/gi, "")
+          .trim();
+        const normalizedBody = body.endsWith(";") ? body : `${body};`;
+        rules.push(
+          `@font-face {\n` +
+            `  font-family: "${cssStr(fam)}";\n` +
+            `  size-adjust: ${pctStr};\n` +
+            `  ${normalizedBody}\n` +
+            `}`,
+        );
+      }
+    }
+    if (rules.length === 0) {
+      return;
+    }
+    scaledFaceKeys.add(fam);
+    let style = document.getElementById("pg-role-scale-faces");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "pg-role-scale-faces";
+      document.head.append(style);
+    }
+    style.append(document.createTextNode(`\n${rules.join("\n")}\n`));
+    void document.fonts
+      ?.load(`400 16px "${fam}"`, "Hamburgefonstiv")
+      .then(() => measureMetrics())
+      .catch(() => {});
   }
 
   async function ensureRoleOverridesLoaded(role, opt) {
@@ -1474,7 +1614,14 @@
     syncHeadingControls();
 
     for (const s of catalog.scales) {
-      const val = s.unit === "" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
+      const val =
+        s.id === "inlineCodeScale"
+          ? Number(state[s.id]).toFixed(3).replace(/0$/, "")
+          : s.unit === "%"
+            ? Number(state[s.id]).toFixed(1).replace(/\.0$/, "")
+            : s.unit === ""
+              ? Number(state[s.id]).toFixed(2)
+              : String(state[s.id]);
       root.style.setProperty(s.css_var, `${val}${s.unit}`);
     }
     root.style.setProperty("--kpress-host-font-size-base", `${state.docBodyPx}px`);
@@ -1498,6 +1645,8 @@
     void ensureRoleOverridesLoaded("sans", sans);
     void ensureRoleOverridesLoaded("serif", serif);
     void ensureRoleOverridesLoaded("mono", mono);
+    void ensureRoleSizeAdjustLoaded("serif", serif, Number(state.serifSizeAdjust ?? 100));
+    void ensureRoleSizeAdjustLoaded("mono", mono, Number(state.monoSizeAdjust ?? 100));
     writeHashState(state);
     measureMetrics();
     window.dispatchEvent(new CustomEvent("playground:state", { detail: { ...state } }));
@@ -1554,6 +1703,120 @@
         return `<span class="pg-metric-item"><strong>${name}</strong> ${m.em.toFixed(1)}px · 1ex ${m.ex.toFixed(2)}px (${ratio})</span>`;
       })
       .join("");
+    measureWrappedCodeGaps();
+  }
+
+  function measureWrappedCodeGaps() {
+    for (const [boxId, badgeId] of [
+      ["pg-wrap-stress-chrome", "pg-wrap-gap-chrome"],
+      ["pg-wrap-stress-doc", "pg-wrap-gap-doc"],
+    ]) {
+      const box = document.getElementById(boxId);
+      const badge = document.getElementById(badgeId);
+      if (!box || !badge) {
+        continue;
+      }
+      const rects = Array.from(box.querySelectorAll("code"))
+        .flatMap((el) => Array.from(el.getClientRects()))
+        .filter((r) => r.width > 0 && r.height > 0);
+      const rows = [];
+      for (const r of rects) {
+        const mid = (r.top + r.bottom) / 2;
+        const row = rows.find((g) => Math.abs(g.mid - mid) < 6);
+        if (!row) {
+          rows.push({ top: r.top, bottom: r.bottom, mid });
+        } else {
+          row.top = Math.min(row.top, r.top);
+          row.bottom = Math.max(row.bottom, r.bottom);
+        }
+      }
+      rows.sort((a, b) => a.top - b.top);
+      if (rows.length < 2) {
+        badge.textContent = "gap —";
+        delete badge.dataset.tone;
+        continue;
+      }
+      let minGap = Infinity;
+      for (let i = 1; i < rows.length; i++) {
+        minGap = Math.min(minGap, rows[i].top - rows[i - 1].bottom);
+      }
+      badge.textContent = `Wrapped gap: ${minGap.toFixed(2)}px (${rows.length} lines)`;
+      badge.dataset.tone = minGap >= 2.5 ? "info" : minGap >= 1.5 ? "warning" : "danger";
+    }
+  }
+
+  function applyOpticalCalibration() {
+    const profiles = catalog.profiles || {};
+    const pSans = profiles[state.sans] || {};
+    const pSerif = profiles[state.serif] || {};
+    const pMono = profiles[state.mono] || {};
+
+    const capA = (p) => Number(p.capA || p.capHeight || 0.7);
+    const lowerS = (p) => Number(p.lowerS || p.xHeight || 0.52);
+    const xH = (p) => Number(p.xHeight || 0.5);
+    const stemAt400 = (p) => Number(p.nStem || (p.color ? p.color * 0.39 : 0.088));
+    const slopePer100 = (p) => Number(p.nStemSlope || 0.02);
+
+    const sansA = capA(pSans);
+    const sansS = lowerS(pSans);
+    const sansX = xH(pSans);
+    const sansStem = stemAt400(pSans);
+
+    // 1. Balance uppercase A and lowercase s via geometric-mean size_adjust (anchor Sans = 100%).
+    let serifSa = Math.sqrt((sansA / capA(pSerif)) * (sansS / lowerS(pSerif))) * 100;
+    if (Math.abs(serifSa - 100) < 0.5) {
+      serifSa = 100;
+    }
+    serifSa = Math.min(112, Math.max(88, Math.round(serifSa * 10) / 10));
+
+    let monoSa = Math.sqrt((sansA / capA(pMono)) * (sansS / lowerS(pMono))) * 100;
+    if (Math.abs(monoSa - 100) < 0.5) {
+      monoSa = 100;
+    }
+    monoSa = Math.min(112, Math.max(88, Math.round(monoSa * 10) / 10));
+
+    // 2. Uniform 0.935x inline monospace height & KPress-normalized all-caps label scale.
+    const inlineScaleRaw = 0.935 * (monoSa / 100) * (xH(pMono) / sansX);
+    const inlineScale = Math.min(1.15, Math.max(0.75, Math.round(inlineScaleRaw * 200) / 200));
+    const labelCapsRaw = 0.66 / Number(pSans.capHeight || sansA);
+    const labelCaps = Math.min(1.1, Math.max(0.85, Math.round(labelCapsRaw * 100) / 100));
+
+    // 3. Solve regular + uniform emboldening weights (0.90x / 1.00x / 1.22x / 1.58x).
+    const solveVarW = (prof, targetEmStem) => {
+      const lo = Math.max(200, Number(prof.wMin || 400));
+      const hi = Math.min(900, Number(prof.wMax || 700));
+      if (!prof.vf) {
+        return targetEmStem >= stemAt400(prof) * 1.25
+          ? hi >= 700 && lo <= 400 && prof.superfamily === "ibm-plex"
+            ? 600
+            : Math.min(hi, 700)
+          : 400;
+      }
+      const w = 400 + ((targetEmStem - stemAt400(prof)) / slopePer100(prof)) * 100;
+      return Math.min(hi, Math.max(lo, Math.round(w / 10) * 10));
+    };
+
+    const effInlineEm = inlineScale * (sansX / xH(pMono));
+    state.serifSizeAdjust = serifSa;
+    state.monoSizeAdjust = monoSa;
+    state.inlineCodeScale = inlineScale;
+    state.labelCapsScale = labelCaps;
+    state.sansLight = solveVarW(pSans, sansStem * 0.9);
+    state.uiNormal = 400;
+    state.uiMedium = solveVarW(pSans, sansStem * 1.22);
+    state.uiBold = solveVarW(pSans, sansStem * 1.58);
+    state.proseBody = pSerif.vf ? solveVarW(pSerif, sansStem / (serifSa / 100)) : 400;
+    state.proseHeading = state.proseBody;
+    state.proseBold = solveVarW(pSerif, (sansStem * 1.58) / (serifSa / 100));
+    state.monoBody = pMono.vf ? solveVarW(pMono, sansStem / effInlineEm) : 400;
+    state.monoBold = solveVarW(pMono, (sansStem * 1.58) / effInlineEm);
+
+    syncDrawerInputs();
+    applyState();
+    showToast(
+      `Calibrated against ${findFont("sans", state.sans).label}: Serif ${formatPercentStr(serifSa)}, Mono ${formatPercentStr(monoSa)} (w${state.monoBody}/${state.monoBold}), Caps ${labelCaps.toFixed(2)}×.`,
+      "ok",
+    );
   }
 
   function suggestFontsetMetadata() {
@@ -1626,6 +1889,13 @@
         fallback: extra?.fallback || opt.fallback,
         variable_weight: Boolean(opt.variable_weight),
       };
+      if (name === "serif" && Math.abs(Number(state.serifSizeAdjust ?? 100) - 100) >= 0.05) {
+        roleObj.size_adjust = formatPercentStr(state.serifSizeAdjust);
+      } else if (name === "mono" && Math.abs(Number(state.monoSizeAdjust ?? 100) - 100) >= 0.05) {
+        roleObj.size_adjust = formatPercentStr(state.monoSizeAdjust);
+      } else if (name === "sans" && extra?.size_adjust) {
+        roleObj.size_adjust = extra.size_adjust;
+      }
       const stretch = extra?.stretch || opt.stretch || null;
       if (stretch) {
         roleObj.stretch = stretch;
@@ -1699,12 +1969,14 @@
       body_px: preservedMeta.sizes.body_px ?? 14,
       nav_px: preservedMeta.sizes.nav_px ?? 13,
       ui_small_px: preservedMeta.sizes.ui_small_px ?? 12,
+      label_caps_scale: Number(Number(state.labelCapsScale ?? 1).toFixed(3)),
       ...(preservedMeta.sizes.page_title_px != null
         ? { page_title_px: preservedMeta.sizes.page_title_px }
         : {}),
       doc_body_px: Number(state.docBodyPx),
+      prose_line_height: Number(Number(state.proseLineHeight ?? 1.5).toFixed(3)),
       mono_block_px: Number(state.monoBlockPx),
-      inline_code_scale: Number(Number(state.inlineCodeScale).toFixed(2)),
+      inline_code_scale: Number(Number(state.inlineCodeScale).toFixed(3)),
       code_block_scale: Number(Number(state.codeBlockScale).toFixed(2)),
     };
 
@@ -2186,6 +2458,10 @@
       );
     }
 
+    document.getElementById("pg-optical-calibrate")?.addEventListener("click", () => {
+      applyOpticalCalibration();
+    });
+
     document.getElementById("pg-preset-revert")?.addEventListener("click", () => {
       if (findRegistryEntry(loadedPresetId) || findExplorePreset(loadedPresetId)) {
         loadPreset(loadedPresetId);
@@ -2381,7 +2657,7 @@
       if (!host) {
         return;
       }
-      const fmt = (s, v) => (s.unit === "" ? `${Number(v).toFixed(2)}×` : `${v}${s.unit}`);
+      const fmt = (s, v) => formatScaleVal(s, v);
       host.innerHTML = catalog.scales
         .map(
           (spec) =>
@@ -3024,8 +3300,7 @@
         input.value = String(state[s.id]);
       }
       if (valEl) {
-        valEl.textContent =
-          s.unit === "" ? `${Number(state[s.id]).toFixed(2)}×` : `${state[s.id]}${s.unit}`;
+        valEl.textContent = formatScaleVal(s, state[s.id]);
       }
     }
   }

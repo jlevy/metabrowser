@@ -216,6 +216,14 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
         assert set(preset.get("weights", {})).issubset(weight_ids)
 
     assert len(catalog["headings"]) == 6
+    scale_ids = {item["id"] for item in catalog["scales"]}
+    assert {
+        "proseLineHeight",
+        "labelCapsScale",
+        "serifSizeAdjust",
+        "monoSizeAdjust",
+        "inlineCodeScale",
+    }.issubset(scale_ids)
 
 
 def test_playground_asgi_serves_shell_assets_and_real_metabrowser_routes(tmp_path: Path) -> None:
@@ -242,10 +250,10 @@ def test_playground_asgi_serves_shell_assets_and_real_metabrowser_routes(tmp_pat
             fontset_ids = [item["id"] for item in payload["fontsets"]]
             assert fontset_ids[:7] == [
                 "kpress",
-                "hyperlegible",
-                "noto",
                 "public",
                 "hanken",
+                "hyperlegible",
+                "noto",
                 "plex",
                 "system",
             ]
@@ -286,10 +294,10 @@ def test_playground_handles_non_git_folder_cleanly(tmp_path: Path) -> None:
             assert payload["docs"] == [{"path": "notes.md", "label": "notes.md"}]
             assert [item["id"] for item in payload["fontsets"]][:7] == [
                 "kpress",
-                "hyperlegible",
-                "noto",
                 "public",
                 "hanken",
+                "hyperlegible",
+                "noto",
                 "plex",
                 "system",
             ]
@@ -310,14 +318,14 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
             by_id = {item["id"]: item for item in listing_data["fontsets"]}
             assert [item["id"] for item in listing_data["fontsets"]][:7] == [
                 "kpress",
-                "hyperlegible",
-                "noto",
                 "public",
                 "hanken",
+                "hyperlegible",
+                "noto",
                 "plex",
                 "system",
             ]
-            for builtin_id in ("kpress", "hyperlegible", "noto", "public", "hanken", "plex"):
+            for builtin_id in ("kpress", "public", "hanken", "hyperlegible", "noto", "plex"):
                 assert by_id[builtin_id]["fontset"] is not None
 
                 yaml_resp = await client.post(
@@ -344,8 +352,17 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
+                    assert round_tripped.weights.prose_regular == 380
+                    assert round_tripped.sizes.prose_line_height == 1.6
+                    assert round_tripped.sizes.label_caps_scale == 0.92
                 elif builtin_id == "public":
                     assert round_tripped.roles.serif.family == "Gelasio"
+                    assert round_tripped.roles.serif.size_adjust == "103.4%"
+                    assert round_tripped.roles.mono.size_adjust == "98.8%"
+                    assert round_tripped.sizes.label_caps_scale == 0.91
+                    assert round_tripped.sizes.prose_line_height == 1.58
+                    assert round_tripped.sizes.inline_code_scale == 0.935
+                    assert round_tripped.weights.mono_regular == 450
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
                     assert ov.family == "Noto Sans"

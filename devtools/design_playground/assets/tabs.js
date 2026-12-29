@@ -110,9 +110,26 @@ async function renderOverviewTab(panel) {
     `    <div class="pg-nav-box" id="pg-nav-preview"><p class="pg-muted-note" style="padding:10px">Loading commits…</p></div>` +
     `  </div>` +
     `  <div class="pg-card">` +
-    `    <h3 class="pg-card-title">Commit Message &amp; Inline Monospace Scale Check</h3>` +
+    `    <h3 class="pg-card-title">Commit Message, Optical A/s Alignment &amp; Inline Monospace Check</h3>` +
+    `    <div class="pg-caps-strip" aria-label="All-caps label scale preview">` +
+    `      <span class="pg-caps-item is-active">Files</span>` +
+    `      <span class="pg-caps-item">Commits</span>` +
+    `      <span class="pg-caps-item">Pulls</span>` +
+    `      <span class="pg-caps-item">Contents</span>` +
+    `      <span class="pg-caps-item">Overview</span>` +
+    `    </div>` +
+    `    <div class="pg-optical-strip" aria-label="Sans, Serif, and Mono A/s baseline comparison">` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Sans</span><span class="pg-optical-sans">AAss Hamburge</span></span>` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Serif</span><span class="pg-optical-serif">AAss Hamburge</span></span>` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Mono</span><span class="pg-optical-mono">AAss 0123</span></span>` +
+    `    </div>` +
     `    <div class="chrome-prose metabrowser-kpress-host"><article class="kpress pg-inline-prose"><div class="kpress-prose">` +
     `      <p>Commit <code class="git-commit-sha">c2fd743</code> updates <code>filter-controls.js</code> and <code>--scrollbar-width</code> so inline code aligns optically with enclosing prose (compare <code>1ex</code> ratios in the bar above).</p>` +
+    `      <div class="pg-wrap-stress-head">` +
+    `        <span class="pg-wrap-stress-label">Wrapped inline code in UI Sans (340px)</span>` +
+    `        <span class="file-header-badge file-header-badge-compact" id="pg-wrap-gap-chrome">gap —</span>` +
+    `      </div>` +
+    `      <p class="pg-wrap-stress-box" id="pg-wrap-stress-chrome">Check <code>prose_line_height</code> beside <code>--label-caps-scale</code> and <code>mono_regular</code> plus <code>padding-block</code> across consecutive wrapped lines with <code>font-size-adjust</code> and <code>size-adjust</code> tokens.</p>` +
     `      <pre class="kpress-code"><code class="hljs">${highlightCode('def verify_optical_scale(prose_ex: float, mono_ex: float) -> bool:\n    return 0.90 <= (mono_ex / prose_ex) <= 1.05  # == != => -> <= >=', "python")}</code></pre>` +
     `      <p>Toggle <strong>Ligatures On</strong> to inspect <code>-&gt;</code>, <code>=&gt;</code>, <code>!==</code>, and <code>&lt;=</code> on Fira Code, JetBrains Mono, or Google Sans Code.</p>` +
     `    </div></article></div>` +
@@ -203,6 +220,7 @@ async function renderOverviewTab(panel) {
     navBox.innerHTML =
       rows.join("") || `<p class="pg-muted-note pg-commit-row">No commits loaded.</p>`;
   }
+  tuner?.measureMetrics();
 }
 
 async function renderDocsTab(panel) {
@@ -223,6 +241,11 @@ async function renderDocsTab(panel) {
     `    <h5>Heading 5 — Bold Prose Subheading</h5>` +
     `    <h6>Heading 6 — Italic Fine-Print Heading</h6>` +
     `    <p>The quick brown fox inspects <code>--app-mono</code>, <strong>bold emphasis</strong>, and <em>italic prose</em> inside KPress’s real stylesheet. Numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> test optical balance immediately.</p>` +
+    `    <div class="pg-wrap-stress-head">` +
+    `      <span class="pg-wrap-stress-label">Wrapped inline code in Document Prose (toggles Serif / Sans)</span>` +
+    `      <span class="file-header-badge file-header-badge-compact" id="pg-wrap-gap-doc">gap —</span>` +
+    `    </div>` +
+    `    <p class="pg-wrap-stress-box" id="pg-wrap-stress-doc">Wrap <code>prose_line_height</code> beside <code>--kpress-line-height-normal</code> and <code>mono_regular</code> plus <code>padding-block</code> across consecutive lines with <code>font-size-adjust</code> and <code>size-adjust</code> tokens.</p>` +
     `    <blockquote><p>Blockquote prose paired with inline <code>--kpress-host-font-serif</code> and <code>--kpress-host-font-mono</code>.</p></blockquote>` +
     `    <pre class="kpress-code"><code class="hljs">${highlightCode('// Fenced code block specimen\nconst ratio = measureEx("mono") / measureEx("prose");\nif (ratio >= 0.92 && ratio <= 1.04) return "balanced";', "javascript")}</code></pre>` +
     `  </div></article>` +
