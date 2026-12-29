@@ -1932,9 +1932,9 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     rows: [
       "title",
       "opened",
+      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       "meta",
       "merge",
-      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       ...(status.length === 0 ? [] : ["status"]),
       ...sized,
       ...(members === null && envelope !== null ? [] : ["members"]),
@@ -2550,7 +2550,7 @@ export function mountStackPage(container, ctx, mb) {
     const key = JSON.stringify(model.labels);
     if (key !== labelsKey) {
       labelsKey = key;
-      labelList.replaceChildren(...(model.labels ?? []).map(labelChip));
+      labelList.replaceChildren(...(model.labels ?? []).map((label) => labelChip(label)));
     }
   }
 
@@ -2826,8 +2826,8 @@ export function mountStackPage(container, ctx, mb) {
       summary: summaryRow,
     };
     // The status line stays in the header while hidden, as a pull request's does, where it
-    // would be: after the labels, or the merge for a stack with none.
-    const after = model.rows.indexOf(model.rows.includes("labels") ? "labels" : "merge") + 1;
+    // would be: after the merge row.
+    const after = model.rows.indexOf("merge") + 1;
     const names = model.rows.includes("status")
       ? model.rows
       : [...model.rows.slice(0, after), "status", ...model.rows.slice(after)];

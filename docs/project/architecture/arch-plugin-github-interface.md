@@ -483,12 +483,17 @@ read ahead and kept.
 
 ### Label Colors
 
-**A label is colored exactly as github.com colors it, in our chip’s box.** GitHub gives
-each label a color, six hex digits, and a description, and a reader who knows a
-repository’s labels by their colors on github.com should find the same colors here.
-Colored and neutral chips share the same
-[compact box](../../design-system.md#chip-sizes) and `--ui-small-font-size`. The header
-reserves that box’s height while waiting for labels.
+**A label is colored exactly as github.com colors it, in a standard status badge’s
+box.** GitHub gives each label a color, six hex digits, and a description, and a reader
+who knows a repository’s labels by their colors on github.com should find the same
+colors here. Colored and neutral detail-page labels share `.file-header-badge`’s
+[standard badge box](../../design-system.md#chip-sizes) (`--badge-height`,
+`--badge-padding-inline`, `--weight-bold`, `--radius-chrome`) and
+`--ui-small-font-size`, and sit directly below the status/ages row (`[ Open ]`) on pull
+request, issue, and stack headers.
+Dense `/pulls` and `/issues` overview rows opt into `.github-pull-label-compact`
+(`--compact-chip-height`). The header reserves that box’s height while waiting for
+labels.
 
 The colors are github.com’s own formula, read from its stylesheets (its global
 `.hx_IssueLabel` and Primer React’s `.prc-Token-IssueLabel`, which agree, on

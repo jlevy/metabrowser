@@ -755,7 +755,9 @@ badge and a label at theirs
 a revision takes the line’s size
 ([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)).
 
-A pull request leads with its state and ages, then shows its author and branches.
+A pull request leads with its state and ages, then its labels (when present), then its
+author and branches.
+An issue leads with its state and ages, then its labels (when present), then its author.
 A commit shows its author, revision, and age in that order.
 A stack says the same of all its members, in the same order, and adds the members
 themselves, under a toggle above its Diff summary.
@@ -1870,9 +1872,9 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, `/pulls` overview wide rows, Repo Overview, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, `/pulls` overview wide rows, Repo Overview, ref-chooser menus, and dense tables), compact GitHub labels (`.github-pull-label-compact` in `/pulls` and `/issues` wide rows), `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
 | Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in detail page headers (pull-request, stack, and commit headers) |
-| Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
+| Standard status badges and GitHub labels | `--badge-height` | `.file-header-badge`, pull-request and issue state, readiness, review, check, requirement, stack tally, GitHub labels (`.github-pull-label` on detail headers and timelines), and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
 Compact chips share `--compact-chip-padding-inline`, and standard inverse branch chips
@@ -1882,12 +1884,15 @@ square corners (`--radius-chrome`), clickable button-like badges and image chips
 full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
 ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its
 line inside the shared height.
-For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
-Center chip and badge labels on the capital band with `text-box: var(--text-box-trim)`
-and `align-content: center` on block containers (or on the text child of a flex chip
-such as `.git-ref-label` and `.table-chip-label`), which balances capitals, digits,
-slashes, and ascenders visually inside compact and standard pills and aligns inline
-badge glyphs (`--inline-icon-cap-align`) onto the exact same horizontal centerline.
+For GitHub labels, standard header and timeline labels share `.file-header-badge`’s
+`--badge-height`, `--badge-padding-inline`, and `--weight-bold` with GitHub’s filled
+color ground, while dense overview wide rows opt into `.github-pull-label-compact`
+(`--compact-chip-height`). Center chip and badge labels on the capital band with
+`text-box: var(--text-box-trim)` and `align-content: center` on block containers (or on
+the text child of a flex chip such as `.git-ref-label` and `.table-chip-label`), which
+balances capitals, digits, slashes, and ascenders visually inside compact and standard
+pills and aligns inline badge glyphs (`--inline-icon-cap-align`) onto the exact same
+horizontal centerline.
 Keep the line height equal to the space inside the border for engines without `text-box`
 support, and gate `overflow: hidden` descender padding inside
 `@supports (text-box: trim-both cap alphabetic)`.

@@ -7288,7 +7288,22 @@ export function mountPullPage(container, ctx, mb) {
         stackColumn,
       ]);
       placeChildren(titleRow, [title, counterpartSlot]);
-      children.push(titleRow, openedRow, paintStateRow(pull), branchesRow);
+      children.push(titleRow, openedRow);
+      // The labels sit right below the status/ages row (`[ Open ]`, mb-fj2i) and take no
+      // row or gap if absent. They come with the record or core, so the row is decided
+      // with the record's first paint; a label's color and tooltip, which the repository's
+      // set may bring later, change no chip's box.
+      if (pull.labels.length > 0) {
+        placeChildren(
+          labelList,
+          headerPart("labels", pull.labels, () => pull.labels.map((label) => labelChip(label))),
+        );
+        children.push(labelsRow);
+        if (changes.has("labels")) {
+          highlightShownChange(labelsRow);
+        }
+      }
+      children.push(paintStateRow(pull), branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
         ["branches", branchesRow],
@@ -7296,20 +7311,6 @@ export function mountPullPage(container, ctx, mb) {
       ])) {
         if (changes.has(name)) {
           highlightShownChange(node);
-        }
-      }
-      // The labels follow the branches and take no row or gap if absent. They come
-      // with its record or core, so the row is decided with the record's first paint; a
-      // label's color and tooltip, which the repository's set may bring later, change no
-      // chip's box.
-      if (pull.labels.length > 0) {
-        placeChildren(
-          labelList,
-          headerPart("labels", pull.labels, () => pull.labels.map(labelChip)),
-        );
-        children.push(labelsRow);
-        if (changes.has("labels")) {
-          highlightShownChange(labelsRow);
         }
       }
     } else {
@@ -7349,7 +7350,7 @@ export function mountPullPage(container, ctx, mb) {
           stackColumn,
         ]);
         placeChildren(labelList, []);
-        children.push(openedRow, stateRow, branchesRow, labelsRow);
+        children.push(openedRow, labelsRow, stateRow, branchesRow);
       }
     }
     // Tier 1: when a cached pull request is already visible, ambient connectivity failures

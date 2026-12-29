@@ -2556,12 +2556,16 @@ async function main() {
                 lines: shape.lines,
               }),
             );
+            const expectedLead =
+              shape.recordLabels === 0
+                ? "title opened meta branches"
+                : "title opened labels meta branches";
             check(
-              `${where}: the state and ages come first, then the author and the branches`,
+              `${where}: the state and ages come first, then labels (when present), author, and branches`,
               shape.lines
-                .slice(0, 4)
+                .slice(0, shape.recordLabels === 0 ? 4 : 5)
                 .map((row) => row.row)
-                .join(" ") === "title opened meta branches",
+                .join(" ") === expectedLead,
               JSON.stringify(shape.lines),
             );
             check(
@@ -2570,15 +2574,16 @@ async function main() {
               JSON.stringify([shape.bottomPadding, shape.contentPadding, shape.rowGap]),
             );
             if (shape.recordLabels === 0) {
-              const branchesAt = shape.lines.findIndex((each) => each.row === "branches");
-              const branches = shape.lines[branchesAt];
-              const next = shape.lines[branchesAt + 1];
+              const openedAt = shape.lines.findIndex((each) => each.row === "opened");
+              const opened = shape.lines[openedAt];
+              const next = shape.lines[openedAt + 1];
               check(
                 `${where}: a pull request with no labels omits its labels row and keeps the shared gap`,
                 line("labels") === undefined &&
-                  branches !== undefined &&
+                  opened !== undefined &&
                   next !== undefined &&
-                  Math.abs(next.top - branches.bottom - gapBetween(branches)) <= 0.5,
+                  next.row === "meta" &&
+                  Math.abs(next.top - opened.bottom - gapBetween(opened)) <= 0.5,
                 JSON.stringify(shape.lines),
               );
             }
@@ -3105,11 +3110,11 @@ async function main() {
           const labelHeight = shape.labels[0]?.height;
           const branchHeight = shape.branchChipHeights[0];
           check(
-            `${theme}: labels are compact and branch chips match the standard state badge height`,
+            `${theme}: header labels and branch chips match the standard state badge height`,
             shape.branchChipHeights.length === 2 &&
               shape.branchChipHeights.every((height) => height === branchHeight) &&
               shape.labels.every((chip) => chip.height === labelHeight) &&
-              labelHeight < branchHeight &&
+              labelHeight === shape.statusBadgeHeight &&
               branchHeight === shape.statusBadgeHeight,
             JSON.stringify({
               branches: shape.branchChipHeights,
@@ -3118,7 +3123,7 @@ async function main() {
             }),
           );
           check(
-            `${theme}: label capitals center inside the compact chip`,
+            `${theme}: label capitals center inside the standard badge box`,
             shape.labels.every((chip) => Math.abs(chip.capOffset) <= 0.5),
             JSON.stringify(shape.labels.map(({ name, capOffset }) => ({ name, capOffset }))),
           );

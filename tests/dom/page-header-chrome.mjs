@@ -701,6 +701,7 @@ async function main() {
         ]);
         const pullOrder = order(pull, [
           "github-pull-opened",
+          "github-pull-labels",
           "github-pull-meta",
           "github-pull-branches",
           "github-pull-size",
@@ -712,10 +713,10 @@ async function main() {
           JSON.stringify(commit.lines.map((line) => line.cls)),
         );
         check(
-          `${where}: the pull request's lines are its state and ages, author, branches, ..., size, and Diff summary`,
-          JSON.stringify(pullOrder.slice(0, 3)) === "[0,1,2]" &&
-            pullOrder[3] === pull.lines.length - 2 &&
-            pullOrder[4] === pull.lines.length - 1,
+          `${where}: the pull request's lines are its state and ages, labels, author, branches, ..., size, and Diff summary`,
+          JSON.stringify(pullOrder.slice(0, 4)) === "[0,1,2,3]" &&
+            pullOrder[4] === pull.lines.length - 2 &&
+            pullOrder[5] === pull.lines.length - 1,
           JSON.stringify(pull.lines.map((line) => line.cls)),
         );
         // The first line is a page title's gap under the title, the gap a view header leaves
@@ -741,9 +742,10 @@ async function main() {
           ["pull request", pull],
         ]) {
           const author = page.author;
+          const expectedAuthorLine = name === "commit" ? 1 : 3;
           check(
             `${where}: the ${name}'s author starts its line with an 18 px box holding the glyph`,
-            author.line === (name === "commit" ? 1 : 2) &&
+            author.line === expectedAuthorLine &&
               author.box?.width === 18 &&
               author.box.height === 18 &&
               author.box.left === 0 &&

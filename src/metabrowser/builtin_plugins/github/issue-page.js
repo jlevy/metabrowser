@@ -1649,10 +1649,11 @@ export function mountIssuePage(container, ctx, mb) {
 
     placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [titleRow, openedRow, stateRow];
+    const headerChildren = [titleRow, openedRow];
     if (issue.labels.length > 0) {
       headerChildren.push(labelsRow);
     }
+    headerChildren.push(stateRow);
     if (!statusRow.hidden) {
       headerChildren.push(statusRow);
     }

@@ -89,7 +89,7 @@ const HTML = `<!doctype html>
   <div class="row" style="align-items: baseline;">
     <span id="tally-label">Ref</span>
     <span class="github-pull-stack-tally" id="tally"><span class="file-header-badge github-pull-badge" data-state="open">2 Open</span></span>
-    <span class="github-pull-wide-labels" id="wide-labels"><span class="github-pull-label">bug</span></span>
+    <span class="github-pull-wide-labels" id="wide-labels"><span class="github-pull-label github-pull-label-compact">bug</span></span>
     <span style="font-family: var(--font-mono); line-height: 2.2;"><span class="file-header-badge" id="mono-parent">Mono</span></span>
   </div>
   <div class="row" id="tiers">
@@ -724,12 +724,10 @@ try {
           );
         }
       }
-      if (appFont === "clean") {
-        assert(
-          m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
-          `${label} 16px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
-        );
-      }
+      assert(
+        m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
+        `${label} 20px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
+      );
 
       // Unified optical alignment across all control families (mb-pkkb):
       // every text-bearing control centers its capital band on innerMid (<= 0.35px),
