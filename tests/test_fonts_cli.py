@@ -16,11 +16,10 @@ from metabrowser.cli.app import run_cli
 from metabrowser.cli.doctor import fonts_check
 from metabrowser.fonts import WOFF2_MAGIC, FontsetManifest, ResolvedFontFace, load_builtin_fontset
 from metabrowser.fonts.cache import (
-    _atomic_write_private_bytes,
     _dump_manifest_yaml,
-    blob_path,
     installed_fontset_path,
     manifest_path,
+    write_font_cache_file,
 )
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
 
@@ -61,8 +60,8 @@ def _seed_cached_builtin(cache_root: Path, fontset_id: str) -> None:
     fs = load_builtin_fontset(fontset_id)
     raw = WOFF2_MAGIC + f"seed-{fontset_id}".encode()
     digest = hashlib.sha256(raw).hexdigest()
-    _atomic_write_private_bytes(cache_root / CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
-    _atomic_write_private_bytes(blob_path(cache_root, digest), raw)
+    write_font_cache_file(cache_root, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    write_font_cache_file(cache_root, f"fonts/blobs/{digest}.woff2", raw)
     manifest = FontsetManifest(
         fontset_id=fontset_id,
         sources_digest=fs.sources_digest(),
@@ -78,8 +77,10 @@ def _seed_cached_builtin(cache_root: Path, fontset_id: str) -> None:
             )
         ],
     )
-    _atomic_write_private_bytes(
-        manifest_path(cache_root, fontset_id), _dump_manifest_yaml(manifest).encode("utf-8")
+    write_font_cache_file(
+        cache_root,
+        f"fonts/manifests/{fontset_id}.yml",
+        _dump_manifest_yaml(manifest).encode("utf-8"),
     )
 
 
@@ -175,11 +176,12 @@ def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
     _seed_cached_builtin(cache_dir, "clean")
     _seed_cached_builtin(cache_dir, "noto")
 
-    # `metab cache list` reports Fonts area size.
+    # `metab cache list` reports Fonts area size and classifies a fonts-only root as current (not legacy).
     cache_list = _run_metab(["cache", "list", "--json"], env=env)
     assert cache_list.exit_code == 0, cache_list.stderr
     inv = json.loads(cache_list.stdout)
     assert inv["fonts"]["apparent_bytes"] > 0
+    assert inv["admission"] == "current"
 
     # `metab font remove noto` sweeps noto's manifest and blob while keeping clean cached.
     removed = _run_metab(["font", "remove", "noto", "--json"], env=env)
@@ -201,3 +203,39 @@ def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
     app_data = json.loads(applied.stdout)
     assert app_data["status"] == "applied"
     assert not manifest_path(cache_dir, "clean").exists()
+
+
+def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
+    tmp_path: Path,
+) -> None:
+    env = _storage_env(tmp_path)
+    cache_dir = Path(env["METABROWSER_CACHE_DIR"])
+
+    # Installed override whose YAML declares a different id must fail `metab font validate noto`.
+    mismatched = load_builtin_fontset("system").model_copy(deep=True)
+    mismatched.id = "other-id"
+    import yaml
+
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/noto.fontset.yml",
+        yaml.safe_dump(mismatched.model_dump(mode="json", exclude_none=True)).encode("utf-8"),
+    )
+    bad_id = _run_metab(["font", "validate", "noto", "--json"], env=env)
+    assert bad_id.exit_code == 1
+    bad_payload = json.loads(bad_id.stdout)
+    assert bad_payload["valid"] is False
+    assert any("other-id" in err for err in bad_payload["errors"])
+
+    # Non-UTF-8 binary file returns valid=False cleanly without crashing with UnicodeDecodeError.
+    write_font_cache_file(cache_dir, "fonts/installed/noto.fontset.yml", b"\xff\xfe\x00\x01")
+    bad_utf8 = _run_metab(["font", "validate", "noto", "--json"], env=env)
+    assert bad_utf8.exit_code == 1
+    assert json.loads(bad_utf8.stdout)["valid"] is False
+
+    # METABROWSER_OFFLINE=1 refuses uncached font downloads without network traffic.
+    offline_env = {**env, "METABROWSER_OFFLINE": "1"}
+    offline_pull = _run_metab(["font", "pull", "clean", "--json"], env=offline_env)
+    assert offline_pull.exit_code == 1
+    offline_data = json.loads(offline_pull.stdout)
+    assert any("offline" in item["error"].lower() for item in offline_data["errors"])

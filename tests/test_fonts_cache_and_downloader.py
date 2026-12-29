@@ -18,15 +18,24 @@ import yaml
 from metabrowser.fonts import (
     WOFF2_MAGIC,
     FontDownloadError,
+    FontsetManifest,
     FontsetRegistry,
+    ResolvedFontFace,
     blob_path,
     compile_fontset_css,
+    load_builtin_fontset,
+    load_builtin_fontset_text,
     parse_fontset_text,
     parse_google_fonts_css,
     pull_fontset,
     remove_fontset,
 )
-from metabrowser.fonts.cache import installed_fontset_path, manifest_path
+from metabrowser.fonts.cache import (
+    _dump_manifest_yaml,
+    installed_fontset_path,
+    manifest_path,
+    write_font_cache_file,
+)
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
 
 
@@ -302,9 +311,12 @@ def test_pull_offline_hit_live_edit_and_stale_repull_sweep(tmp_path: Path) -> No
 
 def test_corrupt_edited_builtin_falls_back_gracefully(tmp_path: Path) -> None:
     cache_root = tmp_path / "cache"
-    inst = installed_fontset_path(cache_root, "noto")
-    inst.parent.mkdir(parents=True, exist_ok=True)
-    inst.write_text("id: noto\nweights:\n  sans_bold: 9999\n", encoding="utf-8")
+    cache_root.mkdir(mode=0o700)
+    write_font_cache_file(
+        cache_root,
+        "fonts/installed/noto.fontset.yml",
+        b"id: noto\nweights:\n  sans_bold: 9999\n",
+    )
 
     registry = FontsetRegistry(cache_root=cache_root)
     entry = registry.get("noto")
@@ -413,3 +425,185 @@ def test_fonts_dirname_matches_cache_layout_constant() -> None:
     from metabrowser.fonts.cache import FONTS_DIRNAME
 
     assert FONTS_DIRNAME == FONTS
+
+
+def test_parse_google_fonts_css_is_linear_time_and_accepts_weight_1000() -> None:
+    import time
+
+    from metabrowser.fonts.downloader import parse_google_fonts_css
+
+    # Previously caused >10s quadratic ReDoS on 32 KiB without colons.
+    adversarial = "@font-face{" + ("a" * 65536) + "}"
+    started = time.monotonic()
+    assert parse_google_fonts_css(adversarial, base_url="https://fonts.googleapis.com/css2") == []
+    assert time.monotonic() - started < 0.5
+
+    # CSS Fonts 4 variable range 100 1000 parses cleanly.
+    css_1000 = (
+        "/* latin */\n"
+        "@font-face {\n"
+        "  font-family: 'DM Sans';\n"
+        "  font-style: normal;\n"
+        "  font-weight: 100 1000;\n"
+        "  font-stretch: 75% 125%;\n"
+        "  src: url(https://fonts.gstatic.com/dm.woff2) format('woff2');\n"
+        "  unicode-range: U+0000-00FF;\n"
+        "}\n"
+    )
+    faces = parse_google_fonts_css(css_1000, base_url="https://fonts.googleapis.com/css2")
+    assert len(faces) == 1
+    assert faces[0].weight == "100 1000"
+    assert faces[0].stretch == "75% 125%"
+
+
+def test_failed_pull_does_not_pollute_installed_and_yml_precedes_json(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    cache_root.mkdir(mode=0o700)
+    registry = FontsetRegistry(cache_root=cache_root, allow_loopback=True)
+
+    # Failed download must NOT leave behind a phantom fonts/installed/custom-fail.fontset.yml.
+    with _serve({"/css2/sans": (404, {"Content-Type": "text/plain"}, b"nope")}) as srv:
+        raw = _loopback_fontset_yaml(fontset_id="custom-fail", base_url=srv.base_url)
+        fs = parse_fontset_text(raw, allow_loopback=True)
+        with pytest.raises(FontDownloadError):
+            pull_fontset(
+                fs,
+                cache_root=cache_root,
+                source_yaml_text=raw,
+                materialize_installed=True,
+                overwrite_installed=True,
+                allow_loopback=True,
+            )
+    assert not installed_fontset_path(cache_root, "custom-fail").exists()
+    assert registry.get("custom-fail") is None
+
+    # .fontset.yml takes precedence over sibling .fontset.json, and overwrite_installed removes .json.
+    sys_yaml = load_builtin_fontset_text("system")
+    sys_json = yaml.safe_load(sys_yaml)
+    sys_json["label"] = "Old JSON System"
+    write_font_cache_file(
+        cache_root,
+        "fonts/installed/system.fontset.json",
+        yaml.safe_dump(sys_json, sort_keys=False).encode("utf-8"),
+    )
+    entry_json = registry.get("system")
+    assert entry_json is not None and entry_json.label == "Old JSON System"
+
+    sys_model = load_builtin_fontset("system").model_copy(deep=True)
+    sys_model.label = "New YML System"
+    pull_fontset(
+        sys_model,
+        cache_root=cache_root,
+        materialize_installed=True,
+        overwrite_installed=True,
+    )
+    assert not (cache_root / "fonts/installed/system.fontset.json").exists()
+    entry_yml = registry.get("system")
+    assert entry_yml is not None and entry_yml.label == "New YML System"
+
+
+def test_concurrent_two_fontset_pulls_never_sweep_each_others_blobs(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    cache_root.mkdir(mode=0o700)
+    b1 = WOFF2_MAGIC + b"fontset-alpha-blob"
+    b2 = WOFF2_MAGIC + b"fontset-beta-blob"
+    m1 = WOFF2_MAGIC + b"mono-alpha-blob"
+    m2 = WOFF2_MAGIC + b"mono-beta-blob"
+    routes = {
+        "/css2/sans": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'A'; font-weight: 400; src: url(/a.woff2) format('woff2'); }\n",
+        ),
+        "/a.woff2": (200, {"Content-Type": "font/woff2"}, b1),
+        "/b.woff2": (200, {"Content-Type": "font/woff2"}, b2),
+        "/mono-v1.woff2": (200, {"Content-Type": "font/woff2"}, m1),
+        "/mono-v2.woff2": (200, {"Content-Type": "font/woff2"}, m2),
+        "/css2/sans-b": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'B'; font-weight: 400; src: url(/b.woff2) format('woff2'); }\n",
+        ),
+    }
+    with _serve(routes, delay_s=0.02) as srv:
+        raw_a = _loopback_fontset_yaml(
+            fontset_id="alpha-set", base_url=srv.base_url, mono_woff2_path="/mono-v1.woff2"
+        )
+        raw_b = _loopback_fontset_yaml(
+            fontset_id="beta-set", base_url=srv.base_url, mono_woff2_path="/mono-v2.woff2"
+        ).replace("/css2/sans", "/css2/sans-b")
+        fs_a = parse_fontset_text(raw_a, allow_loopback=True)
+        fs_b = parse_fontset_text(raw_b, allow_loopback=True)
+        errors: list[Exception] = []
+
+        def run_pull(fs: object) -> None:
+            try:
+                pull_fontset(fs, cache_root=cache_root, allow_loopback=True)  # type: ignore[arg-type]
+            except Exception as exc:  # pragma: no cover
+                errors.append(exc)
+
+        t1 = threading.Thread(target=run_pull, args=(fs_a,))
+        t2 = threading.Thread(target=run_pull, args=(fs_b,))
+        t1.start()
+        t2.start()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        assert not errors
+
+    reg = FontsetRegistry(cache_root=cache_root, allow_loopback=True)
+    ea = reg.get("alpha-set")
+    eb = reg.get("beta-set")
+    assert ea is not None and ea.status == "cached"
+    assert eb is not None and eb.status == "cached"
+
+
+def test_registry_handles_missing_blobs_symlink_refusal_and_toctou(tmp_path: Path) -> None:
+    cache_root = tmp_path / "cache"
+    cache_root.mkdir(mode=0o700)
+
+    # Plant a symlink inside fonts/installed/; registry must ignore it instead of reading outside cache.
+    outside = tmp_path / "secret.yml"
+    outside.write_text(load_builtin_fontset_text("system"), encoding="utf-8")
+    inst_dir = cache_root / "fonts/installed"
+    inst_dir.mkdir(parents=True, mode=0o700)
+    (cache_root / "fonts").chmod(0o700)
+    (inst_dir / "sym-set.fontset.yml").symlink_to(outside)
+
+    reg = FontsetRegistry(cache_root=cache_root)
+    assert reg.get("sym-set") is None
+
+    # Missing blob clears entry.manifest and changes ETag once restored.
+    raw = WOFF2_MAGIC + b"blob-recovery"
+    digest = hashlib.sha256(raw).hexdigest()
+    fs = load_builtin_fontset("noto")
+    manifest = FontsetManifest(
+        fontset_id="noto",
+        sources_digest=fs.sources_digest(),
+        pulled_at="2026-12-28T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="400",
+                style="normal",
+                sha256=digest,
+                size_bytes=len(raw),
+                source_url="https://fonts.gstatic.com/noto.woff2",
+            )
+        ],
+    )
+    write_font_cache_file(
+        cache_root,
+        "fonts/manifests/noto.yml",
+        _dump_manifest_yaml(manifest).encode("utf-8"),
+    )
+    missing = reg.get("noto")
+    assert missing is not None
+    assert missing.status == "not_cached"
+    assert missing.manifest is None
+
+    write_font_cache_file(cache_root, f"fonts/blobs/{digest}.woff2", raw)
+    restored = reg.get("noto")
+    assert restored is not None
+    assert restored.status == "cached"
+    assert restored.manifest is not None
+    assert restored.etag != missing.etag

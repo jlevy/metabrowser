@@ -180,3 +180,49 @@ def test_oversized_fontset_document_is_rejected() -> None:
     fontset, errors = validate_fontset_text(oversized)
     assert fontset is None
     assert any("maximum size" in err for err in errors)
+
+
+def test_url_allowlist_rejects_bad_ports_control_chars_and_malformed_ipv6() -> None:
+    from metabrowser.fonts.schema import ResolvedFontFace, is_allowed_font_url
+
+    assert is_allowed_font_url("https://fonts.googleapis.com/css2?family=Noto+Sans")
+    assert is_allowed_font_url("https://fonts.googleapis.com:443/css2")
+    assert not is_allowed_font_url("https://fonts.googleapis.com:8443/css2")
+    assert not is_allowed_font_url("https://fonts.googleapis.com:99999/css2")
+    assert not is_allowed_font_url("https://fonts.googleapis.com:notaport/css2")
+    assert not is_allowed_font_url("https://fonts.googleapis.com/css2\r\nX-Hdr: 1")
+    assert not is_allowed_font_url(" https://fonts.googleapis.com/css2")
+    assert not is_allowed_font_url("https://[bad/css2")
+
+    # CSS Fonts 4 variable weights up to 1000 are accepted; CSS injection in manifest is refused.
+    face = ResolvedFontFace(
+        role="sans",
+        weight="100 1000",
+        style="normal",
+        unicode_range="U+0000-00FF, U+0131",
+        stretch="75% 125%",
+        sha256="a" * 64,
+        size_bytes=128,
+        source_url="https://fonts.gstatic.com/s/dmsans/v1.woff2",
+    )
+    assert face.weight == "100 1000"
+    with pytest.raises(ValidationError):
+        ResolvedFontFace(
+            role="sans",
+            weight="400",
+            style="normal",
+            unicode_range="; } body { background: url(https://evil.example/x); } /*",
+            sha256="a" * 64,
+            size_bytes=128,
+            source_url="https://fonts.gstatic.com/s/dmsans/v1.woff2",
+        )
+    with pytest.raises(ValidationError):
+        ResolvedFontFace(
+            role="sans",
+            weight="400",
+            style="normal",
+            stretch="100% /*",
+            sha256="a" * 64,
+            size_bytes=128,
+            source_url="https://fonts.gstatic.com/s/dmsans/v1.woff2",
+        )

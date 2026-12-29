@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 from metabrowser.fonts.cache import (
-    CleanFontsResult,
     PullResult,
     RemoveResult,
     blob_path,
-    clean_font_cache,
-    font_cache_bytes,
     font_cache_root,
     manifest_blobs_present,
     pull_fontset,
     read_manifest,
     remove_fontset,
     sweep_unreferenced_blobs,
+    write_font_cache_file,
 )
 from metabrowser.fonts.css import compile_fontset_css
 from metabrowser.fonts.downloader import (
@@ -40,6 +38,7 @@ from metabrowser.fonts.schema import (
     ALLOWED_FONT_HOSTS,
     FONTSET_CONTRACT_ID,
     FONTSET_MAX_BYTES,
+    MANIFEST_MAX_BYTES,
     SCHEMA_PATH,
     FontFaceSource,
     FontFeaturesSpec,
@@ -58,13 +57,13 @@ from metabrowser.fonts.schema import (
     compile_fontset_schema,
     parse_fontset_file,
     parse_fontset_text,
+    read_bounded_file_bytes,
     validate_fontset_text,
 )
 
 __all__ = [
     "ALLOWED_FONT_HOSTS",
     "BUILTIN_FONTSET_IDS",
-    "CleanFontsResult",
     "DEFAULT_FONTSET_ID",
     "DownloadedFace",
     "FONTSET_CONTRACT_ID",
@@ -85,6 +84,7 @@ __all__ = [
     "FontsetSpec",
     "FontsetStatus",
     "HeadingLayerSpec",
+    "MANIFEST_MAX_BYTES",
     "MAX_CSS_BYTES",
     "MAX_FONT_FILE_BYTES",
     "PullResult",
@@ -94,11 +94,9 @@ __all__ = [
     "SoftSchemaHeader",
     "WOFF2_MAGIC",
     "blob_path",
-    "clean_font_cache",
     "compile_fontset_css",
     "compile_fontset_schema",
     "download_fontset_faces",
-    "font_cache_bytes",
     "font_cache_root",
     "fontset_registry",
     "load_builtin_fontset",
@@ -108,8 +106,10 @@ __all__ = [
     "parse_fontset_text",
     "parse_google_fonts_css",
     "pull_fontset",
+    "read_bounded_file_bytes",
     "read_manifest",
     "remove_fontset",
     "sweep_unreferenced_blobs",
     "validate_fontset_text",
+    "write_font_cache_file",
 ]

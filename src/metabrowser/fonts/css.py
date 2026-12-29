@@ -141,11 +141,14 @@ def _emit_heading_rule(
             rules.append(f"{selectors} {{\n  font-style: normal;\n}}")
         else:
             rules.append(f"{selectors} {{\n  font-style: italic;\n}}")
-            rules.append(
-                f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-prose {level} {{\n'
-                f"  font-style: normal;\n"
-                f"}}"
+            sans_reset = (
+                f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-doc-header h1,\n'
+                f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-source-header h1,\n'
+                f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-prose h1'
+                if level == "h1"
+                else f'{selector_prefix}[data-prose-font="sans"] .kpress .kpress-prose {level}'
             )
+            rules.append(f"{sans_reset} {{\n  font-style: normal;\n}}")
     return rules
 
 
@@ -157,7 +160,10 @@ def compile_fontset_css(
 ) -> str:
     """Compile *fontset* (and optional *manifest*) into a deterministic CSS stylesheet."""
 
-    blocks: list[str] = [f"/* Compiled fontset: {fontset.id} ({fontset.label}) */"]
+    if any(ch in base_url for ch in ('"', "'", ")", "\r", "\n", "\\")):
+        raise ValueError("base_url contains unsafe CSS URL characters")
+
+    blocks: list[str] = [f"/* Compiled fontset: {fontset.id} */"]
     faces_by_role: dict[FontRoleName, list[ResolvedFontFace]] = {
         "sans": [],
         "serif": [],
@@ -273,6 +279,39 @@ def compile_fontset_css(
     blocks.append(
         f"{sel} .chrome-prose .kpress {{\n  --_kpress-font-weight-prose: var(--weight-normal);\n}}"
     )
+    # Apply prose_bold to document prose strong/b while keeping .chrome-prose and tables on sans bold.
+    blocks.append(
+        f"{sel} .kpress .kpress-prose :is(strong, b) {{\n"
+        f"  font-weight: var(--mb-prose-bold-weight);\n"
+        f"}}"
+    )
+    blocks.append(
+        f"{sel} .chrome-prose .kpress .kpress-prose :is(strong, b),\n"
+        f"{sel} .kpress .kpress-prose .kpress-table :is(strong, b) {{\n"
+        f"  font-weight: var(--weight-bold);\n"
+        f"}}"
+    )
+
+    # Optional sans / serif role stretch and OpenType features.
+    sans_extras: list[str] = []
+    if fontset.roles.sans.stretch:
+        sans_extras.append(f"  font-stretch: {fontset.roles.sans.stretch};")
+    if fontset.roles.sans.feature_settings:
+        sans_extras.append(f"  font-feature-settings: {fontset.roles.sans.feature_settings};")
+    if sans_extras:
+        blocks.append(f"{sel} body {{\n" + "\n".join(sans_extras) + "\n}")
+
+    serif_extras: list[str] = []
+    if fontset.roles.serif.stretch:
+        serif_extras.append(f"  font-stretch: {fontset.roles.serif.stretch};")
+    if fontset.roles.serif.feature_settings:
+        serif_extras.append(f"  font-feature-settings: {fontset.roles.serif.feature_settings};")
+    if serif_extras:
+        blocks.append(
+            f'{sel}:not([data-prose-font="sans"]) .kpress .kpress-prose {{\n'
+            + "\n".join(serif_extras)
+            + "\n}"
+        )
 
     # Monospace weights, stretch, and OpenType features (composing ligatures + feature_settings).
     ligature_mode = (
@@ -303,8 +342,9 @@ def compile_fontset_css(
         f"}}"
     )
 
-    # Optional H1-H6 heading layer rules (only emitted for configured levels so Clean leaves
-    # KPress defaults completely unchanged).
+    # Optional H1-H6 heading layer rules. When omitted, still bind prose_headings to
+    # KPress's prose heading levels so live edits to weights.prose_headings take effect
+    # while leaving Clean's stock 400 defaults visually unchanged.
     heading_items = fontset.headings.items()
     if heading_items:
         for level, spec in heading_items:
@@ -328,6 +368,19 @@ def compile_fontset_css(
             f"  font-variant-caps: normal;\n"
             f"  font-feature-settings: normal;\n"
             f"  letter-spacing: normal;\n"
+            f"}}"
+        )
+    else:
+        blocks.append(
+            f"{sel} .kpress .kpress-doc-header h1,\n"
+            f"{sel} .kpress .kpress-source-header h1,\n"
+            f"{sel} .kpress .kpress-prose :is(h1, h2, h6) {{\n"
+            f"  font-weight: var(--mb-prose-heading-weight);\n"
+            f"}}"
+        )
+        blocks.append(
+            f"{sel} .chrome-prose .kpress .kpress-prose :is(h1, h2, h6) {{\n"
+            f"  font-weight: var(--weight-bold);\n"
             f"}}"
         )
 

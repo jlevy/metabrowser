@@ -8,24 +8,32 @@ import typer
 
 from metabrowser.cli.core.context import CommandContext
 from metabrowser.cli.core.output import OutputManager, Palette, sanitize_terminal_text
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.errors import CLIError
 from metabrowser.fonts import (
     BUILTIN_FONTSET_IDS,
     DEFAULT_FONTSET_ID,
+    FONTSET_MAX_BYTES,
     FontDownloadError,
     FontsetEntry,
     FontsetRegistry,
     font_cache_root,
     load_builtin_fontset,
     load_builtin_fontset_text,
-    parse_fontset_file,
+    parse_fontset_text,
     pull_fontset,
+    read_bounded_file_bytes,
     remove_fontset,
     validate_fontset_text,
 )
 from metabrowser.fonts.cache import PullResult
 from metabrowser.fonts.schema import FONTSET_ID_RE
-from metabrowser.home import StorageDirectoryError, application_cache
+from metabrowser.home import (
+    PrivateFileTooLargeError,
+    PrivateStorageError,
+    StorageDirectoryError,
+    application_cache,
+)
 
 
 def _format_bytes(size: int) -> str:
@@ -305,10 +313,12 @@ def pull_fontsets(
         if not path.is_file():
             raise CLIError(f"fontset file not found: {target}")
         try:
-            raw_text = path.read_text(encoding="utf-8-sig")
-            fontset = parse_fontset_file(path, allow_loopback=allow_loopback)
-        except (OSError, ValueError) as error:
+            raw_text = read_bounded_file_bytes(path, FONTSET_MAX_BYTES).decode("utf-8-sig")
+            fontset = parse_fontset_text(raw_text, allow_loopback=allow_loopback)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
             raise CLIError(f"invalid fontset file {target}: {error}") from error
+        if fontset.delivery != "system" and is_manual_offline():
+            raise CLIError("cannot download fonts while offline (METABROWSER_OFFLINE is set)")
         try:
             pulled = pull_fontset(
                 fontset,
@@ -320,15 +330,23 @@ def pull_fontsets(
                 allow_loopback=allow_loopback,
             )
             results.append(_pull_result_dict(pulled))
-        except FontDownloadError as error:
+        except (FontDownloadError, PrivateStorageError) as error:
             errors.append({"id": fontset.id, "error": str(error)})
     else:
         if pull_all:
-            selected = [
-                entry
-                for entry in registry.list_entries()
-                if (entry.effective_fontset is None or entry.effective_fontset.delivery != "system")
-            ]
+            if reset:
+                selected = [
+                    entry for entry in registry.list_entries() if entry.id in BUILTIN_FONTSET_IDS
+                ]
+            else:
+                selected = [
+                    entry
+                    for entry in registry.list_entries()
+                    if (
+                        entry.effective_fontset is None
+                        or entry.effective_fontset.delivery != "system"
+                    )
+                ]
         else:
             assert target is not None
             entry = registry.get(target)
@@ -337,7 +355,26 @@ def pull_fontsets(
                 raise CLIError(f"unknown fontset {target!r}. Available: {available}")
             selected = [entry]
 
+        offline = is_manual_offline()
         for entry in selected:
+            needs_download = (
+                reset
+                and entry.id in BUILTIN_FONTSET_IDS
+                and load_builtin_fontset(entry.id).delivery != "system"
+            ) or (
+                not reset
+                and entry.fontset is not None
+                and entry.fontset.delivery != "system"
+                and (force or entry.status != "cached")
+            )
+            if offline and needs_download:
+                errors.append(
+                    {
+                        "id": entry.id,
+                        "error": "cannot download fonts while offline (METABROWSER_OFFLINE is set)",
+                    }
+                )
+                continue
             try:
                 pulled = _pull_one_entry(
                     entry,
@@ -347,7 +384,7 @@ def pull_fontsets(
                     allow_loopback=allow_loopback,
                 )
                 results.append(_pull_result_dict(pulled))
-            except (FontDownloadError, CLIError) as error:
+            except (FontDownloadError, CLIError, PrivateStorageError) as error:
                 errors.append({"id": entry.id, "error": str(error)})
 
     if out.is_structured:
@@ -398,28 +435,53 @@ def validate_fontset_command(
     raw_text: str
     resolved_label: str
 
+    expected_id: str | None = None
+    read_error: str | None = None
+
     if _looks_like_file_target(target):
         path = Path(target)
         if not path.is_file():
             raise CLIError(f"fontset file not found: {target}")
-        try:
-            raw_text = path.read_text(encoding="utf-8-sig")
-        except OSError as error:
-            raise CLIError(f"cannot read fontset file {target}: {error}") from error
         resolved_label = str(path)
+        try:
+            raw_text = read_bounded_file_bytes(path, FONTSET_MAX_BYTES).decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            raw_text = ""
+            read_error = f"cannot read fontset file: {error}"
     else:
         registry = _registry(cache_root, allow_loopback=allow_loopback)
         entry = registry.get(target)
         if entry is None:
             raise CLIError(f"unknown fontset id or file path: {target!r}")
+        expected_id = entry.id
         if entry.installed_path is not None and entry.installed_path.is_file():
-            raw_text = entry.installed_path.read_text(encoding="utf-8-sig")
             resolved_label = str(entry.installed_path)
+            try:
+                raw_text = read_bounded_file_bytes(
+                    entry.installed_path, FONTSET_MAX_BYTES, nofollow=True
+                ).decode("utf-8-sig")
+            except (
+                OSError,
+                UnicodeDecodeError,
+                ValueError,
+                PrivateStorageError,
+                PrivateFileTooLargeError,
+            ) as error:
+                raw_text = ""
+                read_error = f"cannot read fontset file: {error}"
         else:
             raw_text = load_builtin_fontset_text(entry.id)
             resolved_label = f"builtin:{entry.id}"
 
-    fontset, errors = validate_fontset_text(raw_text, allow_loopback=allow_loopback)
+    if read_error is not None:
+        fontset, errors = None, [read_error]
+    else:
+        fontset, errors = validate_fontset_text(raw_text, allow_loopback=allow_loopback)
+        if fontset is not None and expected_id is not None and fontset.id != expected_id:
+            errors.append(
+                f"id: file is named {expected_id!r} in cache but declares id {fontset.id!r}"
+            )
+            fontset = None
     valid = fontset is not None and not errors
     payload = {
         "valid": valid,

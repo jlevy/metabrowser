@@ -544,6 +544,8 @@ def _root(tree: CacheTree) -> _Root:
                 "An unversioned plugin payload could not be identified.",
                 metadata,
             )
+        if tag and not admitted and not staged and not tree.names((PLUGINS,)) and FONTS in names:
+            return _Root(names, None, "current", None, metadata)
         if tag or admitted or tree.names((PLUGINS,)):
             return _Root(names, None, "legacy", None, metadata)
     except _REFUSALS as error:
@@ -1257,10 +1259,11 @@ def _run_cleanup(
             "or review whole-cache cleanup and use --all --apply --admit-legacy."
         )
     admit = root.admission == "legacy" and not request.fonts_only
-    create_lease = admit or (root.admission == "legacy" and request.fonts_only)
-    if admit:
-        # Validate every payload before installing the lease in a legacy root. Repeat
-        # the verification once exclusive access actually protects the selection.
+    create_lease = admit or root.layout is None
+    if create_lease:
+        # Validate every payload before installing the lease in a legacy or fonts-only
+        # root. Repeat the verification once exclusive access actually protects the
+        # selection.
         inventory = _inventory(tree, root)
         _validate_plan(tree, inventory, request, _plan(tree, inventory, request))
     _recheck_home(tree, resolved)

@@ -100,3 +100,30 @@ def test_mono_ligatures_enabled_preserves_custom_feature_settings() -> None:
     assert '"liga" 1, "clig" 1, "calt" 1, "dlig" 1, "ss01" 1' in css
     # Offline (no manifest) falls back cleanly without broken @font-face URLs.
     assert "@font-face" not in css
+
+
+def test_css_compiler_prevents_label_breakout_and_wires_prose_bold_headings_and_role_features() -> (
+    None
+):
+    clean = load_builtin_fontset("clean").model_copy(deep=True)
+    clean.label = '*/ @import url("https://evil.example/x.css"); /*'
+    clean.roles.sans.feature_settings = '"cv01" 1'
+    clean.roles.serif.stretch = "95%"
+    css = compile_fontset_css(clean, None)
+
+    assert "@import" not in css
+    assert "evil.example" not in css
+    assert ".kpress .kpress-prose :is(strong, b)" in css
+    assert "font-weight: var(--mb-prose-bold-weight);" in css
+    assert ".kpress .kpress-prose :is(h1, h2, h6)" in css
+    assert "font-weight: var(--mb-prose-heading-weight);" in css
+    assert 'font-feature-settings: "cv01" 1;' in css
+    assert "font-stretch: 95%;" in css
+
+    # h1 with style: auto + face: prose resets doc/source header h1 under Sans reading mode.
+    noto = load_builtin_fontset("noto").model_copy(deep=True)
+    assert noto.headings.h1 is not None
+    noto.headings.h1.style = "auto"
+    noto_css = compile_fontset_css(noto, None)
+    assert '[data-prose-font="sans"] .kpress .kpress-doc-header h1' in noto_css
+    assert '[data-prose-font="sans"] .kpress .kpress-source-header h1' in noto_css

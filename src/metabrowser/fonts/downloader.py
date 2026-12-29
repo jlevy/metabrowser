@@ -15,6 +15,10 @@ from urllib.parse import urljoin
 
 from metabrowser.fonts.schema import (
     ALLOWED_FONT_HOSTS,
+    FONT_WEIGHT_RANGE_RE,
+    RESOLVED_STRETCH_RE,
+    UNICODE_RANGE_MAX_CHARS,
+    UNICODE_RANGE_RE,
     FontRoleName,
     FontRoleSpec,
     Fontset,
@@ -33,6 +37,8 @@ WOFF2_MAGIC: Final = b"wOF2"
 MAX_FONT_FILE_BYTES: Final = 5 * 1024 * 1024
 # 256 KiB cap for a Google Fonts CSS2 stylesheet.
 MAX_CSS_BYTES: Final = 256 * 1024
+MAX_PARSED_FACES_PER_ROLE: Final = 256
+GOOGLE_CSS_HOSTS: Final[frozenset[str]] = frozenset({"fonts.googleapis.com"})
 DEFAULT_TIMEOUT_S: Final = 15.0
 MAX_RETRIES: Final = 2
 RETRY_BACKOFF_S: Final = 0.25
@@ -41,7 +47,8 @@ _BLOCK_TOKEN_RE: Final = re.compile(
     r"/\*\s*([a-z0-9-]+)\s*\*/|@font-face\s*\{([^}]*)\}",
     re.IGNORECASE | re.DOTALL,
 )
-_DECL_RE: Final = re.compile(r"([a-z-]+)\s*:\s*([^;]+)", re.IGNORECASE)
+_CSS_COMMENT_RE: Final = re.compile(r"/\*.*?\*/", re.DOTALL)
+_PROP_NAME_RE: Final = re.compile(r"[a-z-]+")
 _WOFF2_URL_RE: Final = re.compile(
     r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)\s*format\(\s*['"]?woff2['"]?\s*\)""",
     re.IGNORECASE,
@@ -84,8 +91,14 @@ class DownloadedFace:
 class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject redirects that leave the allowlisted font hosts or downgrade off HTTPS."""
 
-    def __init__(self, *, allow_loopback: bool) -> None:
+    def __init__(
+        self,
+        *,
+        allowed_hosts: frozenset[str] = ALLOWED_FONT_HOSTS,
+        allow_loopback: bool = False,
+    ) -> None:
         super().__init__()
+        self._allowed_hosts = allowed_hosts
         self._allow_loopback = allow_loopback
 
     def redirect_request(
@@ -98,7 +111,11 @@ class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
         newurl: str,
     ) -> urllib.request.Request | None:
         resolved = urljoin(req.full_url, newurl)
-        if not is_allowed_font_url(resolved, allow_loopback=self._allow_loopback):
+        if not is_allowed_font_url(
+            resolved,
+            allowed_hosts=self._allowed_hosts,
+            allow_loopback=self._allow_loopback,
+        ):
             raise FontDownloadError(f"redirect target is not an allowlisted font URL: {resolved!r}")
         return super().redirect_request(req, fp, code, msg, headers, resolved)  # type: ignore[arg-type]
 
@@ -107,17 +124,20 @@ def _default_fetch_bytes(
     url: str,
     max_bytes: int,
     *,
+    allowed_hosts: frozenset[str] = ALLOWED_FONT_HOSTS,
     allow_loopback: bool = False,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     retries: int = MAX_RETRIES,
 ) -> bytes:
-    if not is_allowed_font_url(url, allow_loopback=allow_loopback):
-        allowed = ", ".join(sorted(ALLOWED_FONT_HOSTS))
+    if not is_allowed_font_url(url, allowed_hosts=allowed_hosts, allow_loopback=allow_loopback):
+        allowed = ", ".join(sorted(allowed_hosts))
         raise FontDownloadError(
             f"refusing font fetch from non-allowlisted URL {url!r} (allowed: {allowed})"
         )
 
-    opener = urllib.request.build_opener(_AllowlistedRedirectHandler(allow_loopback=allow_loopback))
+    opener = urllib.request.build_opener(
+        _AllowlistedRedirectHandler(allowed_hosts=allowed_hosts, allow_loopback=allow_loopback)
+    )
     last_error: Exception | None = None
     for attempt in range(retries + 1):
         request = urllib.request.Request(
@@ -131,7 +151,9 @@ def _default_fetch_bytes(
             with opener.open(request, timeout=timeout_s) as response:
                 http_resp: HTTPResponse = response
                 final_url = str(http_resp.url or url)
-                if not is_allowed_font_url(final_url, allow_loopback=allow_loopback):
+                if not is_allowed_font_url(
+                    final_url, allowed_hosts=allowed_hosts, allow_loopback=allow_loopback
+                ):
                     raise FontDownloadError(
                         f"final response URL is not an allowlisted font host: {final_url!r}"
                     )
@@ -143,6 +165,12 @@ def _default_fetch_bytes(
                 return data
         except FontDownloadError:
             raise
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if (error.code == 429 or error.code >= 500) and attempt < retries:
+                time.sleep(RETRY_BACKOFF_S * (attempt + 1))
+                continue
+            raise FontDownloadError(f"failed to download {url!r}") from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             last_error = error
             if attempt < retries:
@@ -180,8 +208,14 @@ def parse_google_fonts_css(
         if body is None:
             continue
         decls: dict[str, str] = {}
-        for decl_match in _DECL_RE.finditer(body):
-            decls[decl_match.group(1).strip().lower()] = decl_match.group(2).strip()
+        clean_body = _CSS_COMMENT_RE.sub("", body)
+        for raw_decl in clean_body.split(";"):
+            name, sep, value = raw_decl.partition(":")
+            if not sep:
+                continue
+            prop = name.strip().lower()
+            if _PROP_NAME_RE.fullmatch(prop) is not None:
+                decls[prop] = value.strip()
         src = decls.get("src", "")
         url_match = _WOFF2_URL_RE.search(src)
         if url_match is None:
@@ -193,13 +227,38 @@ def parse_google_fonts_css(
         resolved_url = urljoin(base_url, url_match.group(1))
         raw_style = decls.get("font-style", "normal").strip().lower()
         style: Literal["normal", "italic"] = "italic" if raw_style == "italic" else "normal"
-        raw_weight = re.sub(r"\s+", " ", decls.get("font-weight", "400").strip())
+        raw_weight = " ".join(decls.get("font-weight", "400").split())
         if raw_weight == "normal":
             raw_weight = "400"
         elif raw_weight == "bold":
             raw_weight = "700"
-        unicode_range = decls.get("unicode-range")
-        stretch = decls.get("font-stretch")
+        if FONT_WEIGHT_RANGE_RE.fullmatch(raw_weight) is None:
+            raise FontDownloadError(f"invalid font-weight descriptor in stylesheet: {raw_weight!r}")
+        weight_parts = [int(p) for p in raw_weight.split(" ")]
+        if len(weight_parts) == 2 and weight_parts[0] > weight_parts[1]:
+            raise FontDownloadError(f"invalid font-weight range in stylesheet: {raw_weight!r}")
+
+        raw_unicode = decls.get("unicode-range")
+        unicode_range: str | None = None
+        if raw_unicode:
+            normalized_ur = " ".join(raw_unicode.split())
+            if (
+                len(normalized_ur) > UNICODE_RANGE_MAX_CHARS
+                or UNICODE_RANGE_RE.fullmatch(normalized_ur) is None
+            ):
+                raise FontDownloadError("invalid unicode-range descriptor in stylesheet")
+            unicode_range = normalized_ur
+
+        raw_stretch = decls.get("font-stretch")
+        stretch: str | None = None
+        if raw_stretch:
+            normalized_stretch = " ".join(raw_stretch.lower().split())
+            if RESOLVED_STRETCH_RE.fullmatch(normalized_stretch) is None:
+                raise FontDownloadError(
+                    f"invalid font-stretch descriptor in stylesheet: {raw_stretch!r}"
+                )
+            stretch = normalized_stretch
+
         all_faces.append(
             ParsedCssFace(
                 subset=current_subset,
@@ -232,7 +291,8 @@ def _download_role_faces(
     role_name: FontRoleName,
     role: FontRoleSpec,
     *,
-    fetch: FetchBytesFn,
+    fetch_css: FetchBytesFn,
+    fetch_woff2_bytes: FetchBytesFn,
     allow_loopback: bool,
 ) -> list[DownloadedFace]:
     if not role.has_remote_sources:
@@ -246,13 +306,19 @@ def _download_role_faces(
             return seen_urls[url]
         if not is_allowed_font_url(url, allow_loopback=allow_loopback):
             raise FontDownloadError(f"font face URL is not on an allowlisted host: {url!r}")
-        raw = fetch(url, MAX_FONT_FILE_BYTES)
+        raw = fetch_woff2_bytes(url, MAX_FONT_FILE_BYTES)
         digest = verify_woff2_bytes(raw, source_url=url)
         seen_urls[url] = (digest, raw)
         return digest, raw
 
     if role.google_css is not None:
-        css_bytes = fetch(role.google_css, MAX_CSS_BYTES)
+        if not is_allowed_font_url(
+            role.google_css, allowed_hosts=GOOGLE_CSS_HOSTS, allow_loopback=allow_loopback
+        ):
+            raise FontDownloadError(
+                f"google_css URL is not on fonts.googleapis.com: {role.google_css!r}"
+            )
+        css_bytes = fetch_css(role.google_css, MAX_CSS_BYTES)
         css_text = css_bytes.decode("utf-8", errors="replace")
         parsed_faces = parse_google_fonts_css(
             css_text,
@@ -262,6 +328,11 @@ def _download_role_faces(
         if not parsed_faces:
             raise FontDownloadError(
                 f"no WOFF2 @font-face rules matched subsets {role.subsets!r} for role {role_name!r}"
+            )
+        if len(parsed_faces) > MAX_PARSED_FACES_PER_ROLE:
+            raise FontDownloadError(
+                f"stylesheet for role {role_name!r} declared too many faces "
+                f"({len(parsed_faces)} > {MAX_PARSED_FACES_PER_ROLE})"
             )
         for face in parsed_faces:
             digest, raw = fetch_woff2(face.url)
@@ -287,7 +358,7 @@ def _download_role_faces(
                 weight=str(face_spec.weight),
                 style=face_spec.style,
                 unicode_range=face_spec.unicode_range,
-                stretch=role.stretch,
+                stretch=None,
                 source_url=face_spec.url,
                 sha256=digest,
                 data=raw,
@@ -307,13 +378,27 @@ def download_fontset_faces(
 
     if fontset.delivery == "system":
         return []
-    fetcher: FetchBytesFn = (
+    css_fetcher: FetchBytesFn = (
         fetch_bytes
         if fetch_bytes is not None
         else (
             lambda url, limit: _default_fetch_bytes(
                 url,
                 limit,
+                allowed_hosts=GOOGLE_CSS_HOSTS,
+                allow_loopback=allow_loopback,
+                timeout_s=timeout_s,
+            )
+        )
+    )
+    woff2_fetcher: FetchBytesFn = (
+        fetch_bytes
+        if fetch_bytes is not None
+        else (
+            lambda url, limit: _default_fetch_bytes(
+                url,
+                limit,
+                allowed_hosts=ALLOWED_FONT_HOSTS,
                 allow_loopback=allow_loopback,
                 timeout_s=timeout_s,
             )
@@ -326,7 +411,8 @@ def download_fontset_faces(
             _download_role_faces(
                 role_name,
                 role,
-                fetch=fetcher,
+                fetch_css=css_fetcher,
+                fetch_woff2_bytes=woff2_fetcher,
                 allow_loopback=allow_loopback,
             )
         )

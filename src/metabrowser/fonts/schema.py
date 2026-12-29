@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, Self
@@ -30,6 +32,7 @@ from softschema.validate import parse_yaml_text
 
 FONTSET_CONTRACT_ID: Final = "metabrowser.fonts:Fontset/v1"
 FONTSET_MAX_BYTES: Final = 64 * 1024
+MANIFEST_MAX_BYTES: Final = 256 * 1024
 FONTSET_DATA_ROOT: Final = Path(__file__).resolve().parents[1] / "data/fontsets"
 BUILTIN_FONTSETS_DIR: Final = FONTSET_DATA_ROOT / "builtin"
 SCHEMA_PATH: Final = FONTSET_DATA_ROOT / "schemas/fontset-v1.schema.yaml"
@@ -45,7 +48,7 @@ LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::
 
 FONTSET_ID_PATTERN: Final = r"^[a-z0-9][a-z0-9-]{0,31}$"
 FONTSET_ID_RE: Final = re.compile(FONTSET_ID_PATTERN)
-FONT_WEIGHT_RANGE_PATTERN: Final = r"^[1-9][0-9]{2}(?: [1-9][0-9]{2})?$"
+FONT_WEIGHT_RANGE_PATTERN: Final = r"^(?:[1-9][0-9]{0,2}|1000)(?: (?:[1-9][0-9]{0,2}|1000))?$"
 FONT_WEIGHT_RANGE_RE: Final = re.compile(FONT_WEIGHT_RANGE_PATTERN)
 OPENTYPE_FEATURE_SETTINGS_PATTERN: Final = (
     r'^"[A-Za-z0-9 ]{4}" [0-9]+(?:, ?"[A-Za-z0-9 ]{4}" [0-9]+)*$'
@@ -53,10 +56,21 @@ OPENTYPE_FEATURE_SETTINGS_PATTERN: Final = (
 OPENTYPE_FEATURE_SETTINGS_RE: Final = re.compile(OPENTYPE_FEATURE_SETTINGS_PATTERN)
 FONT_STRETCH_PATTERN: Final = r"^(?:[5-9][0-9]|1[0-9]{2}|200)%$"
 FONT_STRETCH_RE: Final = re.compile(FONT_STRETCH_PATTERN)
+RESOLVED_STRETCH_PATTERN: Final = (
+    r"^(?:normal|ultra-condensed|extra-condensed|condensed|semi-condensed|"
+    r"semi-expanded|expanded|extra-expanded|ultra-expanded|"
+    r"(?:[5-9][0-9]|1[0-9]{2}|200)%(?: (?:[5-9][0-9]|1[0-9]{2}|200)%)?)$"
+)
+RESOLVED_STRETCH_RE: Final = re.compile(RESOLVED_STRETCH_PATTERN)
 LETTER_SPACING_PATTERN: Final = r"^(?:normal|-?(?:0|[0-9]+(?:\.[0-9]+)?)(?:em|px))$"
 LETTER_SPACING_RE: Final = re.compile(LETTER_SPACING_PATTERN)
 SUBSET_NAME_PATTERN: Final = r"^[a-z0-9][a-z0-9-]{0,31}$"
-UNICODE_RANGE_PATTERN: Final = r"^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,\s*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$"
+UNICODE_RANGE_PATTERN: Final = (
+    r"^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?"
+    r"(?:,[ \t]*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$"
+)
+UNICODE_RANGE_RE: Final = re.compile(UNICODE_RANGE_PATTERN)
+UNICODE_RANGE_MAX_CHARS: Final = 4096
 SHA256_HEX_PATTERN: Final = r"^[0-9a-f]{64}$"
 SHA256_HEX_RE: Final = re.compile(SHA256_HEX_PATTERN)
 _SAFE_FAMILY_RE: Final = re.compile(r"^[A-Za-z0-9 _'\",.-]{1,256}$")
@@ -85,13 +99,19 @@ def is_allowed_font_url(
 ) -> bool:
     """Return True when *url* targets an allowlisted font host over HTTPS (or loopback in tests)."""
 
-    parsed = urlparse(url)
+    if not url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
     host = (parsed.hostname or "").lower()
     if not host or parsed.username is not None or parsed.password is not None:
         return False
     if allow_loopback and host in LOOPBACK_HOSTS:
-        return parsed.scheme in {"http", "https"}
-    return parsed.scheme == "https" and host in allowed_hosts
+        return parsed.scheme in {"http", "https"} and (port is None or 1 <= port <= 65535)
+    return parsed.scheme == "https" and host in allowed_hosts and port in (None, 443)
 
 
 def _validate_font_url(url: str) -> str:
@@ -116,13 +136,19 @@ def _validate_google_css_url(url: str) -> str:
 def _validate_weight_range(value: str | int) -> str:
     text = str(value).strip()
     if FONT_WEIGHT_RANGE_RE.fullmatch(text) is None:
-        raise ValueError("weight must be an integer 100-900 or a range like '300 800'")
+        raise ValueError("weight must be an integer 1-1000 or a range like '300 800'")
     parts = [int(part) for part in text.split(" ")]
-    if any(part < 100 or part > 900 for part in parts):
-        raise ValueError("weight values must lie within 100..900")
+    if any(part < 1 or part > 1000 for part in parts):
+        raise ValueError("weight values must lie within 1..1000")
     if len(parts) == 2 and parts[0] > parts[1]:
         raise ValueError("weight range lower bound must not exceed upper bound")
     return text
+
+
+def _validate_no_control_chars(value: str) -> str:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("text must not contain control characters")
+    return value
 
 
 def _validate_safe_css_family(value: str) -> str:
@@ -358,8 +384,14 @@ class Fontset(FontsetSpec):
 
     softschema: SoftSchemaHeader = Field(default_factory=SoftSchemaHeader)
     id: Annotated[str, StringConstraints(pattern=FONTSET_ID_PATTERN)]
-    label: Annotated[str, StringConstraints(min_length=1, max_length=64)]
-    description: Annotated[str, StringConstraints(max_length=240)] = ""
+    label: Annotated[
+        str,
+        StringConstraints(min_length=1, max_length=64),
+        AfterValidator(_validate_no_control_chars),
+    ]
+    description: Annotated[
+        str, StringConstraints(max_length=240), AfterValidator(_validate_no_control_chars)
+    ] = ""
 
     def to_spec(self) -> FontsetSpec:
         """Extract the pure composable :class:`FontsetSpec` payload."""
@@ -385,8 +417,14 @@ class ResolvedFontFace(BaseModel):
     role: FontRoleName
     weight: WeightRangeStr
     style: Literal["normal", "italic"] = "normal"
-    unicode_range: str | None = None
-    stretch: str | None = None
+    unicode_range: (
+        Annotated[
+            str,
+            StringConstraints(max_length=UNICODE_RANGE_MAX_CHARS, pattern=UNICODE_RANGE_PATTERN),
+        ]
+        | None
+    ) = None
+    stretch: Annotated[str, StringConstraints(pattern=RESOLVED_STRETCH_PATTERN)] | None = None
     sha256: Annotated[str, StringConstraints(pattern=SHA256_HEX_PATTERN)]
     size_bytes: int = Field(ge=1)
     source_url: str = Field(min_length=8, max_length=2048)
@@ -442,14 +480,39 @@ def validate_fontset_text(
     return fontset, []
 
 
+def read_bounded_file_bytes(path: Path, max_bytes: int, *, nofollow: bool = False) -> bytes:
+    """Read at most *max_bytes* from regular file *path* using a single bounded descriptor."""
+
+    flags = os.O_RDONLY
+    if nofollow and hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{path.name!r} is not a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"file {path.name!r} exceeds maximum size ({max_bytes} bytes)")
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = os.read(fd, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    if len(data) > max_bytes:
+        raise ValueError(f"file {path.name!r} exceeds maximum size ({max_bytes} bytes)")
+    return data
+
+
 def parse_fontset_file(path: Path, *, allow_loopback: bool = False) -> Fontset:
     """Read, bound-check, and validate a local `.fontset.yml` or `.fontset.json` file."""
 
-    raw = path.read_bytes()
-    if len(raw) > FONTSET_MAX_BYTES:
-        raise ValueError(
-            f"fontset file {path.name!r} exceeds maximum size ({FONTSET_MAX_BYTES} bytes)"
-        )
+    raw = read_bounded_file_bytes(path, FONTSET_MAX_BYTES)
     return parse_fontset_text(raw.decode("utf-8-sig"), allow_loopback=allow_loopback)
 
 

@@ -25,7 +25,7 @@ $defs:
         type: string
       unicode_range:
         anyOf:
-        - pattern: ^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,\s*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$
+        - pattern: ^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,[ \t]*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$
           type: string
         - type: 'null'
         default: null
@@ -440,4 +440,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 9b890ac360d5f84396bf7c5a12080ce6dbc979a48b108169d8b202c33f444cee
+  schema_sha256: 97e7969449c5ec6e77b617c05c85a154793968d486be9ca05647617e564360d7
