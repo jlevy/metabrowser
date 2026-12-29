@@ -262,6 +262,12 @@ $defs:
         minimum: 0.7
         title: Inline Code Scale
         type: number
+      label_caps_scale:
+        default: 1.0
+        maximum: 1.15
+        minimum: 0.8
+        title: Label Caps Scale
+        type: number
       mono_block_px:
         default: 12.0
         maximum: 18.0
@@ -510,4 +516,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 29f302ecba02816a254d4d68085828d2c899372fe01227e249418e18f4d6738b
+  schema_sha256: 983781dc155deebe123b1af49251ed5aa9c7af812eac771e00a41ae31599c5e1

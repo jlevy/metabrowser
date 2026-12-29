@@ -387,6 +387,7 @@ def compile_fontset_css(
         f"  --body-font-size: {_fmt_num(s.body_px)}px;",
         f"  --nav-font-size: {_fmt_num(s.nav_px)}px;",
         f"  --ui-small-font-size: {_fmt_num(s.ui_small_px)}px;",
+        f"  --label-caps-scale: {_fmt_num(s.label_caps_scale)};",
         f"  --document-body-font-size: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-host-font-size-base: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-line-height-normal: {_fmt_num(s.prose_line_height)};",

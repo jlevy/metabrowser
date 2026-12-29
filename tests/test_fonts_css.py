@@ -49,6 +49,7 @@ def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() 
     assert "font-display: optional;" in css
     assert 'html[data-app-font="kpress"]' in css
     assert "--weight-normal: 400;" in css
+    assert "--label-caps-scale: 1;" in css
     assert "--mb-sans-light-weight: 410;" in css
     # KPress emits no custom H1-H6 rules so stock KPress heading styles remain untouched.
     assert ".kpress-prose h2" not in css
@@ -88,6 +89,7 @@ def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder
     assert "--mb-prose-bold-weight: 630;" in css
     assert "--mb-mono-body-weight: 410;" in css
     assert "--mb-mono-bold-weight: 680;" in css
+    assert "--label-caps-scale: 0.92;" in css
     assert "--kpress-line-height-normal: 1.6;" in css
     # Alternating roman / italic headings with small caps disabled.
     assert ".kpress-prose h1" in css

@@ -290,6 +290,7 @@ class FontSizesSpec(BaseModel):
     body_px: float = Field(default=14.0, ge=11.0, le=20.0)
     nav_px: float = Field(default=13.0, ge=10.0, le=18.0)
     ui_small_px: float = Field(default=12.0, ge=9.0, le=16.0)
+    label_caps_scale: float = Field(default=1.0, ge=0.80, le=1.15)
     page_title_px: float | None = Field(default=None, ge=14.0, le=36.0)
     doc_body_px: float = Field(default=15.0, ge=12.0, le=22.0)
     prose_line_height: float = Field(default=1.5, ge=1.2, le=2.0)
