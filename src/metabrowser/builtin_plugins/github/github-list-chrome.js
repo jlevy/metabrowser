@@ -6,6 +6,7 @@
 // capping (+N), stacked assignee avatars, comment/milestone/sub-issue cues, and truthful
 // empty-state descriptions.
 
+import { renderCommentTally } from "./entity-presentation.js";
 import { avatarUrl } from "./pull-page.js";
 
 /**
@@ -80,8 +81,6 @@ const STROKE =
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 /** @type {Readonly<Record<string, string>>} */
 const GLYPHS = Object.freeze({
-  messageSquare: // Lucide `message-square`
-    '<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
   milestone: // Lucide `milestone`
   `<svg ${STROKE}><path d="M12 13v8"/><path d="M12 3v3"/><path d="M4 6a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h13a2 2 0 0 0 1.152-.365l3.424-2.317a1 1 0 0 0 0-1.635l-3.424-2.318A2 2 0 0 0 17 6z"/></svg>`,
   listTodo: // Lucide `list-todo`
@@ -97,7 +96,7 @@ const parsedGlyphs = new Map();
  * Clone a cached Lucide glyph into *doc* (returns null in minimal DOM shims without DOMParser).
  *
  * @param {Document} doc
- * @param {"messageSquare" | "milestone" | "listTodo" | "LIST_CLEAR_GLYPH"} name
+ * @param {"milestone" | "listTodo" | "LIST_CLEAR_GLYPH"} name
  * @returns {Node | null}
  */
 function cloneGlyph(doc, name) {
@@ -807,6 +806,7 @@ export function renderAssigneeStack(host, assignees, doc) {
 
 /**
  * Render a muted tabular comment count badge with Lucide `message-square` glyph when `count > 0`.
+ * Delegates to the canonical `renderCommentTally` primitive in `entity-presentation.js`.
  *
  * @param {HTMLElement} host
  * @param {number} count
@@ -814,30 +814,7 @@ export function renderAssigneeStack(host, assignees, doc) {
  * @param {MetabrowserPublicSdk | null} mb
  */
 export function renderCommentCount(host, count, doc, mb) {
-  if (typeof count !== "number" || count <= 0) {
-    host.hidden = true;
-    host.replaceChildren();
-    return;
-  }
-  host.hidden = false;
-  const formatted = mb ? mb.formatInteger(count) : String(count);
-  host.setAttribute("aria-label", `${formatted} ${count === 1 ? "comment" : "comments"}`);
-  host.setAttribute("data-tip-text", `${formatted} ${count === 1 ? "comment" : "comments"}`);
-  /** @type {Node[]} */
-  const children = [];
-  const glyph = cloneGlyph(doc, "messageSquare");
-  if (glyph !== null) {
-    const icon = doc.createElement("span");
-    icon.className = "github-inline-meta-icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.append(glyph);
-    children.push(icon);
-  }
-  const num = doc.createElement("span");
-  num.className = "github-comment-count-num";
-  num.textContent = formatted;
-  children.push(num);
-  host.replaceChildren(...children);
+  renderCommentTally(host, count, { doc, mb, density: "overview" });
 }
 
 /**

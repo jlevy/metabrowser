@@ -14,12 +14,12 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { renderCommentTally } from "./entity-presentation.js";
 import {
   defaultListQuery,
   describeListEmptyState,
   formatListQueryParams,
   hasActiveListFilters,
-  renderCommentCount,
   renderListNavTotalLine,
 } from "./github-list-chrome.js";
 import {
@@ -1308,9 +1308,21 @@ export function mountIssuesPanel(container, ctx, mb) {
    * @typedef {{
    *   item: HTMLElement,
    *   link: HTMLAnchorElement,
-   *   sig: string,
+   *   top: HTMLElement,
+   *   iconNode: HTMLElement | null,
+   *   titleSpan: HTMLElement,
+   *   meta: HTMLElement,
+   *   numEl: HTMLElement,
+   *   authorEl: HTMLElement | null,
+   *   commentsEl: HTMLElement,
    *   ageEl: HTMLElement | null,
    *   ageEpoch: number | null,
+   *   sig: string,
+   *   state: import("./issue-state.js").IssueDisplayState | null,
+   *   titleText: string | null,
+   *   authorKey: string | null,
+   *   commentsCount: number | null,
+   *   stamp: string | null,
    * }} PaintedIssueRow
    */
   /** @type {Map<number, PaintedIssueRow>} */
@@ -1370,30 +1382,11 @@ export function mountIssuesPanel(container, ctx, mb) {
       }
       openIssueRow(row.number);
     });
-    item.append(link);
-    const rec = { item, link, sig: "", ageEl: null, ageEpoch: null };
-    paintRowContents(rec, row);
-    return rec;
-  }
 
-  /** @param {PaintedIssueRow} rec @param {Record<string, any>} row */
-  function paintRowContents(rec, row) {
-    const sig = rowSignature(row);
-    if (rec.sig === sig) {
-      return;
-    }
-    rec.sig = sig;
     const top = doc.createElement("div");
     top.className = "github-issues-row-top";
-    top.append(issueStateIcon(displayIssueState(row), { named: true }));
-
     const titleSpan = doc.createElement("span");
     titleSpan.className = "github-issues-row-title";
-    if (typeof mb.titleNodes === "function") {
-      titleSpan.append(...mb.titleNodes(row.title ?? ""));
-    } else {
-      titleSpan.textContent = row.title ?? "";
-    }
     top.append(titleSpan);
 
     const meta = doc.createElement("div");
@@ -1403,36 +1396,146 @@ export function mountIssuesPanel(container, ctx, mb) {
     numEl.textContent = `#${row.number}`;
     meta.append(numEl);
 
-    const authorName = row.actor?.name || row.actor?.login || "ghost";
-    if (typeof mb.actorIdentity === "function") {
-      meta.append(mb.actorIdentity(authorName, { avatar: avatarUrl(row.actor?.avatar_url) }));
-    } else {
-      const who = doc.createElement("span");
-      who.textContent = authorName;
-      meta.append(who);
-    }
-
     const commentsEl = doc.createElement("span");
     commentsEl.className = "github-comment-count";
-    renderCommentCount(commentsEl, row.comments_count ?? 0, doc, mb);
-    if (!commentsEl.hidden) {
-      meta.append(commentsEl);
+    commentsEl.hidden = true;
+
+    link.replaceChildren(top, meta);
+    item.append(link);
+    /** @type {PaintedIssueRow} */
+    const rec = {
+      item,
+      link,
+      top,
+      iconNode: null,
+      titleSpan,
+      meta,
+      numEl,
+      authorEl: null,
+      commentsEl,
+      ageEl: null,
+      ageEpoch: null,
+      sig: "",
+      state: null,
+      titleText: null,
+      authorKey: null,
+      commentsCount: null,
+      stamp: null,
+    };
+    paintRowContents(rec, row);
+    return rec;
+  }
+
+  /** @param {string} name @param {string | null} avatar */
+  function buildNavAuthorAvatar(name, avatar) {
+    if (typeof mb.actorIdentity === "function") {
+      const node = mb.actorIdentity(name, {
+        avatar,
+        iconOnly: true,
+        loading: "eager",
+        className: "github-issues-row-author",
+      });
+      node.setAttribute("data-tip-text", name);
+      return node;
+    }
+    const wrap = doc.createElement("span");
+    wrap.className = "actor-identity actor-identity-icon-only github-issues-row-author";
+    wrap.setAttribute("role", "img");
+    wrap.setAttribute("aria-label", name);
+    wrap.setAttribute("data-tip-text", name);
+    const box = doc.createElement("span");
+    box.className = "actor-avatar";
+    box.setAttribute("aria-hidden", "true");
+    wrap.append(box);
+    return wrap;
+  }
+
+  /** @param {PaintedIssueRow} rec @param {Record<string, any>} row */
+  function paintRowContents(rec, row) {
+    const sig = rowSignature(row);
+    if (rec.sig === sig) {
+      return;
+    }
+    rec.sig = sig;
+
+    const state = displayIssueState(row);
+    if (state !== rec.state) {
+      const nextIcon = issueStateIcon(state, { named: true });
+      if (rec.iconNode !== null) {
+        rec.top.insertBefore(nextIcon, rec.iconNode);
+        rec.iconNode.remove();
+      } else {
+        rec.top.insertBefore(nextIcon, rec.titleSpan);
+      }
+      rec.iconNode = nextIcon;
+      rec.state = state;
     }
 
-    const stamp = row.state === "closed" && row.closed_at ? row.closed_at : row.created_at;
-    const epoch = stamp ? Date.parse(stamp) / 1000 : Number.NaN;
-    if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
-      const age = mb.ageLabel(epoch);
-      age.className = `${age.className} github-issues-row-age`.trim();
-      meta.append(age);
-      rec.ageEl = age;
-      rec.ageEpoch = epoch;
-    } else {
-      rec.ageEl = null;
-      rec.ageEpoch = null;
+    const title = typeof row.title === "string" ? row.title : "";
+    if (title !== rec.titleText) {
+      if (typeof mb.titleNodes === "function") {
+        rec.titleSpan.replaceChildren(...mb.titleNodes(title));
+      } else {
+        rec.titleSpan.textContent = title;
+      }
+      rec.titleText = title;
     }
 
-    rec.link.replaceChildren(top, meta);
+    const authorName = row.actor?.name || row.actor?.login || "ghost";
+    const avatar = avatarUrl(row.actor?.avatar_url);
+    const authorKey = `${authorName}\0${avatar ?? ""}`;
+    if (authorKey !== rec.authorKey) {
+      const nextAuthor = buildNavAuthorAvatar(authorName, avatar);
+      if (rec.authorEl !== null) {
+        rec.meta.insertBefore(nextAuthor, rec.authorEl);
+        rec.authorEl.remove();
+      } else {
+        rec.meta.insertBefore(nextAuthor, rec.numEl.nextSibling);
+      }
+      rec.authorEl = nextAuthor;
+      rec.authorKey = authorKey;
+    }
+
+    const commentsCount =
+      typeof row.comments_count === "number" &&
+      Number.isFinite(row.comments_count) &&
+      row.comments_count > 0
+        ? Math.trunc(row.comments_count)
+        : 0;
+    if (commentsCount !== rec.commentsCount) {
+      const shown = renderCommentTally(rec.commentsEl, commentsCount, {
+        doc,
+        mb,
+        density: "nav",
+      });
+      if (shown) {
+        if (rec.commentsEl.parentNode !== rec.meta) {
+          const afterAuthor = rec.authorEl ? rec.authorEl.nextSibling : rec.numEl.nextSibling;
+          rec.meta.insertBefore(rec.commentsEl, afterAuthor);
+        }
+      } else if (rec.commentsEl.parentNode !== null) {
+        rec.commentsEl.remove();
+      }
+      rec.commentsCount = commentsCount;
+    }
+
+    const stamp = row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? "");
+    if (stamp !== rec.stamp) {
+      if (rec.ageEl !== null) {
+        rec.ageEl.remove();
+        rec.ageEl = null;
+        rec.ageEpoch = null;
+      }
+      const epoch = stamp ? Date.parse(stamp) / 1000 : Number.NaN;
+      if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
+        const age = mb.ageLabel(epoch);
+        age.className = `${age.className} github-issues-row-age`.trim();
+        rec.meta.append(age);
+        rec.ageEl = age;
+        rec.ageEpoch = epoch;
+      }
+      rec.stamp = stamp;
+    }
   }
 
   function syncSelectionMarks() {

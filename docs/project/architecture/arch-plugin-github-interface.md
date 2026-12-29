@@ -63,18 +63,19 @@ tabs, nor as the age ticks, or a rate limit’s hold begins or lifts.
 Otherwise it is decided in every state: the row of ages begins with the state’s badge,
 as wide as the widest state, then an open pull request’s readiness badge, as wide as the
 widest verdict, or its glyph alone in a narrow row
-([A Pull Request’s Readiness](#a-pull-requests-readiness)), then “Opened”, the ages, and
-Browse code, and ends in the stack chip’s slot (see native stack navigation below), one
-line at a chip’s height whose ages are cut short at their end, the links after them
-whole down to 420 px, or 560 px beside two stacks’ chips, below which they are clipped
-at the row’s end; a pull request with labels has a row of them directly below the row of
-ages, one line at a label’s height, and one with none has no labels row and no gap for
-it; the author’s row is one line with the author and the sentence, followed by a
-progress or connectivity note when needed; where that row has no room left, the note
-leaves it first, whole, and then the sentence is cut short at its end, the action first
-and then the author, never moved or wrapped; the branches have the line under it to
-themselves, one line in every state, their names cut short rather than wrapping it; and
-a cold page keeps every row, empty, at its height.
+([A Pull Request’s Readiness](#a-pull-requests-readiness)), then “Opened”, the ages, the
+canonical `[💬 N comments]` conversation anchor (`createDetailCommentAnchor` in
+`entity-presentation.js`), and Browse code, and ends in the stack chip’s slot (see
+native stack navigation below), one line at a chip’s height whose ages are cut short at
+their end, the links after them whole down to 420 px, or 560 px beside two stacks’
+chips, below which they are clipped at the row’s end; a pull request with labels has a
+row of them directly below the row of ages, one line at a label’s height, and one with
+none has no labels row and no gap for it; the author’s row is one line with the author
+and the sentence, followed by a progress or connectivity note when needed; where that
+row has no room left, the note leaves it first, whole, and then the sentence is cut
+short at its end, the action first and then the author, never moved or wrapped; the
+branches have the line under it to themselves, one line in every state, their names cut
+short rather than wrapping it; and a cold page keeps every row, empty, at its height.
 The notice is muted after a muted dot, at the sentence’s size.
 In steady state the author’s row ends with the author’s sentence.
 The navigation’s Refresh tooltip reports when the displayed record was fetched and shows
@@ -1068,15 +1069,59 @@ read each surface’s computed weight in Chrome.
 
 ### One Order for a Pull Request’s Fields
 
-The Pulls sidebar shows the state icon and wrapping title, then a muted dot and the
-author’s avatar. The summary line puts the change toggle and age on the left and the
-readiness glyph and bold PR number on the right.
+The Pulls sidebar shows the state icon and wrapping title, then a muted dot, the
+author’s avatar (icon-only, with no visible full name), and the compact comment tally
+(`[💬 N]` via `renderCommentTally`, shown whenever `comments_count > 0` and hidden when
+zero). The summary line puts the change toggle and age on the left and the readiness
+glyph and bold PR number on the right.
 
 The stack menu, the expanded Pulls list on Stack Overview, and Guided Review references
 have more room. After the state icon, they show the title, stack position when
 applicable, and author, followed by readiness when available and the PR number.
 The readiness glyph and number align to the right on the last wrapped line.
 All four surfaces use `stackMemberRow` in `stack-member-row.js`.
+
+### Unified Issue and Pull Request Presentation Across Densities
+
+`builtin_plugins/github/entity-presentation.js` owns the canonical
+`GitHubEntityDescriptor` (`describeGitHubEntity`), `pullCommentsCount`,
+`pullCommentBreakdown`, `formatCommentBreakdown`, and the shared `renderCommentTally` /
+`createCommentTallyElement` / `createDetailCommentAnchor` primitives so Issues and Pull
+Requests present one coherent vocabulary at every density
+(`tests/test_github_entity_presentation.py` holds the contract):
+
+- **Faithful discussion comment counts (`pullCommentsCount`).** Issues report
+  `comments_count` (or `record.comments.length`). Pull Requests report total discussion
+  comments matching GitHub GraphQL `totalCommentsCount`:
+  `issue_comments.length + review_comments.length + nonEmptyReviewBodies` (falling back
+  to the catalog’s `comments_count` during core preview).
+  Empty-body wrapper `Review` records are never counted as raw `len(reviews)`; reviews
+  surface strictly as semantic verdict indicators (`Approved`, `Changes requested`,
+  `Review required` on `/pulls`; header readiness and per-reviewer verdicts in
+  `metadata-rail.js` on `/pull/<n>`). When multiple GitHub discussion object types
+  contribute to a loaded pull request’s total, `formatCommentBreakdown` names them in
+  `aria-label` and `data-tip-text` (for example,
+  `5 comments (2 conversation, 2 inline review, 1 review summary)`).
+- **Per-density zero and label policy (`DENSITY_COMMENT_POLICY`).**
+  - **Compact nav (`nav`), overview wide rows (`overview`), sticky scroll bars
+    (`sticky`), and event rows (`event`):** `showZero: false`, `verbose: false` — render
+    the Lucide `message-square` glyph plus a tabular numeral (`[💬 N]`) only when
+    `N > 0`, hidden when `N === 0`.
+  - **Full detail page headers (`detail` on `/issue/<n>` and `/pull/<n>`):**
+    `showZero: true`, `verbose: true` — always render `[💬 0 comments]`, `[💬 1 comment]`,
+    or `[💬 N comments]` in `OpenedRow` alongside the ages and before `Browse code` and
+    stack chips, wired as a smooth-scroll conversation anchor (on `/pull/<n>`, switching
+    to the `Conversation` tab first when invoked from `Changes`, `Commits`, `Checks`,
+    `Docs`, or `Guided Review`).
+- **Avatar-only compact nav rows (`issues-panel.js` and `pulls-panel.js`).** Both
+  sidebar lists show only the author’s profile icon (never a visible full name, keeping
+  the full name in tooltips / accessible row names, overview wide rows, and detail
+  headers), followed immediately by `[💬 N]` when `N > 0`, and update the tally in place
+  when `comments_count` changes without rebuilding the avatar `<img>` node.
+- **Sticky scroll bars (`stickyHeaderBar` in `github-ui.js`).** Both `/issue/<n>` and
+  `/pull/<n>` mount compact `[💬 N]` via
+  `createCommentTallyElement(..., { density: "sticky" })` in `.github-sticky-subtitle`
+  (hidden when `N === 0`).
 
 ### Authors Follow Pull Requests
 

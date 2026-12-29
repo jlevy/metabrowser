@@ -6,6 +6,7 @@
 // (`mb.mountViewHeaderFrame`) on `mb.objects.mountList`, using the shared faceted filter,
 // search, sort, and density toolbar (`github-list-chrome.js`).
 
+import { describeGitHubEntity, renderCommentTally } from "./entity-presentation.js";
 import {
   createListPageShell,
   createListStateTabs,
@@ -19,13 +20,12 @@ import {
   parseListQueryFromSearch,
   partitionRowLabels,
   renderAssigneeStack,
-  renderCommentCount,
   renderListHeaderLine,
   renderListPageEmpty,
   renderMilestonePill,
   renderSubIssuesCue,
 } from "./github-list-chrome.js";
-import { displayIssueState, ISSUE_STATES, issueStateIcon } from "./issue-state.js";
+import { issueStateIcon } from "./issue-state.js";
 import {
   createIssuesController,
   getActiveIssuesPanel,
@@ -33,19 +33,12 @@ import {
   issuesRequest,
   subscribeActiveIssuesPanel,
 } from "./issues-panel.js";
-import {
-  avatarUrl,
-  isPlainClick,
-  labelChip,
-  labelColorProperties,
-  tipWhenCut,
-} from "./pull-page.js";
+import { isPlainClick, labelChip, tipWhenCut } from "./pull-page.js";
 import { repositoryName } from "./pulls-panel.js";
 
 const VALID_ISSUE_STATES = new Set(["open", "closed"]);
 const VALID_FILTERS = new Set(["open", "closed", "all"]);
 const SAFE_ISSUE_HREF_RE = /^\/issue\/[1-9][0-9]{0,9}(?:$|[?#])/;
-const ISSUE_TYPE_COLOR_RE = /^[a-z][a-z0-9_-]{0,31}$/i;
 const AGE_RETELL_MS = 60_000;
 
 /** @param {unknown} rawHref @param {number} number */
@@ -83,11 +76,6 @@ function safeIssueHref(rawHref, number) {
  * }} IssueWideRowDescription
  */
 
-/** @param {unknown} value */
-function nonEmptyString(value) {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 /**
  * Strict normalizer registered for the `issue` object type on `mb.objects`.
  *
@@ -124,101 +112,26 @@ export function normalizeIssueObject(raw) {
  * @returns {IssueWideRowDescription}
  */
 export function describeIssueWideRow(object, ctx = {}) {
-  const state = displayIssueState(object);
-  const actor = object.actor && typeof object.actor === "object" ? object.actor : null;
-  const login = nonEmptyString(actor?.login);
-  const name = nonEmptyString(actor?.name) ?? login ?? "ghost";
-
-  const rawLabels = Array.isArray(object.labels) ? object.labels : [];
-  const labels = rawLabels.flatMap((entry) => {
-    const labelName =
-      typeof entry === "string"
-        ? entry
-        : entry && typeof entry === "object" && typeof entry.name === "string"
-          ? entry.name
-          : null;
-    if (!labelName) {
-      return [];
-    }
-    const rawColor =
-      entry && typeof entry === "object" && typeof entry.color === "string" ? entry.color : null;
-    const color =
-      rawColor !== null && /^[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toLowerCase() : null;
-    const tip =
-      entry && typeof entry === "object" && typeof entry.description === "string"
-        ? entry.description
-        : null;
-    return [
-      {
-        name: labelName,
-        color,
-        style: color !== null ? labelColorProperties(color) : null,
-        tip,
-      },
-    ];
-  });
-
-  const rawType =
-    object.issue_type && typeof object.issue_type === "object" ? object.issue_type : null;
-  const rawTypeColor =
-    rawType && typeof rawType.color === "string" && ISSUE_TYPE_COLOR_RE.test(rawType.color)
-      ? rawType.color.toLowerCase()
-      : null;
-  const issueType =
-    rawType && typeof rawType.name === "string" && rawType.name.length > 0
-      ? {
-          name: rawType.name,
-          color: rawTypeColor,
-          description: typeof rawType.description === "string" ? rawType.description : null,
-        }
-      : null;
-
-  const rawMilestone =
-    object.milestone && typeof object.milestone === "object" ? object.milestone : null;
-  const milestone = nonEmptyString(rawMilestone?.title);
-
-  const rawSub =
-    object.sub_issues && typeof object.sub_issues === "object" ? object.sub_issues : null;
-  const subIssues =
-    rawSub && typeof rawSub.total === "number" && rawSub.total > 0
-      ? {
-          total: rawSub.total,
-          completed: typeof rawSub.completed === "number" ? rawSub.completed : 0,
-          percent_completed:
-            typeof rawSub.percent_completed === "number" ? rawSub.percent_completed : 0,
-        }
-      : null;
-
+  const entity = describeGitHubEntity("issue", object);
+  const state = /** @type {import("./issue-state.js").IssueDisplayState} */ (entity.displayState);
   const isClosed = state !== "open";
   const ageTimestamp =
-    isClosed && typeof object.closed_at === "string"
-      ? object.closed_at
-      : typeof object.created_at === "string"
-        ? object.created_at
-        : typeof object.updated_at === "string"
-          ? object.updated_at
-          : null;
+    isClosed && entity.closedAt !== null ? entity.closedAt : (entity.createdAt ?? entity.updatedAt);
 
   return {
-    number: object.number,
-    href: safeIssueHref(object.href, object.number),
+    number: entity.number,
+    href: entity.href,
     state,
-    stateLabel: ISSUE_STATES[state].label,
-    title: typeof object.title === "string" ? object.title : "",
-    author: {
-      name,
-      login,
-      avatarUrl: avatarUrl(actor?.avatar_url),
-      isBot: actor?.is_bot === true,
-      contributorId: nonEmptyString(actor?.contributor_id),
-    },
-    issueType,
-    labels,
-    assignees: Array.isArray(object.assignees) ? object.assignees : [],
-    milestone,
-    subIssues,
-    commentsCount: typeof object.comments_count === "number" ? object.comments_count : 0,
-    reactionsCount: typeof object.reactions_count === "number" ? object.reactions_count : 0,
+    stateLabel: entity.stateLabel,
+    title: entity.title,
+    author: entity.author,
+    issueType: entity.issueType,
+    labels: entity.labels,
+    assignees: entity.assignees,
+    milestone: entity.milestone,
+    subIssues: entity.subIssues,
+    commentsCount: entity.commentsCount,
+    reactionsCount: entity.reactionsCount,
     ageTimestamp,
     ageVerb: isClosed ? "closed" : "opened",
     density: ctx.density === "compact" ? "compact" : "default",
@@ -419,7 +332,7 @@ export function paintIssueWideRow(frame, initial, mb) {
 
     if (desc.commentsCount !== lastComments) {
       lastComments = desc.commentsCount;
-      renderCommentCount(commentsHost, desc.commentsCount, doc, mb);
+      renderCommentTally(commentsHost, desc.commentsCount, { doc, mb, density: "overview" });
     }
   }
 
