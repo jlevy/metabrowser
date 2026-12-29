@@ -1366,6 +1366,39 @@ export function createFileState(change, patch, api, body, unfold = false, gaps =
 }
 
 /**
+ * Compute the digit budget for a file body's line-number gutter (minimum 4, expanding
+ * automatically for 5+ digit files so leading digits never crowd the add/del bar; mb-3fot).
+ *
+ * @param {FileViewState} state
+ * @returns {number}
+ */
+export function lineNumberDigits(state) {
+  let maxLine = 0;
+  for (const hunk of state.renderModel.hunks) {
+    const oldEnd = (hunk.oldStart ?? 0) + Math.max(0, (hunk.oldCount ?? 0) - 1);
+    const newEnd = (hunk.newStart ?? 0) + Math.max(0, (hunk.newCount ?? 0) - 1);
+    if (oldEnd > maxLine) {
+      maxLine = oldEnd;
+    }
+    if (newEnd > maxLine) {
+      maxLine = newEnd;
+    }
+    for (const line of hunk.lines) {
+      if (line.oldNumber !== null && line.oldNumber > maxLine) {
+        maxLine = line.oldNumber;
+      }
+      if (line.newNumber !== null && line.newNumber > maxLine) {
+        maxLine = line.newNumber;
+      }
+    }
+  }
+  if (state.full.rows !== null && state.full.rows.length > maxLine) {
+    maxLine = state.full.rows.length;
+  }
+  return Math.max(4, String(maxLine).length);
+}
+
+/**
  * Render one active projection from cached source and token facts.
  * @param {FileViewState} state
  * @param {Projection} layout
@@ -1382,6 +1415,7 @@ export function renderFileBody(state, layout) {
     "diffMount:fileProjection",
     () => {
       state.body.replaceChildren();
+      state.body.style?.setProperty?.("--diff-line-number-digits", String(lineNumberDigits(state)));
       state.textHosts = [];
       state.drawn = layout;
       if (state.gapLines.refused) {

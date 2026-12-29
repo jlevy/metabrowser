@@ -74,6 +74,13 @@ const HTML = `<!doctype html>
   </section>
   <div class="metabrowser-diff-host card">
     <div class="diff-file-bar" id="diff-bar"><span class="diff-file-lead"><span class="diff-file-toggle"><span class="diff-file-kind">M</span><span class="diff-file-path">src/my_app_gpy.js</span></span><span class="diff-file-facts"><span class="diff-stat-add">+1</span><span class="diff-stat-del">-2</span></span></span><button class="diff-file-view">View file</button></div>
+    <div class="diff-hunk diff-hunk-unified" id="diff-gutter-4">
+      <div class="diff-line diff-line-add"><span class="diff-line-number" id="dnum-3">615</span><span class="diff-line-number">615</span><span class="diff-line-marker">+</span><span class="diff-line-text">three digits</span></div>
+      <div class="diff-line diff-line-del"><span class="diff-line-number" id="dnum-4">9909</span><span class="diff-line-number">9909</span><span class="diff-line-marker">-</span><span class="diff-line-text">four digits</span></div>
+    </div>
+    <div class="diff-hunk diff-hunk-unified" id="diff-gutter-5" style="--diff-line-number-digits: 5;">
+      <div class="diff-line diff-line-del"><span class="diff-line-number" id="dnum-5">10480</span><span class="diff-line-number">10578</span><span class="diff-line-marker">-</span><span class="diff-line-text">five digits</span></div>
+    </div>
   </div>
 
   <div class="event-log-row-head" style="width: 800px"><span class="event-log-chevron"></span><span class="file-header-badge event-log-kind" id="ev-kind">span</span></div>
@@ -540,6 +547,20 @@ const PROBE = `(() => {
           }),
         );
       })(),
+      diffGutters: ["dnum-3", "dnum-4", "dnum-5"].map((id) => {
+        const cell = document.getElementById(id);
+        const br = cell.getBoundingClientRect();
+        const borderLeft = parseFloat(getComputedStyle(cell).borderLeftWidth);
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const tr = range.getBoundingClientRect();
+        return {
+          id,
+          borderLeft,
+          leftClearance: +(tr.left - (br.left + borderLeft)).toFixed(2),
+          rightClearance: +(br.right - tr.right).toFixed(2),
+        };
+      }),
       wrappedButtons: ["ctrl-btn-wrap", "ctrl-btn-wrap-tall", "guide-prev-wrap", "guide-next-wrap"].map((id) => {
         const el = document.getElementById(id);
         const br = el.getBoundingClientRect();
@@ -845,6 +866,17 @@ try {
         26,
         `${label} .btn.event-log-more height must stay 26px`,
       );
+      for (const dg of m.tiers.diffGutters) {
+        assert.equal(dg.borderLeft, 3, `${label} ${dg.id}: add/del gutter bar width`);
+        assert(
+          dg.leftClearance >= 7.0,
+          `${label} ${dg.id}: line number left clearance ${dg.leftClearance}px < 7.0px`,
+        );
+        assert(
+          dg.rightClearance >= 7.0,
+          `${label} ${dg.id}: line number right clearance ${dg.rightClearance}px < 7.0px`,
+        );
+      }
       for (const wb of m.tiers.wrappedButtons) {
         assert(
           wb.outerH > 26,
