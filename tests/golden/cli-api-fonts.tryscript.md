@@ -60,7 +60,7 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/noto.css -C ser
 $ grep -E '^(api:|status:|/\* Compiled|  --font-mono-features:|  --weight-medium:)' noto.css.out
 api: /api/fonts/fontsets/noto.css
 status: 200
-/* Compiled fontset: noto (Noto) */
+/* Compiled fontset: noto */
   --weight-medium: 520;
   --font-mono-features: "liga" 0, "calt" 0, "ss01" 1;
 ? 0
