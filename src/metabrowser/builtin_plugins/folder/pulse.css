@@ -845,8 +845,13 @@ a.pulse-commit-bracket--stack:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-block: 4px;
-  text-box: var(--text-box-trim);
+}
+
+@supports (text-box: trim-both ex alphabetic) {
+  .repo-pulse-activity-title {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 
 .pulse-digest-ref-slot {

@@ -1241,6 +1241,7 @@
   display: inline-block;
   width: 1em;
   height: auto;
+  white-space: nowrap;
 }
 .github-pull-title > .github-pull-state-icon::before,
 .github-pull-title > .github-issue-state-icon::before {
@@ -1383,6 +1384,11 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* Joined segmented groups draw `--chip-border` on the outer `.chip-group` pill, so their
+   chips stay `var(--chip-height) - 2 * var(--chip-border)` inside it (`static/styles.css`). */
+.github-pulls-filters .chip-group:not([data-layout="wrap"], [data-fit="wrap"]) > .chip {
+  min-block-size: calc(var(--chip-height) - 2 * var(--chip-border));
+}
 /* In the navigation's toolbar slot the filters are a toolbar row (`.nav-toolbar-row` in
    static/styles.css), which lays them out and wraps them in a narrow pane; the slot
    supplies the inset, the rule, and the background. The chips keep their words on one
@@ -1394,6 +1400,11 @@
 }
 .github-pulls-filters:where(.nav-toolbar > *) .chip {
   white-space: nowrap;
+}
+.github-pulls-filters:where(.nav-toolbar > *)
+  .chip-group:not([data-layout="wrap"], [data-fit="wrap"])
+  > .chip {
+  block-size: calc(var(--chip-height) - 2 * var(--chip-border));
 }
 /* The count and the connection are the shell's navigation metadata line (`.nav-metadata`
    in static/styles.css), which owns their box, type, and spacing: two lines of one band
@@ -1863,8 +1874,12 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-box: var(--text-box-trim);
-  padding-block: 4px;
+}
+@supports (text-box: trim-both ex alphabetic) {
+  .github-pull-stack-trigger > .github-pull-stack-position {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 /* Another stack named in a badge: the Layers glyph before its number, at the text's
    size, so the number never reads as the row's own pull request number. */
@@ -2242,6 +2257,7 @@
 .github-pull-guide-position {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+  text-box: var(--text-box-trim);
 }
 .github-pull-guide-steps {
   margin: 0;
@@ -2362,6 +2378,9 @@
   flex: none;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
+}
+.github-pull-guide-arrow-label {
+  text-box: var(--text-box-trim);
 }
 .github-pull-guide-pager {
   display: flex;
@@ -3123,6 +3142,10 @@
   display: none;
 }
 
+.github-rail-narrow-summary > .companion-rail-heading {
+  text-box: var(--text-box-trim-caps);
+}
+
 .github-rail-narrow-summary:hover > .companion-rail-heading {
   color: var(--text);
 }
@@ -3139,6 +3162,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--label-font-size);
+}
+
+@supports (text-box: trim-both ex alphabetic) {
+  .github-rail-narrow-summary > .github-rail-narrow-summary-bits {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 
 /* Compact wrapping grid when expanded on narrow panes so metadata stays scannable above

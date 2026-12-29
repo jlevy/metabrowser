@@ -2030,10 +2030,12 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.header-home-name:not(:has(> .header-revision)),
-.header-home-name:has(> .header-revision) > :is(.path, .header-revision) {
-  padding-block: 4px;
-  text-box: var(--text-box-trim);
+@supports (text-box: trim-both ex alphabetic) {
+  .header-home-name:not(:has(> .header-revision)),
+  .header-home-name:has(> .header-revision) > :is(.path, .header-revision) {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 .header-path:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -2432,8 +2434,9 @@ summary {
    draws: Lucide chevrons-up-down while closed, chevrons-down-up while open
    (docs/design-system.md, "Fold Expanders"). It is not the registry's chevron, which
    turns for a row's disclosure: a fold opens lines in place, above and below its bar.
-   The primitive draws the glyph, so a fold's markup holds only its words; the state is
-   a button's aria-expanded or a native summary's details[open]. The glyph is the
+   The primitive draws the glyph, so a fold's markup wraps its words in a direct `<span>`
+   child (giving `.fold-expander > span` a block container for `--text-box-trim`); the state
+   is a button's aria-expanded or a native summary's details[open]. The glyph is the
    chevron's size and weight, muted at rest and in the text's ink under the pointer or
    the focus ring, and it swaps at once: only the group a fold opens travels. */
 .fold-expander {
@@ -4564,7 +4567,6 @@ html[data-prose-font="sans"] .kpress-prose h2,
 /* A tab that is an address: a link, so back, forward, and open in a new tab work.
    What a <button> gets from the browser is stated here, so the two are the same tab. */
 a.tab-btn {
-  line-height: normal;
   text-align: center;
   text-decoration: none;
 }
@@ -5442,7 +5444,7 @@ a.tab-btn {
    stack's label is. */
 .tree-section-heading {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   padding: 6px 12px 2px;
 }
 .tree-section-label {
@@ -5561,11 +5563,14 @@ a.tab-btn {
 .view-header-eyebrow > .file-header-path {
   font-weight: var(--weight-normal);
 }
-.view-header-eyebrow
-  > .file-header-path
-  > :is(.folder-crumb, .folder-crumb-sep, .file-header-root, .file-header-mirror) {
-  padding-block: 4px;
-  text-box: var(--text-box-trim);
+@supports (text-box: trim-both ex alphabetic) {
+  .view-header-eyebrow
+    > .file-header-path
+    > :is(.folder-crumb, .folder-crumb-sep, .file-header-root),
+  .view-header-eyebrow > .file-header-path > .file-header-mirror > .file-header-mirror-text {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 /* Copy path, at the eyebrow's end: the Up control's size, and none of the title's
    row, which in a narrow pane is the title's only room. */
@@ -5600,6 +5605,7 @@ a.tab-btn {
   height: auto;
   font-size: var(--page-title-font-size);
   line-height: var(--page-title-line-height);
+  white-space: nowrap;
 }
 .view-header-icon.file-identity-icon::before {
   content: "\200b";
@@ -8002,6 +8008,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   width: var(--tree-icon-slot);
   height: auto;
   color: var(--viz-text-muted);
+  white-space: nowrap;
 }
 .link-card-mark::before {
   content: "\200b";

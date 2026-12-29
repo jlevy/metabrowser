@@ -602,8 +602,21 @@ async function runDomMountChecks(issuePage, sdkMb) {
   const headerEl = container.querySelector(".github-pull-header");
   assert.match(headerEl.textContent, /Catalog seeded title/);
   assert.equal(headerEl.classList.contains("github-pull-cold"), true);
+  const titleRowCold = headerEl.querySelector(".github-pull-title-row");
+  const counterpartCold = titleRowCold?.querySelector(".view-header-end");
+  assert.ok(titleRowCold && counterpartCold, "cold header mounts counterpart inside title row");
 
   await handle.ready;
+  assert.equal(
+    headerEl.querySelector(".github-pull-title-row"),
+    titleRowCold,
+    "loaded header paint must reuse the same .github-pull-title-row node",
+  );
+  assert.equal(
+    titleRowCold.querySelector(".view-header-end"),
+    counterpartCold,
+    "loaded header paint must keep counterpartCorner mounted without detaching it",
+  );
   // Before issue-markdown resolves, every unrendered text slot carries `.chrome-prose` and
   // renders its plain fallback in a `<div>` (not `<pre>`) so it inherits `--prose-sans-font`.
   const initialPlainNodes = container.querySelectorAll(".github-pull-plain");
@@ -670,6 +683,11 @@ async function runDomMountChecks(issuePage, sdkMb) {
     await new Promise((r) => setImmediate(r));
   }
   assert.equal(diagramDisposed, diagramsBefore304, "revision change must dispose prior diagrams");
+  assert.equal(
+    headerEl.querySelector(".github-pull-title-row"),
+    titleRowCold,
+    "refresh paint must keep the persistent .github-pull-title-row wrapper",
+  );
 
   // Unmount disposes remaining Mermaid diagrams cleanly.
   const totalCreated = diagramCreated;

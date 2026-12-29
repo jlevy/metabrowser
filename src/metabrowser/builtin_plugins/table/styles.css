@@ -96,8 +96,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-block: 4px;
-  text-box: var(--text-box-trim);
+}
+@supports (text-box: trim-both ex alphabetic) {
+  .table-chip-label {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
 }
 .table-chip-remove {
   display: inline-flex;

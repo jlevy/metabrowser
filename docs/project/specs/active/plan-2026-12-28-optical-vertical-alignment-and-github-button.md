@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (bead `mb-fs7w`)
+**Status:** Implemented (beads `mb-fs7w`, `mb-pkkb`; tentative open-question defaults
+tracked in `mb-ykf7`)
 
 ## Overview
 
@@ -651,7 +652,7 @@ modifies its behavior so the design system never drifts from implementation:
 
 ### Phase 1: Self-Centered SVGs, View on GitHub Ink and Header Alignment, and Issue Header Fix
 
-- [ ] Normalize `viewBox` origins on the nine off-center SVGs (`folder`, `folderDot`,
+- [x] Normalize `viewBox` origins on the nine off-center SVGs (`folder`, `folderDot`,
   `folderGit2`, `github`, `star`, `serif`, `checkCheck`, `messageSquare`, and the chip
   check CSS mask in `static/styles.css`), fix `_svg_markup_for_entry`’s JSDoc match on
   `milestone` and refresh `milestone`’s `ink_bounds`, wire per-kind `viewBox` through
@@ -660,22 +661,22 @@ modifies its behavior so the design system never drifts from implementation:
   regenerate `docs/design-system-icons.md` tables, and tighten
   `test_drawn_svg_ink_bounds_match_catalog_and_stay_centered` to `<= 0.15` viewBox
   units.
-- [ ] Raise `.counterpart-open` ink to `var(--text)` (documented exception), confirm
+- [x] Raise `.counterpart-open` ink to `var(--text)` (documented exception), confirm
   `.counterpart-more` chevron ink per Open Question 2, and remove `.counterpart-mark`
   from the blanket `-1 px` translate rule so both glyphs sit at `0.00 px` inside
   `.counterpart-group`.
-- [ ] Align `.view-header-heading`, `.view-header-icon`, `.view-header-title-group`,
+- [x] Align `.view-header-heading`, `.view-header-icon`, `.view-header-title-group`,
   `.view-header-end`, `.git-commit-title-row`, and `.github-pull-title-row` onto the
   title’s x-height centerline (`align-items: first baseline`, zero-width strut, and
   `vertical-align: middle` for leading icons; title font metrics and
   `vertical-align: middle` for `.view-header-end`), and wrap `issue-page.js`’s
   `[heading, counterpartCorner]` in `.github-pull-title-row`.
-- [ ] Update `tests/test_view_header_chrome.py` and `tests/dom/view-header-chrome.mjs`
+- [x] Update `tests/test_view_header_chrome.py` and `tests/dom/view-header-chrome.mjs`
   to verify `.counterpart-open` `--text` ink, `|btnMid - lastExMid| <= 0.5 px`,
   `|iconInkMid - firstExMid| <= 0.5 px`, `|btnMid - iconInkMid| <= 0.5 px` on
   single-line headers, and `|markInkMid - btnMid| <= 0.25 px` and
   `|chevInkMid - btnMid| <= 0.25 px` across both themes and font sets.
-- [ ] Update `docs/design-system.md`
+- [x] Update `docs/design-system.md`
   ([View Headers](../../../design-system.md#view-headers),
   [Page Headers](../../../design-system.md#page-headers),
   [View on GitHub](../../../design-system.md#view-on-github),
@@ -685,7 +686,7 @@ modifies its behavior so the design system never drifts from implementation:
 
 ### Phase 2: Unified `ex`-Centerline Contract Across All Controls, Outside-Button Icons, and Gates
 
-- [ ] Define `--text-box-trim` (`trim-both ex alphabetic`) and `--text-box-trim-caps`
+- [x] Define `--text-box-trim` (`trim-both ex alphabetic`) and `--text-box-trim-caps`
   (`trim-both cap alphabetic`) in `static/styles.css` and migrate every control family
   (`.btn`, `.icon-btn`, `.chip`, `.chip-group`, `.chip-menu-trigger`, `.tab-btn`,
   `.menu-seg`, `.menu-item`, `.summary-toggle`, `.section-disclosure-trigger`,
@@ -695,7 +696,7 @@ modifies its behavior so the design system never drifts from implementation:
   `.table-chip`, `.table-ref`, `.kbd`, `.tree-container-badge`), applying `text-box`
   only to block containers or text flex-item children (never bare flex containers) and
   fixing `.tab-btn` to hold `--section-bar-height` (`30 px`) in both font sets.
-- [ ] Retire `--text-icon-offset-y`, `--nav-icon-lift`, `--badge-icon-vertical-align`,
+- [x] Retire `--text-icon-offset-y`, `--nav-icon-lift`, `--badge-icon-vertical-align`,
   `--file-tab-align-adjust`, and `--link-icon-baseline-sink`, migrating every
   outside-button inline and flex-row icon site (`.view-header-standing-icon`,
   `.category-icon`, `.link-destination-icon`, `.tree-item-icon`,
@@ -703,7 +704,7 @@ modifies its behavior so the design system never drifts from implementation:
   `.github-issue-state-icon`, `.github-pull-readiness-icon`, `.github-pull-stack-icon`,
   `.github-pull-card-head`, `.diff-file-bar`) onto `vertical-align: middle` or trimmed
   flex centering.
-- [ ] Add static CSS structural checks in `tests/test_design_vocabulary.py`:
+- [x] Add static CSS structural checks in `tests/test_design_vocabulary.py`:
   - Reject any `text-box` declaration whose value is not `var(--text-box-trim)` or
     `var(--text-box-trim-caps)`, and reject `text-box` declared directly on a
     `display: flex` or `display: inline-flex` rule (making the flex no-op bug impossible
@@ -713,7 +714,7 @@ modifies its behavior so the design system never drifts from implementation:
     stylesheets.
   - Evolve `test_badges_center_their_capitals_in_the_box_they_had` to assert the unified
     `--text-box-trim` / `--text-box-trim-caps` tokens.
-- [ ] Upgrade Chrome geometry tests (`tests/test_badge_alignment_chrome.py`,
+- [x] Upgrade Chrome geometry tests (`tests/test_badge_alignment_chrome.py`,
   `tests/dom/badge-alignment-chrome.mjs`, `tests/test_text_icons_chrome.py`,
   `tests/dom/text-icons-chrome.mjs`) to measure true `getBBox()` SVG ink centers
   (including rotated `.toggle-chevron`) and non-mutating text `exMid` / `capMid` across
@@ -721,7 +722,7 @@ modifies its behavior so the design system never drifts from implementation:
   `|exMid - innerMid| <= 0.35 px` on mixed/lowercase controls,
   `|svgInkMid - innerMid| <= 0.35 px` on all control icons, and
   `|svgInkMid - exMid| <= 0.50 px` on outside-button icon-beside-text rows.
-- [ ] Update the remaining sections of `docs/design-system.md`
+- [x] Update the remaining sections of `docs/design-system.md`
   ([Control Families](../../../design-system.md#control-families),
   [Chip Sizes](../../../design-system.md#chip-sizes),
   [Badges](../../../design-system.md#badges),

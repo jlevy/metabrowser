@@ -1130,7 +1130,7 @@ export function wrapResolvedThread(options) {
   const label = `${options.path} · Resolved${who} (${options.mb.formatInteger(count)} ${count === 1 ? "comment" : "comments"})`;
   return h("details", { class: "github-resolved-thread" }, [
     h("summary", { class: "fold-expander disclosure-toggle github-resolved-thread-summary" }, [
-      label,
+      h("span", {}, [label]),
     ]),
     options.bodyNode,
   ]);

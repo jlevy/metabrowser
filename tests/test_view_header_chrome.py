@@ -509,7 +509,8 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
             f"{name}: button {button} overflows header {header}"
         )
         btn_mid = (button["top"] + button["bottom"]) / 2
-        if abs(btn_mid - page["titleLastExMid"]) < title_line / 2:
+        button_wrapped = button["top"] >= last + title_line - TOLERANCE_PX
+        if page["titleLines"] == 1 or not button_wrapped:
             assert abs(btn_mid - page["titleLastExMid"]) <= TOLERANCE_PX, (
                 f"{name}: button mid {btn_mid} vs last-line exMid {page['titleLastExMid']}"
             )
