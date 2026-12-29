@@ -119,6 +119,7 @@ fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fo
   noto: not cached
   public: not cached
   hanken: not cached
+  plex: not cached
   system: system (zero network)
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
@@ -374,6 +375,10 @@ $ metab doctor --json
         },
         {
           "name": "hanken",
+          "value": "not cached"
+        },
+        {
+          "name": "plex",
           "value": "not cached"
         },
         {

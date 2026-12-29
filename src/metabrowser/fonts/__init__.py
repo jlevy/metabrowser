@@ -32,6 +32,7 @@ from metabrowser.fonts.registry import (
     FontsetRegistry,
     FontsetStatus,
     fontset_registry,
+    format_fontset_role_summary,
     load_builtin_fontset,
     load_builtin_fontset_text,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "download_fontset_faces",
     "font_cache_root",
     "fontset_registry",
+    "format_fontset_role_summary",
     "load_builtin_fontset",
     "load_builtin_fontset_text",
     "manifest_blobs_present",

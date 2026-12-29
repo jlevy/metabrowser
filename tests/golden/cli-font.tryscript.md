@@ -19,8 +19,8 @@ before: >-
 # Golden tests: `metab font` subcommands
 
 Verifies the curated built-in fontsets (`kpress`, `hyperlegible`, `noto`, `public`,
-`hanken`, `system`), structured JSON output, detailed inspection (`metab font show`),
-and strict Fontset/v1 validation.
+`hanken`, `plex`, `system`), structured JSON output, detailed inspection
+(`metab font show`), and strict Fontset/v1 validation.
 
 ## Test: `metab font list` prints curated built-in fontsets
 
@@ -33,6 +33,7 @@ hyperlegible  Hyperlegible  builtin  cached    not_cached     -
 noto          Noto          builtin  cached    not_cached     -
 public        Public        builtin  cached    not_cached     -
 hanken        Hanken        builtin  cached    not_cached     -
+plex          Plex          builtin  cached    not_cached     -
 system        System        builtin  system    system         -
 
 Default: kpress (*)

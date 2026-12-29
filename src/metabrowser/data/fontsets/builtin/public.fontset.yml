@@ -3,7 +3,7 @@ softschema:
 
 id: public
 label: Public
-description: Public Sans (Noto Sans numerals), Noto Serif, and Google Sans Code (two-story g).
+description: Public Sans (Noto Sans numerals), Gelasio, and Google Sans Code (two-story g).
 delivery: cached
 
 roles:
@@ -20,10 +20,10 @@ roles:
         google_css: "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
         subsets: [latin]
   serif:
-    family: Noto Serif
+    family: Gelasio
     fallback: ui-serif, Georgia, "Times New Roman", serif
     variable_weight: true
-    google_css: "https://fonts.googleapis.com/css2?family=Noto+Serif:ital,wght@0,300..800;1,300..700&display=swap"
+    google_css: "https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400..700;1,400..700&display=swap"
     subsets: [latin]
   mono:
     family: Google Sans Code
@@ -35,7 +35,7 @@ roles:
 metrics:
   sans_ex_height: 0.517
   sans_char_advance: 0.477
-  serif_char_advance: 0.500
+  serif_char_advance: 0.458
 
 sizes:
   body_px: 14
@@ -52,7 +52,7 @@ weights:
   sans_medium: 520
   sans_bold: 670
   prose_regular: 400
-  prose_headings: 410
+  prose_headings: 420
   prose_bold: 660
   mono_regular: 400
   mono_bold: 650

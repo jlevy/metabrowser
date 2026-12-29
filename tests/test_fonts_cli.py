@@ -105,7 +105,7 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     payload = json.loads(listed.stdout)
     assert payload["default"] == "kpress"
     ids = [item["id"] for item in payload["fontsets"]]
-    assert ids == ["kpress", "hyperlegible", "noto", "public", "hanken", "system"]
+    assert ids == ["kpress", "hyperlegible", "noto", "public", "hanken", "plex", "system"]
     statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
     assert statuses == {
         "kpress": "not_cached",
@@ -113,7 +113,16 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
         "noto": "not_cached",
         "public": "not_cached",
         "hanken": "not_cached",
+        "plex": "not_cached",
         "system": "system",
+    }
+    summaries = {item["id"]: item["roleSummary"] for item in payload["fontsets"]}
+    assert summaries["hyperlegible"]["sans"] == "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)"
+    assert summaries["hyperlegible"]["mono"] == "Google Sans Code (ss01)"
+    assert summaries["plex"] == {
+        "sans": "IBM Plex Sans",
+        "serif": "IBM Plex Serif",
+        "mono": "IBM Plex Mono",
     }
 
     shown = _run_metab(["font", "show", "noto"], env=env)
@@ -156,16 +165,17 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert uncached.state == "ok"
     assert uncached.remedy is None
 
-    # Seed kpress + hyperlegible + noto + public + hanken -> ok!
+    # Seed kpress + hyperlegible + noto + public + hanken + plex -> ok!
     _seed_cached_builtin(cache_dir, "kpress")
     _seed_cached_builtin(cache_dir, "hyperlegible")
     _seed_cached_builtin(cache_dir, "noto")
     _seed_cached_builtin(cache_dir, "public")
     _seed_cached_builtin(cache_dir, "hanken")
+    _seed_cached_builtin(cache_dir, "plex")
     healthy = fonts_check()
     assert healthy.state == "ok"
     assert healthy.remedy is None
-    assert "kpress, hyperlegible, noto, public, hanken" in healthy.summary
+    assert "kpress, hyperlegible, noto, public, hanken, plex" in healthy.summary
 
     # Edited URL without re-pull -> warning with pull remedy!
     stale_yaml = load_builtin_fontset("noto").model_copy(deep=True)

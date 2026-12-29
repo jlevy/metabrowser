@@ -16,6 +16,7 @@ from metabrowser.fonts import (
     FONTSET_MAX_BYTES,
     FontsetSpec,
     compile_fontset_schema,
+    format_fontset_role_summary,
     load_builtin_fontset,
     load_builtin_fontset_text,
     parse_fontset_text,
@@ -31,13 +32,22 @@ def test_fontset_softschema_has_no_drift() -> None:
 
 def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert DEFAULT_FONTSET_ID == "kpress"
-    assert BUILTIN_FONTSET_IDS == ("kpress", "hyperlegible", "noto", "public", "hanken", "system")
+    assert BUILTIN_FONTSET_IDS == (
+        "kpress",
+        "hyperlegible",
+        "noto",
+        "public",
+        "hanken",
+        "plex",
+        "system",
+    )
 
     kpress = load_builtin_fontset("kpress")
     hyperlegible = load_builtin_fontset("hyperlegible")
     noto = load_builtin_fontset("noto")
     public = load_builtin_fontset("public")
     hanken = load_builtin_fontset("hanken")
+    plex = load_builtin_fontset("plex")
     system = load_builtin_fontset("system")
 
     assert kpress.softschema.contract == FONTSET_CONTRACT_ID
@@ -69,7 +79,7 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert pub_ov.family == "Noto Sans"
     assert pub_ov.unicode_range == "U+0030-0039"
     assert pub_ov.size_adjust == "101.3%"
-    assert public.roles.serif.family == "Noto Serif"
+    assert public.roles.serif.family == "Gelasio"
     assert public.roles.serif.variable_weight is True
     assert public.roles.mono.family == "Google Sans Code"
     # Public Sans uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
@@ -84,6 +94,17 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert hanken.roles.mono.family == "Google Sans Code"
     # Hanken Grotesk uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
     assert hanken.roles.mono.feature_settings is None
+
+    assert plex.label == "Plex"
+    assert plex.delivery == "cached"
+    assert plex.roles.sans.family == "IBM Plex Sans"
+    assert plex.roles.sans.variable_weight is True
+    assert plex.roles.sans.overrides == []
+    assert plex.roles.serif.family == "IBM Plex Serif"
+    assert plex.roles.serif.variable_weight is False
+    assert plex.roles.mono.family == "IBM Plex Mono"
+    assert plex.roles.mono.variable_weight is False
+    assert plex.roles.mono.feature_settings is None
 
     assert system.delivery == "system"
     assert all(
@@ -104,6 +125,44 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert heading_map["h4"].style == "italic"
     assert heading_map["h5"].style == "normal"
     assert heading_map["h6"].style == "italic"
+
+
+def test_role_summary_surfaces_families_overrides_features_and_edits() -> None:
+    assert format_fontset_role_summary(load_builtin_fontset("kpress")) == {
+        "sans": "Source Sans 3",
+        "serif": "PT Serif",
+        "mono": "SF Mono (system)",
+    }
+    assert format_fontset_role_summary(load_builtin_fontset("hyperlegible")) == {
+        "sans": "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)",
+        "serif": "Gelasio",
+        "mono": "Google Sans Code (ss01)",
+    }
+    assert format_fontset_role_summary(load_builtin_fontset("public")) == {
+        "sans": "Public Sans (0–9: Noto Sans 101.3%)",
+        "serif": "Gelasio",
+        "mono": "Google Sans Code",
+    }
+    assert format_fontset_role_summary(load_builtin_fontset("plex")) == {
+        "sans": "IBM Plex Sans",
+        "serif": "IBM Plex Serif",
+        "mono": "IBM Plex Mono",
+    }
+    assert format_fontset_role_summary(load_builtin_fontset("system")) == {
+        "sans": "System sans",
+        "serif": "System serif",
+        "mono": "System mono",
+    }
+
+    stock_noto = load_builtin_fontset("noto")
+    edited_noto = stock_noto.model_copy(deep=True)
+    edited_noto.weights.sans_medium = 610
+    edited_noto.features.mono_ligatures = True
+    assert format_fontset_role_summary(edited_noto, edited=True, stock=stock_noto) == {
+        "sans": "Noto Sans (custom weights)",
+        "serif": "Noto Serif",
+        "mono": "Google Sans Code (ss01; ligatures)",
+    }
 
 
 def test_fontset_spec_composes_cleanly_inside_future_theme_model() -> None:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import stat
 import threading
 from dataclasses import dataclass
@@ -62,8 +63,16 @@ BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
     "noto",
     "public",
     "hanken",
+    "plex",
     "system",
 )
+_SYSTEM_GENERIC_LABELS: Final[dict[str, str]] = {
+    "-apple-system": "System sans",
+    "system-ui": "System sans",
+    "ui-serif": "System serif",
+    "ui-monospace": "System mono",
+}
+_OPENTYPE_TAG_PAIR_RE: Final = re.compile(r'"([A-Za-z0-9 ]{4})"\s+([0-9]+)')
 _SUFFIX_RANK: Final[dict[str, int]] = {
     suffix: index for index, suffix in enumerate(INSTALLED_SUFFIXES)
 }
@@ -80,6 +89,98 @@ class _ParsedCacheEntry:
     raw_bytes: bytes
     fontset: Fontset | None
     errors: tuple[str, ...]
+
+
+def _format_feature_settings(raw: str) -> str:
+    tokens: list[str] = []
+    for match in _OPENTYPE_TAG_PAIR_RE.finditer(raw):
+        tag, val = match.group(1).strip(), match.group(2)
+        tokens.append(tag if val == "1" else f"{tag}={val}")
+    return ", ".join(tokens) if tokens else raw
+
+
+def _format_unicode_range_label(unicode_range: str) -> str:
+    if unicode_range.strip().upper() == "U+0030-0039":
+        return "0–9"
+    return unicode_range.strip()
+
+
+def format_fontset_role_summary(
+    fontset: Fontset,
+    *,
+    edited: bool = False,
+    stock: Fontset | None = None,
+) -> dict[str, str]:
+    """Return compact per-role display strings (`sans`, `serif`, `mono`) including customizations."""
+
+    summary: dict[str, str] = {}
+    any_edit_note = False
+    for role_name in ("sans", "serif", "mono"):
+        role = fontset.roles.by_name(role_name)
+        family = (
+            _SYSTEM_GENERIC_LABELS.get(role.family, role.family)
+            if fontset.delivery == "system"
+            else role.family
+        )
+        notes: list[str] = []
+        if fontset.delivery == "cached" and not role.has_remote_sources:
+            notes.append("system")
+        if role.stretch:
+            notes.append(f"stretch {role.stretch}")
+        if role.feature_settings:
+            notes.append(_format_feature_settings(role.feature_settings))
+        for override in role.overrides:
+            parts = [override.family]
+            if override.size_adjust:
+                parts.append(override.size_adjust)
+            if override.stretch:
+                parts.append(f"stretch {override.stretch}")
+            if override.feature_settings:
+                parts.append(_format_feature_settings(override.feature_settings))
+            range_label = _format_unicode_range_label(override.unicode_range)
+            notes.append(f"{range_label}: {' '.join(parts)}")
+        if role_name == "sans" and fontset.features.numerals == "proportional":
+            notes.append("proportional digits")
+        if role_name == "mono" and fontset.features.mono_ligatures:
+            notes.append("ligatures")
+        if edited and stock is not None:
+            w, sw = fontset.weights, stock.weights
+            if role_name == "sans":
+                if (w.sans_light, w.sans_regular, w.sans_medium, w.sans_bold) != (
+                    sw.sans_light,
+                    sw.sans_regular,
+                    sw.sans_medium,
+                    sw.sans_bold,
+                ):
+                    notes.append("custom weights")
+                    any_edit_note = True
+                if fontset.sizes != stock.sizes:
+                    notes.append("custom sizes")
+                    any_edit_note = True
+            elif role_name == "serif":
+                if (w.prose_regular, w.prose_headings, w.prose_bold) != (
+                    sw.prose_regular,
+                    sw.prose_headings,
+                    sw.prose_bold,
+                ):
+                    notes.append("custom weights")
+                    any_edit_note = True
+                if fontset.headings != stock.headings:
+                    notes.append("custom headings")
+                    any_edit_note = True
+            elif role_name == "mono":
+                if (w.mono_regular, w.mono_bold) != (sw.mono_regular, sw.mono_bold):
+                    notes.append("custom weights")
+                    any_edit_note = True
+        summary[role_name] = f"{family} ({'; '.join(notes)})" if notes else family
+
+    if edited and not any_edit_note and stock is not None and fontset.roles == stock.roles:
+        # Surface local YAML customizations even if only metrics or description changed.
+        sans_text = summary["sans"]
+        summary["sans"] = (
+            f"{sans_text[:-1]}; edited)" if sans_text.endswith(")") else f"{sans_text} (edited)"
+        )
+    return summary
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +211,17 @@ class FontsetEntry:
     def css_url(self) -> str:
         return f"/api/fonts/fontsets/{self.id}.css?v={self.etag}"
 
+    @property
+    def role_summary(self) -> dict[str, str] | None:
+        active = self.effective_fontset
+        if active is None:
+            return None
+        return format_fontset_role_summary(
+            active,
+            edited=self.edited and self.fontset is not None,
+            stock=self.fallback,
+        )
+
     def to_api_dict(self) -> dict[str, object]:
         active = self.effective_fontset
         return {
@@ -123,6 +235,7 @@ class FontsetEntry:
             "cachedBytes": self.cached_bytes,
             "etag": self.etag,
             "cssUrl": self.css_url,
+            "roleSummary": self.role_summary,
             "installedPath": str(self.installed_path) if self.installed_path is not None else None,
             "errors": list(self.errors),
             "fontset": active.model_dump(mode="json") if active is not None else None,
@@ -131,7 +244,7 @@ class FontsetEntry:
 
 @cache
 def load_builtin_fontset_text(fontset_id: str) -> str:
-    """Read the raw YAML of a packaged built-in fontset (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `system`)."""
+    """Read the raw YAML of a packaged built-in fontset (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`, `system`)."""
 
     if fontset_id not in BUILTIN_FONTSET_IDS:
         raise KeyError(f"unknown built-in fontset: {fontset_id!r}")
@@ -433,7 +546,7 @@ class FontsetRegistry:
         )
 
     def list_entries(self) -> tuple[FontsetEntry, ...]:
-        """Return curated built-ins (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `system`) followed by custom sets."""
+        """Return curated built-ins (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`, `system`) followed by custom sets."""
 
         installed = self._discover_installed()
         entries: list[FontsetEntry] = []
