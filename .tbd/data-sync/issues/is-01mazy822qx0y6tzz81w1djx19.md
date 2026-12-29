@@ -5,8 +5,12 @@ title: "Layer 3: /api/fonts/* routes, server/styles/app.js/kpress_adapter migrat
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-28-font-themes-and-cache.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1286
+    at: 2026-12-29T06:12:58.010Z
 delegate: antigravity-dd271e75@spud10.local
 labels: []
 dependencies:
@@ -18,6 +22,10 @@ parent_id: is-01mazsqkqes6cxj0e0b1k4tfjb
 hold: null
 hold_until: null
 created_at: 2026-12-29T03:42:02.326Z
-updated_at: 2026-12-29T04:11:29.068Z
+updated_at: 2026-12-29T06:13:00.892Z
 started_at: 2026-12-29T04:11:29.067Z
 ---
+
+## Notes
+
+Formal stack #1285 Layer 3 (stack/font-themes-3-server-shell, PR #1286).
