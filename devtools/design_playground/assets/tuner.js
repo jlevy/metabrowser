@@ -354,9 +354,10 @@
 
   function defaultPresetId() {
     const renderable = getRenderableFontsets();
-    const kpress = renderable.find((e) => e.id === "kpress");
-    if (kpress) {
-      return kpress.id;
+    const preferred =
+      renderable.find((e) => e.id === "public") || renderable.find((e) => e.id === "kpress");
+    if (preferred) {
+      return preferred.id;
     }
     if (renderable[0]) {
       return renderable[0].id;
@@ -364,7 +365,7 @@
     if (catalog.presets[0]) {
       return `${EXPLORE_PREFIX}${catalog.presets[0].id}`;
     }
-    return "kpress";
+    return "public";
   }
 
   function getPresetOptions() {

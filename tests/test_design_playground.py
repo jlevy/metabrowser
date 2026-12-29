@@ -316,7 +316,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
             listing = await client.get("/playground/api/fontsets")
             assert listing.status_code == 200
             listing_data = listing.json()
-            assert listing_data["default"] == "kpress"
+            assert listing_data["default"] == "public"
             by_id = {item["id"]: item for item in listing_data["fontsets"]}
             assert [item["id"] for item in listing_data["fontsets"]][:7] == [
                 "kpress",
