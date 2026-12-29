@@ -57,12 +57,12 @@ status: 200
     "public": {
       "sans": "Public Sans (0\u20139: Noto Sans 101.3%)",
       "serif": "Gelasio (103.4%)",
-      "mono": "Google Sans Code (98.8%; w450)"
+      "mono": "Google Sans Code (98.8%)"
     },
     "hyperlegible": {
       "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
       "serif": "Gelasio (97.6%)",
-      "mono": "Google Sans Code (93.3%; ss01; w460)"
+      "mono": "Google Sans Code (93.3%; ss01; w390)"
     },
     "plex": {
       "sans": "IBM Plex Sans",

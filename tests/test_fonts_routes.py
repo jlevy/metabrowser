@@ -90,7 +90,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert noto_meta["roleSummary"] == {
         "sans": "Noto Sans",
         "serif": "Noto Serif (w380)",
-        "mono": "Google Sans Code (ss01; w410)",
+        "mono": "Google Sans Code (ss01)",
     }
 
     css_resp = client.get("/api/fonts/fontsets/noto.css")

@@ -243,7 +243,7 @@ async function main() {
     assert.deepEqual(notoState.details, {
       sans: "Noto Sans",
       serif: "Noto Serif (w380)",
-      mono: "Google Sans Code (ss01; w410)",
+      mono: "Google Sans Code (ss01)",
     });
 
     // 3. Edit weights in cached fonts/installed/noto.fontset.yml and reload -> new weight immediately active!
