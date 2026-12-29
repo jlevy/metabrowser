@@ -23,8 +23,9 @@
 // sink (on "string" and "template" records) is "accessible" when deterministic AST flow
 // proves the literal reaches only non-visual accessible-name or tooltip/placeholder sinks
 // (`aria-label`, `sr-only`, `createLoadingProgress(..., label)`, `renderIndexProgress`
-// descriptor `label`, `mountOperationalStatus` models with `state: "working"`,
-// `data-tip-text`, `<input placeholder>`), and "visible" otherwise.
+// descriptor `label`, `mountInfiniteScrollSentinel` option `label`, `mountOperationalStatus`
+// models with `state: "working"`, `data-tip-text`, `<input placeholder>`), and "visible"
+// otherwise.
 //
 // functions names the functions around the literal, innermost first, so the check can tell
 // a notice's builder; callee is the call the literal is the first argument of, such as
@@ -1297,12 +1298,15 @@ function analyzeAccessibleSinks(tree) {
             return true;
           }
         }
-        // `renderIndexProgress(container, { label: <expr>, ... })`
+        // `renderIndexProgress(container, { label: <expr>, ... })` and
+        // `mountInfiniteScrollSentinel(host, { label: <expr>, ... })`, both of which forward
+        // `label` strictly to `createLoadingProgress(..., label)` (`aria-label`, never visible).
         if (
           propName === "label" &&
           ts.isObjectLiteralExpression(parent.parent) &&
           ts.isCallExpression(parent.parent.parent) &&
-          callName(parent.parent.parent) === "renderIndexProgress" &&
+          (callName(parent.parent.parent) === "renderIndexProgress" ||
+            callName(parent.parent.parent) === "mountInfiniteScrollSentinel") &&
           parent.parent.parent.arguments[1] === parent.parent
         ) {
           return true;

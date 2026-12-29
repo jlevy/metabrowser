@@ -5624,13 +5624,12 @@
       let result;
       try {
         result = invoke();
-      } catch (err) {
+      } catch {
         if (activeToken === token) {
           activeToken = 0;
         }
         if (!hasCustomError) {
-          internalError =
-            err instanceof Error && err.message ? err.message : "Could not read the next page.";
+          internalError = "Could not read the next page.";
           sync();
         }
         return;
@@ -5645,13 +5644,12 @@
               sync();
             }
           },
-          (err) => {
+          () => {
             if (activeToken === token) {
               activeToken = 0;
             }
             if (!disposed && !hasCustomError) {
-              internalError =
-                err instanceof Error && err.message ? err.message : "Could not read the next page.";
+              internalError = "Could not read the next page.";
               sync();
             }
           },
