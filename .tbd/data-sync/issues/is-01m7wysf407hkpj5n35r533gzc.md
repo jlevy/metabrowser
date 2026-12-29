@@ -5,7 +5,7 @@ title: "Design system: icon catalog, shared view header, and visual consistency"
 kind: epic
 status: in_progress
 priority: 2
-version: 91
+version: 101
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/489
@@ -121,6 +121,21 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1263
     at: 2026-12-27T23:33:44.128Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1275
+    at: 2026-12-28T20:21:13.513Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1277
+    at: 2026-12-28T20:21:14.253Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1279
+    at: 2026-12-28T21:35:44.643Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1280
+    at: 2026-12-28T21:35:45.090Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1281
+    at: 2026-12-28T21:35:45.587Z
 delegate: codex@spud10
 labels:
   - linear
@@ -195,10 +210,15 @@ child_order_hints:
   - is-01maz404f0mp9kb1cxf7c6v3cc
   - is-01maz4cw5gev32c8ekzrcty6g5
   - is-01maz4czth8rhm92dkcf3frfv6
+  - is-01mazkqsdb3xfhh3v3vnjsvp7h
+  - is-01mazkqx9s5p8h6zrzmecnws2w
+  - is-01mazny8ke2698sa0bs4smf805
+  - is-01mazp2wg2f5tp544s949f6ct9
+  - is-01mazp3rnxd4d1xsddm9fnaxbw
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:43.967Z
-updated_at: 2026-12-28T20:10:20.874Z
+updated_at: 2026-12-29T01:19:53.019Z
 started_at: 2026-12-02T22:43:23.219Z
 extensions:
   linear:
