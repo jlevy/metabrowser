@@ -373,10 +373,9 @@
     root.dataset.pgOverrideMonoBold = state.monoBold !== defaults.monoBold ? "on" : "off";
 
     for (const s of catalog.scales) {
-      const val = s.unit === "em" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
+      const val = s.unit === "" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
       root.style.setProperty(s.css_var, `${val}${s.unit}`);
     }
-    root.style.setProperty("--document-body-font-size", `${state.docBodyPx}px`);
     root.style.setProperty("--kpress-host-font-size-base", `${state.docBodyPx}px`);
 
     paintPresets();
@@ -388,17 +387,22 @@
     window.dispatchEvent(new CustomEvent("playground:state", { detail: { ...state } }));
   }
 
-  function measureProbe(styleText) {
+  function measureProbe(outerStyle, innerStyle) {
     const host = document.getElementById("pg-probe-host");
     if (!host) {
       return { ex: 0, em: 0 };
     }
-    host.innerHTML =
-      `<div style="${styleText}"><span style="display:inline-block;height:1ex;width:1px"></span>` +
-      `<span style="display:inline-block;height:1em;width:1px"></span></div>`;
-    const spans = host.querySelectorAll("span");
-    const ex = spans[0]?.getBoundingClientRect().height || 0;
-    const em = spans[1]?.getBoundingClientRect().height || 0;
+    const probes =
+      `<span style="display:inline-block;height:1ex;width:1px"></span>` +
+      `<span style="display:inline-block;height:1em;width:1px"></span>`;
+    host.innerHTML = innerStyle
+      ? `<div style="${outerStyle}"><span style="${innerStyle}">${probes}</span></div>`
+      : `<div style="${outerStyle}">${probes}</div>`;
+    const spans = host.querySelectorAll("span > span, div > span");
+    const target = innerStyle ? host.querySelector("div > span") : host.querySelector("div");
+    const measured = target ? target.querySelectorAll(":scope > span") : spans;
+    const ex = measured[0]?.getBoundingClientRect().height || 0;
+    const em = measured[1]?.getBoundingClientRect().height || 0;
     return { ex, em };
   }
 
@@ -408,23 +412,28 @@
       return;
     }
     const proseFamily =
-      state.readingFont === "sans" ? "var(--app-sans)" : "var(--kpress-host-font-serif)";
+      state.readingFont === "sans" ? "var(--font-sans)" : "var(--kpress-host-font-serif)";
     const samples = [
-      ["UI Sans", "font-family:var(--app-sans);font-size:13px"],
-      ["Doc Prose", `font-family:${proseFamily};font-size:var(--pg-doc-body-size)`],
+      ["UI Sans", "font-family:var(--font-sans);font-size:var(--nav-font-size)"],
+      ["Doc Prose", `font-family:${proseFamily};font-size:var(--document-body-font-size)`],
       [
         "Inline Code",
-        "font-family:var(--app-mono);font-size:calc(var(--pg-doc-body-size) * var(--pg-inline-code-scale) / 1em)",
+        `font-family:${proseFamily};font-size:var(--document-body-font-size)`,
+        "font-family:var(--font-mono);font-size:var(--inline-code-font-size);font-size-adjust:var(--inline-code-x-height-ratio,none)",
       ],
       [
-        "Code Block",
-        "font-family:var(--app-mono);font-size:calc(var(--pg-doc-body-size) * var(--pg-code-block-scale) / 1em)",
+        "Prose Block",
+        `font-family:${proseFamily};font-size:var(--document-body-font-size)`,
+        "font-family:var(--font-mono);font-size:var(--code-block-font-size);font-size-adjust:var(--inline-code-x-height-ratio,none)",
       ],
-      ["Mono Block", "font-family:var(--app-mono);font-size:var(--mono-block-font-size)"],
+      [
+        "Mono Block",
+        "font-family:var(--font-mono);font-size:var(--mono-block-font-size);font-size-adjust:var(--mono-block-font-size-adjust,none)",
+      ],
     ];
     bar.innerHTML = samples
-      .map(([name, css]) => {
-        const m = measureProbe(css);
+      .map(([name, outerCss, innerCss]) => {
+        const m = measureProbe(outerCss, innerCss);
         const ratio = m.em > 0 ? (m.ex / m.em).toFixed(3) : "—";
         return `<span class="pg-metric-item"><strong>${name}</strong> ${m.em.toFixed(1)}px · 1ex ${m.ex.toFixed(2)}px (${ratio})</span>`;
       })
@@ -437,16 +446,16 @@
     const mono = findFont("mono", state.mono);
     const lines = [
       ":root {",
-      `  --app-sans: ${sans.stack};`,
+      `  --font-sans: ${sans.stack};`,
       `  --kpress-host-font-serif: ${serif.stack};`,
-      `  --app-mono: ${mono.stack};`,
+      `  --font-mono: ${mono.stack};`,
       `  --kpress-host-font-mono: ${mono.stack};`,
     ];
     for (const w of catalog.weights) {
       lines.push(`  ${w.css_var}: ${state[w.id]};`);
     }
     for (const s of catalog.scales) {
-      const val = s.unit === "em" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
+      const val = s.unit === "" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
       lines.push(`  ${s.css_var}: ${val}${s.unit};`);
     }
     lines.push("}");
@@ -753,7 +762,7 @@
 
     mountSliders("pg-weight-sliders", catalog.weights, (_s, v) => String(v));
     mountSliders("pg-scale-sliders", catalog.scales, (s, v) =>
-      s.unit === "em" ? `${Number(v).toFixed(2)}em` : `${v}${s.unit}`,
+      s.unit === "" ? `${Number(v).toFixed(2)}×` : `${v}${s.unit}`,
     );
 
     const drawer = document.getElementById("pg-drawer");
@@ -816,7 +825,7 @@
       }
       if (valEl) {
         valEl.textContent =
-          s.unit === "em" ? `${Number(state[s.id]).toFixed(2)}em` : `${state[s.id]}${s.unit}`;
+          s.unit === "" ? `${Number(state[s.id]).toFixed(2)}×` : `${state[s.id]}${s.unit}`;
       }
     }
   }

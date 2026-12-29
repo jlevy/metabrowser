@@ -125,7 +125,7 @@ def _fs_static(slug: str, weights: tuple[int, ...] = (400, 700)) -> list[FontFac
 SANS_OPTIONS: list[FontOption] = [
     {
         "id": "source-sans-3",
-        "label": "Clean — Source Sans 3 (bundled)",
+        "label": "Clean — Source Sans 3 (bundled VF)",
         "stack": f'"Source Sans 3 Variable", {SYSTEM_SANS_STACK}',
         "source": "bundled",
         "probe": "Source Sans 3 Variable",
@@ -145,7 +145,7 @@ SANS_OPTIONS: list[FontOption] = [
     },
     {
         "id": "inter",
-        "label": "Inter (Google Fonts)",
+        "label": "Inter (VF opsz)",
         "stack": f'"Inter", {SYSTEM_SANS_STACK}',
         "source": "google",
         "probe": "Inter",
@@ -154,37 +154,76 @@ SANS_OPTIONS: list[FontOption] = [
             "300..800;1,14..32,300..700&display=swap"
         ),
         "variable_weight": True,
-        "note": "Variable UI grotesque with optical sizing (300–800).",
+        "note": "Variable UI grotesque with optical sizing (opsz 14–32, wght 300–800).",
     },
     {
         "id": "ibm-plex-sans",
-        "label": "IBM Plex Sans (Google Fonts)",
+        "label": "IBM Plex Sans (VF)",
         "stack": f'"IBM Plex Sans", {SYSTEM_SANS_STACK}',
         "source": "google",
         "probe": "IBM Plex Sans",
         "google_css": (
-            "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;"
-            "0,600;0,700;1,400;1,600&display=swap"
-        ),
-        "variable_weight": False,
-        "note": "Technical grotesque; static weights 300–700.",
-    },
-    {
-        "id": "public-sans",
-        "label": "Public Sans (Google Fonts)",
-        "stack": f'"Public Sans", {SYSTEM_SANS_STACK}',
-        "source": "google",
-        "probe": "Public Sans",
-        "google_css": (
-            "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;"
-            "1,300..700&display=swap"
+            "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100..700;"
+            "1,100..700&display=swap"
         ),
         "variable_weight": True,
-        "note": "Neutral variable sans (300–800).",
+        "note": "Technical grotesque variable family (100–700); pairs with Plex Serif/Mono.",
+    },
+    {
+        "id": "mona-sans",
+        "label": "Mona Sans (VF)",
+        "stack": f'"Mona Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Mona Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Mona+Sans:ital,wght@0,200..900;"
+            "1,200..900&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "GitHub's neo-grotesque variable UI sans (200–900).",
+    },
+    {
+        "id": "google-sans-flex",
+        "label": "Google Sans Flex (VF opsz)",
+        "stack": f'"Google Sans Flex", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Google Sans Flex",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,"
+            "100..900&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Open-source Google Sans variable family (opsz 6–144, wght 100–900).",
+    },
+    {
+        "id": "instrument-sans",
+        "label": "Instrument Sans (VF)",
+        "stack": f'"Instrument Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Instrument Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Crisp contemporary neo-grotesque with restrained humanist warmth (400–700).",
+    },
+    {
+        "id": "schibsted-grotesk",
+        "label": "Schibsted Grotesk (VF)",
+        "stack": f'"Schibsted Grotesk", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Schibsted Grotesk",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:ital,wght@0,400..900;"
+            "1,400..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Sharp Nordic editorial/UI grotesque built for dense digital products (400–900).",
     },
     {
         "id": "geist",
-        "label": "Geist (Google Fonts)",
+        "label": "Geist (VF)",
         "stack": f'"Geist", {SYSTEM_SANS_STACK}',
         "source": "google",
         "probe": "Geist",
@@ -193,8 +232,168 @@ SANS_OPTIONS: list[FontOption] = [
         "note": "Developer-focused variable grotesque (300–800).",
     },
     {
+        "id": "public-sans",
+        "label": "Public Sans (VF)",
+        "stack": f'"Public Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Public Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Neutral USWDS variable neo-grotesque (300–800).",
+    },
+    {
+        "id": "dm-sans",
+        "label": "DM Sans (VF opsz)",
+        "stack": f'"DM Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "DM Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,"
+            "200..900;1,9..40,200..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Colophon Foundry geometric-humanist VF (opsz 9–40, wght 200–900).",
+    },
+    {
+        "id": "roboto-flex",
+        "label": "Roboto Flex (VF opsz)",
+        "stack": f'"Roboto Flex", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Roboto Flex",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,"
+            "200..900&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Font Bureau flagship optical-size grotesque VF (opsz 8–144, wght 200–900).",
+    },
+    {
+        "id": "golos-text",
+        "label": "Golos Text (VF)",
+        "stack": f'"Golos Text", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Golos Text",
+        "google_css": "https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&display=swap",
+        "variable_weight": True,
+        "note": "Paratype (same foundry as PT Serif) clean digital UI & technical-reading VF (400–900).",
+    },
+    {
+        "id": "red-hat-text",
+        "label": "Red Hat Text (VF)",
+        "stack": f'"Red Hat Text", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Red Hat Text",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Red+Hat+Text:ital,wght@0,300..700;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "MCKL technical geometric-humanist built for developer docs and UI (300–700).",
+    },
+    {
+        "id": "atkinson-hyperlegible-next",
+        "label": "Atkinson Hyperlegible Next (VF)",
+        "stack": f'"Atkinson Hyperlegible Next", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Atkinson Hyperlegible Next",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,200..800;"
+            "1,200..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Braille Institute variable neo-grotesque with unambiguous 1/I/l and 0/O (200–800).",
+    },
+    {
+        "id": "onest",
+        "label": "Onest (VF)",
+        "stack": f'"Onest", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Onest",
+        "google_css": "https://fonts.googleapis.com/css2?family=Onest:wght@200..900&display=swap",
+        "variable_weight": True,
+        "note": "Calm utilitarian sans designed for clear interfaces and technical text (200–900).",
+    },
+    {
+        "id": "figtree",
+        "label": "Figtree (VF)",
+        "stack": f'"Figtree", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Figtree",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,300..900;"
+            "1,300..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Clean, subtly warmer geometric-humanist UI alternative to Inter (300–900).",
+    },
+    {
+        "id": "manrope",
+        "label": "Manrope (VF)",
+        "stack": f'"Manrope", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Manrope",
+        "google_css": "https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap",
+        "variable_weight": True,
+        "note": "Semi-condensed modern sans with crisp tabular-feel numerals (200–800).",
+    },
+    {
+        "id": "hanken-grotesk",
+        "label": "Hanken Grotesk (VF)",
+        "stack": f'"Hanken Grotesk", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Hanken Grotesk",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,200..900;"
+            "1,300..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Compact neo-grotesque that holds up cleanly in narrow nav rails and badges (200–900).",
+    },
+    {
+        "id": "rethink-sans",
+        "label": "Rethink Sans (VF)",
+        "stack": f'"Rethink Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Rethink Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;"
+            "1,400..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Contemporary grotesque blending Swiss restraint with humanist warmth (400–800).",
+    },
+    {
+        "id": "noto-sans",
+        "label": "Noto Sans (VF)",
+        "stack": f'"Noto Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Noto Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;"
+            "1,300..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Neutral humanist workhorse close in structure to Source Sans 3 (200–900).",
+    },
+    {
+        "id": "nunito-sans",
+        "label": "Nunito Sans (VF opsz)",
+        "stack": f'"Nunito Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Nunito Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Nunito+Sans:ital,opsz,wght@0,6..12,"
+            "200..900;1,6..12,300..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Warm, open humanist sans with text optical sizing (opsz 6–12, wght 200–900).",
+    },
+    {
         "id": "plus-jakarta-sans",
-        "label": "Plus Jakarta Sans (Google Fonts)",
+        "label": "Plus Jakarta Sans (VF)",
         "stack": f'"Plus Jakarta Sans", {SYSTEM_SANS_STACK}',
         "source": "google",
         "probe": "Plus Jakarta Sans",
@@ -203,7 +402,56 @@ SANS_OPTIONS: list[FontOption] = [
             "1,400..700&display=swap"
         ),
         "variable_weight": True,
-        "note": "Geometric variable sans (300–800).",
+        "note": "Clean geometric variable sans (300–800).",
+    },
+    {
+        "id": "pt-sans",
+        "label": "PT Sans (static 400/700)",
+        "stack": f'"PT Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "PT Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=PT+Sans:ital,wght@0,400;0,700;"
+            "1,400;1,700&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "Paratype's exact humanist companion to PT Serif (static 400/700).",
+    },
+    {
+        "id": "fira-sans",
+        "label": "Fira Sans (static 300–700)",
+        "stack": f'"Fira Sans", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Fira Sans",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Fira+Sans:ital,wght@0,300;0,400;0,500;"
+            "0,600;0,700;1,400;1,600&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "Erik Spiekermann / Carrois humanist UI classic; sibling of Fira Code.",
+    },
+    {
+        "id": "space-grotesk",
+        "label": "Space Grotesk (VF)",
+        "stack": f'"Space Grotesk", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Space Grotesk",
+        "google_css": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&display=swap",
+        "variable_weight": True,
+        "note": "Colophon Foundry technical-editorial wildcard with crisp quirks (300–700).",
+    },
+    {
+        "id": "bricolage-grotesque",
+        "label": "Bricolage Grotesque (VF opsz)",
+        "stack": f'"Bricolage Grotesque", {SYSTEM_SANS_STACK}',
+        "source": "google",
+        "probe": "Bricolage Grotesque",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,"
+            "200..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Expressive French humanist grotesque wildcard (opsz 12–96, wght 200–800).",
     },
 ]
 
@@ -216,7 +464,7 @@ SERIF_OPTIONS: list[FontOption] = [
         "probe": "PT Serif",
         "google_css": None,
         "variable_weight": False,
-        "note": "Bundled KPress reading serif (400 / 700).",
+        "note": "Bundled KPress reading serif (400 / 700); crisp transitional-humanist baseline.",
     },
     {
         "id": "system-serif",
@@ -226,50 +474,11 @@ SERIF_OPTIONS: list[FontOption] = [
         "probe": "Georgia",
         "google_css": None,
         "variable_weight": False,
-        "note": "Platform reading serif.",
-    },
-    {
-        "id": "source-serif-4",
-        "label": "Source Serif 4 (Google Fonts)",
-        "stack": f'"Source Serif 4", {SYSTEM_SERIF_STACK}',
-        "source": "google",
-        "probe": "Source Serif 4",
-        "google_css": (
-            "https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,"
-            "300..800;1,8..60,400..700&display=swap"
-        ),
-        "variable_weight": True,
-        "note": "Adobe variable serif with optical sizing (300–800).",
-    },
-    {
-        "id": "newsreader",
-        "label": "Newsreader (Google Fonts)",
-        "stack": f'"Newsreader", {SYSTEM_SERIF_STACK}',
-        "source": "google",
-        "probe": "Newsreader",
-        "google_css": (
-            "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,"
-            "300..800;1,6..72,400..700&display=swap"
-        ),
-        "variable_weight": True,
-        "note": "Editorial variable serif with optical sizing (300–800).",
-    },
-    {
-        "id": "ibm-plex-serif",
-        "label": "IBM Plex Serif (Google Fonts)",
-        "stack": f'"IBM Plex Serif", {SYSTEM_SERIF_STACK}',
-        "source": "google",
-        "probe": "IBM Plex Serif",
-        "google_css": (
-            "https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:ital,wght@0,300;0,400;0,500;"
-            "0,600;0,700;1,400;1,600&display=swap"
-        ),
-        "variable_weight": False,
-        "note": "Technical serif; static weights 300–700.",
+        "note": "Platform reading serif (New York on macOS, Georgia fallback).",
     },
     {
         "id": "literata",
-        "label": "Literata (Google Fonts)",
+        "label": "Literata (VF opsz)",
         "stack": f'"Literata", {SYSTEM_SERIF_STACK}',
         "source": "google",
         "probe": "Literata",
@@ -278,7 +487,277 @@ SERIF_OPTIONS: list[FontOption] = [
             "300..800;1,7..72,400..700&display=swap"
         ),
         "variable_weight": True,
-        "note": "Long-form reading variable serif (300–800).",
+        "note": "TypeTogether digital book VF (opsz 7–72, wght 300–800); generous x-height.",
+    },
+    {
+        "id": "ibm-plex-serif",
+        "label": "IBM Plex Serif (static 300–700)",
+        "stack": f'"IBM Plex Serif", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "IBM Plex Serif",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:ital,wght@0,300;0,400;0,500;"
+            "0,600;0,700;1,400;1,600&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "Contemporary technical transitional serif engineered to pair with Plex Sans/Mono.",
+    },
+    {
+        "id": "source-serif-4",
+        "label": "Source Serif 4 (VF opsz)",
+        "stack": f'"Source Serif 4", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Source Serif 4",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,"
+            "300..800;1,8..60,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Adobe companion to Source Sans 3 (opsz 8–60, wght 300–800).",
+    },
+    {
+        "id": "roboto-serif",
+        "label": "Roboto Serif (VF opsz)",
+        "stack": f'"Roboto Serif", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Roboto Serif",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Roboto+Serif:ital,opsz,wght@0,8..144,"
+            "300..800;1,8..144,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Commercial Type screen-first technical VF (opsz 8–144, wght 300–800).",
+    },
+    {
+        "id": "spectral",
+        "label": "Spectral (static 300–700)",
+        "stack": f'"Spectral", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Spectral",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,500;"
+            "0,600;0,700;1,400;1,600&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "Production Type screen-first editorial serif built for dense digital documents.",
+    },
+    {
+        "id": "stix-two-text",
+        "label": "STIX Two Text (VF)",
+        "stack": f'"STIX Two Text", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "STIX Two Text",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Tiro Typeworks scientific/technical publishing standard (wght 400–700).",
+    },
+    {
+        "id": "newsreader",
+        "label": "Newsreader (VF opsz)",
+        "stack": f'"Newsreader", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Newsreader",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,"
+            "300..800;1,6..72,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Production Type crisp editorial serif (opsz 6–72, wght 300–800).",
+    },
+    {
+        "id": "piazzolla",
+        "label": "Piazzolla (VF opsz)",
+        "stack": f'"Piazzolla", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Piazzolla",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Piazzolla:ital,opsz,wght@0,8..30,"
+            "300..800;1,8..30,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Distinctive, space-efficient editorial VF tuned for text opsz 8–30.",
+    },
+    {
+        "id": "merriweather",
+        "label": "Merriweather (VF opsz)",
+        "stack": f'"Merriweather", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Merriweather",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Merriweather:ital,opsz,wght@0,18..144,"
+            "300..900;1,18..144,300..900&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Sturdy screen-reading workhorse with tall x-height (opsz 18–144, wght 300–900).",
+    },
+    {
+        "id": "bitter",
+        "label": "Bitter (VF)",
+        "stack": f'"Bitter", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Bitter",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Contemporary low-contrast slab serif for screen text; pairs cleanly with code.",
+    },
+    {
+        "id": "gelasio",
+        "label": "Gelasio (VF)",
+        "stack": f'"Gelasio", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Gelasio",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Sturdy Georgia-proportioned screen serif (wght 400–700).",
+    },
+    {
+        "id": "noto-serif",
+        "label": "Noto Serif (VF)",
+        "stack": f'"Noto Serif", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Noto Serif",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Noto+Serif:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Clean neutral transitional workhorse with broad glyph coverage (300–800).",
+    },
+    {
+        "id": "domine",
+        "label": "Domine (VF)",
+        "stack": f'"Domine", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Domine",
+        "google_css": "https://fonts.googleapis.com/css2?family=Domine:wght@400..700&display=swap",
+        "variable_weight": True,
+        "note": "Sturdy web-body transitional/slab serif built for 14–16px reading (400–700).",
+    },
+    {
+        "id": "faustina",
+        "label": "Faustina (VF)",
+        "stack": f'"Faustina", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Faustina",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Faustina:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Crisp contemporary editorial serif with open counters (300–800).",
+    },
+    {
+        "id": "lora",
+        "label": "Lora (VF)",
+        "stack": f'"Lora", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Lora",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Balanced contemporary serif with brushed curves (wght 400–700).",
+    },
+    {
+        "id": "vollkorn",
+        "label": "Vollkorn (VF)",
+        "stack": f'"Vollkorn", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Vollkorn",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Vollkorn:ital,wght@0,400..900;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Sturdy, darker-color daily book serif with warm character (400–900).",
+    },
+    {
+        "id": "brygada-1918",
+        "label": "Brygada 1918 (VF)",
+        "stack": f'"Brygada 1918", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Brygada 1918",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Brygada+1918:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Distinctive, sharp early-20th-century editorial revival (400–700).",
+    },
+    {
+        "id": "petrona",
+        "label": "Petrona (VF)",
+        "stack": f'"Petrona", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Petrona",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Petrona:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Subtle asymmetric humanist screen serif with understated personality (300–800).",
+    },
+    {
+        "id": "crimson-pro",
+        "label": "Crimson Pro (VF)",
+        "stack": f'"Crimson Pro", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Crimson Pro",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,300..800;"
+            "1,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Refined Garalde scholarly/book serif with classic proportions (300–800).",
+    },
+    {
+        "id": "alegreya",
+        "label": "Alegreya (VF)",
+        "stack": f'"Alegreya", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Alegreya",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400..800;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Dynamic humanist literary serif with crisp calligraphic italics (400–800).",
+    },
+    {
+        "id": "eb-garamond",
+        "label": "EB Garamond (VF)",
+        "stack": f'"EB Garamond", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "EB Garamond",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400..800;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Classical Garamond benchmark (400–800).",
+    },
+    {
+        "id": "fraunces",
+        "label": "Fraunces (VF opsz)",
+        "stack": f'"Fraunces", {SYSTEM_SERIF_STACK}',
+        "source": "google",
+        "probe": "Fraunces",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,"
+            "300..800;1,9..144,300..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Expressive soft-serif wildcard with optical size (opsz 9–144, wght 300–800).",
     },
     {
         "id": "charter",
@@ -288,7 +767,7 @@ SERIF_OPTIONS: list[FontOption] = [
         "probe": "Charter",
         "google_css": None,
         "variable_weight": False,
-        "note": "Local system serif on macOS; falls back to Georgia elsewhere.",
+        "note": "Matthew Carter's Bitstream Charter (local on macOS; Georgia fallback).",
     },
 ]
 
@@ -693,26 +1172,26 @@ SCALE_CONTROLS: list[ScaleControlSpec] = [
     {
         "id": "inlineCodeScale",
         "label": "Inline Code Scale",
-        "css_var": "--pg-inline-code-scale",
-        "unit": "em",
+        "css_var": "--inline-code-scale",
+        "unit": "",
         "default": 0.92,
-        "min": 0.75,
-        "max": 1.10,
+        "min": 0.70,
+        "max": 1.15,
         "step": 0.01,
     },
     {
         "id": "codeBlockScale",
-        "label": "Prose Code-Block Scale",
-        "css_var": "--pg-code-block-scale",
-        "unit": "em",
+        "label": "Prose & PR Block Scale",
+        "css_var": "--code-block-scale",
+        "unit": "",
         "default": 0.86,
-        "min": 0.75,
-        "max": 1.05,
+        "min": 0.70,
+        "max": 1.15,
         "step": 0.01,
     },
     {
         "id": "monoBlockPx",
-        "label": "Mono Block Size",
+        "label": "Diff & Chrome Block Size",
         "css_var": "--mono-block-font-size",
         "unit": "px",
         "default": 12.0,
@@ -723,7 +1202,7 @@ SCALE_CONTROLS: list[ScaleControlSpec] = [
     {
         "id": "docBodyPx",
         "label": "Doc Body Size",
-        "css_var": "--pg-doc-body-size",
+        "css_var": "--document-body-font-size",
         "unit": "px",
         "default": 15.0,
         "min": 13.0,

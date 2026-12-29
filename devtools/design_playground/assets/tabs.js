@@ -9,6 +9,7 @@ import { createCategoryPalette } from "/plugin-static/folder/category-palette.js
 import { mountFileOverviewPanel } from "/plugin-static/folder/file-overview-panel.js";
 import { createFolderRollupControls } from "/plugin-static/folder/rollup-controls.js";
 import { createFolderRollupProjectionPool } from "/plugin-static/folder/rollup-projection.js";
+import { mountPullPage } from "/plugin-static/github/pull-page.js";
 
 const config = window.PLAYGROUND_CONFIG;
 const mb = window.metabrowser;
@@ -20,9 +21,48 @@ const loadedTabs = new Set();
 let activeDiffHandle = null;
 let activeOverviewHandle = null;
 let activeHeaderHandle = null;
+let activePullHandle = null;
 
 function esc(value) {
   return mb.escapeHtml(String(value ?? ""));
+}
+
+function highlightCode(text, language) {
+  const hljs = window.hljs;
+  if (!language || language === "plain" || !hljs || typeof hljs.highlight !== "function") {
+    return esc(text);
+  }
+  try {
+    return hljs.highlight(text, { language, ignoreIllegals: true }).value;
+  } catch (_err) {
+    return esc(text);
+  }
+}
+
+function renderColoredDiffText(text, innerLanguage = "css", lineClass = "pg-proof-diff-line") {
+  return text
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("@@")) {
+        return `<span class="${lineClass}" data-kind="hunk">${esc(line)}</span>`;
+      }
+      if (line.startsWith("+") && !line.startsWith("+++")) {
+        const body = highlightCode(line.slice(1), innerLanguage);
+        return `<span class="${lineClass}" data-kind="add">+${body}</span>`;
+      }
+      if (line.startsWith("-") && !line.startsWith("---")) {
+        const body = highlightCode(line.slice(1), innerLanguage);
+        return `<span class="${lineClass}" data-kind="del">-${body}</span>`;
+      }
+      if (line.startsWith("$ ")) {
+        return `<span class="${lineClass}"><span class="hljs-meta">$</span> ${highlightCode(line.slice(2), "bash")}</span>`;
+      }
+      if (/^[0-9a-f]{7}\s/.test(line)) {
+        return `<span class="${lineClass}"><span class="hljs-number">${esc(line.slice(0, 7))}</span>${esc(line.slice(7))}</span>`;
+      }
+      return `<span class="${lineClass}">${highlightCode(line, innerLanguage)}</span>`;
+    })
+    .join("");
 }
 
 async function fetchJson(url) {
@@ -70,11 +110,11 @@ async function renderOverviewTab(panel) {
     `  </div>` +
     `  <div class="pg-card">` +
     `    <h3 class="pg-card-title">Commit Message &amp; Inline Monospace Scale Check</h3>` +
-    `    <article class="kpress pg-inline-prose">` +
+    `    <div class="chrome-prose metabrowser-kpress-host"><article class="kpress pg-inline-prose"><div class="kpress-prose">` +
     `      <p>Commit <code class="git-commit-sha">c2fd743</code> updates <code>filter-controls.js</code> and <code>--scrollbar-width</code> so inline code aligns optically with enclosing prose (compare <code>1ex</code> ratios in the bar above).</p>` +
-    `      <pre><code>def verify_optical_scale(prose_ex: float, mono_ex: float) -&gt; bool:\n    return 0.90 &lt;= (mono_ex / prose_ex) &lt;= 1.05  # == != =&gt; -&gt; &lt;= &gt;=</code></pre>` +
+    `      <pre class="kpress-code"><code class="hljs">${highlightCode('def verify_optical_scale(prose_ex: float, mono_ex: float) -> bool:\n    return 0.90 <= (mono_ex / prose_ex) <= 1.05  # == != => -> <= >=', "python")}</code></pre>` +
     `      <p>Toggle <strong>Ligatures On</strong> to inspect <code>-&gt;</code>, <code>=&gt;</code>, <code>!==</code>, and <code>&lt;=</code> on Fira Code, JetBrains Mono, or Google Sans Code.</p>` +
-    `    </article>` +
+    `    </div></article></div>` +
     `  </div>` +
     `</div>`;
 
@@ -174,15 +214,15 @@ async function renderDocsTab(panel) {
     `  <span class="pg-muted-note">Rendered live via <code>/api/kpress/render</code></span>` +
     `</div>` +
     `<div class="pg-card">` +
-    `  <article class="kpress pg-specimen-prose">` +
+    `  <article class="kpress pg-specimen-prose"><div class="kpress-prose">` +
     `    <h1>Heading 1 — Typography Specimen</h1>` +
     `    <h2>Heading 2 — Inline <code>code_scale</code> &amp; Variable Weight</h2>` +
     `    <h3>Heading 3 — Document Reading Rhythm</h3>` +
     `    <h4>Heading 4 — Dense Technical Notes</h4>` +
     `    <p>The quick brown fox inspects <code>--app-mono</code>, <strong>bold emphasis</strong>, and <em>italic prose</em> inside KPress’s real stylesheet. Numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> test optical balance immediately.</p>` +
     `    <blockquote><p>Blockquote prose paired with inline <code>--kpress-host-font-serif</code> and <code>--kpress-host-font-mono</code>.</p></blockquote>` +
-    `    <pre><code>// Fenced code block specimen\nconst ratio = measureEx("mono") / measureEx("prose");\nif (ratio &gt;= 0.92 &amp;&amp; ratio &lt;= 1.04) return "balanced";</code></pre>` +
-    `  </article>` +
+    `    <pre class="kpress-code"><code class="hljs">${highlightCode('// Fenced code block specimen\nconst ratio = measureEx("mono") / measureEx("prose");\nif (ratio >= 0.92 && ratio <= 1.04) return "balanced";', "javascript")}</code></pre>` +
+    `  </div></article>` +
     `</div>` +
     `<div class="pg-card" id="pg-kpress-doc-host"><p class="pg-muted-note">Rendering document…</p></div>`;
 
@@ -462,18 +502,9 @@ function renderWidgetsTab(panel) {
 }
 
 const MONO_SAMPLES = {
-  confusables: {
-    label: "Confusables & Punctuation",
-    text:
-      `Il1|  IIl1||  I_l_1_|  file://localhost:8080\n` +
-      `O0o   OO00oo   FL350 FL850   10.0.0.1\n` +
-      `rn m  rnm  minimum  modern  memory\n` +
-      `5S 8B 2Z 6G 9g q9 db pq\n` +
-      `{}[]()<>  => -> <= >= != == === !==\n` +
-      `.,;:'"\`  -- -_ ~= @#$%^&*+`,
-  },
   code: {
-    label: "Python Code (Micro-kernel)",
+    label: "Python Code (syntax colored)",
+    language: "python",
     text:
       `def rmsnorm(xs: list[float], eps: float = 1e-5) -> list[float]:\n` +
       `    ms = sum(x * x for x in xs) / len(xs)\n` +
@@ -484,7 +515,8 @@ const MONO_SAMPLES = {
       `    print(f"step {step + 1:4d} | loss {0.1428:.4f}")`,
   },
   diff: {
-    label: "Git Diff & Terminal",
+    label: "Git Diff & Terminal (colored)",
+    language: "diff",
     text:
       `@@ -412,6 +412,8 @@ :root {\n` +
       `-  --mono-block-font-size: 13px;\n` +
@@ -495,23 +527,118 @@ const MONO_SAMPLES = {
       `768e82b feat(ui): neutral borders & budgeted checks\n` +
       `0d4b3e1 feat(git): icon-only author & compact ref chips`,
   },
+  confusables: {
+    label: "Confusables & Punctuation",
+    language: "plain",
+    text:
+      `Il1|  IIl1||  I_l_1_|  file://localhost:8080\n` +
+      `O0o   OO00oo   FL350 FL850   10.0.0.1\n` +
+      `rn m  rnm  minimum  modern  memory\n` +
+      `5S 8B 2Z 6G 9g q9 db pq\n` +
+      `{}[]()<>  => -> <= >= != == === !==\n` +
+      `.,;:'"\`  -- -_ ~= @#$%^&*+`,
+  },
   ligatures: {
     label: "Programming Ligatures",
+    language: "typescript",
     text:
-      `Arrows      -> <- => <= >= <=> ==> <== --> <-- <->\n` +
-      `Equality    == === != !== =/= <= >=\n` +
-      `Logic       && || ?? ?. ?: ::\n` +
-      `Pipes       |> <| |] [| ||| <|| ||>\n` +
-      `Comments    // /* */ <!-- --> </> /> <tag/>`,
+      `// Arrows, equality, logic, pipes, and assignment\n` +
+      `const check = (a: number, b: number) => a !== b && a <= b && b >= 0;\n` +
+      `const flow = input |> parse ?? fallback; // -> <- => <= >= <=>\n` +
+      `// Equality: == === != !== =/=   Logic: && || ?? ?. ?: ::\n` +
+      `// Comments: // /* */ <!-- --> </> /> <tag/>`,
   },
 };
+
+async function renderPrTab(panel) {
+  activePullHandle?.dispose?.();
+  activePullHandle = null;
+
+  panel.innerHTML =
+    `<div class="pg-toolbar-strip">` +
+    `  <span class="pg-font-role">Pull Request</span>` +
+    `  <div class="pg-menu-slot" id="pg-pr-picker"></div>` +
+    `  <span class="pg-muted-note">Rendered by production <code>mountPullPage</code> (PR commentary uses <code>.chrome-prose</code> UI Sans)</span>` +
+    `</div>` +
+    `<div class="content-body github-pull-host pg-pull-host" id="pg-pull-page-host"><p class="pg-muted-note" style="padding:14px">Loading pull request…</p></div>`;
+
+  const picker = panel.querySelector("#pg-pr-picker");
+  const host = panel.querySelector("#pg-pull-page-host");
+  if (!(host instanceof HTMLElement)) {
+    return;
+  }
+
+  let rows = [];
+  try {
+    const data = await fetchJson("/api/plugin/github/pulls?state=all&limit=25");
+    rows = Array.isArray(data?.rows) ? data.rows : [];
+  } catch (err) {
+    host.innerHTML = `<div class="notice notice-error">Could not load cached pull requests: ${esc(err.message)}</div>`;
+    return;
+  }
+
+  if (rows.length === 0) {
+    host.innerHTML = `<div class="notice">No cached pull requests in this checkout yet.</div>`;
+    return;
+  }
+
+  // Prefer a PR with rich reviews/discussion (e.g. merged PRs with multi-round reviews) as default.
+  const preferred =
+    rows.find((r) => [1269, 1257, 1262, 1267].includes(r.number)) || rows[0];
+  let currentNum = String(preferred.number);
+
+  const mountSelectedPull = (numStr) => {
+    const num = Number(numStr);
+    if (!Number.isFinite(num) || num <= 0) {
+      return;
+    }
+    activePullHandle?.dispose?.();
+    activePullHandle = null;
+    host.innerHTML = "";
+    host.className = "content-body github-pull-host pg-pull-host";
+    try {
+      activePullHandle = mountPullPage(
+        host,
+        {
+          number: num,
+          tab: "conversation",
+          open: () => {},
+        },
+        mb,
+      );
+    } catch (err) {
+      host.innerHTML = `<div class="notice notice-error">Could not mount PR #${num}: ${esc(err.message)}</div>`;
+    }
+  };
+
+  if (picker instanceof HTMLElement) {
+    tuner.mountSingleMenu(
+      picker,
+      {
+        key: "pg-pr",
+        label: "Pull request",
+        menuId: "pg-menu-pr",
+        options: rows.map((r) => ({
+          value: String(r.number),
+          label: `#${r.number} (${r.state || "open"}) — ${String(r.title || "").slice(0, 52)}`,
+        })),
+      },
+      () => currentNum,
+      (picked) => {
+        currentNum = picked;
+        mountSelectedPull(picked);
+      },
+    );
+  }
+  mountSelectedPull(currentNum);
+}
 
 function renderMonoCompareTab(panel) {
   const fc = mb.filterControls;
   const monoList = config.catalog.mono || [];
   const popularIds = monoList.filter((m) => m.popular).map((m) => m.id);
   let selectedIds = [...popularIds];
-  let sampleKey = "confusables";
+  let sampleKey = "code";
   let sampleText = MONO_SAMPLES[sampleKey].text;
   let cardSize = "medium";
   let normalizeMode = "advance";
@@ -628,7 +755,11 @@ function renderMonoCompareTab(panel) {
     for (const opt of chosen) {
       void tuner.loadOptionFont(opt);
     }
-    const escapedText = esc(sampleText);
+    const sampleLang = MONO_SAMPLES[sampleKey]?.language || "plain";
+    const renderedSample =
+      sampleLang === "diff"
+        ? renderColoredDiffText(sampleText, "css")
+        : highlightCode(sampleText, sampleLang);
     grid.innerHTML = chosen
       .map((opt) => {
         const adv = opt.metrics?.advance;
@@ -653,7 +784,7 @@ function renderMonoCompareTab(panel) {
           `    </div>` +
           `    <button type="button" class="btn" data-pg-apply-mono="${esc(opt.id)}">${isCurrent ? "Active Mono" : "Use in Playground"}</button>` +
           `  </div>` +
-          `  <pre class="pg-proof-sample">${escapedText}</pre>` +
+          `  <pre class="pg-proof-sample hljs">${renderedSample}</pre>` +
           `  ${inlineHtml}` +
           `</section>`
         );
@@ -845,6 +976,8 @@ async function activateTab(tabId) {
     await renderDocsTab(panel);
   } else if (tabId === "diffs") {
     await renderDiffsTab(panel);
+  } else if (tabId === "pr") {
+    await renderPrTab(panel);
   } else if (tabId === "mono") {
     renderMonoCompareTab(panel);
   } else if (tabId === "widgets") {

@@ -7,9 +7,6 @@
   --pg-prose-heading-weight: 400;
   --pg-mono-body-weight: 400;
   --pg-mono-bold-weight: 600;
-  --pg-inline-code-scale: 0.92em;
-  --pg-code-block-scale: 0.86em;
-  --pg-doc-body-size: 15px;
   --pg-guide-color: color-mix(in srgb, var(--status-error) 70%, transparent);
 }
 
@@ -25,14 +22,10 @@
   overflow: auto;
 }
 
-/* Live typography bridges onto KPress and production surfaces.
-   At default weights KPress's own rules stay untouched (matching the real app);
-   moving any weight slider enables its explicit override cleanly. */
-html .kpress {
-  --kpress-host-font-size-base: var(--pg-doc-body-size);
-  font-size: var(--pg-doc-body-size);
-}
-
+/* Live weight overrides only — all font families, optical inline/block scales
+   (--inline-code-scale, --code-block-scale, --mono-block-font-size,
+   --document-body-font-size, --scrollbar-width) drive styles.css directly so
+   there is one single source of truth with zero fighting selectors. */
 html[data-pg-override-prose-body="on"] .kpress,
 html[data-pg-override-prose-body="on"] .kpress :is(p, li, td, blockquote) {
   font-weight: var(--pg-prose-body-weight);
@@ -40,17 +33,6 @@ html[data-pg-override-prose-body="on"] .kpress :is(p, li, td, blockquote) {
 
 html[data-pg-override-prose-heading="on"] .kpress :is(h1, h2, h3, h4, h5, h6) {
   font-weight: var(--pg-prose-heading-weight);
-}
-
-html .kpress :not(pre) > code,
-html .notice code {
-  font-family: var(--font-mono);
-  font-size: var(--pg-inline-code-scale);
-}
-
-html .kpress pre code {
-  font-family: var(--font-mono);
-  font-size: var(--pg-code-block-scale);
 }
 
 html[data-pg-override-mono-body="on"] :is(
@@ -66,6 +48,8 @@ html[data-pg-override-mono-body="on"] :is(
   .diff-split-side,
   .diff-code,
   .diff-line-num,
+  .github-pull-hunk,
+  .github-pull-hunk-line,
   .git-commit-sha,
   .data-literal,
   .git-ref,
@@ -649,25 +633,51 @@ html[data-pg-guides="on"] .pg-topbar :is(
 }
 
 .pg-proof-grid[data-normalize="advance"] .pg-proof-sample {
-  font-size: calc(var(--pg-proof-base-size, 13px) * var(--pg-proof-advance-scale, 1));
-  line-height: calc(var(--pg-proof-base-size, 13px) * 1.5);
+  font-size: calc(var(--mono-block-font-size, 12px) * var(--pg-proof-advance-scale, 1));
+  line-height: calc(var(--mono-block-font-size, 12px) * 1.5);
 }
 
 .pg-proof-grid[data-normalize="xheight"] .pg-proof-sample {
-  font-size: calc(var(--pg-proof-base-size, 13px) * var(--pg-proof-xheight-scale, 1));
-  line-height: calc(var(--pg-proof-base-size, 13px) * 1.5);
+  font-size: calc(var(--mono-block-font-size, 12px) * var(--pg-proof-xheight-scale, 1));
+  line-height: calc(var(--mono-block-font-size, 12px) * 1.5);
 }
 
 .pg-proof-prose-inline {
   padding: 8px 12px;
   border-top: 1px solid var(--border);
-  font-size: var(--pg-doc-body-size);
-  font-family: var(--kpress-host-font-prose, var(--app-sans));
+  font-size: var(--document-body-font-size, 15px);
+  font-family: var(--kpress-host-font-prose, var(--font-sans));
   background: var(--bg);
 }
 
 .pg-proof-prose-inline code {
-  font-family: var(--pg-proof-font, var(--app-mono));
-  font-size: var(--pg-inline-code-scale);
-  font-weight: var(--pg-mono-body-weight);
+  font-family: var(--pg-proof-font, var(--font-mono));
+  font-size: var(--inline-code-font-size, 0.92em);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+
+.pg-proof-diff-line {
+  display: block;
+  margin-inline: -12px;
+  padding-inline: 12px;
+}
+
+.pg-proof-diff-line[data-kind="add"] {
+  background: var(--diff-add-bg);
+}
+
+.pg-proof-diff-line[data-kind="del"] {
+  background: var(--diff-del-bg);
+}
+
+.pg-proof-diff-line[data-kind="hunk"] {
+  background: var(--highlight-bg);
+  color: var(--muted);
+}
+
+.pg-pull-host.github-pull-host {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  overflow: hidden;
 }

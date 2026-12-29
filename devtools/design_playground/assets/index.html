@@ -16,6 +16,11 @@
     <link rel="stylesheet" href="/playground/assets/playground.css">
     <script>
       window.METABROWSER_SETTINGS = __METABROWSER_SETTINGS_JSON__;
+      window.METABROWSER_ASSET_BUNDLES = {
+        "inert-html": [{ src: "/static/inert-html.js", provides: "MetabrowserInertHtml" }],
+        "pull-route": [{ src: "/static/pull-route.js", provides: "MetabrowserPullRoute" }],
+        highlight: [{ src: "/static/vendor/highlight.min.js", provides: "hljs" }],
+      };
       window.PLAYGROUND_CONFIG = __PLAYGROUND_CONFIG_JSON__;
     </script>
     <script src="/static/asset-loader.js"></script>
@@ -34,8 +39,11 @@
     <script src="/static/plugin-sdk.js"></script>
     <script src="/static/filter-state.js"></script>
     <script src="/static/filter-controls.js"></script>
+    <script src="/static/inert-html.js"></script>
+    <script src="/static/pull-route.js"></script>
     <script src="/static/plugin-sdk-views.js"></script>
     <script src="/static/view-header.js"></script>
+    <script src="/static/vendor/highlight.min.js"></script>
   </head>
   <body class="pg-body">
     <header class="pg-topbar" id="pg-topbar">
@@ -45,11 +53,12 @@
           <span class="file-header-badge file-header-badge-compact" id="pg-repo-name"></span>
         </div>
         <nav class="pg-tabs tab-bar" id="pg-tab-bar" role="tablist" aria-label="Playground surfaces">
-          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-pg-tab="overview">Repo Overview</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="docs">Large Docs</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="diffs">Large Diffs</button>
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-pg-tab="overview">Overview</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="docs">Docs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="diffs">Diffs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="pr">PR Page</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="mono">Mono Compare</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="widgets">Widgets &amp; Controls</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="widgets">Widgets</button>
         </nav>
         <div class="pg-quick-actions">
           <div id="pg-theme-control"></div>
@@ -102,6 +111,7 @@
       <section class="pg-panel" id="pg-panel-overview" role="tabpanel" data-pg-panel="overview"></section>
       <section class="pg-panel" id="pg-panel-docs" role="tabpanel" data-pg-panel="docs" hidden></section>
       <section class="pg-panel" id="pg-panel-diffs" role="tabpanel" data-pg-panel="diffs" hidden></section>
+      <section class="pg-panel" id="pg-panel-pr" role="tabpanel" data-pg-panel="pr" hidden></section>
       <section class="pg-panel" id="pg-panel-mono" role="tabpanel" data-pg-panel="mono" hidden></section>
       <section class="pg-panel" id="pg-panel-widgets" role="tabpanel" data-pg-panel="widgets" hidden></section>
     </main>
