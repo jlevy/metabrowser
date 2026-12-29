@@ -570,7 +570,7 @@
                 }))
               : null,
             overrides:
-              Array.isArray(roleSpec.overrides) && roleSpec.overrides.length > 0
+              Array.isArray(roleSpec.overrides)
                 ? roleSpec.overrides.map((ov) => ({
                     family: ov.family,
                     unicode_range: ov.unicode_range,
@@ -585,7 +585,8 @@
                       ? { faces: ov.faces.map((f) => ({ ...f })) }
                       : {}),
                   }))
-                : null,
+                : [],
+            hasExplicitOverrides: true,
           }
         : null;
     }
@@ -1130,26 +1131,49 @@
   }
 
   async function ensureFontLoaded(role, option) {
+    const ovs = activeRoleOverrides(role, option);
+    const ovSuffix = ovs.length > 0 ? " · num fix" : "";
+    const statusEl = statusEls[role];
+    if (statusEl) {
+      statusEl.title =
+        ovs.length > 0
+          ? `Active glyph override: ${ovs.map((o) => `${o.family} (${o.unicode_range}${o.size_adjust ? ` @ ${o.size_adjust}` : ""})`).join("; ")}`
+          : "";
+    }
     if (option.source === "system") {
-      setStatus(role, describeFontWeights(option), "");
+      setStatus(role, `${describeFontWeights(option)}${ovSuffix}`, ovs.length > 0 ? "info" : "");
       refreshWeightCapabilities();
       return;
     }
     if (option.source === "bundled") {
       await loadOptionFont(option);
-      setStatus(role, describeFontWeights(option), "info");
+      setStatus(role, `${describeFontWeights(option)}${ovSuffix}`, "info");
       refreshWeightCapabilities();
       return;
     }
     setStatus(role, "loading…", "warning");
     const ready = await loadOptionFont(option);
     if (ready) {
-      setStatus(role, describeFontWeights(option), "info");
+      setStatus(role, `${describeFontWeights(option)}${ovSuffix}`, "info");
     } else {
       setStatus(role, "fallback", "danger");
     }
     refreshWeightCapabilities();
     measureMetrics();
+  }
+
+  function setFont(role, id) {
+    const opt = findFont(role, id);
+    if (!opt) {
+      return;
+    }
+    state[role] = opt.id;
+    if (role === "mono") {
+      state.monoFeatures = opt.feature_settings || "";
+    }
+    fontMenuPainters[role]?.();
+    syncDrawerInputs();
+    applyState();
   }
 
   function stepFont(role, delta) {
@@ -1162,12 +1186,7 @@
       list.findIndex((item) => item.id === state[role]),
     );
     const next = list[(idx + delta + list.length) % list.length];
-    state[role] = next.id;
-    if (role === "mono") {
-      state.monoFeatures = next.feature_settings || "";
-    }
-    fontMenuPainters[role]?.();
-    applyState();
+    setFont(role, next.id);
   }
 
   function scheduleIdleMonoPreload() {
@@ -1190,14 +1209,29 @@
       preservedMeta.roleExtras[role]?.optionId === opt.id
         ? preservedMeta.roleExtras[role]
         : null;
-    return Array.isArray(extra?.overrides) && extra.overrides.length > 0
-      ? extra.overrides
+    if (extra?.hasExplicitOverrides) {
+      return Array.isArray(extra.overrides) ? extra.overrides : [];
+    }
+    return Array.isArray(opt?.overrides) && opt.overrides.length > 0
+      ? opt.overrides
       : [];
   }
 
+  function fnv1aHex(text) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  }
+
   function overrideFamilyName(role, idx, ov) {
-    const tag = slugifyId(`${ov.family}-${ov.unicode_range}-${ov.size_adjust || ""}`);
-    return `PG Override ${role} ${idx} ${tag}`;
+    // Include a deterministic hash over the complete override descriptor so edits to
+    // stretch, feature_settings, subsets, URL, or faces never collide with cached styles.
+    const digest = fnv1aHex(JSON.stringify(ov));
+    const tag = slugifyId(ov.family || "override").slice(0, 18);
+    return `PG Override ${role} ${idx} ${tag} ${digest}`;
   }
 
   function roleStackWithOverrides(role, opt) {
@@ -1253,6 +1287,7 @@
           try {
             const resp = await fetch(ov.google_css);
             if (!resp.ok) {
+              overrideStyleCache.delete(fam);
               return;
             }
             const cssText = await resp.text();
@@ -1281,12 +1316,15 @@
               );
             }
           } catch (_err) {
+            overrideStyleCache.delete(fam);
             return;
           }
         }
         if (rules.length > 0) {
           style.append(document.createTextNode(`\n${rules.join("\n")}\n`));
           void document.fonts?.load(`400 16px "${fam}"`, "0123456789").catch(() => {});
+        } else {
+          overrideStyleCache.delete(fam);
         }
       })();
       overrideStyleCache.set(fam, task);
@@ -1608,8 +1646,9 @@
           return faceObj;
         });
       }
-      if (Array.isArray(extra?.overrides) && extra.overrides.length > 0) {
-        roleObj.overrides = extra.overrides.map((ov) => ({
+      const roleOverrides = activeRoleOverrides(name, opt);
+      if (roleOverrides.length > 0) {
+        roleObj.overrides = roleOverrides.map((ov) => ({
           ...ov,
           ...(Array.isArray(ov.subsets) ? { subsets: [...ov.subsets] } : {}),
           ...(Array.isArray(ov.faces) ? { faces: ov.faces.map((f) => ({ ...f })) } : {}),
@@ -2589,7 +2628,7 @@
         copyYamlBtn.disabled = true;
       }
       try {
-        const data = await apiJson("/playground/api/fontsets/yaml", {
+        const data = await apiJson("/playground/api/fontset-yaml", {
           method: "POST",
           body: JSON.stringify({ fontset: buildFontsetPayload() }),
         });
@@ -2662,7 +2701,7 @@
         importSubmit.textContent = "Validating…";
       }
       try {
-        const data = await apiJson("/playground/api/fontsets/import", {
+        const data = await apiJson("/playground/api/fontset-import", {
           method: "POST",
           body: JSON.stringify({ text: raw }),
         });
@@ -2985,6 +3024,7 @@
     loadOptionFont,
     describeFontWeights,
     syncDrawerInputs,
+    setFont,
     stepFont,
   };
   renderTopControls();

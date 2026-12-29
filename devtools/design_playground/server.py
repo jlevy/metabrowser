@@ -33,12 +33,11 @@ from metabrowser.fonts import (
     FontsetRegistry,
     PullResult,
     RemoveResult,
-    font_cache_root,
     fontset_registry,
     pull_fontset,
     remove_fontset,
+    save_fontset_yaml,
     validate_fontset_text,
-    write_font_cache_file,
 )
 from metabrowser.fonts.schema import FONTSET_ID_RE
 from metabrowser.home import PrivateStorageError
@@ -48,7 +47,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 _MAX_FONTSET_BODY_BYTES = FONTSET_MAX_BYTES * 2
-_INSTALLED_ALT_SUFFIXES: tuple[str, ...] = (".fontset.yaml", ".fontset.json")
 
 _PLANETAIRE_STYLESHEETS: tuple[str, ...] = (
     "css/mono-planetaire-400-normal.css",
@@ -216,22 +214,6 @@ async def _read_json_object(request: Request, *, max_bytes: int) -> dict[str, ob
             raise _InvalidJsonBodyError("JSON object keys must be strings")
         out[key] = val
     return out
-
-
-def _save_installed_yaml_only(cache_root: Path | None, fontset_id: str, yaml_text: str) -> Path:
-    """Atomically write ``fonts/installed/<id>.fontset.yml`` without downloading blobs."""
-
-    written = write_font_cache_file(
-        cache_root,
-        f"fonts/installed/{fontset_id}.fontset.yml",
-        yaml_text.encode("utf-8"),
-    )
-    installed_root = font_cache_root(cache_root) / "installed"
-    for suffix in _INSTALLED_ALT_SUFFIXES:
-        sibling = installed_root / f"{fontset_id}{suffix}"
-        if not sibling.is_symlink():
-            sibling.unlink(missing_ok=True)
-    return written
 
 
 def _get_registry(cache_root: Path | None, *, allow_loopback: bool = False) -> FontsetRegistry:
@@ -413,7 +395,7 @@ def create_playground_app(
                     force=raw_force,
                     allow_loopback=allow_loopback,
                 )
-            except (FontDownloadError, PrivateStorageError) as exc:
+            except FontDownloadError as exc:
                 return JSONResponse(
                     {
                         "error": "Could not download font files for this fontset.",
@@ -421,13 +403,21 @@ def create_playground_app(
                     },
                     status_code=502,
                 )
+            except (OSError, PrivateStorageError) as exc:
+                return JSONResponse(
+                    {
+                        "error": "Could not save fontset definition to cache.",
+                        "detail": str(exc),
+                    },
+                    status_code=500,
+                )
         else:
             try:
                 await asyncio.to_thread(
-                    _save_installed_yaml_only,
-                    resolved_cache,
-                    fontset_id,
-                    yaml_text,
+                    save_fontset_yaml,
+                    model,
+                    cache_root=resolved_cache,
+                    source_yaml_text=yaml_text,
                 )
             except (OSError, PrivateStorageError) as exc:
                 return JSONResponse(
@@ -455,11 +445,20 @@ def create_playground_app(
         if FONTSET_ID_RE.fullmatch(fontset_id) is None:
             return JSONResponse({"error": f"invalid fontset id: {fontset_id!r}"}, status_code=400)
 
-        removed = await asyncio.to_thread(
-            remove_fontset,
-            fontset_id,
-            cache_root=resolved_cache,
-        )
+        try:
+            removed = await asyncio.to_thread(
+                remove_fontset,
+                fontset_id,
+                cache_root=resolved_cache,
+            )
+        except (OSError, PrivateStorageError) as exc:
+            return JSONResponse(
+                {
+                    "error": "Could not remove fontset from cache.",
+                    "detail": str(exc),
+                },
+                status_code=500,
+            )
         return JSONResponse(
             {
                 "removed": _remove_result_dict(removed),
@@ -478,8 +477,8 @@ def create_playground_app(
             Route("/", playground_index, methods=["GET"]),
             Route("/playground/api/config", playground_config, methods=["GET"]),
             Route("/playground/api/fontsets", playground_list_fontsets, methods=["GET"]),
-            Route("/playground/api/fontsets/yaml", playground_fontset_yaml, methods=["POST"]),
-            Route("/playground/api/fontsets/import", playground_fontset_import, methods=["POST"]),
+            Route("/playground/api/fontset-yaml", playground_fontset_yaml, methods=["POST"]),
+            Route("/playground/api/fontset-import", playground_fontset_import, methods=["POST"]),
             Route(
                 "/playground/api/fontsets/{fontset_id}",
                 playground_save_fontset,

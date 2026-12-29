@@ -1536,14 +1536,11 @@ html[data-pg-guides="on"] .pg-topbar :is(
   background: color-mix(in srgb, var(--text) 32%, transparent);
 }
 
-.pg-dialog-head {
+.pg-dialog-form {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
 }
 
 .pg-dialog-title {
@@ -1553,19 +1550,18 @@ html[data-pg-guides="on"] .pg-topbar :is(
   color: var(--text);
 }
 
-.pg-dialog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-}
-
 .pg-dialog-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: var(--ui-small-font-size);
   color: var(--text);
+}
+
+.pg-dialog-textarea {
+  font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  resize: vertical;
 }
 
 .pg-dialog-check {
@@ -1577,23 +1573,26 @@ html[data-pg-guides="on"] .pg-topbar :is(
   cursor: pointer;
 }
 
+.pg-dialog-note {
+  margin: 0;
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
 .pg-dialog-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 6px;
-}
-
-.pg-dialog > form > .pg-dialog-actions,
-.pg-dialog > .pg-dialog-actions {
-  padding: 10px 14px;
+  margin: 4px -18px -16px;
+  padding: 10px 18px;
   border-top: 1px solid var(--border);
   background: var(--sidebar-bg);
 }
 
 .pg-dialog-error {
+  margin: 0;
   color: var(--status-error);
   font-size: var(--ui-small-font-size);
 }

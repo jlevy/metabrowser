@@ -27,6 +27,19 @@ class FontMetrics(TypedDict):
     xHeight: float
 
 
+class FontGlyphOverrideOption(TypedDict):
+    """Curated ``unicode-range`` glyph override (e.g., clean tabular numerals)."""
+
+    family: str
+    unicode_range: str
+    size_adjust: NotRequired[str]
+    stretch: NotRequired[str]
+    feature_settings: NotRequired[str]
+    google_css: NotRequired[str]
+    subsets: NotRequired[list[str]]
+    faces: NotRequired[list[FontFaceSpec]]
+
+
 class FontOption(TypedDict):
     """One selectable typeface in a role's shortlist."""
 
@@ -41,6 +54,7 @@ class FontOption(TypedDict):
     variable_weight: bool
     note: str
     faces: NotRequired[list[FontFaceSpec]]
+    overrides: NotRequired[list[FontGlyphOverrideOption]]
     metrics: NotRequired[FontMetrics]
     popular: NotRequired[bool]
     license: NotRequired[str]
@@ -132,6 +146,25 @@ PLATFORM_MONO_STACK = (
 )
 
 _FONTSOURCE_CDN = "https://cdn.jsdelivr.net/fontsource/fonts"
+_MONA_SANS_CSS = "https://fonts.googleapis.com/css2?family=Mona+Sans:ital,wght@0,200..900;1,200..900&display=swap"
+_NOTO_SANS_CSS = "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
+
+
+def _numeral_override(
+    family: str,
+    google_css: str,
+    unicode_range: str,
+    size_adjust: str,
+) -> list[FontGlyphOverrideOption]:
+    return [
+        {
+            "family": family,
+            "unicode_range": unicode_range,
+            "size_adjust": size_adjust,
+            "google_css": google_css,
+            "subsets": ["latin"],
+        }
+    ]
 
 
 def _fs_vf(slug: str, weight: str) -> list[FontFaceSpec]:
@@ -254,8 +287,14 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,"
             "100..900&display=swap"
         ),
+        "overrides": _numeral_override(
+            "Noto Sans", _NOTO_SANS_CSS, "U+0030-0039, U+002C, U+002E", "100.3%"
+        ),
         "variable_weight": True,
-        "note": "Open-source Google Sans variable family (opsz 6–144, wght 100–900).",
+        "note": (
+            "Open-source Google Sans variable family (opsz 6–144, wght 100–900); "
+            "curated Noto Sans numeral override tightens its wide digits & half-cell comma."
+        ),
     },
     {
         "id": "instrument-sans",
@@ -282,10 +321,16 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:ital,wght@0,400..900;"
             "1,400..800&display=swap"
         ),
+        "overrides": _numeral_override(
+            "Mona Sans",
+            _MONA_SANS_CSS,
+            "U+0030-0039, U+002C, U+002E, U+003A, U+003B",
+            "96.4%",
+        ),
         "variable_weight": True,
         "note": (
-            "Sharp Nordic editorial/UI grotesque (400–900). Note: its tnum table makes "
-            "digits AND , . : full 0.635em wide — compare Tabular vs Proportional numerals."
+            "Sharp Nordic editorial/UI grotesque (400–900); curated Mona Sans numeral/punct "
+            "override fixes its full-cell 0.635em tabular , . : ; glyphs."
         ),
     },
     {
@@ -310,8 +355,14 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;"
             "1,300..700&display=swap"
         ),
+        "overrides": _numeral_override(
+            "Mona Sans", _MONA_SANS_CSS, "U+0030-0039, U+002C, U+002E", "99.2%"
+        ),
         "variable_weight": True,
-        "note": "Neutral USWDS variable neo-grotesque (300–800).",
+        "note": (
+            "Neutral USWDS variable neo-grotesque (300–800); curated Mona Sans numeral "
+            "override shrinks its 0.700em tabular digits from 3.80em to 3.22em."
+        ),
     },
     {
         "id": "dm-sans",
@@ -324,8 +375,12 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,"
             "200..900;1,9..40,200..800&display=swap"
         ),
+        "overrides": _numeral_override("Mona Sans", _MONA_SANS_CSS, "U+0030-0039", "96.0%"),
         "variable_weight": True,
-        "note": "Colophon Foundry geometric-humanist VF (opsz 9–40, wght 200–900).",
+        "note": (
+            "Colophon Foundry geometric-humanist VF (opsz 9–40, wght 200–900); "
+            "curated Mona Sans numeral override supplies uniform tabular digits."
+        ),
     },
     {
         "id": "roboto-flex",
@@ -349,8 +404,12 @@ SANS_OPTIONS: list[FontOption] = [
         "source": "google",
         "probe": "Golos Text",
         "google_css": "https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&display=swap",
+        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "98.0%"),
         "variable_weight": True,
-        "note": "Paratype (same foundry as PT Serif) clean digital UI & technical-reading VF (400–900).",
+        "note": (
+            "Paratype (same foundry as PT Serif) clean digital UI VF (400–900); "
+            "curated Noto Sans numeral override evens out its uneven tnum widths."
+        ),
     },
     {
         "id": "red-hat-text",
@@ -377,8 +436,12 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,200..800;"
             "1,200..800&display=swap"
         ),
+        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "93.6%"),
         "variable_weight": True,
-        "note": "Braille Institute variable neo-grotesque with unambiguous 1/I/l and 0/O (200–800).",
+        "note": (
+            "Braille Institute variable humanist sans (200–800); curated Noto Sans "
+            "numeral override replaces its reverse-slashed 0 to harmonize with Google Sans Code."
+        ),
     },
     {
         "id": "onest",
@@ -388,8 +451,12 @@ SANS_OPTIONS: list[FontOption] = [
         "source": "google",
         "probe": "Onest",
         "google_css": "https://fonts.googleapis.com/css2?family=Onest:wght@200..900&display=swap",
+        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "99.0%"),
         "variable_weight": True,
-        "note": "Calm utilitarian sans designed for clear interfaces and technical text (200–900).",
+        "note": (
+            "Calm utilitarian sans for interfaces and technical text (200–900); "
+            "curated Noto Sans numeral override tightens its wide 0.672em tabular digits."
+        ),
     },
     {
         "id": "figtree",
@@ -877,12 +944,82 @@ SERIF_OPTIONS: list[FontOption] = [
         "id": "charter",
         "label": "Charter (macOS local / Georgia fallback)",
         "stack": f'"Charter", "Bitstream Charter", {SYSTEM_SERIF_STACK}',
-        "fallback": SYSTEM_SERIF_STACK,
+        "fallback": f'"Charter", "Bitstream Charter", {SYSTEM_SERIF_STACK}',
         "source": "system",
         "probe": "Charter",
         "google_css": None,
         "variable_weight": False,
         "note": "Matthew Carter's Bitstream Charter (local on macOS; Georgia fallback).",
+    },
+    {
+        "id": "manuale",
+        "label": "Manuale (VF)",
+        "stack": f'"Manuale", {SYSTEM_SERIF_STACK}',
+        "fallback": SYSTEM_SERIF_STACK,
+        "source": "google",
+        "probe": "Manuale",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Manuale:ital,wght@0,300..800;"
+            "1,300..800&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Omnibus-Type sturdy neutral screen-editorial serif with calm true italic (300–800).",
+    },
+    {
+        "id": "libre-baskerville",
+        "label": "Libre Baskerville (VF)",
+        "stack": f'"Libre Baskerville", {SYSTEM_SERIF_STACK}',
+        "fallback": SYSTEM_SERIF_STACK,
+        "source": "google",
+        "probe": "Libre Baskerville",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Classic American Transitional serif with generous screen x-height and true italic (400–700).",
+    },
+    {
+        "id": "baskervville",
+        "label": "Baskervville (VF)",
+        "stack": f'"Baskervville", {SYSTEM_SERIF_STACK}',
+        "fallback": SYSTEM_SERIF_STACK,
+        "source": "google",
+        "probe": "Baskervville",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Baskervville:ital,wght@0,400..700;"
+            "1,400..700&display=swap"
+        ),
+        "variable_weight": True,
+        "note": "Crisp French Transitional revival with high-contrast forms and sharp italic (400–700).",
+    },
+    {
+        "id": "libertinus-serif",
+        "label": "Libertinus Serif (400–700)",
+        "stack": f'"Libertinus Serif", {SYSTEM_SERIF_STACK}',
+        "fallback": SYSTEM_SERIF_STACK,
+        "source": "google",
+        "probe": "Libertinus Serif",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Libertinus+Serif:ital,wght@0,400;0,600;"
+            "0,700;1,400;1,600;1,700&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "Authoritative open-source Linux Libertine successor; calm technical/academic italic (400/600/700).",
+    },
+    {
+        "id": "charis-sil",
+        "label": "Charis SIL (400 / 700)",
+        "stack": f'"Charis SIL", {SYSTEM_SERIF_STACK}',
+        "fallback": SYSTEM_SERIF_STACK,
+        "source": "google",
+        "probe": "Charis SIL",
+        "google_css": (
+            "https://fonts.googleapis.com/css2?family=Charis+SIL:ital,wght@0,400;0,700;"
+            "1,400;1,700&display=swap"
+        ),
+        "variable_weight": False,
+        "note": "SIL extended Charter workhorse with crisp utilitarian proportions and calm italic (400/700).",
     },
 ]
 

@@ -980,16 +980,23 @@ function renderMonoCompareTab(panel) {
     if (!monoId) {
       return;
     }
-    tuner.state.mono = monoId;
-    tuner.syncDrawerInputs();
-    tuner.applyState();
+    if (tuner.setFont) {
+      tuner.setFont("mono", monoId);
+    } else {
+      tuner.state.mono = monoId;
+      tuner.syncDrawerInputs();
+      tuner.applyState();
+    }
   });
   window.addEventListener("playground:state", syncProofCards);
 
   paintGrid();
 }
 
-async function activateTab(tabId) {
+const VALID_TABS = new Set(["overview", "docs", "diffs", "pr", "mono", "matrix", "widgets"]);
+
+async function activateTab(rawTabId) {
+  const tabId = VALID_TABS.has(rawTabId) ? rawTabId : "overview";
   const buttons = document.querySelectorAll("[data-pg-tab]");
   const panels = document.querySelectorAll("[data-pg-panel]");
   for (const btn of buttons) {

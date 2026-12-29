@@ -16,6 +16,7 @@ from metabrowser.fonts import (
     FONTSET_MAX_BYTES,
     WOFF2_MAGIC,
     FontFaceSource,
+    FontGlyphOverrideSpec,
     FontRoleSpec,
     Fontset,
     FontsetRegistry,
@@ -112,10 +113,10 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     mono_ids = {item["id"] for item in catalog["mono"]}
 
     assert len(catalog["sans"]) == 27
-    assert len(catalog["serif"]) == 25
+    assert len(catalog["serif"]) == 30
     assert len(catalog["mono"]) == 24
     all_ids = sans_ids | serif_ids | mono_ids
-    assert len(all_ids) == 76
+    assert len(all_ids) == 81
 
     # Profiles match catalog options 1:1 with matching role assignments.
     profiles = catalog["profiles"]
@@ -143,6 +144,9 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
                         style=style,
                     )
                 )
+            overrides: list[FontGlyphOverrideSpec] = [
+                FontGlyphOverrideSpec.model_validate(ov) for ov in opt.get("overrides", [])
+            ]
             FontRoleSpec(
                 family=opt["probe"],
                 fallback=opt["fallback"],
@@ -151,6 +155,7 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
                 feature_settings=opt.get("feature_settings"),
                 google_css=export_css,
                 faces=faces,
+                overrides=overrides,
             )
 
     # Initial load must never pull Google Fonts automatically.
@@ -165,6 +170,25 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     mono_by_id = {item["id"]: item for item in catalog["mono"]}
     assert sans_by_id["source-sans-3"].get("export_google_css") == kpress.roles.sans.google_css
     assert serif_by_id["pt-serif"].get("export_google_css") == kpress.roles.serif.google_css
+    assert "Charter" in serif_by_id["charter"]["fallback"]
+    for new_serif in (
+        "manuale",
+        "libre-baskerville",
+        "baskervville",
+        "libertinus-serif",
+        "charis-sil",
+    ):
+        assert new_serif in serif_by_id
+    for fixed_sans in (
+        "public-sans",
+        "schibsted-grotesk",
+        "dm-sans",
+        "atkinson-hyperlegible-next",
+        "onest",
+        "golos-text",
+        "google-sans-flex",
+    ):
+        assert sans_by_id[fixed_sans].get("overrides"), fixed_sans
 
     # Google Sans Code enables ss01 single-story g both on the option and preset.
     assert mono_by_id["google-sans-code"].get("feature_settings") == '"ss01" 1'
@@ -275,7 +299,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 assert by_id[builtin_id]["fontset"] is not None
 
                 yaml_resp = await client.post(
-                    "/playground/api/fontsets/yaml",
+                    "/playground/api/fontset-yaml",
                     body=_json_bytes({"fontset": by_id[builtin_id]["fontset"]}),
                 )
                 assert yaml_resp.status_code == 200
@@ -283,7 +307,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 assert f"id: {builtin_id}" in yaml_payload["yaml"]
 
                 import_resp = await client.post(
-                    "/playground/api/fontsets/import",
+                    "/playground/api/fontset-import",
                     body=_json_bytes({"text": yaml_payload["yaml"]}),
                 )
                 assert import_resp.status_code == 200
@@ -298,14 +322,14 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
 
             # Invalid fontset schema returns 422 with structured error list.
             bad_yaml = await client.post(
-                "/playground/api/fontsets/yaml",
+                "/playground/api/fontset-yaml",
                 body=_json_bytes({"fontset": {"id": "broken", "delivery": "system"}}),
             )
             assert bad_yaml.status_code == 422
             assert bad_yaml.json()["errors"]
 
             bad_import = await client.post(
-                "/playground/api/fontsets/import",
+                "/playground/api/fontset-import",
                 body=_json_bytes({"text": "id: broken\nweights:\n  sans_bold: 9999\n"}),
             )
             assert bad_import.status_code == 422
@@ -313,12 +337,12 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
 
             # Oversized text rejected with 413; malformed JSON rejected with 400.
             oversized = await client.post(
-                "/playground/api/fontsets/import",
+                "/playground/api/fontset-import",
                 body=_json_bytes({"text": "a" * (FONTSET_MAX_BYTES + 1)}),
             )
             assert oversized.status_code == 413
 
-            malformed = await client.post("/playground/api/fontsets/yaml", body=b"{not-json")
+            malformed = await client.post("/playground/api/fontset-yaml", body=b"{not-json")
             assert malformed.status_code == 400
 
     asyncio.run(exercise())
@@ -463,5 +487,20 @@ def test_playground_fontset_save_pull_override_and_delete_round_trip(tmp_path: P
                     body=_json_bytes({"fontset": system_payload, "force": 1}),
                 )
                 assert bad_force_flag.status_code == 400
+
+                # 8. Valid fontset IDs like "yaml" and "import" never collide with utility routes.
+                for reserved_like in ("yaml", "import"):
+                    res_payload = _custom_system_fontset(reserved_like)
+                    save_res = await client.post(
+                        f"/playground/api/fontsets/{reserved_like}",
+                        body=_json_bytes({"fontset": res_payload}),
+                    )
+                    assert save_res.status_code == 200, reserved_like
+                    assert save_res.json()["entry"]["id"] == reserved_like
+                    assert Path(save_res.json()["entry"]["installedPath"]).is_file()
+                    del_res = await client.request(
+                        "DELETE", f"/playground/api/fontsets/{reserved_like}"
+                    )
+                    assert del_res.status_code == 200, reserved_like
 
         asyncio.run(exercise())

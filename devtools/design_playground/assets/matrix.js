@@ -1,6 +1,6 @@
 // Font Matrix & Design-Space Similarity Explorer.
 // Surfaces Chrome-measured metrics (opsz 16, weight 400) + typographic design dimensions
-// across all 71 playground fonts with filtering, multi-column sorting, a 2D SVG similarity
+// across all 81 playground fonts with filtering, multi-column sorting, a 2D SVG similarity
 // map, and nearest-neighbor comparison.
 // Dogfoods Metabrowser's filterControls, .data-table, .file-header-badge, and --viz-* tokens.
 
@@ -43,21 +43,28 @@ const MAP_PRESETS = [
 ];
 
 function computePairingScore(a, b) {
+  const isSansSerif =
+    (a.role === "sans" && b.role === "serif") ||
+    (a.role === "serif" && b.role === "sans");
+  const sans = a.role === "sans" ? a : b.role === "sans" ? b : null;
+  const serif = a.role === "serif" ? a : b.role === "serif" ? b : null;
+
   const xCapA = a.xHeight / Math.max(a.capHeight, 0.01);
   const xCapB = b.xHeight / Math.max(b.capHeight, 0.01);
   const dXCap = Math.abs(xCapA - xCapB) / 0.08;
-  const dXH = Math.abs(a.xHeight - b.xHeight) / 0.085;
+  const dXH = Math.abs(a.xHeight - b.xHeight) / 0.075;
 
   // Measured 'e' eye harmony (crossbar height + eye vertical openness)
-  const dEyeY = Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) / 0.05;
-  const dEyeR = Math.abs((a.eEyeRatio ?? 0.28) - (b.eEyeRatio ?? 0.28)) / 0.055;
+  const dEyeY = Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) / 0.055;
+  const dEyeR = Math.abs((a.eEyeRatio ?? 0.28) - (b.eEyeRatio ?? 0.28)) / 0.06;
 
-  // Measured 'c' aperture & 'o' bowl geometry harmony
-  // Serifs naturally close 'c' by ~0.07 because of terminal ball/serifs; adjust baseline fairly.
-  const cAdjA = (a.cAperture ?? 0.42) + (a.role === "serif" ? 0.07 : 0);
-  const cAdjB = (b.cAperture ?? 0.42) + (b.role === "serif" ? 0.07 : 0);
-  const dAper = Math.abs(cAdjA - cAdjB) / 0.16;
-  const dOSq = Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) / 0.035;
+  // Measured 'c' aperture & 'o' bowl geometry harmony.
+  // Across Sans<->Serif, compare raw aperture gently so closed Neo-Grotesque sans
+  // (e.g., Public Sans) pairs naturally with open Transitional serifs.
+  const dAper =
+    Math.abs((a.cAperture ?? 0.42) - (b.cAperture ?? 0.42)) /
+    (isSansSerif ? 0.24 : 0.16);
+  const dOSq = Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) / 0.038;
   const dOAsp = Math.abs((a.oAspect ?? 0.88) - (b.oAspect ?? 0.88)) / 0.14;
 
   // Letterform story structure ('a' and 'g')
@@ -68,16 +75,52 @@ function computePairingScore(a, b) {
       ? 0
       : a.role !== "serif" && b.role !== "serif"
         ? 0.55
-        : 0.25;
+        : 0.2;
 
-  // Ink color (softened when candidate is a Variable Font that can nudge weight)
+  // Ink color (softened when either face is a Variable Font that can nudge weight)
   const rawColorDiff = Math.abs(a.color - b.color);
   const vfColorCredit = a.vf || b.vf ? 0.72 : 1.0;
   const dColor = (rawColorDiff / 0.042) * vfColorCredit;
 
-  // Voice & warmth
-  const dWarm = Math.abs(a.warmth - b.warmth) / 1.35;
-  const dPers = Math.abs(a.personality - b.personality) / 1.45;
+  // Complementary warmth, restraint budget, and stress-axis lineage affinity for Sans<->Serif
+  let dWarm = Math.abs(a.warmth - b.warmth) / 1.35;
+  let dPers = Math.abs(a.personality - b.personality) / 1.45;
+  let dLin = 0;
+  if (isSansSerif && sans && serif) {
+    // A serif ~0.55 warmer than a cool/neutral sans yields classic editorial contrast.
+    const idealSerifWarm = Math.min(4.0, sans.warmth + 0.55);
+    dWarm = Math.abs(serif.warmth - idealSerifWarm) / 1.15;
+    // Distinctiveness is a budget, not a mirror: quirky serifs (>2.6) fight both cool
+    // grotesques and high-character functional sans faces like Atkinson Hyperlegible.
+    dPers = Math.max(0, serif.personality - 2.2) / 0.85;
+    const coolNeutralSans =
+      sans.lineage === "Neo-Grotesque" ||
+      sans.lineage === "Technical" ||
+      sans.lineage === "Geometric" ||
+      sans.warmth <= 2.6;
+    const linMap = coolNeutralSans
+      ? {
+          Transitional: 0.0,
+          "Screen Technical": 0.05,
+          Scientific: 0.15,
+          "Screen Editorial": 0.35,
+          Humanist: 0.7,
+          "Slab Serif": 0.85,
+          Garalde: 0.9,
+          "Soft / Expressive": 1.7,
+        }
+      : {
+          Transitional: 0.0,
+          "Screen Editorial": 0.2,
+          "Screen Technical": 0.2,
+          Scientific: 0.25,
+          Humanist: 0.35,
+          Garalde: 0.55,
+          "Slab Serif": 0.75,
+          "Soft / Expressive": 1.4,
+        };
+    dLin = linMap[serif.lineage] ?? 0.4;
+  }
 
   // Horizontal rhythm: Sans <-> Serif should match width; Mono should suit prose width
   let dWidth = 0;
@@ -91,45 +134,62 @@ function computePairingScore(a, b) {
   }
 
   const terms = [
-    [dXCap, 1.4],
-    [dXH, 1.0],
-    [dEyeY, 1.35],
-    [dEyeR, 1.1],
-    [dAper, 1.65],
-    [dOSq, 1.35],
-    [dOAsp, 0.9],
-    [aStoryPen, 0.7],
-    [gStoryPen, 0.8],
-    [dColor, 1.0],
+    [dXCap, 1.45],
+    [dXH, 1.25],
+    [dEyeY, 1.05],
+    [dEyeR, 0.85],
+    [dAper, isSansSerif ? 0.75 : 1.6],
+    [dOSq, isSansSerif ? 1.0 : 1.35],
+    [dOAsp, 0.8],
+    [aStoryPen, 0.65],
+    [gStoryPen, 0.75],
+    [dColor, 1.1],
     [dWarm, 1.2],
-    [dPers, 0.9],
-    [dWidth, 0.85],
+    [dPers, isSansSerif ? 1.55 : 0.9],
+    [dWidth, 0.9],
   ];
+  if (isSansSerif) {
+    terms.push([dLin, 1.35]);
+  }
   const wSum = terms.reduce((acc, [, w]) => acc + w, 0);
   const sqSum = terms.reduce((acc, [v, w]) => acc + w * Math.min(v, 2.2) ** 2, 0);
   const rms = Math.sqrt(sqSum / wSum);
 
   const sameSuper = Boolean(a.superfamily && a.superfamily === b.superfamily);
-  const superBonus = sameSuper ? 12 : 0;
-  const score = Math.max(20, Math.min(99, Math.round((1 - rms * 0.46) * 100 + superBonus)));
+  const superBonus = sameSuper ? 11 : 0;
+  // Moderate bias toward variable fonts (+3 VF, +1.5 opsz) without burying top static faces.
+  const vfBonus = (b.vf ? 3 : 0) + (b.hasOpsz ? 1.5 : 0);
+  // Hard quality penalty when a document serif ships no true italic (faux oblique).
+  const italicPen = b.role === "serif" && !b.hasItalic ? 14 : 0;
+  const score = Math.max(
+    20,
+    Math.min(99, Math.round((1 - rms * 0.46) * 100 + superBonus + vfBonus - italicPen)),
+  );
 
   const reasons = [];
   if (sameSuper) {
     reasons.push(`same superfamily (${a.superfamily})`);
   }
-  if (Math.abs(xCapA - xCapB) <= 0.025) {
+  if (b.role === "serif" && !b.hasItalic) {
+    reasons.push("faux italic only");
+  }
+  if (b.vf && b.hasOpsz && reasons.length < 3) {
+    reasons.push("VF + opsz");
+  }
+  if (isSansSerif && serif && serif.personality <= 2.5 && reasons.length < 3) {
+    reasons.push("calm restraint");
+  }
+  if (Math.abs(xCapA - xCapB) <= 0.025 && reasons.length < 3) {
     reasons.push(`x/cap ${xCapB.toFixed(2)}`);
   }
-  if (Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) <= 0.018 && Math.abs((a.eEyeRatio ?? 0.28) - (b.eEyeRatio ?? 0.28)) <= 0.03) {
-    reasons.push(`matched e-eye`);
+  if (
+    Math.abs((a.eEyeY ?? 0.59) - (b.eEyeY ?? 0.59)) <= 0.018 &&
+    Math.abs((a.eEyeRatio ?? 0.28) - (b.eEyeRatio ?? 0.28)) <= 0.03 &&
+    reasons.length < 3
+  ) {
+    reasons.push("matched e-eye");
   }
-  if (Math.abs(cAdjA - cAdjB) <= 0.09) {
-    reasons.push(cAdjB >= 0.48 ? "open humanist c" : cAdjB <= 0.34 ? "tight grotesque c" : "matched c-aperture");
-  }
-  if (Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) <= 0.014) {
-    reasons.push((b.oSquareness ?? 0.81) <= 0.815 ? "round o bowls" : "matched o shape");
-  }
-  if (a.gStory === b.gStory && reasons.length < 3) {
+  if (a.gStory === b.gStory && !isSansSerif && reasons.length < 3) {
     reasons.push(`${b.gStory}-story g`);
   }
   if (rawColorDiff <= 0.016 && reasons.length < 3) {
@@ -137,7 +197,9 @@ function computePairingScore(a, b) {
   }
 
   let tip = "";
-  if (rawColorDiff >= 0.026) {
+  if (b.role === "serif" && !b.hasItalic) {
+    tip = "Ships no true italic — italic H2s and emphasis will use faux oblique slant";
+  } else if (rawColorDiff >= 0.026) {
     const mono = a.role === "mono" ? a : b.role === "mono" ? b : null;
     const other = mono === a ? b : a;
     if (mono && mono.vf && mono.color < other.color - 0.022) {
@@ -423,6 +485,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
   let onlyOpsz = false;
   let onlyLight = false;
   let onlyItalic = false;
+  let onlyCalm = false;
   let onlyCleanTnum = false;
   let onlyZeroBold = false;
   let liveSpecimens = false;
@@ -461,7 +524,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     `    </div>` +
     `    <div id="pg-mx-legend" class="pg-matrix-legend"></div>` +
     `    <div id="pg-mx-plot" class="pg-matrix-plot"></div>` +
-    `    <p class="pg-muted-note" style="margin:6px 0 0">Click any font dot to compare similarity; dashed lines connect to its 3 closest 7-dimension design neighbors.</p>` +
+    `    <p class="pg-muted-note" style="margin:6px 0 0">Click any font dot to compare similarity; dashed lines connect to its 3 closest 12-dimension design neighbors.</p>` +
     `  </div>` +
     `  <div class="pg-card pg-matrix-sim-card" id="pg-mx-inspector"></div>` +
     `</div>` +
@@ -498,21 +561,31 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
   };
 
   let paintRefMenu = () => {};
+  let refMenuMounted = false;
 
   const mountRefMenu = () => {
     if (!(refHost instanceof HTMLElement)) {
       return;
     }
-    const pool = getRolePool();
+    if (refMenuMounted) {
+      paintRefMenu();
+      return;
+    }
+    refMenuMounted = true;
     paintRefMenu = tuner.mountSingleMenu(
       refHost,
       {
         key: "pg-mx-ref-font",
         label: "Reference font",
         menuId: "pg-mx-ref-menu",
-        options: pool.map((r) => ({ value: r.id, label: r.label, tip: `${r.lineage} · ${r.foundry}` })),
+        getOptions: () =>
+          getRolePool().map((r) => ({
+            value: r.id,
+            label: r.label,
+            tip: `${r.lineage} · ${r.foundry}`,
+          })),
       },
-      () => getRefRow(pool)?.id || "",
+      () => getRefRow(getRolePool())?.id || "",
       (picked) => {
         refByRole[roleFilter] = picked;
         renderBody();
@@ -571,6 +644,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       ["opsz", "Optical Size (opsz)", onlyOpsz],
       ["light", "<400 Light", onlyLight],
       ["italic", "True Italic", onlyItalic],
+      ["calm", "Calm (≤2.6)", onlyCalm],
       ["tnum", "Clean tnum", onlyCleanTnum],
       ["bold0", "0 Bold-tnum Shift", onlyZeroBold],
       ["specimens", "Live Specimens", liveSpecimens],
@@ -588,6 +662,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         else if (key === "opsz") onlyOpsz = on;
         else if (key === "light") onlyLight = on;
         else if (key === "italic") onlyItalic = on;
+        else if (key === "calm") onlyCalm = on;
         else if (key === "tnum") onlyCleanTnum = on;
         else if (key === "bold0") onlyZeroBold = on;
         else if (key === "specimens") liveSpecimens = on;
@@ -720,9 +795,13 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     if (!row) {
       return;
     }
-    tuner.state[row.role] = row.id;
-    tuner.syncDrawerInputs();
-    tuner.applyState();
+    if (tuner.setFont) {
+      tuner.setFont(row.role, row.id);
+    } else {
+      tuner.state[row.role] = row.id;
+      tuner.syncDrawerInputs();
+      tuner.applyState();
+    }
     renderBody();
   };
 
@@ -922,60 +1001,80 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     const colsHtml = otherRoles
       .map((targetRole) => {
         const candidates = allRows
-          .filter((r) => r.role === targetRole && (!onlyVF || r.vf))
+          .filter((r) => {
+            if (r.role !== targetRole) return false;
+            if (onlyVF && !r.vf) return false;
+            if (onlyOpsz && !r.hasOpsz) return false;
+            if (onlyLight && !r.hasLight) return false;
+            if (onlyItalic && !r.hasItalic) return false;
+            if (onlyCalm && r.personality > 2.6) return false;
+            if (targetRole !== "serif" && onlyCleanTnum && !r.cleanTnum && !(r.option.overrides?.length > 0)) {
+              return false;
+            }
+            if (targetRole !== "serif" && onlyZeroBold && !r.zeroBoldShift) return false;
+            return true;
+          })
           .map((r) => ({ row: r, ...computePairingScore(refRow, r) }))
           .sort((a, b) => b.score - a.score)
-          .slice(0, 5);
+          .slice(0, 8);
 
         for (const c of candidates) {
           void tuner.loadOptionFont(c.row.option);
         }
 
-        const itemsHtml = candidates
-          .map(({ row, score, reasons, tip }) => {
-            const isAct = activeIds.has(row.id);
-            const cStretch = row.option.stretch || "100%";
-            const cFvs = row.option.variation || "normal";
-            const cFeats =
-              row.id === tuner.state.mono
-                ? "var(--font-mono-features, normal)"
-                : row.option.feature_settings || "normal";
-            const rStretch = refRow.option.stretch || "100%";
-            const rFvs = refRow.option.variation || "normal";
-            const rFeats =
-              refRow.id === tuner.state.mono
-                ? "var(--font-mono-features, normal)"
-                : refRow.option.feature_settings || "normal";
-            let specimenHtml = "";
-            if (refRow.role === "serif" && row.role === "mono") {
-              specimenHtml = `<span style="font-family:${esc(refRow.stack)}">agceos prose </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
-            } else if (refRow.role === "mono" && row.role === "serif") {
-              specimenHtml = `<span style="font-family:${esc(row.stack)}">agceos prose </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
-            } else if (refRow.role === "sans" && row.role === "mono") {
-              specimenHtml = `<span style="font-family:${esc(refRow.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
-            } else if (refRow.role === "mono" && row.role === "sans") {
-              specimenHtml = `<span style="font-family:${esc(row.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
-            } else {
-              const sansR = refRow.role === "sans" ? refRow : row;
-              const serifR = refRow.role === "serif" ? refRow : row;
-              specimenHtml = `<span style="font-family:${esc(sansR.stack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifR.stack)}">agceos Document Serif rhythm 21,353</span>`;
-            }
-            return (
-              `<div class="pg-harmony-item" data-active="${isAct}">` +
-              `  <div class="pg-harmony-item-top">` +
-              `    <div class="pg-harmony-item-left">` +
-              `      <button type="button" class="pg-sim-neighbor-name" data-pg-matrix-ref="${esc(row.id)}">${esc(row.label)}</button>` +
-              `      <span class="file-header-badge file-header-badge-compact" data-tone="info">${score}%</span>` +
-              `      <span class="file-header-badge file-header-badge-compact">${row.vf ? `VF ${row.wMin}–${row.wMax}` : `fix ${row.wMin}–${row.wMax}`}</span>` +
-              `    </div>` +
-              `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(row.id)}">${isAct ? "Active" : "Apply"}</button>` +
-              `  </div>` +
-              `  <div class="pg-harmony-item-specimen">${specimenHtml}</div>` +
-              `  <div class="pg-muted-note">${esc(reasons.join(" · ") || "balanced geometry")}${tip ? ` · ${esc(tip)}` : ""}</div>` +
-              `</div>`
-            );
-          })
-          .join("");
+        const itemsHtml =
+          candidates.length === 0
+            ? `<div class="notice">No ${roleTitles[targetRole]} fonts match the active filters.</div>`
+            : candidates
+                .map(({ row, score, reasons, tip }) => {
+                  const isAct = activeIds.has(row.id);
+                  const cStretch = row.option.stretch || "100%";
+                  const cFvs = row.option.variation || "normal";
+                  const cFeats =
+                    row.id === tuner.state.mono
+                      ? "var(--font-mono-features, normal)"
+                      : row.option.feature_settings || "normal";
+                  const rStretch = refRow.option.stretch || "100%";
+                  const rFvs = refRow.option.variation || "normal";
+                  const rFeats =
+                    refRow.id === tuner.state.mono
+                      ? "var(--font-mono-features, normal)"
+                      : refRow.option.feature_settings || "normal";
+                  let specimenHtml = "";
+                  if (refRow.role === "serif" && row.role === "mono") {
+                    specimenHtml = `<span style="font-family:${esc(refRow.stack)}">agceos prose </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
+                  } else if (refRow.role === "mono" && row.role === "serif") {
+                    specimenHtml = `<span style="font-family:${esc(row.stack)}">agceos <em>italic H2</em> </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
+                  } else if (refRow.role === "sans" && row.role === "mono") {
+                    specimenHtml = `<span style="font-family:${esc(refRow.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
+                  } else if (refRow.role === "mono" && row.role === "sans") {
+                    specimenHtml = `<span style="font-family:${esc(row.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
+                  } else {
+                    const sansR = refRow.role === "sans" ? refRow : row;
+                    const serifR = refRow.role === "serif" ? refRow : row;
+                    specimenHtml = `<span style="font-family:${esc(sansR.stack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifR.stack)}">agceos prose · <em>italic H2 slant</em></span>`;
+                  }
+                  const fauxBadge =
+                    row.role === "serif" && !row.hasItalic
+                      ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">faux italic</span>`
+                      : "";
+                  return (
+                    `<div class="pg-harmony-item" data-active="${isAct}">` +
+                    `  <div class="pg-harmony-item-top">` +
+                    `    <div class="pg-harmony-item-left">` +
+                    `      <button type="button" class="pg-sim-neighbor-name" data-pg-matrix-ref="${esc(row.id)}">${esc(row.label)}</button>` +
+                    `      <span class="file-header-badge file-header-badge-compact" data-tone="info">${score}%</span>` +
+                    `      <span class="file-header-badge file-header-badge-compact">${row.vf ? `VF ${row.wMin}–${row.wMax}` : `fix ${row.wMin}–${row.wMax}`}</span>` +
+                    fauxBadge +
+                    `    </div>` +
+                    `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(row.id)}">${isAct ? "Active" : "Apply"}</button>` +
+                    `  </div>` +
+                    `  <div class="pg-harmony-item-specimen">${specimenHtml}</div>` +
+                    `  <div class="pg-muted-note">${esc(reasons.join(" · ") || "balanced geometry")}${tip ? ` · ${esc(tip)}` : ""}</div>` +
+                    `</div>`
+                  );
+                })
+                .join("");
 
         return (
           `<div class="pg-harmony-col">` +
@@ -989,7 +1088,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     harmonyHost.innerHTML =
       `<div class="pg-card-head">` +
       `  <h3 class="pg-card-title">Cross-Role Typographic Harmony &amp; Pairing Finder</h3>` +
-      `  <span class="pg-muted-note">Computed from Chrome-measured glyph geometry: a/g story, e-eye height &amp; openness, c-aperture, o-bowl squareness, x/cap ratio &amp; ink color</span>` +
+      `  <span class="pg-muted-note">Respects Matrix filters (VF, True Italic, Calm, opsz) · Moderate VF bias · Penalizes faux italics &amp; excessive quirkiness</span>` +
       `</div>` +
       trioHtml +
       `<div class="pg-harmony-cols">${colsHtml}</div>`;
@@ -1007,7 +1106,8 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       if (onlyOpsz && !r.hasOpsz) return false;
       if (onlyLight && !r.hasLight) return false;
       if (onlyItalic && !r.hasItalic) return false;
-      if (onlyCleanTnum && !r.cleanTnum) return false;
+      if (onlyCalm && r.personality > 2.6) return false;
+      if (onlyCleanTnum && !r.cleanTnum && !(r.option.overrides?.length > 0)) return false;
       if (onlyZeroBold && !r.zeroBoldShift) return false;
       if (search) {
         const hay = `${r.label} ${r.lineage} ${r.foundry} ${r.note}`.toLowerCase();
@@ -1100,12 +1200,14 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
           const isRef = refRow && r.id === refRow.id;
           const flags = [];
           if (r.hasOpsz) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">opsz</span>`);
-          if (r.tnumWidePunct) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">wide , .</span>`);
+          if (r.option.overrides?.length > 0) {
+            flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">num fix ✓</span>`);
+          } else if (r.tnumWidePunct) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">wide , .</span>`);
           else if (!r.tnumUniform) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">uneven</span>`);
           else if (r.zeroBoldShift) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">tnum ✓</span>`);
           else flags.push(`<span class="file-header-badge file-header-badge-compact">tnum +bΔ</span>`);
           if (r.role !== "mono" && !r.hasItalic) {
-            flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">no ital</span>`);
+            flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">faux ital</span>`);
           }
           if (!r.hasLight) {
             flags.push(`<span class="file-header-badge file-header-badge-compact">≥${r.wMin}</span>`);
