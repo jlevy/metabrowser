@@ -305,28 +305,35 @@ classified.
 The shell’s font preload, Settings `Fontset` chooser, and compiled stylesheet follow the
 active interface fontset (`src/metabrowser/fonts/routes.py`,
 `src/metabrowser/fonts/css.py`, and `src/metabrowser/static/fontset-switch.js`).
-Metabrowser ships four curated fontsets in fixed menu order (`kpress` as the default,
-`hyperlegible`, `noto`, and `system`), compiled deterministically into
-`/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
-from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
-the typeface’s original family name with an explicit cache tag — `"<Family> (mb cache)"`
-for primary roles, `"<Family> (mb cache, sidebar)"` for `font-display: optional` sidebar
-faces, and `"<Family> (mb cache, <role> override)"` for role glyph overrides — with
-automatic role disambiguation when two roles share a family, so DevTools font inspection
-always identifies both the real typeface and its local cache origin.
-A role may declare `overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`,
-and `feature_settings`) whose prepended `@font-face` rules substitute specific glyph
-ranges cleanly: `hyperlegible` pairs Atkinson Hyperlegible Next, Gelasio, and Google
-Sans Code (`ss01`) with a `Noto Sans` `U+0030-0039` (`size-adjust: 93.6%`) override so
-its `0` aligns with Google Sans Code instead of Atkinson’s reverse-slashed zero.
+Metabrowser ships six curated fontsets in fixed menu order (`kpress` as the default,
+`hyperlegible`, `noto`, `public`, `hanken`, and `system`), compiled deterministically
+into `/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries
+exclusively from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached
+`@font-face` preserves the typeface’s original family name with an explicit cache tag —
+`"<Family> (mb cache)"` for primary roles, `"<Family> (mb cache, sidebar)"` for
+`font-display: optional` sidebar faces, and `"<Family> (mb cache, <role> override)"` for
+role glyph overrides — with automatic role disambiguation when two roles share a family,
+so DevTools font inspection always identifies both the real typeface and its local cache
+origin. A role may declare `overrides[]` (`unicode_range`, optional `size_adjust`,
+`stretch`, and `feature_settings`) whose prepended `@font-face` rules substitute
+specific glyph ranges cleanly: `hyperlegible` pairs Atkinson Hyperlegible Next, Gelasio,
+and Google Sans Code (`ss01` single-story `g` matching Atkinson) with a `Noto Sans`
+`U+0030-0039` (`size-adjust: 93.6%`) override so its `0` aligns with Google Sans Code
+instead of Atkinson’s reverse-slashed zero; `public` pairs Public Sans, Noto Serif, and
+Google Sans Code (native two-story `g` matching Public Sans) with a `Noto Sans`
+`U+0030-0039` (`size-adjust: 101.3%`) override to tighten Public Sans’s tabular numerals
+without introducing a slashed zero; and `hanken` pairs Hanken Grotesk, Charis SIL, and
+Google Sans Code (native two-story `g` matching Hanken Grotesk).
 `kpress` preloads its cached primary sans face (or KPress’s bundled same-origin Source
 Sans 3 when uncached), `noto` pulls Noto Sans, Noto Serif, and Google Sans Code (with
-OpenType `ss01` single-story `g` and an alternating roman/italic heading ladder), and
-`system` uses platform-native faces with no preload or network requests.
-A preload fetches a face even when the selected CSS stack never uses it, so the shell
-reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
+OpenType `ss01` single-story `g` matching Noto Sans and an alternating roman/italic
+heading ladder), and `system` uses platform-native faces with no preload or network
+requests.
+A preload fetches a face even when the selected CSS stack never uses it, so the
+shell reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, KPress, Hyperlegible, Noto, System, and unrecognized preferences.
+head for default, KPress, Hyperlegible, Noto, Public, Hanken, System, and unrecognized
+preferences.
 
 ### Serif Is for Documents
 
