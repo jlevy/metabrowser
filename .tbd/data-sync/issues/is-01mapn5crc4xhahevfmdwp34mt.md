@@ -3,9 +3,9 @@ type: is
 id: is-01mapn5crc4xhahevfmdwp34mt
 title: Produce polished Metabrowser GUI demo videos with co-developed Vidtk
 kind: feature
-status: in_progress
+status: closed
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
@@ -20,9 +20,14 @@ dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-25T13:10:07.878Z
-updated_at: 2026-12-29T06:39:06.764Z
+updated_at: 2026-12-29T21:48:14.024Z
 started_at: 2026-12-25T13:10:31.669Z
+closed_at: 2026-12-29T21:48:14.024Z
+close_reason: "Merged PR #1253 into main with vendored vidtk v0.3.0, studio .vidtk.md demos, review gallery, design-system primitives, and README hero demo set b46005626ca4."
+resolution: null
+duplicate_of: null
 ---
 Co-develop Vidtk GUI visual polish (studio framing, floating overlays, 1x auto-hiding cursor, key-hold Shift reveal, smooth scroll) via vendor/vidtk submodule and produce verified end-to-end Metabrowser videos (Hero README + 3 feature clips) with linked PRs in jlevy/vidtk and jlevy/metabrowser.
 
