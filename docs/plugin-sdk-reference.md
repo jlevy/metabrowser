@@ -784,13 +784,22 @@ Useful helpers include:
   Pass `position: "after"` for a trailing icon.
   Decorate after localization and sanitization;
 - `refChipHtml(name, options)` and `refChip(name, options)` for the shared Git ref chip,
-  where `name` is the copy value, `label` the display, and `kind` is `local`, `remote`,
-  or `tag`; pass `trunk` and `head` only from a Git ref’s `is_trunk` and `is_head`, and
-  never restyle the chip ([Branch Chips](design-system.md#branch-chips)). Inside a link
-  or button, use `menu: "sibling"` with `mountRefMenus(primary, host)` and call its
-  disposer on unmount.
-  Pass the full Git ref as `ref` to support browsing its source.
+  where `name` is the copy value, `label` the canonical full name, optional
+  `displayLabel` a compacted visible label (used only in space-tight surfaces such as
+  Commits navigation rows), and `kind` is `local`, `remote`, or `tag`; pass `trunk` and
+  `head` only from a Git ref’s `is_trunk` and `is_head`, and never restyle the chip
+  ([Branch Chips](design-system.md#branch-chips)). When `displayLabel` differs from
+  `label`, `data-tip-text`, `data-ref-menu`, interactive `aria-label`, and non-button
+  `.sr-only` text still carry the full `label`. Inside a link or button, use
+  `menu: "sibling"` with `mountRefMenus(primary, host)` and call its disposer on
+  unmount. Pass the full Git ref as `ref` to support browsing its source.
   Use `menu: false` for passive chips;
+- `compactRefLabel(label, options)` and `compactRefLabels(labels, options)` for
+  corpus-aware ref-chip label compaction in tight navigation rows, bounded by
+  `DEFAULT_COMPACT_REF_MAX_CHARS`, `DEFAULT_COMPACT_REF_MIN_PREFIX`, and
+  `DEFAULT_COMPACT_REF_MIN_SUFFIX` in `static/plugin-sdk-views.js`. Prefer
+  `compactRefLabels` for a set of refs so the shared 3-gram corpus index builds once and
+  collisions resolve deterministically;
 - `mergeRefs(source, target, options)` for a merge between two branches, the design
   system’s one notation ([Merge Direction](design-system.md#merge-direction));
 - `actorIdentity(name, options)` and `actorIdentityHtml(name, options)` for a person: an

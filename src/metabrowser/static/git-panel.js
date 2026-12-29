@@ -125,7 +125,7 @@
   let refColors = new Map();
   /** @type {string[]} Known ref names from `/api/git/refs` for corpus-aware nav chip compaction. */
   let repoRefNames = [];
-  /** @type {{signature: string, labels: Map<string, string>} | null} */
+  /** @type {{repoRefs: string[], signature: string, labels: Map<string, string>} | null} */
   let compactNavRefCache = null;
   /** @type {Map<string, MetabrowserGitCommitDetail>} */
   const detailCache = new Map();
@@ -1173,8 +1173,14 @@
 
   /** @returns {Promise<void>} */
   async function loadRefColors() {
+    const requestGeneration = historyGeneration;
     try {
-      const response = await apiFetch("/api/git/refs");
+      const response = await apiFetch("/api/git/refs", undefined, {
+        signal: historyAbortController.signal,
+      });
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       if (!response.ok) {
         refColors = graphModule().buildRefColors(null);
         repoRefNames = [];
@@ -1182,6 +1188,9 @@
         return;
       }
       const payload = await response.json();
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       /** @type {MetabrowserGitRef[]} */
       const refs = payload.refs || [];
       const headRef = refs.find((ref) => ref.is_head);
@@ -1191,6 +1200,9 @@
         .filter((name) => typeof name === "string" && name.length > 0);
       compactNavRefCache = null;
     } catch {
+      if (requestGeneration !== historyGeneration) {
+        return;
+      }
       refColors = graphModule().buildRefColors(null);
       repoRefNames = [];
       compactNavRefCache = null;
@@ -3317,7 +3329,10 @@
     // everything should drop chip text, then ellipsize the subject, and
     // never push the age off the row.
     const rowRefs = commit.refs || [];
-    const refs = renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs));
+    const refs =
+      rowRefs.length > 0
+        ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
+        : "";
     if (refs) {
       const refsEl = document.createElement("span");
       refsEl.className = "git-graph-refs";
@@ -3389,12 +3404,11 @@
     }
     if (
       compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
       rowRefs.every((ref) => !ref.name || compactNavRefCache?.labels.has(ref.name))
     ) {
       return compactNavRefCache.labels;
     }
-    /** @type {Set<string>} */
-    const corpus = new Set(repoRefNames);
     if (state.loadedRefNames.size === 0 && state.rowCount > 0) {
       for (const pageNumber of state.pageCache.keys()) {
         const page = state.pageCache.peek(pageNumber);
@@ -3410,24 +3424,27 @@
         }
       }
     }
-    for (const name of state.loadedRefNames) {
-      corpus.add(name);
-    }
+    /** @type {Set<string>} */
+    const targets = new Set(state.loadedRefNames);
     for (const ref of rowRefs) {
       if (ref.name) {
-        corpus.add(ref.name);
+        targets.add(ref.name);
       }
     }
-    if (corpus.size === 0) {
+    if (targets.size === 0) {
       return null;
     }
-    const sorted = [...corpus].sort();
-    const signature = sorted.join("\0");
-    if (compactNavRefCache?.signature === signature) {
+    const sortedTargets = [...targets].sort();
+    const signature = sortedTargets.join("\0");
+    if (
+      compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
+      compactNavRefCache.signature === signature
+    ) {
       return compactNavRefCache.labels;
     }
-    const labels = compactor(sorted);
-    compactNavRefCache = { signature, labels };
+    const labels = compactor(sortedTargets, { allLabels: repoRefNames });
+    compactNavRefCache = { repoRefs: repoRefNames, signature, labels };
     return labels;
   }
 

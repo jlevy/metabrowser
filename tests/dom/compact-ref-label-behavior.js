@@ -314,7 +314,8 @@ assert.equal(typeof mb.compactRefLabels, "function");
     minPrefix: MIN_PREFIX,
   });
 
-  // Unavoidable single-window collision degrades gracefully without violating invariants.
+  // Unavoidable single-window collision keeps clean primary cut rather than shifting
+  // peers onto worse arbitrary mid-word cuts (A9).
   const unavoidable = [
     "origin/team/2026/sprint-14-feature-x-v1",
     "origin/team/2026/sprint-15-feature-x-v1",
@@ -325,6 +326,62 @@ assert.equal(typeof mb.compactRefLabels, "function");
       maxChars: MAX,
       minPrefix: MIN_PREFIX,
     });
+  }
+  assert.equal(
+    unavoidableMap.get(unavoidable[0]),
+    unavoidableMap.get(unavoidable[1]),
+    "unavoidable middle-only collisions keep clean primary cut",
+  );
+
+  // Single-sibling allLabels in compactRefLabel matches compactRefLabels (A2).
+  assert.equal(
+    mb.compactRefLabel("origin/consolidation/phase1-storage-cleanup", {
+      allLabels: ["origin/consolidation/phase1-query-cache"],
+    }),
+    mb
+      .compactRefLabels(["origin/consolidation/phase1-storage-cleanup"], {
+        allLabels: ["origin/consolidation/phase1-query-cache"],
+      })
+      .get("origin/consolidation/phase1-storage-cleanup"),
+    "compactRefLabel must include label itself in corpus when allLabels holds one sibling",
+  );
+
+  // Multi-code-point grapheme clusters (NFD combining marks, flags, ZWJ emoji) never split (A7).
+  const nfdPair = ["feat/xe\u030112345678901234", "feat/xe\u0301abcdefghijk123"];
+  const nfdCompact = mb.compactRefLabels(nfdPair).get(nfdPair[0]);
+  assert(nfdCompact.includes("…"), `NFD label must compact: ${nfdCompact}`);
+  assert(!nfdCompact.includes("…\u0301"), `combining mark attached to ellipsis: ${nfdCompact}`);
+  const flagCompact = mb.compactRefLabel("aaaa🇺🇸-shared-middle-branch-alpha", {
+    allLabels: ["aaaa🇺🇸-shared-middle-branch-beta"],
+  });
+  assert(
+    !flagCompact.includes("\u{1F1FA}…") && !flagCompact.includes("…\u{1F1F8}"),
+    `regional-indicator flag split: ${flagCompact}`,
+  );
+  const zwjFamily = "👨‍👩‍👧‍👦";
+  const zwjCompact = mb.compactRefLabel(`abcd${zwjFamily}efghijklmnopqrstuvwxyz`, {
+    allLabels: [`abcd${zwjFamily}efghijklmno1234567890`],
+  });
+  assert(zwjCompact.includes(zwjFamily), `ZWJ emoji cluster split: ${zwjCompact}`);
+
+  // Regression guard for A1: colliding 8-ref group with an unsatisfiable trailing pair
+  // must reject/solve in linear/bipartite time (< 25 ms) at both default and larger maxChars.
+  const adversarialGroup = [
+    "origi/a1-shared-pipeline-0001-long-feature-v1",
+    "origi/b2-shared-pipeline-0002-long-feature-v1",
+    "origi/c3-shared-pipeline-0003-long-feature-v1",
+    "origi/d4-shared-pipeline-0004-long-feature-v1",
+    "origi/e5-shared-pipeline-0005-long-feature-v1",
+    "origi/f6-shared-pipeline-0006-long-feature-v1",
+    "origi/zz-shared-pipeline-0014-long-feature-v1",
+    "origi/zz-shared-pipeline-0015-long-feature-v1",
+  ];
+  for (const limit of [18, 22]) {
+    const t0 = performance.now();
+    const res = mb.compactRefLabels(adversarialGroup, { maxChars: limit });
+    const dt = performance.now() - t0;
+    assert.equal(res.size, adversarialGroup.length);
+    assert(dt < 25, `adversarial 8-ref collision at maxChars=${limit} took ${dt.toFixed(1)} ms`);
   }
 }
 
@@ -390,14 +447,41 @@ assert.equal(typeof mb.compactRefLabels, "function");
   assert.equal(menuData.name, full);
   assert.equal(menuData.label, full);
 
-  // Escaping of displayLabel in refChipHtml.
+  // Escaping of displayLabel and full-name .sr-only text in passive refChipHtml.
   const escapedHtml = mb.refChipHtml("feat/<tag>-long-name", {
     label: "feat/<tag>-long-name",
     displayLabel: "feat/…<tag>",
     menu: false,
   });
-  assert(escapedHtml.includes('<span class="git-ref-label">feat/…&lt;tag&gt;</span>'));
+  assert(
+    escapedHtml.includes('<span class="git-ref-label" aria-hidden="true">feat/…&lt;tag&gt;</span>'),
+  );
+  assert(escapedHtml.includes('<span class="sr-only">feat/&lt;tag&gt;-long-name</span>'));
   assert(!escapedHtml.includes("<tag>"));
+
+  // Empty displayLabel falls back to canonical label instead of blanking the chip (A6).
+  const emptyDisplayHtml = mb.refChipHtml("main", { label: "main", displayLabel: "", menu: false });
+  assert(emptyDisplayHtml.includes('<span class="git-ref-label">main</span>'));
+  assert(!emptyDisplayHtml.includes("sr-only"));
+
+  // Passive (menu: false) compacted refChip keeps full-name .sr-only text AND still triggers
+  // tipAddsInformation because visually hidden .sr-only text does not repeat the visual label.
+  const passiveCompacted = mb.refChip(full, {
+    label: full,
+    displayLabel: display,
+    kind: "remote",
+    menu: false,
+  });
+  assert.equal(
+    passiveCompacted.querySelector(".git-ref-label").getAttribute("aria-hidden"),
+    "true",
+  );
+  assert.equal(passiveCompacted.querySelector(".sr-only").textContent, full);
+  assert.equal(
+    tipAddsInformation(passiveCompacted),
+    true,
+    "passive compacted chip must show full-name tooltip despite .sr-only full name",
+  );
 
   // Inline compacted refChip: even when NOT CSS-overflowed (scrollWidth === clientWidth),
   // tipAddsInformation returns true because visible text !== data-tip-text.

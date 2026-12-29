@@ -7391,7 +7391,7 @@ async function run() {
       assertContains(
         `compact nav row: visible label is compacted for ${ref.name}`,
         navHtml,
-        `<span class="git-ref-label">${compacted}</span>`,
+        `<span class="git-ref-label" aria-hidden="true">${compacted}</span><span class="sr-only">${ref.name}</span>`,
       );
       assertContains(
         `compact nav row: data-tip-text keeps full name for ${ref.name}`,

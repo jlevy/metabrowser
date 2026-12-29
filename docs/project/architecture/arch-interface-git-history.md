@@ -389,19 +389,21 @@ The shared helpers `mb.compactRefLabel` and `mb.compactRefLabels` in
 - Labels already within `DEFAULT_COMPACT_REF_MAX_CHARS` Unicode code points pass through
   unchanged.
 - Longer labels replace one contiguous window with a single ellipsis (`…`, U+2026)
-  counted inside the budget, never cutting before `DEFAULT_COMPACT_REF_MIN_PREFIX` code
-  points and keeping at least `DEFAULT_COMPACT_REF_MIN_SUFFIX` trailing code points when
-  the budget allows.
+  counted inside the budget, segmenting by grapheme clusters so combining marks, flags,
+  and ZWJ emoji are never split, never cutting before `DEFAULT_COMPACT_REF_MIN_PREFIX`
+  grapheme clusters, and keeping at least `DEFAULT_COMPACT_REF_MIN_SUFFIX` trailing
+  grapheme clusters when the budget allows.
 - Candidate windows are scored against the corpus of known ref names in the view,
   preferring to elide shared subsequences (minimizing unique characters lost first, then
   favoring more common shared runs and delimiter boundaries, with clean tail-favoring
   middle elision as the tie-breaker) and resolving collisions deterministically across
-  distinct refs.
+  distinct refs via bipartite matching.
 
 `mb.refChip` and `mb.refChipHtml` accept `displayLabel` for the visible `.git-ref-label`
-text while keeping the full `label` in `data-tip-text`, `aria-label`, and
-`data-ref-menu`, so tooltips, assistive names, the action menu header, copy actions,
-in-app navigation, and GitHub links always use the complete ref name.
+text while keeping the full `label` in `data-tip-text`, interactive `aria-label` (and
+`.sr-only` text on non-button compacted spans), and `data-ref-menu`, so tooltips,
+assistive names, the action menu header, copy actions, in-app navigation, and GitHub
+links always use the complete ref name.
 `mb.mountRefMenus` mirrors the full `label` onto `.git-ref-menu-hit`’s `data-tip-text`
 whenever the underlying chip is compacted, CSS-ellipsized, or clipped by its row, and
 omits it on unclipped full-length chips

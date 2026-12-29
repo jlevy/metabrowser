@@ -1817,8 +1817,8 @@ In space-tight contexts—currently only Commits tab navigation rows—long ref
 labels use the corpus-aware compactor `mb.compactRefLabels`
 (`DEFAULT_COMPACT_REF_MAX_CHARS`, `DEFAULT_COMPACT_REF_MIN_PREFIX`, and
 `DEFAULT_COMPACT_REF_MIN_SUFFIX` in `static/plugin-sdk-views.js`), passing the compacted
-text as `displayLabel` while keeping the full name in `data-tip-text`, `aria-label`, and
-the action menu
+text as `displayLabel` while keeping the full name in `data-tip-text`, interactive
+`aria-label` / non-button `.sr-only` text, and the action menu
 ([Compact Labels in Tight Spaces](project/architecture/arch-interface-git-history.md#compact-labels-in-tight-spaces));
 every other surface displays full-length ref names.
 

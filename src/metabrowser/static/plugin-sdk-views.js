@@ -826,7 +826,7 @@
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
 
   /**
-   * Default visible character budget (in Unicode code points, including the single `…`
+   * Default visible character budget (in grapheme clusters, including the single `…`
    * U+2026) when compacting a ref chip label for a space-tight context such as a Commits
    * navigation row. Sized so a narrow navigation column still leaves room for the commit
    * graph gutter, the subject floor, and author/age metadata beside a branch or tag chip.
@@ -834,20 +834,20 @@
   const DEFAULT_COMPACT_REF_MAX_CHARS = 18;
 
   /**
-   * Minimum leading Unicode code points preserved before an elision in a compacted ref
+   * Minimum leading grapheme clusters preserved before an elision in a compacted ref
    * label (`cutStart >= minPrefix`), so the reader always keeps the opening namespace or
    * stem and never sees a leading ellipsis.
    */
   const DEFAULT_COMPACT_REF_MIN_PREFIX = 5;
 
   /**
-   * Minimum trailing Unicode code points preserved after an elision when the budget
+   * Minimum trailing grapheme clusters preserved after an elision when the budget
    * allows, keeping the distinguishing end of a branch or tag visible.
    */
   const DEFAULT_COMPACT_REF_MIN_SUFFIX = 4;
 
   /**
-   * Shortest contiguous shared substring (in Unicode code points) counted as corpus
+   * Shortest contiguous shared substring (in grapheme clusters) counted as corpus
    * redundancy when scoring candidate elision windows across sibling ref names.
    */
   const COMPACT_REF_MIN_SHARED_LEN = 3;
@@ -862,8 +862,30 @@
   /** Delimiters where starting or ending an elision avoids splitting a token mid-word. */
   const COMPACT_REF_DELIMITERS = new Set(["/", "-", "_", ".", ":"]);
 
-  /** Maximum colliding-group size solved with exact backtracking before greedy fallback. */
-  const COMPACT_REF_EXACT_COLLISION_LIMIT = 8;
+  /** Shared grapheme segmenter so elision never splits combining marks, flags, or ZWJ emoji. */
+  const GRAPHEME_SEGMENTER =
+    typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+      : null;
+
+  /**
+   * Segment `text` into user-perceived grapheme clusters (falling back to code points when
+   * `Intl.Segmenter` is unavailable).
+   *
+   * @param {string} text
+   * @returns {string[]}
+   */
+  function splitGraphemes(text) {
+    if (!GRAPHEME_SEGMENTER) {
+      return Array.from(text);
+    }
+    /** @type {string[]} */
+    const out = [];
+    for (const part of GRAPHEME_SEGMENTER.segment(text)) {
+      out.push(part.segment);
+    }
+    return out;
+  }
 
   /**
    * @typedef {{
@@ -911,6 +933,28 @@
   }
 
   /**
+   * Index the 3-grams of one label into `gramDocFreq`, contributing at most 1 per 3-gram.
+   *
+   * @param {string} name
+   * @param {Map<string, number>} gramDocFreq
+   */
+  function addLabelGrams(name, gramDocFreq) {
+    const chars = splitGraphemes(name);
+    if (chars.length < COMPACT_REF_MIN_SHARED_LEN) {
+      return;
+    }
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (let i = 0; i <= chars.length - COMPACT_REF_MIN_SHARED_LEN; i += 1) {
+      const gram = chars[i] + chars[i + 1] + chars[i + 2];
+      if (!seen.has(gram)) {
+        seen.add(gram);
+        gramDocFreq.set(gram, (gramDocFreq.get(gram) ?? 0) + 1);
+      }
+    }
+  }
+
+  /**
    * Build a 3-gram document-frequency index over distinct ref labels in `allLabels`.
    * Each distinct label contributes at most 1 per 3-gram so internal repetition inside
    * one name is never mistaken for sharing across siblings.
@@ -933,21 +977,64 @@
       return { corpusSet, gramDocFreq };
     }
     for (const name of corpusSet) {
-      const chars = Array.from(name);
-      if (chars.length < COMPACT_REF_MIN_SHARED_LEN) {
-        continue;
+      addLabelGrams(name, gramDocFreq);
+    }
+    return { corpusSet, gramDocFreq };
+  }
+
+  /** @type {WeakMap<readonly string[], {length: number, index: RefCorpusIndex}>} */
+  const cachedAllLabelsCorpus = new WeakMap();
+
+  /**
+   * Reuse the base 3-gram index when callers repeatedly compact subsets against the same
+   * repo-wide `allLabels` array (such as appending Commit nav pages against `/api/git/refs`),
+   * indexing only any requested labels missing from the cached array.
+   *
+   * @param {Set<string>} requested
+   * @param {Iterable<string> | undefined} allLabels
+   * @returns {RefCorpusIndex}
+   */
+  function buildCorpusForCompactLabels(requested, allLabels) {
+    if (Array.isArray(allLabels) && allLabels.length > 0) {
+      let cached = cachedAllLabelsCorpus.get(allLabels);
+      if (!cached || cached.length !== allLabels.length) {
+        cached = { length: allLabels.length, index: buildRefCorpusIndex(allLabels) };
+        cachedAllLabelsCorpus.set(allLabels, cached);
       }
-      /** @type {Set<string>} */
-      const seen = new Set();
-      for (let i = 0; i <= chars.length - COMPACT_REF_MIN_SHARED_LEN; i += 1) {
-        const gram = chars[i] + chars[i + 1] + chars[i + 2];
-        if (!seen.has(gram)) {
-          seen.add(gram);
-          gramDocFreq.set(gram, (gramDocFreq.get(gram) ?? 0) + 1);
+      /** @type {string[]} */
+      const extras = [];
+      for (const name of requested) {
+        if (name && !cached.index.corpusSet.has(name)) {
+          extras.push(name);
+        }
+      }
+      if (extras.length === 0) {
+        return cached.index;
+      }
+      const corpusSet = new Set(cached.index.corpusSet);
+      const gramDocFreq = new Map(cached.index.gramDocFreq);
+      if (cached.index.corpusSet.size === 1) {
+        for (const existing of cached.index.corpusSet) {
+          addLabelGrams(existing, gramDocFreq);
+        }
+      }
+      for (const name of extras) {
+        corpusSet.add(name);
+        addLabelGrams(name, gramDocFreq);
+      }
+      return { corpusSet, gramDocFreq };
+    }
+    /** @type {Set<string>} */
+    const corpusSource = new Set(requested);
+    if (allLabels) {
+      for (const raw of allLabels) {
+        const name = String(raw ?? "");
+        if (name) {
+          corpusSource.add(name);
         }
       }
     }
-    return { corpusSet, gramDocFreq };
+    return buildRefCorpusIndex(corpusSource);
   }
 
   /**
@@ -1096,9 +1183,9 @@
   }
 
   /**
-   * Compact one ref label to at most `maxChars` Unicode code points (including `…`),
-   * never cutting before the first `minPrefix` code points and preferring to elide the
-   * most shared subsequences across `options.allLabels`.
+   * Compact one ref label to at most `maxChars` grapheme clusters (including `…`),
+   * never cutting before the first `minPrefix` grapheme clusters and preferring to elide
+   * the most shared subsequences across `options.allLabels`.
    *
    * When compacting a whole set of refs, prefer `compactRefLabels`, which builds the
    * corpus index once in O(N * L) and avoids collisions across distinct refs.
@@ -1113,21 +1200,22 @@
     if (config.maxChars <= 0) {
       return "";
     }
-    const chars = Array.from(text);
+    const chars = splitGraphemes(text);
     if (chars.length <= config.maxChars) {
       return text;
     }
     if (config.maxChars === 1) {
       return "…";
     }
-    const corpus = buildRefCorpusIndex(options.allLabels ?? [text]);
+    const corpus = buildCorpusForCompactLabels(new Set([text]), options.allLabels);
     return rankCompactRefCandidates(text, chars, corpus, config)[0].result;
   }
 
   /**
    * Try to assign every item in `group` a distinct candidate not in `used` and not in
-   * `forbidden`. Uses exact backtracking for small colliding groups and greedy matching
-   * for large ones.
+   * `forbidden`, using Kuhn's augmenting-path bipartite matching (`O(|group| * |choices|)`)
+   * in deterministic ranked candidate order. Pre-filters candidates so unsatisfiable groups
+   * reject immediately in linear time without backtracking stalls.
    *
    * @param {Array<{label: string, choices: string[]}>} group
    * @param {Set<string>} used
@@ -1135,44 +1223,55 @@
    * @returns {Map<string, string> | null}
    */
   function assignDistinctAlternatives(group, used, forbidden) {
+    /** @type {string[][]} */
+    const filtered = [];
     /** @type {Set<string>} */
-    const taken = new Set();
-    /** @type {Map<string, string>} */
-    const picked = new Map();
-    if (group.length > COMPACT_REF_EXACT_COLLISION_LIMIT) {
-      for (const item of group) {
-        const match = item.choices.find(
-          (value) => !forbidden.has(value) && !used.has(value) && !taken.has(value),
-        );
-        if (match === undefined) {
-          return null;
-        }
-        taken.add(match);
-        picked.set(item.label, match);
+    const availableUnion = new Set();
+    for (const item of group) {
+      const choices = item.choices.filter((value) => !forbidden.has(value) && !used.has(value));
+      if (choices.length === 0) {
+        return null;
       }
-      return picked;
+      filtered.push(choices);
+      for (const value of choices) {
+        availableUnion.add(value);
+      }
     }
-    /** @param {number} index @returns {boolean} */
-    function search(index) {
-      if (index === group.length) {
-        return true;
-      }
-      const item = group[index];
-      for (const value of item.choices) {
-        if (forbidden.has(value) || used.has(value) || taken.has(value)) {
+    if (availableUnion.size < group.length) {
+      return null;
+    }
+    /** @type {Map<string, number>} */
+    const ownerOf = new Map();
+    /**
+     * @param {number} itemIdx
+     * @param {Set<string>} visited
+     * @returns {boolean}
+     */
+    function augment(itemIdx, visited) {
+      for (const value of filtered[itemIdx]) {
+        if (visited.has(value)) {
           continue;
         }
-        taken.add(value);
-        picked.set(item.label, value);
-        if (search(index + 1)) {
+        visited.add(value);
+        const prevOwner = ownerOf.get(value);
+        if (prevOwner === undefined || augment(prevOwner, visited)) {
+          ownerOf.set(value, itemIdx);
           return true;
         }
-        taken.delete(value);
-        picked.delete(item.label);
       }
       return false;
     }
-    return search(0) ? picked : null;
+    for (let i = 0; i < group.length; i += 1) {
+      if (!augment(i, new Set())) {
+        return null;
+      }
+    }
+    /** @type {Map<string, string>} */
+    const picked = new Map();
+    for (const [value, itemIdx] of ownerOf) {
+      picked.set(group[itemIdx].label, value);
+    }
+    return picked;
   }
 
   /**
@@ -1202,20 +1301,13 @@
       }
       return out;
     }
-    /** @type {Set<string>} */
-    const corpusSource = new Set(requested);
-    if (options.allLabels) {
-      for (const raw of options.allLabels) {
-        corpusSource.add(String(raw ?? ""));
-      }
-    }
-    const corpus = buildRefCorpusIndex(corpusSource);
+    const corpus = buildCorpusForCompactLabels(requested, options.allLabels);
     /** @type {Set<string>} */
     const used = new Set();
     /** @type {Array<{label: string, chars: string[], candidates: CompactRefCandidate[]}>} */
     const longItems = [];
     for (const label of requested) {
-      const chars = Array.from(label);
+      const chars = splitGraphemes(label);
       if (chars.length <= config.maxChars) {
         out.set(label, label);
         used.add(label);
@@ -1304,16 +1396,38 @@
           return shared;
         };
         const onlyPrimary = new Set([primary]);
+        /** @param {Array<{label: string, choices: string[]}>} items */
+        const allIdenticalChoiceSets = (items) => {
+          const firstSet = new Set(items[0].choices);
+          return items.every(
+            (item) =>
+              item.choices.length === firstSet.size &&
+              item.choices.every((value) => firstSet.has(value)),
+          );
+        };
+        // First prefer cuts that genuinely distinguish each peer from every other peer.
+        // If every peer in the colliding group produces the exact same single-ellipsis
+        // candidate set (they differ only inside the elided middle), preserve their clean
+        // primary cut rather than shifting them onto worse mid-word cuts.
         const resolved =
           assignDistinctAlternatives(primaryItems, used, sharedAcrossPeers(primaryItems)) ??
-          assignDistinctAlternatives(primaryItems, used, onlyPrimary) ??
           assignDistinctAlternatives(relaxedItems, used, sharedAcrossPeers(relaxedItems)) ??
-          assignDistinctAlternatives(relaxedItems, used, onlyPrimary);
+          (allIdenticalChoiceSets(relaxedItems)
+            ? null
+            : (assignDistinctAlternatives(primaryItems, used, onlyPrimary) ??
+              assignDistinctAlternatives(relaxedItems, used, onlyPrimary)));
         if (resolved) {
           for (const [label, chosen] of resolved) {
             out.set(label, chosen);
             used.add(chosen);
           }
+          continue;
+        }
+        if (allIdenticalChoiceSets(relaxedItems) && !used.has(primary)) {
+          for (const item of group) {
+            out.set(item.label, primary);
+          }
+          used.add(primary);
           continue;
         }
       }
@@ -1354,7 +1468,7 @@
     const kind = options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local";
     const menu = options.menu ?? options.copy ?? "inline";
     const label = options.label ?? name;
-    const displayLabel = options.displayLabel ?? label;
+    const displayLabel = options.displayLabel || label;
     const classes = ["git-ref", `git-ref-${kind}`];
     if (options.size === "standard") {
       classes.push("git-ref-standard");
@@ -1391,13 +1505,15 @@
   function refChipHtml(name, options = {}) {
     const { tag, className, label, displayLabel, action } = refChipParts(name, options);
     const button = tag === "button";
+    const compactedSpan = !button && displayLabel !== label;
     return (
       `<${tag} class="${className}" data-tip-text="${escapeHtml(label)}"` +
       (action ? ` data-ref-menu="${escapeHtml(action)}"` : "") +
       (button
         ? ` type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(label)}"${delegateOwnerAttribute()}`
         : "") +
-      `><span class="git-ref-label">${escapeHtml(displayLabel)}</span>` +
+      `><span class="git-ref-label"${compactedSpan ? ' aria-hidden="true"' : ""}>${escapeHtml(displayLabel)}</span>` +
+      (compactedSpan ? `<span class="sr-only">${escapeHtml(label)}</span>` : "") +
       (button ? refCaret() : "") +
       `</${tag}>`
     );
@@ -1418,10 +1534,20 @@
     const chip = document.createElement(tag);
     chip.className = className;
     chip.dataset.tipText = label;
+    const compactedSpan = tag !== "button" && displayLabel !== label;
     const text = document.createElement("span");
     text.className = "git-ref-label";
+    if (compactedSpan) {
+      text.setAttribute("aria-hidden", "true");
+    }
     text.textContent = displayLabel;
     chip.append(text);
+    if (compactedSpan) {
+      const fullName = document.createElement("span");
+      fullName.className = "sr-only";
+      fullName.textContent = label;
+      chip.append(fullName);
+    }
     if (action) {
       chip.setAttribute("data-ref-menu", action);
     }
