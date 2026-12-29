@@ -21,6 +21,7 @@ from metabrowser.fonts.registry import (
     load_builtin_fontset_text,
 )
 from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE
+from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,23 +110,18 @@ async def api_fontset_css(request: Request) -> Response:
     if entry is None or entry.effective_fontset is None:
         return JSONResponse({"error": f"unknown fontset {fontset_id!r}"}, status_code=404)
 
-    etag_header = f'"{entry.etag}"'
-    if request.headers.get("if-none-match") == etag_header:
-        return Response(
-            status_code=304,
-            headers={"ETag": etag_header, "Cache-Control": "no-cache"},
-        )
+    etag_header = build_scoped_etag(f"fontset-css:{entry.id}:{entry.etag}")
+    if matches_if_none_match(request, etag_header):
+        return Response(status_code=304, headers=etag_headers(etag_header))
 
     manifest = entry.manifest if entry.status in ("cached", "stale") else None
     css_body = compile_fontset_css(entry.effective_fontset, manifest)
+    headers = etag_headers(etag_header)
+    headers["X-Content-Type-Options"] = "nosniff"
     return Response(
         content=css_body,
         media_type="text/css; charset=utf-8",
-        headers={
-            "ETag": etag_header,
-            "Cache-Control": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )
 
 
@@ -180,7 +176,8 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
     except FontDownloadError as error:
         return JSONResponse(
             {
-                "error": str(error),
+                "error": f"Could not download fontset {fontset_id!r}.",
+                "detail": str(error),
                 "code": "font_download_failed",
                 "fontset": entry.to_api_dict(),
             },
