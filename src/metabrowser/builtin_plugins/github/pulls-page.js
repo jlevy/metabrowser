@@ -839,10 +839,23 @@ export function mountPullsPage(container, _ctx, mb) {
   registerPullRequestObjects(mb);
 
   const doc = container.ownerDocument;
+  const listening = new AbortController();
+  const { signal } = listening;
   const shell = createListPageShell(container, doc, {
     entity: "pull",
     mb,
+    signal,
     onLoadMore() {
+      if (stopped || disposed) {
+        return;
+      }
+      if (filteredPulls.snapshot() !== null) {
+        filteredPulls.more();
+      } else {
+        void currentController()?.reachedEnd();
+      }
+    },
+    onRetry() {
       if (stopped || disposed) {
         return;
       }
@@ -855,8 +868,6 @@ export function mountPullsPage(container, _ctx, mb) {
   });
   const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
-  const listening = new AbortController();
-  const { signal } = listening;
   let stopped = false;
   let disposed = false;
   let labelsLoaded = false;
@@ -1303,7 +1314,7 @@ export function mountPullsPage(container, _ctx, mb) {
     { signal },
   );
 
-  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. @param {{cancelSearch?: boolean}} [opts] */
+  /** Sync header counts, filter tabs, toolbar facets, and footer scroll pagination sentinel. @param {{cancelSearch?: boolean}} [opts] */
   function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
@@ -1366,7 +1377,9 @@ export function mountPullsPage(container, _ctx, mb) {
       drawFiltered(filtered);
     }
     const { canLoadMore, loadingMore } = filtered === null ? model : filtered.said;
-    shell.syncLoadMore(canLoadMore, loadingMore);
+    const readyCanLoadMore = listHandle !== null && canLoadMore;
+    const footError = readyCanLoadMore && filtered !== null ? filtered.shown.failure : null;
+    shell.syncLoadMore(readyCanLoadMore, loadingMore, footError);
     retellAges();
     requestVisibleFacets();
     ensureLabelColors();
@@ -1660,6 +1673,7 @@ export function mountPullsPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
+            syncChrome();
             // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
             // reflect the latest collection snapshot and scroll window before requesting facets.
             unsubListFacets = collectionHandle.subscribe(() => {

@@ -355,8 +355,7 @@ $ node tests/dom/github-pulls-page-session.js
           "reads": 1,
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
-          "status": "",
-          "foot": "[Load more pull requests]"
+          "status": ""
         },
         {
           "when": "the list moves",
@@ -364,7 +363,7 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The list could not be loaded. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The list could not be loaded. [Retry]"
         },
         {
           "when": "five minutes after that",
@@ -372,15 +371,14 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The list could not be loaded. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The list could not be loaded. [Retry]"
         },
         {
           "when": "it moves again, once the route answers",
           "reads": 1,
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
-          "status": "",
-          "foot": "[Load more pull requests]"
+          "status": ""
         },
         {
           "when": "Load more",
@@ -388,7 +386,7 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The list could not be loaded. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The list could not be loaded. [Retry]"
         },
         {
           "when": "five minutes after Load more",
@@ -396,7 +394,7 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The list could not be loaded. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The list could not be loaded. [Retry]"
         },
         {
           "when": "Load more, once the server has stopped",
@@ -404,7 +402,7 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The server did not answer. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The server did not answer. [Retry]"
         },
         {
           "when": "five minutes without it",
@@ -412,7 +410,7 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "The server did not answer. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]"
+          "foot": "The server did not answer. [Retry]"
         },
         {
           "when": "it is back",
@@ -440,7 +438,6 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "GitHub could not find this repository or grant access to it. Showing the pull requests last loaded. [Retry]",
-          "foot": "[Load more pull requests]",
           "asks": 1
         }
       ]

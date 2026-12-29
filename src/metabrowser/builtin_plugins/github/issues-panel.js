@@ -1042,6 +1042,7 @@ export function createIssuesController(deps, initial = {}) {
       switching: switchingEmpty,
       loadingMore: activeRead?.more === true,
       canLoadMore: nextAfter !== null && activeRead?.more !== true,
+      readError: error ? error.text : null,
       backfillCapped,
       complete,
       whole,
@@ -1157,12 +1158,7 @@ export function mountIssuesPanel(container, ctx, mb) {
   missingEl.hidden = true;
   const footEl = doc.createElement("div");
   footEl.className = "github-pulls-panel-foot";
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = "Load more";
-  loadMoreBtn.hidden = true;
-  footEl.append(loadMoreBtn);
+  footEl.hidden = true;
   container.classList.add("github-issues");
   container.replaceChildren(listEl, emptyEl, missingEl, footEl);
 
@@ -1212,8 +1208,20 @@ export function mountIssuesPanel(container, ctx, mb) {
     window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
   }
 
-  loadMoreBtn.addEventListener("click", () => {
-    void controller.reachedEnd();
+  const scrollSentinel = mb.mountInfiniteScrollSentinel(footEl, {
+    scroller: host.scrollRoot ?? null,
+    label: "Loading more issues",
+    canLoadMore: () => controller.model().canLoadMore,
+    isLoading: () => controller.model().loadingMore,
+    hasError: () => {
+      const m = controller.model();
+      return m.canLoadMore && m.readError !== null;
+    },
+    errorMessage: () => controller.model().readError ?? "Could not read the next page.",
+    onLoadMore: () => controller.reachedEnd(),
+    onRetry: () => controller.reachedEnd(),
+    signal,
+    doc,
   });
 
   // Toolbar filter chip group (`Show [Open] [Closed] [All]`), matching `pulls-panel.js`.
@@ -1770,7 +1778,8 @@ export function mountIssuesPanel(container, ctx, mb) {
         emptyEl.hidden = false;
         emptyEl.textContent = model.empty.text;
       }
-      loadMoreBtn.hidden = true;
+      footEl.hidden = true;
+      scrollSentinel.sync();
       continuePendingReveal(model);
       return;
     }
@@ -1827,8 +1836,12 @@ export function mountIssuesPanel(container, ctx, mb) {
     }
     syncSelectionMarks();
     continuePendingReveal(model);
-    loadMoreBtn.hidden = !model.canLoadMore;
-    loadMoreBtn.disabled = model.loadingMore;
+    footEl.hidden = !(
+      model.canLoadMore ||
+      model.loadingMore ||
+      (model.canLoadMore && model.readError !== null)
+    );
+    scrollSentinel.sync();
     if (panelShown && model.rows.length > 0) {
       queuePanelPrefetch(model.rows);
     }

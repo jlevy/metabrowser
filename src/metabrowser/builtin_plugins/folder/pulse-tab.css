@@ -434,6 +434,10 @@
   color: var(--muted);
 }
 
+.folder-pulse-releases-footer-meta {
+  display: contents;
+}
+
 .folder-pulse-refs-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

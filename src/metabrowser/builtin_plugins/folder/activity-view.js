@@ -712,16 +712,25 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   paginationRow.hidden = true;
   const paginationText = doc.createElement("span");
   paginationText.className = "folder-activity-pagination-count";
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn folder-activity-load-more";
-  loadMoreBtn.textContent = "Load more";
-  loadMoreBtn.addEventListener("click", () => {
-    void loadNextFeedPage();
-  });
-  paginationRow.append(paginationText, loadMoreBtn);
+  const paginationSentinelHost = doc.createElement("div");
+  paginationSentinelHost.className = "folder-activity-pagination-sentinel";
+  paginationRow.append(paginationText, paginationSentinelHost);
 
   feedBand.append(feedHead, kindChipsBar, feedListHost, paginationRow);
+
+  let canLoadMore = false;
+  /** @type {string | null} */
+  let loadMoreError = null;
+  const paginationSentinel = mb.mountInfiniteScrollSentinel(paginationSentinelHost, {
+    label: "Loading older activity",
+    canLoadMore: () => canLoadMore,
+    isLoading: () => loadingMore,
+    hasError: () => loadMoreError !== null,
+    errorMessage: () => loadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => loadNextFeedPage(),
+    onRetry: () => loadNextFeedPage(),
+    doc,
+  });
 
   contentEl.append(feedBand);
   root.append(toolbar, noticeSlot, stateSlot, contentEl);
@@ -1027,6 +1036,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             }
             feedListHandle = handle;
             feedListHandle.sync();
+            repaint();
           })
           .catch(() => {})
       : Promise.resolve();
@@ -1053,7 +1063,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       return;
     }
     loadingMore = false;
-    loadMoreBtn.disabled = false;
+    loadMoreError = null;
+    paginationSentinel.sync();
     unsubUpdates();
     updatesHandle?.release();
     updatesKey = nextKey;
@@ -1181,14 +1192,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       typeof rec?.generation === "string" && rec.generation.length > 0 ? rec.generation : null;
     const prevCount = Array.isArray(rec?.rows) ? rec.rows.length : 0;
     loadingMore = true;
-    loadMoreBtn.disabled = true;
+    loadMoreError = null;
+    paginationSentinel.sync();
     try {
       const refreshed = await handle.refresh({ after: nextAfter });
       // If a silent background sync shifted the feed generation mid-pagination (`409 updates_stale`),
       // the projection restarted cleanly at page 1 with a fresh generation and cursor; follow up
-      // once against the fresh cursor so clicking Load more still appends page 2 cleanly.
-      // Guard on `refreshed === handle.get()` and `!inManualRefresh` so a Load more call
-      // superseded by a bare refresh (`refreshed === undefined`) never triggers a spurious page 2.
+      // once against the fresh cursor so automatic pagination still appends page 2 cleanly.
+      // Guard on `refreshed === handle.get()` and `!inManualRefresh` so pagination superseded by
+      // a bare refresh (`refreshed === undefined`) never triggers a spurious page 2.
       if (
         !disposed &&
         !inManualRefresh &&
@@ -1219,11 +1231,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         }
       }
     } catch {
-      // Stale cursors restart cleanly from page 1 inside the projection.
+      if (!disposed && updatesHandle === handle) {
+        loadMoreError = "Could not read the next page.";
+      }
     } finally {
       if (!disposed && updatesHandle === handle) {
         loadingMore = false;
-        loadMoreBtn.disabled = false;
         repaint();
       }
     }
@@ -1364,13 +1377,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       notifyFeedCollection();
     }
 
-    if (feed.hasMore) {
-      paginationText.textContent = `Showing ${mb.formatInteger(feed.rows.length)} items`;
-      loadMoreBtn.disabled = loadingMore;
+    canLoadMore = Boolean(feedListHandle && feed.hasMore);
+    if (canLoadMore || loadingMore || loadMoreError !== null) {
+      if (canLoadMore) {
+        paginationText.textContent = `Showing ${mb.formatInteger(feed.rows.length)} items`;
+      }
       paginationRow.hidden = false;
     } else {
       paginationRow.hidden = true;
     }
+    paginationSentinel.sync();
   }
 
   function repaint() {
@@ -1620,6 +1636,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     loadingMore = false;
+    canLoadMore = false;
+    loadMoreError = null;
+    paginationSentinel.dispose();
     for (const cleanupChild of [...activeChildDisposers]) {
       cleanupChild();
     }

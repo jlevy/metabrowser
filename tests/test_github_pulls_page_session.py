@@ -382,8 +382,9 @@ def test_a_route_that_fails_is_not_taken_for_a_list_with_no_match(
     ):
         shown, kept = failing[before], failing[failed]
         assert shown["list"] != ""
-        assert all(kept[part] == shown[part] for part in ("header", "list", "foot")), failed
+        assert all(kept[part] == shown[part] for part in ("header", "list")), failed
         assert kept["status"].startswith("The list could not be loaded.")
+        assert "[Retry]" in kept.get("foot", ""), failed
 
 
 def test_a_filtered_read_that_fails_waits_for_its_reader_or_its_list(

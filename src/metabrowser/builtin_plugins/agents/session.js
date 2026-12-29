@@ -247,7 +247,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     '<p class="agents-empty" role="status" hidden></p>' +
     '<ol class="agents-events"></ol>' +
     '<p class="agents-muted agents-events-note" role="status" hidden></p>' +
-    '<div class="agents-more" hidden><button type="button" class="btn" data-agents-more>Load more events</button></div>';
+    '<div class="agents-more" hidden></div>';
   container.append(root);
   const headerEl = /** @type {HTMLElement} */ (root.querySelector(".agents-session-header"));
   const filterEl = /** @type {HTMLElement} */ (root.querySelector(".agents-event-filter"));
@@ -258,6 +258,26 @@ export function mountSession(container, ctx, mb, withHeader) {
   const noteEl = /** @type {HTMLElement} */ (root.querySelector(".agents-events-note"));
   const catalogPending = mb.createLoadingProgress("missing", "Reading the session catalog");
   const catalogCount = document.createElement("span");
+
+  let hasMoreEvents = false;
+  let loadingEvents = false;
+  /** @type {string | null} */
+  let loadMoreError = null;
+  const moreSentinel = mb.mountInfiniteScrollSentinel(more, {
+    label: "Loading more events",
+    canLoadMore: () => hasMoreEvents,
+    isLoading: () => loadingEvents,
+    hasError: () => loadMoreError !== null,
+    errorMessage: () => loadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => {
+      if (!loadingEvents && hasMoreEvents) {
+        return loadEvents();
+      }
+      return undefined;
+    },
+    onRetry: () => loadEvents(),
+    signal: controller.signal,
+  });
 
   /** A failed read, as the shell shows one: a notice with a severity, announced. @param {string} message */
   function showFailure(message) {
@@ -342,6 +362,10 @@ export function mountSession(container, ctx, mb, withHeader) {
         menuOpen = false;
         kind = value === null || value === "all" ? null : value;
         cursor = 0;
+        hasMoreEvents = false;
+        loadMoreError = null;
+        more.hidden = true;
+        moreSentinel.sync();
         list.replaceChildren();
         void loadEvents();
         paintFilter();
@@ -359,6 +383,13 @@ export function mountSession(container, ctx, mb, withHeader) {
   async function loadEvents() {
     const token = ++generation;
     const mine = controller.signal;
+    const isMorePage = cursor > 0;
+    loadingEvents = true;
+    loadMoreError = null;
+    if (isMorePage) {
+      more.hidden = false;
+    }
+    moreSentinel.sync();
     try {
       const answer =
         /** @type {{events: ReadonlyArray<EventRow>, next_cursor: number | null, truncated: boolean}} */ (
@@ -374,11 +405,14 @@ export function mountSession(container, ctx, mb, withHeader) {
       if (disposed || token !== generation) {
         return false;
       }
+      loadingEvents = false;
       root.querySelector(".agents-loading")?.remove();
       list.insertAdjacentHTML("beforeend", answer.events.map((e) => eventHtml(mb, e)).join(""));
       cursor = answer.next_cursor ?? cursor;
-      // A scan the route's bound stopped has no next cursor: no button, and a sentence.
-      more.hidden = answer.next_cursor === null;
+      // A scan the route's bound stopped has no next cursor: hide the sentinel and state why.
+      hasMoreEvents = answer.next_cursor !== null;
+      more.hidden = !hasMoreEvents;
+      moreSentinel.sync();
       const said = eventsSaid({
         shown: list.childElementCount,
         nextCursor: answer.next_cursor,
@@ -392,13 +426,24 @@ export function mountSession(container, ctx, mb, withHeader) {
       if (disposed || mine.aborted || token !== generation) {
         return false;
       }
+      loadingEvents = false;
       const failed = refusal(error);
       if (failed.code === CATALOG_INCOMPLETE) {
+        moreSentinel.sync();
         showWaiting(failed.progress);
         return true;
       }
       root.querySelector(".agents-loading")?.remove();
-      showFailure(failed.message);
+      if (isMorePage) {
+        loadMoreError = failed.message;
+        more.hidden = false;
+        moreSentinel.sync();
+      } else {
+        hasMoreEvents = false;
+        more.hidden = true;
+        moreSentinel.sync();
+        showFailure(failed.message);
+      }
       return false;
     }
   }
@@ -485,13 +530,7 @@ export function mountSession(container, ctx, mb, withHeader) {
 
   /** @param {MouseEvent} event */
   function onClick(event) {
-    if (openSessionLink(mb, event, container)) {
-      return;
-    }
-    const target = /** @type {Element | null} */ (event.target);
-    if (target?.closest?.("[data-agents-more]")) {
-      void loadEvents();
-    }
+    openSessionLink(mb, event, container);
   }
   container.addEventListener("click", onClick);
 

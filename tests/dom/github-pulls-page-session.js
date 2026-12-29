@@ -1148,14 +1148,19 @@ async function main() {
 
     const scrollHost = doc.createElement("div");
     scrollHost.id = "preview-pane";
+    scrollHost.scrollHeight = 26000;
     doc.body.appendChild(scrollHost);
     const handle = pageMod.mountPullsPage(scrollHost, {}, sandbox.metabrowser);
     await settle(30);
 
-    const loadMoreBefore = collectByClass(scrollHost, "github-pulls-load-more")[0];
-    const visibleAt500 = loadMoreBefore !== undefined && loadMoreBefore.hidden === false;
+    const sentinelBefore = collectByClass(scrollHost, "mb-infinite-scroll-sentinel")[0];
+    const visibleAt500 =
+      sentinelBefore !== undefined &&
+      sentinelBefore.hidden === false &&
+      sentinelBefore.dataset.state === "ready";
 
-    // Scroll past row index 100 (row height ~52px -> scrollTop 7000 mounts around index 135).
+    // Scroll past row index 100 (row height ~52px -> scrollTop 7000 mounts around index 135,
+    // still far above the 400px bottom lookahead).
     scrollHost.scrollTop = 7000;
     scrollHost.dispatch("scroll");
     await settle(16);
@@ -1163,13 +1168,15 @@ async function main() {
       facetLineNumbersRequested.some((batch) => batch.some((n) => n < 450)) &&
       facetStatusNumbersRequested.some((batch) => batch.some((n) => n < 450));
 
-    // Clicking Load More loads the remaining 50 rows (500 -> 550) while keeping one button node.
-    loadMoreBefore.dispatch("click");
-    const loadMoreDuring = collectByClass(scrollHost, "github-pulls-load-more")[0];
+    // Scrolling into the 400px lookahead band auto-loads the remaining 50 rows (500 -> 550)
+    // while keeping one stable sentinel node.
+    scrollHost.scrollTop = 25200;
+    scrollHost.dispatch("scroll");
+    const sentinelDuring = collectByClass(scrollHost, "mb-infinite-scroll-sentinel")[0];
     await settle(24);
-    const loadMoreAfter = collectByClass(scrollHost, "github-pulls-load-more")[0];
-    const stableButtonNode = loadMoreBefore === loadMoreDuring && loadMoreBefore === loadMoreAfter;
-    const hiddenAt550 = loadMoreAfter.hidden === true;
+    const sentinelAfter = collectByClass(scrollHost, "mb-infinite-scroll-sentinel")[0];
+    const stableButtonNode = sentinelBefore === sentinelDuring && sentinelBefore === sentinelAfter;
+    const hiddenAt550 = sentinelAfter.hidden === true;
 
     // Check total rows via the registered collection or store state (550 items loaded in list).
     const allOpenCount = collectByClass(scrollHost, "mb-object-list")[0] ? 550 : 0;
@@ -2163,6 +2170,22 @@ async function main() {
       button(label)?.dispatch("click");
       await settle(20);
     };
+    const pressFoot = async (label) => {
+      const foot = collectByClass(host, "github-pulls-page-foot")[0];
+      const target = foot
+        ? collectByTag(foot, "button").find((node) => !node.hidden && node.textContent === label)
+        : undefined;
+      target?.dispatch("click");
+      await settle(20);
+    };
+    const scrollToEnd = async () => {
+      host.scrollHeight = 1000;
+      host.scrollTop = 10;
+      host.dispatch("scroll");
+      await settle(20);
+    };
+    host.scrollHeight = 2000;
+    host.scrollTop = 0;
     holdAsks = false;
     fails = true;
     saved.milestones = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [i + 1, "v1"]));
@@ -2192,13 +2215,13 @@ async function main() {
     await advance(40_000);
     say("it moves again, once the route answers");
     fails = true;
-    await press("Load more pull requests");
+    await scrollToEnd();
     say("Load more");
     await advance(300_000);
     say("five minutes after Load more");
     down = true;
     fails = false;
-    await press("Load more pull requests");
+    await pressFoot("Retry");
     say("Load more, once the server has stopped");
     await advance(300_000);
     say("five minutes without it");
@@ -2206,6 +2229,8 @@ async function main() {
     await advance(40_000);
     say("it is back");
     failing.dispose();
+    host.scrollTop = 0;
+    host.scrollHeight = 2000;
     locationObj.search = "";
     steps.push({ step: "a filtered page whose route fails", entries });
 

@@ -130,7 +130,6 @@ const HTML = `<!doctype html>
     <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;"><span>Show 12 lines</span></button>
     <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
     <button type="button" class="btn event-log-show" id="ctrl-ev-show">Show in timeline</button>
-    <button type="button" class="btn event-log-more" id="ctrl-ev-more"><span class="event-log-more-label">Show more (12 left)</span></button>
   </div>
   <div id="wrapped-buttons" style="width: 280px;">
     <button type="button" class="btn" id="ctrl-btn-wrap" style="max-width: 180px;">Retry loading this pull request comparison</button>
@@ -381,7 +380,6 @@ const PROBE = `(() => {
       tableRef: boxMetrics("ctrl-table-ref"),
       livePill: boxMetrics("live-pill"),
       evShow: boxMetrics("ctrl-ev-show"),
-      evMore: boxMetrics("ctrl-ev-more", ".event-log-more-label"),
       cpOpen: boxMetrics("cp-open", false),
       cpMore: boxMetrics("cp-more", false),
       vtBadge: boxMetrics("vt-badge"),
@@ -848,7 +846,6 @@ try {
         ["tableRef", m.controls.tableRef],
         ["livePill", m.controls.livePill],
         ["evShow", m.controls.evShow],
-        ["evMore", m.controls.evMore],
       ]) {
         assert(
           Math.abs(c.capMidErr) <= 0.35,
@@ -880,11 +877,6 @@ try {
         m.controls.evShow.outerH,
         26,
         `${label} .btn.event-log-show height must stay 26px`,
-      );
-      assert.equal(
-        m.controls.evMore.outerH,
-        26,
-        `${label} .btn.event-log-more height must stay 26px`,
       );
       for (const dg of m.tiers.diffGutters) {
         assert.equal(

@@ -2790,6 +2790,10 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
+  padding: 0 var(--content-padding-x);
+}
+.github-pulls-page-foot:has([data-state="loading"]),
+.github-pulls-page-foot:has([data-state="error"]) {
   padding: 12px var(--content-padding-x);
 }
 .github-pulls-page-foot:empty,

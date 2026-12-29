@@ -2285,16 +2285,41 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     );
     const childRows45 = Array.from({ length: 45 }, (_, idx) => makeRow(`1:${100 + idx}`, 1, 0));
     try {
+      const { createSdkSandbox } = require("./sdk-sandbox.js");
+      const ioByTarget = new Map();
+      class MiniIntersectionObserver {
+        constructor(callback) {
+          this.callback = callback;
+          this.targets = new Set();
+        }
+        observe(target) {
+          this.targets.add(target);
+          ioByTarget.set(target, this);
+        }
+        disconnect() {
+          for (const target of this.targets) {
+            if (ioByTarget.get(target) === this) {
+              ioByTarget.delete(target);
+            }
+          }
+          this.targets.clear();
+        }
+        fire(isIntersecting) {
+          this.callback([{ isIntersecting }]);
+        }
+      }
+      const sdkSandbox = createSdkSandbox({
+        document: pageDoc,
+        IntersectionObserver: MiniIntersectionObserver,
+      });
+      pageDoc.defaultView = sdkSandbox;
       const views = await import(pathToFileURL(eventLogViewsFile).href);
       const host = pageDoc.createElement("div");
       const sdk = {
         formatInteger: (n) => String(n),
         icons: { toggle: "<svg></svg>" },
-        createLoadingProgress: (_mode, label) => {
-          const el = pageDoc.createElement("div");
-          el.textContent = label;
-          return el;
-        },
+        createLoadingProgress: sdkSandbox.metabrowser.createLoadingProgress,
+        mountInfiniteScrollSentinel: sdkSandbox.metabrowser.mountInfiniteScrollSentinel,
         navigation: { open: async () => {} },
       };
       const handle = views.createLiveMinibrowser(
@@ -2331,21 +2356,25 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
         sdk,
       );
       await settle();
-      // Load second page at root (40 + 20 = 60 held rows).
-      const rootMoreBtn = host.querySelector(".event-log-more");
-      assert.ok(rootMoreBtn, "root Load more button present");
-      rootMoreBtn.click();
+      // Load second page at root (40 + 20 = 60 held rows) via auto-scroll sentinel.
+      const rootSentinel = host.querySelector(
+        '[data-event-log-parent=""] .mb-infinite-scroll-sentinel',
+      );
+      assert.ok(rootSentinel, "root infinite-scroll sentinel present");
+      ioByTarget.get(rootSentinel)?.fire(true);
       await settle();
       const rootCountBeforeRefresh = host.querySelectorAll(".event-log-row").length;
 
-      // Expand parent 1:1 (which holds 45 children) and load its second child page.
+      // Expand parent 1:1 (which holds 45 children) and load its second child page via sentinel.
       const toggleBtn = host.querySelector('[data-key="1:1"] .event-log-row-head');
       assert.ok(toggleBtn, "parent toggle button present");
       toggleBtn.click();
       await settle();
-      const childMoreBtn = host.querySelector(".event-log-more");
-      assert.ok(childMoreBtn, "child Load more button present");
-      childMoreBtn.click();
+      const childSentinel = host.querySelector(
+        '[data-event-log-parent="1:1"] .mb-infinite-scroll-sentinel',
+      );
+      assert.ok(childSentinel, "child infinite-scroll sentinel present");
+      ioByTarget.get(childSentinel)?.fire(true);
       await settle();
 
       const reqsBeforeSilent = pageRequests.length;

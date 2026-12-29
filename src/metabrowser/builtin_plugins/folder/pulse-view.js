@@ -634,7 +634,26 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   const releasesFooter = doc.createElement("div");
   releasesFooter.className = "folder-pulse-releases-footer";
   releasesFooter.hidden = true;
+  const releasesFooterMeta = doc.createElement("div");
+  releasesFooterMeta.className = "folder-pulse-releases-footer-meta";
+  const releasesSentinelHost = doc.createElement("div");
+  releasesSentinelHost.className = "folder-pulse-releases-sentinel";
+  releasesFooter.append(releasesFooterMeta, releasesSentinelHost);
   releasesBody.append(releasesList, releasesFooter);
+
+  let releasesCanLoadMore = false;
+  /** @type {string | null} */
+  let releasesLoadMoreError = null;
+  const releasesSentinel = mb.mountInfiniteScrollSentinel(releasesSentinelHost, {
+    label: "Loading more releases",
+    canLoadMore: () => releasesCanLoadMore,
+    isLoading: () => releasesLoadingMore,
+    hasError: () => releasesLoadMoreError !== null,
+    errorMessage: () => releasesLoadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => loadNextReleasesPage(),
+    onRetry: () => loadNextReleasesPage(),
+    doc,
+  });
   releasesSection.append(releasesHeading, releasesBody);
 
   // Band 3: Dedicated Two-Column Branches and Tags Section (Branches | Tags)
@@ -947,6 +966,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       return;
     }
     releasesLoadingMore = true;
+    releasesLoadMoreError = null;
     repaint();
     try {
       if (nextAfter) {
@@ -955,7 +975,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         await releasesHandle.refresh({ retry: true });
       }
     } catch {
-      // Stale cursors restart cleanly from page 1 inside the projection.
+      if (!disposed) {
+        releasesLoadMoreError = "Could not read the next page.";
+      }
     } finally {
       releasesLoadingMore = false;
       if (!disposed) {
@@ -1587,8 +1609,10 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     }
     if (releases.items.length === 0) {
       releasesSection.hidden = true;
+      releasesCanLoadMore = false;
       releasesFooter.hidden = true;
-      releasesFooter.replaceChildren();
+      releasesFooterMeta.replaceChildren();
+      releasesSentinel.sync();
       lastReleasesFooterSig = "";
       for (const entry of releaseDomCache.values()) {
         entry.li.remove();
@@ -1864,7 +1888,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releasesList.lastElementChild?.remove();
     }
 
-    // Inline "Show all" / "Load more" footer backed by GET/POST /api/plugin/github/releases{-refresh}
+    // Inline "Show all" expansion toggle + automatic scroll-driven pagination once expanded.
     const hiddenPreviewCount = releases.items.length - visibleItems.length;
     const atCacheCap = releases.backing === "releases" && releases.truncated && !releases.hasMore;
     const needsShowAll =
@@ -1874,8 +1898,15 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releasesShowAll &&
       !atCacheCap &&
       (releases.hasMore || (!releases.complete && releasesHandle !== null && !releases.refreshing));
+    releasesCanLoadMore = needsLoadMore;
     const showCapCaption = atCacheCap && !needsShowAll;
-    const showFooter = needsShowAll || needsLoadMore || showCapCaption || releases.refreshing;
+    const showFooter =
+      needsShowAll ||
+      needsLoadMore ||
+      showCapCaption ||
+      releases.refreshing ||
+      releasesLoadingMore ||
+      releasesLoadMoreError !== null;
     const footerSig = JSON.stringify([
       showFooter,
       needsShowAll,
@@ -1890,12 +1921,13 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releases.truncated,
       releases.refreshing,
       releasesLoadingMore,
+      releasesLoadMoreError,
     ]);
     if (footerSig !== lastReleasesFooterSig) {
       lastReleasesFooterSig = footerSig;
       if (!showFooter) {
         releasesFooter.hidden = true;
-        releasesFooter.replaceChildren();
+        releasesFooterMeta.replaceChildren();
       } else {
         /** @type {Node[]} */
         const footerNodes = [];
@@ -1937,25 +1969,13 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
             repaint();
           });
           footerNodes.push(showAllBtn);
-        } else if (needsLoadMore) {
-          const moreBtn = doc.createElement("button");
-          moreBtn.type = "button";
-          moreBtn.className = "btn folder-pulse-releases-load-more";
-          moreBtn.textContent = "Load more";
-          moreBtn.disabled = releasesLoadingMore;
-          moreBtn.addEventListener("click", () => {
-            void loadNextReleasesPage();
-          });
-          footerNodes.push(moreBtn);
-          if (releasesLoadingMore) {
-            footerNodes.push(mb.createLoadingProgress("updating", "Loading more releases"));
-          }
         }
 
-        releasesFooter.replaceChildren(...footerNodes);
+        releasesFooterMeta.replaceChildren(...footerNodes);
         releasesFooter.hidden = false;
       }
     }
+    releasesSentinel.sync();
   }
 
   /**
@@ -2630,6 +2650,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     githubContributorsHandle?.release();
     githubContributorsHandle = null;
     releasesLoadingMore = false;
+    releasesCanLoadMore = false;
+    releasesLoadMoreError = null;
+    releasesSentinel.dispose();
     releaseDomCache.clear();
     releaseNotesCache.clear();
     expandedReleaseIds.clear();

@@ -91,19 +91,19 @@ $ node tests/dom/event-log-view-session.js
       "> request GET /api/tree +8.90 s 8.4 ms ok"
     ],
     "rows shown": 20,
-    "the last line": "[Show more (24 left)]"
+    "the last line": "[auto-scroll:ready]"
   },
-  "while Show more reads": {
-    "action": "Show more (24 left)",
-    "busy": "true"
+  "while auto-scroll reads": {
+    "state": "loading",
+    "spinnerVisible": true,
+    "spinnerLabel": "Reading more log entries"
   },
-  "Show more reads the next page": {
+  "auto-scroll reads the next page": {
     "requests": [
       "timeline?limit=20&offset=20&path=events-20261119T220000Z-p7007-000.jsonl"
     ],
     "rows shown": 40,
-    "the last line": "[Show more (4 left)]",
-    "the keyboard is on": "7007:13"
+    "the last line": "[auto-scroll:ready]"
   },
   "a request opens to the job it started": {
     "requests": [
@@ -231,7 +231,7 @@ $ node tests/dom/event-log-view-session.js
       "> request GET /api/plugin/github/pull-comparison +3 min 20 s 30.0 s cancelled",
       "> loop event_loop.turn +2 min 28 s 2.41 s ok"
     ],
-    "the last line": "[Show more (24 left)]",
+    "the last line": "[auto-scroll:ready]",
     "chosen": "newest"
   },
   "Show in timeline opens the Timeline, reads to the row, and focuses it": {

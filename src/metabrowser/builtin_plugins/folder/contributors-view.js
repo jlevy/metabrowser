@@ -555,14 +555,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   paginationRow.hidden = true;
   const paginationText = doc.createElement("span");
   paginationText.className = "folder-contributors-pagination-count";
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn folder-contributors-load-more";
-  loadMoreBtn.textContent = "Load more";
-  loadMoreBtn.addEventListener("click", () => {
-    void loadNextPage();
-  });
-  paginationRow.append(paginationText, loadMoreBtn);
+  const paginationSentinelHost = doc.createElement("div");
+  paginationSentinelHost.className = "folder-contributors-pagination-sentinel";
+  paginationRow.append(paginationText, paginationSentinelHost);
 
   directorySection.append(listEl, paginationRow);
   mainCol.append(timelineBand, directorySection);
@@ -607,6 +602,19 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   let baseDirKey = "";
 
   let loadingMore = false;
+  let canLoadMore = false;
+  /** @type {string | null} */
+  let loadMoreError = null;
+  const paginationSentinel = mb.mountInfiniteScrollSentinel(paginationSentinelHost, {
+    label: "Loading more contributors",
+    canLoadMore: () => canLoadMore,
+    isLoading: () => loadingMore,
+    hasError: () => loadMoreError !== null,
+    errorMessage: () => loadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => loadNextPage(),
+    onRetry: () => loadNextPage(),
+    doc,
+  });
 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
@@ -706,7 +714,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       return;
     }
     loadingMore = false;
-    loadMoreBtn.disabled = false;
+    loadMoreError = null;
+    paginationSentinel.sync();
     unsubBaseDir();
     baseDirHandle?.release();
     baseDirKey = nextKey;
@@ -731,15 +740,17 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       return;
     }
     loadingMore = true;
-    loadMoreBtn.disabled = true;
+    loadMoreError = null;
+    paginationSentinel.sync();
     try {
       await baseDirHandle.refresh({ after: nextAfter });
     } catch {
-      // Stale cursors restart from page 1 inside the projection; surface errors via repaint().
+      if (!disposed) {
+        loadMoreError = "Could not read the next page.";
+      }
     } finally {
       loadingMore = false;
       if (!disposed) {
-        loadMoreBtn.disabled = false;
         repaint();
       }
     }
@@ -1225,19 +1236,22 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       listEl.replaceChildren(emptyItem);
     }
 
-    // Server pagination controls.
-    if (desc.pagination.hasMore) {
-      if (desc.pagination.clientFiltered) {
-        const matchWord = desc.pagination.loadedCount === 1 ? "match" : "matches";
-        paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} ${matchWord} across first ${mb.formatInteger(desc.pagination.scannedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
-      } else {
-        paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+    // Automatic scroll-driven server pagination.
+    canLoadMore = Boolean(desc.pagination.hasMore);
+    if (canLoadMore || loadingMore || loadMoreError !== null) {
+      if (canLoadMore) {
+        if (desc.pagination.clientFiltered) {
+          const matchWord = desc.pagination.loadedCount === 1 ? "match" : "matches";
+          paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} ${matchWord} across first ${mb.formatInteger(desc.pagination.scannedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+        } else {
+          paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+        }
       }
-      loadMoreBtn.disabled = loadingMore;
       paginationRow.hidden = false;
     } else {
       paginationRow.hidden = true;
     }
+    paginationSentinel.sync();
   }
 
   /**
@@ -2091,6 +2105,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     loadingMore = false;
+    canLoadMore = false;
+    loadMoreError = null;
+    paginationSentinel.dispose();
     unsubBaseDir();
     baseDirHandle?.release();
     baseDirHandle = null;
