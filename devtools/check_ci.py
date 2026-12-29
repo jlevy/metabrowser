@@ -716,6 +716,34 @@ def check_release_gate(release_gate: Json) -> list[str]:
     return errors
 
 
+MACOS_APP = WORKFLOWS / "macos-app.yml"
+HEADER_LAYOUT_WEBKIT_TEST = Path("apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift")
+_WEBKIT_CSS_RE = re.compile(r'"(src/metabrowser/[^"\n]+\.css)"')
+
+
+def check_macos_webkit_stylesheet_triggers(root: Path) -> list[str]:
+    """Every stylesheet loaded by ``HeaderLayoutWebKitTests.swift`` must trigger ``macos-app.yml``."""
+
+    test_path = root / HEADER_LAYOUT_WEBKIT_TEST
+    workflow_path = root / MACOS_APP
+    if not test_path.is_file() or not workflow_path.is_file():
+        return []
+    css_paths = sorted(set(_WEBKIT_CSS_RE.findall(test_path.read_text(encoding="utf-8"))))
+    if not css_paths:
+        return [f"{HEADER_LAYOUT_WEBKIT_TEST} lists no production stylesheet paths"]
+    workflow = load(workflow_path)
+    on_block = _mapping(_triggers(workflow))
+    errors: list[str] = []
+    for event in ("push", "pull_request"):
+        paths = set(_list(_mapping(on_block.get(event)).get("paths")))
+        for css in css_paths:
+            if css not in paths:
+                errors.append(
+                    f"{MACOS_APP} on.{event}.paths is missing {css!r} loaded by {HEADER_LAYOUT_WEBKIT_TEST}"
+                )
+    return errors
+
+
 def verify(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     actions_dir = root / ACTIONS
@@ -731,6 +759,7 @@ def verify(root: Path = ROOT) -> list[str]:
         errors += check_nightly(load(root / NIGHTLY), ci, expected)
     if (root / RELEASE_GATE).is_file():
         errors += check_release_gate(load(root / RELEASE_GATE))
+    errors += check_macos_webkit_stylesheet_triggers(root)
     return errors
 
 
