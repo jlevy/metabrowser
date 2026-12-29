@@ -1,8 +1,8 @@
 ---
 # Feature clip 1: Folder Overview (Files/Bytes), full Treemap (M), Group by Age,
-# Structured JSON (Values/Tree), and distraction-free Mermaid Markdown (\).
+# Structured JSON (Values/Tree), and distraction-free Markdown with math and Mermaid (\).
 format: vidtk/v1.0
-title: "Metabrowser: files, treemap, structured data, and rich docs"
+title: "Metabrowser: files, treemap, structured data, and Markdown docs"
 url: $METABROWSER_DEMO_URL
 video:
   backend: macos
@@ -10,21 +10,24 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 15, quality: 76, compression_level: 6, width: 1200 }
+  webp: { fps: 10, quality: 76, compression_level: 6, width: 1200 }
   still: { at: 0 }
 stage:
   style: studio
   backdrop: mist
   padding: 36
-  badges_position: bottom-center
+  badges_position: bottom-left
   badges_size: large
   captions: false
   chapters: false
   title: false
   callout_surface: glass
-  callout_position: lower-center
-  callout_size: large
-  callout_fade: 0.35
+  callout_position: lower-right
+  callout_size: medium
+  callout_fade: 0.75
+  accent: "#9C62D5"
+  title_bar_mark: ../assets/mb-titlebar-mark.svg
+  title_bar_mark_height: 13
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 11 }
@@ -34,26 +37,36 @@ hygiene:
     - text: "Joshua Levy"
       reason: the repository's public Git commit author in Overview's Top Contributors card, not the operator's account
 lead_in: 0
-tail: 0.8
+tail: 0.5
+warmup:
+  steps: scenario
+  reload: true
+  timeout: 60
 steps:
   - chapter: Intro
     callout:
-      eyebrow: FILES & DOCS
-      title: Explore code, data, and diagrams
-      body: Interactive treemaps, recency grouping, structured JSON, and distraction-free reading.
+      image: ../../../images/metabrowser-icon.png
+      image_height: 144
+      wordmark: Metabrowser
+      title: Files, treemaps, structured data, and docs
+      body: |-
+        Directory treemaps by file count and byte size
+        File-tree grouping by recency
+        Values and Tree views for JSON and YAML
+        Markdown with tables, LaTeX math, and Mermaid diagrams
       surface: backdrop
       position: center
-      size: large
+      size: medium
       fade_in: 0
-      fade_out: 0.45
-    hold: 1.9
+      fade_out: 0.85
+    hold: 2.3
   - chapter: Treemap
     key: M
     wait: treemap.ready
     callout:
-      title: Visual Treemap
-      body: Press M and switch between file count and byte size.
-      seconds: 2.1
+      title: Directory treemap
+      body: Press M to open the treemap and switch between file count and byte size.
+      seconds: 2.2
     hold: 0.9
   - click: overview.metric(size)
     wait: overview.metric.on(size)
@@ -68,9 +81,9 @@ steps:
   - click: filter.group.option(age)
     wait: tree.grouped
     callout:
-      title: Group by Recency
-      body: Spot what changed today, this week, or this month at a glance.
-      seconds: 2.0
+      title: Group by recency
+      body: Group the file tree by age to see what changed today, this week, or this month.
+      seconds: 2.2
     hold: 2.1
   - key: "0"
     wait: home
@@ -79,9 +92,9 @@ steps:
     click: tree.row(biome.json)
     wait: preview.shows(biome.json)
     callout:
-      title: Structured Data Views
-      body: Inspect JSON and YAML as formatted Values or press V for a Tree.
-      seconds: 2.2
+      title: Structured data views
+      body: View JSON and YAML as formatted Values, or press V for a Tree view.
+      seconds: 2.3
     hold: 1.1
   - key: V
     wait: view.on(tree)
@@ -102,19 +115,34 @@ steps:
   - click: doc.toc(Design)
     wait: settled
     callout:
-      title: Distraction-Free Reading
-      body: Press \ to collapse the sidebar and jump straight to live Mermaid diagrams.
-      seconds: 2.2
+      title: Full-featured Markdown
+      body: Press \ to hide the sidebar and read tables, LaTeX math, and Mermaid diagrams.
+      seconds: 2.4
     hold: 2.3
+  - chapter: Outro
+    callout:
+      image: ../../../images/metabrowser-icon.png
+      image_height: 144
+      wordmark: Metabrowser
+      body: |-
+        Local web app and native macOS
+        github.com/jlevy/metabrowser
+      surface: backdrop
+      position: center
+      size: medium
+      persist: true
+      fade_in: 0.85
+      fade_out: 0
+    hold: 1.3
 ---
-# Files, Treemap, Structured Data, and Rich Docs
+# Files, Treemap, Structured Data, and Markdown Docs
 
 ## Purpose
 
-A focused ~22-second feature clip demonstrating Metabrowser’s local repository browsing:
+A focused feature clip demonstrating Metabrowser’s local repository browsing:
 Files/Bytes rollups, full interactive Treemap (`M`), tree grouping by recency,
-structured JSON (`Values` and `Tree`), and distraction-free Mermaid Markdown reading
-(`\`) with prominent lower-middle keystroke badges and translucent frosted callouts.
+structured JSON (`Values` and `Tree`), and distraction-free Markdown reading (`\`) with
+tables, LaTeX math, and Mermaid diagrams.
 
 ## Regenerate
 

@@ -43,9 +43,9 @@ The Mac app and agent skill are optional ways to use the same CLI; start
 with the browser before setting them up.
 
 <!-- vidtk:metabrowser-demo -->
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-071a40fa09b9.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-071a40fa09b9.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-071a40fa09b9.png" alt="Metabrowser: browse code, docs, and pull requests"></picture>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
 
-[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-071a40fa09b9.mp4)
+[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.mp4)
 
 <!-- /vidtk:metabrowser-demo -->
 

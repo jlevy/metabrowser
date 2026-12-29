@@ -54,11 +54,12 @@ export function pullFixtures(track) {
   return { opened, reveals, headers, renders };
 }
 
-/** Collect pull-commits and Issues requests seen during setup so live prewarm refreshes them.
+/** Collect pull-commits, Pulls list, and Issues requests seen during setup so live prewarm refreshes them.
  * @param {string} track */
 function extraGithubFixtures(track) {
   const openedCommits = new Set();
   const openedIssues = new Set();
+  let sawPullsList = false;
   let sawIssuesList = false;
   for (const line of fs.readFileSync(track, "utf8").trim().split("\n")) {
     if (!line.trim()) {
@@ -76,7 +77,9 @@ function extraGithubFixtures(track) {
     }
     const url = new URL(event.url, "http://localhost");
     const route = url.pathname.slice(API.length);
-    if (route === "pull-commits") {
+    if (route === "pulls") {
+      sawPullsList = true;
+    } else if (route === "pull-commits") {
       const number = Number(url.searchParams.get("number"));
       if (Number.isSafeInteger(number) && number > 0) {
         openedCommits.add(number);
@@ -90,7 +93,7 @@ function extraGithubFixtures(track) {
       }
     }
   }
-  return { openedCommits, openedIssues, sawIssuesList };
+  return { openedCommits, openedIssues, sawPullsList, sawIssuesList };
 }
 
 /** @param {string} base @param {string} route @param {Record<string, unknown>} [body] */
@@ -184,18 +187,69 @@ export async function warmPullComparisons(base, numbers) {
   }
 }
 
+/**
+ * Find the neighbors in `state=all` order around each revealed row so the panel's
+ * background 8-row catalog walk never starts a `202` core refresh on a cohort that
+ * shares a visible row (which would breathe `.mb-refreshing` on that visible row).
+ * @param {string} base @param {number[]} headers
+ * @returns {Promise<number[]>}
+ */
+async function catalogCohortNeighbors(base, headers) {
+  if (headers.length === 0) {
+    return [];
+  }
+  const wanted = new Set(headers);
+  /** @type {number[]} */
+  const all = [];
+  let after = null;
+  for (let page = 0; page < 5; page++) {
+    const query = after === null ? "state=all&limit=100" : `state=all&limit=100&after=${after}`;
+    const envelope = await request(base, `${API}pulls?${query}`);
+    const rows = Array.isArray(envelope.rows) ? envelope.rows : [];
+    for (const row of rows) {
+      const n = Number(row?.number);
+      if (Number.isSafeInteger(n) && n > 0) {
+        all.push(n);
+      }
+    }
+    after = envelope.next_after ?? null;
+    if (after === null || rows.length === 0) {
+      break;
+    }
+  }
+  const extra = new Set();
+  for (let i = 0; i < all.length; i++) {
+    if (!wanted.has(all[i])) {
+      continue;
+    }
+    const from = Math.max(0, i - 7);
+    const to = Math.min(all.length - 1, i + 7);
+    for (let j = from; j <= to; j++) {
+      if (!wanted.has(all[j])) {
+        extra.add(all[j]);
+      }
+    }
+  }
+  return [...extra];
+}
+
 /** Prime the real views on this server, then refresh the records nearest filming time.
  * @param {string} base @param {string} track @param {"cache" | "live"} github */
 export async function warmPullViews(base, track, github) {
   const { opened, headers, renders } = pullFixtures(track);
-  const { openedCommits, openedIssues, sawIssuesList } = extraGithubFixtures(track);
+  const { openedCommits, openedIssues, sawPullsList, sawIssuesList } = extraGithubFixtures(track);
   for (const route of renders) {
     await request(base, route);
   }
   if (github === "cache") {
     return;
   }
-  await warmRevealHeaders(base, headers);
+  if (sawPullsList) {
+    await request(base, `${API}pulls-refresh`, { state: "open", target: 100, retry: true });
+    await settled(base, `${API}pulls?state=open&limit=1`);
+  }
+  const cohortNeighbors = sawPullsList ? await catalogCohortNeighbors(base, headers) : [];
+  await warmRevealHeaders(base, [...headers, ...cohortNeighbors]);
   for (const number of opened) {
     await request(base, `${API}pull-refresh`, { number, retry: true, comparison: true });
     await settled(base, `${API}pull?number=${number}`);

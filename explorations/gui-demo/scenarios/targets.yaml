@@ -62,6 +62,8 @@ targets:
   doc.toc: { selector: '#preview-pane > [data-active-view="true"] .kpress-toc .toc-link', text: "$1" }
   # The main pane, for a wheel gesture over what is shown.
   preview.pane: "#preview-pane"
+  # The navigation sidebar scroller (Files, Pulls, Issues, and Commits lists).
+  nav.pane: "#tree-content"
   # Where the pointer rests while the keyboard works: the empty right of the main pane's
   # path row, over no control and no row with a tooltip.
   preview.rest: { selector: "#preview-pane", at: [0.62, 0.035] }
@@ -350,6 +352,7 @@ regions:
   activeView: '#preview-pane > [data-active-view="true"]'
   prHeader: "#preview-pane > .pull-request-host > .github-pull-header"
   prBody: "#preview-pane > .pull-request-host .github-pull-body"
+  pulls: "#tab-pulls .github-pulls-list"
   commits: "#tab-git .git-history-window"
   paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
   paletteSelected: '.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]'

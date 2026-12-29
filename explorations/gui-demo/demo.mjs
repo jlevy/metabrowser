@@ -76,9 +76,8 @@ export const DEMOS = {
     scenario: "quick.vidtk.md",
     set: [],
     deliver: ["--webp", "--still"],
-    pulls: [974],
     about:
-      "the hero README demo: studio-framed macOS window with drop-in titles, lower-middle keycaps, and frosted callouts",
+      "the hero README demo: studio-framed macOS window with drop-in titles, bottom-left keycaps, and lower-right frosted callouts",
   },
   "files-macos-frame": {
     scenario: "files-explore.vidtk.md",
@@ -104,7 +103,6 @@ export const DEMOS = {
     scenario: "quick.vidtk.md",
     set: ["video.backend=chrome", "video.camera.frame=false"],
     deliver: [],
-    pulls: [974],
     about: "the hero demo in headless Chrome",
   },
   "transitions-chrome": {
@@ -143,12 +141,6 @@ const usesPulls = (demo) =>
 /** @param {Demo} demo */
 const preparesPulls = (demo) =>
   demo.scenario === "quick.vidtk.md" || demo.scenario === "pr-review.vidtk.md";
-
-/** @param {Demo} demo */
-const warmsLocalRehearsal = (demo) =>
-  preparesPulls(demo) ||
-  demo.scenario === "pulse-history.vidtk.md" ||
-  demo.scenario === "files-explore.vidtk.md";
 
 /** The demo the README embeds: its scenario's `publish` settings name its set. */
 const README_DEMO = "quick-macos-frame";
@@ -303,6 +295,7 @@ async function unfilmed(demo, base, out, settings = []) {
     [
       "take",
       path.join(SCENARIOS, demo.scenario),
+      "--no-warmup",
       ...setFlags([
         ...demo.set,
         ...settings,
@@ -421,13 +414,12 @@ async function make(name, argv, inspectUi = false) {
     if (!pulls && setupRequested) {
       await unfilmed(demo, server.base, path.join(out, "setup"));
     }
-    if (warmsLocalRehearsal(demo)) {
-      // Warm server caches (file ages, pulse index, Mermaid/guide/diff renders) before filming.
+    if (preparePulls) {
+      // Discover the current grouped Pulls landing on this server and refresh those PR records
+      // before filming; the scenario's own `warmup:` warms the live filming window itself.
       const rehearsal = path.join(out, "rehearsal");
       await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
-      if (preparePulls) {
-        await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
-      }
+      await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
     }
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
     const served = {

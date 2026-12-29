@@ -2846,7 +2846,22 @@
     bottom.className = "git-history-spacer git-history-spacer-bottom";
     bottom.style.height = `${range.bottomSpacerPx}px`;
     bottom.setAttribute("aria-hidden", "true");
+    // Preserve scrollTop across child replacement: WebKit can clamp the outer scroller to 0
+    // when replaceChildren momentarily empties the only child of #tab-git.
+    const preservedScrollTop = scroller.scrollTop;
+    const prevMinHeight = list.style.minHeight;
+    const holdHeight = Math.max(
+      list.scrollHeight || 0,
+      range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx,
+    );
+    if (holdHeight > 0) {
+      list.style.minHeight = `${holdHeight}px`;
+    }
     list.replaceChildren(top, host, bottom);
+    list.style.minHeight = prevMinHeight;
+    if (scroller.scrollTop !== preservedScrollTop) {
+      scroller.scrollTop = preservedScrollTop;
+    }
     list.dataset.historyEnd = state.endReached ? "true" : "false";
     list.dataset.historyRows = String(state.rowCount);
     list.setAttribute("aria-busy", state.loading ? "true" : "false");

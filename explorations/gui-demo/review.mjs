@@ -14,6 +14,7 @@ import { OUT, REPO, scenarioStem } from "./corpus.mjs";
 const README_BUDGET_BYTES = 5 * 1024 * 1024;
 const DEFAULT_PORT = 47891;
 const STYLESHEET = path.join(REPO, "src", "metabrowser", "static", "styles.css");
+const ICON_FILE = path.join(REPO, "images", "metabrowser-icon.png");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -103,6 +104,8 @@ function readStepTimeline(trackFile) {
   }
   /** @type {Map<number, { index: number, t: number, label: string, caption: string | null }>} */
   const byStep = new Map();
+  /** @type {Map<number, string>} */
+  const pendingCaptions = new Map();
   for (const line of fs.readFileSync(trackFile, "utf8").split("\n")) {
     if (!line.trim()) {
       continue;
@@ -119,18 +122,23 @@ function readStepTimeline(trackFile) {
         index: rec.step + 1,
         t: Math.max(0, Number(rec.t) || 0),
         label: text,
-        caption: null,
+        caption: pendingCaptions.get(rec.step) ?? null,
       });
     } else if (rec.kind === "caption" && typeof rec.step === "number") {
+      const text = String(rec.text ?? "");
       const existing = byStep.get(rec.step);
       if (existing) {
-        existing.caption = String(rec.text ?? "");
+        existing.caption = text;
+      } else if (text) {
+        pendingCaptions.set(rec.step, text);
       }
     } else if (rec.kind === "callout" && typeof rec.step === "number" && rec.out !== true) {
+      const text = [rec.title, rec.body].filter(Boolean).join(" — ");
       const existing = byStep.get(rec.step);
       if (existing && !existing.caption) {
-        const text = [rec.title, rec.body].filter(Boolean).join(" — ");
         existing.caption = text || null;
+      } else if (text && !pendingCaptions.has(rec.step)) {
+        pendingCaptions.set(rec.step, text);
       }
     }
   }
@@ -206,6 +214,7 @@ function relPosix(fromDir, toFile) {
 export function renderReviewHtml(cards, generatedIso, assets = {}) {
   const kpressDir = findKpressStaticDir();
   const styleHref = assets.styleHref ?? relPosix(OUT, STYLESHEET);
+  const iconHref = assets.iconHref ?? (fs.existsSync(ICON_FILE) ? relPosix(OUT, ICON_FILE) : null);
   const fontHref =
     assets.fontHref !== undefined
       ? assets.fontHref
@@ -295,11 +304,10 @@ ${fontLink}    <link rel="stylesheet" href="${escapeHtml(styleHref)}" />
         font-weight: var(--weight-bold);
         line-height: var(--page-title-line-height);
       }
-      .review-brand svg {
-        width: var(--icon-glyph);
-        height: var(--icon-glyph);
-        color: var(--muted);
-        transform: translateY(var(--heading-icon-offset-y));
+      .review-brand img {
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
         flex: none;
       }
       .review-meta {
@@ -558,10 +566,7 @@ ${fontLink}    <link rel="stylesheet" href="${escapeHtml(styleHref)}" />
       <div class="review-topbar-inner">
         <div class="review-identity">
           <div class="review-brand">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="16" rx="1" />
-              <polygon points="10 9 15 12 10 15 10 9" />
-            </svg>
+            ${iconHref ? `<img src="${escapeHtml(iconHref)}" alt="" />` : ""}
             <span>Metabrowser GUI Video Review</span>
           </div>
           <span id="review-summary" class="review-meta"></span>
@@ -1009,6 +1014,11 @@ ${fontLink}    <link rel="stylesheet" href="${escapeHtml(styleHref)}" />
               card.width + "×" + card.height + (card.fps ? " · " + card.fps + " fps" : "");
             stats.append(dim);
           }
+          if (card.mp4?.mtimeMs) {
+            const rec = document.createElement("span");
+            rec.textContent = "Recorded " + fmtGenerated(new Date(card.mp4.mtimeMs).toISOString());
+            stats.append(rec);
+          }
 
           el.append(head, media, controls, stats);
 
@@ -1105,6 +1115,25 @@ ${fontLink}    <link rel="stylesheet" href="${escapeHtml(styleHref)}" />
       document.getElementById("reload-page").addEventListener("click", () => location.reload());
 
       renderCards();
+
+      // Auto-reload when served over localhost and any recorded video changes on disk.
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        const snapshot = (cards) =>
+          cards
+            .map((c) => [c.name, c.mp4?.mtimeMs ?? 0, c.webp?.mtimeMs ?? 0, c.still?.mtimeMs ?? 0].join(":"))
+            .join("|");
+        const initial = snapshot(DATA.cards);
+        setInterval(async () => {
+          try {
+            const res = await fetch("/_review/version", { cache: "no-store" });
+            if (!res.ok) return;
+            const info = await res.json();
+            if (typeof info.version === "string" && info.version !== initial) {
+              location.reload();
+            }
+          } catch {}
+        }, 3000);
+      }
     </script>
   </body>
 </html>
@@ -1180,6 +1209,7 @@ export function serveReviewPage(demos, port = DEFAULT_PORT) {
     if (pathname === "/" || pathname === "/review.html") {
       const html = renderReviewHtml(collectReviewCards(demos), new Date().toISOString(), {
         styleHref: "/_metabrowser/styles.css",
+        iconHref: fs.existsSync(ICON_FILE) ? "/_metabrowser/icon.png" : null,
         fontHref: kpressDir !== null ? "/_metabrowser/kpress/css/style-tokens.css" : null,
       });
       res.writeHead(200, {
@@ -1189,8 +1219,25 @@ export function serveReviewPage(demos, port = DEFAULT_PORT) {
       res.end(html);
       return;
     }
+    if (pathname === "/_review/version") {
+      const version = collectReviewCards(demos)
+        .map((c) =>
+          [c.name, c.mp4?.mtimeMs ?? 0, c.webp?.mtimeMs ?? 0, c.still?.mtimeMs ?? 0].join(":"),
+        )
+        .join("|");
+      res.writeHead(200, {
+        "content-type": MIME[".json"],
+        "cache-control": "no-store",
+      });
+      res.end(JSON.stringify({ version }));
+      return;
+    }
     if (pathname === "/_metabrowser/styles.css" && fs.existsSync(STYLESHEET)) {
       serveFile(req, res, STYLESHEET);
+      return;
+    }
+    if (pathname === "/_metabrowser/icon.png" && fs.existsSync(ICON_FILE)) {
+      serveFile(req, res, ICON_FILE);
       return;
     }
     if (kpressDir !== null && pathname.startsWith("/_metabrowser/kpress/")) {

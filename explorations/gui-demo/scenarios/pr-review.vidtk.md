@@ -1,7 +1,7 @@
 ---
 # Feature clip 3: Pulls tab (P), # Quick Search, multi-step Guided Review (R),
-# PR Commits & single-commit diff (M), Rendered Docs diff (D), Code Changes (G) with
-# Split / Unified toggle (L), and native GitHub Issues (I) with Metadata Rail.
+# PR Commits and single-commit diff (M), Rendered Docs diff (D), Code Changes (G) with
+# Split / Unified toggle (L), and local GitHub Issues (I) with Metadata Rail.
 format: vidtk/v1.0
 title: "Metabrowser: pull requests, guided reviews, commits, and issues"
 url: $METABROWSER_DEMO_URL
@@ -11,21 +11,24 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 15, quality: 76, compression_level: 6, width: 1200 }
+  webp: { fps: 8, quality: 76, compression_level: 6, width: 1200 }
   still: { at: 0 }
 stage:
   style: studio
   backdrop: mist
   padding: 36
-  badges_position: bottom-center
+  badges_position: bottom-left
   badges_size: large
   captions: false
   chapters: false
   title: false
   callout_surface: glass
-  callout_position: lower-center
-  callout_size: large
-  callout_fade: 0.35
+  callout_position: lower-right
+  callout_size: medium
+  callout_fade: 0.75
+  accent: "#9C62D5"
+  title_bar_mark: ../assets/mb-titlebar-mark.svg
+  title_bar_mark_height: 13
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 17 }
@@ -35,26 +38,40 @@ hygiene:
     - text: "Joshua Levy"
       reason: the repository's public GitHub pull-request author, not the operator's account
 lead_in: 0
-tail: 0.9
+tail: 0.5
+warmup:
+  reload: true
+  timeout: 60
+  steps:
+    - key: P
+      wait: pulls.landed
+    - key: I
+      wait: issues.listed
 steps:
   - chapter: Intro
     callout:
-      eyebrow: GITHUB WORKFLOW
-      title: Pull requests, commits, and issues
-      body: Guided reviews, per-commit diffs, rendered docs, and native issue timelines.
+      image: ../../../images/metabrowser-icon.png
+      image_height: 144
+      wordmark: Metabrowser
+      title: Pull requests, guided reviews, and issues
+      body: |-
+        Cached GitHub PRs and PR stacks offline
+        Step-by-step guided reviews with metadata rails
+        Per-commit diffs, rendered docs diffs, and Split or Unified views
+        Local GitHub issue timelines
       surface: backdrop
       position: center
-      size: large
+      size: medium
       fade_in: 0
-      fade_out: 0.45
-    hold: 1.9
+      fade_out: 0.85
+    hold: 2.3
   - chapter: Pulls
     key: P
     wait: pulls.landed
     callout:
-      title: Pull Requests & Stacks
-      body: Press P to browse PRs, stacks, and file summaries with zero waiting.
-      seconds: 2.0
+      title: Pull requests and stacks
+      body: Press P to browse cached GitHub PRs, stacks, and file summaries offline.
+      seconds: 2.2
     hold: 2.1
   - chapter: Quick Search
     key: "#"
@@ -70,9 +87,9 @@ steps:
     click: guide.step(2)
     wait: guide.step.active(1)
     callout:
-      title: Step-by-Step Guided Review
-      body: Navigate structured review steps alongside the metadata rail.
-      seconds: 2.1
+      title: Step-by-step guided review
+      body: Walk through structured review steps beside the pull request metadata rail.
+      seconds: 2.3
     hold: 1.5
   - click: guide.step(3)
     wait: guide.step.active(2)
@@ -81,9 +98,9 @@ steps:
     key: M
     wait: pull.commits.ready
     callout:
-      title: Commit-by-Commit Diffs
-      body: Press M to inspect every commit in a pull request and open its diff.
-      seconds: 2.1
+      title: Commit-by-commit diffs
+      body: Press M to inspect each commit in a pull request and open its diff.
+      seconds: 2.2
     hold: 1.6
   - click: pull.commit.row(1)
     wait: pull.commit.detail
@@ -92,9 +109,9 @@ steps:
     key: D
     wait: pull.on(Docs)
     callout:
-      title: Rendered Markdown Diffs
-      body: Press D to review prose and spec changes rendered cleanly.
-      seconds: 2.0
+      title: Rendered Markdown diffs
+      body: Press D to review prose and documentation changes rendered inline.
+      seconds: 2.2
     hold: 2.1
   - chapter: Code Changes
     key: G
@@ -109,9 +126,9 @@ steps:
   - click: diff.type
     wait: diff.type.closed
     callout:
-      title: Instant Split & Unified Diffs
-      body: Filter by file type and press L to switch Split and Unified code diffs.
-      seconds: 2.1
+      title: Split and Unified diffs
+      body: Filter changed files by type and press L to switch Split and Unified layouts.
+      seconds: 2.3
     hold: 1.2
   - key: L
     wait: diff.layout(unified)
@@ -122,29 +139,43 @@ steps:
   - chapter: Issues
     callout:
       eyebrow: GITHUB ISSUES
-      title: Native issues and timelines
-      body: Browse issues offline with unified timelines and metadata rails.
+      title: Local issues and timelines
+      body: Browse GitHub issues offline with full timelines and metadata rails.
       surface: scrim
       position: center
-      size: large
-      seconds: 1.6
-    hold: 1.6
+      size: medium
+      seconds: 1.8
+    hold: 1.8
   - key: I
     wait: issues.listed
     hold: 1.2
   - click: issues.row(1)
     wait: issue.page.ready
-    hold: 2.0
+    hold: 1.9
+  - chapter: Outro
+    callout:
+      image: ../../../images/metabrowser-icon.png
+      image_height: 144
+      wordmark: Metabrowser
+      body: |-
+        Local web app and native macOS
+        github.com/jlevy/metabrowser
+      surface: backdrop
+      position: center
+      size: medium
+      persist: true
+      fade_in: 0.85
+      fade_out: 0
+    hold: 1.3
 ---
 # Pull Requests, Guided Reviews, PR Commits, and Issues
 
 ## Purpose
 
-A focused ~27-second feature clip showcasing Metabrowser’s full GitHub workflow: Pulls
-list & stacks (`P`), `#` Quick Search, multi-step Guided Review (`R`) with the right
-Metadata Rail, PR Commits (`M`) with single-commit diffs, rendered Docs diffs (`D`),
-code Changes (`G`) with Split/Unified toggling (`L`), and the new native Issues tab
-(`I`) with an overlaid scrim section title.
+A focused feature clip showing Metabrowser’s GitHub workflow: cached Pulls list and
+stacks (`P`), `#` Quick Search, multi-step Guided Review (`R`) with the right Metadata
+Rail, PR Commits (`M`) with single-commit diffs, rendered Docs diffs (`D`), code Changes
+(`G`) with Split/Unified toggling (`L`), and local GitHub Issues (`I`).
 
 ## Regenerate
 
