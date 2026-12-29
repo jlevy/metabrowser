@@ -28,6 +28,7 @@
 // records what one navigation or key cost: the registry's publications, its liveness
 // reads of targets, and the keycaps built.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -757,6 +758,40 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     installed();
   }
 
+  /** Non-retained direct load: host mounts empty first (syncPane sees no `.folder-up`), then
+   * `view.render` populates frame-0 eyebrow and calls `endNavigation` / `syncPane` without
+   * `data-preview-pending-claim`, binding `U` immediately before `instance.ready` settles. */
+  function startNonRetainedIssuePage(number) {
+    const emptyHost = element(document, "div", {
+      class: "content-body issue-host github-pull github-issue-page",
+    });
+    preview.replaceChildren(emptyHost);
+    installed();
+    return () => {
+      const up = element(
+        document,
+        "button",
+        {
+          "aria-label": "Open Issues",
+          class: "icon-btn folder-up",
+          "data-nav-route": "/issues",
+          type: "button",
+        },
+        "↑",
+      );
+      emptyHost.append(
+        element(
+          document,
+          "div",
+          { class: "view-header-eyebrow github-detail-eyebrow", "data-kbd-badge-anchor": "" },
+          up,
+        ),
+        element(document, "article", { class: "issue-page" }, `#${number}`),
+      );
+      installed();
+    };
+  }
+
   /** The Git panel's commit view, whose Copy revision is ancillary and has no key. */
   function openCommit() {
     const copy = element(document, "button", {
@@ -1315,6 +1350,7 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     openCommit,
     openIssuePage,
     openPullPage,
+    startNonRetainedIssuePage,
     pointer,
     press,
     record,
@@ -2104,6 +2140,23 @@ const PARTS = {
     hosted.location.pathname = "/issue/42";
     hosted.openIssuePage(42);
     const uOnIssue = hosted.press("u");
+    // Non-retained direct load: host mounts empty (syncPane sees no `.folder-up`), then
+    // view.render populates frame-0 eyebrow and calls endNavigation/syncPane without
+    // `data-preview-pending-claim`, binding `U` immediately before `instance.ready` settles.
+    const finishFrame0 = hosted.startNonRetainedIssuePage(42);
+    const uBeforeNonRetainedEyebrow = hosted.press("u");
+    assert.equal(
+      uBeforeNonRetainedEyebrow,
+      false,
+      "before frame-0 eyebrow mounts, U is not bound on empty host",
+    );
+    finishFrame0();
+    const uAfterNonRetainedEyebrow = hosted.press("u");
+    assert.equal(
+      uAfterNonRetainedEyebrow,
+      true,
+      "syncPane immediately after non-retained frame-0 mount binds U",
+    );
     hosted.location.pathname = "/pull/7";
     hosted.openPullPage(7);
     steps.push(
@@ -2112,6 +2165,8 @@ const PARTS = {
         pressed: { key: "Control-n", handled: controlNOutside },
         upOnPull: uOnPull,
         upOnIssue: uOnIssue,
+        upBeforeNonRetainedEyebrow: uBeforeNonRetainedEyebrow,
+        upAfterNonRetainedEyebrow: uAfterNonRetainedEyebrow,
       }),
     );
     hosted.stack.inStack = true;

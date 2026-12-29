@@ -111,8 +111,6 @@
     /** @type {unknown} */
     let prefetch = null;
     let filter = "open";
-    /** @type {string | null} */
-    let lastPlace = null;
     let preserveScroll = false;
 
     function address() {
@@ -205,13 +203,9 @@
       const { pathname, search } = deps.location();
       if (deps.routes.parseIssues(pathname, search) !== null) {
         if (deps.syncListState?.(state) === true) {
-          const next = deps.location();
-          lastPlace = `${next.pathname}${next.search}`;
           return;
         }
-        const href = listHrefWithState("/issues", search, state);
-        deps.pushHref(href);
-        lastPlace = href;
+        deps.pushHref(listHrefWithState("/issues", search, state));
       }
     }
 
@@ -255,7 +249,6 @@
         return;
       }
       const { pathname, search } = deps.location();
-      const place = `${pathname}${search}`;
       preserveScroll = options.preserveScroll === true;
       const targetTab = tabForAddress(deps.routes, pathname, search, deps.activeTab());
       if (targetTab !== null) {
@@ -263,13 +256,12 @@
       }
       const here = issueAddress(deps.routes, pathname, search);
       if (here !== null && here.filter !== null) {
-        const changed = here.filter !== currentFilter() && place !== lastPlace;
+        const changed = here.filter !== currentFilter();
         filter = here.filter;
         if (changed) {
           handle?.setFilter?.(filter);
         }
       }
-      lastPlace = place;
       handle?.setCurrent(here?.page ?? null, {
         preserveScroll,
         again: options.again === true,

@@ -764,6 +764,11 @@
         dispose();
         return null;
       }
+      if (!retained) {
+        // Non-retained direct loads already mounted `host` before `view.render` populated its
+        // frame-0 eyebrow; sync pane shortcuts now so `U` works before `instance.ready` settles.
+        shell.endNavigation(claim);
+      }
       const ready = Promise.resolve(instance.ready).then(
         () => {
           if (disposed || !shell.isCurrent(claim)) {

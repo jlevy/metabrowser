@@ -45,12 +45,9 @@
 }
 /* Shared detail-page eyebrow (`.view-header-eyebrow`, static/styles.css): stays at full pane
    width so its bottom rule lines up with `.app-header` across the divider, while its inner
-   padding aligns the breadcrumb with `--reading-inset`. Anchor links keep button crumb look. */
+   padding aligns the breadcrumb with `--reading-inset`. */
 .github-detail-eyebrow {
   flex: none;
-}
-.github-detail-eyebrow a.folder-crumb {
-  text-decoration: none;
 }
 /* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
    "View on GitHub"). The row holds the empty second line, not the title, and packs both at

@@ -1122,7 +1122,9 @@ export function mountIssuesPanel(container, ctx, mb) {
   let currentIssueNumber = host.current ?? null;
   let focusedIndex = 0;
   /** @type {{number: number, switchedFilter: boolean} | null} */
-  let pendingReveal = null;
+  let pendingReveal =
+    currentIssueNumber !== null ? { number: currentIssueNumber, switchedFilter: false } : null;
+  let scrollPendingOnShow = false;
   /** @type {AbortController | null} */
   let soughtAbort = null;
 
@@ -1459,7 +1461,12 @@ export function mountIssuesPanel(container, ctx, mb) {
     focusedIndex = idx;
     syncSelectionMarks();
     if (scroll) {
-      scrollRowIntoView(painted.get(currentIssueNumber)?.link);
+      if (panelShown) {
+        scrollPendingOnShow = false;
+        scrollRowIntoView(painted.get(currentIssueNumber)?.link);
+      } else {
+        scrollPendingOnShow = true;
+      }
     }
     cancelPendingReveal();
     return true;
@@ -1468,7 +1475,10 @@ export function mountIssuesPanel(container, ctx, mb) {
   /**
    * Look up an opened issue missing from the active sidebar filter (in-memory state first,
    * then strictly offline `GET /api/plugin/github/issue?number=<n>`) and switch filter when
-   * its state sits outside the current list.
+   * its state sits outside the current list. Unlike Pulls (`?at=<n>` position probe), the
+   * Issues list API does not expose an `all`-list offset, so missing issues switch directly
+   * to their canonical `"open"` / `"closed"` bucket (narrowing away from `"all"` as well
+   * when an issue sits past page 1 of `"all"`).
    *
    * @param {number} number
    */
@@ -1779,7 +1789,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     controller.start({ shown: panelShown });
   }
 
-  if (panelShown) {
+  if (panelShown || currentIssueNumber !== null) {
     ensureStarted();
   } else {
     window.addEventListener("metabrowser:overview-primary-settled", ensureStarted, {
@@ -1823,6 +1833,13 @@ export function mountIssuesPanel(container, ctx, mb) {
       controller.setShown(panelShown);
       operationalStatus?.update(panelShown ? controller.model().operation : null);
       if (panelShown) {
+        if (scrollPendingOnShow && currentIssueNumber !== null) {
+          const rec = painted.get(currentIssueNumber);
+          if (rec) {
+            scrollPendingOnShow = false;
+            scrollRowIntoView(rec.link);
+          }
+        }
         const rows = controller.rows();
         if (rows.length > 0) {
           queuePanelPrefetch(rows);
@@ -1833,6 +1850,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     setCurrent(number, options = {}) {
       if (number === null) {
         cancelPendingReveal();
+        scrollPendingOnShow = false;
         if (currentIssueNumber === null) {
           return;
         }
@@ -1841,13 +1859,24 @@ export function mountIssuesPanel(container, ctx, mb) {
         return;
       }
       const again = options.again === true;
+      const preserveScroll = options.preserveScroll === true;
       if (currentIssueNumber === number && !again) {
+        if (preserveScroll) {
+          scrollPendingOnShow = false;
+          if (pendingReveal?.number === number) {
+            cancelPendingReveal();
+            revealCurrentIfPresent({ scroll: false });
+          }
+        } else if (pendingReveal !== null) {
+          ensureStarted();
+          continuePendingReveal(controller.model());
+        }
         return;
       }
       currentIssueNumber = number;
       ensureStarted();
       cancelPendingReveal();
-      const preserveScroll = options.preserveScroll === true;
+      scrollPendingOnShow = false;
       if (preserveScroll) {
         revealCurrentIfPresent({ scroll: false });
         return;
@@ -1862,11 +1891,13 @@ export function mountIssuesPanel(container, ctx, mb) {
     setFilter(state) {
       if (state === "open" || state === "closed" || state === "all") {
         cancelPendingReveal();
+        scrollPendingOnShow = false;
         controller.setFilter(state, { fromAddress: true });
       }
     },
     home() {
       cancelPendingReveal();
+      scrollPendingOnShow = false;
       currentIssueNumber = null;
       focusedIndex = 0;
       if (controller.query().state !== "open") {

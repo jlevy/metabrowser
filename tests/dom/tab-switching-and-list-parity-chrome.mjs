@@ -948,6 +948,44 @@ try {
     resetAfterActiveClick.path === "/issues" && resetAfterActiveClick.sidebarOpenActive,
     JSON.stringify(resetAfterActiveClick),
   );
+
+  // Direct non-retained URL load of `/issue/<n>`: U binds on frame 0 and returns to `/issues`,
+  // and `/issues` overview `owner/repo` eyebrow link renders without default underline.
+  const firstIssueHref = await browser.evaluate(
+    `document.querySelector('#preview-pane .mb-object-item a[href^="/issue/"]')?.getAttribute('href') ?? null`,
+  );
+  check("discovered an open issue href for direct-load U check", Boolean(firstIssueHref));
+  if (firstIssueHref) {
+    await browser.send("Page.navigate", { url: `${POPULATED_BASE}${firstIssueHref}` });
+    await browser.waitFor(
+      `document.readyState === "complete" && document.documentElement.dataset.shellToolsReady === "true" && document.querySelector('#preview-pane .github-detail-eyebrow .folder-up') !== null`,
+      15000,
+    );
+    await browser.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "u",
+      code: "KeyU",
+      windowsVirtualKeyCode: 85,
+    });
+    await browser.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "u",
+      code: "KeyU",
+      windowsVirtualKeyCode: 85,
+    });
+    await browser.waitFor(
+      `location.pathname === '/issues' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0`,
+      10000,
+    );
+    const eyebrowTextDeco = await browser.evaluate(
+      `getComputedStyle(document.querySelector('.view-header-eyebrow a.folder-crumb')).textDecorationLine`,
+    );
+    check(
+      "direct non-retained /issue/<n> load binds U and /issues overview eyebrow crumb has no underline",
+      eyebrowTextDeco === "none",
+      `textDecorationLine=${eyebrowTextDeco}`,
+    );
+  }
 } finally {
   await browser.close();
 }

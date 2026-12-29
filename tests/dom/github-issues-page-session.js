@@ -1014,6 +1014,103 @@ async function main() {
       pageHandle.dispose();
       panelHandle.dispose();
 
+      // Direct URL loads / lazy mounts with `host.current` pre-populated must still reveal,
+      // focus, scroll, and switch filters on initial mount (including deferred scroll when
+      // mounted while hidden and later shown via `setShown(true)`).
+      {
+        const directMb = {
+          ...panelMb,
+          shortcuts: {
+            attach: () => ({ detach() {}, retarget() {} }),
+          },
+        };
+        const directHost = doc.createElement("div");
+        const directToolbar = doc.createElement("div");
+        const directMeta = doc.createElement("div");
+        const scrollsBeforeDirect = scrolledRows.length;
+        const directInFilter = panelMod.mountIssuesPanel(
+          directHost,
+          {
+            issuesNav: {
+              filter: "open",
+              current: 202,
+              shown: true,
+              checkout: false,
+              toolbar: directToolbar,
+              metadata: directMeta,
+              operationalStatus: null,
+              refreshParts: null,
+              scrollRoot: directHost,
+              open() {},
+              pageFor: () => null,
+              onPageChange: () => () => {},
+              filterChanged() {},
+              onIssuesDisabled() {},
+            },
+          },
+          directMb,
+        );
+        try {
+          // Simulate `issues-nav.js:189` calling `setCurrent(202, { preserveScroll: false })` right after render.
+          directInFilter.setCurrent(202, { preserveScroll: false });
+          await settle();
+          const directRow202 = collectByClass(directHost, "github-issues-row").find(
+            (r) => r.dataset.issueNumber === "202",
+          );
+          assert.equal(directRow202?.getAttribute("aria-current"), "page");
+          assert.equal(directRow202?.tabIndex, 0);
+          assert.ok(
+            scrolledRows.length > scrollsBeforeDirect,
+            "direct-load in-filter issue must scroll into view",
+          );
+        } finally {
+          directInFilter.dispose();
+        }
+
+        const closedHost = doc.createElement("div");
+        const closedToolbar = doc.createElement("div");
+        const closedMeta = doc.createElement("div");
+        const directClosed = panelMod.mountIssuesPanel(
+          closedHost,
+          {
+            issuesNav: {
+              filter: "open",
+              current: 301,
+              shown: false,
+              checkout: false,
+              toolbar: closedToolbar,
+              metadata: closedMeta,
+              operationalStatus: null,
+              refreshParts: null,
+              scrollRoot: closedHost,
+              open() {},
+              pageFor: () => null,
+              onPageChange: () => () => {},
+              filterChanged() {},
+              onIssuesDisabled() {},
+            },
+          },
+          directMb,
+        );
+        try {
+          directClosed.setCurrent(301, { preserveScroll: false });
+          await settle();
+          assert.equal(directClosed.currentFilter(), "closed");
+          const directRow301 = collectByClass(closedHost, "github-issues-row").find(
+            (r) => r.dataset.issueNumber === "301",
+          );
+          assert.equal(directRow301?.getAttribute("aria-current"), "page");
+          const scrollsBeforeShow = scrolledRows.length;
+          directClosed.setShown(true);
+          assert.ok(
+            scrolledRows.length > scrollsBeforeShow,
+            "setShown(true) must re-scroll row revealed while hidden",
+          );
+        } finally {
+          directClosed.dispose();
+        }
+      }
+
       steps.push({
         step: "issues sidebar reveal parity, numbered shortcuts, home, and filtered state sync",
         attachedShortcuts,

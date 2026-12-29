@@ -287,6 +287,59 @@ async function main() {
   assert.equal(loc.search, "?state=closed&q=crash&label=bug&density=compact");
   assert.equal(nav.overviewHref(), "/issues?state=closed");
 
+  // Regression: when main-pane filter drifts without changing `lastPlace`, returning to `/issues`
+  // still calls `handle.setFilter("open")` instead of skipping on `place === lastPlace`.
+  {
+    let liveFilter = "open";
+    const setFilterCalls = [];
+    let regLoc = { pathname: "/issues", search: "" };
+    const regNav = issuesNav.createIssuesNav({
+      routes,
+      location: () => regLoc,
+      pushHref: (href) => {
+        const [p, q = ""] = href.split("?");
+        regLoc = { pathname: p, search: q ? `?${q}` : "" };
+      },
+      activeTab: () => "issues",
+      registerPanel: () => {},
+      removePanel: () => {},
+      activate: () => {},
+      loadView: async () => ({
+        render: async () => ({
+          currentFilter: () => liveFilter,
+          setShown: () => {},
+          setCurrent: () => {},
+          setFilter: (f) => {
+            setFilterCalls.push(f);
+            liveFilter = f;
+          },
+          home: () => {},
+          move: () => false,
+          edge: () => false,
+          activateRow: () => false,
+          released: () => {},
+          dispose: () => {},
+        }),
+      }),
+      container: () => ({ querySelector: () => null }),
+      scrollRoot: () => null,
+      openIssue: async () => {},
+      pageFor: () => null,
+      schedulePrefetch: () => () => {},
+      cancelPrefetch: (cancel) => cancel(),
+      showFailure: () => {},
+      onDisabled: () => {},
+    });
+    regNav.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    regNav.routeChanged();
+    liveFilter = "closed";
+    regNav.routeChanged();
+    assert.deepEqual(setFilterCalls, ["open"]);
+    assert.equal(regNav.overviewHref(), "/issues");
+    regNav.dispose();
+  }
+
   // Home delegates to the panel handle's `home()` and resets overviewHref() to `/issues`.
   registeredPanel.home();
   assert.equal(nav.overviewHref(), "/issues");

@@ -5965,6 +5965,7 @@ a.tab-btn {
   color: var(--link);
   padding: 0 3px;
   cursor: pointer;
+  text-decoration: none;
 }
 .folder-crumb:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);

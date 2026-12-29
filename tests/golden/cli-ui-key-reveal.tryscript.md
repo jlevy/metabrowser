@@ -1740,7 +1740,9 @@ $ node tests/dom/key-reveal-session.js tabs
       },
       "upOnPull": true,
       "upOnIssue": true,
-      "did": ["opened route \"/pulls\"","opened route \"/issues\""]
+      "upBeforeNonRetainedEyebrow": false,
+      "upAfterNonRetainedEyebrow": true,
+      "did": ["opened route \"/pulls\"","opened route \"/issues\"","opened route \"/issues\""]
     },
     {
       "step": "a pull request in a stack lists Control-N or Control-P on the strip",
