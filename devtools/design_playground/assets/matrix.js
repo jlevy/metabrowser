@@ -67,15 +67,24 @@ function computePairingScore(a, b) {
   const dOSq = Math.abs((a.oSquareness ?? 0.81) - (b.oSquareness ?? 0.81)) / 0.038;
   const dOAsp = Math.abs((a.oAspect ?? 0.88) - (b.oAspect ?? 0.88)) / 0.14;
 
-  // Letterform story structure ('a' and 'g')
+  // Letterform story structure ('a' and 'g').
+  // A mono face with OpenType story_features (e.g., Google Sans Code ss01) can match
+  // either 1-story or 2-story 'g' on its paired sans.
   const aStoryPen = a.aStory === b.aStory ? 0 : 0.7;
+  const supportsGStory = (row, target) =>
+    row.gStory === target ||
+    Boolean(row.option?.story_features && Object.hasOwn(row.option.story_features, `g${target}`));
+  const gStoryMatchedByFeature =
+    a.gStory !== b.gStory &&
+    ((b.role === "mono" && supportsGStory(b, a.gStory)) ||
+      (a.role === "mono" && supportsGStory(a, b.gStory)));
+  const gStoryMatches = a.gStory === b.gStory || gStoryMatchedByFeature;
   // Sans <-> Mono benefit strongly from matching 'g' story; Serif almost always has 2-story 'g'
-  const gStoryPen =
-    a.gStory === b.gStory
-      ? 0
-      : a.role !== "serif" && b.role !== "serif"
-        ? 0.55
-        : 0.2;
+  const gStoryPen = gStoryMatches
+    ? 0
+    : a.role !== "serif" && b.role !== "serif"
+      ? 0.55
+      : 0.2;
 
   // Ink color (softened when either face is a Variable Font that can nudge weight)
   const rawColorDiff = Math.abs(a.color - b.color);
@@ -189,8 +198,8 @@ function computePairingScore(a, b) {
   ) {
     reasons.push("matched e-eye");
   }
-  if (a.gStory === b.gStory && !isSansSerif && reasons.length < 3) {
-    reasons.push(`${b.gStory}-story g`);
+  if (gStoryMatches && !isSansSerif && reasons.length < 3) {
+    reasons.push(gStoryMatchedByFeature ? `${a.gStory}-story g (alt)` : `${b.gStory}-story g`);
   }
   if (rawColorDiff <= 0.016 && reasons.length < 3) {
     reasons.push("matched ink");

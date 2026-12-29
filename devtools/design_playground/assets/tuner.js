@@ -213,8 +213,23 @@
     base.monoFeatures =
       preset.monoFeatures !== undefined
         ? preset.monoFeatures
-        : findFont("mono", preset.mono)?.feature_settings || "";
+        : defaultMonoFeaturesFor(preset.mono, preset.sans);
     return base;
+  }
+
+  function defaultMonoFeaturesFor(monoId, sansId) {
+    const mono = findFont("mono", monoId);
+    if (!mono) {
+      return "";
+    }
+    if (mono.story_features && typeof mono.story_features === "object") {
+      const gStory = catalog.profiles?.[sansId]?.gStory;
+      const key = gStory === 1 ? "g1" : gStory === 2 ? "g2" : "";
+      if (key && Object.hasOwn(mono.story_features, key)) {
+        return mono.story_features[key] || "";
+      }
+    }
+    return mono.feature_settings || "";
   }
 
   const EXPLORE_PREFIX = "explore:";
@@ -1167,9 +1182,18 @@
     if (!opt) {
       return;
     }
+    const prevSans = state.sans;
     state[role] = opt.id;
     if (role === "mono") {
-      state.monoFeatures = opt.feature_settings || "";
+      state.monoFeatures = defaultMonoFeaturesFor(opt.id, state.sans);
+    } else if (role === "sans") {
+      const curMono = findFont("mono", state.mono);
+      if (
+        curMono?.story_features &&
+        String(state.monoFeatures || "").trim() === defaultMonoFeaturesFor(state.mono, prevSans)
+      ) {
+        state.monoFeatures = defaultMonoFeaturesFor(state.mono, opt.id);
+      }
     }
     fontMenuPainters[role]?.();
     syncDrawerInputs();
@@ -2287,11 +2311,7 @@
             },
             () => state[role],
             (picked) => {
-              state[role] = picked;
-              if (role === "mono") {
-                state.monoFeatures = findFont("mono", picked)?.feature_settings || "";
-              }
-              applyState();
+              setFont(role, picked);
             },
           );
         }

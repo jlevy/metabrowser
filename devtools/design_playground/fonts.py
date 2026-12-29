@@ -61,6 +61,7 @@ class FontOption(TypedDict):
     stretch: NotRequired[str]
     variation: NotRequired[str]
     feature_settings: NotRequired[str]
+    story_features: NotRequired[dict[str, str]]
 
 
 class PresetSpec(TypedDict):
@@ -1068,7 +1069,7 @@ MONO_OPTIONS: list[FontOption] = [
     },
     {
         "id": "google-sans-code",
-        "label": "Google Sans Code (Google VF + ss01)",
+        "label": "Google Sans Code (Google VF)",
         "stack": f'"Google Sans Code", {PLATFORM_MONO_STACK}',
         "fallback": PLATFORM_MONO_STACK,
         "source": "google",
@@ -1077,12 +1078,15 @@ MONO_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@"
             "0,300..800;1,300..800&display=swap"
         ),
-        "feature_settings": '"ss01" 1',
+        "story_features": {"g1": '"ss01" 1', "g2": ""},
         "variable_weight": True,
         "popular": True,
         "license": "OFL-1.1",
         "metrics": {"advance": 0.6, "cap": 0.716, "xHeight": 0.524},
-        "note": "Google developer VF with true italic, slashed 0, and OpenType ss01 single-story g (300–800).",
+        "note": (
+            "Google developer VF with true italic, slashed 0, native 2-story g, "
+            "and OpenType ss01 1-story g (300–800)."
+        ),
     },
     {
         "id": "jetbrains-mono",
@@ -1480,7 +1484,6 @@ PRESETS: list[PresetSpec] = [
         "sans": "source-sans-3",
         "serif": "pt-serif",
         "mono": "google-sans-code",
-        "monoFeatures": '"ss01" 1',
     },
     {
         "id": "kpress-source-code-pro",
