@@ -44,8 +44,9 @@ const SHOTS = process.env.BAR_SHOTS;
 const TOLERANCE_PX = 0.5;
 // The widths the review measured (A1), and the narrowest a bar can be with nothing cut,
 // which a Markdown file's Full | Concise | Source chooser sets: 172.6 px in Chrome with
-// Variant A budgeted check marks, inside the bar's 10 px / 6 px pads (171 px held the
-// unchecked three-chip chooser, and 159 px held the two-chip Rendered | Source it replaced).
+// budgeted check marks (--chip-check-size), inside the bar's 10 px / 6 px pads plus
+// .diff-file-end's 4 px flex gap = 192.6 px (171 px held the unchecked three-chip chooser,
+// and 159 px held the two-chip Rendered | Source it replaced).
 const BAR_WIDTHS = [1063, 499, 399, 299, 199, 193];
 const failures = [];
 let checks = 0;

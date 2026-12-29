@@ -244,27 +244,6 @@ def test_active_filter_chips_and_toggles_share_one_selected_vocabulary() -> None
         assert "font-weight:" not in block, label
         assert "var(--hover-bg)" not in block, label
 
-    controls = _read("filter-controls.js")
-    assert 'data-check="off"' in controls
-    assert "showCheck === false" in controls
-    types = _read("types.d.ts")
-    assert types.count("showCheck?: boolean;") >= 2
-
-
-def test_joined_single_select_divider_ownership_stays_in_core_styles() -> None:
-    """No built-in plugin stylesheet overrides `.chip-group` borders or dividers, so the
-    shell's neutral-divider invariant in `styles.css` (verified in Chrome by
-    `tests/test_badge_alignment_chrome.py`) holds on every segmented control."""
-
-    builtin_root = proc_browser.STATIC_DIR.parent / "builtin_plugins"
-    for sheet in sorted(builtin_root.rglob("*.css")):
-        css = sheet.read_text(encoding="utf-8")
-        for match in re.finditer(r"([^{}]*\.chip-group[^{}]*)\{([^}]*)\}", css):
-            selector, body = match.group(1).strip(), match.group(2)
-            assert "border" not in body, (
-                f"{sheet.relative_to(builtin_root)}: {selector} must not override chip-group borders"
-            )
-
 
 def test_chip_family_uses_tokens_not_color_literals() -> None:
     css = _read("styles.css")

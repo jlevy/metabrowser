@@ -1985,19 +1985,16 @@ def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_ma
     assert "opacity: 1;" in _rule(styles, shown_selector)
 
     # Across every shipped stylesheet, no selected/active chip rule changes border color or
-    # font weight, and no dropdown row shifts weight when checked.
-    border_props = {
-        "border",
-        "border-color",
-        "border-top",
-        "border-right",
-        "border-bottom",
-        "border-left",
-        "border-top-color",
-        "border-right-color",
-        "border-bottom-color",
-        "border-left-color",
-    }
+    # font weight, no dropdown row shifts weight when checked, and no plugin stylesheet
+    # overrides `.chip-group` borders or dividers.
+    def is_border_style_prop(prop: str) -> bool:
+        return prop == "border" or (
+            prop.startswith("border-")
+            and not prop.endswith("-radius")
+            and not prop.startswith("border-start-")
+            and not prop.startswith("border-end-")
+        )
+
     selected_chip_state = re.compile(
         r"""(?:\.chip(?:-group|-toggle|-menu-trigger)?[^\s,{]*)"""
         r"""(?:\[aria-checked="true"\]|\[aria-pressed="true"\]|\[data-active="true"\])"""
@@ -2010,7 +2007,7 @@ def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_ma
                     f"{sheet.relative_to(REPO_ROOT)}: {selector} must not shift font-weight on selection"
                 )
             if selected_chip_state.search(selector) and "::before" not in selector:
-                bad_borders = sorted(border_props & set(declarations))
+                bad_borders = sorted(p for p in declarations if is_border_style_prop(p))
                 assert not bad_borders, (
                     f"{sheet.relative_to(REPO_ROOT)}: {selector} must keep neutral borders "
                     f"on selection (found {', '.join(bad_borders)})"
@@ -2022,6 +2019,12 @@ def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_ma
             if is_plugin and (
                 ".chip-group" in selector or ".chip-toggle" in selector or ".chip" in selector
             ):
+                if ".chip-group" in selector:
+                    bad_group_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                    assert not bad_group_borders, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override "
+                        f"chip-group borders (found {', '.join(bad_group_borders)})"
+                    )
                 if ".table-chip" not in selector and "chip-remove" not in selector:
                     assert not (
                         "::before" in selector

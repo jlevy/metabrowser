@@ -126,6 +126,7 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
+const missingAssets = [];
 const server = http.createServer((req, res) => {
   const urlPath = (req.url ?? "/").split("?")[0];
   if (urlPath === "/") {
@@ -133,9 +134,14 @@ const server = http.createServer((req, res) => {
     res.end(html);
     return;
   }
+  if (urlPath === "/favicon.ico") {
+    res.writeHead(204).end();
+    return;
+  }
   const base = urlPath.startsWith("/kpress/") ? kpress : repo;
   const file = path.join(base, decodeURIComponent(urlPath.replace(/^\/kpress\//, "")));
   if (!file.startsWith(`${base}${path.sep}`)) {
+    missingAssets.push(`403 ${urlPath}`);
     res.writeHead(403).end();
     return;
   }
@@ -143,6 +149,7 @@ const server = http.createServer((req, res) => {
     res.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/plain");
     res.end(fs.readFileSync(file));
   } catch {
+    missingAssets.push(`404 ${urlPath}`);
     res.writeHead(404).end();
   }
 });
@@ -161,8 +168,9 @@ try {
   });
   await chrome.send("Page.navigate", { url: `http://127.0.0.1:${address.port}/` });
   const deadline = Date.now() + 10000;
+  let ready = false;
   while (Date.now() < deadline) {
-    const ready = await chrome.evaluate(
+    ready = await chrome.evaluate(
       `document.readyState === "complete" && getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-width").trim() !== ""`,
     );
     if (ready) {
@@ -170,6 +178,8 @@ try {
     }
     await new Promise((r) => setTimeout(r, 50));
   }
+  assert(ready, "page became ready and loaded --scrollbar-width before timeout");
+  assert.deepEqual(missingAssets, [], "all production and KPress stylesheets loaded");
 
   const measureAll = () =>
     chrome.evaluate(`(() => {
