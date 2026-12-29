@@ -105,12 +105,14 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     payload = json.loads(listed.stdout)
     assert payload["default"] == "kpress"
     ids = [item["id"] for item in payload["fontsets"]]
-    assert ids == ["kpress", "hyperlegible", "noto", "system"]
+    assert ids == ["kpress", "hyperlegible", "noto", "public", "hanken", "system"]
     statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
     assert statuses == {
         "kpress": "not_cached",
         "hyperlegible": "not_cached",
         "noto": "not_cached",
+        "public": "not_cached",
+        "hanken": "not_cached",
         "system": "system",
     }
 
@@ -123,6 +125,11 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     assert shown_hyper.exit_code == 0, shown_hyper.stderr
     assert "Atkinson Hyperlegible Next" in shown_hyper.stdout
     assert "Noto Sans [U+0030-0039, 93.6%]" in shown_hyper.stdout
+
+    shown_public = _run_metab(["font", "show", "public"], env=env)
+    assert shown_public.exit_code == 0, shown_public.stderr
+    assert "Public Sans" in shown_public.stdout
+    assert "Noto Sans [U+0030-0039, 101.3%]" in shown_public.stdout
 
     valid_builtin = _run_metab(["font", "validate", "kpress", "--json"], env=env)
     assert valid_builtin.exit_code == 0
@@ -149,14 +156,16 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert uncached.state == "ok"
     assert uncached.remedy is None
 
-    # Seed kpress + hyperlegible + noto -> ok!
+    # Seed kpress + hyperlegible + noto + public + hanken -> ok!
     _seed_cached_builtin(cache_dir, "kpress")
     _seed_cached_builtin(cache_dir, "hyperlegible")
     _seed_cached_builtin(cache_dir, "noto")
+    _seed_cached_builtin(cache_dir, "public")
+    _seed_cached_builtin(cache_dir, "hanken")
     healthy = fonts_check()
     assert healthy.state == "ok"
     assert healthy.remedy is None
-    assert "kpress, hyperlegible, noto" in healthy.summary
+    assert "kpress, hyperlegible, noto, public, hanken" in healthy.summary
 
     # Edited URL without re-pull -> warning with pull remedy!
     stale_yaml = load_builtin_fontset("noto").model_copy(deep=True)

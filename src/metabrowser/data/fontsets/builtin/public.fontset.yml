@@ -1,0 +1,70 @@
+softschema:
+  contract: metabrowser.fonts:Fontset/v1
+
+id: public
+label: Public
+description: Public Sans (Noto Sans numerals), Noto Serif, and Google Sans Code (two-story g).
+delivery: cached
+
+roles:
+  sans:
+    family: Public Sans
+    fallback: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif
+    variable_weight: true
+    google_css: "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;1,300..700&display=swap"
+    subsets: [latin]
+    overrides:
+      - family: Noto Sans
+        unicode_range: "U+0030-0039"
+        size_adjust: "101.3%"
+        google_css: "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
+        subsets: [latin]
+  serif:
+    family: Noto Serif
+    fallback: ui-serif, Georgia, "Times New Roman", serif
+    variable_weight: true
+    google_css: "https://fonts.googleapis.com/css2?family=Noto+Serif:ital,wght@0,300..800;1,300..700&display=swap"
+    subsets: [latin]
+  mono:
+    family: Google Sans Code
+    fallback: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace
+    variable_weight: true
+    google_css: "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap"
+    subsets: [latin]
+
+metrics:
+  sans_ex_height: 0.517
+  sans_char_advance: 0.477
+  serif_char_advance: 0.500
+
+sizes:
+  body_px: 14
+  nav_px: 13
+  ui_small_px: 12
+  doc_body_px: 15
+  mono_block_px: 12
+  inline_code_scale: 0.92
+  code_block_scale: 0.86
+
+weights:
+  sans_light: 360
+  sans_regular: 400
+  sans_medium: 520
+  sans_bold: 670
+  prose_regular: 400
+  prose_headings: 410
+  prose_bold: 660
+  mono_regular: 400
+  mono_bold: 650
+
+headings:
+  h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h2: { face: prose, size: 1.38, weight: null, style: auto, caps: normal, letter_spacing: "0em" }
+  h3: { face: sans, size: 1.18, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h4: { face: sans, size: 1.08, weight: null, style: italic, caps: normal, letter_spacing: "0em" }
+  h5: { face: prose, size: 1.00, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h6: { face: prose, size: 1.00, weight: null, style: italic, caps: normal, letter_spacing: "0em" }
+
+features:
+  numerals: tabular
+  mono_ligatures: false

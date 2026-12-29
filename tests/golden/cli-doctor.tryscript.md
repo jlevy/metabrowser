@@ -117,6 +117,8 @@ fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fo
   kpress: not cached
   hyperlegible: not cached
   noto: not cached
+  public: not cached
+  hanken: not cached
   system: system (zero network)
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
@@ -364,6 +366,14 @@ $ metab doctor --json
         },
         {
           "name": "noto",
+          "value": "not cached"
+        },
+        {
+          "name": "public",
+          "value": "not cached"
+        },
+        {
+          "name": "hanken",
           "value": "not cached"
         },
         {

@@ -31,11 +31,13 @@ def test_fontset_softschema_has_no_drift() -> None:
 
 def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert DEFAULT_FONTSET_ID == "kpress"
-    assert BUILTIN_FONTSET_IDS == ("kpress", "hyperlegible", "noto", "system")
+    assert BUILTIN_FONTSET_IDS == ("kpress", "hyperlegible", "noto", "public", "hanken", "system")
 
     kpress = load_builtin_fontset("kpress")
     hyperlegible = load_builtin_fontset("hyperlegible")
     noto = load_builtin_fontset("noto")
+    public = load_builtin_fontset("public")
+    hanken = load_builtin_fontset("hanken")
     system = load_builtin_fontset("system")
 
     assert kpress.softschema.contract == FONTSET_CONTRACT_ID
@@ -58,6 +60,30 @@ def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
     assert hyperlegible.roles.serif.family == "Gelasio"
     assert hyperlegible.roles.mono.family == "Google Sans Code"
     assert hyperlegible.roles.mono.feature_settings == '"ss01" 1'
+
+    assert public.label == "Public"
+    assert public.delivery == "cached"
+    assert public.roles.sans.family == "Public Sans"
+    assert len(public.roles.sans.overrides) == 1
+    pub_ov = public.roles.sans.overrides[0]
+    assert pub_ov.family == "Noto Sans"
+    assert pub_ov.unicode_range == "U+0030-0039"
+    assert pub_ov.size_adjust == "101.3%"
+    assert public.roles.serif.family == "Noto Serif"
+    assert public.roles.serif.variable_weight is True
+    assert public.roles.mono.family == "Google Sans Code"
+    # Public Sans uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
+    assert public.roles.mono.feature_settings is None
+
+    assert hanken.label == "Hanken"
+    assert hanken.delivery == "cached"
+    assert hanken.roles.sans.family == "Hanken Grotesk"
+    assert hanken.roles.sans.overrides == []
+    assert hanken.roles.serif.family == "Charis SIL"
+    assert hanken.roles.serif.variable_weight is False
+    assert hanken.roles.mono.family == "Google Sans Code"
+    # Hanken Grotesk uses a two-story 'g', so Google Sans Code keeps its native two-story 'g'.
+    assert hanken.roles.mono.feature_settings is None
 
     assert system.delivery == "system"
     assert all(
