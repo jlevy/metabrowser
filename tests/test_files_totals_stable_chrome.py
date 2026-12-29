@@ -256,12 +256,11 @@ def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
                 assert probe is not None and probe["cut"] and probe["shows"], (
                     f"{name}: overflowed ignored line failed cut-tooltip contract at 180 px: {probe}"
                 )
-            if result["width"] > 180:
-                align = result["bytesAlign"]
-                assert (
-                    align is not None
-                    and abs(align["trackedRight"] - align["ignoredRight"]) <= TOLERANCE_PX
-                ), f"{name}: tracked/ignored right edges misaligned: {align}"
+            align = result["bytesAlign"]
+            assert (
+                align is not None
+                and abs(align["trackedRight"] - align["ignoredRight"]) <= TOLERANCE_PX
+            ), f"{name}: tracked/ignored right edges misaligned: {align}"
         else:
             assert tip is None, f"{name}: {tip}"
         # So does the tracked line's, its whole phrase too.

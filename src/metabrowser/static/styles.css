@@ -2884,6 +2884,7 @@ details[open] > summary.fold-expander::before {
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
+  line-height: var(--icon-box);
   letter-spacing: 0;
   text-transform: none;
   /* An item may be a link, as View on GitHub's Open in Browser is, and looks like the
@@ -3239,10 +3240,10 @@ html.theme-anim .menu {
    "Navigation metadata line" below), which owns its box, type, and spacing;
    the spans inside it carry colour and where the ignored count goes only.
 
-   The ignored count is a line of its own (`flex-basis: 100%`), "+ 248,189
-   ignored (10.1 GB)" under the tracked one, and one line in every pane: in one
-   too narrow for it its size is cut short at its end rather than wrapped, as
-   "+ 10,000 ignored (1001.4 MB)" is at the 180 px minimum, where a phrase that
+   The ignored count is a line of its own (`flex-basis: 100%`), "248,189
+   ignored" on the left with "10.1 GB" flush right under the tracked one, and one line in
+   every pane: in one too narrow for it its size is cut short at its end rather than
+   wrapped, as "10,000 ignored 1001.4 MB" is at the 180 px minimum, where a phrase that
    long took a second line of its own. So the band is one line with nothing ignored and two with
    something, whatever the figures' lengths. As half of one line it wrapped only
    when the two halves outgrew the pane: in the default 300 px pane the tree
@@ -3298,7 +3299,7 @@ html.theme-anim .menu {
 /* The held ignored line: one line box of the line's type, its strut holding the
    pending block (`.tally-pending`) across the middle of the line, where the count
    will be, from the line's start, about as wide as a count of tens of thousands
-   with its size ("+ 7,898 ignored (132.5 MB)" is 11.5 em in the default font set). */
+   with its size ("7,898 ignored 132.5 MB" is about 11 em in the default font set). */
 .tree-summary-ignored-pending {
   flex-basis: 100%;
 }

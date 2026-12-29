@@ -12693,11 +12693,7 @@
       }
       if (desc.mode === "ready" && desc.description) {
         descEl.textContent = desc.description;
-        if (desc.description.length > 80) {
-          descEl.setAttribute("data-tip-text", desc.description);
-        } else {
-          descEl.removeAttribute("data-tip-text");
-        }
+        descEl.setAttribute("data-tip-text", desc.description);
         descEl.hidden = false;
         return;
       }

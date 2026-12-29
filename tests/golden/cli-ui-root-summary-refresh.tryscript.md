@@ -55,13 +55,13 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=500 sent #1 /api/tree?depth=0 (1 in flight)",
           "t=3700 #1 answered",
-          "t=3700 painted \"1 file (1.0 KB) No ignored files\"",
+          "t=3700 painted \"1 file 1.0 KB No ignored files\"",
           "t=10100 sent #2 /api/tree?depth=0 (1 in flight)",
           "t=13300 #2 answered",
-          "t=13300 painted \"2 files (2.0 KB) No ignored files\"",
+          "t=13300 painted \"2 files 2.0 KB No ignored files\"",
           "t=19700 sent #3 /api/tree?depth=0 (1 in flight)",
           "t=22900 #3 answered",
-          "t=22900 painted \"3 files (3.0 KB) No ignored files\"",
+          "t=22900 painted \"3 files 3.0 KB No ignored files\"",
           "t=29300 sent #4 /api/tree?depth=0 (1 in flight)"
         ],
         "after": {
@@ -69,24 +69,24 @@ $ node tests/dom/root-summary-refresh-session.js
           "requests": 4,
           "maxInFlight": 1,
           "inFlight": 1,
-          "shows": "3 files (3.0 KB) No ignored files"
+          "shows": "3 files 3.0 KB No ignored files"
         }
       },
       {
         "step": "the writes stop",
         "did": [
           "t=32500 #4 answered",
-          "t=32500 painted \"4 files (4.0 KB) No ignored files\"",
+          "t=32500 painted \"4 files 4.0 KB No ignored files\"",
           "t=38900 sent #5 /api/tree?depth=0 (1 in flight)",
           "t=42100 #5 answered",
-          "t=42100 painted \"5 files (5.0 KB) No ignored files\""
+          "t=42100 painted \"5 files 5.0 KB No ignored files\""
         ],
         "after": {
           "asks": 300,
           "requests": 5,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "5 files (5.0 KB) No ignored files"
+          "shows": "5 files 5.0 KB No ignored files"
         }
       }
     ]
@@ -99,7 +99,7 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=500 sent #1 /api/tree?depth=0 (1 in flight)",
           "t=20500 #1 answered",
-          "t=20500 painted \"1 file (1.0 KB) No ignored files\"",
+          "t=20500 painted \"1 file 1.0 KB No ignored files\"",
           "t=60500 sent #2 /api/tree?depth=0 (1 in flight)"
         ],
         "after": {
@@ -107,7 +107,7 @@ $ node tests/dom/root-summary-refresh-session.js
           "requests": 2,
           "maxInFlight": 1,
           "inFlight": 1,
-          "shows": "1 file (1.0 KB) No ignored files"
+          "shows": "1 file 1.0 KB No ignored files"
         }
       }
     ]
@@ -120,14 +120,14 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=500 sent #1 /api/tree?depth=0 (1 in flight)",
           "t=800 #1 answered",
-          "t=800 painted \"1 file (1.0 KB) No ignored files\""
+          "t=800 painted \"1 file 1.0 KB No ignored files\""
         ],
         "after": {
           "asks": 1,
           "requests": 1,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "1 file (1.0 KB) No ignored files"
+          "shows": "1 file 1.0 KB No ignored files"
         }
       },
       {
@@ -135,14 +135,14 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=20500 sent #2 /api/tree?depth=0 (1 in flight)",
           "t=20800 #2 answered",
-          "t=20800 painted \"2 files (2.0 KB) No ignored files\""
+          "t=20800 painted \"2 files 2.0 KB No ignored files\""
         ],
         "after": {
           "asks": 2,
           "requests": 2,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "2 files (2.0 KB) No ignored files"
+          "shows": "2 files 2.0 KB No ignored files"
         }
       }
     ]
@@ -169,14 +169,14 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=20500 sent #2 /api/tree?depth=0 (1 in flight)",
           "t=20800 #2 answered",
-          "t=20800 painted \"2 files (2.0 KB) No ignored files\""
+          "t=20800 painted \"2 files 2.0 KB No ignored files\""
         ],
         "after": {
           "asks": 2,
           "requests": 2,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "2 files (2.0 KB) No ignored files"
+          "shows": "2 files 2.0 KB No ignored files"
         }
       }
     ]
@@ -193,14 +193,14 @@ $ node tests/dom/root-summary-refresh-session.js
           "t=5100 #2 failed: 503",
           "t=13100 sent #3 /api/tree?depth=0 (1 in flight)",
           "t=13400 #3 answered",
-          "t=13400 painted \"3 files (3.0 KB) No ignored files\""
+          "t=13400 painted \"3 files 3.0 KB No ignored files\""
         ],
         "after": {
           "asks": 1,
           "requests": 3,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "3 files (3.0 KB) No ignored files"
+          "shows": "3 files 3.0 KB No ignored files"
         }
       }
     ]
@@ -224,14 +224,14 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=10500 sent #1 /api/tree?depth=0 (1 in flight)",
           "t=10800 #1 answered",
-          "t=10800 painted \"1 file (1.0 KB) No ignored files\""
+          "t=10800 painted \"1 file 1.0 KB No ignored files\""
         ],
         "after": {
           "asks": 100,
           "requests": 1,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "1 file (1.0 KB) No ignored files"
+          "shows": "1 file 1.0 KB No ignored files"
         }
       }
     ]
@@ -255,14 +255,14 @@ $ node tests/dom/root-summary-refresh-session.js
         "did": [
           "t=10500 sent #1 /api/tree?depth=0 (1 in flight)",
           "t=10800 #1 answered",
-          "t=10800 painted \"1 file (1.0 KB) No ignored files\""
+          "t=10800 painted \"1 file 1.0 KB No ignored files\""
         ],
         "after": {
           "asks": 100,
           "requests": 1,
           "maxInFlight": 1,
           "inFlight": 0,
-          "shows": "1 file (1.0 KB) No ignored files"
+          "shows": "1 file 1.0 KB No ignored files"
         }
       }
     ]

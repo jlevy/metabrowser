@@ -833,7 +833,7 @@
    * The Files tab's totals, a navigation metadata line (`.nav-metadata`): the tracked
    * count, and the ignored count as a line of its own, muted as ignored rows are; each
    * one line, cut short at its end, its phrase its tooltip. Without
-   * the split it gives the combined figure, "4 files (38 B)", whose two spans the shell
+   * the split it gives the combined figure, "4 files 38 B", whose two spans the shell
    * patches live (app.js, `updateRootAggregatePresentation`); *keepIgnoredLine* holds the
    * ignored line pending then, or says "No ignored files" in it (docs/design-system.md,
    * "The Files totals").

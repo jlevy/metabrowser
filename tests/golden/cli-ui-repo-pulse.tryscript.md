@@ -419,29 +419,34 @@ $ node tests/dom/repo-pulse-session.js
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           },
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           }
         ],
         "seenAfter": [
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           },
           {
             "work": "held",
             "standingMode": "quiet",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": true
           },
           {
             "work": "held",
             "standingMode": "quiet",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": true
           }
         ],
         "afterPostAnswered": {
@@ -449,7 +454,9 @@ $ node tests/dom/repo-pulse-session.js
           "standingMode": "quiet",
           "noticeText": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM.Retry",
           "noticeButton": "Retry",
-          "aboutReserved": false
+          "descriptionHidden": true,
+          "descriptionText": "",
+          "descriptionTip": null
         }
       },
       "job": {
@@ -461,29 +468,34 @@ $ node tests/dom/repo-pulse-session.js
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           },
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           }
         ],
         "seenAfter": [
           {
             "work": "in_flight",
             "standingMode": "pending",
-            "hasData": false
+            "hasData": false,
+            "descriptionHidden": false
           },
           {
             "work": "idle",
             "standingMode": "ready",
-            "hasData": true
+            "hasData": true,
+            "descriptionHidden": false
           },
           {
             "work": "idle",
             "standingMode": "ready",
-            "hasData": true
+            "hasData": true,
+            "descriptionHidden": false
           }
         ],
         "afterPostAnswered": {
@@ -491,7 +503,9 @@ $ node tests/dom/repo-pulse-session.js
           "standingMode": "ready",
           "noticeText": null,
           "noticeButton": null,
-          "aboutReserved": false
+          "descriptionHidden": false,
+          "descriptionText": "Fast local repository browser",
+          "descriptionTip": "Fast local repository browser"
         }
       },
       "heldNoticeExpected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM."

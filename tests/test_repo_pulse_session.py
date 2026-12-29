@@ -642,32 +642,46 @@ def test_get_absent_then_automatic_post_never_lapses_loading(
     # header read loading: there is no instant that paints nothing.
     assert run["beforePostAnswered"]
     for seen in run["beforePostAnswered"]:
-        assert seen == {"work": "in_flight", "standingMode": "pending", "hasData": False}
+        assert seen == {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": False,
+            "descriptionHidden": False,
+        }
     # Afterwards the header leaves loading only for what the answer says: data, or a hold.
     for seen in run["seenAfter"]:
         if seen["work"] == "in_flight":
             assert seen["standingMode"] == "pending"
+            assert seen["descriptionHidden"] is False
         elif post_answer == "held":
-            assert seen == {"work": "held", "standingMode": "quiet", "hasData": False}
+            assert seen == {
+                "work": "held",
+                "standingMode": "quiet",
+                "hasData": False,
+                "descriptionHidden": True,
+            }
         else:
             assert seen["hasData"] is True
             assert seen["standingMode"] == "ready"
+            assert seen["descriptionHidden"] is False
     after = run["afterPostAnswered"]
-    assert after["aboutReserved"] is False
     if post_answer == "held":
         assert after["work"] == "held"
         assert after["standingMode"] == "quiet"
         assert after["noticeText"].startswith(step["heldNoticeExpected"])
         assert "cache" not in after["noticeText"].lower()
         assert after["noticeButton"] == "Retry"
+        assert after["descriptionHidden"] is True
+        assert after["descriptionText"] == ""
+        assert after["descriptionTip"] is None
     else:
-        assert after == {
-            "work": "idle",
-            "standingMode": "ready",
-            "noticeText": None,
-            "noticeButton": None,
-            "aboutReserved": False,
-        }
+        assert after["work"] == "idle"
+        assert after["standingMode"] == "ready"
+        assert after["noticeText"] is None
+        assert after["noticeButton"] is None
+        assert after["descriptionHidden"] is False
+        assert bool(after["descriptionText"])
+        assert after["descriptionTip"] == after["descriptionText"]
 
 
 def test_overview_asks_whose_accounts_its_top_contributors_are() -> None:

@@ -218,9 +218,7 @@
           if (desc.mode === "ready" && desc.description) {
             descriptionText = desc.description;
             descriptionHidden = false;
-            descriptionTip = desc.description.length > 80 ? desc.description : null;
-          } else if (desc.mode === "pending") {
-            descriptionHidden = false;
+            descriptionTip = desc.description;
           }
         }
       }
