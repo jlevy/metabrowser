@@ -132,12 +132,11 @@ def test_doctor_fonts_check_states_and_offline_safety(
         monkeypatch.setenv(k, v)
     cache_dir = Path(env["METABROWSER_CACHE_DIR"])
 
-    # Uncached -> warning (never problem!), actionable remedy command.
+    # Uncached fresh cache -> ok (offline-safe, zero noisy warnings before first pull).
     uncached = fonts_check()
     assert uncached.id == "fonts"
-    assert uncached.state == "warning"
-    assert uncached.remedy is not None
-    assert uncached.remedy.command == "metab font pull --all"
+    assert uncached.state == "ok"
+    assert uncached.remedy is None
 
     # Seed clean + noto -> ok!
     _seed_cached_builtin(cache_dir, "clean")
@@ -145,11 +144,26 @@ def test_doctor_fonts_check_states_and_offline_safety(
     healthy = fonts_check()
     assert healthy.state == "ok"
     assert healthy.remedy is None
+    assert "clean, noto" in healthy.summary
+
+    # Edited URL without re-pull -> warning with pull remedy!
+    stale_yaml = load_builtin_fontset("noto").model_copy(deep=True)
+    stale_yaml.roles.mono.subsets = ["latin", "latin-ext"]
+    inst_noto = installed_fontset_path(cache_dir, "noto")
+    inst_noto.parent.mkdir(parents=True, exist_ok=True)
+    import yaml
+
+    inst_noto.write_text(
+        yaml.safe_dump(stale_yaml.model_dump(mode="json", exclude_none=True), sort_keys=False),
+        encoding="utf-8",
+    )
+    stale_check = fonts_check()
+    assert stale_check.state == "warning"
+    assert stale_check.remedy is not None
+    assert stale_check.remedy.command == "metab font pull --all"
 
     # Invalid edited YAML -> warning pointing to validate, never problem!
-    broken = installed_fontset_path(cache_dir, "noto")
-    broken.parent.mkdir(parents=True, exist_ok=True)
-    broken.write_text("not: valid: fontset\n", encoding="utf-8")
+    inst_noto.write_text("not: valid: fontset\n", encoding="utf-8")
     warned = fonts_check()
     assert warned.state == "warning"
     assert "noto" in warned.summary

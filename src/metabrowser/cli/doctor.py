@@ -1059,38 +1059,23 @@ def fonts_check() -> Check:
             ),
         )
 
-    missing_builtins = [
-        entry for entry in entries if entry.builtin and entry.status in ("not_cached", "stale")
-    ]
-    if missing_builtins:
-        names = ", ".join(entry.id for entry in missing_builtins)
-        details.append(
-            (
-                "offline behavior",
-                "browsing continues cleanly with system fallback fonts when uncached",
-            )
-        )
-        all_stale = all(entry.status == "stale" for entry in missing_builtins)
-        summary = (
-            f"curated fontsets need refreshing after URL edits ({names})"
-            if all_stale
-            else f"curated fontsets are not yet cached locally ({names}); "
-            "system fallbacks are used until pulled"
-        )
+    stale = [entry for entry in entries if entry.status == "stale"]
+    if stale:
+        names = ", ".join(entry.id for entry in stale)
         return Check(
             "fonts",
             heading,
             "warning",
-            summary,
+            f"fontset cache is stale after URL edits ({names}); re-pull to refresh blobs",
             tuple(details),
             Remedy(
-                "Download curated fontsets into the local cache:",
+                "Refresh cached font blobs for edited fontsets:",
                 command="metab font pull --all",
             ),
         )
 
     missing_custom = [
-        entry for entry in entries if not entry.builtin and entry.status in ("not_cached", "stale")
+        entry for entry in entries if not entry.builtin and entry.status == "not_cached"
     ]
     if missing_custom:
         names = ", ".join(entry.id for entry in missing_custom)
@@ -1106,14 +1091,32 @@ def fonts_check() -> Check:
             ),
         )
 
-    cached_builtins = ", ".join(
-        entry.id for entry in entries if entry.builtin and entry.status == "cached"
-    )
+    cached_builtins = [entry.id for entry in entries if entry.builtin and entry.status == "cached"]
+    uncached_builtins = [
+        entry.id for entry in entries if entry.builtin and entry.status == "not_cached"
+    ]
+    if not uncached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"curated fontsets are cached locally ({', '.join(cached_builtins)})",
+            tuple(details),
+        )
+    if cached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"cached locally: {', '.join(cached_builtins)}; "
+            f"pull {', '.join(uncached_builtins)} any time with metab font pull --all",
+            tuple(details),
+        )
     return Check(
         "fonts",
         heading,
         "ok",
-        f"curated fontsets are cached locally ({cached_builtins})",
+        "no cached fontsets yet; run metab font pull --all to cache clean and noto locally",
         tuple(details),
     )
 
