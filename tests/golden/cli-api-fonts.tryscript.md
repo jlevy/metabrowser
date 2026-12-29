@@ -25,7 +25,12 @@ pull semantics for `system` via `metab api`.
 ## Test: `GET /api/fonts/fontsets` lists curated built-in fontsets
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets -C served | python3 -c 'import json,sys; lines=sys.stdin.read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"default": data["default"], "ids": [f["id"] for f in data["fontsets"]], "statuses": {f["id"]: f["status"] for f in data["fontsets"]}}, indent=2))'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets -C served > fontsets.out
+? 0
+```
+
+```console
+$ python3 -c 'import json; lines=open("fontsets.out").read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"default": data["default"], "ids": [f["id"] for f in data["fontsets"]], "statuses": {f["id"]: f["status"] for f in data["fontsets"]}}, indent=2))'
 api: /api/fonts/fontsets
 status: 200
 {
@@ -47,7 +52,12 @@ status: 200
 ## Test: `GET /api/fonts/fontsets/noto.css` returns compiled CSS with `ss01` and heading ladder
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/noto.css -C served | grep -E '^(api:|status:|/\* Compiled|  --font-mono-features:|  --weight-medium:)'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/noto.css -C served > noto.css.out
+? 0
+```
+
+```console
+$ grep -E '^(api:|status:|/\* Compiled|  --font-mono-features:|  --weight-medium:)' noto.css.out
 api: /api/fonts/fontsets/noto.css
 status: 200
 /* Compiled fontset: noto (Noto) */
@@ -59,7 +69,12 @@ status: 200
 ## Test: `POST /api/fonts/fontsets/system/pull` succeeds offline with zero downloads
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/system/pull --data empty.json -C served | python3 -c 'import json,sys; lines=sys.stdin.read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"pulled": data["pulled"], "id": data["fontset"]["id"], "status": data["fontset"]["status"]}, indent=2))'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/system/pull --data empty.json -C served > pull.out
+? 0
+```
+
+```console
+$ python3 -c 'import json; lines=open("pull.out").read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"pulled": data["pulled"], "id": data["fontset"]["id"], "status": data["fontset"]["status"]}, indent=2))'
 api: /api/fonts/fontsets/system/pull
 status: 200
 {
