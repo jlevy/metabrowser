@@ -151,6 +151,7 @@ nonisolated enum ContractGolden {
         "cache-sources/none", "cache-sources/held", "cache-sources/batch",
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
+        "font-pull-all",
         "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
     ]
 
@@ -497,6 +498,14 @@ nonisolated enum ContractGolden {
         #expect(empty.words == EventLogLocation.arguments(folder: folder))
         #expect(EventLogLocation.read(empty.result) == .empty(
             URL(filePath: ContractGolden.sandbox + "/quiet-state/events", directoryHint: .isDirectory)))
+    }
+
+    // MARK: - Font Cache Warmup
+
+    @Test func fontWarmupPullsCuratedFontsetsWithDeclaredArguments() throws {
+        let pull = try block("font-pull-all")
+        #expect(pull.words == FontWarmup.arguments)
+        #expect(pull.result.succeeded)
     }
 
     // MARK: - Check Setup

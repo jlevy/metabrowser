@@ -1157,10 +1157,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Tracks the runtime executable whose curated font cache has been warmed this session.
+    private var warmedFontsForRuntime: String?
+    private var fontWarmupTask: Task<Void, Never>?
+
     private func adopted(_ found: RuntimeSetup, opening waiting: [URL]) {
         AppLog.app.info(
             "using metab \(found.runtime.version, privacy: .public) at \(found.runtime.executable, privacy: .public) (\(found.runtime.source.label, privacy: .public))"
         )
+        warmFontsIfNeeded(for: found)
         runtimeModel.guide = nil
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
@@ -1174,6 +1179,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         folderWindows.runtimeAccepted()
         Task {
             for session in held { await session.resume() }
+        }
+    }
+
+    private func warmFontsIfNeeded(for setup: RuntimeSetup) {
+        let executable = setup.runtime.executable
+        guard warmedFontsForRuntime != executable else { return }
+        warmedFontsForRuntime = executable
+        fontWarmupTask?.cancel()
+        let command = FontWarmup.spec(setup: setup, inherited: ProcessInfo.processInfo.environment)
+        fontWarmupTask = Task.detached(priority: .utility) {
+            let result = await CommandRunner.live(command, FontWarmup.timeout)
+            if !result.succeeded {
+                AppLog.app.debug("background font cache warmup skipped or incomplete (exit \(result.status ?? -1))")
+            }
         }
     }
 

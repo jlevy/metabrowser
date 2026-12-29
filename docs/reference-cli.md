@@ -30,9 +30,10 @@ metab [GLOBAL OPTIONS] COMMAND [ARGS]... [OPTIONS]
 
 Every operation is a subcommand.
 `metab` with no arguments prints its help.
-Bare resource groups (`metab config`, `metab cache`, `metab recent`, `metab plugins`,
-`metab logs`) print concise subcommand help and exit `0`. Incorrect usage exits `2` with
-the failing command’s usage line, the error, and `Try '<command> --help' for help.`.
+Bare resource groups (`metab config`, `metab cache`, `metab font`, `metab recent`,
+`metab plugins`, `metab logs`) print concise subcommand help and exit `0`. Incorrect
+usage exits `2` with the failing command’s usage line, the error, and
+`Try '<command> --help' for help.`.
 
 Target commands (`open`, `serve`, `walk`, `check`) require an explicit `<target>` such
 as `.` or a path or URL. Inspection commands (`show`, `api`, `diff`) take their primary
@@ -109,6 +110,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | `metab check TARGET` | Run the navigation scenario as a pass or fail check |
 | `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `get`, `set`, `reset`) |
 | `metab cache …` | Inspect or clean the [repository cache](#repository-cache-cleanup) (`list`, `clean`) |
+| `metab font …` | Inspect, pull, validate, or remove [configurable font themes](#font-themes-and-local-font-cache) (`list`, `show`, `pull`, `validate`, `remove`) |
 | `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
 | `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
 | `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
@@ -1140,6 +1142,7 @@ you want to inspect.
 metab cache list --json
 metab cache clean --older-than 30d --min-size 100m
 metab cache clean --store STORE_KEY --apply
+metab cache clean --fonts --apply
 metab cache clean --all
 ```
 
@@ -1158,6 +1161,29 @@ Whole-cache cleanup clears repository, provider, staging, and plugin payloads an
 preserves configuration, recent targets, and application state.
 After cleanup, opening a repository fetches its mirror again.
 Cached comparisons and revisions that the origin no longer serves may be lost.
+
+### Font Themes and Local Font Cache
+
+Metabrowser ships three curated fontsets (`clean` as the default, `system`, and `noto`)
+defined by the `Fontset/v1` schema (`src/metabrowser/fonts/schema.py`). Pull curated or
+custom `.fontset.yml` / `.fontset.json` definitions into the content-addressed local
+cache (`application_cache() / "fonts"`) so pages serve every `.woff2` binary same-origin
+from `/api/fonts/blobs/` with zero external network requests:
+
+```shell
+metab font list
+metab font show noto
+metab font pull --all
+metab font validate path/to/custom.fontset.yml
+metab font remove noto
+```
+
+Editable copies of pulled fontsets live under
+`application_cache() / "fonts/installed/<id>.fontset.yml"`. Editing weights, sizes,
+heading layers, or OpenType features takes effect on browser reload without restarting
+the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
+while sweeping unreferenced `.woff2` files.
+Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
 For a recognized older cache you cannot reopen with the upgraded build, stop all older
 app and CLI processes using it, then run
