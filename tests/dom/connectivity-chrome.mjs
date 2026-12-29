@@ -1121,7 +1121,7 @@ try {
       popoverHeaderVisuals.legendAboveMeter &&
       popoverHeaderVisuals.summaryHiddenOnline &&
       Math.abs(
-        popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Refreshing,
+        popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Active,
       ) <= 0.5 &&
       Math.abs(
         popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths["3 active"],
