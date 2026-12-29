@@ -5,7 +5,7 @@ title: Produce polished Metabrowser GUI demo videos with co-developed Vidtk
 kind: feature
 status: in_progress
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
@@ -21,11 +21,11 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:10:07.878Z
-updated_at: 2026-12-28T16:31:30.679Z
+updated_at: 2026-12-29T06:39:06.764Z
 started_at: 2026-12-25T13:10:31.669Z
 ---
 Co-develop Vidtk GUI visual polish (studio framing, floating overlays, 1x auto-hiding cursor, key-hold Shift reveal, smooth scroll) via vendor/vidtk submodule and produce verified end-to-end Metabrowser videos (Hero README + 3 feature clips) with linked PRs in jlevy/vidtk and jlevy/metabrowser.
 
 ## Notes
 
-Merged upstream origin/main (7b478d00a, v0.19.0 / macos-v0.2.0), regenerated all 4 studio macOS demos with +50% larger callouts/keycaps, published hero set metabrowser-demo-071a40fa09b9 (3.9 MB WebP) to demos release and embedded in README.md (main video only). Full make verify + make demo-check-release passed; PR #1253 is 25/25 CI green at 9762706f2 and upstream vidtk#33 is 13/13 CI green at 0b93795.
+Refined MB branding (144px MB icon, black small-caps METABROWSER wordmark, macOS MB title-bar mark, neutral monochrome studio defaults, lower-right frosted callouts, bottom-left dark keycaps without blue borders, concise fact-list intro cards without em dashes), implemented first-class off-camera browser warmup and macOS WebKit timing/FrameWriter fixes in vendored Vidtk PR #33 (76c0902, 13/13 CI green), fixed WebKit Commits sidebar scrollTop reset in git-panel.js with regression test, fixed Pulls state=all cohort prewarming in warm-pulls.mjs, filmed and verified all 4 macOS demos 40/40 green (10/10 each, 0 busy states), republished main hero demo set b46005626ca4 (4.5 MB WebP) to README.md, passed make verify and refreshed guided reviews on both PRs.
