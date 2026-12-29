@@ -191,10 +191,14 @@ Split the Pydantic models into two layers so future full themes compose on top c
      `opsz 16`, weight `400` — automatically drives `--font-sans-ex-height` and
      `--doc-char-advance`).
    - `sizes`: UI and document type-scale knobs (`body_px`, `nav_px`, `ui_small_px`,
-     `page_title_px`, `doc_body_px`, `prose_line_height`, `mono_block_px`,
-     `inline_code_scale`, `code_block_scale`; `prose_line_height` defaults to `1.5` and
-     binds `--kpress-line-height-normal` across `.kpress` and prose surfaces so taller
-     x-height faces and wrapped inline `<code>` boxes keep clean vertical clearance).
+     `label_caps_scale`, `page_title_px`, `doc_body_px`, `prose_line_height`,
+     `mono_block_px`, `inline_code_scale`, `code_block_scale`; `label_caps_scale`
+     defaults to `1.0` and drives `--label-caps-scale` so `--label-font-size` normalizes
+     all-caps weighted labels — nav tabs, section bars, table headers, and KPress
+     eyebrow titles — to uniform visual cap height across sans faces;
+     `prose_line_height` defaults to `1.5` and binds `--kpress-line-height-normal`
+     across `.kpress` and prose surfaces so taller x-height faces and wrapped inline
+     `<code>` boxes keep clean vertical clearance).
    - `weights`: Unified 9-rung Metabrowser + KPress numeric weight vocabulary
      (`100–900`): `sans_light` (KPress TOC sub-levels), `sans_regular` (UI and
      `.chrome-prose`), `sans_medium` (chips, ages, TOC level 1, H3/H4 default),
