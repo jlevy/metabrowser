@@ -99,8 +99,8 @@ Do not install a second KPress beside it or override it with a workspace source.
 No Node.js, npm, or database is needed to run Metabrowser.
 
 Check the installation before adding GitHub access or the Mac app, and optionally warm
-the local font cache so curated font themes (`kpress`, `hyperlegible`, `noto`, `public`,
-`hanken`, and `plex`) render offline from disk:
+the local font cache so curated font themes (`kpress`, `public`, `hanken`,
+`hyperlegible`, `noto`, and `plex`) render offline from disk:
 
 ```shell
 metab --version
