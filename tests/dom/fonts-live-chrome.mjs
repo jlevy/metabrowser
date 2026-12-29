@@ -47,7 +47,7 @@ async function main() {
       }
     });
 
-    // 1. Default load -> KPress active, dropdown has all 7 curated fontsets, 3-line summary,
+    // 1. Default load -> Public active, dropdown has all 7 curated fontsets, 3-line summary,
     //    matching chooser sizes in the gear menu, and zero external requests.
     await browser.send("Page.navigate", { url: `${base}/view/doc.md` });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
@@ -99,7 +99,7 @@ async function main() {
       };
     })()`);
 
-    assert.equal(initial.appFont, "kpress", "default fontset remains kpress");
+    assert.equal(initial.appFont, "public", "default fontset is public");
     assert.equal(initial.rowLabel, "Fontset", "Settings chooser is labeled Fontset");
     assert.deepEqual(
       initial.options.slice(0, 7),
@@ -114,18 +114,18 @@ async function main() {
       ],
       "dropdown exposes KPress, Public, Hanken, Hyperlegible, Noto, Plex, and System in order",
     );
-    assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
-    assert.equal(initial.weightMedium, "500");
-    assert.equal(initial.labelCapsScale, "1");
+    assert(initial.cssHref.startsWith("/api/fonts/fontsets/public.css?v="), initial.cssHref);
+    assert.equal(initial.weightMedium, "550");
+    assert.equal(initial.labelCapsScale, "0.91");
     assert(
-      Math.abs(initial.tabLabelFontSize - 12) < 0.1,
-      `KPress all-caps label should be 12px, got ${initial.tabLabelFontSize}`,
+      Math.abs(initial.tabLabelFontSize - 10.92) < 0.1,
+      `Public all-caps label should scale to ~10.92px (12 * 0.91), got ${initial.tabLabelFontSize}`,
     );
-    assert.equal(initial.kpressLineHeight, "1.5");
+    assert.equal(initial.kpressLineHeight, "1.58");
     assert.deepEqual(initial.details, {
-      sans: "Source Sans 3",
-      serif: "PT Serif",
-      mono: "SF Mono (system)",
+      sans: "Public Sans (0–9: Arimo 105.1%)",
+      serif: "Gelasio (103.4%)",
+      mono: "Google Sans Code (98.8%)",
     });
     assert(initial.fontSelectWidth > 0, "gear menu choosers are visible");
     assert(

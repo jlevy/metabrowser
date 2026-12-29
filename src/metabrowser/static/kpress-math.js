@@ -440,7 +440,7 @@ async function syncFontsetMathProfile(runtime, generation) {
   }
 
   const root = document.documentElement;
-  const fontId = root.getAttribute("data-app-font") || "kpress";
+  const fontId = root.getAttribute("data-app-font") || "public";
   const meta = window.METABROWSER_SETTINGS?.FONTSETS?.[fontId];
   const isSystem = meta?.delivery === "system" || fontId === "system";
 

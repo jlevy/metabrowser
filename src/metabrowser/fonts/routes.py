@@ -101,7 +101,7 @@ def shell_font_bootstrap(
     active = by_id.get(cookie_value or "") or by_id[DEFAULT_FONTSET_ID]
 
     preload_href = _first_sans_normal_blob(active)
-    if preload_href is None and active.id == DEFAULT_FONTSET_ID and kpress_default_sans_url:
+    if preload_href is None and active.id == "kpress" and kpress_default_sans_url:
         # KPress falls back offline to KPress's bundled same-origin Source Sans 3.
         preload_href = kpress_default_sans_url
 

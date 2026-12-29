@@ -74,7 +74,7 @@ def test_fontsets_css_live_reload_and_etag_304(
     listing = client.get("/api/fonts/fontsets")
     assert listing.status_code == 200
     body = listing.json()
-    assert body["default"] == "kpress"
+    assert body["default"] == "public"
     assert [item["id"] for item in body["fontsets"]][:7] == [
         "kpress",
         "public",

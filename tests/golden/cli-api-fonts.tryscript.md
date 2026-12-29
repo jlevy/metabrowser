@@ -34,7 +34,7 @@ $ python3 -c 'import json; lines=open("fontsets.out").read().splitlines(); print
 api: /api/fonts/fontsets
 status: 200
 {
-  "default": "kpress",
+  "default": "public",
   "ids": [
     "kpress",
     "public",
