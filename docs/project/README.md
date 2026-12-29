@@ -103,15 +103,18 @@ Implementation, review, and measurement work currently tracked.
 
 - [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
   approved plan (`mb-o1k5`, decisions `D1`–`D10` resolved) starting with Phase 0
-  prerequisites (eliminating inline status text such as `"Refreshing…"` with an
-  AST-backed `test_loading_states.py` gate, and unifying Issue and Pull Request
+  prerequisites (0A: eliminating inline status text such as `"Refreshing…"` with an
+  AST-backed `test_loading_states.py` gate; 0B: unifying Issue and Pull Request
   presentation, avatar-only compact nav rows, semantic review verdicts, and comment
-  icon/tally cues across nav, overview, detail headers, and events), followed by
-  upgrading `/api/updates`, the root `Activity` (`Y`) tab, and Overview’s
-  `Recent Activity` panel with a verb-first event taxonomy, deterministic higher-level
-  event subsumption with pre-collapsed `Associated events` disclosures, virtualized
-  infinite scrolling with snapshot-anchored multi-span cursors, and milestone-focused
-  Overview highlights
+  icon/tally cues across nav, overview, detail headers, and events; 0C: replacing manual
+  `"Show more"` / `"Load more"` pagination buttons—including the Network Events
+  dropdown, `/pulls`, `/issues`, Issues sidebar, Contributors, and Agent sessions—with a
+  shared `mb.mountInfiniteScrollSentinel` primitive, static gate, and top-level
+  Principles 7–9 in `docs/design-system.md`), followed by upgrading `/api/updates`, the
+  root `Activity` (`Y`) tab, and Overview’s `Recent Activity` panel with a verb-first
+  event taxonomy, deterministic higher-level event subsumption with pre-collapsed
+  `Associated events` disclosures, virtualized infinite scrolling with snapshot-anchored
+  multi-span cursors, and milestone-focused Overview highlights
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role

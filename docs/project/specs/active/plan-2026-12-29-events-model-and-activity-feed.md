@@ -8,9 +8,10 @@
 
 ## Overview
 
-This plan sequences two foundational design-system and presentation cleanups ahead of
-upgrading Metabrowser’s repository Events model, `Activity` / `Events` tab, and
-Repository Overview panel:
+This plan sequences three foundational design-system and presentation cleanups (Phase
+0A, 0B, and 0C) ahead of upgrading Metabrowser’s repository Events model, `Activity`
+(`Y`) tab, and Repository Overview panel, and codifies the underlying rules directly in
+`docs/design-system.md`’s top-level Principles so future work follows them by default:
 
 1. **Phase 0A: Loading states are shapes, not sentences (cleanup and AST enforcement).**
    Inline status text such as `"Refreshing…"` currently appears directly on `/pulls` and
@@ -24,20 +25,36 @@ Repository Overview panel:
    status sentences written onto the page.
    Phase 0A removes every offending visible status string, tightens the SDK helpers, and
    upgrades `tests/test_loading_states.py` from a single-word regex to a TypeScript AST
-   gate so inline status text cannot bypass CI again.
+   and HTML template gate so inline status text cannot bypass CI again.
 2. **Phase 0B: Consistent Issue and Pull Request presentation model across all
    surfaces.** Issues and pull requests each appear across four surfaces: the narrow
    navigation column (compact head), the `/issues` and `/pulls` overview lists, the full
-   `/issue/<N>` and `/pull/<N>` page header and sticky bar, and the Events/Activity
-   feed. Because four separate ad-hoc renderers build these surfaces, important cues such
-   as the comment icon and tally diverge: Issues show a chat icon and count in the nav
-   column and overview list (only when `> 0`) but iconless plain text (`· 5 comments`)
-   on the detail page header and sticky bar, while Pull Requests show the chat icon and
-   count on `/pulls` overview but omit comment counts completely from the Pulls nav
-   column and `/pull/<N>` header even though `comments_count` is already indexed in
-   SQLite. Phase 0B introduces one canonical entity-presentation module and shared
-   comment-tally primitive so every rendering density stays consistent by construction.
-3. **Phases 1–3: Structured Events model, deterministic subsumption, infinite scrolling,
+   `/issue/<N>` and `/pull/<N>` page header and sticky bar, and the Activity feed.
+   Because four separate ad-hoc renderers build these surfaces, important cues such as
+   the comment icon and tally diverge: Issues show a chat icon and count in the nav
+   column and overview list (only when `> 0`) alongside the author’s full name, and
+   iconless plain text (`· 5 comments`) on the detail page header and sticky bar, while
+   Pull Requests show the chat icon and count on `/pulls` overview but omit comment
+   counts completely from the Pulls nav column and `/pull/<N>` header even though
+   `comments_count` is already indexed in SQLite.
+   Phase 0B introduces one canonical entity-presentation module and shared comment-tally
+   primitive so every rendering density stays consistent by construction.
+3. **Phase 0C: Automatic scroll-driven pagination across all scrollable lists, feeds,
+   and dropdowns (plus core Design Principles update).** Manual `"Show more"` and
+   `"Load more"` buttons still interrupt scrolling in six paginated lists—including the
+   **Network Events** dropdown (`event-log-views.js`, mounted by the Cloud Status
+   popover in `health-status.js`), the full Event Log timeline, the `/pulls` and
+   `/issues` overview pages (`github-list-chrome.js`), the Issues sidebar
+   (`issues-panel.js`), the Contributors directory (`contributors-view.js`), Agent
+   session logs (`agents/session.js`), and the expanded Releases list
+   (`pulse-view.js`)—in addition to the Activity feed (`activity-view.js`, upgraded in
+   Phase 2). Phase 0C adds a shared SDK infinite-scroll sentinel helper
+   (`mb.mountInfiniteScrollSentinel`), converts all remaining manual-pagination lists to
+   automatic scroll-triggered loading, adds a structural test gate banning manual
+   list-pagination buttons outside huge-file raw partial-content bounds, and elevates
+   all three Phase 0 rules into `docs/design-system.md`’s top-level **Principles**
+   section.
+4. **Phases 1–3: Structured Events model, deterministic subsumption, infinite scrolling,
    and high-signal Overview highlights.** Metabrowser already composes local Git history
    and cached GitHub data into `/api/updates`, powering the root `Activity` (`Y`) tab
    and Repository Overview’s `Recent Activity` panel, but four structural defects limit
@@ -81,8 +98,15 @@ All design decisions across Phase 0 and Phases 1–3 are resolved and recorded i
 - **Unify Issue and Pull Request presentation across all densities (Phase 0B).** Build
   one shared presentation model and `renderCommentTally` primitive covering the narrow
   nav head, `/issues` and `/pulls` overview wide rows, `/issue/<N>` and `/pull/<N>`
-  headers and sticky bars, and Activity/Events rows, pinned by structural parity tests
-  so comment icons, tallies, state badges, and label placement stay aligned everywhere.
+  headers and sticky bars, and Activity rows, pinned by structural parity tests so
+  comment icons, tallies, state badges, and label placement stay aligned everywhere.
+- **Replace manual `"Show more"` / `"Load more"` pagination buttons with automatic
+  scroll-driven fetching and codify the core principles (Phase 0C).** Provide one shared
+  SDK scroll-sentinel helper (`mb.mountInfiniteScrollSentinel`), convert the Network
+  Events dropdown / Event Log, `/pulls` and `/issues` overview pages, Issues sidebar,
+  Contributors directory, Agent session logs, and expanded Pulse releases list to
+  auto-fetch on scroll, enforce the rule via static gate, and add Principles 7–9 to
+  `docs/design-system.md`.
 - **Deliver true virtualized infinite scrolling (Phases 1–2).** Replace the
   `"Showing 50 items"` manual stop on the Activity/Events tab with automatic
   `IntersectionObserver` infinite scrolling on `#preview-pane` and `windowed: true`
@@ -217,6 +241,23 @@ counts and metadata feel inconsistent today:
 | **Detail page header (`/issue/<N>`, `/pull/<N>`)** | `issue-page.js`: `stateRow` appends plain text `· 5 comments` (**no chat icon**); sticky bar shows plain `"5 comments"` (**no chat icon**). | `pull-page.js`: Header and sticky bar show **no comment icon or count at all** (counts appear only as plain numbers on tab buttons below). | Neither detail page uses the shared chat-icon comment tally; Pull Requests omit the comment count from the header completely. |
 | **Events / Activity and Overview rows** | `activity-view.js` and `pulse-digest-rows.js`: no comment icon or tally on issue rows; plain text `"3 comments"` on clumped comment updates. | Same: no comment icon or tally on PR rows. | Events and Overview do not reuse the shared comment-tally primitive. |
 
+### Audit of Manual Pagination (`"Show more"` / `"Load more"`) Buttons Across Lists
+
+Auditing every `"Show more"` and `"Load more"` control across `src/metabrowser/static/`
+and `src/metabrowser/builtin_plugins/` separated scrollable lists and event streams from
+raw huge-file safety caps:
+
+| Surface | File and Line | Current Control | Classification and Target |
+| --- | --- | --- | --- |
+| **Network Events dropdown and Event Log timeline** | `event_log/event-log-views.js:1240` (mounted in `health-status.js:3737`) | `Show more (<N> left)` button | **Convert (Phase 0C):** mount `mb.mountInfiniteScrollSentinel` on the popover/pane scroller for top-level timeline paging (`line.parent === null`) so scrolling fetches older spans automatically; show `createLoadingProgress("updating", ...)` while fetching and `Retry` only on failure. |
+| **`/pulls` and `/issues` overview pages** | `github/github-list-chrome.js:460` | `Load more pull requests` / `Load more issues` button | **Convert (Phase 0C):** replace manual footer button in `createListPageShell` with `mb.mountInfiniteScrollSentinel` on `#preview-pane`. |
+| **Issues sidebar** | `github/issues-panel.js:1152` | `Load more` button | **Convert (Phase 0C):** replace with `mb.mountInfiniteScrollSentinel` matching `pulls-panel.js`’s automatic scroll loading. |
+| **Contributors directory** | `folder/contributors-view.js:561` | `Load more` button | **Convert (Phase 0C):** replace pagination button with `mb.mountInfiniteScrollSentinel` on `#preview-pane`. |
+| **Agent session event stream** | `agents/session.js:249` | `Load more events` button | **Convert (Phase 0C):** replace `.agents-more` button with `mb.mountInfiniteScrollSentinel`. |
+| **Repository Pulse expanded Releases list** | `folder/pulse-view.js:1938` | `Load more` button | **Convert (Phase 0C):** keep compact Band-2 preview expansion (`Show all`) as a deliberate section toggle, and once expanded, auto-fetch subsequent release pages via `mb.mountInfiniteScrollSentinel`. |
+| **Activity feed** | `folder/activity-view.js:718` | `Showing 50 items` and `Load more` button | **Convert (Phase 2):** virtualized `windowed: true` list with `mb.mountInfiniteScrollSentinel`, `anchored_now`, and `v2` multi-span cursors. |
+| **Huge single-file raw partial-content chunks** | `static/plugin-sdk-views.js:2822` (`.metabrowser-load-more` used by `app.js`, `source-append.js`, `bytes-view.js`, `structured-node-table.js`) | `Load more` partial-content safety cap | **Named Exception:** explicitly bounds unbounded raw-file byte decoding (e.g., 500 MB binaries or minified logs) per `docs/design-system.md` partial-content notice rules. |
+
 ### Audit of Current Activity and Events Implementation
 
 Every gap below was verified directly in `src/metabrowser/updates/`,
@@ -239,25 +280,49 @@ Every gap below was verified directly in `src/metabrowser/updates/`,
 
 ## Design
 
-### Guiding Principle: Honest Progressive Disclosure of Git and GitHub Objects
+### Core Design Principles Update (`docs/design-system.md`)
 
-Every surface in this plan follows one modeling rule: **stay faithful to how Git and
-GitHub actually work, never fabricate artificial abstractions or hide underlying
-objects, yet expose each level of detail only where the reader has space and intent to
-inspect it.**
+`docs/design-system.md` currently opens with six top-level principles (selected item is
+primary; color has one meaning; text remains selectable; large content degrades
+gracefully; light and dark themes share semantics; everything is effortlessly fast).
+None of those six explicitly forbids manual `"Show more"` pagination, inline
+`"Refreshing…"` prose, or divergent cross-density entity renderers, which is why each
+issue had to be caught by hand.
 
-- **At glance densities (nav column, `/issues` and `/pulls` overview rows, Repository
-  Overview, default `Activity` feed):** present the highest-signal summary facts cleanly
-  without dumping low-level plumbing into tight rows—avatar-only profile icons with
-  `[💬 N]` discussion tallies, semantic review verdicts rather than inflated wrapper
-  counts, and Tier-1 workflow milestones leading the feed.
-- **At inspection densities (tooltips, expanded `Associated events`, lower-level filter
-  chips, `"Raw"` mode, and full `/issue/<N>` and `/pull/<N>` detail pages):** expose
-  every real underlying Git and GitHub object type without data loss—exact
-  `IssueComment` vs. formal `Review` vs.
-  inline `ReviewComment` breakdown in PR tooltips and tabs, individual per-reviewer
-  verdicts in the `Reviewers` rail, and every linked merge commit, tag ref, branch
-  creation/deletion, and stack member PR with provenance links.
+Phase 0 promotes three companion principles directly into `docs/design-system.md`’s
+top-level **Principles** list—each paired with its enforcing `make verify` gate so
+future contributors and agents never need to be reminded:
+
+- **Principle 7: Never make the user click for the obvious.** When the reader’s intent
+  is already clear—watching a live view receive new data or scrolling toward the end of
+  a list, feed, table, or dropdown—fetch and update automatically in place without
+  `"Show more"`, `"Load more"`, or `"New rows"` buttons.
+  Reserve explicit buttons strictly for real resource bounds (raw huge-file
+  partial-content chunks), explicit user pins or pauses, and error `Retry`. *(Enforced
+  by `test_live_updates_follow_automatically_by_construction` and
+  `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`.)*
+- **Principle 8: States are shapes, never status prose.** Transient waiting and
+  refreshing use quiet periods (`--loading-state-delay`), breathing placeholders,
+  breathing existing factual content, or one delayed neutral spinner
+  (`createLoadingProgress`)—never `"Loading…"`, `"Refreshing…"`, `"Fetching…"`,
+  `"Checking…"`, or bare `"Scanning…"` text painted onto the page.
+  Visible words beside a spinner are reserved strictly for measured numeric progress
+  (`"~1,200 files scanned"`, `"34 of 120 checked"`). *(Enforced by the TypeScript AST
+  and HTML template gate in `tests/test_loading_states.py`.)*
+- **Principle 9: Reflect the true underlying model consistently at every density.** Stay
+  faithful to how Git and GitHub actually work: never fabricate artificial abstractions
+  or hide underlying objects, yet expose each level of detail only where the reader has
+  space and intent to inspect it.
+  Every domain object (file, commit, branch, tag, issue, pull request, review, comment,
+  stack, release) keeps one canonical visual vocabulary across compact nav rows,
+  overview lists, detail headers, and activity feeds—showing high-signal cues at glance
+  densities (avatar-only icons with `[💬 N]` tallies, semantic review verdicts instead of
+  noisy wrapper counts, Tier-1 milestone events) while always letting the reader inspect
+  every real underlying Git and GitHub object type at inspection densities (constituent
+  tooltips, expanded `Associated events`, lower-level filter chips, `"Raw"` mode, and
+  full detail pages) without data loss.
+  *(Enforced by `tests/test_github_entity_presentation.py` and single-source verb parity
+  tests.)*
 
 ### Phase 0A: Loading States Are Shapes, Not Sentences (Structural Gate)
 
@@ -443,6 +508,64 @@ A dedicated structural contract test (`tests/test_github_entity_presentation.py`
 DOM session assertions) feeds a fixture Issue and Pull Request into all four surface
 builders and asserts that `.github-comment-count` with the `message-square` SVG glyph
 and matching formatted numeral appears in every surface.
+
+### Phase 0C: Automatic Scroll-Driven Pagination (SDK Primitive and Gate)
+
+Phase 0C pairs a new **`### Automatic Scroll-Driven Pagination`** section right beside
+`### Automatic Live Updates` in `docs/design-system.md` with one shared SDK primitive so
+every scrollable list, feed, and dropdown gets seamless automatic paging by
+construction:
+
+1. **Shared SDK helper `mb.mountInfiniteScrollSentinel(host, options)` in
+   `src/metabrowser/static/plugin-sdk-views.js`:**
+   - Inputs:
+     `{ scroller, label, canLoadMore, isLoading, hasError, onLoadMore, onRetry, rootMargin, signal }`
+     (defaulting `rootMargin` to `"0px 0px 400px 0px"` on full panes and
+     `"0px 0px 160px 0px"` inside compact popovers such as the Cloud Status Network
+     Events dropdown).
+   - Mounts a lightweight sentinel element inside `host` observed by an
+     `IntersectionObserver` rooted at `scroller` (falling back gracefully when a test
+     environment lacks `IntersectionObserver`).
+   - Whenever the sentinel enters the lookahead band and
+     `canLoadMore() && !isLoading() && !hasError()`, invokes `onLoadMore()` and
+     re-checks after each append if the rendered items still do not overflow `scroller`
+     (so short initial pages on tall monitors fill automatically without stranding the
+     reader).
+   - Paints only Phase-0A-compliant chrome: a persistent
+     `mb.createLoadingProgress("updating", label)` delayed neutral spinner while
+     fetching, an inline error notice with explicit `Retry` button when `hasError()` is
+     true (pausing automatic retries until clicked), and nothing when `canLoadMore()` is
+     false.
+   - Cleans up its observer and listeners on `signal.abort()` / `dispose()`.
+2. **Convert all six remaining manual-pagination list surfaces (plus Activity in Phase
+   2):**
+   - **Network Events dropdown and Event Log (`event_log/event-log-views.js`):** replace
+     the top-level `Show more (<N> left)` button (`line.parent === null`) with
+     `mb.mountInfiniteScrollSentinel` attached to the active scroll container (the Cloud
+     Status popover body in compact mode, or `#preview-pane` in the standalone Event Log
+     page). Nested child-span continuations (`line.parent !== null`) inside an expanded
+     parent span auto-load when scrolled into view as well (or expand cleanly inline
+     without asking the user to click a top-level pagination button).
+   - **`/pulls` and `/issues` overview pages (`github/github-list-chrome.js`):** replace
+     the footer `Load more pull requests` / `Load more issues` button in
+     `createListPageShell` with `mb.mountInfiniteScrollSentinel` on `#preview-pane`.
+   - **Issues sidebar (`github/issues-panel.js`):** replace the manual `Load more`
+     button with `mb.mountInfiniteScrollSentinel` on the sidebar scroller, matching
+     `pulls-panel.js`.
+   - **Contributors directory (`folder/contributors-view.js`):** replace the manual
+     `Load more` button with `mb.mountInfiniteScrollSentinel` on `#preview-pane`.
+   - **Agent session log (`agents/session.js`):** replace `Load more events` with
+     `mb.mountInfiniteScrollSentinel` on `#preview-pane`.
+   - **Pulse Releases list (`folder/pulse-view.js`):** keep the collapsed Band-2 preview
+     toggle (`Show all`) as a section expansion, and replace the subsequent paginated
+     `Load more` button with `mb.mountInfiniteScrollSentinel`.
+3. **Structural enforcement gate (`test_no_manual_pagination_buttons_in_lists` in
+   `tests/test_design_vocabulary.py`):**
+   - Scans shipped browser JavaScript and HTML templates via the TypeScript AST literal
+     extractor (`tests/dom/reader-message-literals.mjs`) and fails CI if any
+     `"Show more"` or `"Load more"` button copy appears outside the single documented
+     huge-file raw partial-content helper (`static/plugin-sdk-views.js`
+     `.metabrowser-load-more`).
 
 ### First-Principles Event Taxonomy and Verb Grammar (Phases 1–3)
 
@@ -839,6 +962,7 @@ high-signal milestone digest:
 | --- | --- | --- |
 | **Phase 0A: Loading compliance and AST gate** | `tests/test_loading_states.py`, `tests/dom/reader-message-literals.mjs`, `static/plugin-sdk-views.js`, `static/app.js`, `static/revision-ages.js`, `static/source-freshness.js`, `static/search-palette.js`, `static/health-status.js`, `github/github-list-chrome.js`, `github/issue-page.js`, `github/issues-panel.js`, `github/pull-page.js`, `github/pull-files-view.js`, `agents/home.js`, `agents/home-model.js`, `agents/session.js`, `docs/design-system.md` | Replace all visible inline loading/refreshing/fetching status text with design-system shapes or breathing factual content; narrow `renderIndexProgress` and `treeLazyLoadingHtml`; enforce zero visible progressive-status text via TypeScript AST gate. |
 | **Phase 0B: Unified Issue and PR presentation** | `github/entity-presentation.js` *(new)*, `github/github-list-chrome.js`, `github/issues-panel.js`, `github/issues-page.js`, `github/issue-page.js`, `github/pulls-panel.js`, `github/pulls-page.js`, `github/pull-page.js`, `github/styles.css`, `tests/test_github_entity_presentation.py` *(new)*, `docs/design-system.md` | Single canonical `GitHubEntityDescriptor`, unified `pullCommentsCount`, shared `renderCommentTally` (Lucide `message-square` glyph and tabular numeral), consistent 4-density rendering (nav head, overview row, detail header and sticky bar, events row), and structural parity tests. |
+| **Phase 0C: Automatic scroll pagination and principles** | `static/plugin-sdk-views.js`, `static/types.d.ts`, `event_log/event-log-views.js`, `github/github-list-chrome.js`, `github/issues-panel.js`, `folder/contributors-view.js`, `agents/session.js`, `folder/pulse-view.js`, `tests/test_design_vocabulary.py`, `docs/design-system.md` | Shared `mb.mountInfiniteScrollSentinel` SDK primitive, conversion of all six remaining manual `"Show more"` / `"Load more"` lists (starting with Network Events dropdown / Event Log), AST gate banning manual list-pagination buttons, and top-level Principles 7–9 in `docs/design-system.md`. |
 | **Wire models and verb table** | `src/metabrowser/updates/models.py`, `src/metabrowser/updates/verbs.py` *(new)*, `src/metabrowser/updates/registry.py` | Extend `CANONICAL_UPDATE_KINDS` (`stack-merged`, `stack-opened`, `ready-for-review`); add `EventTier`, `EventRow.associated`, `associated_count`, `associated_truncated`, `tier`, `verb`, `UpdatesResponse.anchored_now`, `raw_counts_by_kind`; add pairing fields on `UpdateChange`. |
 | **Subsumption and multi-span paging** | `src/metabrowser/updates/subsumption.py` *(new)*, `src/metabrowser/updates/clump.py`, `src/metabrowser/updates/composer.py`, `src/metabrowser/updates/sources.py`, `src/metabrowser/updates/routes.py` | Pure deterministic R1–R6 subsumption engine; `grouped=1\|0` query parameter; `v2` span-continuation cursor for multi-span `CommitsUpdateSource` paging past `UPDATES_COMMITS_CAP`; `anchored_now` response field; `/api/updates/item` resolution for expanded `associated` events on `EventRow`. |
 | **GitHub update sources** | `src/metabrowser/builtin_plugins/github/activity.py` | Normalize `PullRequestReviewCommentEvent` and `PullRequestEvent` `ready_for_review`; enrich `IssuesUpdateSource` `issue-closed` closer actor from `IssuesEvent`; enable `include_stacks=True` in `_SharedUpdatesSnapshot`; remove baked-in verbs from emitted `title` strings. |
@@ -894,7 +1018,7 @@ high-signal milestone digest:
 Work is organized into four focused, independently reviewable phases, starting with
 Phase 0 prerequisites before the Events model changes.
 
-### Phase 0: Prerequisite Design-System Loading Gate and Unified Issue/PR Presentation
+### Phase 0: Prerequisite Design-System Principles, Loading Gate, Unified Issue/PR Presentation, and Automatic Scroll Pagination
 
 - [ ] **Phase 0A: Loading-state cleanup and AST gate**
   - [ ] Fix `/pulls` and `/issues` overview headers (`github-list-chrome.js:632`) to
@@ -910,28 +1034,49 @@ Phase 0 prerequisites before the Events model changes.
     `treeLazyLoadingHtml`.
   - [ ] Upgrade `tests/test_loading_states.py` and
     `tests/dom/reader-message-literals.mjs` to AST-scan all progressive status verbs in
-    visible text sinks with an empty debt allowlist (`{}`) and negative probes.
-  - [ ] Clarify `docs/design-system.md` (“Loading States Are Shapes, Not Sentences” and
-    “Refreshing Content”) so synthetic `"Refreshing…"` text is explicitly forbidden and
-    the AST gate is documented alongside the rule.
+    visible text sinks across JS and HTML templates with an empty debt allowlist (`{}`)
+    and negative probes.
+  - [ ] Add Principles 7–9 to `docs/design-system.md`’s top-level **Principles** list
+    and clarify “Loading States Are Shapes, Not Sentences” and “Refreshing Content” so
+    synthetic `"Refreshing…"` text is explicitly forbidden and the AST gate is cited.
 - [ ] **Phase 0B: Canonical Issue and Pull Request presentation model**
   - [ ] Create `src/metabrowser/builtin_plugins/github/entity-presentation.js` defining
     `GitHubEntityDescriptor`, `pullCommentsCount`, and the shared `renderCommentTally`
     primitive (Lucide `message-square` glyph, tabular numeral, optical centerline
-    alignment, accessible name and tooltip).
+    alignment, accessible name, and constituent breakdown tooltip on `/pull/<N>`).
   - [ ] Update `issues-panel.js` and `pulls-panel.js` compact nav rows so both show
     **only the author’s profile icon (avatar)**—not their full name—followed immediately
-    by `[💬 N]` (using already-indexed `comments_count`), keeping the author’s full name
-    in tooltips, accessible names, Overview wide rows, and full detail pages.
+    by `[💬 N]` (hidden when `0`, using already-indexed `comments_count`), keeping the
+    author’s full name in tooltips, accessible names, Overview wide rows, and full
+    detail pages.
   - [ ] Align `issues-page.js` and `pulls-page.js` overview wide rows onto the shared
-    entity descriptor and `renderCommentTally`.
+    entity descriptor and `renderCommentTally` (keeping semantic review verdicts and no
+    raw `len(reviews)` count).
   - [ ] Update `issue-page.js` and `pull-page.js` detail headers and sticky scroll bars
-    to share one unified header layout carrying `[💬 N]` (with chat icon and smooth
-    conversation anchor), retiring iconless `· N comments` prose on issues and adding
-    the missing comment tally on pull requests.
+    to share one unified header layout carrying `[💬 N comments]` (always shown,
+    including `[💬 0 comments]`, with chat icon and smooth conversation anchor) on full
+    headers and compact `[💬 N]` (hidden when `0`) on sticky bars.
   - [ ] Add `tests/test_github_entity_presentation.py`, update browserless DOM sessions
     and Chrome layout tests, and document the 4-density Issue/PR presentation contract
     in `docs/design-system.md` and `arch-plugin-github-interface.md`.
+- [ ] **Phase 0C: Automatic scroll-driven pagination across lists and dropdowns**
+  - [ ] Add `mb.mountInfiniteScrollSentinel` to `static/plugin-sdk-views.js` (and
+    `static/types.d.ts`) with `IntersectionObserver` lookahead, short-viewport refill,
+    Phase-0A neutral spinner, error `Retry` pause, and `AbortSignal` cleanup.
+  - [ ] Convert Network Events dropdown and Event Log timeline
+    (`event_log/event-log-views.js`) from `Show more (<N> left)` to automatic
+    scroll-driven fetching in both compact popover and full-page modes.
+  - [ ] Convert `/pulls` and `/issues` overview pages (`github/github-list-chrome.js`),
+    Issues sidebar (`github/issues-panel.js`), Contributors directory
+    (`folder/contributors-view.js`), Agent session log (`agents/session.js`), and
+    expanded Pulse Releases list (`folder/pulse-view.js`) to
+    `mb.mountInfiniteScrollSentinel`.
+  - [ ] Add `### Automatic Scroll-Driven Pagination` right beside
+    `### Automatic Live Updates` in `docs/design-system.md` and enforce it with
+    `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`
+    (allowing only the bounded huge-file raw partial-content exception in
+    `static/plugin-sdk-views.js`), plus DOM and Chrome scroll-paging tests for the
+    Network Events popover and converted lists.
 
 ### Phase 1: Structured Events Model, Signal Enrichment, and Subsumption Engine
 
@@ -1050,6 +1195,16 @@ Phase 0 prerequisites before the Events model changes.
     past 50 items with bounded virtualized DOM node counts, zero scroll jump when
     expanding `"Associated events"`, zero horizontal overflow on wide and narrow panes,
     preserved avatar `<img>` identity, and AA contrast in light and dark themes.
+- **Automatic scroll-pagination gate (`tests/test_design_vocabulary.py` and DOM/Chrome
+  sessions):**
+  - `test_no_manual_pagination_buttons_in_lists` verifies zero `"Show more"` /
+    `"Load more"` buttons exist across shipped browser scripts and templates outside the
+    bounded huge-file partial-content exception (`.metabrowser-load-more` in
+    `static/plugin-sdk-views.js`).
+  - Behavioral tests for `mb.mountInfiniteScrollSentinel` (lookahead trigger,
+    short-viewport refill, error `Retry` pause, disposal) and scroll-triggered loading
+    in the Network Events popover (`event-log-views.js`), `/pulls`, `/issues`, Issues
+    sidebar, Contributors, Agent session log, and expanded Pulse releases.
 - **Full repository gate:** `make verify` (formatting, Ruff, BasedPyright, Biome, strict
   `tsconfig.json`, `check_parity`, `public_hygiene`, full test suite, audits, and
   installed-wheel smoke tests).
