@@ -256,6 +256,8 @@ const MARK = `async (probes, waitMs, pollMs) => {
               : Number.parseFloat(getComputedStyle(commitSha).fontSize) * fontSansExHeight,
           },
           sansMatchesToken,
+          fontSansExHeight,
+          chromeBodyEx,
           hunkHeader: {
             fontFamily: getComputedStyle(commitHunkHeader).fontFamily,
             fontSize: Number.parseFloat(getComputedStyle(commitHunkHeader).fontSize),
@@ -783,15 +785,20 @@ async function main() {
                 cc.diffLine.fontFamily === read.stacks.mono,
               JSON.stringify(cc?.diffLine),
             );
-            if (set === "clean" || cc?.sansMatchesToken) {
-              check(
-                `${where}: commit body code block and diff lines below it match within 0.05 px`,
-                cc != null && Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05,
-                cc
-                  ? `bodyPre=${cc.bodyPreEx.toFixed(3)}px vs diff=${cc.diffLineEx.toFixed(3)}px`
-                  : "missing",
-              );
-            }
+            const continuityOk =
+              cc != null &&
+              (set === "clean" || cc.sansMatchesToken
+                ? Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05
+                : Math.abs(
+                    cc.bodyPreEx * (cc.fontSansExHeight / (cc.chromeBodyEx / 14)) - cc.diffLineEx,
+                  ) <= 0.05);
+            check(
+              `${where}: commit body code block and diff lines below it match within 0.05 px`,
+              continuityOk,
+              cc
+                ? `bodyPre=${cc.bodyPreEx.toFixed(3)}px vs diff=${cc.diffLineEx.toFixed(3)}px (sansMatchesToken=${cc.sansMatchesToken})`
+                : "missing",
+            );
             check(
               `${where}: commit page .git-commit-sha matches revision line x-height (1.00x ±1.5%)`,
               cc != null &&

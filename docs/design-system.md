@@ -484,10 +484,11 @@ Use the ramp for new size roles.
 Keep KPress’s proportional sizes on its existing base-size hook.
 
 `test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
-`tests/test_prose_faces_chrome.py` verifies optical x-height ratios (`±1.5%`) across all
-four font-set and reading-font combinations for inline code, fenced and 4-space indented
-prose code blocks, KPress tooltips, fallback `.md-body`, chrome notices/details/dialogs,
-standalone chrome blocks, PR commit prose, and commit-to-diff continuity.
+`tests/test_prose_faces_chrome.py` verifies optical x-height ratios within the test’s
+optical tolerance across all four font-set and reading-font combinations for inline
+code, fenced and 4-space indented prose code blocks, KPress tooltips, fallback
+`.md-body`, chrome notices/details/dialogs, standalone chrome blocks, PR commit prose,
+and commit-to-diff continuity.
 `test_every_monospace_rule_declares_an_optical_scale` and
 `test_no_unstyled_pre_class_omits_typography` in `tests/test_design_vocabulary.py`
 enforce statically that every `--font-mono` text rule sets an approved optical scale and

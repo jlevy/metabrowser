@@ -49,7 +49,7 @@ MONO_ALLOWED_SELECTORS = frozenset(
         ":is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block)",
         ":root .kpress-tooltip pre",
         "code.hljs",
-        ".code-block code",
+        "pre.code-block code",
         # A source view's line numbers sit on the code's own lines, so they take the
         # code's face and line box; any other face would drift off the lines.
         ".source-line-numbers",

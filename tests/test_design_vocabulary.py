@@ -4049,7 +4049,12 @@ _FACE_TOKEN = re.compile(r"--kpress-(?:host-)?font-")
 _KPRESS_CLASS = re.compile(r"\.kpress(?:-[\w-]+)?\b")
 # Code elements inside KPress may declare the shared monospace face or inherit it from an
 # enclosing `<pre>` block; prose elements inside KPress never declare a font-family.
-_KPRESS_CODE_SUBJECT = re.compile(r"(?:^|[\s>+~])(?:pre|code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*$")
+_KPRESS_CODE_SUBJECT = re.compile(
+    r"(?:^|[\s>+~])"
+    r"(?:pre|code|kbd|samp|:is\((?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*"
+    r"(?:,\s*(?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*)*\))"
+    r"(?::[\w-]+(?:\([^)]*\))?)*$"
+)
 # The rules on <html> that hold the reading font and the font sets, and the face tokens
 # each declares; every face rule outside them is refused.
 _FACE_ROOTS = {
@@ -6952,24 +6957,24 @@ _MONO_SCALE_EXEMPT = frozenset({("styles.css", ".compression-badge")})
 # Non-vendor browser JS/HTML sources that can construct <pre> elements.
 _PRE_CONSTRUCTION = re.compile(
     r"""<pre\b(?P<html_attrs>[^>]*)>|"""
-    r"""\b(?:createElement|h|element|make)\(\s*["']pre["'](?P<call_rest>[^;]{0,120})""",
+    r"""\b(?:createElement|h|element|make|el)\(\s*["']pre["'](?P<call_rest>[^;]{0,120})""",
     re.DOTALL,
 )
 # Every constructed <pre> in browser JS maps to one of these styled owners:
-# - class name whose stylesheet rule explicitly declares both font-family and font-size
-#   (and font-size-adjust when monospace)
-# - `code-block`, whose `<code>` child is styled by `.code-block code` (leaving `<pre>` at
-#   inherited 14px so unhighlighted `1lh` stays 21px, documented in styles.css)
+# - class name -> stylesheet selector that explicitly declares both font-family and font-size
+#   (for `code-block`, owned by `pre.code-block code` to preserve unhighlighted 1lh and beat
+#   KPress's (0,1,1) `.kpress code` inside frontmatter excerpts)
 # - `log-event-raw` parent rule (`.log-event-raw pre` in agents/agent-log.css)
-_STYLING_PRE_CLASSES = frozenset(
-    {
-        "code-block",
-        "data-literal",
-        "event-log-attrs",
-        "github-commit-body-pre",
-        "github-pull-hunk",
-    }
-)
+_PRE_CLASS_OWNERS = {
+    "code-block": "pre.code-block code",
+    "data-literal": ".data-literal",
+    "event-log-attrs": ".event-log-attrs",
+    "github-commit-body-pre": ".github-commit-body-pre",
+    "github-pull-hunk": ".github-pull-hunk",
+}
+_STYLING_PRE_CLASSES = frozenset(_PRE_CLASS_OWNERS)
+_HTML_CLASS_ATTR = re.compile(r"""\bclass\s*=\s*["']([^"']*)["']""")
+_QUOTED_STRING_ARG = re.compile(r"""["'`]([^"'`]+)["'`]""")
 
 
 def test_every_monospace_rule_declares_an_optical_scale() -> None:
@@ -6982,20 +6987,24 @@ def test_every_monospace_rule_declares_an_optical_scale() -> None:
     offenders: list[str] = []
     seen_mono_rules = 0
     all_rules: dict[tuple[str, str], dict[str, str]] = {}
+    role2_pre_rules: list[tuple[str, str]] = []
+    mono_selectors: set[str] = set()
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
         for selector, declarations in _rules_of(sheet):
-            all_rules[(name, selector)] = declarations
+            norm_selector = " ".join(selector.split())
+            all_rules.setdefault((name, norm_selector), {}).update(declarations)
             family = declarations.get("font-family", "")
             shorthand = declarations.get("font", "")
             uses_mono = "--font-mono" in family or "--font-mono" in shorthand
-            if not uses_mono or (name, selector) in _MONO_SCALE_EXEMPT:
+            if not uses_mono or (name, norm_selector) in _MONO_SCALE_EXEMPT:
                 continue
             seen_mono_rules += 1
+            mono_selectors.add(norm_selector)
             adjust = declarations.get("font-size-adjust")
             if adjust not in _APPROVED_MONO_ADJUST_VALUES:
                 offenders.append(
-                    f"{name}: {selector} declares --font-mono without an approved "
+                    f"{name}: {norm_selector} declares --font-mono without an approved "
                     f"font-size-adjust (got {adjust!r})"
                 )
                 continue
@@ -7005,46 +7014,52 @@ def test_every_monospace_rule_declares_an_optical_scale() -> None:
                 and size != "var(--mono-block-font-size)"
             ):
                 offenders.append(
-                    f"{name}: {selector} uses --mono-block-font-size-adjust without "
+                    f"{name}: {norm_selector} uses --mono-block-font-size-adjust without "
                     f"font-size: var(--mono-block-font-size) (got {size!r})"
                 )
             elif adjust in {
                 "var(--inline-code-x-height-ratio, none)",
                 "var(--inline-code-x-height-ratio)",
-            } and size not in {
-                "var(--inline-code-font-size, inherit)",
-                "var(--inline-code-font-size)",
-                "var(--code-block-font-size, inherit)",
-                "var(--code-block-font-size)",
             }:
-                offenders.append(
-                    f"{name}: {selector} uses --inline-code-x-height-ratio without an "
-                    f"optical size token (got {size!r})"
-                )
+                if size not in {
+                    "var(--inline-code-font-size, inherit)",
+                    "var(--inline-code-font-size)",
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    offenders.append(
+                        f"{name}: {norm_selector} uses --inline-code-x-height-ratio without an "
+                        f"optical size token (got {size!r})"
+                    )
+                elif size in {
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    role2_pre_rules.append((name, norm_selector))
     assert seen_mono_rules >= 15, f"expected at least 15 monospace rules, saw {seen_mono_rules}"
     assert not offenders, "\n  ".join(["unscaled monospace rules:", *offenders])
 
-    # Prose <pre><code> companion rules must reset font-family, font-size, and
-    # font-size-adjust to inherit so 1ex never compounds and KPress's (0,1,1) code rules
-    # cannot override the block scale.
-    for selector in (
-        ":is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block) code",
-        ":root .kpress-tooltip pre code",
-    ):
-        decls = all_rules[("styles.css", selector)]
-        assert decls.get("font-family") == "inherit", selector
-        assert decls.get("font-size") == "inherit", selector
-        assert decls.get("font-size-adjust") == "inherit", selector
+    # Every Role 2 prose/tooltip <pre> block rule must have a matching child inheritance
+    # reset covering code, kbd, and samp so 1ex never compounds and late-loaded KPress
+    # (0,1,1) rules cannot override the block scale.
+    assert role2_pre_rules, "expected Role 2 --code-block-font-size rules"
+    for name, pre_selector in role2_pre_rules:
+        reset_selector = f"{pre_selector} :is(code, kbd:not(.kbd), samp)"
+        decls = all_rules.get((name, reset_selector), {})
+        assert decls.get("font-family") == "inherit", reset_selector
+        assert decls.get("font-size") == "inherit", reset_selector
+        assert decls.get("font-size-adjust") == "inherit", reset_selector
 
-    # Sans-serif elements nested inside monospace containers must reset font-size-adjust
-    # so they never inherit a monospace adjustment onto proportional sans glyphs.
-    for key in (
-        ("styles.css", ".file-header-badge"),
-        ("structured-tree.css", ".tok-meta"),
-        ("event_log/styles.css", '.event-log-name[data-prose="true"]'),
-        ("table/styles.css", ".table-stored-mark"),
-    ):
-        assert all_rules[key].get("font-size-adjust") == "none", key
+    # Any rule that switches a monospace-styled selector back to --font-sans must reset
+    # font-size-adjust: none so monospace adjustments never leak onto proportional glyphs.
+    for (name, selector), decls in all_rules.items():
+        if "--font-sans" not in decls.get("font-family", ""):
+            continue
+        if any(
+            selector.startswith(f"{mono}[") or selector.startswith(f"{mono}.")
+            for mono in mono_selectors
+        ):
+            assert decls.get("font-size-adjust") == "none", f"{name}: {selector}"
 
 
 def test_no_unstyled_pre_class_omits_typography() -> None:
@@ -7060,15 +7075,8 @@ def test_no_unstyled_pre_class_omits_typography() -> None:
             all_rules.setdefault(selector, {}).update(declarations)
 
     # Every styling class a JS <pre> claims must explicitly declare font-family and
-    # font-size (for .code-block, owned by `.code-block code` to preserve unhighlighted 1lh).
-    class_owners = {
-        "code-block": ".code-block code",
-        "data-literal": ".data-literal",
-        "event-log-attrs": ".event-log-attrs",
-        "github-commit-body-pre": ".github-commit-body-pre",
-        "github-pull-hunk": ".github-pull-hunk",
-    }
-    for cls, owner in class_owners.items():
+    # font-size (for .code-block, owned by `pre.code-block code` to preserve unhighlighted 1lh).
+    for cls, owner in _PRE_CLASS_OWNERS.items():
         decls = all_rules.get(owner, {})
         assert "font-family" in decls and "font-size" in decls, (
             f"pre owner {owner} (for .{cls}) must declare both font-family and font-size"
@@ -7090,16 +7098,22 @@ def test_no_unstyled_pre_class_omits_typography() -> None:
     for path in js_files:
         rel = path.relative_to(REPO_ROOT).as_posix()
         text = path.read_text(encoding="utf-8")
-        # Strip line comments and block comments so doc examples do not produce false hits.
+        # Strip block and line comments without eating `://` URLs inside string literals.
         code = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-        code = re.sub(r"//[^\n]*", "", code)
+        code = re.sub(r"(?<!:)//[^\n]*", "", code)
         for match in _PRE_CONSTRUCTION.finditer(code):
             found_sites += 1
             snippet = match.group(0)
             attrs = match.group("html_attrs") or ""
             call_rest = match.group("call_rest") or ""
-            # Check for a known styled class in class="..." or JS helper args.
-            if any(cls in attrs or cls in call_rest for cls in _STYLING_PRE_CLASSES):
+            class_tokens: set[str] = set()
+            if attrs:
+                for cls_match in _HTML_CLASS_ATTR.finditer(attrs):
+                    class_tokens.update(cls_match.group(1).split())
+            else:
+                for str_match in _QUOTED_STRING_ARG.finditer(call_rest):
+                    class_tokens.update(str_match.group(1).split())
+            if class_tokens & _STYLING_PRE_CLASSES:
                 continue
             # event-log-views.js scrollablePre(className, ...) passes className through;
             # verify every call site passes event-log-attrs.

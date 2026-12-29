@@ -6825,10 +6825,14 @@ code.hljs {
   padding: var(--content-padding-y) var(--content-padding-x);
   background: var(--code-bg);
 }
-.code-block code {
+/* Specificity (0,1,2) beats late-loaded KPress `.kpress code` (0,1,1) inside
+   Markdown frontmatter Source excerpts, keeping Role 3 12px nominal size and
+   normal tracking alongside Tree and Values tabs. */
+pre.code-block code {
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
   font-size-adjust: var(--mono-block-font-size-adjust);
+  letter-spacing: normal;
   line-height: 1.5;
 }
 /* Full-file source views use the wrapper's document-scale padding. */
@@ -7190,16 +7194,22 @@ code:not(pre *):not(.git-commit-sha) {
   font-size: var(--code-block-font-size, inherit);
   font-size-adjust: var(--inline-code-x-height-ratio, none);
 }
-:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block) code,
-:root .kpress-tooltip pre code {
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host))
+  pre:not(.code-block)
+  :is(code, kbd:not(.kbd), samp),
+:root .kpress-tooltip pre :is(code, kbd:not(.kbd), samp) {
   font-family: inherit;
   font-size: inherit;
   font-size-adjust: inherit;
 }
 
 /* Trusted KPress emits bare <pre><code> for 4-space indented code blocks without
-   .kpress-code; give them the same surface frame as fenced .kpress-code blocks. */
-.kpress-prose pre:not(.kpress-code):not(.code-block) {
+   .kpress-code; give them the same surface frame as fenced .kpress-code blocks
+   while excluding KPress Mermaid diagram source and error detail blocks. */
+.kpress-prose
+pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
+  .kpress-diagram-error-detail
+) {
   background: var(--kpress-doc-surface-bg);
   border: 1px solid var(--kpress-code-border);
   border-radius: var(--kpress-code-radius);
