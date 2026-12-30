@@ -15,9 +15,10 @@ if (!mb) {
   throw new Error("metabrowser folder plugin: SDK is unavailable");
 }
 
-// One palette for the page: a family's color is declared, so it does not
-// depend on which folder is open or which panels happen to be mounted.
-const palette = createCategoryPalette(window.METABROWSER_SETTINGS?.DISTRIBUTION_COLORS ?? []);
+// One palette for the page: a family's color is declared on the shared SDK
+// taxonomy, so it does not depend on which folder is open or which panels
+// happen to be mounted.
+const palette = createCategoryPalette((key) => mb.fileTypes.distributionColor(key));
 const registry = createFolderOverviewRegistry(mb);
 const rollupControls = createFolderRollupControls(mb);
 const rollupProjectionPool = createFolderRollupProjectionPool();

@@ -6451,15 +6451,55 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
 
 
 def _place_folder_views(views: list[dict[str, Any]]) -> None:
-    for view in tuple(views):
-        before = _FOLDER_VIEW_BEFORE.get(view["id"])
-        if before is None:
+    """Order *views* in place according to ``[[view]] before`` constraints.
+
+    Each valid ``before`` link attaches a view (together with its own incoming
+    ``before`` chain) ahead of its anchor in post-order, preserving contiguous chains
+    such as ``pulse -> activity -> contributors -> treemap`` even when another plugin
+    sorting earlier in discovery order also declares ``before = "treemap"``. Missing
+    anchors and cyclic links are ignored cleanly.
+    """
+    by_id = {view["id"]: view for view in views}
+    parent: dict[str, str] = {}
+    for view in views:
+        vid = view["id"]
+        anchor = _FOLDER_VIEW_BEFORE.get(vid)
+        if anchor is None or anchor == vid or anchor not in by_id:
             continue
-        for anchor in views:
-            if anchor["id"] == before:
-                views.remove(view)
-                views.insert(views.index(anchor), view)
+        # Reject any edge that would close a cycle.
+        cursor: str | None = anchor
+        cyclic = False
+        while cursor is not None:
+            if cursor == vid:
+                cyclic = True
                 break
+            cursor = parent.get(cursor)
+        if not cyclic:
+            parent[vid] = anchor
+
+    if not parent:
+        return
+
+    children: dict[str, list[str]] = {}
+    roots: list[str] = []
+    for view in views:
+        vid = view["id"]
+        anchor = parent.get(vid)
+        if anchor is None:
+            roots.append(vid)
+        else:
+            children.setdefault(anchor, []).append(vid)
+
+    ordered: list[dict[str, Any]] = []
+
+    def emit(vid: str) -> None:
+        for child in children.get(vid, ()):
+            emit(child)
+        ordered.append(by_id[vid])
+
+    for root in roots:
+        emit(root)
+    views[:] = ordered
 
 
 async def _views_for_directory(

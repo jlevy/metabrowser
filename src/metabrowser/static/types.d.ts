@@ -1130,6 +1130,12 @@ type MetabrowserFileTypeFamilyMatch = Readonly<{
   canonicalExtension: string;
 }>;
 
+type MetabrowserDistributionColor = Readonly<{
+  key: string;
+  light: string;
+  dark: string;
+}>;
+
 type MetabrowserFileTypeTaxonomyRuntime = Readonly<{
   schema: "file-type-registry-v5";
   schemaVersion: 5;
@@ -1152,6 +1158,7 @@ type MetabrowserFileTypeTaxonomyRuntime = Readonly<{
   groupForFile(name: unknown, extension: unknown): MetabrowserFileTypeCategoryId;
   distributionKeyForExtension(extension: unknown): string;
   hueForDistributionKey(key: unknown): number | null;
+  distributionColor(key: unknown): MetabrowserDistributionColor | null;
   /** The icon a family paints with: its own, or its group's. */
   iconForFamily(familyId: unknown): string | null;
 }>;
@@ -1442,7 +1449,10 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
    * `"activity"` for root `#activity`, `#activity&...`, and `#activity?...` fragments, forwarded
    * unchanged through `app.js` without widening its legacy JSDoc signature).
    */
-  preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | "table" | null;
+  preferredView(
+    target: MetabrowserNavigationTarget | null | undefined,
+    offeredViews?: ReadonlyArray<string | { id?: string }> | null,
+  ): "source" | "table" | null;
   refresh(root: ParentNode, loaded: { content_truncated?: boolean }): void;
   spoken(state: MetabrowserSourceLineAnchorState): string;
 }>;

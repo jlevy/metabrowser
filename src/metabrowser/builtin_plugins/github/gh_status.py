@@ -41,17 +41,13 @@ it never reads, stores, or logs a token.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import time
-import weakref
-from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
-from metabrowser import event_log
 from metabrowser.builtin_plugins.github.gh import (
     ENVIRONMENT_TOKENS,
     GH_HOSTNAME,
@@ -69,7 +65,13 @@ from metabrowser.builtin_plugins.github.gh import (
 from metabrowser.cache.providers import ProviderStatus
 from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.network_cause import GITHUB_API_HOST
-from metabrowser.tool_install import Remedy, install_method
+from metabrowser.tool_install import (
+    CliToolStatusCache,
+    Remedy,
+    format_tool_location,
+    install_method,
+    version_below_minimum,
+)
 
 # `gh auth status --active --hostname github.com --json hosts` asks GitHub about the
 # active token. Measured 2026-11-18 with gh 2.98.0 on one macOS machine at a load average
@@ -97,8 +99,6 @@ GH_MINIMUM_LABEL: Final = ".".join(str(part) for part in GH_MINIMUM)
 # The upgrade of a gh that Homebrew or MacPorts installed. Any other is updated from
 # INSTALL_PAGE, which names every installer.
 GH_UPGRADE_COMMANDS: Final = {"homebrew": "brew upgrade gh", "macports": "sudo port upgrade gh"}
-# The release numbers at the start of the version `gh --version` names.
-_RELEASE = re.compile(r"^([0-9]+)\.([0-9]+)(?:\.([0-9]+))?")
 SCOPE_COMMAND: Final = f"gh auth refresh --hostname {GH_HOSTNAME} --scopes {REQUIRED_SCOPE}"
 REPORT_COMMAND: Final = f"gh auth status --hostname {GH_HOSTNAME}"
 # Every `fix` that is a command to run as it is; any other `fix` but INSTALL_PAGE is a
@@ -193,11 +193,7 @@ class GithubStatus:
     def lines(self) -> tuple[str, ...]:
         """The section ``metab --doctor`` prints: the state and message, then details."""
 
-        if self.gh_path is None:
-            where = "not found on PATH"
-        else:
-            version = f"version {self.gh_version}" if self.gh_version else "version unknown"
-            where = f"{self.gh_path} ({version}; needs {GH_MINIMUM_LABEL} or later)"
+        where = format_tool_location(self.gh_path, self.gh_version, GH_MINIMUM_LABEL)
         lines = [f"github: {self.state}: {self.message}", f"  gh: {where}"]
         if self.account is not None:
             source = f" (token from {self.token_source})" if self.token_source else ""
@@ -224,11 +220,7 @@ def gh_below_minimum(version: str | None) -> bool:
     still finds a gh that lacks the flag.
     """
 
-    match = _RELEASE.match(version) if version is not None else None
-    if match is None:
-        return False
-    found = (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
-    return found < GH_MINIMUM
+    return version_below_minimum(version, GH_MINIMUM)
 
 
 def _too_old(path: str, version: str | None) -> GithubStatus:
@@ -461,26 +453,8 @@ async def _check(*, retry: bool = False, canary_claimed: bool = False) -> Github
 
 type _Key = tuple[object, ...]
 
-
-@dataclass(frozen=True, slots=True)
-class _Kept:
-    key: _Key
-    at: float
-    status: GithubStatus
-
-
-_kept: _Kept | None = None
+_status_cache: CliToolStatusCache[GithubStatus] = CliToolStatusCache(ttl_s=GH_STATUS_TTL_S)
 _versions: dict[str, tuple[float, str | None]] = {}
-# Bumped by forget_github_status: a check that started before is neither joined nor kept,
-# since it may have run before the reader signed in.
-_generation = 0
-# The checks in flight, per event loop: a task belongs to the loop that made it, and the
-# CLI and a server each run their own. Callers asking for the same answer at once await
-# one task.
-type _FlightKey = tuple[object, ...]
-_in_flight: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, dict[_FlightKey, asyncio.Task[Any]]
-] = weakref.WeakKeyDictionary()
 
 
 def _key() -> _Key:
@@ -498,62 +472,26 @@ def kept_github_status() -> GithubStatus | None:
     never runs gh.
     """
 
-    kept = _kept
-    if kept is None or time.monotonic() - kept.at >= GH_STATUS_TTL_S or kept.key != _key():
-        return None
-    return kept.status
+    return _status_cache.kept(_key())
 
 
 def forget_github_status() -> None:
     """Drop every kept answer, so the next check runs gh again rather than join or keep
     one already running."""
 
-    global _kept, _generation
-    _kept = None
+    _status_cache.forget()
     _versions.clear()
-    _generation += 1
-
-
-async def _once[T](key: _FlightKey, run: Callable[[], Coroutine[Any, Any, T]]) -> T:
-    """*run*'s answer, from the one task in this event loop running it for *key*.
-
-    A caller that is cancelled leaves the task to the others; it ends within its own
-    deadline.
-    """
-
-    loop = asyncio.get_running_loop()
-    tasks = _in_flight.setdefault(loop, {})
-    task = tasks.get(key)
-    if task is None or task.done():
-        task = loop.create_task(event_log.job(run(), event_log.job_name(run)))
-        tasks[key] = task
-    try:
-        return await asyncio.shield(task)
-    finally:
-        if task.done() and tasks.get(key) is task:
-            del tasks[key]
 
 
 async def _sign_in(*, retry: bool = False, canary_claimed: bool = False) -> GithubStatus:
-    global _kept
     key = _key()
-    kept = _kept
-    if (
-        not retry
-        and not canary_claimed
-        and kept is not None
-        and kept.key == key
-        and time.monotonic() - kept.at < GH_STATUS_TTL_S
-    ):
-        return kept.status
-    generation = _generation
-    status = await _once(
-        ("auth", generation, retry, canary_claimed, *key),
+    return await _status_cache.get_or_run(
+        key,
         partial(_check, retry=retry, canary_claimed=canary_claimed),
+        flight_key=("auth", retry, canary_claimed, *key),
+        bypass_cache=retry or canary_claimed,
+        store_key=_key,
     )
-    if generation == _generation:
-        _kept = _Kept(_key(), time.monotonic(), status)
-    return status
 
 
 async def _read_version() -> str | None:
@@ -567,9 +505,9 @@ async def _version(path: str) -> str | None:
     known = _versions.get(path)
     if known is not None and time.monotonic() - known[0] < GH_STATUS_TTL_S:
         return known[1]
-    generation = _generation
-    version = await _once(("version", generation, path), _read_version)
-    if generation == _generation:
+    generation = _status_cache.generation
+    version = await _status_cache.once(("version", generation, path), _read_version)
+    if generation == _status_cache.generation:
         _versions[path] = (time.monotonic(), version)
     return version
 

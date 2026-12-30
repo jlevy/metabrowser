@@ -46,25 +46,30 @@ function hashIndex(key, count) {
 }
 
 /**
- * @param {ReadonlyArray<{key: string, light: string, dark: string}>} colors
+ * @param {ReadonlyArray<{key: string, light: string, dark: string}> | ((key: string) => Readonly<{key: string, light: string, dark: string}> | null)} colorsOrLookup
  */
-export function createCategoryPalette(colors) {
-  const byKey = new Map(colors.map((entry) => [entry.key, entry]));
-
-  /** @param {string} key */
-  function colorFor(key) {
-    if (key === OTHER_KEY || colors.length === 0) {
-      return null;
-    }
-    const declared = byKey.get(key);
-    if (declared) {
-      return declared;
-    }
-    // A key the registry does not know: an extension inside Other types, which
-    // is unfamilied by definition. Distinguishing these from each other is the
-    // whole job — they sit together under one parent — so borrowing a declared
-    // color is enough, and no allocator has to exist for them.
-    return colors[hashIndex(key, colors.length)];
+export function createCategoryPalette(colorsOrLookup) {
+  /** @type {(key: string) => {key: string, light: string, dark: string} | null} */
+  let colorFor;
+  if (typeof colorsOrLookup === "function") {
+    colorFor = (key) => (key === OTHER_KEY ? null : colorsOrLookup(key));
+  } else {
+    const colors = colorsOrLookup;
+    const byKey = new Map(colors.map((entry) => [entry.key, entry]));
+    colorFor = (key) => {
+      if (key === OTHER_KEY || colors.length === 0) {
+        return null;
+      }
+      const declared = byKey.get(key);
+      if (declared) {
+        return declared;
+      }
+      // A key the registry does not know: an extension inside Other types, which
+      // is unfamilied by definition. Distinguishing these from each other is the
+      // whole job — they sit together under one parent — so borrowing a declared
+      // color is enough, and no allocator has to exist for them.
+      return colors[hashIndex(key, colors.length)];
+    };
   }
 
   return Object.freeze({

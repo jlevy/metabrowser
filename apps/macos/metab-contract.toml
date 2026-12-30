@@ -137,10 +137,31 @@ note = "Help > Open Event Log: where Metabrowser's own event log is and which se
 id = "plugins"
 argv = ["plugins", "list", "--json"]
 source = "Sources/ShellCore/Setup/PluginInventory.swift"
-json = ["plugins[].name", "plugins[].display_name", "plugins[].version", "plugins[].source", "plugins[].static_root", "plugins[].requires[]", "errors[]"]
-shown = ["plugins[].display_name", "plugins[].version", "errors[]"]
+json = [
+    "plugins[].name",
+    "plugins[].display_name",
+    "plugins[].version",
+    "plugins[].source",
+    "plugins[].enabled",
+    "plugins[].availability_summary",
+    "plugins[].remedy.text",
+    "plugins[].remedy.command",
+    "plugins[].remedy.url",
+    "plugins[].static_root",
+    "plugins[].requires[]",
+    "errors[]",
+]
+shown = [
+    "plugins[].display_name",
+    "plugins[].version",
+    "plugins[].availability_summary",
+    "plugins[].remedy.text",
+    "plugins[].remedy.command",
+    "plugins[].remedy.url",
+    "errors[]",
+]
 values = { "plugins[].source" = ["builtin"] }
-note = "Settings > Plugins uses the selected metab and the server's environment, when the tab first shows it and on Refresh. Built-in static roots must agree on a parent before Open Built-in Plugins Folder opens it in Metabrowser. A partial discovery exits 1 and still prints the plugin list with its errors."
+note = "Settings > Plugins uses the selected metab and the server's environment, when the tab first shows it and on Refresh. Built-in static roots must agree on a parent before Open Built-in Plugins Folder opens it in Metabrowser. A partial discovery exits 1 and still prints the plugin list with its errors. Optional availability fields (`enabled`, `availability_summary`, `remedy`) allow plugins that self-disable via `[plugin] availability` to surface their reason and fix."
 
 [[command]]
 id = "doctor"
