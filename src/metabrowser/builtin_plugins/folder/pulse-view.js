@@ -302,6 +302,9 @@ export async function prefetchPulseRefs(mb, options = {}) {
   ensurePulseRefsPinInvalidation();
   const selector =
     typeof window !== "undefined" ? /** @type {any} */ (window).MetabrowserSourceRefSelector : null;
+  if (selector?.mounted?.()?.snapshot?.()?.open === true) {
+    return;
+  }
   if (selector && typeof selector.prefetchRefs === "function") {
     try {
       await selector.prefetchRefs(["branch", "tag"], options.signal);

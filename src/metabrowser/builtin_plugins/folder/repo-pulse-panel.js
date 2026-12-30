@@ -3793,17 +3793,22 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
           }
 
           // 7. Fallback `/api/source/refs` warm for Pulse Band 3 when `source-ref-selector.js`
-          // is absent or has not yet cached both `"branch"` and `"tag"`.
+          // is absent/unmounted and has not yet cached both `"branch"` and `"tag"`. When a
+          // mounted `source-ref-selector` is present, its own T1 `chrome:source-refs` warmup
+          // (and open-popover / `pull_requests.refreshing` guard) already owns `/api/source/refs`.
           if (
             typeof window !== "undefined" &&
             typeof window.location?.origin === "string" &&
             window.location.origin.startsWith("http")
           ) {
             const selector = /** @type {any} */ (window).MetabrowserSourceRefSelector;
+            const selectorOwnsRefs =
+              typeof selector?.prefetchRefs === "function" && Boolean(selector?.mounted?.());
             const refsAlreadyWarm =
-              typeof selector?.readCachedRefs === "function" &&
-              selector.readCachedRefs("branch") !== null &&
-              selector.readCachedRefs("tag") !== null;
+              selectorOwnsRefs ||
+              (typeof selector?.readCachedRefs === "function" &&
+                selector.readCachedRefs("branch") !== null &&
+                selector.readCachedRefs("tag") !== null);
             if (!refsAlreadyWarm) {
               const pulseMod = await loadPulseViewMod();
               if (shouldStop()) {
