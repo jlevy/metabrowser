@@ -62,17 +62,14 @@
   const SWIMLANE_CURVE_RADIUS = SWIMLANE_WIDTH / 2;
   // Compact merge row geometry when "Show merges" is off (mb-aw7x):
   // A lone plain merge takes 8 px (36% of 22 px, leaving 15 px center-to-center to each
-  // adjacent commit dot); consecutive plain merges tighten via an exponential spring floor
-  // down to 6 px (8 -> 7 -> 6, keeping midline=3 exact at the floor and retaining 2 px
-  // vertical clearance between stacked r=2 dots without subpixel seams).
+  // adjacent commit dot); consecutive plain merges tighten to 7 px (CIRCLE_RADIUS * 2 + 1)
+  // so every vertex stays the exact same CIRCLE_RADIUS solid dot with >= 1 px clearance
+  // between stacked merge rows and no SVG edge clipping.
   const COMPACT_MERGE_SINGLE_HEIGHT = 8;
-  const COMPACT_MERGE_MIN_HEIGHT = 6;
   // Marker geometry deliberately diverges from upstream: topology is
   // expressed by the lanes, and every vertex is the same solid dot.
   const CIRCLE_RADIUS = 3;
-  // Compact merge junctions keep the same solid filled dot at 2 px radius (4 px diameter) so
-  // consecutive 6 px merge rows retain 2 px vertical clearance instead of touching.
-  const COMPACT_MERGE_CIRCLE_RADIUS = 2;
+  const COMPACT_MERGE_MIN_HEIGHT = CIRCLE_RADIUS * 2 + 1;
   const CIRCLE_STROKE_WIDTH = 2;
 
   const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -328,7 +325,7 @@
 
   /**
    * Spring-compressed per-row height (px) for a contiguous run of *runLength* compact merge
-   * rows: 8 px for 1, 7 px each for 2, and 6 px each for 3+.
+   * rows: 8 px for 1 and 7 px each for 2+.
    *
    * @param {number} runLength
    * @returns {number}
@@ -538,7 +535,6 @@
         ? options.rowHeight
         : SWIMLANE_HEIGHT;
     const midline = rowHeight / 2;
-    const compact = options.compact === true || rowHeight < SWIMLANE_HEIGHT;
     const prevRow = options.prevRow ?? null;
     const nextRow = options.nextRow ?? null;
     const prevRowHeight =
@@ -694,7 +690,7 @@
       );
     }
 
-    appendCommitNode(svg, row, circleIndex, circleColor, midline, compact);
+    appendCommitNode(svg, row, circleIndex, circleColor, midline);
 
     svg.style.height = `${rowHeight}px`;
     svg.style.width = `${
@@ -719,18 +715,9 @@
    * @param {number} circleIndex
    * @param {string} circleColor
    * @param {number} [midline]
-   * @param {boolean} [compact]
    */
-  function appendCommitNode(
-    svg,
-    _row,
-    circleIndex,
-    circleColor,
-    midline = SWIMLANE_MIDLINE,
-    compact = false,
-  ) {
-    const radius = compact ? COMPACT_MERGE_CIRCLE_RADIUS : CIRCLE_RADIUS;
-    svg.append(drawCircle(circleIndex, radius, CIRCLE_STROKE_WIDTH, circleColor, midline));
+  function appendCommitNode(svg, _row, circleIndex, circleColor, midline = SWIMLANE_MIDLINE) {
+    svg.append(drawCircle(circleIndex, CIRCLE_RADIUS, CIRCLE_STROKE_WIDTH, circleColor, midline));
   }
 
   /**
@@ -751,7 +738,6 @@
   window.MetabrowserGitGraph = Object.freeze({
     CIRCLE_RADIUS,
     CIRCLE_STROKE_WIDTH,
-    COMPACT_MERGE_CIRCLE_RADIUS,
     COMPACT_MERGE_MIN_HEIGHT,
     COMPACT_MERGE_SINGLE_HEIGHT,
     HEAD_LANE_COLOR,

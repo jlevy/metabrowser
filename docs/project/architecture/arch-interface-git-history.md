@@ -56,18 +56,18 @@ compact rows).
 
 ### History Rows
 
-By default, commits left-align on `--pane-header-padding-x` and expand across the
-available row width while the horizontally mirrored graph (`data-graph-side="right"` on
-`.git-graph-list`) sits flush on the right edge with trunk (lane 0) anchored on one
-vertical spine and side branches growing leftward.
-Setting `data-graph-side="left"` (or `METABROWSER_SETTINGS.GIT_GRAPH_SIDE = "left"` /
-`setGraphSide("left")`) swaps the graph back to the left edge without rebuilding SVGs.
+By default, each row starts with the graph gutter on the left (`data-graph-side="left"`
+on `.git-graph-list`) followed by the commit body (ref chips, subject, author icon, and
+age). Setting `data-graph-side="right"` (or
+`METABROWSER_SETTINGS.GIT_GRAPH_SIDE = "right"` / `setGraphSide("right")`) swaps to a
+left-aligned commit column with a horizontally mirrored right-aligned graph spine
+without rebuilding SVGs.
 
-Each row holds the commit body and the graph gutter:
+Each row holds the graph gutter and the commit body:
 
 | Part | Sizing |
 | --- | --- |
-| Graph gutter | Shrink-wraps **this row’s** lanes (`SWIMLANE_WIDTH` pitch in `static/git-graph.js`), right-aligned and mirrored by default (`data-graph-side="right"`), so lane 0 stays on one vertical spine while side branches only take space on rows that carry them. |
+| Graph gutter | Shrink-wraps **this row’s** lanes (`SWIMLANE_WIDTH` pitch in `static/git-graph.js`), left-aligned by default (`data-graph-side="left"`, swappable to `"right"`), so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
 | Subject | Bold for ordinary commits and regular weight for merges (`.git-graph-row-merge`), with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
 | Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |
@@ -85,10 +85,10 @@ Files, Pulls, and Issues.
   connector rows (`.git-graph-row-compact`) whose heights compress via an inverse-spring
   schedule (`compactMergeRunHeight` and `computeRowHeights` in `static/git-graph.js`,
   bounded between `COMPACT_MERGE_SINGLE_HEIGHT` for a lone merge and
-  `COMPACT_MERGE_MIN_HEIGHT` for longer consecutive runs, with a solid junction dot at
-  `COMPACT_MERGE_CIRCLE_RADIUS`). Ref-bearing merges (such as `HEAD` or release tags)
-  stay at `SWIMLANE_HEIGHT` (`.git-graph-row-merge-refs-only`) showing only their ref
-  chips so chips never clip.
+  `COMPACT_MERGE_MIN_HEIGHT` for longer consecutive runs, keeping the exact same
+  `CIRCLE_RADIUS` solid dot as every other commit).
+  Ref-bearing merges (such as `HEAD` or release tags) stay at `SWIMLANE_HEIGHT`
+  (`.git-graph-row-merge-refs-only`) showing only their ref chips so chips never clip.
   Compact rows remain clickable, hoverable (showing the full commit summary tooltip),
   selectable, and labeled for screen readers (`aria-label`); keyboard `J`/`K` navigation
   steps across authored commits and ref-bearing merges, skipping bare unlabeled compact

@@ -8071,9 +8071,9 @@ async function run() {
 
     // Verify per-row physics-compressed heights across the full 8-row page.
     assertEqual(
-      "show-merges off: ref merge 22, single merge 8, feat 22, 4-merge run 6 each, root 22",
+      "show-merges off: ref merge 22, single merge 8, feat 22, 4-merge run 7 each, root 22",
       commits.map((_, ord) => internals.rowHeightForOrdinal(ord)),
-      [22, 8, 22, 6, 6, 6, 6, 22],
+      [22, 8, 22, 7, 7, 7, 7, 22],
     );
 
     // Mount top 3 rows (WINDOW_MAX_ROWS = 3 in this harness): ref merge, single merge, feat.
@@ -8355,8 +8355,8 @@ async function run() {
       }
     }
 
-    // Swappable graph-side setting: defaults to "right" (commits left-aligned, graph right-aligned)
-    // and flips cleanly to "left" via setGraphSide without rebuilding rows.
+    // Swappable graph-side setting: defaults to "left" (traditional left-hand graph) and
+    // flips cleanly to "right" via setGraphSide without rebuilding rows.
     {
       const sideState = internals.emptyState();
       sideState.headRevision = SHA_REF_MERGE;
@@ -8383,24 +8383,149 @@ async function run() {
       internals.renderPanel();
       const sideList = tabGit.querySelector(".git-graph-list");
       assertEqual(
-        "graph-side: defaults to right",
-        {
-          state: internals.getGraphSide(),
-          attr: sideList?.dataset.graphSide,
-        },
-        { state: "right", attr: "right" },
-      );
-      internals.setGraphSide("left");
-      assertEqual(
-        "graph-side: setGraphSide('left') swaps attribute immediately",
+        "graph-side: defaults to left",
         {
           state: internals.getGraphSide(),
           attr: sideList?.dataset.graphSide,
         },
         { state: "left", attr: "left" },
       );
+      internals.setGraphSide("right");
+      assertEqual(
+        "graph-side: setGraphSide('right') swaps attribute immediately",
+        {
+          state: internals.getGraphSide(),
+          attr: sideList?.dataset.graphSide,
+        },
+        { state: "right", attr: "right" },
+      );
       internals.teardown();
-      assertEqual("graph-side: teardown restores default right", internals.getGraphSide(), "right");
+      assertEqual("graph-side: teardown restores default left", internals.getGraphSide(), "left");
+    }
+
+    // Review B1 + B3 regressions:
+    // - B1: boundary row rebuilds its neighbor-dependent spline when the next page appends
+    //   a continuing diagonal shift (avoiding a stale vertical-exit C1 kink).
+    // - B3: calling setShowMerges while Commits is hidden invalidates mountedRange without
+    //   rendering against another tab's shared scroller offset.
+    {
+      const savedDisplay = tabGit.style.display;
+      const bState = internals.emptyState();
+      bState.headRevision = SHA_REF_MERGE;
+      internals.setStateForTests(bState);
+      // 3-row diagonal split across page 0 ([m1, m2, m3, b1, b2, c1, c2]) and page 1 ([c3, ...]).
+      const mk = (hex, parents) =>
+        commit(
+          hex.repeat(40),
+          parents.map((p) => p.repeat(40)),
+          `c-${hex}`,
+        );
+      const allDiag = [
+        mk("1", ["2", "a"]),
+        mk("2", ["3", "b"]),
+        mk("3", ["4", "c"]),
+        mk("4", ["5", "d"]),
+        mk("a", ["5"]),
+        mk("b", ["6"]),
+        mk("c", ["7"]),
+        mk("5", ["6"]),
+        mk("6", ["7"]),
+        mk("7", ["8"]),
+        mk("8", ["9"]),
+        mk("d", ["9"]),
+        mk("9", []),
+      ];
+      // Put c1 ("5") and c2 ("6") at the end of page 0, and c3 ("7") at the start of page 1.
+      const p0Commits = allDiag.slice(0, 9);
+      const p1Commits = allDiag.slice(9);
+      const pre = sandbox.MetabrowserGitGraph.computeSwimlanes(p0Commits, {
+        headRevision: p0Commits[0].id,
+      });
+      bState.headRevision = p0Commits[0].id;
+      internals.appendPage(p0Commits, "diag:1", {
+        is_repo: true,
+        page: 0,
+        commits: p0Commits,
+        cursor: "diag:1",
+        has_more: true,
+        page_cursor: "diag:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "diag-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: p0Commits[0].id,
+          scope_fingerprint: "diag-fp",
+        },
+      });
+      tabGit.clientHeight = 66;
+      // Scroll so ordinal 8 (last row of page 0, "6") is mounted before page 1 arrives.
+      tabGit.scrollTop = bState.virtualWindow.rebaseToOrdinal(8, 66, "end");
+      internals.renderPanel();
+      const beforeRow = tabGit.querySelector(`.git-graph-row[data-ordinal="8"]`);
+      const beforePaths = beforeRow
+        ?.querySelector(".git-graph-svg")
+        ?.children.filter((c) => c.tagName === "path")
+        .map((c) => c.getAttribute("d") ?? "");
+      assertTrue(
+        "B1 setup: boundary row exits vertically (cubic C) before page 1 arrives",
+        Boolean(beforePaths?.some((d) => d.includes(" C "))) &&
+          !beforePaths?.some((d) => d.includes(" L ")),
+      );
+      // Append page 1 with checkpoint from page 0: boundary row 8 must rebuild to straight `L`!
+      internals.appendPage(p1Commits, null, {
+        is_repo: true,
+        page: 1,
+        commits: p1Commits,
+        cursor: null,
+        has_more: false,
+        page_cursor: "diag:1",
+        previous_cursor: "diag:0",
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "diag-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: pre.trailingSwimlanes,
+          color_index: pre.colorIndex,
+          head_revision: p0Commits[0].id,
+          scope_fingerprint: "diag-fp",
+        },
+      });
+      // Page 1 starts at pageNumber * LOG_LIMIT in appendPage; adjust startOrdinal for synthetic p0 size.
+      const p1Entry = bState.pageCache.peek(1);
+      if (p1Entry) {
+        p1Entry.startOrdinal = p0Commits.length;
+        bState.rowCount = allDiag.length;
+        bState.virtualWindow.setRowCount(allDiag.length);
+      }
+      internals.renderVirtualRows(true);
+      const afterRow = tabGit.querySelector(`.git-graph-row[data-ordinal="8"]`);
+      const afterPaths = afterRow
+        ?.querySelector(".git-graph-svg")
+        ?.children.filter((c) => c.tagName === "path")
+        .map((c) => c.getAttribute("d") ?? "");
+      assertTrue(
+        "B1: boundary row rebuilds to straight diagonal (L) once page 1 appends",
+        Boolean(afterPaths?.some((d) => /^M \d+ 0 L \d+ 22$/.test(d))),
+      );
+
+      // B3: hidden panel calling setShowMerges invalidates mountedRange without rendering.
+      internals.setShowMerges(true);
+      tabGit.style.display = "none";
+      tabGit.scrollTop = 9999;
+      internals.setShowMerges(false);
+      assertEqual(
+        "B3: setShowMerges while Commits is hidden skips rendering against shared scroller",
+        bState.mountedRange,
+        null,
+      );
+      tabGit.style.display = savedDisplay;
+      tabGit.scrollTop = 0;
+      internals.teardown();
     }
 
     document.byId.delete("nav-toolbar-git");

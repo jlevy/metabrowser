@@ -3306,6 +3306,11 @@ html.theme-anim .menu {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Match gitignored tree rows below: keep the shared `.size` / `.size-large` hue
+   consistent while dimming the ignored row's byte total by `--dimmed-content-opacity`. */
+.tree-summary-ignored > .tree-summary-bytes {
+  opacity: var(--dimmed-content-opacity);
+}
 /* The held ignored line: one line box of the line's type, its strut holding the
    pending block (`.tally-pending`) across the middle of the line, where the count
    will be, from the line's start, about as wide as a count of tens of thousands
@@ -4555,9 +4560,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
    bolder stop of the same hue above the shared threshold (see
    MetabrowserFormatters.sizeClass() in formatters.js). Callers add a
    site-specific class for positioning (.tree-item-size,
-   .file-header-size) but NEVER for weight/color. The one exception is
-   the navigation metadata line (`.nav-metadata`), whose totals are a
-   phrase in its own type, "4 files (38 B)", not a column of chips. */
+   .file-header-size, .tree-summary-bytes) but NEVER for weight/color. */
 .size {
   color: var(--size-color);
   font-variant-numeric: var(--tabular-numerals);
@@ -9383,7 +9386,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   padding-right: 0;
 }
 
-/* Right-aligned commit graph (default; swappable to "left" via data-graph-side):
+/* Right-aligned commit graph (swappable from default "left" via data-graph-side="right"):
    commits left-align on the nav column's shared inset (--pane-header-padding-x) and
    expand across the available width, while the horizontally mirrored graph sits flush
    on the right edge with trunk (lane 0) anchored on one vertical spine and side
@@ -9395,8 +9398,21 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 
 .git-graph-list[data-graph-side="right"] .git-graph-body {
-  padding-left: 0;
+  padding-left: 2px;
+  margin-left: -2px;
   padding-right: 6px;
+  /* Prevent narrow panes or wide multi-branch graphs from spilling text or
+     author/age metadata onto the right-aligned graph gutter while keeping
+     vertical room (and the 2px left padding/negative-margin) for HEAD ref rings. */
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+/* The 8ch subject floor only exists so ref chips yield before the subject
+   disappears; rows with no ref chips let the subject shrink freely so the
+   author icon and age stay visible beside wide graphs on narrow panes. */
+.git-graph-body:not(:has(.git-graph-refs)) > .git-graph-subject {
+  min-width: 0;
 }
 
 .git-graph-list[data-graph-side="right"] .git-graph-svg {

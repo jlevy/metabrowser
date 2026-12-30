@@ -285,10 +285,22 @@ const live = {
 for (const [name, state] of Object.entries(states)) {
   check(`${name}: a metadata line`, state.classes.split(" ").includes("nav-metadata"));
   check(
-    `${name}: never the tree rows' chips`,
-    !/class="(count|size) (count|size)-/.test(state.html),
+    `${name}: counts never use the tree rows' count chips`,
+    !/class="count count-/.test(state.html),
   );
 }
+check(
+  "small byte totals use .size and large (>1 MB) byte totals use .size.size-large",
+  states["the split, nothing ignored"].html.includes(
+    '<span class="size"><span class="summary-number">38 B</span></span>',
+  ) &&
+    states["the split, with ignored files"].html.includes(
+      '<span class="size size-large"><span class="summary-number">394.6 MB</span></span>',
+    ) &&
+    states["the split, with ignored files"].html.includes(
+      '<span class="size size-large"><span class="summary-number">9.4 GB</span></span>',
+    ),
+);
 check("pending: two figures pending", states["first paint, before any count"].pending === 2);
 check(
   "a line not asked to hold the ignored line holds none",
@@ -381,9 +393,9 @@ check(
     JSON.stringify(["12,797", "394.6 MB", "248,189", "9.4 GB"]),
 );
 check(
-  "a live figure is a bold number",
+  "a live figure is a bold number (with standard .size styling on byte totals)",
   live["count known"] === '<span class="summary-number">1</span> file' &&
-    live["size known"] === '<span class="summary-number">1.5 KB</span>',
+    live["size known"] === '<span class="size"><span class="summary-number">1.5 KB</span></span>',
 );
 
 if (failures.length > 0) {

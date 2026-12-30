@@ -6155,7 +6155,6 @@ declare global {
   type MetabrowserGitGraphRuntime = {
     CIRCLE_RADIUS: number;
     CIRCLE_STROKE_WIDTH: number;
-    COMPACT_MERGE_CIRCLE_RADIUS: number;
     COMPACT_MERGE_MIN_HEIGHT: number;
     COMPACT_MERGE_SINGLE_HEIGHT: number;
     HEAD_LANE_COLOR: string;

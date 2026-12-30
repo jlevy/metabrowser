@@ -923,14 +923,17 @@
   }
 
   /**
-   * A size in the Files totals' right-aligned column, "394.6 MB": the figure with its unit
-   * bold, as one number.
+   * A size in the Files totals' right-aligned column, "394.6 MB": uses the shared
+   * `.size` / `.size-large` byte-total hue (`MetabrowserFormatters.sizeClass`) while
+   * keeping the figure with its unit bold as `.summary-number`.
    *
    * @param {number} bytes
    * @param {{formatSize(bytes: number): string}} format
    */
   function sizeHtml(bytes, format) {
-    return countSummaryHtml([{ number: format.formatSize(bytes) }]);
+    const tier = window.MetabrowserFormatters.sizeClass(bytes);
+    const cls = tier ? `size ${tier}` : "size";
+    return `<span class="${cls}">${countSummaryHtml([{ number: format.formatSize(bytes) }])}</span>`;
   }
 
   /**

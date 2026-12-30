@@ -4787,7 +4787,9 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   On Commits the server ships it so, and the tally replaces it in place.
 - **The Files totals.** The tracked count is the first line and the gitignored count a
   line of its own under it, each placing its count on the left and its byte total flush
-  right on the same baseline (without `+` or parentheses).
+  right on the same baseline (without `+` or parentheses), with the byte totals styled
+  by the shared `.size` / `.size-large` size hue (`MetabrowserFormatters.sizeClass`,
+  dimmed by `--dimmed-content-opacity` on the ignored line to match ignored rows below).
   Each is one line in every pane: in a pane too narrow for it, its size is cut short at
   its end, as “10,000 ignored 1001.4 MB” is at the 180 px minimum, never wrapped, and
   its whole phrase is its tooltip, which the shell shows only while it is cut

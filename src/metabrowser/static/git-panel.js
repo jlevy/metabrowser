@@ -83,10 +83,10 @@
   // merge commits omit their repetitive commit message and compact via a spring height model;
   // checking "Show merges" restores full 22 px merge rows with subjects, author icons, and ages.
   let showMerges = false;
-  // Which edge of each Commits row holds the commit graph ("right" by default, swappable to
-  // "left" via `METABROWSER_SETTINGS.GIT_GRAPH_SIDE` or `setGraphSide` for a future preference).
+  // Which edge of each Commits row holds the commit graph ("left" by default, swappable to
+  // "right" via `METABROWSER_SETTINGS.GIT_GRAPH_SIDE` or `setGraphSide` for a future preference).
   /** @type {"left" | "right"} */
-  const DEFAULT_GRAPH_SIDE = settings.GIT_GRAPH_SIDE === "left" ? "left" : "right";
+  const DEFAULT_GRAPH_SIDE = settings.GIT_GRAPH_SIDE === "right" ? "right" : "left";
   /** @type {"left" | "right"} */
   let graphSide = DEFAULT_GRAPH_SIDE;
   /** @type {WeakSet<HTMLInputElement>} */
@@ -3089,7 +3089,9 @@
         state.virtualWindow.rebaseToOrdinal(ordinal, viewportHeight(scroller), "start") +
         intraOffset;
     }
-    renderVirtualRows(true, targetScrollTop);
+    if (panelInFront()) {
+      renderVirtualRows(true, targetScrollTop);
+    }
   }
 
   /**
@@ -3236,6 +3238,7 @@
    * @property {number} refColorsVersion
    * @property {number} rowHeight
    * @property {"full" | "refs" | "compact"} compactMode
+   * @property {string} neighborSig
    * @property {HTMLElement} item
    * @property {HTMLElement} rowElement
    * @property {() => void} releaseCopy
@@ -3559,7 +3562,52 @@
       return Array.isArray(commit.refs) && commit.refs.length > 0 ? "refs" : "compact";
     };
 
-    /** @type {Map<number, {revision: string, rowHeight: number, compactMode: "full" | "refs" | "compact"}>} */
+    /**
+     * Signature of adjacent cached rows (commit IDs + row heights) that shape this row's
+     * passing-lane Fritsch–Carlson tangents, so boundary rows rebuild when a neighbor page
+     * arrives, replays, or changes compact height (B1).
+     *
+     * @param {number} targetOrdinal
+     * @returns {string}
+     */
+    const neighborSignatureFor = (targetOrdinal) => {
+      const prevCommit = targetOrdinal > 0 ? cachedCommitAt(targetOrdinal - 1) : null;
+      const nextCommit =
+        targetOrdinal + 1 < state.rowCount ? cachedCommitAt(targetOrdinal + 1) : null;
+      const prevPart = prevCommit
+        ? `${prevCommit.id}@${rowHeightForOrdinal(state, targetOrdinal - 1)}`
+        : "";
+      const nextPart = nextCommit
+        ? `${nextCommit.id}@${rowHeightForOrdinal(state, targetOrdinal + 1)}`
+        : "";
+      return `${prevPart}|${nextPart}`;
+    };
+
+    /**
+     * Return cached swimlanes for *targetPage*, computing them once for the current
+     * `refColorsVersion` when absent or stale.
+     *
+     * @param {MetabrowserGitHistoryPage} targetPage
+     * @returns {MetabrowserGitGraphRow[]}
+     */
+    const ensurePageSwimlanes = (targetPage) => {
+      let cachedPageRows = pageSwimlaneCache.get(targetPage);
+      if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
+        cachedPageRows = {
+          refColorsVersion,
+          rows: graphModule().computeSwimlanes(targetPage.commits, {
+            priorSwimlanes: targetPage.checkpoint.priorSwimlanes,
+            colorIndex: targetPage.checkpoint.colorIndex,
+            headRevision: targetPage.checkpoint.headRevision,
+            refColors,
+          }).rows,
+        };
+        pageSwimlaneCache.set(targetPage, cachedPageRows);
+      }
+      return cachedPageRows.rows;
+    };
+
+    /** @type {Map<number, {revision: string, rowHeight: number, compactMode: "full" | "refs" | "compact", neighborSig: string}>} */
     const presentMetaByOrdinal = new Map();
     /** @type {Map<number, MetabrowserGitGraphRow>} */
     const freshRowsByOrdinal = new Map();
@@ -3588,10 +3636,12 @@
         const ordinal = page.startOrdinal + local;
         const desiredHeight = rowHeightForOrdinal(state, ordinal);
         const desiredMode = modeForCommit(commit);
+        const desiredNeighborSig = neighborSignatureFor(ordinal);
         presentMetaByOrdinal.set(ordinal, {
           revision: commit.id,
           rowHeight: desiredHeight,
           compactMode: desiredMode,
+          neighborSig: desiredNeighborSig,
         });
         mountedRevisions.add(commit.id);
         const existing = mountedRows.get(ordinal);
@@ -3602,6 +3652,7 @@
           existing.refColorsVersion === refColorsVersion &&
           existing.rowHeight === desiredHeight &&
           existing.compactMode === desiredMode &&
+          existing.neighborSig === desiredNeighborSig &&
           existing.item.parentNode === host;
         if (!reusable) {
           if (local < minMissing) {
@@ -3613,21 +3664,9 @@
         }
       }
       if (minMissing <= maxMissing) {
-        let cachedPageRows = pageSwimlaneCache.get(page);
-        if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
-          cachedPageRows = {
-            refColorsVersion,
-            rows: graphModule().computeSwimlanes(page.commits, {
-              priorSwimlanes: page.checkpoint.priorSwimlanes,
-              colorIndex: page.checkpoint.colorIndex,
-              headRevision: page.checkpoint.headRevision,
-              refColors,
-            }).rows,
-          };
-          pageSwimlaneCache.set(page, cachedPageRows);
-        }
+        const pageRows = ensurePageSwimlanes(page);
         for (let local = minMissing; local <= maxMissing; local += 1) {
-          const row = cachedPageRows.rows[local];
+          const row = pageRows[local];
           if (row) {
             freshRowsByOrdinal.set(page.startOrdinal + local, row);
           }
@@ -3640,13 +3679,13 @@
     }
 
     /**
-     * Look up an already-computed swimlane row for *targetOrdinal* without triggering a new
-     * `computeSwimlanes` call, so passing-lane splines can read adjacent row tangents cleanly.
+     * Look up the swimlane row for *targetOrdinal* (ensuring its cached page's swimlanes are
+     * computed if present in `pageCache`), so cross-page diagonal tangents stay C1-continuous.
      *
      * @param {number} targetOrdinal
      * @returns {MetabrowserGitGraphRow | null}
      */
-    const cachedSwimlaneRowAt = (targetOrdinal) => {
+    const swimlaneRowAt = (targetOrdinal) => {
       if (targetOrdinal < 0 || targetOrdinal >= state.rowCount) {
         return null;
       }
@@ -3654,12 +3693,9 @@
       if (!neighborPage) {
         return null;
       }
-      const cached = pageSwimlaneCache.get(neighborPage);
-      if (!cached || cached.refColorsVersion !== refColorsVersion) {
-        return null;
-      }
+      const rows = ensurePageSwimlanes(neighborPage);
       const local = targetOrdinal - neighborPage.startOrdinal;
-      return local >= 0 && local < cached.rows.length ? cached.rows[local] : null;
+      return local >= 0 && local < rows.length ? rows[local] : null;
     };
 
     /** @type {HTMLElement[]} */
@@ -3678,6 +3714,7 @@
           existing.refColorsVersion === refColorsVersion &&
           existing.rowHeight === present.rowHeight &&
           existing.compactMode === present.compactMode &&
+          existing.neighborSig === present.neighborSig &&
           existing.item.parentNode === host;
         if (reusable) {
           const selected = existing.revision === state.selectedId;
@@ -3697,14 +3734,21 @@
               existing.releaseCopy();
               existing.item.remove();
             }
-            const prevRow = cachedSwimlaneRowAt(ordinal - 1);
-            const nextRow = cachedSwimlaneRowAt(ordinal + 1);
-            const built = buildMountedRow(fresh, ordinal, present.rowHeight, present.compactMode, {
-              prevRow,
-              nextRow,
-              prevRowHeight: prevRow ? rowHeightForOrdinal(state, ordinal - 1) : undefined,
-              nextRowHeight: nextRow ? rowHeightForOrdinal(state, ordinal + 1) : undefined,
-            });
+            const prevRow = swimlaneRowAt(ordinal - 1);
+            const nextRow = swimlaneRowAt(ordinal + 1);
+            const built = buildMountedRow(
+              fresh,
+              ordinal,
+              present.rowHeight,
+              present.compactMode,
+              present.neighborSig,
+              {
+                prevRow,
+                nextRow,
+                prevRowHeight: prevRow ? rowHeightForOrdinal(state, ordinal - 1) : undefined,
+                nextRowHeight: nextRow ? rowHeightForOrdinal(state, ordinal + 1) : undefined,
+              },
+            );
             mountedRows.set(ordinal, built);
             keptOrdinals.add(ordinal);
             desiredNodes.push(built.item);
@@ -4255,6 +4299,7 @@
    * @param {number} ordinal
    * @param {number} rowHeight
    * @param {"full" | "refs" | "compact"} compactMode
+   * @param {string} neighborSig
    * @param {{
    *   prevRow?: MetabrowserGitGraphRow | null,
    *   nextRow?: MetabrowserGitGraphRow | null,
@@ -4263,7 +4308,7 @@
    * }} [neighbors]
    * @returns {MountedRowEntry}
    */
-  function buildMountedRow(row, ordinal, rowHeight, compactMode, neighbors = {}) {
+  function buildMountedRow(row, ordinal, rowHeight, compactMode, neighborSig, neighbors = {}) {
     const commit = row.commit;
     const graph = graphModule();
     const isMerge = graph.isMergeCommit(commit);
@@ -4388,6 +4433,7 @@
       refColorsVersion,
       rowHeight,
       compactMode,
+      neighborSig,
       item,
       rowElement: element,
       releaseCopy,

@@ -414,12 +414,12 @@ function countTags(svg, tagName) {
     !graph.isCompactMergeCommit(plainMerge, true),
   );
 
-  // Spring-compressed height schedule: monotonically non-increasing from 8 px down to 6 px.
+  // Spring-compressed height schedule: monotonically non-increasing from 8 px down to 7 px.
   const schedule = [1, 2, 3, 4, 5, 10].map((n) => graph.compactMergeRunHeight(n));
-  assertEqual("compact: inverse-spring heights", schedule, [8, 7, 6, 6, 6, 6]);
+  assertEqual("compact: inverse-spring heights", schedule, [8, 7, 7, 7, 7, 7]);
   assertTrue(
-    "compact: minimum height is >= 2 * curve radius",
-    graph.COMPACT_MERGE_MIN_HEIGHT >= graph.SWIMLANE_CURVE_RADIUS * 2,
+    "compact: minimum height clears full CIRCLE_RADIUS dot without clipping",
+    graph.COMPACT_MERGE_MIN_HEIGHT >= graph.CIRCLE_RADIUS * 2 + 1,
   );
 
   // Mixed sequence: ordinary, single merge, ordinary, 3 consecutive merges, ref merge, 4 merges.
@@ -440,19 +440,19 @@ function countTags(svg, tagName) {
   assertEqual(
     "compact: computeRowHeights compresses single and consecutive runs while keeping ref merges full",
     Array.from(graph.computeRowHeights(mixed, { showMerges: false })),
-    [22, 8, 22, 6, 6, 6, 22, 6, 6, 6, 6, 22],
+    [22, 8, 22, 7, 7, 7, 22, 7, 7, 7, 7, 22],
   );
   assertEqual(
     "compact: computeRowHeights with showMerges true returns uniform full height",
     Array.from(graph.computeRowHeights(mixed, { showMerges: true })),
     mixed.map(() => graph.SWIMLANE_HEIGHT),
   );
-  // Cross-page boundary: 2 trailing compact merges on page 0 + 2 leading on page 1 -> run of 4 (6 px).
+  // Cross-page boundary: 2 trailing compact merges on page 0 + 2 leading on page 1 -> run of 4 (7 px).
   const splitPage = [commit("m0", ["m1", "y0"]), commit("m1", ["c0", "y1"]), commit("c0", [])];
   assertEqual(
     "compact: cross-page leadingCompactRun gives uniform pitch",
     Array.from(graph.computeRowHeights(splitPage, { showMerges: false, leadingCompactRun: 2 })),
-    [6, 6, 22],
+    [7, 7, 22],
   );
   assertEqual(
     "compact: cross-page trailingCompactRun gives uniform pitch",
@@ -462,19 +462,19 @@ function countTags(svg, tagName) {
         trailingCompactRun: 3,
       }),
     ),
-    [22, 6],
+    [22, 7],
   );
 
-  // Compact SVG geometry: matches rowHeight, centers dot at rowHeight/2 with compact radius, solid fill.
+  // Compact SVG geometry: matches rowHeight, centers dot at rowHeight/2 with uniform CIRCLE_RADIUS, solid fill.
   const compactRows = graph.computeSwimlanes([plainMerge, ordinary, root]).rows;
-  const compactSvg = graph.renderCommitGraph(compactRows[0], { rowHeight: 6, compact: true });
+  const compactSvg = graph.renderCommitGraph(compactRows[0], { rowHeight: 7, compact: true });
   const compactDot = compactSvg.children.find((child) => child.tagName === "circle");
-  assertEqual("compact render: svg height matches rowHeight", compactSvg.style.height, "6px");
-  assertEqual("compact render: dot cy is midline", compactDot?.getAttribute("cy"), "3");
+  assertEqual("compact render: svg height matches rowHeight", compactSvg.style.height, "7px");
+  assertEqual("compact render: dot cy is midline", compactDot?.getAttribute("cy"), "3.5");
   assertEqual(
-    "compact render: dot uses compact radius",
+    "compact render: dot keeps the same CIRCLE_RADIUS as regular commits",
     compactDot?.getAttribute("r"),
-    `${graph.COMPACT_MERGE_CIRCLE_RADIUS}`,
+    `${graph.CIRCLE_RADIUS}`,
   );
   assertTrue("compact render: dot stays solid filled", Boolean(compactDot?.style?.fill));
 }
