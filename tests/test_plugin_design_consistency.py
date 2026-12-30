@@ -290,6 +290,8 @@ BADGE_INK = {
     "text": "--agent-kind-text-text",
     "thinking": "--agent-kind-thinking-text",
     "result": "--agent-kind-metering-text",
+    "usage": "--agent-kind-metering-text",
+    "rate_limit": "--agent-kind-control-text",
     "init": "--agent-kind-context-text",
     "system": "--agent-kind-control-text",
 }
