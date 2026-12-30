@@ -2890,17 +2890,24 @@ async function headerShape(page) {
     for (const tab of ["", "files", "checks"]) {
       const { container, handle } = await mountOn(page, body, tab, age, more[name]);
       const header = container.querySelector(".github-pull-header");
+      const titleRow = container.querySelector(".github-pull-title-row");
       const meta = container.querySelector(".github-pull-meta");
       const labels = container.querySelector(".github-pull-labels");
       const stacks = container.querySelector(".github-pull-stacks");
+      const strut = meta.querySelector(".github-pull-stack-strut");
       const status = container.querySelector(".github-pull-status");
       const end = status.children.at(-1);
       const remedy = container.querySelector(".github-pull-remedy");
       assert.ok(end.classes.has("github-pull-status-end"), `${name} ${tab}: offers end the row`);
       assert.equal(
-        meta.children.at(-1),
+        titleRow.children[1],
         stacks,
-        `${name} ${tab}: the stack slot ends Tier 2 (author + ages), with no Refresh after it`,
+        `${name} ${tab}: the stack slot sits in the title row beside View on GitHub`,
+      );
+      assert.equal(
+        meta.children.at(-1),
+        strut,
+        `${name} ${tab}: Tier 2 ends with its row strut, with no Refresh after it`,
       );
       assert.equal(
         container.querySelector(".github-pull-refresh"),
@@ -2909,8 +2916,11 @@ async function headerShape(page) {
       );
       assert.deepEqual(
         meta.children.map((node) => node.getAttribute("class")),
-        ["github-pull-meta-lead", "github-pull-stacks inline-text-box"],
-        `${name} ${tab}: Tier 2 holds the lead and the stack slot`,
+        [
+          "github-pull-meta-lead",
+          "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
+        ],
+        `${name} ${tab}: Tier 2 holds the lead and the row strut`,
       );
       assert.ok(labels !== null, `${name} ${tab}: Tier 3 (badges & labels) is always present`);
       assert.equal(labels.children.length, 1, `${name} ${tab}: Tier 3 holds its unified chip list`);
@@ -2963,12 +2973,12 @@ async function headerShape(page) {
         );
       }
       assert.ok(
-        stacks.children.length !== 1 || stacks.children[0].classes.has("github-pull-stack-strut"),
-        `${name} ${tab}: a strut holds the row of ages at a chip's height`,
+        strut?.classes.has("github-pull-stack-strut"),
+        `${name} ${tab}: a strut holds Tier 2 at one metadata line's height`,
       );
       assert.ok(
-        stacks.children.length > 0 && !stacks.hidden,
-        `${name} ${tab}: the stack slot is held while no stack is known`,
+        stacks.children.length === 0 && stacks.hidden,
+        `${name} ${tab}: the line-1 stack slot is hidden while no stack is known`,
       );
       // A notice ends the author's row when there is progress or an issue.
       const note = container.querySelector(".github-pull-note");
@@ -4408,7 +4418,10 @@ async function counterpartSteps(page) {
       "the slot sits in the title row",
     );
     assert.equal(shown.getAttribute("data-counterpart"), "", "the slot holds the button's width");
-    const before = shown.parentNode.children[shown.parentNode.children.indexOf(shown) - 1];
+    const slotIndex = shown.parentNode.children.indexOf(shown);
+    const stacks = shown.parentNode.children[slotIndex - 1];
+    assert.ok(stacks.classes.has("github-pull-stacks"), "the stack slot precedes View on GitHub");
+    const before = shown.parentNode.children[slotIndex - 2];
     const after = before.classes.has("github-pull-title")
       ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
       : before.className;
@@ -4574,22 +4587,24 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    // The button's slot sits right after the title inside `.github-pull-title-row`.
+    // Stack slot and View on GitHub sit right after the title inside `.github-pull-title-row`.
     // 5-tier order: Title -> Who & when (`meta`) -> Badges & labels (`labels`) -> Branches (`branches`).
     const labels = container.querySelector(".github-pull-labels");
     const branches = container.querySelector(".github-pull-branches");
     const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
     assert.equal(titleRow.children[0], title);
-    const slot = titleRow.children[1];
+    const stackSlot = titleRow.children[1];
+    assert.ok(stackSlot.classes.has("github-pull-stacks"));
+    assert.equal(stackSlot.hidden, true);
+    const slot = titleRow.children[2];
     assert.ok(slot.classes.has("view-header-end"));
     assert.equal(titleRow.parentNode.children[titleRowIndex + 1], meta);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 2], labels);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 3], branches);
-    // Tier 2 holds its lead (primary [details + ages + links] + note) and the stack slot.
-    const [lead, stackSlot] = meta.children;
+    // Tier 2 holds its lead (primary [details + ages + links] + note) and its row strut.
+    const [lead, metaStrut] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
-    assert.ok(stackSlot.classes.has("github-pull-stacks"));
-    assert.ok(stackSlot.children[0].classes.has("github-pull-stack-strut"));
+    assert.ok(metaStrut.classes.has("github-pull-stack-strut"));
     assert.equal(meta.children.length, 2);
     const [primary, note] = lead.children;
     assert.ok(primary.classes.has("github-pull-meta-primary"));
@@ -4638,7 +4653,8 @@ async function run() {
     );
     assert.equal(readinessRest.length, 0);
     const stateBadge = stateBadgeSlot.children[0];
-    assert.equal(meta.children.at(-1), container.querySelector(".github-pull-stacks"));
+    assert.equal(titleRow.children[1], container.querySelector(".github-pull-stacks"));
+    assert.equal(meta.children.at(-1), container.querySelector(".github-pull-stack-strut"));
     assert.equal(stateBadge.getAttribute("data-state"), "open");
     assert.deepEqual(stateBadge.children, ["Open"]);
     // The author's sentence leads Tier 2; Tier 4 holds `<head> → <base>` and Browse code.

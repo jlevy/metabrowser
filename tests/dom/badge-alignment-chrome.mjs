@@ -1024,9 +1024,14 @@ try {
         Math.abs(m.tiers.refStandard.capMidErr) <= 0.35,
         `${label} .git-ref-standard capMidErr ${m.tiers.refStandard.capMidErr}px`,
       );
-      assert.equal(m.tiers.stackTrigger.h, 20, `${label} .github-pull-stack-trigger height`);
-      assert.equal(m.tiers.stackTrigger.svgW, 12, `${label} stack trigger icon width`);
-      assert.equal(m.tiers.stackTrigger.svgH, 12, `${label} stack trigger icon height`);
+      assert.equal(
+        m.tiers.stackTrigger.h,
+        m.tiers.cpGroupH,
+        `${label} .github-pull-stack-trigger height matches .counterpart-group (24 px)`,
+      );
+      assert.equal(m.tiers.stackTrigger.h, 24, `${label} .github-pull-stack-trigger height`);
+      assert.equal(m.tiers.stackTrigger.svgW, 16, `${label} stack trigger icon width`);
+      assert.equal(m.tiers.stackTrigger.svgH, 16, `${label} stack trigger icon height`);
       assert.equal(
         m.tiers.stackTrigger.svgTranslate,
         "none",

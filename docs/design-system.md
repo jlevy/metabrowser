@@ -286,9 +286,11 @@ A Files tree row places the age just after the name and its size or count at the
 edge. Pull request and issue rows across the navigation sidebars, `/pulls` and `/issues`
 overview pages, and Activity place the bold `#N` identifier in the upper-right corner
 (preceded by the readiness glyph on pull requests) and follow one metadata order on the
-second line: author, optional context, age, and `[💬 N]` comment tally, with a pull
-request’s change totals right-aligned directly below `#N`. Stack headings keep the same
-age spacing after the pull count.
+second line: author, optional context (including `into [branch]` on Activity PR events),
+age, and `[💬 N]` comment tally, with a pull request’s change totals right-aligned
+directly below `#N` in Pulls lists or its canonical `[Layers] P/S` stack indicator
+directly below `#N` in Activity.
+Stack headings keep the same age spacing after the pull count.
 
 ## Latency
 
@@ -1008,15 +1010,19 @@ with one kind of header, a `.page-header`: the title, then its lines, the first
 `--page-title-gap` under the title, the space a view header leaves between its title and
 the metadata line after it, and the rest one gap apart.
 Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
-`issue-page.js`) wrap their heading and `.view-header-end` together in
-`.github-pull-title-row`, anchoring the leading state icon, the upper-right `#N`
-(`align-self: start` on `.github-pull-number`), and the trailing View on GitHub split
-button (`align-items: start` on `.github-pull-title-row` and
-`.github-pull-title-with-state`) to line 1’s x-height centerline over equal-line-height
-title boxes and a title-font strut, matching file and folder view headers and every PR
-and Issue row across nav, overview, and Activity while avoiding CSS Grid `last baseline`
-(which collapses multi-line clamped grid tracks in WebKit).
-The title is as tall as its own lines, one or two.
+`issue-page.js`) wrap their heading, any stack selector buttons (`.github-pull-stacks`
+on pull requests), and `.view-header-end` together in `.github-pull-title-row`,
+anchoring the leading state icon, the upper-right `#N` (`align-self: start` on
+`.github-pull-number`), any stack button (at `--view-header-counterpart-height` with
+`--counterpart-icon-size` glyph), and the trailing View on GitHub split button
+(`align-items: start` on `.github-pull-title-row` and `.github-pull-title-with-state`)
+to line 1’s x-height centerline over equal-line-height title boxes and a title-font
+strut, matching file and folder view headers and every PR and Issue row across nav,
+overview, and Activity while avoiding CSS Grid `last baseline` (which collapses
+multi-line clamped grid tracks in WebKit).
+Standalone commit pages (`/commit/<sha>`) and PR single-commit detail views lead their
+titles with the vertical commit icon (`gitCommitVertical`). The title is as tall as its
+own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
 36.5 px of space to the author’s text on a pull request’s page and 34 px on a commit’s,
@@ -1043,11 +1049,13 @@ a revision takes the line’s size
 Pull request, issue, and stack headers follow one five-tier information hierarchy:
 
 1. **Title:** state icon (or Layers glyph on a stack), clamped title, bold `#number`,
-   and the View on GitHub button.
+   any stack selector button (on stacked pull requests, sized to
+   `--view-header-counterpart-height` with a `--counterpart-icon-size` glyph), and the
+   View on GitHub button.
 2. **Who opened and when:** actor identity and sentence, relative ages, the discussion
    comment tally (`[💬 N comments]` on pull requests and issues), any progress or
-   connectivity note, and the stack chip slot pinned to the right edge (with a hidden
-   chip-height strut when unstacked so arrival causes zero vertical shift).
+   connectivity note, and a hidden `--badge-height` row strut so cold and settled rows
+   keep zero vertical shift.
 3. **All badges and labels:** state badge, readiness badge (open pull requests) or issue
    type badge (issues) or state tally badges (stacks), and all GitHub labels side by
    side in one wrapping chip row (`.github-pull-labels`) at uniform `--badge-height`
@@ -1064,8 +1072,8 @@ A commit shows its author, revision, age, size line, and Diff summary.
 
 | Tier | A commit’s page | A pull request’s page | An issue’s page | A stack’s page |
 | --- | --- | --- | --- | --- |
-| 1. Title | The subject, `.page-heading`, its own lines | The state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The issue state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
-| 2. Who and when | The [actor identity](#actor-identity); “Committed 3d ago” follows the revision | `<avatar> author wants to merge N commits · Opened 3d ago · [💬 N comments]`, optional note, and stack chip slot at right | `<avatar> author opened 3d ago · [💬 N comments]` (plus closed or updated age), optional note, and chip-height strut | Every member’s author (or merger), “wants to merge N commits · Last opened 3d ago · Last update 1h ago”, optional offline note, and chip-height strut |
+| 1. Title | The vertical commit glyph (`gitCommitVertical`), subject, `.page-heading`, and View on GitHub | The state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with any stack button and View on GitHub | The issue state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
+| 2. Who and when | The [actor identity](#actor-identity); “Committed 3d ago” follows the revision | `<avatar> author wants to merge N commits · Opened 3d ago`, optional note, and row strut | `<avatar> author opened 3d ago` (plus closed or updated age), optional note, and row strut | Every member’s author (or merger), “wants to merge N commits · Last opened 3d ago · Last update 1h ago”, optional offline note, and row strut |
 | 3. Badges and labels | None | `[ Open ]`, `[ Ready to merge ]` (when open), and all GitHub labels in one wrapping row | `[ Open ]`, `[ Issue Type ]` (when set), and all GitHub labels in one wrapping row | State tally badges (`[ 1 Pull Draft ] [ 1 Pull Merged ]`) and union GitHub labels in one wrapping row |
 | 4. Branches and browsing | The revision, its copy button, and its refs | `<head> → <base>` on the left, **Browse code** on the right | None | The top member’s head → the stack’s base |
 | Status (when needed) | None | Actionable failure, message, remedy, or checkout offer | Actionable failure, message, or remedy | Boxed status notices (read error, comparison update, omitted layers, fetch failure) |

@@ -294,21 +294,67 @@
   white-space: nowrap;
 }
 
-.folder-activity-feed-pill {
+/* Canonical clickable stack position pill (`[LayersIcon] 1/3`) directly below `#N` in
+   `slots.trail`, matching the PR page's `.github-pull-stack-trigger` grammar (`mb-p8gs`). */
+.folder-activity-stack-pill {
+  display: inline-flex;
   flex: none;
-  display: inline-block;
-  block-size: var(--compact-chip-height);
-  padding: 0 var(--compact-chip-padding-inline);
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  block-size: var(--badge-height);
+  padding: 0 7px;
   border: var(--chip-border) solid var(--viz-border);
-  border-radius: var(--radius-chrome);
+  border-radius: var(--radius-pill);
   background: var(--viz-surface);
-  color: var(--muted);
+  color: var(--text);
   font-size: var(--ui-small-font-size);
-  font-weight: var(--weight-normal);
-  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
-  align-content: center;
-  text-box: var(--text-box-trim);
+  line-height: calc(var(--badge-height) - 2 * var(--chip-border));
   white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+.folder-activity-stack-pill[hidden] {
+  display: none;
+}
+.folder-activity-stack-pill:hover {
+  background: var(--hover-bg);
+}
+.folder-activity-stack-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.folder-activity-stack-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+.folder-activity-stack-position {
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .folder-activity-stack-position {
+    padding-block: 4px;
+    text-box: var(--text-box-trim);
+  }
+}
+
+.folder-activity-trail-count,
+.folder-activity-meta-count {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.folder-activity-trail-count[hidden],
+.folder-activity-meta-count[hidden] {
+  display: none;
 }
 
 .folder-activity-feed-actor-slot {
@@ -351,10 +397,23 @@
   height: var(--icon-glyph);
 }
 
-.folder-activity-provenance,
-.folder-activity-pull-context {
+.folder-activity-provenance {
   flex: none;
   color: var(--muted);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  transition:
+    color var(--transition-fast),
+    text-decoration-color var(--transition-fast);
+}
+
+.folder-activity-pull-context {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
   text-decoration: underline;
   text-decoration-color: transparent;

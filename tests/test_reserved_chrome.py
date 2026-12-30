@@ -336,6 +336,7 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     assert "min-width: 0;" in name and "text-overflow: ellipsis;" in name
     strut = _rule(css, ".github-pull-stack-strut")
     assert "width: 0;" in strut and "visibility: hidden;" in strut
+    assert "block-size: var(--badge-height);" in strut
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
     ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
     assert "btn github-pull-stack-trigger github-pull-stack-strut" in ui
@@ -347,7 +348,7 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     ages = _rule(css, ".github-pull-meta-primary > .github-pull-ages")
     assert "text-overflow: ellipsis;" in ages and "min-width: 0;" in ages
     assert "flex: none;" in _rule(css, ".github-pull-meta-primary > .github-pull-ages-links")
-    assert "placeChildren(stateRow, [meta.lead, stackColumn]);" in page
+    assert "placeChildren(stateRow, [meta.lead, metaStrut]);" in page
     assert "github-pull-refresh" not in page and "github-pull-refresh" not in css
     assert 'h("div", { class: "github-pull-branches page-header-line" })' in ui
 
@@ -394,27 +395,35 @@ def test_labels_have_a_row_while_unknown_or_present() -> None:
 
 
 def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
-    """A late stack chip lands at the right end of Tier 2 (`github-pull-meta`), under `#N`.
+    """Stack buttons sit on line 1 in `.github-pull-title-row` beside View on GitHub (`mb-wzpf`).
 
-    The slot takes the row's spare width, so the chip ends the row at the content edge;
-    Tier 2's lead has zero flex-basis and grows up to `max-content`, so the lead gives way
-    before a chip does. `tests/dom/github-pull-header-chrome.mjs` measures it.
+    Matching View on GitHub's 24 px height (`--view-header-counterpart-height`) and 16 px icon
+    (`--counterpart-icon-size`), `.github-pull-stacks` hides on non-stacked PRs so non-stacked
+    headers leave zero trailing gap before `.view-header-end`. `tests/dom/github-pull-header-chrome.mjs`
+    and `HeaderLayoutWebKitTests.swift` measure exact centerline and height parity.
     """
 
     css = _github_css()
+    page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
+    assert "placeChildren(titleRow, [title, stackColumn, counterpartSlot]);" in page
     stacks = _rule(css, ".github-pull-stacks")
-    assert "margin-inline-start: auto;" in stacks and "flex: 0 1 auto;" in stacks
-    assert "min-width: 0;" in stacks
-    assert ".github-pull-stacks[hidden]" not in css, "the slot is never hidden"
-    # One auto margin on Tier 2, the slot's, so the chip ends the row.
+    assert "display: inline-block;" in stacks and "min-width: 0;" in stacks
+    assert "font-size: var(--page-title-font-size);" in stacks
+    assert "display: none;" in _rule(css, ".github-pull-stacks[hidden]")
+    assert 'content: "\\200b";' in _rule(css, ".github-pull-stacks::before")
+    trigger = _rule(css, ".github-pull-stack-trigger")
+    assert "block-size: var(--view-header-counterpart-height);" in trigger
+    trigger_icon = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-icon")
+    assert "width: var(--counterpart-icon-size);" in trigger_icon
+    assert "height: var(--counterpart-icon-size);" in trigger_icon
     lead = _rule(css, ".github-pull-meta-lead")
     assert "margin-inline-start" not in lead
     assert "padding-inline-end" not in _rule(css, ".github-pull-meta")
     assert "flex: 1 1 0;" in lead and "max-width: max-content;" in lead
     position = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-position")
     assert "min-width: 0;" in position and "text-overflow: ellipsis;" in position
-    # Tier 2 positions the stack's menu, which hangs from the row's right end.
-    assert "position: relative;" in _rule(css, ".github-pull-meta")
+    # The title row positions the stack's menu, which hangs from the row's right end.
+    assert "position: relative;" in _rule(css, ".github-pull-title-row")
     menu = _rule(css, ".github-pull-stack-menu")
     assert "inset-inline-end: 0;" in menu and "inset-inline-start" not in menu
 

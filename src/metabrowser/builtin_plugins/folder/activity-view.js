@@ -629,10 +629,10 @@ function ensureFeedObjectViews(mb) {
     iconEl.className = "folder-activity-feed-icon";
     iconEl.setAttribute("aria-hidden", "true");
 
-    // Line 1 (verb-first): [Verb Badge] [Clean Title] [Title Ref Chip] [Pill] [into baseRef]
-    // Trailing column: upper-right `[Entity Ref (#N)]` (bold `--text` matching PR/Issue overview
-    // & nav), while Line 2 puts `[Actor] [Context] [Age] [💬 N] [via Parent]` in the exact same
-    // order as Pulls/Issues nav and overview rows (`mb-uvc1`, `mb-2zu1`).
+    // Line 1 (verb-first): [Verb Badge] [Clean Title] [Title Ref Chip]
+    // Line 2 (meta): [Actor] [into baseRef] [Meta Ref Chip] [Commit SHA] [Count] [PR Context] [Age] [💬 N] [via Parent]
+    // Trailing column: upper-right `[Entity Ref (#N / Stack #N)]` aligned with Line 1, with
+    // canonical `[LayersIcon 1/3]` stack pill (or stack PR count) directly below `#N` (`mb-p8gs`).
     const badgeEl =
       typeof mb.statusBadge === "function"
         ? mb.statusBadge("", { className: "folder-activity-kind-badge", doc })
@@ -646,6 +646,21 @@ function ensureFeedObjectViews(mb) {
     entityRefEl.className = "folder-activity-entity-ref";
     entityRefEl.hidden = true;
 
+    const stackPillEl = doc.createElement("span");
+    stackPillEl.className = "folder-activity-stack-pill";
+    stackPillEl.hidden = true;
+    const stackPillIcon = doc.createElement("span");
+    stackPillIcon.className = "folder-activity-stack-icon";
+    stackPillIcon.setAttribute("aria-hidden", "true");
+    stackPillIcon.innerHTML = mb.pulseGlyph("layers");
+    const stackPillPos = doc.createElement("span");
+    stackPillPos.className = "folder-activity-stack-position";
+    stackPillEl.append(stackPillIcon, stackPillPos);
+
+    const trailCountEl = doc.createElement("span");
+    trailCountEl.className = "folder-activity-trail-count";
+    trailCountEl.hidden = true;
+
     const titleText = doc.createElement("span");
     titleText.className = "folder-activity-feed-title";
 
@@ -653,15 +668,10 @@ function ensureFeedObjectViews(mb) {
     titleRefSlot.className = "folder-activity-feed-ref";
     titleRefSlot.hidden = true;
 
-    const pillEl = doc.createElement("span");
-    pillEl.className = "folder-activity-feed-pill";
-    pillEl.hidden = true;
-
     const targetSlot = doc.createElement("span");
     targetSlot.className = "folder-activity-feed-target";
     targetSlot.hidden = true;
 
-    // Line 2 (meta): [Actor] [Meta Ref Chip] [Commit SHA] [Stack Badge] [PR Context] [Age] [💬 N] [via Parent]
     const actorSlot = doc.createElement("span");
     actorSlot.className = "folder-activity-feed-actor-slot";
     actorSlot.hidden = true;
@@ -674,9 +684,9 @@ function ensureFeedObjectViews(mb) {
     shaEl.className = "git-commit-sha folder-activity-feed-sha";
     shaEl.hidden = true;
 
-    const stackBadgeEl = doc.createElement("span");
-    stackBadgeEl.className = "folder-activity-feed-pill folder-activity-stack-chip";
-    stackBadgeEl.hidden = true;
+    const metaCountEl = doc.createElement("span");
+    metaCountEl.className = "folder-activity-meta-count";
+    metaCountEl.hidden = true;
 
     const pullCtxEl = doc.createElement("span");
     pullCtxEl.className = "folder-activity-pull-context";
@@ -706,19 +716,20 @@ function ensureFeedObjectViews(mb) {
     ageSlot.hidden = true;
 
     frame.slots.lead.replaceChildren(iconEl);
-    frame.slots.title.replaceChildren(badgeEl, titleText, titleRefSlot, pillEl, targetSlot);
+    frame.slots.title.replaceChildren(badgeEl, titleText, titleRefSlot);
     frame.slots.meta.replaceChildren(
       actorSlot,
+      targetSlot,
       metaRefSlot,
       shaEl,
-      stackBadgeEl,
+      metaCountEl,
       pullCtxEl,
       ageSlot,
       commentTallyEl,
       provenanceEl,
       detailEl,
     );
-    frame.slots.trail.replaceChildren(entityRefEl);
+    frame.slots.trail.replaceChildren(entityRefEl, stackPillEl, trailCountEl);
 
     /** @type {string | null} */
     let activeConversationHref = null;
@@ -726,6 +737,18 @@ function ensureFeedObjectViews(mb) {
     let activeProvenance = null;
     /** @type {string | null} */
     let activePullCtxHref = null;
+    /** @type {string | null} */
+    let activeStackHref = null;
+
+    stackPillEl.addEventListener("click", (event) => {
+      const mouse = /** @type {MouseEvent} */ (event);
+      if (!activeStackHref || !isPlainPrimaryClick(mouse)) {
+        return;
+      }
+      mouse.preventDefault();
+      mouse.stopPropagation();
+      navigateActivityHref(mb, activeStackHref);
+    });
 
     commentTallyEl.addEventListener("click", (event) => {
       const mouse = /** @type {MouseEvent} */ (event);
@@ -824,17 +847,22 @@ function ensureFeedObjectViews(mb) {
         }
       }
 
-      // Show count pills (e.g. `5 PRs` on stacks or `3 pushes` on clumped updates) on line 1.
-      const showLine1Pill = Boolean(
-        (desc.type === "update" && desc.pill) ||
-          ((desc.kind === "stack-merged" || desc.kind === "stack-opened") && desc.stackBadge),
-      );
-      if (showLine1Pill) {
-        pillEl.textContent = desc.type === "update" ? (desc.pill ?? "") : (desc.stackBadge ?? "");
-        pillEl.hidden = false;
+      // Stack row count (`5 PRs`) sits cleanly below `Stack #N` in `slots.trail` as plain
+      // count text (no invented pill box); clumped update counts (`3 pushes`) sit in `slots.meta`.
+      const isStackEvent = desc.kind === "stack-merged" || desc.kind === "stack-opened";
+      if (isStackEvent && desc.stackBadge) {
+        trailCountEl.textContent = desc.stackBadge;
+        trailCountEl.hidden = false;
       } else {
-        pillEl.textContent = "";
-        pillEl.hidden = true;
+        trailCountEl.textContent = "";
+        trailCountEl.hidden = true;
+      }
+      if (desc.type === "update" && desc.pill) {
+        metaCountEl.textContent = desc.pill;
+        metaCountEl.hidden = false;
+      } else {
+        metaCountEl.textContent = "";
+        metaCountEl.hidden = true;
       }
 
       const targetSig = desc.baseRef ? `${desc.baseRef.kind}\0${desc.baseRef.label}` : "";
@@ -900,16 +928,22 @@ function ensureFeedObjectViews(mb) {
         shaEl.hidden = true;
       }
 
-      // Single-PR stack position badge (`Stack #12 (2/5)`) sits on line 2.
-      const showSingleStackBadge = Boolean(
-        desc.stackBadge && desc.kind !== "stack-merged" && desc.kind !== "stack-opened",
-      );
-      if (showSingleStackBadge && desc.stackBadge) {
-        stackBadgeEl.textContent = desc.stackBadge;
-        stackBadgeEl.hidden = false;
+      // Canonical stack position pill (`[LayersIcon] 1/3`) directly below `#N` in `slots.trail`,
+      // matching the PR page's stack indicator (`mb-p8gs`).
+      const stackRef = !isStackEvent ? (desc.stackRef ?? null) : null;
+      activeStackHref = stackRef?.href ?? null;
+      if (stackRef) {
+        stackPillPos.textContent = stackRef.label;
+        stackPillEl.setAttribute("aria-label", stackRef.tip);
+        stackPillEl.setAttribute("data-tip-text", stackRef.tip);
+        stackPillEl.setAttribute("data-stack-href", stackRef.href);
+        stackPillEl.hidden = false;
       } else {
-        stackBadgeEl.textContent = "";
-        stackBadgeEl.hidden = true;
+        stackPillPos.textContent = "";
+        stackPillEl.removeAttribute("aria-label");
+        stackPillEl.removeAttribute("data-tip-text");
+        stackPillEl.removeAttribute("data-stack-href");
+        stackPillEl.hidden = true;
       }
 
       activePullCtxHref = desc.pullContextRef?.href ?? null;

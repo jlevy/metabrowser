@@ -39,24 +39,24 @@ CANONICAL_EVENT_VERBS: Final[dict[str, EventVerbDescriptor]] = {
         verb="landed stack", badge="Stack landed", tone="merged", tier=1
     ),
     "stack-opened": EventVerbDescriptor(
-        verb="opened stack", badge="Stack opened", tone="info", tier=1
+        verb="opened stack", badge="Stack opened", tone="success", tier=1
     ),
     "release": EventVerbDescriptor(
         verb="published release", badge="Released", tone="success", tier=1
     ),
     "merged": EventVerbDescriptor(verb="merged", badge="Merged", tone="merged", tier=1),
-    "opened": EventVerbDescriptor(verb="opened", badge="Opened", tone="info", tier=1),
+    "opened": EventVerbDescriptor(verb="opened", badge="Opened", tone="success", tier=1),
     "ready-for-review": EventVerbDescriptor(
-        verb="marked ready for review", badge="Ready", tone="info", tier=1
+        verb="marked ready for review", badge="Ready", tone="success", tier=1
     ),
     "closed": EventVerbDescriptor(verb="closed", badge="Closed", tone="danger", tier=1),
     "approved": EventVerbDescriptor(verb="approved", badge="Approved", tone="success", tier=1),
     "changes-requested": EventVerbDescriptor(
-        verb="requested changes on", badge="Changes requested", tone="warning", tier=1
+        verb="requested changes on", badge="Changes requested", tone="danger", tier=1
     ),
     "comment": EventVerbDescriptor(verb="commented on", badge="Commented", tone="neutral", tier=1),
     "issue-opened": EventVerbDescriptor(
-        verb="opened issue", badge="Issue opened", tone="info", tier=1
+        verb="opened issue", badge="Issue opened", tone="success", tier=1
     ),
     "issue-closed": EventVerbDescriptor(
         verb="closed issue", badge="Issue closed", tone="merged", tier=1
@@ -98,14 +98,16 @@ def describe_event_verb(kind: str, detail: Mapping[str, Any] | None = None) -> E
 
     if kind == "opened":
         if info.get("action") == "reopened":
-            return EventVerbDescriptor(verb="reopened", badge="Reopened", tone="info", tier=1)
+            return EventVerbDescriptor(verb="reopened", badge="Reopened", tone="success", tier=1)
         if info.get("draft") is True:
-            return EventVerbDescriptor(verb="opened draft", badge="Draft", tone="info", tier=1)
+            return EventVerbDescriptor(verb="opened draft", badge="Draft", tone="neutral", tier=1)
         return CANONICAL_EVENT_VERBS["opened"]
 
     if kind == "issue-opened":
         if info.get("action") == "reopened":
-            return EventVerbDescriptor(verb="reopened issue", badge="Reopened", tone="info", tier=1)
+            return EventVerbDescriptor(
+                verb="reopened issue", badge="Reopened", tone="success", tier=1
+            )
         return CANONICAL_EVENT_VERBS["issue-opened"]
 
     if kind == "issue-closed":

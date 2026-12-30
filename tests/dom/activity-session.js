@@ -3964,6 +3964,9 @@ async function main() {
         base_ref: "main",
         merge_commit_short: "29e3a2f",
         comments_count: 4,
+        stack_number: 12,
+        stack_position: 1,
+        stack_size: 3,
       },
       associated_count: 2,
       associated_truncated: true,
@@ -4247,12 +4250,16 @@ async function main() {
     ).includes("m15 6.5 2 2 4-4");
     const pr42CommentTally = pr42Item?.querySelector(".folder-activity-comment-tally");
     const pr42CommentText = pr42CommentTally?.textContent.trim() ?? null;
-    // Wide Activity row keeps upper-right `#N` alone in trail and `[Actor] ... [Age] [💬 N]` in meta (`mb-2zu1`).
+    // Wide Activity row keeps upper-right `#N` in trail with canonical `[LayersIcon] 1/3`
+    // stack pill directly below it (`mb-p8gs`), and `[Actor] [into base] ... [Age] [💬 N]` in meta.
     const pr42Meta = pr42Item?.querySelector(".mb-object-slot-meta");
     const pr42Trail = pr42Item?.querySelector(".mb-object-slot-trail");
     const pr42MetaChildren = pr42Meta?.children ?? [];
     const pr42ActorIdx = pr42MetaChildren.findIndex((el) =>
       el.classList?.contains("folder-activity-feed-actor-slot"),
+    );
+    const pr42TargetIdx = pr42MetaChildren.findIndex((el) =>
+      el.classList?.contains("folder-activity-feed-target"),
     );
     const pr42AgeIdx = pr42MetaChildren.findIndex((el) =>
       el.classList?.contains("folder-activity-feed-age"),
@@ -4261,8 +4268,16 @@ async function main() {
       el.classList?.contains("folder-activity-comment-tally"),
     );
     assert.ok(
-      pr42ActorIdx >= 0 && pr42AgeIdx > pr42ActorIdx && pr42CommentIdx > pr42AgeIdx,
-      `expected [Actor] -> [Age] -> [💬 N] in Activity meta slot (got ${pr42ActorIdx}, ${pr42AgeIdx}, ${pr42CommentIdx})`,
+      pr42ActorIdx >= 0 &&
+        pr42TargetIdx > pr42ActorIdx &&
+        pr42AgeIdx > pr42TargetIdx &&
+        pr42CommentIdx > pr42AgeIdx,
+      `expected [Actor] -> [into main] -> [Age] -> [💬 N] in Activity meta slot (got ${pr42ActorIdx}, ${pr42TargetIdx}, ${pr42AgeIdx}, ${pr42CommentIdx})`,
+    );
+    assert.equal(
+      pr42Item?.querySelector(".folder-activity-feed-pill"),
+      null,
+      "invented .folder-activity-feed-pill is retired",
     );
     assert.equal(
       pr42Trail?.querySelector(".folder-activity-feed-age"),
@@ -4273,7 +4288,53 @@ async function main() {
       pr42Trail?.querySelector(".folder-activity-entity-ref")?.textContent.trim(),
       "#42",
     );
+    const pr42StackPill = pr42Trail?.querySelector(".folder-activity-stack-pill");
+    assert.ok(
+      pr42StackPill && !pr42StackPill.hidden,
+      "stacked PR shows canonical stack pill below #42",
+    );
+    assert.equal(pr42StackPill.textContent.trim(), "1/3");
+    assert.equal(pr42StackPill.getAttribute("data-tip-text"), "Stack #12, position 1 of 3");
+    assert.equal(pr42StackPill.getAttribute("data-stack-href"), "/stack/12");
+    assert.ok(
+      (pr42StackPill.querySelector(".folder-activity-stack-icon")?.innerHTML ?? "").includes(
+        "<svg",
+      ),
+      "stack pill renders layers SVG icon",
+    );
+    const routesBeforeStackClick = p2NavigatedRoutes.length;
+    pr42StackPill.click();
+    assert.deepEqual(p2NavigatedRoutes.slice(routesBeforeStackClick), ["/stack/12"]);
+    p2NavigatedRoutes.length = routesBeforeStackClick;
     pr42CommentTally?.click();
+
+    // Verify harmonized semantic verb tones & icons (`mb-bg33`) directly through describeFeedRow.
+    const checkVerb = (kind, detail, expectedIcon, expectedTone) => {
+      const desc = activityModel.describeFeedRow(
+        {
+          type: "event",
+          id: `check:${kind}:${JSON.stringify(detail)}`,
+          kind,
+          title: "Test event",
+          href: "/pull/1",
+          updated_at: "2026-12-20T17:00:00Z",
+          detail,
+        },
+        {},
+      );
+      assert.equal(desc.icon, expectedIcon, `${kind} icon`);
+      assert.equal(desc.verbTone, expectedTone, `${kind} tone`);
+    };
+    checkVerb("opened", { number: 1 }, "pull", "success");
+    checkVerb("opened", { number: 1, draft: true }, "gitPullRequestDraft", "neutral");
+    checkVerb("opened", { number: 1, action: "reopened" }, "pull", "success");
+    checkVerb("ready-for-review", { number: 1 }, "pull", "success");
+    checkVerb("issue-opened", { number: 2 }, "issue", "success");
+    checkVerb("issue-opened", { number: 2, action: "reopened" }, "issue", "success");
+    checkVerb("stack-opened", { stack_number: 5, pr_count: 2 }, "layers", "success");
+    checkVerb("approved", { number: 1 }, "fileCheck", "success");
+    checkVerb("changes-requested", { number: 1 }, "fileDiff", "danger");
+    checkVerb("commit", { short_id: "abcdef1" }, "gitCommitVertical", "neutral");
 
     // 9b. Inline complete `Associated events (4)` on landed stack -> ZERO `/api/updates/item` fetch,
     //     member PRs directly visible + pre-collapsed sub-disclosure (`1 merge commit, 1 deleted branch`).

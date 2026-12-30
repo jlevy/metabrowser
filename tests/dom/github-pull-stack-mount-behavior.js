@@ -252,9 +252,14 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   // The note breathes the factual age while refreshing (zero synthetic "Refreshing…" text).
   const refreshing = warm.querySelector(".github-pull-note");
   assert.match(refreshing.querySelector(".github-pull-freshness").textContent, /^Updated /);
-  // The stack's slot ends Tier 2 (`github-pull-meta`): the page has no Refresh of its own.
+  // The stack's slot sits in `.github-pull-title-row` beside View on GitHub (hidden until
+  // memberships arrive); Tier 2 (`github-pull-meta`) holds its row strut with no Refresh.
+  const titleRow = warm.querySelector(".github-pull-title-row");
   assert.ok(
-    warm.querySelector(".github-pull-meta").children.at(-1).classes.has("github-pull-stacks"),
+    titleRow.children[1].classes.has("github-pull-stacks") && titleRow.children[1].hidden === true,
+  );
+  assert.ok(
+    warm.querySelector(".github-pull-meta").children.at(-1).classes.has("github-pull-stack-strut"),
   );
   assert.equal(warm.querySelector(".github-pull-refresh"), null);
   assert.equal(refreshing.querySelector(".spinner"), null, "nothing spins over the cached page");
@@ -265,12 +270,13 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
       refreshing.getAttribute("aria-busy") === null,
     "the cached page's progress breathes, and is the one thing busy, while it refreshes",
   );
-  // The header's rows and Tier 2's parts before the stack arrives: its chip lands in the
-  // slot at the right end of Tier 2 (`github-pull-meta`), adding, taking, and reordering no
-  // row or part. tests/dom/github-pull-header-chrome.mjs measures that nothing moves.
+  // The header's rows and titleRow's slots before the stack arrives: its button lands in
+  // `.github-pull-stacks` on line 1 beside View on GitHub, adding, taking, and reordering no
+  // row or slot. tests/dom/github-pull-header-chrome.mjs measures alignment and zero shift.
   const metaRow = warm.querySelector(".github-pull-meta");
   const rowsBefore = [...warm.querySelector(".github-pull-header").children];
-  const partsBefore = [...metaRow.children];
+  const titlePartsBefore = [...titleRow.children];
+  const metaPartsBefore = [...metaRow.children];
   resolveStacks({
     status: optionalStacks.current.status,
     headers: { get: () => optionalStacks.current.etag },
@@ -278,14 +284,14 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   });
   await settle();
   assert(warm.textContent.includes("2/3"));
-  const trigger = warm
-    .querySelector(".github-pull-stacks")
-    .querySelector(".github-pull-stack-trigger");
+  const stacksSlot = warm.querySelector(".github-pull-stacks");
+  assert.equal(stacksSlot.hidden, false, "stack slot reveals once membership arrives");
+  const trigger = stacksSlot.querySelector(".github-pull-stack-trigger");
   assert.equal(trigger.getAttribute("aria-label"), "Navigate Stack #286, position 2 of 3");
   assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
   assert(
-    metaRow.children.at(-1).contains(trigger),
-    "stack control ends Tier 2 (author + ages row)",
+    titleRow.children[1].contains(trigger),
+    "stack control sits in the title row beside View on GitHub",
   );
   // The same nodes, by identity, in the same order.
   const same = (now, before) =>
@@ -294,11 +300,18 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     same([...warm.querySelector(".github-pull-header").children], rowsBefore),
     "the chip arriving adds, takes, and reorders no header row",
   );
-  assert(same([...metaRow.children], partsBefore), "the chip lands in Tier 2's own stack slot");
+  assert(
+    same([...titleRow.children], titlePartsBefore),
+    "the chip lands in the title row's own stack slot",
+  );
+  assert(same([...metaRow.children], metaPartsBefore), "Tier 2's nodes stay unchanged");
   assert.deepEqual(
     metaRow.children.map((node) => node.getAttribute("class")),
-    ["github-pull-meta-lead", "github-pull-stacks inline-text-box"],
-    "Tier 2 holds its lead and the stack slot",
+    [
+      "github-pull-meta-lead",
+      "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
+    ],
+    "Tier 2 holds its lead and its row strut",
   );
   assert(warm.querySelector(".github-pull-author"), "page actor uses semantic username treatment");
   const disclosure = warm.querySelector(".github-pull-stack-disclosure");
@@ -621,14 +634,12 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     json: async () => differentOwner,
   });
   await settle();
-  const remaining = warm.querySelector(".github-pull-stacks").children;
-  assert.equal(remaining.length, 1, "another source hides the old stack badges");
-  assert.equal(
-    remaining[0],
-    warm.querySelector(".github-pull-stack-strut"),
-    "identical visible data under another source keeps the sizing strut",
-  );
-  assert.equal(remaining[0].getAttribute("aria-hidden"), "true");
+  const clearedSlot = warm.querySelector(".github-pull-stacks");
+  assert.equal(clearedSlot.children.length, 0, "another source clears the old stack badges");
+  assert.equal(clearedSlot.hidden, true, "another source hides the stack slot");
+  const metaStrut = warm.querySelector(".github-pull-stack-strut");
+  assert.ok(metaStrut !== null, "Tier 2 still keeps its sizing strut");
+  assert.equal(metaStrut.getAttribute("aria-hidden"), "true");
   next.dispose();
   assert.equal(timers.size, 0);
   following.events.get("click")({ preventDefault() {} });

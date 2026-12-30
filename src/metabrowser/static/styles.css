@@ -9726,16 +9726,58 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--content-padding-y);
 }
 .git-commit-title-row {
-  font-size: var(--page-title-font-size);
-  line-height: var(--page-title-line-height);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  align-items: start;
+  column-gap: 8px;
 }
 .git-commit-title-row > .git-commit-subject {
-  display: inline;
   margin: 0;
-  padding-inline-end: 8px;
+}
+.git-commit-title-row > .view-header-end {
+  display: inline-block;
+  block-size: auto;
+  font-size: var(--page-title-font-size);
+  line-height: var(--page-title-line-height);
+  white-space: nowrap;
+}
+.git-commit-title-row > .view-header-end::before {
+  content: "\200b";
+}
+.git-commit-title-row > .view-header-end > .counterpart {
+  vertical-align: middle;
+  font-size: var(--body-font-size);
+  line-height: normal;
 }
 .git-commit-subject {
   margin: 0 0 8px;
+}
+.git-commit-subject-with-icon {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.35em;
+}
+.git-commit-title-icon {
+  display: inline-block;
+  width: 1em;
+  height: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.git-commit-title-icon::before {
+  content: "\200b";
+}
+.git-commit-title-icon > svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.git-commit-subject-text {
+  min-width: 0;
 }
 
 .git-commit-meta {

@@ -52,7 +52,7 @@ export const CANONICAL_EVENT_VERBS = Object.freeze({
     icon: "layers",
     verb: "opened stack",
     badge: "Stack opened",
-    tone: "info",
+    tone: "success",
     tier: 1,
   }),
   release: Object.freeze({
@@ -73,14 +73,14 @@ export const CANONICAL_EVENT_VERBS = Object.freeze({
     icon: "pull",
     verb: "opened",
     badge: "Opened",
-    tone: "info",
+    tone: "success",
     tier: 1,
   }),
   "ready-for-review": Object.freeze({
     icon: "pull",
     verb: "marked ready for review",
     badge: "Ready",
-    tone: "info",
+    tone: "success",
     tier: 1,
   }),
   closed: Object.freeze({
@@ -91,17 +91,17 @@ export const CANONICAL_EVENT_VERBS = Object.freeze({
     tier: 1,
   }),
   approved: Object.freeze({
-    icon: "circleCheck",
+    icon: "fileCheck",
     verb: "approved",
     badge: "Approved",
     tone: "success",
     tier: 1,
   }),
   "changes-requested": Object.freeze({
-    icon: "circleX",
+    icon: "fileDiff",
     verb: "requested changes on",
     badge: "Changes requested",
-    tone: "warning",
+    tone: "danger",
     tier: 1,
   }),
   comment: Object.freeze({
@@ -115,7 +115,7 @@ export const CANONICAL_EVENT_VERBS = Object.freeze({
     icon: "issue",
     verb: "opened issue",
     badge: "Issue opened",
-    tone: "info",
+    tone: "success",
     tier: 1,
   }),
   "issue-closed": Object.freeze({
@@ -134,14 +134,14 @@ export const CANONICAL_EVENT_VERBS = Object.freeze({
   }),
   // Tier 2: Standalone Git changes
   commit: Object.freeze({
-    icon: "gitCommitHorizontal",
+    icon: "gitCommitVertical",
     verb: "committed",
     badge: "Committed",
     tone: "neutral",
     tier: 2,
   }),
   push: Object.freeze({
-    icon: "gitCommitHorizontal",
+    icon: "gitCommitVertical",
     verb: "pushed to",
     badge: "Pushed",
     tone: "info",
@@ -223,7 +223,7 @@ export function describeEventVerb(kind, detail = null) {
         icon: "pull",
         verb: "reopened",
         badge: "Reopened",
-        tone: "info",
+        tone: "success",
         tier: 1,
       });
     }
@@ -232,7 +232,7 @@ export function describeEventVerb(kind, detail = null) {
         icon: "gitPullRequestDraft",
         verb: "opened draft",
         badge: "Draft",
-        tone: "info",
+        tone: "neutral",
         tier: 1,
       });
     }
@@ -245,7 +245,7 @@ export function describeEventVerb(kind, detail = null) {
         icon: "issue",
         verb: "reopened issue",
         badge: "Reopened",
-        tone: "info",
+        tone: "success",
         tier: 1,
       });
     }
@@ -281,7 +281,7 @@ export function describeEventVerb(kind, detail = null) {
   if (kind === "commit") {
     if (info.is_merge === true) {
       return Object.freeze({
-        icon: "gitCommitHorizontal",
+        icon: "gitCommitVertical",
         verb: "merged commit",
         badge: "Committed",
         tone: "neutral",

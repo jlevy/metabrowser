@@ -131,7 +131,7 @@ $ node tests/dom/activity-session.js
         {
           "id": "update:ref/refs/heads/main@2026-12-20T13:00:00Z",
           "kind": "commit",
-          "icon": "gitCommitHorizontal"
+          "icon": "gitCommitVertical"
         },
         {
           "id": "update:issue/9@2026-12-20T14:00:00Z",

@@ -986,16 +986,27 @@
     let html = `<section class="${summaryClass}" aria-label="Commit summary">`;
     html += `<div class="git-commit-header${compact ? "" : " page-header"}">`;
     // A conventional-commit prefix is regular and the rest bold (docs/design-system.md,
-    // "Titles").
+    // "Titles"). On a full commit page, lead with the vertical commit glyph (`gitCommitVertical`)
+    // matching PR, Issue, Stack, and File headers (`mb-gcsq`).
+    const commitGlyph = !compact
+      ? (window.metabrowser?.pulseGlyph?.("gitCommitVertical") ?? "")
+      : "";
+    const subjectInner = commitGlyph
+      ? `<span class="git-commit-title-icon" aria-hidden="true">${commitGlyph}</span>` +
+        `<span class="git-commit-subject-text">${subjectHtml(commit.subject)}</span>`
+      : subjectHtml(commit.subject);
+    const fullSubjectClass = commitGlyph
+      ? `${subjectClass} git-commit-subject-with-icon`
+      : subjectClass;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
       // Inline right after the subject so View on GitHub sits directly beside the commit title.
       html +=
         `<div class="git-commit-title-row">` +
-        `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>` +
+        `<${subjectTag} class="${fullSubjectClass}">${subjectInner}</${subjectTag}>` +
         '<span class="view-header-end" data-counterpart></span>' +
         "</div>";
     } else {
-      html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
+      html += `<${subjectTag} class="${fullSubjectClass}">${subjectInner}</${subjectTag}>`;
     }
     // The revision and its refs, `.git-commit-identity`: the commit's own identity, not its
     // author's, which is the shell's `.actor-identity` below.

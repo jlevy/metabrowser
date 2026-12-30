@@ -1784,7 +1784,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("github/styles.css", ".github-pull-labels"): "a unified row of status badges and label chips",
     ("github/styles.css", ".github-pull-label"): "a label chip",
     ("github/styles.css", ".github-pull-required"): "a compact tag",
-    ("github/styles.css", ".github-pull-stacks"): "the stack chip's slot",
+    ("github/styles.css", ".github-pull-stack-trigger"): "the stack button's trigger",
     ("html/styles.css", ".metabrowser-html-host .file-html-preview-open"): "a control",
     ("table/styles.css", ".table-chip"): "a filter chip",
     ("table/styles.css", ".table-fit-note"): "a control: it opens the Columns menu",
@@ -1795,7 +1795,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         "folder/contributors.css",
         ".folder-contributors-search",
     ): "a toolbar search field aligned to the filter controls beside it",
-    ("folder/activity.css", ".folder-activity-feed-pill"): "a compact activity metadata tag",
+    (
+        "folder/activity.css",
+        ".folder-activity-stack-pill",
+    ): "a canonical stack position indicator below #N in Activity",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
@@ -3156,6 +3159,8 @@ _PULL_NUMBERS = frozenset(
         ".github-pull-guide-reference-pull",
         ".folder-activity-entity-ref",
         ".folder-activity-child-entity-ref",
+        ".folder-activity-pull-context",
+        ".folder-activity-stack-position",
         ".pulse-digest-entity-ref",
         ".search-palette-pull-number",
         ".source-ref-selector-pull-number",

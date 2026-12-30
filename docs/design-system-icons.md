@@ -334,7 +334,7 @@ in `/`, so neither draws a folder icon.
 | `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | `--text` on View on GitHub; the link’s elsewhere | `--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
+| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, an Activity stack position pill, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button and Activity stack pill, the tooltip’s muted ink in a link card | `--counterpart-icon-size` on the PR page stack button; `--icon-glyph` on rows and Activity stack pills; the text’s `1em` in a stack title or member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
 | `star`, Lucide `star` | View bundle | Repository star count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
@@ -342,15 +342,17 @@ in `/`, so neither draws a folder icon.
 | `scale`, Lucide `scale` | View bundle | Repository license indicator in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `link`, Lucide `link` | View bundle | Repository homepage URL mark directly below the description in the root view header | `static/plugin-sdk-views.js` | `--muted`, `--link` on hover | `--icon-glyph` |
 | `tag`, Lucide `tag` | View bundle | Repository release or tag mark in the root view header standing line and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `gitCommitHorizontal`, Lucide `git-commit-horizontal` | View bundle | Commit activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitCommitVertical`, Lucide `git-commit-vertical` | View bundle | Commit mark on commit pages, PR commits, Activity, and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in a row; `1em` of a commit page’s title |
 | `gitBranch`, Lucide `git-branch` | View bundle | Branch activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `circleCheck`, Lucide `circle-check` | View bundle | Passing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
 | `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
 | `gitMerge`, Lucide git-merge with upper-right check | View bundle | Merged pull request row mark in Activity and Repository Pulse (merge glyph with upper-right completion check) | `static/plugin-sdk-views.js` | `--status-merged-text` | `--icon-glyph` |
-| `gitPullRequestDraft`, Lucide `git-pull-request-draft` | View bundle | Draft pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-info-text` | `--icon-glyph` |
+| `gitPullRequestDraft`, Lucide `git-pull-request-draft` | View bundle | Draft pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | View bundle | Closed unmerged pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `circleSlash`, Lucide `circle-slash` | View bundle | Issue closed as not planned row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `fileCheck`, Lucide `file-check` | View bundle | Approved pull request review mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
+| `fileDiff`, Lucide `file-diff` | View bundle | Changes-requested pull request review mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `messageSquare`, Lucide `message-square` | View bundle | Comment event mark and comment tally cue in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 
 <!-- END GENERATED ICON TABLE: git-and-github-objects -->
