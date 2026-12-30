@@ -1342,6 +1342,7 @@
     createStage,
     disposePendingSurface,
     emptyViewsHtml,
+    highlightCode,
     isActivePreviewHost,
     mount,
     prepare,

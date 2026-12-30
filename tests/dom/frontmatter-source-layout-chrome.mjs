@@ -61,7 +61,8 @@ try {
       windowsVirtualKeyCode: virtualKey,
     });
   }
-  const active = '#preview-pane > [data-active-view="true"]';
+  const active =
+    '#preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]';
   const frontmatter = `${active} details.kpress-frontmatter:not(.metabrowser-kpress-diagnostics)`;
   const pre = `${frontmatter} pre.source-excerpt`;
   const viewport = `${pre} > code`;

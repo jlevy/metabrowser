@@ -373,7 +373,14 @@ function getLogicalName(entry) {
 
 /** @param {Document | Element} [root] */
 function scheduleHighlightCode(root = document) {
-  window.MetabrowserViewComposition?.scheduleHighlightCode?.(root, _perf);
+  const vc = window.MetabrowserViewComposition;
+  if (vc) {
+    vc.scheduleHighlightCode(root, _perf);
+  } else if (typeof hljs !== "undefined") {
+    void window.MetabrowserAssets?.ensureAsset("view-composition")?.then(() =>
+      scheduleHighlightCode(root),
+    );
+  }
 }
 
 function formatAge(mtimeSec, options) {
@@ -4922,15 +4929,14 @@ function isGitHistoryLanding() {
   );
 }
 
-function suspendMainTabPreview() {
+function suspendMainTabPreview(suspendActive = true) {
   pullHistoryGeneration += 1;
   selectFileAbortController?.abort();
   selectFileAbortController = null;
   closeLiveStream();
   stopFolderHeaderSubscription();
-  const store = getSurfaceStore();
-  if (store?.active()?.tab === "files") {
-    store.suspendActive("tab-switch");
+  if (suspendActive && getSurfaceStore()?.active()?.tab === "files") {
+    surfaceStore?.suspendActive("tab-switch");
   }
   claimPreview("none");
 }
@@ -5044,7 +5050,7 @@ function goHome() {
  */
 function openHomeRoot() {
   clearSurfacePins();
-  suspendMainTabPreview();
+  suspendMainTabPreview(false);
   return navigateToPath("");
 }
 
@@ -7689,12 +7695,7 @@ function appendLiveEvents(path, batch) {
 }
 
 function flagRunEndedBadge(clean) {
-  var pane = document.getElementById("preview-pane");
-  var root =
-    window.MetabrowserSurfaceStore?.activePreviewRoot?.(pane) ??
-    pane?.querySelector?.(':scope > .preview-surface-host[data-surface-state="active"]') ??
-    pane ??
-    document;
+  var root = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
   var badge = root.querySelector(".file-header-badge.badge-live");
   if (badge) {
     if (clean === false) {
@@ -7985,13 +7986,9 @@ function _mirrorActiveFromFsEntry(entry) {
     // already running.
     if (!wasActive && currentPath === entry.path) {
       var badge =
-        (
-          window.MetabrowserSurfaceStore?.activePreviewRoot?.(
-            document.getElementById("preview-pane"),
-          ) ??
-          document.getElementById("preview-pane") ??
-          document
-        ).querySelector(".file-header-badge.badge-running") ?? null;
+        (activePreviewRoot(document.getElementById("preview-pane")) ?? document).querySelector(
+          ".file-header-badge.badge-running",
+        ) ?? null;
       if (badge) {
         badge.className = "file-header-badge badge-live";
         badge.textContent = "Live";

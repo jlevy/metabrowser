@@ -8,9 +8,11 @@ import vm from "node:vm";
 const probe = fs.readFileSync(new URL("./probe.js", import.meta.url), "utf8");
 const staticRoot = new URL("../../../src/metabrowser/static/", import.meta.url);
 const vendor = fs.readFileSync(new URL("vendor/highlight.min.js", staticRoot), "utf8");
-const app = fs.readFileSync(new URL("app.js", staticRoot), "utf8");
+const viewComposition = fs.readFileSync(new URL("view-composition.js", staticRoot), "utf8");
 const shellHighlight =
-  app.match(/^function highlightCode\(root = document\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+  viewComposition.match(
+    /^ {2}function highlightCode\(root = document, perf = null\) \{[\s\S]*?^ {2}\}/m,
+  )?.[0] ?? "";
 assert.ok(shellHighlight, "the production shell highlighter must be exercised");
 
 class Element {
@@ -123,7 +125,7 @@ function runProbe(fault = "normal") {
         counts.shellScans += 1;
         inShell = true;
         try {
-          vm.runInContext("highlightCode()", context);
+          vm.runInContext("highlightCode(document, _perf)", context);
           if (fault === "prehighlight") {
             for (const pre of body.children) {
               for (const code of pre.children) {
@@ -143,7 +145,7 @@ function runProbe(fault = "normal") {
   context.window = context;
   context.top = context;
   vm.runInContext(vendor, context, { filename: "highlight.min.js" });
-  vm.runInContext(shellHighlight, context, { filename: "app.js:highlightCode" });
+  vm.runInContext(shellHighlight, context, { filename: "view-composition.js:highlightCode" });
   originalHighlight = context.hljs.highlightElement;
   const highlight = /** @type {(code: Element) => void} */ (originalHighlight);
   context.hljs.highlightElement = (/** @type {Element} */ code) => {

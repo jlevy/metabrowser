@@ -1184,10 +1184,16 @@
     function clearHomePins() {
       clearPins();
       const rootKey = fileSurfaceKey("");
-      evict(
-        (entry) =>
-          entry.key === rootKey || entry.key === "pulls:list" || entry.key === "issues:list",
-      );
+      /** @param {SurfaceEntry} entry */
+      const isHomeEntry = (entry) =>
+        entry.key === rootKey || entry.key === "pulls:list" || entry.key === "issues:list";
+      if (activeEntry && isHomeEntry(activeEntry)) {
+        // Keep the active home surface visible until its replacement commits so going home
+        // never flashes a blank pane, while forcing a fresh render rather than resuming it.
+        activeEntry.validator.revalidateFile = true;
+        activeEntry.validator.rerenderRequired = true;
+      }
+      evict((entry) => entry !== activeEntry && isHomeEntry(entry));
     }
 
     /** @type {MetabrowserSurfaceStore["evictFile"]} */

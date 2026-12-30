@@ -108,7 +108,8 @@ const VIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  return pane.querySelector(':scope > [data-active-view="true"]');
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  return host.querySelector(':scope > [data-active-view="true"]');
 })()`;
 const PROSE = `${VIEW}?.querySelector(".kpress-prose")`;
 // Drawn: all eight of the document's images loaded, and, once it is added, the ninth.

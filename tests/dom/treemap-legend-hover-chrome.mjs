@@ -265,7 +265,7 @@ const EARLY_CHOICE = `(() => {
     observer.disconnect();
     window.__earlyTabChoice = {
       staged: tab.closest(".preview-file-stage").inert === true,
-      committedTabs: document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn").length,
+      committedTabs: document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn').length,
       front: tab.parentElement.querySelector(".tab-btn.active")?.dataset.tab ?? null,
     };
     tab.click();
@@ -297,7 +297,7 @@ try {
   // staged bar after the hold, and this click did nothing.
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: EARLY_CHOICE });
   await chrome.send("Page.navigate", { url: `${base}/view/` });
-  const TABS = `[...document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")]`;
+  const TABS = `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')]`;
   await chrome.waitFor("window.__earlyTabChoice !== undefined", 30000);
   result.earlyChoice = await chrome.evaluate("window.__earlyTabChoice");
   // A click the shell did not take fails here, by name, rather than as the next wait: the

@@ -4307,15 +4307,18 @@ html[data-prose-font="sans"] .kpress-prose h2,
 .preview-surface-host[data-surface-state="active"] {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
-  min-height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
   min-width: 0;
 }
-.preview-surface-host[data-surface-state="suspended"],
+.preview-pane > .preview-surface-host[data-surface-state="suspended"],
+.preview-pane [data-tab-content].view-tab-panel-hidden,
 .view-tab-panel-hidden {
   content-visibility: hidden;
   flex: 0 0 0;
+  height: 0;
   min-height: 0;
+  max-height: 0;
   overflow: hidden;
   margin: 0;
   padding-block: 0;

@@ -442,6 +442,8 @@ type MetabrowserViewCompositionRuntime = Readonly<{
     formatSize: (bytes: number) => string,
     previewErrorHtml: (summary: string, detail?: unknown) => string,
   ): string;
+  /** Highlight unhighlighted code blocks under `root` when highlight.js is loaded. */
+  highlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
   /** True when `el` is `#preview-pane` or its active `.preview-surface-host`. */
   isActivePreviewHost(el: Element | null | undefined): boolean;
   /** Restore active view state and reversible view handles inside `host`. */

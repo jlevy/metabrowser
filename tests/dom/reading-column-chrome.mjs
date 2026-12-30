@@ -158,9 +158,10 @@ async function open(path) {
   await chrome.waitFor(
     `(() => {
       const pane = document.getElementById("preview-pane");
+      const host = pane?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
       return document.documentElement?.dataset.shellToolsReady === "true" &&
         !!pane && !pane.classList.contains("preview-navigation-pending") &&
-        !!pane.querySelector(":scope > .content-body .kpress-long-text, :scope > .content-body .folder-overview-panel-heading, :scope > .content-body .code-block");
+        !!host?.querySelector(":scope > .content-body .kpress-long-text, :scope > .content-body .folder-overview-panel-heading, :scope > .content-body .code-block");
     })()`,
     STEP_MS,
   );
@@ -303,7 +304,8 @@ function checkCentered(label, page) {
 // requires six, so this also tests the host's treatment of an unmarked table.
 const TABLE_LAYOUT = `(() => {
   const pane = document.querySelector(".preview-pane");
-  const doc = pane.querySelector(':scope > .metabrowser-markdown-document[data-active-view="true"]');
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const doc = host.querySelector(':scope > .metabrowser-markdown-document[data-active-view="true"]');
   const prose = doc.querySelector(".kpress-long-text");
   const wrap = prose.querySelector(":scope > .kpress-table-wrap");
   const toc = doc.querySelector(".kpress-toc");

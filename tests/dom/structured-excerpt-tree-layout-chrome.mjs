@@ -45,7 +45,7 @@ try {
   page = await launchChrome(process.env.CHROME_BIN, { profiles: process.env.CHROME_PROFILES });
   await page.send("Page.enable");
   const frontmatter =
-    '#preview-pane > [data-active-view="true"] details.kpress-frontmatter.disclosure-managed';
+    '#preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] details.kpress-frontmatter.disclosure-managed';
   const viewport = `${frontmatter} .tree-viewport`;
   const measurements = [];
   async function openTree(name) {
