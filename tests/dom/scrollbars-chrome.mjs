@@ -87,7 +87,7 @@ const html = `<!doctype html>
     <div class="metabrowser-kpress-host">
       <article class="kpress kpress-doc">
         <div class="kpress-doc-layout kpress-content-with-toc has-toc">
-          <nav class="kpress-toc fixture-toc-open" id="kpress-toc-narrow">
+          <nav class="kpress-toc fixture-toc-open" data-kpress-toc-bound="true" id="kpress-toc-narrow">
             <div class="fixture-tall">narrow overlay toc</div>
           </nav>
         </div>

@@ -326,6 +326,10 @@ async function main() {
     cancel: () => {},
     windowTarget,
   });
+  assert(
+    article.querySelector(".kpress-toc").getAttribute("data-kpress-toc-bound") === "true",
+    "wireInertToc stamps data-kpress-toc-bound for KPress narrow-drawer CSS",
+  );
   const transcript = {
     headingIds: headings.map((heading) => heading.getAttribute("id")),
     layout: article.querySelector(".kpress-doc-layout").className,
@@ -473,6 +477,10 @@ async function main() {
   }
 
   dispose();
+  assert(
+    article.querySelector(".kpress-toc").getAttribute("data-kpress-toc-bound") === null,
+    "dispose removes data-kpress-toc-bound from the inert TOC",
+  );
   const listeners = [viewport, toggle, ...article.descendants()].reduce(
     (total, element) => total + element.count(),
     0,

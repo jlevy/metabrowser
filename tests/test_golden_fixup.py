@@ -236,6 +236,34 @@ def test_the_repeated_asset_manifest_is_collapsed_once() -> None:
     assert _fixed(get) == get
 
 
+def test_the_trailing_kpress_font_resources_are_collapsed() -> None:
+    first_font = (
+        "      {\n"
+        '        "id": "fonts/pt-serif-latin-400-normal.woff2",\n'
+        '        "media_type": "font/woff2",\n'
+        '        "loading": "resource"\n'
+        "      },\n"
+    )
+    second_font = (
+        "      {\n"
+        '        "id": "fonts/pt-serif-latin-700-normal.woff2",\n'
+        '        "media_type": "font/woff2",\n'
+        '        "loading": "resource"\n'
+        "      }\n"
+    )
+    header = (
+        "$ metab api '/api/kpress/render?path=README.md&view=document' -C shellroot\n"
+        "{\n"
+        '  "assets": {\n'
+        '    "assets": [\n'
+    )
+    footer = '    ],\n    "import_map": {}\n'
+    literal = header + first_font + second_font + footer
+    collapsed = header + first_font + "...\n" + footer
+    assert _fixed(literal) == collapsed
+    assert _fixed(collapsed) == collapsed
+
+
 def test_main_rewrites_only_transcripts_that_change(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
