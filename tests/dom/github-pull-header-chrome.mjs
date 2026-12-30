@@ -702,6 +702,7 @@ const MEASURE = `async (name, change, tab, width) => {
     commentsEl === null || commentsEl.hidden
       ? null
       : {
+          populated: commentsLink !== null,
           visible: commentsEl.offsetParent !== null,
           aboveSize: sizeEl === null ? true : box(commentsEl).bottom <= box(sizeEl).top + 0.5,
           linkColor: commentsLink ? getComputedStyle(commentsLink).color : null,
@@ -2404,15 +2405,27 @@ async function main() {
               );
             }
             if (shape.commentsRow !== null) {
-              check(
-                `${where}: dedicated comments row sits above change size in primary text ink with icon and bold count`,
-                shape.commentsRow.visible &&
-                  shape.commentsRow.aboveSize &&
-                  shape.commentsRow.hasIcon &&
-                  shape.commentsRow.linkColor === shape.commentsRow.textColor &&
-                  shape.commentsRow.numWeight >= 500,
-                JSON.stringify(shape.commentsRow),
-              );
+              const isLoadingPlaceholder = name === "absent" || name === "pending";
+              if (isLoadingPlaceholder) {
+                check(
+                  `${where}: reserved comments placeholder sits empty above change size`,
+                  !shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize,
+                  JSON.stringify(shape.commentsRow),
+                );
+              } else {
+                check(
+                  `${where}: dedicated comments row sits above change size in primary text ink with icon and bold count`,
+                  shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize &&
+                    shape.commentsRow.hasIcon &&
+                    shape.commentsRow.linkColor === shape.commentsRow.textColor &&
+                    shape.commentsRow.numWeight >= 500,
+                  JSON.stringify(shape.commentsRow),
+                );
+              }
             }
             if (lead !== null) {
               check(
