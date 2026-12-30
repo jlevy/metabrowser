@@ -1075,6 +1075,9 @@ Its treemap case, first run on 2026-11-23 and recorded in that document’s adde
 the Treemap’s layout within 1.3 times Chrome at every cell cap and failed its family
 hover, at 1.4 to 2.6 times; with palette keys looked up once an extension a layout, a
 second run that day passed every metric.
+See
+[Native macOS `WKWebView` Performance](../../arch-performance.md#native-macos-wkwebview-performance)
+for how WebKit measurement connects to the overarching performance and testing loop.
 
 ## Why It Lives in This Repository
 

@@ -85,6 +85,7 @@ For the interface implementation, see
 
 | Document | Subject |
 | --- | --- |
+| [arch-performance.md](arch-performance.md) | End-to-end frontend, backend, and `WKWebView` performance architecture, testing gates, and measurement harnesses |
 | [arch-large-content-rendering.md](arch-large-content-rendering.md) | What is expensive in a browser, and the rules for setting a limit |
 | [arch-web-performance.md](arch-web-performance.md) | How a performance change is measured in a real browser while the page stays correct |
 | [dev-realtime-debugging.md](dev-realtime-debugging.md) | Timing on both sides of the HTTP boundary, to place a slow preview |

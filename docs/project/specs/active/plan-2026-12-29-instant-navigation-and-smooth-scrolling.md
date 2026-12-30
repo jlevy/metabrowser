@@ -4,9 +4,11 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In progress — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 architecture
-RFC drafted for adversarial technical design review (`mb-nc8f`) in
-[Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md).
+**Status:** In progress — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 Layers 1 and 2
+shipped in Stack #1314 (#1311 + #1313, `b976ef698`); Phase 2 Layers 3 and 4 plus the
+standalone `vidtk` click-walk auditor (`click-audit.mjs`) and unifying
+[Performance Engineering and Testing Architecture](../../../arch-performance.md) are in
+review in Stack #1321 (#1318, #1319, #1320); Phases 3–5 follow next.
 
 ## Overview
 
@@ -206,46 +208,92 @@ record the paired before-and-after measurements before advancing.
   `explorations/performance-loop/scroll-probe.mjs` and recorded Phase 1 before-and-after
   measurements.
 
-### Phase 2: Unified Surface Retention (`H112` / `mb-wki1`)
+### Phase 2: Unified Surface Retention (`H112` / `mb-wki1`) *(Shipped in Stack #1314 and Stack #1321)*
 
 Detailed architecture, selector audit, cache-coherence matrix, and adversarial review
 checklist live in
 [Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)
-(`mb-nc8f`).
+(`mb-nc8f`), and the unifying engineering and testing guide lives in
+[Performance Engineering and Testing Architecture](../../../arch-performance.md).
 
-- [ ] **Retain preview hosts across main tabs** (`Files`, `Commits`, `Pulls`) using
-  visibility toggling and `suspend()`/`resume()` hooks instead of `cancelPreview()`
-  teardown.
-- [ ] **Retain PR and Stack sub-tab DOMs** (`Guided Review`, `Conversation`, `Docs`,
-  `Changes`, `Checks`) inside sibling hosts rather than destroying and rebuilding on
-  each switch.
-- [ ] **Bounded surface LRU for recent Files, Commits, and PR pages** wired into
-  existing ETag, `fileNeedsRevalidate`, and `head_moved` staleness checks so stale
-  content is never displayed.
-- [ ] **Eliminate Markdown double layout and blank first-view-tab frames**: render
-  directly into the retained host (`H100`), switch hidden view tabs to bounded
-  `content-visibility: hidden` (`H99a`), and pre-mount sibling view tabs at idle
-  (`H105`).
-- [ ] **Run the Phase 2 performance loop** on `transitions.mjs` (including memory
-  guards).
+- [x] **Core `MetabrowserSurfaceStore` and File/Folder retention** (Stack #1314: #1311 +
+  #1313, `b976ef698`): two-tier connected-hidden (`content-visibility: hidden`) and
+  detached retention, frame-0 `.preview-surface-host` invariant, `navigation.js` claim
+  ownership, composite `DEFAULT_BUDGETS`, SSE `markFilesDirty` split
+  `revalidateFile`/`rerenderRequired` staleness, and view-tab `.view-tab-panel-hidden`
+  retention (`files.cold.markdown_large` 3,983 → 795 ms, `files.revisit.source_large`
+  228 → 93 ms, `files.history_back` 512 → 22 ms, Chrome `domNodes` -57%).
+- [x] **Diff `suspend()`/`resume()`, Commits retention, and post-paint Commits warm-up**
+  (Stack #1321, #1318, `mb-3b9a`): reversible `suspend()`/`resume()` across
+  `diff-view.js`, `diff-summary.js`, `diff-markdown.js`, `diff-type-filter.js`, and
+  `diff/index.js`; `git:<scope>:<fullSha>` retention; shared single-flight
+  `comparisonInFlight` handoff; preemptible idle and visibility-gated top-5 + adjacent
+  commit warm-up; hidden `#tab-git` sidebar pre-render; 60 ms hover (`settings.py`) +
+  `pointerdown`.
+- [x] **GitHub Pull Request, Stack, Issue, and list retention with sibling sub-tabs and
+  bounded `trim()`** (Stack #1321, #1319, `mb-y2gx`): 6 sibling sub-tab slots on PR
+  pages (independent `docs` and `files` diff handles), 3 sibling sub-tab slots on Stack
+  pages, `pulls:list`/`issues:list` Tier 2 retention with `object-list.js`
+  `suspend()`/`resume()` and URL query reconciliation, `issue-page.js` retention,
+  clock-based `pollIfStale` (0 GETs on fresh revisit), and unconditional suspend weight
+  refresh + throw-safe bounded `trim()` in `surface-store.js`.
+- [x] **Standalone performance-only `vidtk` click-walk transition auditor** (Stack
+  #1321, #1318/#1319): `explorations/performance-loop/click-audit.mjs`,
+  `click-audit.vidtk.md`, and `click-audit-targets.yaml` (strictly separate from
+  `explorations/gui-demo/`), classifying all 54 local and GitHub transitions as
+  `INSTANT`, `SLOW`, `MISSED_PREFETCH`, `BUSY`, or `FAILED` with `--compare` regression
+  detection.
+- [x] **Unifying Performance Engineering and Testing Architecture doc** (Stack #1321,
+  #1320): added `docs/arch-performance.md` cross-referenced from `AGENTS.md`,
+  `docs/dev-workflow.md`, `docs/README.md`, `docs/metabrowser-architecture.md`,
+  `arch-browser-shell.md`, `arch-server-and-content.md`, `arch-macos-app.md`, and
+  `explorations/performance-loop/README.md`.
 
-### Phase 3: Visible-First PR Prefetch, Push Updates, and Zero Breathing Boxes (`mb-fnfr` + `H114`)
+### Phase 3: Top-Down Tiered Prefetch, Caching, Push Updates, and Zero Breathing Boxes (`mb-k1nj`, `mb-iiri`, `mb-fnfr` + `H114`)
 
-- [ ] **First-screen PR content in one answer and tier-1 prefetch** (`mb-3zvb`,
-  `mb-1n6b`): deliver or tier-1 pre-warm first-screen Conversation Markdown, Guided
-  Review step 1, Docs narrowed comparison and rendered docs, Changes comparison and
-  rendered files, `pull-size`, and `summaryBrief` for the open PR and visible Pulls
-  rows; hold PR stage swap briefly when warmed so Guided Review and Changes do not flash
-  skeletons or spinners.
-- [ ] **Tiered concurrent prefetch lane with points-based caps**: upgrade
-  `pull_prefetch.py` to tiered queues, bounded concurrent GitHub reads (files before
-  records within each tier), and hourly caps counted against GitHub points charged
-  (`304` costs zero).
-- [ ] **Push updates over `/api/events` instead of polling** (`mb-3979`): retire the
-  five timer-based GitHub plugin polling loops.
-- [ ] **Run the Phase 3 performance loop** on
-  `transitions.mjs --journeys pulls --first-visit --changes-hunks --wait-origin-ready`,
-  `pr-view.mjs`, and the `gui-demo` loading and duplicate-read audit (`mb-8x43`).
+Target: **0 `BUSY` and 0 `MISSED_PREFETCH`** across the full 54-step
+`click-audit.mjs --suite all` walkthrough while keeping `devtools/check_startup_scripts`
+under 220 KB and 0 pre-`DOMContentLoaded` script requests.
+
+- [ ] **Unified Top-Down Tiered Warm-Up Coordinator (`warmup-scheduler.js` in
+  `shell-tools`, 0 eager bytes):** Replace decentralized module timers with one
+  explicit, prioritized, preemptible repo-open and page-local warm-up ladder that pauses
+  immediately on any user navigation or `pointerdown` and resumes only when idle and
+  visible:
+  - **T0 (Active First Paint):** active route + parallel `<script async=false>`
+    `asset-loader.js` bundle loading (collapsing 26 serial `shell-tools` RTTs to 1 wave)
+    + parallelized `loadKpressAssets()`.
+  - **T1 (Shell Chrome and Main Nav Lists):** `nav.commits` (done), `nav.pulls` +
+    `stacks` (fixing `overview-primary-settled` deferral), `nav.issues` (fixing missing
+    `isOverviewPrimarySettled()` 4 s stall), `mb.objects.prefetchList()` (0 callers
+    today), `highlight`, `settings-menu` (`remote-images.js`, `diff-settings.js`),
+    `inert-html`, `repository-links`, `event-log`, `source-ref-selector` local refs, and
+    `quickFileCatalogFeed` on `/pull/*`.
+  - **T2 (Visible Root and Sibling View Tabs):** exact cache-key warm-up for Folder
+    `Treemap` (`nodes=max`, `ignored`), `Pulse` (`window=30d`, `branch`, `refs`,
+    `releases`, `repo-metadata`), `Activity` (`updates`, `window=all`), and
+    `Contributors` (`github-contributors`) with non-blocking CSS attach; top visible
+    root files (`README.md`, etc.); Structured `Tree` (`/parsed`) when `Values` opens;
+    top visible PRs, Stacks (`/api/plugin/github/stack`), and browser-side Issues
+    (`issue`, `issue-markdown?part=body`, `issue-timeline`).
+  - **T3 (Active Page Sub-Tabs — Page-by-Page Heuristics):** PR `Commits` tab
+    (`pull-commits-view.js` + `GET pull-commits`), un-gating cached `pull-timeline` on
+    non-Conversation landings, collapsing nested `whenIdle` hops on `Docs`/`Changes`,
+    and passing `{ inHand }` to `holdDiff` in `stack-page.js`.
+  - **T4 (Pointer Intent Preemption):** 60 ms hover + 0 ms `pointerdown` across Files,
+    Commits, Pulls center pane, Stacks, and Issues joining single-flight in-flight maps.
+  - **T5 (Push Updates over `/api/events`):** retire timer-based GitHub plugin polling
+    loops (`mb-3979`) so background refreshes stop colliding with clicks.
+- [ ] **`/api/counterpart` server and client caching + clean `nav.home`:** cache
+  `/api/counterpart` by `(root, head_oid, origin_refs_stamp, page, view)` on the server
+  and `(page, view, headRevision)` on the client (eliminating 115–411 ms uncached git
+  subprocesses on every click and revisit); make `nav.home` resume a clean root Overview
+  in place without re-fetching `/api/tree`.
+- [ ] **Tiered concurrent GitHub prefetch lane with points-based caps** (`mb-3zvb`,
+  `mb-1n6b`): upgrade `pull_prefetch.py` to tiered queues, bounded concurrent GitHub
+  reads, and hourly caps counted against GitHub points charged (`304` costs zero).
+- [ ] **Run the Phase 3 performance loop** on `click-audit.mjs --suite all --compare`,
+  `transitions.mjs`, and `pr-view.mjs`.
 
 ### Phase 4: Large-Page Scrolling, Diff Hydration, and Off-Main-Thread Highlighting
 
@@ -276,7 +324,10 @@ checklist live in
   `loading="lazy"` sites (`inert-html.js`, `pdf/card.js`) that trigger WebKit blank
   re-fetches.
 - [ ] **Run the Phase 5 performance loop** on `wkprobe.mjs` (extended with interactive
-  transition and scroll scenarios).
+  transition and scroll scenarios), `memory_guard.py` (`mb-h95i`), and
+  `click-audit.mjs --backend macos`, and record upstream `vidtk` transition-performance
+  enhancement proposals (first-visual-change vs settled frame, pixel-diff transition
+  histograms, per-step request attribution, and a `vidtk` transition-auditing skill).
 
 ## Testing Strategy
 

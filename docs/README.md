@@ -59,9 +59,11 @@ highlighting.
 [Metabrowser Technical Architecture](metabrowser-architecture.md) traces a request
 through the code and links to the
 [subsystem and plugin architecture references](project/README.md#architecture).
-See [Rendering Large Content](arch-large-content-rendering.md),
+Start with [Performance Engineering and Testing Architecture](arch-performance.md) for
+the end-to-end backend, frontend, and measurement design, which links to
+[Rendering Large Content](arch-large-content-rendering.md),
 [Web Performance](arch-web-performance.md), and the
-[Engine Performance Model](arch-engine-performance-model.md) for performance design.
+[Engine Performance Model](arch-engine-performance-model.md).
 
 ## Contributor Procedures
 

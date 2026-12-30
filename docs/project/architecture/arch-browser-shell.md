@@ -120,15 +120,16 @@ stage sits inside the pane.
 
 `surface-store.js` (`window.MetabrowserSurfaceStore`) wraps each active and staged
 preview inside a `.preview-surface-host` container under `#preview-pane` and retains
-recently viewed file and folder surfaces across file switches, main-tab switches, and
-browser history navigation.
-Every `commit` and `resume` checks its `navigation.js` claim so a superseded navigation
-can never reactivate an older surface.
+recently viewed File, Folder, Commits/Diff, and GitHub Pull Request, Stack, Issue, and
+Pulls/Issues list surfaces across file switches, main-tab switches, and browser history
+navigation. Every `commit` and `resume` checks its `navigation.js` claim so a superseded
+navigation can never reactivate an older surface.
 Leaving a retainable surface saves `#preview-pane`’s scroll position, calls any
 view-provided `suspend` hook, re-measures composite weight (DOM nodes, raw payload
-bytes, and decoded image and canvas backing bytes), and parks the host in Tier 1
-(connected-hidden) or Tier 2 (detached), enforcing `DEFAULT_BUDGETS` with unpinned LRU
-eviction ahead of per-tab pinned surfaces.
+bytes, and decoded image and canvas backing bytes), invokes bounded `trim()` on heavy
+composite surfaces (Pull Request and Stack diff sub-tabs) before evicting, and parks the
+host in Tier 1 (connected-hidden) or Tier 2 (detached), enforcing `DEFAULT_BUDGETS` with
+unpinned LRU eviction ahead of per-tab pinned surfaces.
 Kinds in `PREFER_DETACHED_KINDS` demote directly to Tier 2 so document-global heading or
 SVG marker IDs cannot collide across retained hosts, and only file kinds explicitly
 listed in `RETAINABLE_FILE_KINDS` (or opting in via `retainable: true`) are retained
@@ -136,8 +137,13 @@ while all other kinds dispose on leave.
 Live inventory changes and cache clears mark affected surfaces dirty through
 `markFilesDirty` and `handleCacheCleared` so the next visit revalidates before resuming
 or re-renders when a folder or dependent asset changed.
-`tests/dom/file-surface-retention-session.js` and `tests/dom/surface-store-session.js`
-verify the store and shell integration browserlessly.
+`tests/dom/surface-store-session.js`, `tests/dom/file-surface-retention-session.js`,
+`tests/dom/git-surface-retention-session.js`,
+`tests/dom/github-surface-retention-session.js`, and
+`tests/dom/diff-suspend-resume-session.js` verify the store, diff lifecycle, and shell
+integration browserlessly.
+See [Unified Surface Retention](../../arch-performance.md#unified-surface-retention) for
+how retention fits into the end-to-end performance architecture and testing loop.
 
 ### Composition and Disposal
 
@@ -256,7 +262,9 @@ Every browser asset has a loading tier, chosen from what the asset costs, not fr
 is convenient to write.
 Parse and evaluation are paid on load whether or not anything uses the code, so a
 library in the eager path costs every reader on every page, and a request count does not
-show it.
+show it. See
+[Startup-Script Budget and Asset Loading Tiers](../../arch-performance.md#startup-script-budget-and-asset-loading-tiers)
+for how these tiers connect to the wider performance and measurement architecture.
 
 - **Eager:** a blocking `<script>` in the shell, for code without which the first render
   is wrong. The shell template in `server.py` lists them, and the list stays small.

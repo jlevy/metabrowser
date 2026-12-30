@@ -152,6 +152,9 @@ lists what a new one brings.
 
 ## Benchmarking Scan and Serve
 
+Start with [Performance Engineering and Testing Architecture](arch-performance.md) for
+the end-to-end performance design and the decision matrix choosing between structural
+gates and live harnesses.
 The performance tools cover three different stages of a browsing session.
 [`explorations/performance-loop/`](../explorations/performance-loop/README.md) is the
 measured-improvement loop: one hypothesis per round, measured against the unchanged
@@ -743,9 +746,11 @@ Narrow an entry when a category reaches zero, and never add a broad global suppr
 
 Core browser code lives in `src/metabrowser/static/` and built-in renderers in
 `src/metabrowser/builtin_plugins/`.
-[AGENTS.md](../AGENTS.md#browser-and-plugin-boundary) sets the boundary rules, and
+[AGENTS.md](../AGENTS.md#browser-and-plugin-boundary) sets the boundary rules,
 [the browser shell](project/architecture/arch-browser-shell.md) holds the shell’s
-modules and the asset loading tiers.
+modules and the asset loading tiers, and
+[Performance Engineering and Testing Architecture](arch-performance.md#frontend-performance-architecture)
+covers surface retention, prefetch alignment, and scroll and `WKWebView` performance.
 
 `server.py` and `app.js` are coordination shells: new feature logic belongs in a focused
 route, service, store, or renderer module.
