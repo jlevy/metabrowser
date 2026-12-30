@@ -77,6 +77,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/agents/live` | covered | `api` | `cli-api-agents-sessions.tryscript.md` |
 | `/api/plugin/binary/chunk` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/code-analysis/status` | covered | `api` | `cli-code-analysis-status.tryscript.md` |
+| `/api/plugin/code-analysis/report` | covered | `api` | `cli-code-analysis-api.tryscript.md` |
+| `/api/plugin/code-analysis/graph` | covered | `api` | `cli-code-analysis-api.tryscript.md` |
 | `/api/plugin/diff/document` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/diff/children` | covered | `api` | `cli-api-plugins.tryscript.md`, `cli-api-diff-no-hunks.tryscript.md` |
 | `/api/plugin/diff/comparison` | covered | `api` | `cli-api-plugins.tryscript.md`, `cli-api-git.tryscript.md`, `cli-github-pull.tryscript.md`, `cli-api-diff-view-file.tryscript.md`, `cli-api-diff-no-hunks.tryscript.md`, `cli-api-diff-type-filter.tryscript.md`, `cli-api-diff-lines.tryscript.md`, `cli-checkout-overlay.txt` |
@@ -178,6 +180,8 @@ interaction session and fails when a named function did not execute.
 | --- | --- | --- | --- | --- | --- |
 | `navigation.recent-filter-membership` | data | `/api/recent` | `owned-route` | `metab api '/api/recent?window=all&types=.md&min_size=7&include_ignored=0' -C navroot` | `cli-api-nav.tryscript.md` |
 | `navigation.group-by-membership` | data | `/api/tree` | `owned-route` | `metab api '/api/tree?group_by=type&depth=1' -C groupsroot` | `cli-api-tree-groups.tryscript.md` |
+| `code-analysis.report-metrics` | data | `/api/plugin/code-analysis/report` | `owned-route` | `metab api '/api/plugin/code-analysis/report?include_files=1' -C coderoot --json` | `cli-code-analysis-api.tryscript.md` |
+| `code-analysis.graph-structure` | data | `/api/plugin/code-analysis/graph` | `owned-route` | `metab api '/api/plugin/code-analysis/graph' -C coderoot --json` | `cli-code-analysis-api.tryscript.md` |
 | `table.delimited-schema` | data | `/api/plugin/table/schema` | `owned-route` | `metab api '/api/plugin/table/schema?path=cities.tsv' -C tableroot` | `cli-api-table.tryscript.md` |
 | `table.rows-page-cells` | data | `/api/plugin/table/rows` | `owned-route` | `metab api '/api/plugin/table/rows?path=people.csv&cols=name&cols=score&cols=note&cols=extra&limit=4' -C tableroot` | `cli-api-table.tryscript.md` |
 | `table.record-by-position` | data | `/api/plugin/table/record` | `owned-route` | `metab api '/api/plugin/table/record?path=people.csv&key=@4&generation=stale' -C tableroot` | `cli-api-table.tryscript.md` |
