@@ -238,10 +238,10 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "route_refused_step": "3",
     "route_refused_reads_stack": 1,
     "reopened_reads": 0,
-    "reopened_steps": 0
+    "reopened_steps": 3
   },
   "taken": {
-    "asks": "70 1 <moved_base> <moved_head> ffffffffffffffffffffffffffffffff",
+    "asks": "70 3 <moved_base> <moved_head> ffffffffffffffffffffffffffffffff",
     "earlier_views_disposed": true
   },
   "left": {

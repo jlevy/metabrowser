@@ -607,6 +607,9 @@
     let activeEntry = null;
     /** @type {SurfaceStage | null} */
     let pendingStage = null;
+    /** Maximum number of `lifecycle.trim()` passes per entry to guard against buggy hooks. */
+    const MAX_TRIM_ITERATIONS = 8;
+    let enforcingBudgets = false;
     let seq = 0;
     let bfcacheSuspended = false;
     /** @type {string | null} */
@@ -818,87 +821,186 @@
       setHostState(entry.host, "detached");
     }
 
-    function enforceBudgets() {
-      // Step 1: Tier 1 (connected-hidden) ceilings -> demote to Tier 2.
-      /** @type {SurfaceEntry[]} */
-      const connected = [];
-      let connectedDomNodes = 0;
-      for (const entry of surfaces.values()) {
-        if (!entry.disposed && entry !== activeEntry && entry.tier === "connected-hidden") {
-          connected.push(entry);
-          connectedDomNodes += entry.weight.domNodes;
-        }
-      }
-      if (
-        connected.length > budgets.maxConnectedSurfaces ||
-        connectedDomNodes > budgets.maxConnectedDomNodes
-      ) {
-        connected.sort(compareEvictionPriority);
-        let connectedCount = connected.length;
-        for (const candidate of connected) {
-          if (
-            connectedCount <= budgets.maxConnectedSurfaces &&
-            connectedDomNodes <= budgets.maxConnectedDomNodes
-          ) {
-            break;
-          }
-          demoteToDetached(candidate);
-          connectedCount -= 1;
-          connectedDomNodes -= candidate.weight.domNodes;
-        }
-      }
+    /**
+     * True when `entry` exceeds any single-surface retention ceiling.
+     *
+     * @param {SurfaceEntry} entry
+     * @returns {boolean}
+     */
+    function exceedsSingleSurfaceCaps(entry) {
+      return (
+        entry.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
+        entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
+        entry.weight.backingBytes > budgets.maxRetainedBackingBytes
+      );
+    }
 
-      // Step 2: Total retained composite caps -> evict non-active entries.
-      let totalSurfaces = 0;
-      let totalDomNodes = 0;
-      let totalRawBytes = 0;
-      let totalBackingBytes = 0;
-      /** @type {SurfaceEntry[]} */
-      const candidates = [];
-      for (const entry of surfaces.values()) {
-        if (entry.disposed) {
-          continue;
-        }
-        totalSurfaces += 1;
-        totalDomNodes += entry.weight.domNodes;
-        totalRawBytes += entry.weight.rawPayloadBytes;
-        totalBackingBytes += entry.weight.backingBytes;
-        if (entry !== activeEntry) {
-          candidates.push(entry);
-        }
-      }
-      if (
-        totalSurfaces <= budgets.maxRetainedSurfaces &&
-        totalDomNodes <= budgets.maxRetainedDomNodes &&
-        totalRawBytes <= budgets.maxRetainedRawBytes &&
-        totalBackingBytes <= budgets.maxRetainedBackingBytes
-      ) {
+    /**
+     * Invoke `entry.lifecycle.trim()` up to `MAX_TRIM_ITERATIONS` while `shouldContinue()`
+     * holds, refreshing cached composite weight after each trim pass.
+     *
+     * @param {SurfaceEntry} entry
+     * @param {() => boolean} shouldContinue
+     * @param {(prevWeight: SurfaceWeight) => void} [onWeightDelta]
+     */
+    function runBoundedTrim(entry, shouldContinue, onWeightDelta) {
+      if (typeof entry.lifecycle.trim !== "function") {
         return;
       }
-      candidates.sort(compareEvictionPriority);
-      for (const candidate of candidates) {
-        if (
-          totalSurfaces <= budgets.maxRetainedSurfaces &&
-          totalDomNodes <= budgets.maxRetainedDomNodes &&
-          totalRawBytes <= budgets.maxRetainedRawBytes &&
-          totalBackingBytes <= budgets.maxRetainedBackingBytes
-        ) {
+      for (let i = 0; i < MAX_TRIM_ITERATIONS; i += 1) {
+        if (entry.disposed || !shouldContinue()) {
           break;
         }
-        if (candidate.disposed) {
-          continue;
+        const prevWeight = { ...entry.weight };
+        let trimmed = false;
+        try {
+          trimmed = entry.lifecycle.trim() === true;
+        } catch (error) {
+          onDisposeError(error);
+          break;
         }
-        totalSurfaces -= 1;
-        totalDomNodes -= candidate.weight.domNodes;
-        totalRawBytes -= candidate.weight.rawPayloadBytes;
-        totalBackingBytes -= candidate.weight.backingBytes;
-        disposeEntry(candidate);
+        if (entry.disposed) {
+          onWeightDelta?.(prevWeight);
+          break;
+        }
+        refreshEntryWeightFull(entry, entry.weight.rawPayloadBytes);
+        onWeightDelta?.(prevWeight);
+        if (!trimmed) {
+          break;
+        }
+      }
+    }
+
+    function enforceBudgets() {
+      if (enforcingBudgets) {
+        return;
+      }
+      enforcingBudgets = true;
+      try {
+        // Step 1: Tier 1 (connected-hidden) ceilings -> demote to Tier 2.
+        /** @type {SurfaceEntry[]} */
+        const connected = [];
+        let connectedDomNodes = 0;
+        for (const entry of surfaces.values()) {
+          if (!entry.disposed && entry !== activeEntry && entry.tier === "connected-hidden") {
+            connected.push(entry);
+            connectedDomNodes += entry.weight.domNodes;
+          }
+        }
+        if (
+          connected.length > budgets.maxConnectedSurfaces ||
+          connectedDomNodes > budgets.maxConnectedDomNodes
+        ) {
+          connected.sort(compareEvictionPriority);
+          let connectedCount = connected.length;
+          for (const candidate of connected) {
+            if (
+              connectedCount <= budgets.maxConnectedSurfaces &&
+              connectedDomNodes <= budgets.maxConnectedDomNodes
+            ) {
+              break;
+            }
+            demoteToDetached(candidate);
+            connectedCount -= 1;
+            connectedDomNodes -= candidate.weight.domNodes;
+          }
+        }
+
+        // Step 2: Total retained composite caps -> evict count overflow, trim heavy
+        // inactive sub-tabs first on weight overflow, then evict remaining overflow.
+        let totalSurfaces = 0;
+        let totalDomNodes = 0;
+        let totalRawBytes = 0;
+        let totalBackingBytes = 0;
+        /** @type {SurfaceEntry[]} */
+        const candidates = [];
+        for (const entry of surfaces.values()) {
+          if (entry.disposed) {
+            continue;
+          }
+          totalSurfaces += 1;
+          totalDomNodes += entry.weight.domNodes;
+          totalRawBytes += entry.weight.rawPayloadBytes;
+          totalBackingBytes += entry.weight.backingBytes;
+          if (entry !== activeEntry) {
+            candidates.push(entry);
+          }
+        }
+        const overWeight = () =>
+          totalDomNodes > budgets.maxRetainedDomNodes ||
+          totalRawBytes > budgets.maxRetainedRawBytes ||
+          totalBackingBytes > budgets.maxRetainedBackingBytes;
+        if (totalSurfaces <= budgets.maxRetainedSurfaces && !overWeight()) {
+          return;
+        }
+        candidates.sort(compareEvictionPriority);
+
+        // Step 2a: Surface-count cap can only be satisfied by disposing oldest candidates.
+        for (const candidate of candidates) {
+          if (totalSurfaces <= budgets.maxRetainedSurfaces) {
+            break;
+          }
+          if (candidate.disposed) {
+            continue;
+          }
+          totalSurfaces -= 1;
+          totalDomNodes -= candidate.weight.domNodes;
+          totalRawBytes -= candidate.weight.rawPayloadBytes;
+          totalBackingBytes -= candidate.weight.backingBytes;
+          disposeEntry(candidate);
+        }
+        if (!overWeight()) {
+          return;
+        }
+
+        // Step 2b: Ask suspended candidates to trim heavy inactive sub-state (e.g. PR/Stack
+        // diff sub-tabs) before disposing the whole surface.
+        for (const candidate of candidates) {
+          if (!overWeight()) {
+            break;
+          }
+          if (candidate.disposed) {
+            continue;
+          }
+          runBoundedTrim(candidate, overWeight, (prev) => {
+            if (candidate.disposed) {
+              totalSurfaces -= 1;
+              totalDomNodes -= prev.domNodes;
+              totalRawBytes -= prev.rawPayloadBytes;
+              totalBackingBytes -= prev.backingBytes;
+            } else {
+              totalDomNodes += candidate.weight.domNodes - prev.domNodes;
+              totalRawBytes += candidate.weight.rawPayloadBytes - prev.rawPayloadBytes;
+              totalBackingBytes += candidate.weight.backingBytes - prev.backingBytes;
+            }
+          });
+        }
+        if (!overWeight()) {
+          return;
+        }
+
+        // Step 2c: Evict remaining candidates if aggregate weight is still over cap.
+        for (const candidate of candidates) {
+          if (!overWeight()) {
+            break;
+          }
+          if (candidate.disposed) {
+            continue;
+          }
+          totalSurfaces -= 1;
+          totalDomNodes -= candidate.weight.domNodes;
+          totalRawBytes -= candidate.weight.rawPayloadBytes;
+          totalBackingBytes -= candidate.weight.backingBytes;
+          disposeEntry(candidate);
+        }
+      } finally {
+        enforcingBudgets = false;
       }
     }
 
     /**
      * Suspend `entry` (or dispose it if non-retainable, if `suspend()` throws,
-     * or if its post-suspend weight exceeds single-surface ceilings).
+     * or if its post-suspend weight still exceeds single-surface ceilings after trim).
      *
      * @param {SurfaceEntry} entry
      * @param {string} [reason]
@@ -937,11 +1039,13 @@
       // Refresh cached weight after suspend() without re-walking unchanged static trees
       // (while still capturing zeroCanvas() on canvas surfaces and dirty-tree updates).
       refreshEntryWeightOnSuspend(entry);
-      if (
-        entry.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
-        entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
-        entry.weight.backingBytes > budgets.maxRetainedBackingBytes
-      ) {
+      if (exceedsSingleSurfaceCaps(entry)) {
+        runBoundedTrim(entry, () => exceedsSingleSurfaceCaps(entry));
+      }
+      if (entry.disposed) {
+        return;
+      }
+      if (exceedsSingleSurfaceCaps(entry)) {
         entry.retainable = false;
         disposeEntry(entry);
         return;
@@ -1946,11 +2050,13 @@
         if (target.preferDetached && target.tier === "connected-hidden") {
           demoteToDetached(target);
         }
-        if (
-          target.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
-          target.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
-          target.weight.backingBytes > budgets.maxRetainedBackingBytes
-        ) {
+        if (exceedsSingleSurfaceCaps(target)) {
+          runBoundedTrim(target, () => exceedsSingleSurfaceCaps(target));
+        }
+        if (target.disposed) {
+          return true;
+        }
+        if (exceedsSingleSurfaceCaps(target)) {
           target.retainable = false;
           disposeEntry(target);
           return true;

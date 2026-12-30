@@ -1,0 +1,1332 @@
+// Browserless invariant session for GitHub surface retention:
+//   1. `github-list-chrome.js` (`mountListToolbar` suspend/resume)
+//   2. `pulls-page.js` (`mountPullsPage` suspend/resume + URL query-param reconciliation)
+//   3. `issues-page.js` (`mountIssuesPage` suspend/resume + URL query reconciliation + refresh part)
+//   4. `issue-page.js` (`createIssueController` + `mountIssuePage` suspend/resume + savedData reset)
+//
+// `node tests/dom/github-surface-retention-session.js` prints structured JSON;
+// `tests/test_github_surface_retention_js.py` holds it to its invariants.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
+
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...args) => {
+  if (!String(warning).includes("is not specified and it doesn't parse as CommonJS")) {
+    emitWarning.call(process, warning, ...args);
+  }
+};
+
+const repoRoot = path.resolve(__dirname, "../..");
+const githubDir = path.join(repoRoot, "src/metabrowser/builtin_plugins/github");
+const staticDir = path.join(repoRoot, "src/metabrowser/static");
+
+const VALID_AVATAR = "https://avatars.githubusercontent.com/u/1?s=40";
+const RECORD_REV = "a".repeat(64);
+const NOW_ISO = "2026-12-24T12:00:00Z";
+const NOW_MS = Date.parse(NOW_ISO);
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+async function settle(turns = 16) {
+  for (let i = 0; i < turns; i += 1) {
+    await turn();
+  }
+}
+
+function createEventTracker() {
+  /** @type {Map<string, Set<Function>>} */
+  const map = new Map();
+  return {
+    addEventListener(type, listener, options) {
+      let set = map.get(type);
+      if (!set) {
+        set = new Set();
+        map.set(type, set);
+      }
+      set.add(listener);
+      const sig = options && typeof options === "object" ? options.signal : null;
+      if (sig && typeof sig.addEventListener === "function") {
+        if (sig.aborted) {
+          set.delete(listener);
+          return;
+        }
+        sig.addEventListener(
+          "abort",
+          () => {
+            set.delete(listener);
+          },
+          { once: true },
+        );
+      }
+    },
+    removeEventListener(type, listener) {
+      map.get(type)?.delete(listener);
+    },
+    dispatch(type, event = {}) {
+      for (const listener of [...(map.get(type) ?? [])]) {
+        listener({ type, ...event });
+      }
+    },
+    count(type) {
+      return map.get(type)?.size ?? 0;
+    },
+  };
+}
+
+function createDom() {
+  const docEvents = createEventTracker();
+  function wrapElement(tag) {
+    const el = new FakeElement(tag);
+    el.ownerDocument = doc;
+    el.tagName = String(tag).toUpperCase();
+    el.scrollTop = 0;
+    el.clientHeight = 600;
+    const events = createEventTracker();
+    el.addEventListener = (type, listener, options) => {
+      events.addEventListener(type, listener, options);
+      el.listeners.set(type, listener);
+    };
+    el.removeEventListener = (type, listener) => {
+      events.removeEventListener(type, listener);
+      if (el.listeners.get(type) === listener) {
+        el.listeners.delete(type);
+      }
+    };
+    el.listenerCount = (type) => events.count(type);
+    el.dispatch = (type, event = {}) => {
+      const ev = {
+        type,
+        target: el,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {},
+        ...event,
+      };
+      events.dispatch(type, ev);
+      return ev;
+    };
+    el.focus = () => {
+      doc.activeElement = el;
+      el.dispatch("focus");
+    };
+    el.blur = () => {
+      if (doc.activeElement === el) {
+        doc.activeElement = null;
+      }
+    };
+    el.appendChild = (child) => {
+      el.adopt(child);
+      return child;
+    };
+    el.removeChild = (child) => {
+      el.drop(child);
+      return child;
+    };
+    el.closest = (selector) => {
+      for (let at = el; at; at = at.parentNode) {
+        if (selector.startsWith("#")) {
+          if (at.id === selector.slice(1)) {
+            return at;
+          }
+        } else if (selector.startsWith(".")) {
+          if (at.classList?.contains(selector.slice(1))) {
+            return at;
+          }
+        }
+      }
+      return null;
+    };
+    el.cloneNode = () => wrapElement(tag);
+    Object.defineProperty(el, "parentElement", {
+      configurable: true,
+      get() {
+        return el.parentNode instanceof FakeElement ? el.parentNode : null;
+      },
+    });
+    el.querySelector = (sel) => el.querySelectorAll(sel)[0] ?? null;
+    el.querySelectorAll = (sel) => {
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.childNodes ?? []) {
+          if (!child || typeof child === "string") {
+            continue;
+          }
+          const childId = child.id || child.getAttribute?.("id") || "";
+          if (sel.startsWith(".") && child.classList?.contains(sel.slice(1))) {
+            out.push(child);
+          } else if (sel.startsWith("#") && childId === sel.slice(1)) {
+            out.push(child);
+          } else if (
+            sel === 'pre[lang="mermaid"]' &&
+            child.tagName === "PRE" &&
+            child.getAttribute?.("lang") === "mermaid"
+          ) {
+            out.push(child);
+          } else if (sel.startsWith("[id=") && childId && sel.includes(childId)) {
+            out.push(child);
+          }
+          walk(child);
+        }
+      };
+      walk(el);
+      return out;
+    };
+    el.getBoundingClientRect = () => ({ top: 0, bottom: 52, height: 52, width: 600 });
+    el.scrollIntoView = () => {
+      doc.lastScrolledIntoView = el;
+    };
+    return el;
+  }
+  const doc = {
+    activeElement: null,
+    defaultView: null,
+    visibilityState: "visible",
+    lastScrolledIntoView: null,
+    addEventListener: docEvents.addEventListener,
+    removeEventListener: docEvents.removeEventListener,
+    dispatch: docEvents.dispatch,
+    listenerCount: docEvents.count,
+    getElementById(id) {
+      return doc.body.querySelector(`#${id}`);
+    },
+    importNode(node) {
+      return node.cloneNode ? node.cloneNode(true) : wrapElement("svg");
+    },
+    createElement(tag) {
+      return wrapElement(tag);
+    },
+    createElementNS(_ns, tag) {
+      return wrapElement(tag);
+    },
+    createDocumentFragment() {
+      return wrapElement("#fragment");
+    },
+    createTextNode(text) {
+      return String(text);
+    },
+  };
+  doc.body = doc.createElement("body");
+  return doc;
+}
+
+function collectByClass(root, className) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node === "string") {
+      return;
+    }
+    if (node.classList?.contains(className)) {
+      out.push(node);
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function installRealObjectHost(doc, sandbox, listMod) {
+  const viewHeaderSource = fs.readFileSync(path.join(staticDir, "view-header.js"), "utf8");
+  sandbox.document = doc;
+  sandbox.window = sandbox;
+  sandbox.Element = FakeElement;
+  sandbox.HTMLElement = FakeElement;
+  sandbox.Node = FakeElement;
+  sandbox.URLSearchParams = URLSearchParams;
+  sandbox.AbortController = AbortController;
+  sandbox.AbortSignal = AbortSignal;
+  sandbox.performance = performance;
+  sandbox.DOMParser = class {
+    parseFromString() {
+      return {
+        body: { firstElementChild: doc.createElement("svg") },
+        documentElement: doc.createElement("svg"),
+      };
+    }
+  };
+  global.DOMParser = sandbox.DOMParser;
+  sandbox.requestAnimationFrame = (fn) => setImmediate(fn);
+  sandbox.cancelAnimationFrame = (id) => clearImmediate(id);
+  vm.runInContext(viewHeaderSource, sandbox, { filename: "view-header.js" });
+  sandbox.metabrowser.ensureModule = async (name) => {
+    if (name === "object-list") {
+      return listMod;
+    }
+    throw new Error(`unexpected module ${name}`);
+  };
+  return sandbox.metabrowser;
+}
+
+function createSavedDataCoordinator() {
+  /** @type {Set<() => void>} */
+  const subs = new Set();
+  return {
+    reset: async () => {
+      for (const fn of [...subs]) {
+        fn();
+      }
+      return true;
+    },
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    triggerReset() {
+      for (const fn of [...subs]) {
+        fn();
+      }
+    },
+    subscriberCount() {
+      return subs.size;
+    },
+  };
+}
+
+function makePullObject(number, overrides = {}) {
+  return {
+    type: "pull-request",
+    id: String(number),
+    href: `/pull/${number}`,
+    title: `feat: pull ${number}`,
+    updated_at: "2026-12-19T12:00:00Z",
+    actor: {
+      name: "ada",
+      login: "ada",
+      avatar_url: VALID_AVATAR,
+      is_bot: false,
+      contributor_id: "gh:ada",
+    },
+    number,
+    state: "open",
+    created_at: "2026-12-18T10:00:00Z",
+    closed_at: null,
+    merged_at: null,
+    base: { ref: "main", sha: null, repository: null },
+    head: { ref: `feat/item-${number}`, sha: "a".repeat(40), repository: "octo/demo" },
+    labels: [{ name: "bug", color: "d73a4a", description: "Bug" }],
+    ...overrides,
+  };
+}
+
+function makePullsEnvelope(state, rows, overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    list: state,
+    fetched_at: "2026-12-19T12:00:00Z",
+    checked_at: null,
+    reader: "gh:ada",
+    fresh_for_s: 60,
+    probe_every_s: null,
+    refreshing: false,
+    last_refresh: {
+      outcome: "succeeded",
+      message: null,
+      reset_at: null,
+      at: "2026-12-19T12:00:00Z",
+    },
+    total: rows.length,
+    repository_total: 3,
+    filter_totals: { open: 2, closed: 1, all: 3 },
+    count_at: "2026-12-19T12:00:00Z",
+    catalog_fetched: rows.length,
+    generation: "1:1",
+    fetched: rows.length,
+    complete: true,
+    truncated: false,
+    limit: 100,
+    next_after: null,
+    rows,
+    ...overrides,
+  };
+}
+
+function makeIssueObject(number, overrides = {}) {
+  return {
+    type: "issue",
+    id: String(number),
+    href: `/issue/${number}`,
+    title: `fix: issue ${number}`,
+    updated_at: "2026-12-19T12:00:00Z",
+    created_at: "2026-12-18T10:00:00Z",
+    closed_at: null,
+    actor: {
+      name: "ada",
+      login: "ada",
+      avatar_url: VALID_AVATAR,
+      is_bot: false,
+      contributor_id: "gh:ada",
+    },
+    number,
+    state: "open",
+    state_reason: null,
+    labels: [{ name: "bug", color: "d73a4a", description: "Bug" }],
+    assignees: [{ name: "grace", login: "grace", avatar_url: VALID_AVATAR }],
+    milestone: { title: "v1.0" },
+    issue_type: { name: "Bug", color: "red", description: "Defect" },
+    sub_issues: null,
+    comments_count: 1,
+    reactions_count: 0,
+    ...overrides,
+  };
+}
+
+function makeIssuesEnvelope(state, rows, overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    has_issues_enabled: true,
+    list: state,
+    refreshing: false,
+    last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+    total: rows.length,
+    matched: rows.length,
+    repository_total: 3,
+    filter_totals: { open: 2, closed: 1, all: 3 },
+    facets: {
+      authors: ["ada"],
+      labels: [{ name: "bug", color: "d73a4a", description: "Bug" }],
+      assignees: ["grace"],
+      milestones: ["v1.0"],
+      types: [{ name: "Bug", color: "red", description: "Defect" }],
+    },
+    catalog_fetched: 3,
+    backfill_capped: false,
+    complete: true,
+    generation: "1:1",
+    limit: 100,
+    next_after: null,
+    rows,
+    ...overrides,
+  };
+}
+
+function makeIssueDetailEnvelope(overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    number: 42,
+    has_issues_enabled: true,
+    fetched_at: "2026-12-24T11:55:00Z",
+    verified_at: "2026-12-24T11:59:00Z",
+    verified_by: "record",
+    changed: false,
+    record_revision: RECORD_REV,
+    fresh_for_s: 300,
+    probe_every_s: 60,
+    refreshing: false,
+    last_refresh: { outcome: "succeeded", at: "2026-12-24T11:55:00Z" },
+    repository_labels: [{ name: "bug", color: "d73a4a", description: "Bug" }],
+    labels_pending: false,
+    record: {
+      schema_version: 1,
+      projection_version: 1,
+      source: "https://github.com/octo/demo",
+      number: 42,
+      fetched_at: "2026-12-24T11:55:00Z",
+      reader: "alice",
+      etags: {},
+      enriched: true,
+      issue: {
+        number: 42,
+        title: "Surface retention issue detail",
+        body: "```mermaid\ngraph TD\n  A-->B\n```",
+        body_truncated: false,
+        state: "open",
+        state_reason: null,
+        labels: [{ name: "bug", color: "d73a4a", description: "Bug" }],
+        author: "alice",
+        author_avatar_url: VALID_AVATAR,
+        author_association: "owner",
+        author_is_bot: false,
+        assignees: [{ login: "bob", avatar_url: VALID_AVATAR }],
+        milestone: { number: 1, title: "v1.0", state: "open", open_issues: 1, closed_issues: 2 },
+        issue_type: { name: "Bug", color: "red", description: "Defect" },
+        reactions: [],
+        comments_count: 1,
+        locked: false,
+        active_lock_reason: null,
+        pinned: false,
+        last_edited_at: null,
+        created_at: "2026-12-20T10:00:00Z",
+        updated_at: "2026-12-24T11:50:00Z",
+        closed_at: null,
+        closed_by: null,
+        closed_by_avatar_url: null,
+        parent_issue: null,
+        sub_issues: [],
+        sub_issues_total: 0,
+        sub_issues_completed: 0,
+        linked_prs: [],
+        participants: [{ login: "alice", avatar_url: VALID_AVATAR }],
+        html_url: "https://github.com/octo/demo/issues/42",
+      },
+      comments: [
+        {
+          id: 501,
+          author: "bob",
+          author_avatar_url: VALID_AVATAR,
+          author_association: "member",
+          author_is_bot: false,
+          body: "Anchored comment",
+          body_truncated: false,
+          reactions: [],
+          last_edited_at: null,
+          is_minimized: false,
+          minimized_reason: null,
+          html_url: "https://github.com/octo/demo/issues/42#issuecomment-501",
+          created_at: "2026-12-21T09:00:00Z",
+          updated_at: "2026-12-21T09:00:00Z",
+        },
+      ],
+      truncated: { comments: false, text: false },
+    },
+    ...overrides,
+  };
+}
+
+function makeResponse(status, body, headers = {}) {
+  const map = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: {
+      get: (k) => map.get(String(k).toLowerCase()) ?? null,
+    },
+    async json() {
+      return body;
+    },
+  };
+}
+
+async function runToolbarStep(chromeMod) {
+  const doc = createDom();
+  global.document = doc;
+  const host = doc.createElement("div");
+  let bindCalls = 0;
+  let unbindCalls = 0;
+  let lastAuthorMenuOpen = false;
+  /** @type {Record<string, any> | null} */
+  let boundHandlers = null;
+  const changes = [];
+
+  const mb = {
+    filterControls: {
+      groupHtml: (cfg) => `<div data-group="${cfg.key}">${cfg.value}</div>`,
+      menuGroupHtml: (cfg) => {
+        if (cfg.key === "author") {
+          lastAuthorMenuOpen = Boolean(cfg.open);
+        }
+        return `<div data-menu="${cfg.key}" data-open="${Boolean(cfg.open)}"></div>`;
+      },
+      clearHtml: () => `<button data-clear="1"></button>`,
+      bind(_root, handlers) {
+        bindCalls += 1;
+        boundHandlers = handlers;
+        let active = true;
+        return () => {
+          if (active) {
+            active = false;
+            unbindCalls += 1;
+            if (boundHandlers === handlers) {
+              boundHandlers = null;
+            }
+          }
+        };
+      },
+    },
+  };
+
+  const toolbar = chromeMod.mountListToolbar(host, {
+    entity: "pull",
+    query: chromeMod.defaultListQuery("pull"),
+    facets: { authors: ["ada", "grace"] },
+    mb,
+    onChange(next) {
+      changes.push(next);
+    },
+  });
+
+  // Open a dropdown menu and start a debounced search timer.
+  boundHandlers.onMenuToggle("author", true);
+  assert.equal(lastAuthorMenuOpen, true);
+  const searchInput = collectByClass(host, "github-list-search-input")[0];
+  searchInput.value = "stale-typing";
+  searchInput.dispatch("input");
+
+  // Suspend twice (idempotent): cancels searchTimer, closes open menu, unbinds menus.
+  toolbar.suspend();
+  const unbindsAfterFirstSuspend = unbindCalls;
+  toolbar.suspend();
+  assert.equal(unbindCalls, unbindsAfterFirstSuspend);
+  assert.equal(lastAuthorMenuOpen, false);
+  assert.equal(bindCalls - unbindCalls, 0);
+
+  // Waiting past debounce must not emit.
+  await new Promise((r) => setTimeout(r, 230));
+  const changesWhileSuspended = changes.length;
+
+  // sync() and input/keydown are ignored while suspended.
+  toolbar.sync({ ...chromeMod.defaultListQuery("pull"), q: "ignored" });
+  const inputWhileSuspended = searchInput.value;
+  searchInput.dispatch("keydown", { key: "Enter" });
+  const changesAfterEnterSuspended = changes.length;
+
+  // Resume twice (idempotent): re-binds menus and re-enables sync/input.
+  toolbar.resume();
+  const bindsAfterFirstResume = bindCalls;
+  toolbar.resume();
+  assert.equal(bindCalls, bindsAfterFirstResume);
+  assert.equal(bindCalls - unbindCalls, 1);
+
+  boundHandlers.onMenuPick("author", "ada");
+  toolbar.sync({ ...chromeMod.defaultListQuery("pull"), author: "ada", q: "resumed" });
+  const inputAfterResumeSync = searchInput.value;
+  const authorAfterResumePick = changes[changes.length - 1]?.author ?? null;
+
+  // Dispose from suspended state (idempotent) and verify resume is no-op afterwards.
+  toolbar.suspend();
+  toolbar.dispose();
+  toolbar.dispose();
+  toolbar.resume();
+
+  return {
+    step: "github-list-chrome toolbar suspend and resume",
+    menuClosedOnSuspend: !lastAuthorMenuOpen,
+    changesWhileSuspended,
+    changesAfterEnterSuspended,
+    inputWhileSuspended,
+    inputAfterResumeSync,
+    authorAfterResumePick,
+    activeBindingsAfterDispose: bindCalls - unbindCalls,
+  };
+}
+
+async function runPullsPageStep(pullsPageMod, listMod) {
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  const intervals = new Set();
+  let nextIntervalId = 1;
+  const idleHandles = new Set();
+  let nextIdleId = 1;
+  const locationState = { pathname: "/pulls", search: "", hash: "" };
+
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = {
+    state: null,
+    pushState(_s, _t, href) {
+      const [p, qs = ""] = String(href).split("?");
+      locationState.pathname = p;
+      locationState.search = qs ? `?${qs}` : "";
+    },
+    replaceState() {},
+  };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.setInterval = (_fn, _ms) => {
+    const id = nextIntervalId++;
+    intervals.add(id);
+    return id;
+  };
+  sandbox.clearInterval = (id) => {
+    intervals.delete(id);
+  };
+  sandbox.METABROWSER_REPOSITORY_CONTEXT = { owner: "octo", name: "demo" };
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/pulls?")) {
+      const params = new URLSearchParams(route.split("?")[1] ?? "");
+      if (params.get("state") === "closed" && params.get("q") === "perf") {
+        return makeResponse(
+          200,
+          makePullsEnvelope("closed", [
+            makePullObject(9, { state: "closed", title: "perf: fast surface retention" }),
+          ]),
+        );
+      }
+      if (params.get("state") === "closed") {
+        return makeResponse(
+          200,
+          makePullsEnvelope("closed", [makePullObject(9, { state: "closed" })]),
+        );
+      }
+      return makeResponse(200, makePullsEnvelope("open", [makePullObject(42), makePullObject(41)]));
+    }
+    if (route.startsWith("/api/plugin/github/pull-files-summary")) {
+      return makeResponse(200, { source: "https://github.com/octo/demo", rows: [] });
+    }
+    if (route.startsWith("/api/plugin/github/pull-statuses")) {
+      return makeResponse(200, { source: "https://github.com/octo/demo", rows: [] });
+    }
+    if (route.startsWith("/api/plugin/github/labels")) {
+      return makeResponse(200, { state: "current", labels: [] });
+    }
+    return makeResponse(200, {});
+  };
+
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = createSavedDataCoordinator();
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  let retellCalls = 0;
+  mb.retellAge = () => {
+    retellCalls += 1;
+  };
+  mb.whenIdle = () => {
+    const id = nextIdleId++;
+    idleHandles.add(id);
+    return () => {
+      idleHandles.delete(id);
+    };
+  };
+  mb.mountInfiniteScrollSentinel = () => ({ sync() {}, dispose() {} });
+  mb.mountCounterpart = async () => {};
+
+  global.window = sandbox;
+  global.document = doc;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.fetch = sandbox.fetch;
+
+  const pane = doc.createElement("div");
+  pane.id = "preview-pane";
+  const host = doc.createElement("div");
+  pane.append(host);
+  doc.body.append(pane);
+
+  const handle = pullsPageMod.mountPullsPage(host, {}, mb);
+  await handle.ready;
+  await settle();
+
+  const rootBefore = host.childNodes[0];
+  const initialItems = collectByClass(host, "mb-object-item");
+  const firstRowBefore = initialItems[0];
+  const initialNumbers = collectByClass(host, "github-pull-wide-number").map((n) => n.textContent);
+  const scrollBeforeSuspend = pane.listenerCount("scroll");
+
+  // Scroll down, then suspend (idempotently).
+  pane.scrollTop = 320;
+  handle.suspend();
+  handle.suspend();
+
+  const popstateWhileSuspended = winEvents.count("popstate");
+  const scrollWhileSuspended = pane.listenerCount("scroll");
+  const intervalsWhileSuspended = intervals.size;
+  const idleHandlesWhileSuspended = idleHandles.size;
+  const queryChangedSameUrl = handle.queryChanged();
+
+  // A popstate event while suspended must be ignored.
+  locationState.search = "?state=closed";
+  winEvents.dispatch("popstate");
+  await settle(4);
+  const numbersWhileSuspended = collectByClass(host, "github-pull-wide-number").map(
+    (n) => n.textContent,
+  );
+
+  // Resume with the SAME query: preserves DOM identity and scrollTop.
+  locationState.search = "";
+  const retellsBeforeResume = retellCalls;
+  handle.resume();
+  handle.resume();
+  await settle();
+
+  const sameQueryPreservedRoot = host.childNodes[0] === rootBefore;
+  const sameQueryPreservedRow = collectByClass(host, "mb-object-item")[0] === firstRowBefore;
+  const sameQueryPreservedScroll = pane.scrollTop;
+  const popstateAfterResume = winEvents.count("popstate");
+  const scrollAfterResume = pane.listenerCount("scroll");
+  const intervalsAfterResume = intervals.size;
+
+  // Suspend again, change URL query params, check queryChanged(), then resume.
+  pane.scrollTop = 440;
+  handle.suspend();
+  locationState.search = "?state=closed&q=perf";
+  const queryChangedAfterUrlChange = handle.queryChanged();
+  handle.resume();
+  await settle();
+
+  const reconciledNumbers = collectByClass(host, "github-pull-wide-number").map(
+    (n) => n.textContent,
+  );
+  const scrollAfterQueryChange = pane.scrollTop;
+  const queryChangedAfterReconcile = handle.queryChanged();
+  const rootPreservedAfterQueryChange = host.childNodes[0] === rootBefore;
+
+  // Dispose twice from suspended state.
+  handle.suspend();
+  handle.dispose();
+  handle.dispose();
+
+  return {
+    step: "pulls-page suspend, resume, and URL query-param reconciliation",
+    initialNumbers,
+    popstateWhileSuspended,
+    scrollBeforeSuspend,
+    scrollWhileSuspended,
+    intervalsWhileSuspended,
+    idleHandlesWhileSuspended,
+    queryChangedSameUrl,
+    numbersWhileSuspended,
+    sameQueryPreservedRoot,
+    sameQueryPreservedRow,
+    sameQueryPreservedScroll,
+    popstateAfterResume,
+    scrollAfterResume,
+    intervalsAfterResume,
+    retelledOnResume: retellCalls >= retellsBeforeResume,
+    queryChangedAfterUrlChange,
+    reconciledNumbers,
+    scrollAfterQueryChange,
+    queryChangedAfterReconcile,
+    rootPreservedAfterQueryChange,
+    emptyAfterDispose: host.childNodes.length === 0,
+    intervalsAfterDispose: intervals.size,
+    popstateAfterDispose: winEvents.count("popstate"),
+    scrollAfterDispose: pane.listenerCount("scroll"),
+  };
+}
+
+async function runIssuesPageStep(issuesPageMod, listMod) {
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  const intervals = new Set();
+  let nextIntervalId = 1;
+  const locationState = { pathname: "/issues", search: "", hash: "" };
+
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = {
+    state: null,
+    pushState(_s, _t, href) {
+      const [p, qs = ""] = String(href).split("?");
+      locationState.pathname = p;
+      locationState.search = qs ? `?${qs}` : "";
+    },
+    replaceState() {},
+  };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.setInterval = (_fn, _ms) => {
+    const id = nextIntervalId++;
+    intervals.add(id);
+    return id;
+  };
+  sandbox.clearInterval = (id) => {
+    intervals.delete(id);
+  };
+  sandbox.METABROWSER_REPOSITORY_CONTEXT = { owner: "octo", name: "demo" };
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/issues?")) {
+      const params = new URLSearchParams(route.split("?")[1] ?? "");
+      if (params.get("state") === "closed" && params.get("q") === "perf") {
+        return makeResponse(
+          200,
+          makeIssuesEnvelope("closed", [
+            makeIssueObject(8, { state: "closed", title: "perf: retained issues list" }),
+          ]),
+        );
+      }
+      if (params.get("state") === "closed") {
+        return makeResponse(
+          200,
+          makeIssuesEnvelope("closed", [makeIssueObject(8, { state: "closed" })]),
+        );
+      }
+      return makeResponse(
+        200,
+        makeIssuesEnvelope("open", [makeIssueObject(10), makeIssueObject(9)]),
+      );
+    }
+    return makeResponse(200, {});
+  };
+
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = createSavedDataCoordinator();
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  mb.retellAge = () => {};
+  mb.mountInfiniteScrollSentinel = () => ({ sync() {}, dispose() {} });
+  mb.mountCounterpart = async () => {};
+  mb.errors = {
+    withRequestDeadline: (fn, opts) => fn(opts?.owner),
+  };
+
+  let refreshRegistered = 0;
+  let refreshReleased = 0;
+  const origRegister = mb.objects.registerRefreshPart.bind(mb.objects);
+  const pageMb = {
+    ...mb,
+    objects: {
+      ...mb.objects,
+      registerRefreshPart(name, fn) {
+        if (name === "page") {
+          refreshRegistered += 1;
+        }
+        const release = origRegister(name, fn);
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            if (name === "page") {
+              refreshReleased += 1;
+            }
+            release();
+          }
+        };
+      },
+    },
+  };
+
+  global.window = sandbox;
+  global.document = doc;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.fetch = sandbox.fetch;
+
+  const pane = doc.createElement("div");
+  pane.id = "preview-pane";
+  const host = doc.createElement("div");
+  pane.append(host);
+  doc.body.append(pane);
+
+  const handle = issuesPageMod.mountIssuesPage(host, {}, pageMb);
+  await handle.ready;
+  await settle();
+
+  const rootBefore = host.childNodes[0];
+  const firstRowBefore = collectByClass(host, "mb-object-item")[0];
+  const initialNumbers = collectByClass(host, "github-issue-wide-number").map((n) => n.textContent);
+  const refreshActiveInitial = refreshRegistered - refreshReleased;
+  const scrollBeforeSuspend = pane.listenerCount("scroll");
+
+  // Suspend twice (idempotent).
+  pane.scrollTop = 260;
+  handle.suspend();
+  handle.suspend();
+
+  const refreshActiveWhileSuspended = refreshRegistered - refreshReleased;
+  const visibilityWhileSuspended = doc.listenerCount("visibilitychange");
+  const popstateWhileSuspended = winEvents.count("popstate");
+  const scrollWhileSuspended = pane.listenerCount("scroll");
+  const intervalsWhileSuspended = intervals.size;
+  const queryChangedSameUrl = handle.queryChanged();
+
+  // Resume twice with unchanged URL.
+  handle.resume();
+  handle.resume();
+  await settle();
+
+  const refreshActiveAfterResume = refreshRegistered - refreshReleased;
+  const scrollAfterResume = pane.listenerCount("scroll");
+  const sameQueryPreservedRoot = host.childNodes[0] === rootBefore;
+  const sameQueryPreservedRow = collectByClass(host, "mb-object-item")[0] === firstRowBefore;
+  const sameQueryPreservedScroll = pane.scrollTop;
+
+  // Suspend, change URL query params including density, then resume.
+  pane.scrollTop = 500;
+  handle.suspend();
+  locationState.search = "?state=closed&q=perf&density=compact";
+  const queryChangedAfterUrlChange = handle.queryChanged();
+  handle.resume();
+  await settle();
+
+  const reconciledNumbers = collectByClass(host, "github-issue-wide-number").map(
+    (n) => n.textContent,
+  );
+  const scrollAfterQueryChange = pane.scrollTop;
+  const densityAfterQueryChange = rootBefore.dataset.density;
+  const queryChangedAfterReconcile = handle.queryChanged();
+
+  // Dispose twice from suspended state.
+  handle.suspend();
+  const releasedBeforeDispose = refreshReleased;
+  handle.dispose();
+  handle.dispose();
+
+  return {
+    step: "issues-page suspend, resume, query reconciliation, and refresh-part lifecycle",
+    initialNumbers,
+    refreshActiveInitial,
+    refreshActiveWhileSuspended,
+    refreshActiveAfterResume,
+    visibilityWhileSuspended,
+    popstateWhileSuspended,
+    scrollBeforeSuspend,
+    scrollWhileSuspended,
+    scrollAfterResume,
+    intervalsWhileSuspended,
+    queryChangedSameUrl,
+    sameQueryPreservedRoot,
+    sameQueryPreservedRow,
+    sameQueryPreservedScroll,
+    queryChangedAfterUrlChange,
+    reconciledNumbers,
+    scrollAfterQueryChange,
+    densityAfterQueryChange,
+    queryChangedAfterReconcile,
+    refreshReleasedDeltaOnDisposeFromSuspended: refreshReleased - releasedBeforeDispose,
+    refreshActiveAfterDispose: refreshRegistered - refreshReleased,
+    emptyAfterDispose: host.childNodes.length === 0,
+    intervalsAfterDispose: intervals.size,
+  };
+}
+
+async function runIssuePageStep(issuePageMod, listMod) {
+  // Part A: Pure createIssueController savedData + pause/resume invariants.
+  let now = NOW_MS;
+  const savedDataA = createSavedDataCoordinator();
+  /** @type {Array<{method: string, route: string, etag: string | null}>} */
+  const controllerRequests = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+  let currentEtag = "etag-1";
+
+  const ctrl = issuePageMod.createIssueController(
+    {
+      savedData: savedDataA,
+      async request(method, route, options = {}) {
+        controllerRequests.push({ method, route, etag: options.etag ?? null });
+        if (method === "GET" && route.startsWith("/api/plugin/github/issue?")) {
+          return {
+            status: 200,
+            etag: currentEtag,
+            body: makeIssueDetailEnvelope({
+              verified_at: new Date(now).toISOString(),
+            }),
+          };
+        }
+        return { status: 200, etag: null, body: {} };
+      },
+      schedule(cb, ms) {
+        const id = nextTimerId++;
+        timers.set(id, { cb, ms });
+        return id;
+      },
+      cancel(id) {
+        timers.delete(id);
+      },
+      now: () => now,
+      isVisible: () => true,
+      render() {},
+      renderMarkdown() {},
+    },
+    { number: 42 },
+  );
+
+  ctrl.start();
+  await settle(6);
+  const requestsAfterStart = controllerRequests.length;
+
+  // Active savedData reset immediately clears etag and re-polls with etag: null.
+  currentEtag = "etag-2";
+  savedDataA.triggerReset();
+  await settle(6);
+  const activeResetRequest = controllerRequests[controllerRequests.length - 1];
+
+  // Pause clears poll timers; savedData reset while paused stays quiet until resume().
+  ctrl.pause();
+  ctrl.pause();
+  const timersWhilePaused = timers.size;
+  const requestsBeforePausedReset = controllerRequests.length;
+  currentEtag = "etag-3";
+  savedDataA.triggerReset();
+  await settle(6);
+  const requestsAfterPausedReset = controllerRequests.length;
+
+  // Resume fires immediate poll with etag: null because dirty from savedData reset.
+  ctrl.resume();
+  ctrl.resume();
+  await settle(6);
+  const resumeDirtyRequest = controllerRequests[controllerRequests.length - 1];
+
+  // Fresh pause/resume within fresh_for_s (300s) does not re-poll immediately.
+  ctrl.pause();
+  now += 5_000;
+  const requestsBeforeFreshResume = controllerRequests.length;
+  ctrl.resume();
+  await settle(6);
+  const requestsAfterFreshResume = controllerRequests.length;
+
+  // Stale pause/resume past fresh_for_s (300s) quietly re-polls.
+  ctrl.pause();
+  now += 400_000;
+  const requestsBeforeStaleResume = controllerRequests.length;
+  ctrl.resume();
+  await settle(6);
+  const requestsAfterStaleResume = controllerRequests.length;
+
+  ctrl.dispose();
+  ctrl.dispose();
+  const savedDataSubsAfterCtrlDispose = savedDataA.subscriberCount();
+
+  // Part B: mountIssuePage DOM retention, theme reconciliation, hash scroll, single disposal.
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  const savedDataB = createSavedDataCoordinator();
+  const locationState = { pathname: "/issue/42", search: "", hash: "" };
+
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = {
+    state: null,
+    pushState() {},
+    replaceState() {},
+  };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.MetabrowserInertHtml = {
+    sanitizeHtml: (html) => html,
+    kpressProse(html, ownerDoc) {
+      const wrap = ownerDoc.createElement("div");
+      if (String(html).includes("mermaid")) {
+        const pre = ownerDoc.createElement("pre");
+        pre.setAttribute("lang", "mermaid");
+        pre.textContent = "graph TD\n A-->B";
+        wrap.append(pre);
+      } else {
+        wrap.textContent = String(html);
+      }
+      return wrap;
+    },
+  };
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/issue?")) {
+      return makeResponse(200, makeIssueDetailEnvelope(), { etag: "dom-e1" });
+    }
+    if (route.startsWith("/api/plugin/github/issue-markdown?")) {
+      const params = new URLSearchParams(route.split("?")[1] ?? "");
+      const part = params.get("part") ?? "";
+      return makeResponse(200, {
+        html: part === "body" ? '<pre lang="mermaid">graph TD</pre>' : "<p>Anchored comment</p>",
+        assets: null,
+      });
+    }
+    if (route.startsWith("/api/plugin/github/issue-timeline")) {
+      return makeResponse(200, { state: "unavailable" });
+    }
+    return makeResponse(200, {});
+  };
+
+  let diagramDraws = 0;
+  let diagramDisposes = 0;
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = savedDataB;
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  mb.retellAge = () => {};
+  mb.ensureAsset = async () => {};
+  mb.loadKpressAssets = async () => {};
+  mb.loadRepositoryLinks = async () => null;
+  mb.mountCounterpart = async () => {};
+  mb.errors = {
+    withRequestDeadline: (fn, opts) => fn(opts?.owner),
+  };
+  mb.plugins = {
+    async load(name) {
+      if (name === "markdown") {
+        return {
+          drawDiagrams() {
+            diagramDraws += 1;
+            let disposed = false;
+            return {
+              dispose() {
+                if (!disposed) {
+                  disposed = true;
+                  diagramDisposes += 1;
+                }
+              },
+            };
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  global.window = sandbox;
+  global.document = doc;
+  global.navigator = sandbox.navigator;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.fetch = sandbox.fetch;
+
+  const host = doc.createElement("div");
+  doc.body.append(host);
+
+  const handle = issuePageMod.mountIssuePage(host, { number: 42 }, mb);
+  await handle.ready;
+  await settle();
+
+  const descSlotBefore = collectByClass(host, "github-pull-text").find(
+    (el) => el.getAttribute("data-part") === "body",
+  );
+  const railSlotBefore = collectByClass(host, "github-rail-slot")[0];
+  const railChildBefore = railSlotBefore?.firstChild ?? null;
+  const drawsInitial = diagramDraws;
+  const disposesInitial = diagramDisposes;
+
+  // Suspend twice (idempotent): detaches session listeners, preserves DOM + diagrams + rail.
+  handle.suspend();
+  handle.suspend();
+  const visibilityWhileSuspended = doc.listenerCount("visibilitychange");
+  const hashchangeWhileSuspended = winEvents.count("hashchange");
+  const onlineWhileSuspended = winEvents.count("online");
+  const disposesWhileSuspended = diagramDisposes;
+
+  // Resume without theme change: re-attaches listeners, preserves DOM & diagrams without redraw.
+  handle.resume({ themeEpochChanged: false });
+  handle.resume({ themeEpochChanged: false });
+  await settle();
+  const drawsAfterSameThemeResume = diagramDraws;
+  const descSlotPreserved =
+    collectByClass(host, "github-pull-text").find(
+      (el) => el.getAttribute("data-part") === "body",
+    ) === descSlotBefore;
+  const railChildPreserved = railSlotBefore?.firstChild === railChildBefore;
+  const hashchangeAfterResume = winEvents.count("hashchange");
+
+  // Suspend, then resume WITH themeEpochChanged and a comment fragment hash.
+  handle.suspend();
+  locationState.hash = "#issuecomment-501";
+  doc.lastScrolledIntoView = null;
+  handle.resume({ themeEpochChanged: true });
+  await settle();
+  const drawsAfterThemeChange = diagramDraws;
+  const disposesAfterThemeChange = diagramDisposes;
+  const scrolledAnchorId =
+    doc.lastScrolledIntoView?.id || doc.lastScrolledIntoView?.getAttribute?.("id") || null;
+
+  // Terminal single disposal from suspended state.
+  handle.suspend();
+  handle.dispose();
+  handle.dispose();
+
+  return {
+    step: "issue-page suspend, resume, savedGitHubData reset, and single disposal",
+    controller: {
+      requestsAfterStart,
+      activeResetEtag: activeResetRequest?.etag,
+      timersWhilePaused,
+      pausedResetWasQuiet: requestsAfterPausedReset === requestsBeforePausedReset,
+      resumeDirtyEtag: resumeDirtyRequest?.etag,
+      resumeDirtyPolled: controllerRequests.length > requestsAfterPausedReset,
+      freshResumeSkippedImmediatePoll: requestsAfterFreshResume === requestsBeforeFreshResume,
+      staleResumePolled: requestsAfterStaleResume > requestsBeforeStaleResume,
+      savedDataSubsAfterCtrlDispose,
+    },
+    dom: {
+      drawsInitial,
+      disposesInitial,
+      visibilityWhileSuspended,
+      hashchangeWhileSuspended,
+      onlineWhileSuspended,
+      disposesWhileSuspended,
+      drawsAfterSameThemeResume,
+      descSlotPreserved,
+      railChildPreserved,
+      hashchangeAfterResume,
+      drawsAfterThemeChange,
+      disposesAfterThemeChange,
+      scrolledAnchorId,
+      diagramsBalancedAfterDispose: diagramDraws === diagramDisposes && diagramDraws === 2,
+      savedDataSubsAfterDispose: savedDataB.subscriberCount(),
+      hashchangeAfterDispose: winEvents.count("hashchange"),
+    },
+  };
+}
+
+async function main() {
+  const listMod = await import(pathToFileURL(path.join(staticDir, "object-list.js")).href);
+  const chromeMod = await import(pathToFileURL(path.join(githubDir, "github-list-chrome.js")).href);
+  const pullsPageMod = await import(pathToFileURL(path.join(githubDir, "pulls-page.js")).href);
+  const issuesPageMod = await import(pathToFileURL(path.join(githubDir, "issues-page.js")).href);
+  const issuePageMod = await import(pathToFileURL(path.join(githubDir, "issue-page.js")).href);
+
+  const steps = [
+    await runToolbarStep(chromeMod),
+    await runPullsPageStep(pullsPageMod, listMod),
+    await runIssuesPageStep(issuesPageMod, listMod),
+    await runIssuePageStep(issuePageMod, listMod),
+  ];
+
+  process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

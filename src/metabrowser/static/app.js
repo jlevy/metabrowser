@@ -9172,6 +9172,7 @@ async function loadIssuePageHost() {
     endNavigation: endPreviewNavigation,
     stageNode: stagePreviewNode,
     showLoadFailure: showPullPageLoadFailure,
+    getSurfaceStore,
     onNavigate: (mode, href) => {
       pullPageHost?.page()?.flush?.();
       mainTabIntent += 1;
@@ -9257,6 +9258,7 @@ function showPullPageLoadFailure(claim, what = "the pull-request page") {
 }
 
 function pullPageHostDeps(routes) {
+  var store = () => (typeof getSurfaceStore === "function" ? getSurfaceStore() : null);
   var mountView = routes.createViewMount({
     sdk: window.metabrowser,
     isCurrent: isPreviewClaimCurrent,
@@ -9266,6 +9268,7 @@ function pullPageHostDeps(routes) {
     endNavigation: endPreviewNavigation,
     stageNode: stagePreviewNode,
     showLoadFailure: showPullPageLoadFailure,
+    getSurfaceStore: store,
   });
   return {
     claim: () => {
@@ -9276,6 +9279,7 @@ function pullPageHostDeps(routes) {
       stopFolderHeaderSubscription();
       return claim;
     },
+    getSurfaceStore: store,
     isCurrent: isPreviewClaimCurrent,
     mount: (claim, route, open) =>
       mountView(claim, route.stack ? "pull-stack" : "pull-request", {

@@ -204,28 +204,48 @@ async function history() {
     const original = run.mounted[0];
     await run.refresh();
     await run.land("");
-    assert.equal(run.disposed(), 1);
+    assert.equal(
+      run.disposed(),
+      0,
+      "leaving Changes to Conversation suspends rather than disposes",
+    );
     if (outcome !== "pending") {
       run.advanceHead();
       await run.acknowledge(false, outcome === "failed");
     }
     await run.land("files");
-    assert.equal(run.mounted.length, 2, "the arriving Files route mounts immediately");
-    if (outcome === "completed") {
-      let ready = false;
-      const waiting = run.handle.whenFilesReady().then(() => {
-        ready = true;
-      });
-      await settle();
-      assert.equal(ready, false, "readiness belongs to the new route's mount");
-      run.release();
-      await waiting;
-    } else {
+    if (outcome === "pending") {
+      // Head has not moved while away: returning to Changes resumes the mounted slot cleanly.
+      assert.equal(
+        run.mounted.length,
+        1,
+        "returning to an unchanged comparison resumes without remount",
+      );
+      assert.equal(run.disposed(), 0);
       await run.handle.whenFilesReady();
+    } else {
+      assert.equal(run.disposed(), 1, "stale diff slot is disposed once head advances");
+      assert.equal(
+        run.mounted.length,
+        2,
+        "the arriving Files route mounts the newer head immediately",
+      );
+      if (outcome === "completed") {
+        let ready = false;
+        const waiting = run.handle.whenFilesReady().then(() => {
+          ready = true;
+        });
+        await settle();
+        assert.equal(ready, false, "readiness belongs to the new route's mount");
+        run.release();
+        await waiting;
+      } else {
+        await run.handle.whenFilesReady();
+      }
     }
     assert.ok(run.container.textContent.includes("Displayed changes"));
     if (outcome === "pending") {
-      assert.deepEqual(run.mounted[1], original, "route return retains the repaired selection");
+      assert.deepEqual(run.mounted[0], original, "route return retains the repaired selection");
     } else {
       // The refresh found another head while the reader was away: Changes follows it, and
       // says which diff it showed before, with the way back.
@@ -238,11 +258,11 @@ async function history() {
     if (outcome === "pending") {
       await run.acknowledge(true);
       await run.tick();
-      assert.equal(run.mounted.length, 2, "an active repair keeps the route's current mount");
+      assert.equal(run.mounted.length, 1, "an active repair keeps the route's current mount");
       run.finish();
       await run.tick();
       await run.handle.whenFilesReady();
-      assert.equal(run.mounted.length, 3, "successful completion remounts once");
+      assert.equal(run.mounted.length, 2, "successful completion remounts once");
     }
     run.handle.dispose();
   }
@@ -312,10 +332,14 @@ async function docs() {
   assert.deepEqual(run.groups, [null, "type:docs"], "Docs is drawn while the refresh runs");
   await run.land("files");
   await run.handle.whenFilesReady();
-  assert.deepEqual(run.groups, [null, "type:docs", null], "and Changes again, whole");
+  assert.deepEqual(
+    run.groups,
+    [null, "type:docs"],
+    "returning to Changes resumes its retained slot",
+  );
   // Docs asks the diff for Unified, with no layout control (mb-0ze2); Changes asks for no
   // layout, so the reader's stored choice and its control stand.
-  assert.deepEqual(run.layouts, [null, "unified", null], "Docs alone fixes the layout");
+  assert.deepEqual(run.layouts, [null, "unified"], "Docs alone fixes the layout");
   await run.land("docs");
   await run.handle.whenFilesReady();
   assert.equal(
@@ -326,7 +350,7 @@ async function docs() {
   run.handle.showFile("src/app.py");
   await settle();
   await run.handle.whenFilesReady();
-  assert.equal(run.groups.at(-1), null, "showing a file moves to Changes");
+  assert.equal(run.groups.at(-1), "type:docs", "showing a file resumes Changes without remounting");
   assert.deepEqual(run.jumps, [[null, "src/app.py"]], "and lands on it there, not in Docs");
   run.handle.dispose();
 }

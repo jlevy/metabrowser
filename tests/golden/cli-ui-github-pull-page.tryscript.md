@@ -1816,13 +1816,13 @@ $ node tests/dom/github-pull-timeline-session.js
 {
   "interleaved": [
     "body",
-    "issue_comment/9007199254740993",
-    "<img> First commit",
     "review/9007199254740993",
-    "Last commit",
+    "issue_comment/9007199254740993",
     "review/3279967139",
     "review/15",
-    "Some commits may be missing."
+    "Review comments · 2src/app.txt Outdated maintainer commented 1d ago@@ -1 +1 @@-one+onereview_comment/2383608906src/app.txt forker replied 1d agoreview_comment/2388073350",
+    "<img> First commit",
+    "Last commit"
   ],
   "appended": [
     "<img> First commit",

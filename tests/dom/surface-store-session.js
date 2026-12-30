@@ -1277,6 +1277,133 @@ function testBfcacheSingleSuspendAncestorDirtyAndWeightCache() {
   return { ok: true };
 }
 
+function testCompositeWeightTrimInSuspendAndBudgets() {
+  const { pane, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const disposedKeys = [];
+
+  const store = SurfaceStore.create({
+    pane,
+    previewPane,
+    budgets: {
+      maxConnectedSurfaces: 2,
+      maxConnectedDomNodes: 80,
+      maxRetainedSurfaces: 6,
+      maxRetainedDomNodes: 120,
+      maxRetainedRawBytes: 2000,
+      maxRetainedBackingBytes: 10_000,
+      maxSingleSurfaceDomNodes: 60,
+      maxSingleSurfaceRawBytes: 1000,
+    },
+  });
+
+  // 1) suspendEntry() trims an oversized single surface before disposing it.
+  // Pull request 7 has 20 lightweight header/conversation nodes + 50 heavy files-tab nodes = 70 (> 60).
+  const cPullA = previewPane.claim("pull-request");
+  const sPullA = store.stage({ key: "pull:7", tab: "pulls", kind: "pull-request", claim: cPullA });
+  const conv7 = new FakeElement("div");
+  populateDomNodes(conv7, 19);
+  const diff7 = new FakeElement("div");
+  populateDomNodes(diff7, 49);
+  sPullA.host.appendChild(conv7);
+  sPullA.host.appendChild(diff7);
+  let pullATrimCalls = 0;
+  const entryPullA = store.commit(sPullA, {
+    lifecycle: {
+      trim: () => {
+        pullATrimCalls += 1;
+        if (diff7.parentElement) {
+          diff7.remove();
+          return true;
+        }
+        return false;
+      },
+      dispose: () => disposedKeys.push("pull:7"),
+    },
+  });
+  assert.equal(entryPullA.weight.domNodes, 70);
+  store.suspendActive("leave-pull-a");
+  // trim() dropped DOM nodes from 70 -> 20 (<= maxSingleSurfaceDomNodes=60), saving pull:7.
+  assert.equal(pullATrimCalls, 1);
+  assert.equal(store.acquire("pull:7"), entryPullA);
+  assert.equal(entryPullA.weight.domNodes, 20);
+  assert.equal(entryPullA.tier, "detached");
+  assert.equal(disposedKeys.includes("pull:7"), false);
+  assertInvariants(pane, store);
+
+  // 2) Buggy trim() that always returns true without reducing weight is bounded to <= 8 calls
+  //    and still disposes the oversized surface.
+  const cBuggy = previewPane.claim("pull-request");
+  const sBuggy = store.stage({
+    key: "pull:99",
+    tab: "pulls",
+    kind: "pull-request",
+    claim: cBuggy,
+  });
+  populateDomNodes(sBuggy.host, 75);
+  let buggyTrimCalls = 0;
+  store.commit(sBuggy, {
+    lifecycle: {
+      trim: () => {
+        buggyTrimCalls += 1;
+        return true;
+      },
+      dispose: () => disposedKeys.push("pull:99"),
+    },
+  });
+  store.suspendActive("leave-buggy");
+  assert.equal(buggyTrimCalls, 8, "bounded trim loop must cap at 8 iterations");
+  assert.equal(store.acquire("pull:99"), null);
+  assert.ok(disposedKeys.includes("pull:99"));
+  assertInvariants(pane, store);
+
+  // 3) enforceBudgets() Step 2 trims suspended pull/stack surfaces before disposing them
+  //    when total retained DOM nodes exceed maxRetainedDomNodes (120).
+  const cPullB = previewPane.claim("pull-request");
+  const sPullB = store.stage({ key: "pull:8", tab: "pulls", kind: "pull-request", claim: cPullB });
+  const conv8 = new FakeElement("div");
+  populateDomNodes(conv8, 9); // 10 nodes
+  const diff8 = new FakeElement("div");
+  populateDomNodes(diff8, 44); // 45 nodes -> total 55 (<= single cap 60)
+  sPullB.host.appendChild(conv8);
+  sPullB.host.appendChild(diff8);
+  let pullBTrimCalls = 0;
+  const entryPullB = store.commit(sPullB, {
+    lifecycle: {
+      trim: () => {
+        pullBTrimCalls += 1;
+        if (diff8.parentElement) {
+          diff8.remove();
+          return true;
+        }
+        return false;
+      },
+      dispose: () => disposedKeys.push("pull:8"),
+    },
+  });
+  assert.equal(entryPullB.weight.domNodes, 55);
+  // Suspend pull:8 cleanly (under single cap 60; total = 20 + 55 = 75 <= 120)
+  store.suspendActive("leave-pull-b");
+  assert.equal(pullBTrimCalls, 0);
+  assert.equal(store.acquire("pull:8"), entryPullB);
+
+  // Commit a heavy active file (55 nodes): total = 20 (pull:7) + 55 (pull:8) + 55 (file) = 130 > 120!
+  // Step 2b trims pull:8 (55 -> 10), bringing total to 20 + 10 + 55 = 85 <= 120 so all 3 survive.
+  const cFile = previewPane.claim("file", { folder: false, path: "big.py" });
+  const sFile = store.stage({ key: "file::big.py", tab: "files", kind: "text", claim: cFile });
+  populateDomNodes(sFile.host, 55);
+  store.commit(sFile, {});
+  assert.equal(pullBTrimCalls, 1, "enforceBudgets must trim suspended pull before evicting");
+  assert.equal(entryPullB.weight.domNodes, 10);
+  assert.equal(store.acquire("pull:7"), entryPullA, "pull:7 kept retained");
+  assert.equal(store.acquire("pull:8"), entryPullB, "pull:8 kept retained after diff trim");
+  assert.equal(disposedKeys.includes("pull:8"), false);
+  assert.equal(store.stats().totalDomNodes, 85);
+  assertInvariants(pane, store);
+
+  return { ok: true, pullATrimCalls, pullBTrimCalls, buggyTrimCalls };
+}
+
 function main() {
   const report = {
     helpersAndWeight: testHelpersAndWeight(),
@@ -1290,6 +1417,7 @@ function main() {
     resumeScrollOrdering: testResumeScrollOrderingAndSyncOnce(),
     allowlistStageAndMeta: testRetainableAllowlistStageCurrentAndUpdateMeta(),
     bfcacheAncestorAndWeightCache: testBfcacheSingleSuspendAncestorDirtyAndWeightCache(),
+    compositeWeightTrim: testCompositeWeightTrimInSuspendAndBudgets(),
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

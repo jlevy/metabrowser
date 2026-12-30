@@ -9202,8 +9202,9 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 
   .preview-surface-host[data-surface-state="suspended"],
   .preview-surface-host[data-surface-state="staged"],
+  [data-subtab-state="suspended"],
   .view-tab-panel-hidden {
-    /* biome-ignore lint/complexity/noImportantStyles: suspended/staged hosts and hidden view-tab panels must never print regardless of view-specific print rules. */
+    /* biome-ignore lint/complexity/noImportantStyles: suspended/staged hosts, suspended sub-tabs, and hidden view-tab panels must never print regardless of view-specific print rules. */
     display: none !important;
   }
 

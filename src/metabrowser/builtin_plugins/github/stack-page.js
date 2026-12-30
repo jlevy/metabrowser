@@ -102,6 +102,7 @@ import {
   retellAges,
   rowStrut,
   SLOW_POLL_MS,
+  setSubTabHostState,
   showNote,
   stackMemberAuthor,
   stackMemberIdentity,
@@ -1231,6 +1232,7 @@ export function createStackController(deps, options) {
   /** @type {unknown} */
   let timer = null;
   let disposed = false;
+  let paused = false;
   const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
@@ -1254,7 +1256,7 @@ export function createStackController(deps, options) {
   function schedulePoll() {
     cancelTimer();
     const delay = nextDelay();
-    if (delay !== null && !disposed) {
+    if (delay !== null && !disposed && !paused) {
       timer = deps.schedule(() => {
         timer = null;
         void start();
@@ -1332,7 +1334,7 @@ export function createStackController(deps, options) {
   }
 
   function askWhatIsDue() {
-    if (!online()) {
+    if (paused || !online()) {
       return;
     }
     for (const due of refreshAsks(envelope, asks, deps.now())) {
@@ -1368,7 +1370,7 @@ export function createStackController(deps, options) {
 
   async function poll() {
     cancelTimer();
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     reads += 1;
@@ -1441,6 +1443,9 @@ export function createStackController(deps, options) {
     if (changed) {
       deps.render({ envelope, error, failed, since: answeredSince });
     }
+    if (disposed || paused) {
+      return;
+    }
     askWhatIsDue();
     if (readAgain) {
       readAgain = false;
@@ -1481,18 +1486,57 @@ export function createStackController(deps, options) {
     etagRoute = null;
     asks.clear();
     probedAt = null;
-    void trackRead(poll());
+    if (!paused) {
+      void trackRead(poll());
+    }
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
   /** Read the stack now, as the first read and a page coming back into sight do. */
   function start() {
+    if (disposed || paused) {
+      return Promise.resolve();
+    }
     cancelTimer();
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
     }
     return trackRead(poll());
+  }
+
+  /**
+   * Pause polling timers and cancel the active GET read without disposing the controller or
+   * unsubscribing `savedData`.
+   */
+  function pause() {
+    if (disposed || paused) {
+      return;
+    }
+    paused = true;
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+  }
+
+  /**
+   * Resume a paused controller, optionally polling immediately when stale or empty.
+   *
+   * @param {{pollIfStale?: boolean}} [options]
+   */
+  function resume({ pollIfStale = false } = {}) {
+    if (disposed || !paused) {
+      return;
+    }
+    paused = false;
+    if (!deps.isVisible()) {
+      return;
+    }
+    if (pollIfStale || envelope === null) {
+      void start();
+    } else {
+      schedulePoll();
+    }
   }
 
   /**
@@ -1507,7 +1551,7 @@ export function createStackController(deps, options) {
    * ) => "applied" | "repoll" | "retired" | "ignore"} onProbed
    */
   function probe(earlierKey, onProbed) {
-    if (disposed) {
+    if (disposed || paused) {
       return Promise.resolve();
     }
     cancelTimer();
@@ -1575,7 +1619,7 @@ export function createStackController(deps, options) {
 
   /** The browser's network came or went: online resets backoff/asks and polls; offline stops waiting-ask wakeups. */
   function onConnectivityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return Promise.resolve();
     }
     if (online()) {
@@ -1599,11 +1643,16 @@ export function createStackController(deps, options) {
 
   return Object.freeze({
     start,
+    pause,
+    resume,
     probe,
     reading: () => activeRead !== null,
     onConnectivityChange,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
+      if (disposed || paused) {
+        return Promise.resolve();
+      }
       consecutiveReadErrors = 0;
       for (const [key, ask] of asks) {
         if (ask.phase === "failed") {
@@ -1619,6 +1668,7 @@ export function createStackController(deps, options) {
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      paused = false;
       unsubscribeSavedData();
       owner.abort();
       cancelTimer();
@@ -2033,6 +2083,10 @@ export function mountStackPage(container, ctx, mb) {
         )
       : async () => undefined;
   const listening = new AbortController();
+  let sessionAbort = new AbortController();
+  let pageSuspended = false;
+  let disposed = false;
+  let cancelled = false;
   container.classList.add("github-pull", "github-pull-stack-page");
 
   /** @param {{number: number, tab: string, file?: string, stack?: boolean}} route */
@@ -2167,7 +2221,7 @@ export function mountStackPage(container, ctx, mb) {
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Stack" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
   // In the reading column until a diff tab draws (`bodyInColumn`), as a pull request's is.
-  const body = h("div", { class: "github-pull-body page-reading-column" });
+  const body = h("div", { class: "github-pull-body github-pull-body-tabbed page-reading-column" });
   const bodyProgress = mb.createLoadingProgress("missing", "Loading the stack comparison");
   const headerProgress = mb.createLoadingProgress("updating", "Updating the stack comparison");
   const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
@@ -2196,35 +2250,139 @@ export function mountStackPage(container, ctx, mb) {
   let knownSource = null;
   /** What the body shows (`bodyPlan`). @type {StackBody} */
   let shown = NO_BODY;
-  /** @type {{
+  const createClaim = mb.createMountClaim ?? window.metabrowser.createMountClaim;
+  /**
+   * 3 independent sibling sub-tab slots (`guided`, `docs`, `changes`) inside `body`,
+   * suspended in-flow so switching tabs for the same `shown.drawn.key` preserves mounted
+   * diff and guided-review DOM trees with 0 rebuild.
+   *
+   * @typedef {"guided" | "docs" | "changes"} StackSubTabId
+   * @typedef {{
    *   dispose?: () => void,
+   *   suspend?: () => void,
+   *   resume?: () => void,
    *   scrollToFile?: (path: string) => unknown,
    *   pathForSection?: (section: Element) => string | null,
    *   sectionForPath?: (path: string) => Element | null,
-   * } | null} */
-  let handle = null;
-  const bodyMount = (mb.createMountClaim ?? window.metabrowser.createMountClaim)();
+   * }} StackSlotHandle
+   * @typedef {{
+   *   id: StackSubTabId,
+   *   host: HTMLElement,
+   *   mounted: boolean,
+   *   dirty: boolean,
+   *   comparisonKey: string | null,
+   *   renderedKey: string | null,
+   *   scrollTop: number,
+   *   mountClaim: ReturnType<typeof createClaim>,
+   *   handle: StackSlotHandle | null,
+   * }} StackSubTabSlot
+   */
+  /** @type {Map<StackSubTabId, StackSubTabSlot>} */
+  const slots = new Map();
+  /** @type {StackSubTabId | null} */
+  let activeSlotId = null;
+
+  /** @returns {StackSubTabSlot | null} */
+  function activeSlot() {
+    return activeSlotId === null ? null : (slots.get(activeSlotId) ?? null);
+  }
+
+  /** @param {StackSubTabId} id @returns {StackSubTabSlot} */
+  function ensureSlot(id) {
+    let slot = slots.get(id);
+    if (slot !== undefined) {
+      if (slot.host.parentNode !== body) {
+        body.append(slot.host);
+      }
+      return slot;
+    }
+    const host = h("div", {
+      class: "github-pull-subtab",
+      "data-subtab": id,
+      "data-subtab-state": "suspended",
+    });
+    setSubTabHostState(host, "suspended");
+    body.append(host);
+    slot = {
+      id,
+      host,
+      mounted: false,
+      dirty: true,
+      comparisonKey: null,
+      renderedKey: null,
+      scrollTop: 0,
+      mountClaim: createClaim(),
+      handle: null,
+    };
+    slots.set(id, slot);
+    return slot;
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function suspendSlot(slot) {
+    if (pane !== null) {
+      slot.scrollTop = pane.scrollTop;
+    }
+    setSubTabHostState(slot.host, "suspended");
+    if (!slot.mounted && slot.handle === null) {
+      disposeSlot(slot.id);
+    } else {
+      slot.handle?.suspend?.();
+    }
+  }
+
+  /** @param {StackSubTabId} nextId */
+  function activateSlot(nextId) {
+    if (activeSlotId === nextId) {
+      const existing = ensureSlot(nextId);
+      if (!pageSuspended && existing.host.getAttribute("data-subtab-state") !== "active") {
+        setSubTabHostState(existing.host, "active");
+        scrollPlace?.invalidate?.();
+      }
+      return { slot: existing, switched: false };
+    }
+    if (activeSlotId !== null) {
+      const outgoing = slots.get(activeSlotId);
+      if (outgoing !== undefined) {
+        suspendSlot(outgoing);
+      }
+    }
+    const incoming = ensureSlot(nextId);
+    activeSlotId = nextId;
+    if (!pageSuspended) {
+      setSubTabHostState(incoming.host, "active");
+    }
+    scrollPlace?.invalidate?.();
+    return { slot: incoming, switched: true };
+  }
+
   const pane = /** @type {HTMLElement | null} */ (
     typeof container.closest === "function" ? container.closest("[data-kpress-viewport]") : null
   );
-  const scrollPlace =
-    pane === null
-      ? null
-      : keepPlace(
-          pane,
-          body,
-          () =>
-            !listening.signal.aborted &&
-            (tab === "changes" || tab === "docs") &&
-            onStackRoute(window.location.pathname, number, tab),
-          {
-            pathOf: (block) => handle?.pathForSection?.(block) ?? null,
-            sectionOf(path) {
-              const section = handle?.sectionForPath;
-              return typeof section === "function" ? section(path) : undefined;
-            },
-          },
-        );
+  /** @type {ReturnType<typeof keepPlace> | null} */
+  let scrollPlace = null;
+  function attachScrollPlace() {
+    if (pane === null || scrollPlace !== null || pageSuspended || listening.signal.aborted) {
+      return;
+    }
+    scrollPlace = keepPlace(
+      pane,
+      body,
+      () =>
+        !pageSuspended &&
+        !listening.signal.aborted &&
+        (tab === "changes" || tab === "docs") &&
+        onStackRoute(window.location.pathname, number, tab),
+      {
+        pathOf: (block) => activeSlot()?.handle?.pathForSection?.(block) ?? null,
+        sectionOf(path) {
+          const section = activeSlot()?.handle?.sectionForPath;
+          return typeof section === "function" ? section(path) : undefined;
+        },
+      },
+      () => activeSlot()?.host ?? body,
+    );
+  }
   let keptThrough = false;
   let preservedGuideStep = 1;
   /** @type {StackTab | null} */
@@ -2351,23 +2509,27 @@ export function mountStackPage(container, ctx, mb) {
   // a member's record moves to a new head in the stack's answer, and otherwise at most once a
   // minute as the page polls, and kept for the document with what the Pulls tab and the stack
   // menus read. An SDK without `whenIdle` reads none, and the members draw no readiness.
-  const memberReadiness =
-    typeof mb.whenIdle !== "function"
-      ? null
-      : createRowReadiness({
-          requests,
-          async read(numbers, signal) {
-            const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal,
-            });
-            return { status: response.status, body: response.ok ? await response.json() : null };
-          },
-          schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible",
-          now: () => Date.now(),
-          changed: () => paintMembers(drawnLines),
+  /** @type {ReturnType<typeof createRowReadiness> | null} */
+  let memberReadiness = null;
+  function createMemberReadiness() {
+    if (typeof mb.whenIdle !== "function") {
+      return null;
+    }
+    return createRowReadiness({
+      requests,
+      async read(numbers, signal) {
+        const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
+          signal,
         });
+        return { status: response.status, body: response.ok ? await response.json() : null };
+      },
+      schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+      cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
+      now: () => Date.now(),
+      changed: () => paintMembers(drawnLines),
+    });
+  }
   /** The members' lines last drawn, without their readiness. @type {StackMemberLine[] | null} */
   let drawnLines = null;
   /** Each member's record's head in the stack's answer last drawn. @type {Map<number, string | null>} */
@@ -2408,12 +2570,13 @@ export function mountStackPage(container, ctx, mb) {
       knownSource,
     );
     memberReadiness?.refresh(rows, knownSource);
+    const activeReadiness = memberReadiness;
     const lines =
-      given === null || memberReadiness === null
+      given === null || activeReadiness === null
         ? given
         : given.map((line, at) => ({
             ...line,
-            readiness: memberReadiness.readiness(rows[at], knownSource),
+            readiness: activeReadiness.readiness(rows[at], knownSource),
           }));
     const key = JSON.stringify(lines);
     if (key === membersKey) {
@@ -2742,7 +2905,9 @@ export function mountStackPage(container, ctx, mb) {
     } else if (notices.some((notice) => notice.action === "earlier")) {
       numbered.set("earlier", { element: earlier, run: showEarlierComparison });
     }
-    numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
+    if (!pageSuspended && !sessionAbort.signal.aborted) {
+      numberHeaderControls(mb.shortcuts, headerNumbers, numbered, sessionAbort.signal);
+    }
   }
 
   /**
@@ -3207,22 +3372,6 @@ export function mountStackPage(container, ctx, mb) {
     tabBar.append(anchor);
     return { id, anchor };
   });
-  // The tab keys a pull request's page gives its own tabs: Guided Review's R, Docs's D, and
-  // Changes's G, Changes being the pull request's `files` tab.
-  attachTabKeys(
-    mb.shortcuts,
-    tabLinks.map(({ id, anchor }) => ({ id: id === "changes" ? "files" : id, link: anchor })),
-    (id) => {
-      // A hidden tab's key does nothing, as its link offers nothing; the shell lands the
-      // page on the tab, as a press of its link does.
-      const next = id === "files" ? "changes" : id;
-      if (!tabLinks.some((entry) => entry.id === next && entry.anchor.hidden)) {
-        open({ number, tab: next, stack: true });
-      }
-    },
-    listening.signal,
-    "stack",
-  );
 
   function paintTabs() {
     for (const { id, anchor } of tabLinks) {
@@ -3282,6 +3431,9 @@ export function mountStackPage(container, ctx, mb) {
     earlierProbeToken += 1;
     const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
+    if (shown.drawn?.key !== prev) {
+      disposeStaleSlots(shown.drawn?.key ?? null);
+    }
     paintHeader();
     void paintBody();
     if (shown.drawn?.key !== prev && controller.reading()) {
@@ -3383,30 +3535,33 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  /** Capture focus inside the diff body before a replacement so surviving files keep focus. */
+  /** Capture focus inside the active diff slot before a replacement so surviving files keep focus. */
   function captureDiffFocus() {
+    const slot = activeSlot();
+    const root = slot?.host ?? body;
     const active = document.activeElement;
     if (
       active === null ||
       active === undefined ||
       active === document.body ||
-      !body.contains?.(active)
+      !root.contains?.(active)
     ) {
       return null;
     }
     const section = typeof active.closest === "function" ? active.closest(".diff-file") : null;
-    const file = section !== null ? (handle?.pathForSection?.(section) ?? null) : null;
+    const file = section !== null ? (slot?.handle?.pathForSection?.(section) ?? null) : null;
     return { file };
   }
 
   /**
    * Restore focus inside the settled replacement diff when the reader did not move focus
-   * outside the body during the load.
+   * outside the active slot during the load.
    *
    * @param {{file: string | null} | null} saved
    * @param {HTMLElement} host
+   * @param {StackSlotHandle | null} slotHandle
    */
-  function restoreDiffFocus(saved, host) {
+  function restoreDiffFocus(saved, host, slotHandle) {
     if (saved === null) {
       return;
     }
@@ -3419,7 +3574,7 @@ export function mountStackPage(container, ctx, mb) {
     ) {
       return;
     }
-    const section = saved.file !== null ? (handle?.sectionForPath?.(saved.file) ?? null) : null;
+    const section = saved.file !== null ? (slotHandle?.sectionForPath?.(saved.file) ?? null) : null;
     const selector =
       "button:not([disabled]), a[href], summary, input:not([disabled]), [tabindex]:not([tabindex='-1'])";
     const target =
@@ -3439,17 +3594,83 @@ export function mountStackPage(container, ctx, mb) {
     return controller.retry();
   }
 
-  function disposeBody() {
-    // The guide's notes take their links' cards with them (`linkNote`), and the one up on
-    // any of them.
-    for (const prose of body.querySelectorAll(".kpress-prose")) {
-      if (noteProses.has(prose)) {
-        mb.disposePreviews(prose);
+  /** Dispose one sub-tab slot and clear its DOM. @param {StackSubTabId} id */
+  function disposeSlot(id) {
+    const slot = slots.get(id);
+    if (slot === undefined) {
+      return;
+    }
+    if (id === "guided") {
+      for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+        if (noteProses.has(prose)) {
+          mb.disposePreviews(prose);
+        }
+      }
+      guidedView = null;
+    }
+    slot.mountClaim.invalidate();
+    slot.handle = null;
+    slot.mounted = false;
+    slot.dirty = true;
+    slot.comparisonKey = null;
+    slot.renderedKey = null;
+    slot.host.replaceChildren();
+  }
+
+  /** Dispose any mounted slot whose comparison no longer matches *currentKey*.
+   * Captures scroll place and focus before disposing an active diff slot so comparison
+   * updates (auto-follow or Show the new comparison) restore the reader's place.
+   * @param {string | null} currentKey
+   */
+  function disposeStaleSlots(currentKey) {
+    for (const [id, slot] of slots) {
+      if (slot.comparisonKey !== null && slot.comparisonKey !== currentKey) {
+        if (id === "guided" && guidedView !== null) {
+          preservedGuideStep = guidedView.currentStep();
+        } else if (
+          !pageSuspended &&
+          id === activeSlotId &&
+          (id === "changes" || id === "docs") &&
+          slot.handle !== null
+        ) {
+          scrollPlace?.keeper.holdThrough(true);
+          keptThrough = scrollPlace !== null;
+          preservedFocus = captureDiffFocus();
+        }
+        disposeSlot(id);
       }
     }
-    bodyMount.invalidate();
-    handle = null;
-    guidedView = null;
+  }
+
+  function disposeAllSlots() {
+    if (activeSlotId !== null) {
+      const outgoing = slots.get(activeSlotId);
+      if (outgoing !== undefined) {
+        suspendSlot(outgoing);
+      }
+      activeSlotId = null;
+    }
+    for (const id of [...slots.keys()]) {
+      disposeSlot(id);
+      slots.get(id)?.host.remove();
+    }
+    slots.clear();
+  }
+
+  function removeDirectBodyNotices() {
+    bodyNotices.clear();
+    bodyProgress.remove();
+    for (const child of [...body.childNodes]) {
+      const el = /** @type {HTMLElement} */ (child);
+      const isSubTab =
+        typeof el.classList?.contains === "function"
+          ? el.classList.contains("github-pull-subtab")
+          : el.getAttribute?.("data-subtab") !== null;
+      if (!isSubTab) {
+        el.remove();
+      }
+    }
+    announceNotices();
   }
 
   /**
@@ -3463,12 +3684,13 @@ export function mountStackPage(container, ctx, mb) {
    * of the member that carries the guide, and marked as a description's are.
    *
    * @param {StackComparison} comparison
+   * @param {HTMLElement} slotHost
    * @param {() => boolean} owns Whether the body still shows what this was drawn for.
    * @param {number} [initialStep] The step to preserve across compatible comparison updates.
    * @returns {Promise<ReturnType<import("./guided-review.js").mountGuidedReview> | null>} The
    *   guide's view, which the caller tells the guide's revision, or null when the body moved on.
    */
-  async function paintGuided(comparison, owns, initialStep = 1) {
+  async function paintGuided(comparison, slotHost, owns, initialStep = 1) {
     /** @type {import("./guided-review.js").GuideSubject} */
     const subject = {
       kind: "stack",
@@ -3495,7 +3717,7 @@ export function mountStackPage(container, ctx, mb) {
         ),
       ],
     );
-    body.replaceChildren(host);
+    slotHost.replaceChildren(host);
     const { mountGuidedReview } = await import("./guided-review.js");
     if (!owns()) {
       return null;
@@ -3685,13 +3907,14 @@ export function mountStackPage(container, ctx, mb) {
    *
    * @param {"docs" | "changes"} which
    * @param {StackComparison} comparison
+   * @param {HTMLElement} slotHost
    * @param {() => boolean} owns
-   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => boolean} adopt
+   * @param {(mounted: StackSlotHandle | null) => boolean} adopt
    * @param {() => Promise<void>} retryMount
-   * @param {(host: HTMLElement) => void} [onSettled]
+   * @param {(host: HTMLElement, mounted: StackSlotHandle | null) => void} [onSettled]
    */
-  async function paintDiff(which, comparison, owns, adopt, retryMount, onSettled) {
-    const held = holdDiff(body);
+  async function paintDiff(which, comparison, slotHost, owns, adopt, retryMount, onSettled) {
+    const held = holdDiff(slotHost);
     const { host, loading } = held;
     const docs = which === "docs";
     /** A view the diff drew and the page has not adopted yet, which a failure disposes.
@@ -3776,7 +3999,7 @@ export function mountStackPage(container, ctx, mb) {
       await held.firstScreen(mounted);
       if (owns()) {
         held.release();
-        onSettled?.(host);
+        onSettled?.(host, mounted);
       } else {
         loading.remove();
       }
@@ -3826,6 +4049,22 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  function syncGuidedRevision() {
+    if (guidedView === null) {
+      return;
+    }
+    const current = drawnCurrent(shown, envelope);
+    if (current === true) {
+      guidedView.behind(null);
+      if (guide !== null) {
+        guideRead = guide.revision;
+        guidedView.show(guide.revision, false);
+      }
+    } else if (current === false) {
+      guidedView.behind(guideRead);
+    }
+  }
+
   async function paintBody() {
     const plan = bodyPlan(
       shown,
@@ -3839,7 +4078,17 @@ export function mountStackPage(container, ctx, mb) {
     body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
     readGuideAhead();
     if (shown.drawn !== null) {
+      disposeStaleSlots(shown.drawn.key);
       void showSummary(shown.drawn);
+    }
+    if (pageSuspended) {
+      if (action.do === "mount") {
+        const targetSlot = slots.get(action.tab);
+        if (targetSlot !== undefined && targetSlot.comparisonKey !== action.comparison.key) {
+          targetSlot.dirty = true;
+        }
+      }
+      return;
     }
     if (action.do === "keep") {
       // An edit of the description that carries the guide is read again while the
@@ -3847,36 +4096,49 @@ export function mountStackPage(container, ctx, mb) {
       // new comparison is offered, not swapped in: until the reader takes it, the guide
       // stays as it was read at the drawn one, as Docs and Changes stay, and a guide its
       // carrier's move changed is not read there (`behind` in guided-review.js).
-      const current = drawnCurrent(shown, envelope);
-      if (current === true) {
-        guidedView?.behind(null);
-        if (guide !== null) {
-          guideRead = guide.revision;
-          guidedView?.show(guide.revision, false);
-        }
-      } else if (current === false) {
-        guidedView?.behind(guideRead);
-      }
+      syncGuidedRevision();
       return;
     }
     if (action.do === "wait") {
       return;
     }
     if (action.do === "scroll") {
-      handle?.scrollToFile?.(action.file);
+      slots.get("changes")?.handle?.scrollToFile?.(action.file);
       return;
     }
     if (action.do === "notice") {
       preservedTab = null;
       preservedGuideStep = 1;
       clearHold();
-      disposeBody();
+      disposeAllSlots();
       paintNotices(body, action.notices, bodyNotices, action.pending ? bodyProgress : null);
       return;
     }
-    bodyNotices.clear();
-    announceNotices();
+    removeDirectBodyNotices();
     const key = action.key;
+    const { slot } = activateSlot(action.tab);
+
+    // 0-rebuild sibling retention hit: same comparison already mounted cleanly in this slot.
+    if (
+      slot.mounted &&
+      !slot.dirty &&
+      slot.comparisonKey === action.comparison.key &&
+      slot.handle !== null
+    ) {
+      preservedTab = action.tab;
+      clearHold();
+      slot.handle.resume?.();
+      const done = bodyMounted(shown, key);
+      shown = done.body;
+      if (action.tab === "guided") {
+        syncGuidedRevision();
+      } else if (done.scroll !== null) {
+        slot.handle.scrollToFile?.(done.scroll);
+      }
+      retellAges(mb, slot.host);
+      return;
+    }
+
     if (action.tab === "guided") {
       if (guidedView !== null) {
         preservedGuideStep = guidedView.currentStep();
@@ -3887,37 +4149,43 @@ export function mountStackPage(container, ctx, mb) {
     } else {
       preservedGuideStep = 1;
       if (preservedTab === action.tab) {
-        scrollPlace?.keeper.holdThrough(handle !== null);
-        keptThrough = scrollPlace !== null;
-        preservedFocus = captureDiffFocus();
+        if (!keptThrough && slot.handle !== null) {
+          scrollPlace?.keeper.holdThrough(true);
+          keptThrough = scrollPlace !== null;
+          preservedFocus = captureDiffFocus();
+        }
       } else {
         clearHold();
       }
     }
     preservedTab = action.tab;
     if (action.tab === "guided") {
-      disposeBody();
+      disposeSlot("guided");
       const carried = guide;
       if (carried === null) {
         return;
       }
-      const claim = bodyMount.claim();
-      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
-      /** @param {{dispose?: () => void} | null} mounted */
+      const claim = slot.mountClaim.claim();
+      const owns = () => !listening.signal.aborted && slot.mountClaim.isCurrent(claim);
+      /** @param {StackSlotHandle | null} mounted */
       const adoptGuided = (mounted) => {
         if (listening.signal.aborted) {
-          bodyMount.invalidate();
+          slot.mountClaim.invalidate();
         }
-        if (!bodyMount.commit(claim, mounted)) {
+        if (!slot.mountClaim.commit(claim, mounted)) {
           return false;
         }
-        handle = mounted;
+        slot.handle = mounted;
+        slot.mounted = true;
+        slot.dirty = false;
+        slot.comparisonKey = action.comparison.key;
+        slot.renderedKey = key;
         const done = bodyMounted(shown, key);
         shown = done.body;
         return true;
       };
       try {
-        const view = await paintGuided(action.comparison, owns, preservedGuideStep);
+        const view = await paintGuided(action.comparison, slot.host, owns, preservedGuideStep);
         if (view !== null && adoptGuided(view)) {
           guidedView = view;
           // An answer that came while the guide was imported may name a newer revision,
@@ -3942,9 +4210,9 @@ export function mountStackPage(container, ctx, mb) {
               doc: document,
             });
             row.firstElementChild?.classList.add("github-pull-notice");
-            body.replaceChildren(row);
+            slot.host.replaceChildren(row);
           } else {
-            body.replaceChildren(
+            slot.host.replaceChildren(
               h(
                 "div",
                 { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
@@ -3958,43 +4226,68 @@ export function mountStackPage(container, ctx, mb) {
     }
     const diffTab = action.tab;
     const diffComparisonTarget = action.comparison;
-    /** Issue a fresh mount claim for this diff attempt or an explicit Retry. */
+    /** Issue a fresh mount claim for this diff attempt or an explicit Retry.
+     * @returns {Promise<void>}
+     */
     const runDiffMount = () => {
-      disposeBody();
-      const claim = bodyMount.claim();
-      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
-      /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
+      disposeSlot(diffTab);
+      const claim = slot.mountClaim.claim();
+      const owns = () => !listening.signal.aborted && slot.mountClaim.isCurrent(claim);
+      /** @param {StackSlotHandle | null} mounted */
       const adopt = (mounted) => {
         if (listening.signal.aborted) {
-          bodyMount.invalidate();
+          slot.mountClaim.invalidate();
         }
-        if (!bodyMount.commit(claim, mounted)) {
+        if (!slot.mountClaim.commit(claim, mounted)) {
           return false;
         }
-        handle = mounted;
+        slot.handle = mounted;
+        slot.mounted = true;
+        slot.dirty = false;
+        slot.comparisonKey = diffComparisonTarget.key;
+        slot.renderedKey = key;
         const done = bodyMounted(shown, key);
         shown = done.body;
-        if (done.scroll !== null) {
-          if (keptThrough) {
-            clearHold();
+        if (activeSlotId === diffTab && !pageSuspended) {
+          if (done.scroll !== null) {
+            if (keptThrough) {
+              clearHold();
+            }
+            mounted?.scrollToFile?.(done.scroll);
+          } else if (keptThrough) {
+            scrollPlace?.keeper.contentChanged();
           }
-          handle?.scrollToFile?.(done.scroll);
-        } else if (keptThrough) {
-          scrollPlace?.keeper.contentChanged();
+        } else {
+          mounted?.suspend?.();
         }
         return true;
       };
-      return paintDiff(diffTab, diffComparisonTarget, owns, adopt, runDiffMount, (host) => {
-        if (keptThrough) {
-          scrollPlace?.keeper.contentChanged();
-          keptThrough = false;
-        }
-        if (preservedFocus !== null) {
-          const saved = preservedFocus;
-          preservedFocus = null;
-          restoreDiffFocus(saved, host);
-        }
-      });
+      return paintDiff(
+        diffTab,
+        diffComparisonTarget,
+        slot.host,
+        owns,
+        adopt,
+        () => {
+          if (!listening.signal.aborted && !pageSuspended && activeSlotId === diffTab) {
+            return runDiffMount();
+          }
+          return Promise.resolve();
+        },
+        (host, mounted) => {
+          if (activeSlotId === diffTab && !pageSuspended) {
+            if (keptThrough) {
+              scrollPlace?.keeper.contentChanged();
+              keptThrough = false;
+            }
+            if (preservedFocus !== null) {
+              const saved = preservedFocus;
+              preservedFocus = null;
+              restoreDiffFocus(saved, host, mounted);
+            }
+          }
+        },
+      );
     };
     await runDiffMount();
   }
@@ -4052,8 +4345,10 @@ export function mountStackPage(container, ctx, mb) {
     });
   }
 
-  const releaseHealth =
-    mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
+  /** @type {() => void} */
+  let releaseHealth = () => {};
+  /** @type {ReturnType<typeof watchStacks> | null} */
+  let stacks = null;
 
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
@@ -4065,7 +4360,7 @@ export function mountStackPage(container, ctx, mb) {
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
       isOnline: () => !isOffline(),
       since: () => shown.drawn?.key ?? null,
       render(model) {
@@ -4074,35 +4369,12 @@ export function mountStackPage(container, ctx, mb) {
     },
     { number },
   );
-  // The stack as the Pulls tab knows it, which the first paint lists its members from; told
-  // synchronously, so the first paint below has it.
-  const stacks = watchStacks(
-    (index) => {
-      known = knownStack(index, number);
-      knownSource = index.source;
-      if (!listening.signal.aborted) {
-        paintHeader();
-      }
-    },
-    true,
-    false,
-    requests,
-  );
-  paintHeader();
-  paintTabs();
-  void paintBody();
-  void controller.start().finally(resolveReady);
-  const onVisible = () => {
-    if (document.visibilityState === "visible") {
-      void controller.start();
-    }
-  };
-  document.addEventListener("visibilitychange", onVisible, { signal: listening.signal });
+
   // The browser's network came or went: the freshness note says "Offline" while a member's
   // record is behind and none can be refreshed, as a pull request's page does. The
   // browserless sessions' window has no event target; a browser's always does.
   const handleStackConnectivity = (/** @type {boolean} */ nowOnline) => {
-    if (!listening.signal.aborted) {
+    if (!listening.signal.aborted && !pageSuspended) {
       connectionGeneration += 1;
       activityConfirmed = false;
       paintHeader();
@@ -4113,7 +4385,13 @@ export function mountStackPage(container, ctx, mb) {
           docsFor = "";
         }
         void resumed.then(() => {
-          if (!listening.signal.aborted && !isOffline() && activityConfirmed && error === null) {
+          if (
+            !listening.signal.aborted &&
+            !pageSuspended &&
+            !isOffline() &&
+            activityConfirmed &&
+            error === null
+          ) {
             paintHeader();
             void paintBody();
           }
@@ -4121,22 +4399,81 @@ export function mountStackPage(container, ctx, mb) {
       }
     }
   };
-  for (const type of ["online", "offline"]) {
-    window.addEventListener?.(
-      type,
-      () => {
-        handleStackConnectivity(type === "online" && !isOffline());
+
+  /**
+   * Attach active-session shortcuts, health provider, listeners, stack watcher, member
+   * readiness, and `keepPlace`. Called on initial mount and on `resume()`.
+   */
+  function attachActiveSession() {
+    sessionAbort.abort();
+    sessionAbort = new AbortController();
+    const { signal } = sessionAbort;
+    // The tab keys a pull request's page gives its own tabs: Guided Review's R, Docs's D, and
+    // Changes's G, Changes being the pull request's `files` tab.
+    attachTabKeys(
+      mb.shortcuts,
+      tabLinks.map(({ id, anchor }) => ({ id: id === "changes" ? "files" : id, link: anchor })),
+      (id) => {
+        // A hidden tab's key does nothing, as its link offers nothing; the shell lands the
+        // page on the tab, as a press of its link does.
+        const next = id === "files" ? "changes" : id;
+        if (!tabLinks.some((entry) => entry.id === next && entry.anchor.hidden)) {
+          open({ number, tab: next, stack: true });
+        }
       },
-      { signal: listening.signal },
+      signal,
+      "stack",
+    );
+    releaseHealth();
+    releaseHealth =
+      mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
+    attachScrollPlace();
+    memberReadiness?.dispose();
+    memberReadiness = createMemberReadiness();
+    stacks?.dispose();
+    // The stack as the Pulls tab knows it, which the first paint lists its members from; told
+    // synchronously, so the first paint below has it.
+    stacks = watchStacks(
+      (index) => {
+        known = knownStack(index, number);
+        knownSource = index.source;
+        if (!listening.signal.aborted && !pageSuspended) {
+          paintHeader();
+        }
+      },
+      true,
+      false,
+      requests,
+    );
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void controller.start();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible, { signal });
+    for (const type of ["online", "offline"]) {
+      window.addEventListener?.(
+        type,
+        () => {
+          handleStackConnectivity(type === "online" && !isOffline());
+        },
+        { signal },
+      );
+    }
+    window.addEventListener?.(
+      "metabrowser:connectivity",
+      () => {
+        handleStackConnectivity(!isOffline());
+      },
+      { signal },
     );
   }
-  window.addEventListener?.(
-    "metabrowser:connectivity",
-    () => {
-      handleStackConnectivity(!isOffline());
-    },
-    { signal: listening.signal },
-  );
+
+  attachActiveSession();
+  paintHeader();
+  paintTabs();
+  void paintBody();
+  void controller.start().finally(resolveReady);
 
   /** @param {string} next */
   function setTab(next) {
@@ -4163,21 +4500,182 @@ export function mountStackPage(container, ctx, mb) {
     void paintBody();
   }
 
-  function stop() {
-    listening.abort();
+  function stopActiveSession() {
+    sessionAbort.abort();
+    headerNumbers.clear();
     releaseHealth();
+    releaseHealth = () => {};
     earlierProbeToken += 1;
     scrollPlace?.dispose();
+    scrollPlace = null;
     cancelGuideAhead?.();
     cancelGuideAhead = null;
+    guideAhead = "";
     docsPrefetch.cancel?.();
     docsPrefetch = { key: "", cancel: null };
     markdownAsked.concise.controller?.abort();
+    markdownAsked.concise = { key: "", controller: null };
     markdownAsked["prefer-full"].controller?.abort();
+    markdownAsked["prefer-full"] = { key: "", controller: null };
+    controller.pause();
+    stacks?.dispose();
+    stacks = null;
+    memberReadiness?.dispose();
+    memberReadiness = null;
+  }
+
+  /** Reversible surface suspension preserving mounted sibling sub-tab DOM trees. */
+  function suspend() {
+    if (disposed || pageSuspended) {
+      return;
+    }
+    pageSuspended = true;
+    stopActiveSession();
+    const current = activeSlot();
+    if (current !== null) {
+      suspendSlot(current);
+    }
+  }
+
+  /**
+   * Apply a route passed via `resume(ctx)`.
+   *
+   * @param {Record<string, unknown> | undefined} resumeCtx
+   * @returns {boolean}
+   */
+  function applyResumeRoute(resumeCtx) {
+    if (!resumeCtx || typeof resumeCtx !== "object") {
+      return false;
+    }
+    const raw =
+      "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+        ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+        : typeof resumeCtx.tab === "string"
+          ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+          : null;
+    if (raw === null || typeof raw.tab !== "string") {
+      return false;
+    }
+    if (raw.file) {
+      showFile(raw.file);
+    } else {
+      setTab(raw.tab);
+    }
+    return true;
+  }
+
+  /**
+   * Resume a suspended stack surface, re-attaching session shortcuts, health provider,
+   * listeners, `keepPlace`, and active sub-tab slot.
+   *
+   * @param {Record<string, unknown>} [resumeCtx]
+   */
+  function resume(resumeCtx = {}) {
+    if (disposed) {
+      return;
+    }
+    if (!pageSuspended) {
+      applyResumeRoute(resumeCtx);
+      return;
+    }
+    pageSuspended = false;
+    attachActiveSession();
+    retellAges(mb, header);
+    paintHeader();
+    paintTabs();
+    applyResumeRoute(resumeCtx);
+    const current = activeSlot();
+    if (current !== null && current.host.getAttribute("data-subtab-state") !== "active") {
+      setSubTabHostState(current.host, "active");
+      scrollPlace?.invalidate?.();
+      if (current.dirty || !current.mounted || current.comparisonKey !== shown.drawn?.key) {
+        void paintBody();
+      } else {
+        current.handle?.resume?.();
+        if (current.id === "guided") {
+          syncGuidedRevision();
+        }
+        retellAges(mb, current.host);
+      }
+    } else if (current === null && shown.drawn !== null) {
+      void paintBody();
+    }
+    controller.resume({ pollIfStale: true });
+  }
+
+  /**
+   * Evict one heavy diff sub-tab slot under weight pressure (`changes` -> `docs`, inactive
+   * first, then active when suspended).
+   *
+   * @returns {boolean}
+   */
+  function trim() {
+    if (disposed) {
+      return false;
+    }
+    /** @type {Array<"changes" | "docs">} */
+    const candidates = [];
+    for (const id of /** @type {const} */ (["changes", "docs"])) {
+      if (id !== activeSlotId) {
+        candidates.push(id);
+      }
+    }
+    if (pageSuspended && (activeSlotId === "changes" || activeSlotId === "docs")) {
+      candidates.push(activeSlotId);
+    }
+    for (const id of candidates) {
+      const slot = slots.get(id);
+      if (
+        slot !== undefined &&
+        (slot.handle !== null || slot.mounted || slot.host.childNodes.length > 0)
+      ) {
+        disposeSlot(id);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stop() {
+    if (cancelled || disposed) {
+      return;
+    }
+    cancelled = true;
+    pageSuspended = true;
+    stopActiveSession();
+    listening.abort();
     controller.dispose();
     refreshDetailListeners.clear();
-    stacks.dispose();
-    memberReadiness?.dispose();
+  }
+
+  function dispose() {
+    if (disposed) {
+      return;
+    }
+    suspend();
+    disposed = true;
+    listening.abort();
+    controller.dispose();
+    refreshDetailListeners.clear();
+    for (const [id, slot] of slots) {
+      if (id === "guided") {
+        for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+          if (noteProses.has(prose)) {
+            mb.disposePreviews(prose);
+          }
+        }
+        guidedView = null;
+      }
+      slot.mountClaim.invalidate();
+      slot.handle = null;
+      slot.mounted = false;
+      slot.dirty = true;
+      slot.comparisonKey = null;
+      slot.renderedKey = null;
+    }
+    slots.clear();
+    activeSlotId = null;
+    summary.handle?.dispose();
   }
 
   return {
@@ -4192,7 +4690,11 @@ export function mountStackPage(container, ctx, mb) {
       }
     },
     showFile,
-    canRefresh: () => !listening.signal.aborted && globalThis.navigator?.onLine !== false,
+    suspend,
+    resume,
+    trim,
+    canRefresh: () =>
+      !listening.signal.aborted && !pageSuspended && globalThis.navigator?.onLine !== false,
     refresh: retryStack,
     refreshDetail() {
       return envelope?.fetched_at == null
@@ -4208,10 +4710,6 @@ export function mountStackPage(container, ctx, mb) {
       scrollPlace?.keeper.flush();
     },
     cancelPending: stop,
-    dispose() {
-      stop();
-      disposeBody();
-      summary.handle?.dispose();
-    },
+    dispose,
   };
 }

@@ -611,6 +611,8 @@ function commitRowSignature(commit, checks) {
  *   refresh: (retry?: boolean) => Promise<void>,
  *   settled: () => Promise<void>,
  *   state: () => PullCommitsViewDescription,
+ *   suspend: () => void,
+ *   resume: () => void,
  *   dispose: () => void,
  * }}
  */
@@ -628,6 +630,7 @@ export function mountPullCommitsView(host, options) {
   /** @type {{notice: string, again: () => void} | null} */
   let failed = null;
   let disposed = false;
+  let suspended = false;
   // The view's one request on its way, which ends when another is sent.
   /** @type {{asks: boolean, end: AbortController} | null} */
   let sent = null;
@@ -636,7 +639,7 @@ export function mountPullCommitsView(host, options) {
   /** @type {number | null} */
   let pollTimer = null;
   let polls = 0;
-  /** @type {{dispose?: () => void} | null} */
+  /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */
   let diffHandle = null;
   let diffCommitSha = "";
   /** @type {HTMLElement | null} */
@@ -660,10 +663,13 @@ export function mountPullCommitsView(host, options) {
     document.addEventListener(
       "keydown",
       (event) => {
+        if (suspended || disposed) {
+          return;
+        }
         if (event.altKey || event.ctrlKey || event.metaKey) {
           return;
         }
-        if (disposed || selectedSha === "" || event.key !== "Escape" || event.defaultPrevented) {
+        if (selectedSha === "" || event.key !== "Escape" || event.defaultPrevented) {
           return;
         }
         const target = /** @type {HTMLElement | null} */ (event.target);
@@ -690,6 +696,9 @@ export function mountPullCommitsView(host, options) {
     document.addEventListener(
       "visibilitychange",
       () => {
+        if (suspended || disposed) {
+          return;
+        }
         clearPoll();
         if (!document.hidden && sent === null && awaitsRead()) {
           void fetchCommits();
@@ -775,25 +784,29 @@ export function mountPullCommitsView(host, options) {
       );
       const diffHost = h("div", { class: "github-commit-diff-host metabrowser-diff-host" });
       slot.replaceChildren(diffHost);
-      const handle = /** @type {{dispose?: () => void} | null} */ (
-        await view.render(diffHost, {
-          comparisonSignal: abort.signal,
-          comparison: {
-            left: commit.parents[0] ?? "",
-            right: commitRight,
-            base_policy: "direct",
-            route: comparisonRoute,
-            ...(scopedImageRoute ? { image_route: scopedImageRoute } : {}),
-            ...(scopedRenderedRoute ? { rendered_route: scopedRenderedRoute } : {}),
-          },
-          ...(options.changesDrawing ?? {}),
-        })
-      );
+      const handle =
+        /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */ (
+          await view.render(diffHost, {
+            comparisonSignal: abort.signal,
+            comparison: {
+              left: commit.parents[0] ?? "",
+              right: commitRight,
+              base_policy: "direct",
+              route: comparisonRoute,
+              ...(scopedImageRoute ? { image_route: scopedImageRoute } : {}),
+              ...(scopedRenderedRoute ? { rendered_route: scopedRenderedRoute } : {}),
+            },
+            ...(options.changesDrawing ?? {}),
+          })
+        );
       if (disposed || diffClaim !== claim) {
         handle?.dispose?.();
         return;
       }
       diffHandle = handle;
+      if (suspended) {
+        diffHandle?.suspend?.();
+      }
     } catch {
       if (!disposed && diffClaim === claim) {
         slot.replaceChildren(
@@ -1349,7 +1362,7 @@ export function mountPullCommitsView(host, options) {
    */
   function scheduleRead() {
     clearPoll();
-    if (disposed || document.hidden || !awaitsRead()) {
+    if (disposed || suspended || document.hidden || !awaitsRead()) {
       return;
     }
     const pollMs =
@@ -1504,11 +1517,32 @@ export function mountPullCommitsView(host, options) {
     return fetchCommits();
   }
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    clearPoll();
+    diffHandle?.suspend?.();
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    diffHandle?.resume?.();
+    if (!document.hidden && sent === null && awaitsRead()) {
+      scheduleRead();
+    }
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     clearPoll();
     sent?.end.abort();
     sent = null;
@@ -1533,6 +1567,8 @@ export function mountPullCommitsView(host, options) {
         locale: options.locale,
         timeZone: options.timeZone,
       }),
+    suspend,
+    resume,
     dispose,
   };
 }

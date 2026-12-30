@@ -289,6 +289,108 @@
   }
 
   /**
+   * Canonical surface-store key for a pull-route entry key.
+   *
+   * @param {number | "list" | `stack:${number}`} key
+   * @returns {string}
+   */
+  function pullSurfaceKey(key) {
+    if (key === "list") {
+      return "pulls:list";
+    }
+    return typeof key === "number" ? `pull:${key}` : key;
+  }
+
+  /**
+   * Surface-store descriptor for a pull-route view kind and context.
+   *
+   * @param {string} kind
+   * @param {Record<string, unknown>} context
+   */
+  function pullSurfaceSpec(kind, context) {
+    if (kind === "pull-request-list") {
+      return {
+        key: "pulls:list",
+        tab: /** @type {const} */ ("pulls"),
+        kind: "pull-request-list",
+        retainable: true,
+        preferDetached: false,
+      };
+    }
+    const num = Number(context.number);
+    return {
+      key: kind === "pull-stack" ? `stack:${num}` : `pull:${num}`,
+      tab: /** @type {const} */ ("pulls"),
+      kind,
+      retainable: true,
+      preferDetached: true,
+    };
+  }
+
+  /**
+   * Synchronously read the shared surface store without requesting any asset bundle.
+   * Never calls `ensureAsset("surface-store")` so cold `/pull/<n>` startup pays zero extra requests.
+   *
+   * @param {(() => MetabrowserSurfaceStore | null) | undefined} getter
+   * @returns {MetabrowserSurfaceStore | null}
+   */
+  function resolveSurfaceStore(getter) {
+    if (typeof getter === "function") {
+      return getter();
+    }
+    if (
+      typeof document === "undefined" ||
+      typeof document?.getElementById !== "function" ||
+      !document.getElementById("preview-pane")
+    ) {
+      return null;
+    }
+    return window.MetabrowserSurfaceStore?.shell?.() ?? null;
+  }
+
+  /** @returns {{ sourceScope: string; trustMode: "active" | "inert" }} */
+  function surfaceValidatorSnapshot() {
+    const rt = window.MetabrowserSurfaceStore;
+    return {
+      sourceScope: rt?.fileSurfaceScope?.() ?? "",
+      trustMode:
+        rt?.currentTrustMode?.() ??
+        (window.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === true ? "active" : "inert"),
+    };
+  }
+
+  /** Dispose any pre-store pending surface record cleanly before replacing it. */
+  function disposePendingSurface() {
+    const pending = window.__metabrowserPendingSurface;
+    if (!pending) {
+      return;
+    }
+    window.__metabrowserPendingSurface = null;
+    try {
+      pending.lifecycle?.dispose?.();
+    } catch (error) {
+      console.error("metabrowser: pending surface dispose error", error);
+    }
+    if (Array.isArray(pending.disposers)) {
+      for (const fn of pending.disposers.splice(0)) {
+        try {
+          fn();
+        } catch (error) {
+          console.error("metabrowser: pending surface disposer error", error);
+        }
+      }
+    }
+    pending.host?.remove?.();
+  }
+
+  /**
+   * Host lifecycle callbacks bound to view handles returned by `createViewMount`.
+   *
+   * @type {WeakMap<object, { onSuspend: () => void; onDispose: () => void }>}
+   */
+  const hostSurfaceHooks = new WeakMap();
+
+  /**
    * The shell's host for a pull request's page. It decides what a
    * pull-request route does to the pane -- switch the shown page's tab, or claim
    * the pane and mount a page -- keeps the page's tab in the URL, and disposes a render
@@ -313,7 +415,7 @@
    * `open` takes `{stack: true}` for another of its tabs and a plain route for a member's
    * page.
    *
-   * @template {{activate?: () => void, applyStateFromSidebar?: (state: string) => boolean, land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, dispose?: () => void}} Handle
+   * @template {{activate?: () => void, applyStateFromSidebar?: (state: string) => boolean, land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, suspend?: () => void, resume?: (ctx?: Record<string, unknown>) => void, trim?: () => boolean, queryChanged?: () => boolean, dispose?: () => void}} Handle
    * @param {{
    *   claim: () => number,
    *   isCurrent: (claim: number) => boolean,
@@ -326,11 +428,15 @@
    *   pathname: () => string,
    *   pushHref: (href: string) => void,
    *   replaceHref: (href: string) => void,
+   *   getSurfaceStore?: () => MetabrowserSurfaceStore | null,
    * }} deps
    */
   function createPullPageHost(deps) {
     /** @type {{number: number | "list" | `stack:${number}`, claim: number, handle: Handle | null, ready: boolean, opening: Promise<{status: "opened" | "cancelled"}> | null, pendingRoute: {tab: string, file?: string, jumped?: boolean} | null, restore: boolean} | null} */
     let page = null;
+    /** @type {Map<string, Handle>} */
+    const retainedHandles = new Map();
+    const getStore = () => resolveSurfaceStore(deps.getSurfaceStore);
 
     // The page that holds the pane, or null once anything else claimed it or while it
     // is still mounting.
@@ -340,12 +446,37 @@
         : null;
     }
 
+    /**
+     * @param {typeof page} held
+     * @returns {boolean}
+     */
+    function isStoreManaged(held) {
+      if (!held?.handle || !held.ready) {
+        return false;
+      }
+      const store = getStore();
+      if (!store) {
+        return false;
+      }
+      const surfaceKey = pullSurfaceKey(held.number);
+      return retainedHandles.get(surfaceKey) === held.handle && store.acquire(surfaceKey) !== null;
+    }
+
     function dispose() {
       const held = page;
       page = null;
       notifyPage();
+      if (!held?.handle) {
+        return;
+      }
+      const store = getStore();
+      const surfaceKey = pullSurfaceKey(held.number);
+      if (store && retainedHandles.get(surfaceKey) === held.handle && store.acquire(surfaceKey)) {
+        store.evict(surfaceKey);
+        return;
+      }
       try {
-        held?.handle?.dispose?.();
+        held.handle.dispose?.();
       } catch (error) {
         console.error("pull-request page dispose error:", error);
       }
@@ -361,12 +492,96 @@
       if (!held?.handle) {
         return null;
       }
+      // Store-managed ready surfaces remain mounted as handoff until the incoming surface
+      // commits or resumes and suspends them cleanly.
+      if (isStoreManaged(held)) {
+        return null;
+      }
+      const surfaceKey = pullSurfaceKey(held.number);
+      if (window.__metabrowserPendingSurface?.key === surfaceKey) {
+        window.__metabrowserPendingSurface = null;
+      }
+      retainedHandles.delete(surfaceKey);
       if (!held.ready || typeof held.handle.cancelPending !== "function") {
         held.handle.dispose?.();
         return null;
       }
       held.handle.cancelPending();
       return () => held.handle?.dispose?.();
+    }
+
+    /**
+     * Attempt to resume a retained surface for *key* from the unified surface store.
+     *
+     * @param {number | "list" | `stack:${number}`} key
+     * @param {Readonly<{number: number, tab: string, file?: string, commit?: string, jumped?: boolean}> | null} route
+     * @param {boolean} restore
+     * @returns {boolean}
+     */
+    function tryResume(key, route, restore) {
+      const store = getStore();
+      if (!store) {
+        return false;
+      }
+      const surfaceKey = pullSurfaceKey(key);
+      const entry = store.acquire(surfaceKey);
+      const handle = entry ? (retainedHandles.get(surfaceKey) ?? null) : null;
+      if (!entry || entry.disposed || !handle || entry.validator.rerenderRequired) {
+        return false;
+      }
+      const { sourceScope, trustMode } = surfaceValidatorSnapshot();
+      if (
+        (entry.validator.sourceScope && entry.validator.sourceScope !== sourceScope) ||
+        entry.validator.trustMode !== trustMode
+      ) {
+        return false;
+      }
+      const wasAlreadyActive = store.active() === entry && !entry.lifecycleSuspended;
+      const claim = deps.claim();
+      if (!deps.isCurrent(claim) || entry.disposed) {
+        return false;
+      }
+      const suppressScroll =
+        Boolean(window.location?.hash) ||
+        Boolean(handle.queryChanged?.()) ||
+        Boolean(route?.file) ||
+        Boolean(route?.commit);
+      const resumed = store.resume(surfaceKey, {
+        claim,
+        previewOwner: "pull-request",
+        restoreScroll: !suppressScroll,
+        suppressScrollRestore: suppressScroll,
+        paneAttrs: { scrollAddress: window.location?.pathname ?? "" },
+        onBeforeResume: () => {
+          window.MetabrowserSurfaceStore?.clearUnmanagedHosts?.(
+            typeof document !== "undefined" && typeof document?.getElementById === "function"
+              ? document.getElementById("preview-pane")
+              : null,
+          );
+        },
+        routeContext: route ? { route, restore } : { restore },
+      });
+      if (!resumed) {
+        return false;
+      }
+      page = {
+        number: key,
+        claim,
+        handle,
+        ready: true,
+        opening: null,
+        pendingRoute: null,
+        restore,
+      };
+      notifyPage();
+      if (wasAlreadyActive || typeof handle.resume !== "function") {
+        if (route) {
+          land(handle, route, restore);
+        } else {
+          handle.activate?.();
+        }
+      }
+      return true;
     }
 
     /**
@@ -428,6 +643,24 @@
       }
       // Track the instance before awaiting readiness so a new claim can cancel it now.
       mine.handle = handle;
+      const surfaceKey = pullSurfaceKey(number);
+      hostSurfaceHooks.set(handle, {
+        onSuspend() {
+          if (page?.handle === handle) {
+            page = null;
+            notifyPage();
+          }
+        },
+        onDispose() {
+          if (retainedHandles.get(surfaceKey) === handle) {
+            retainedHandles.delete(surfaceKey);
+          }
+          if (page?.handle === handle) {
+            page = null;
+            notifyPage();
+          }
+        },
+      });
       try {
         if (handle.ready) {
           await handle.ready;
@@ -445,6 +678,13 @@
         return { status: "cancelled" };
       }
       mine.ready = true;
+      const liveStore = getStore();
+      if (
+        liveStore?.acquire(surfaceKey) ||
+        window.__metabrowserPendingSurface?.key === surfaceKey
+      ) {
+        retainedHandles.set(surfaceKey, handle);
+      }
       notifyPage();
       if (mine.pendingRoute) {
         land(handle, mine.pendingRoute, mine.restore);
@@ -458,7 +698,7 @@
      * Show a route's page, or switch its tab, or go to its file, when that page is already
      * shown. A route that says `stack: true`, as `parseStack`'s does, is a stack's page.
      *
-     * @param {Readonly<{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, stack?: boolean}>} route
+     * @param {Readonly<{number: number, tab: string, file?: string, commit?: string, jumped?: boolean, reader?: unknown, stack?: boolean}>} route
      * @param {{restore?: boolean}} [how]
      * @returns {Promise<{status: "opened" | "cancelled"}>}
      */
@@ -478,7 +718,7 @@
     /**
      * Show a native stack's page, or switch its tab, or go to its file in Changes.
      *
-     * @param {Readonly<{number: number, tab: string, file?: string}>} route
+     * @param {Readonly<{number: number, tab: string, file?: string, commit?: string}>} route
      * @param {{restore?: boolean}} [how]
      * @returns {Promise<{status: "opened" | "cancelled"}>}
      */
@@ -495,7 +735,7 @@
 
     /**
      * @param {number | `stack:${number}`} key
-     * @param {Readonly<{number: number, tab: string, file?: string, jumped?: boolean}>} route
+     * @param {Readonly<{number: number, tab: string, file?: string, commit?: string, jumped?: boolean}>} route
      * @param {(claim: number) => Promise<Handle | null | undefined>} mount
      * @param {{restore?: boolean}} how
      * @param {string} fileTab
@@ -514,6 +754,9 @@
         page.restore = how.restore !== false;
         return page.opening ?? { status: "cancelled" };
       }
+      if (tryResume(key, route, how.restore !== false)) {
+        return { status: "opened" };
+      }
       const opening = take(key, mount, route.file ?? "", how.restore !== false, fileTab);
       if (page?.number === key) {
         page.opening = opening;
@@ -526,6 +769,9 @@
       const current = shown();
       if (current?.number === "list") {
         current.handle?.activate?.();
+        return { status: /** @type {const} */ ("opened") };
+      }
+      if (tryResume("list", null, true)) {
         return { status: /** @type {const} */ ("opened") };
       }
       return take("list", deps.mountList);
@@ -684,9 +930,11 @@
    *   endNavigation: (claim: number) => void,
    *   stageNode: (node: HTMLElement, claim: number) => (() => void) | null,
    *   showLoadFailure: (claim: number, what: string) => void,
+   *   getSurfaceStore?: () => MetabrowserSurfaceStore | null,
    * }} shell
    */
   function createViewMount(shell) {
+    const getStore = () => resolveSurfaceStore(shell.getSurfaceStore);
     /**
      * @param {number} claim
      * @param {string} kind Both the kind and its view's id.
@@ -720,20 +968,45 @@
         shell.renderHtml(`<div class="preview-empty">No plugin renders ${what} here.</div>`, claim);
         return null;
       }
+      const spec = pullSurfaceSpec(kind, context);
       const host = document.createElement("div");
       host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
+      const store = getStore();
       const retained = shell.beginNavigation(claim);
-      const cleanupStage = retained ? shell.stageNode(host, claim) : null;
-      if (!retained) {
-        shell.renderNode(host, claim);
+      /** @type {SurfaceStage | null} */
+      let surfaceStage = null;
+      /** @type {(() => void) | null} */
+      let cleanupStage = null;
+      if (store) {
+        surfaceStage = store.stage({
+          key: spec.key,
+          tab: spec.tab,
+          kind: spec.kind,
+          claim,
+          retainable: spec.retainable,
+          preferDetached: spec.preferDetached,
+        });
+        surfaceStage.host.appendChild(host);
+      } else {
+        cleanupStage = retained ? shell.stageNode(host, claim) : null;
+        if (!retained) {
+          shell.renderNode(host, claim);
+          const parent = host.parentElement;
+          if (parent?.classList?.contains("preview-surface-host") && parent.dataset) {
+            parent.dataset.surfaceKey = spec.key;
+          }
+        }
       }
       let instance;
       try {
         instance =
-          /** @type {{setTab?: (tab: string) => void, land?: (route: {tab: string, file?: string}) => void, showFile?: (path: string) => unknown, flush?: () => void, ready?: Promise<void>, activate?: () => void, cancelPending?: () => void, dispose?: () => void}} */ (
+          /** @type {{setTab?: (tab: string) => void, land?: (route: {tab: string, file?: string}) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, activate?: () => void, cancelPending?: () => void, suspend?: () => void, resume?: (ctx?: Record<string, unknown>) => void, trim?: () => boolean, queryChanged?: () => boolean, dispose?: () => void}} */ (
             (await view.render(host, { kind, ...context })) ?? {}
           );
       } catch (error) {
+        if (surfaceStage) {
+          store?.cancelStage(surfaceStage);
+        }
         cleanupStage?.();
         shell.endNavigation(claim);
         if (shell.isCurrent(claim)) {
@@ -743,6 +1016,10 @@
         return null;
       }
       let disposed = false;
+      /** @type {PendingSurfaceRecord | null} */
+      let pendingRecord = null;
+      /** @type {Record<string, unknown> | null} */
+      let wrappedHandleRef = null;
       // Only a real cancellation capability promises that disposal can wait for handoff.
       const stop =
         typeof instance.cancelPending === "function"
@@ -756,15 +1033,38 @@
           return;
         }
         disposed = true;
+        if (surfaceStage && !surfaceStage.committed && !surfaceStage.cancelled) {
+          store?.cancelStage(surfaceStage);
+        }
+        if (pendingRecord && window.__metabrowserPendingSurface === pendingRecord) {
+          window.__metabrowserPendingSurface = null;
+        }
         cleanupStage?.();
+        if (wrappedHandleRef) {
+          hostSurfaceHooks.get(wrappedHandleRef)?.onDispose();
+        }
         instance.dispose?.();
         shell.endNavigation(claim);
+      };
+      /** @type {SurfaceLifecycle} */
+      const lifecycle = {
+        suspend() {
+          instance.suspend?.();
+          if (wrappedHandleRef) {
+            hostSurfaceHooks.get(wrappedHandleRef)?.onSuspend();
+          }
+        },
+        resume(ctx) {
+          instance.resume?.(ctx);
+        },
+        ...(typeof instance.trim === "function" ? { trim: () => instance.trim?.() === true } : {}),
+        dispose,
       };
       if (!shell.isCurrent(claim)) {
         dispose();
         return null;
       }
-      if (!retained) {
+      if (!store && !retained) {
         // Non-retained direct loads already mounted `host` before `view.render` populated its
         // frame-0 eyebrow; sync pane shortcuts now so `U` works before `instance.ready` settles.
         shell.endNavigation(claim);
@@ -774,9 +1074,71 @@
           if (disposed || !shell.isCurrent(claim)) {
             return;
           }
+          const liveStore = getStore();
+          const validator = surfaceValidatorSnapshot();
+          const address = window.location?.pathname ?? "";
+          const paneAttrs = { scrollAddress: address };
+          if (liveStore && surfaceStage) {
+            const preview =
+              typeof document !== "undefined" && typeof document?.getElementById === "function"
+                ? document.getElementById("preview-pane")
+                : null;
+            const prevAddress = preview?.dataset?.scrollAddress ?? "";
+            window.MetabrowserSurfaceStore?.clearUnmanagedHosts?.(preview);
+            const committed = liveStore.commit(surfaceStage, {
+              validator,
+              lifecycle,
+              previewOwner: "pull-request",
+              paneAttrs,
+              retainable: spec.retainable,
+              preferDetached: spec.preferDetached,
+            });
+            if (!committed) {
+              dispose();
+              return;
+            }
+            if (preview && typeof preview.scrollTop === "number" && prevAddress !== address) {
+              preview.scrollTop = 0;
+            }
+            instance.activate?.();
+            shell.endNavigation(claim);
+            return;
+          }
           if (retained) {
             shell.renderNode(host, claim);
             cleanupStage?.();
+          }
+          const parent = host.parentElement;
+          const surfaceHost = parent?.classList?.contains("preview-surface-host") ? parent : null;
+          if (surfaceHost) {
+            if (
+              window.__metabrowserPendingSurface &&
+              window.__metabrowserPendingSurface.host !== surfaceHost
+            ) {
+              disposePendingSurface();
+            }
+            if (surfaceHost.dataset) {
+              surfaceHost.dataset.surfaceState = "active";
+              surfaceHost.dataset.surfaceKey = spec.key;
+            }
+            pendingRecord = {
+              host: surfaceHost,
+              key: spec.key,
+              tab: spec.tab,
+              kind: spec.kind,
+              claim,
+              retainable: spec.retainable,
+              preferDetached: spec.preferDetached,
+              validator,
+              lifecycle,
+              previewOwner: "pull-request",
+              paneAttrs,
+            };
+            if (liveStore) {
+              liveStore.adopt(pendingRecord);
+            } else {
+              window.__metabrowserPendingSurface = pendingRecord;
+            }
           }
           instance.activate?.();
           shell.endNavigation(claim);
@@ -790,7 +1152,9 @@
           throw error;
         },
       );
-      return { ...instance, ready, cancelPending: stop, dispose };
+      const wrappedHandle = { ...instance, ready, cancelPending: stop, dispose };
+      wrappedHandleRef = wrappedHandle;
+      return wrappedHandle;
     };
   }
 

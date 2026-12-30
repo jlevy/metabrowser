@@ -1220,7 +1220,18 @@ async function textLinks() {
   window.location.pathname = "/pull/7/checks";
   away.handle.setTab("checks");
   await settle();
-  assert.equal(description.isConnected, false, "Checks shows in the description's place");
+  const convSlot = away.container.querySelector('[data-subtab="conversation"]');
+  const checksSlot = away.container.querySelector('[data-subtab="checks"]');
+  assert.equal(
+    convSlot?.getAttribute("data-subtab-state"),
+    "suspended",
+    "Checks suspends the Conversation sibling slot",
+  );
+  assert.equal(
+    checksSlot?.getAttribute("data-subtab-state"),
+    "active",
+    "Checks shows in the active sibling slot",
+  );
   await away.idle();
   steps.push(
     `  the comparison read on Checks, ${passes} texts read again: ${told(description)}; ${told(comment)}`,
@@ -2494,7 +2505,11 @@ async function mergeStatusSection(page) {
   handle.dispose();
   const checks = await mountOn(page, body, "checks", () => "now");
   const pane = checks.container.querySelector(".github-pull-body");
-  const section = pane.children[0];
+  const activeChecksSlot =
+    pane
+      .querySelectorAll(".github-pull-subtab")
+      .find((slot) => slot.getAttribute("data-subtab-state") === "active") ?? pane;
+  const section = activeChecksSlot.children[0];
   assert.ok(section.classes.has("github-pull-merge-status"), "Merge status opens the tab");
   assert.equal(section.children[0].textContent, "Merge status");
   const verdict = section.querySelector(".github-pull-verdict");
@@ -2543,7 +2558,7 @@ async function mergeStatusSection(page) {
   assert.equal(prevented, 1);
   // Landing on the tab again with the same readiness keeps the section it built.
   checks.handle.land({ tab: "checks" });
-  assert.equal(pane.children[0], section, "the same readiness keeps its section");
+  assert.equal(activeChecksSlot.children[0], section, "the same readiness keeps its section");
   checks.handle.dispose();
   toCheck.events.get("click")(click);
   assert.equal(prevented, 1, "a link of a page that is gone does nothing");
@@ -4755,10 +4770,10 @@ async function run() {
     handle.onCurrentFile(() => {
       throw Error("a disposed page must not retain subscriptions");
     });
-    assert.equal(disposed, 3);
+    assert.equal(disposed, 1, "sibling sub-tab retention mounts and disposes Files once");
     retry.events.get("click")();
     await settle();
-    assert.equal(mounted, 3, "a stale Retry cannot remount a disposed page");
+    assert.equal(mounted, 1, "a stale Retry cannot remount a disposed page");
   }
   for (const outcome of ["same", "moved", "failed"]) {
     // Without `probe_every_s` the current page asks nothing, so each `tick` fires the poll.

@@ -67,7 +67,8 @@ const PARTS = {
   "step card's note": ".github-pull-guide-card > .github-pull-text",
   "step card's references": ".github-pull-guide-card > .github-pull-guide-references",
   "way on": ".github-pull-guide-pager",
-  "diff's host": ".github-pull-body > .github-pull-diff",
+  "diff's host":
+    '.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff',
 };
 const GUIDED = [
   "header",
@@ -112,7 +113,7 @@ const MEASURE = (root) => `(() => {
     found[name] = measure(page.querySelector(selector));
   }
   const card = page.querySelector(".github-pull-stack-members");
-  const badge = page.querySelector(".github-pull-guide-card-head .github-pull-guide-badge");
+  const badge = page.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guide-card-head .github-pull-guide-badge');
   return {
     baselines: (() => {
       const pairs = [];
@@ -274,7 +275,7 @@ try {
 
   const DIFF_READY = (root) => `(() => {
     const page = document.querySelector(${JSON.stringify(root)});
-    return page !== null && page.querySelector(".github-pull-body > .github-pull-diff .diff-file") !== null &&
+    return page !== null && page.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff .diff-file') !== null &&
       page.querySelector(".github-pull-diff-holding, .github-pull-diff-loading") === null;
   })()`;
   const STACK = ".github-pull-stack-page";
