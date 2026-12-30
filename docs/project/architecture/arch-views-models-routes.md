@@ -267,7 +267,8 @@ counts is missing here; the asset routes are not counted.
 | `/api/fonts/fontsets`, `/api/fonts/fontsets/<id>.css`, `/api/fonts/fontsets/<id>/pull`, `/api/fonts/blobs/<sha256>.woff2` | Configurable fontset metadata, deterministic compiled CSS with live-reload ETags, on-demand `.woff2` pulls, and immutable content-addressed font blobs (`fonts/routes.py`) | [Font Themes Plan](../specs/active/plan-2026-12-28-font-themes-and-cache.md) |
 | `/api/plugin/<plugin>/<route>` | A plugin’s `[[data_hook]]` | [Plugin System](arch-plugin-system.md) |
 
-Plugin hooks currently registered: `code-analysis/status`
+Plugin hooks currently registered: `code-analysis/status`, `code-analysis/report`, and
+`code-analysis/graph`
 ([FDU Code Analysis Plan](../specs/active/plan-2026-12-29-fdu-code-analysis-extension.md));
 `diff/document`, `diff/children`, and `diff/comparison`
 ([Diff Pipeline](arch-diff-pipeline.md)); `fsqlite/info`, `fsqlite/schema`, and

@@ -19,3 +19,13 @@ container_class = "content-body folder-code-analysis-host"
 route = "status"
 sidekick = "metabrowser.builtin_plugins.code_analysis.routes:status_handler"
 methods = ["GET"]
+
+[[data_hook]]
+route = "report"
+sidekick = "metabrowser.builtin_plugins.code_analysis.routes:report_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "graph"
+sidekick = "metabrowser.builtin_plugins.code_analysis.routes:graph_handler"
+methods = ["GET"]

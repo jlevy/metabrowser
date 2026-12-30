@@ -1,11 +1,14 @@
 #!/bin/sh
 # Deterministic fdu stand-in for tests and goldens (mirroring tests/fixtures/github-status/gh).
 # Controlled via FAKE_FDU_STATUS:
-#   ok               - fdu 0.8.1; refuses --extract=graph --ignored=exclude (matches real 0.8.1)
-#   ok-graph-ignored - fdu 0.9.0; accepts --extract=graph --ignored=exclude
+#   ok               - fdu 0.8.1; refuses --extract=graph --ignored=... (matches real 0.8.1)
+#   ok-graph-ignored - fdu 0.9.0; accepts --extract=graph --ignored=...
 #   too-old          - fdu 0.7.0 (below FDU_MINIMUM = 0.8.0)
 #   failed           - exits 1 on --version
+# Optional FAKE_FDU_RUN_ERROR overrides report/graph runs:
+#   bad-schema | exit-fail | timeout | bad-json
 variant="${FAKE_FDU_STATUS:-ok}"
+run_err="${FAKE_FDU_RUN_ERROR:-}"
 
 if [ "$1" = "--version" ]; then
   case "$variant" in
@@ -18,21 +21,210 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 
-# Capability probe: fdu --extract=graph --ignored=exclude ...
 has_graph=0
 has_ignored=0
+ignored_mode="include"
+size_mode="allocated"
+time_mode="changed"
+view_arg=""
+kind_arg=""
+scan_depth=""
+first_root=""
+
 for arg in "$@"; do
   case "$arg" in
     --extract=graph) has_graph=1 ;;
-    --ignored=*) has_ignored=1 ;;
+    --ignored=*) has_ignored=1; ignored_mode="${arg#--ignored=}" ;;
+    --size=*) size_mode="${arg#--size=}" ;;
+    --time=*) time_mode="${arg#--time=}" ;;
+    --view=*) view_arg="${arg#--view=}" ;;
+    --kind=*) kind_arg="${arg#--kind=}" ;;
+    --scan-depth=*) scan_depth="${arg#--scan-depth=}" ;;
+    -*) ;;
+    *) if [ -z "$first_root" ]; then first_root="$arg"; fi ;;
   esac
 done
 
-if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ]; then
+# Capability probe: fdu --extract=graph --ignored=exclude --format=jsonl --scan-depth=0 <tmp>
+if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ] && [ "$scan_depth" = "0" ]; then
   case "$variant" in
     ok-graph-ignored) exit 0 ;;
     *) echo "fdu: --extract=graph does not support --ignored" >&2; exit 2 ;;
   esac
+fi
+
+if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ] && [ "$variant" != "ok-graph-ignored" ]; then
+  echo "fdu: --extract=graph does not support --ignored" >&2
+  exit 2
+fi
+
+case "$run_err" in
+  exit-fail) echo "fake fdu: failure at ${first_root}" >&2; exit 1 ;;
+  bad-json) printf '{not valid json\n'; exit 0 ;;
+  bad-schema)
+    if [ "$has_graph" = "1" ]; then
+      printf '{"record":"header","schema":"fdu.graph/99"}\n'
+    else
+      printf '{"schema":"fdu.report/99"}\n'
+    fi
+    exit 0 ;;
+  timeout) sleep 5; exit 0 ;;
+esac
+
+if [ "$variant" = "ok-graph-ignored" ]; then
+  gen_ver="fdu 0.9.0"
+else
+  gen_ver="fdu 0.8.1"
+fi
+
+# Graph extraction (`fdu.graph/1` JSONL)
+if [ "$has_graph" = "1" ]; then
+  prefix="src/"
+  case "$first_root" in
+    */src) prefix="" ;;
+  esac
+  printf '{"record":"header","schema":"fdu.graph/1","inventory":{"roots":[{"key":"r0","label":"root","path":"%s","report_position":0}],"scope":{"languages":["python","javascript","jsx","typescript","tsx","rust","lean"]}}}\n' "$first_root"
+  if [ "$ignored_mode" = "only" ]; then
+    printf '{"record":"node","node":{"key":"f:r0:v","kind":"file","root":"r0","path":"vendor/dep.py","parent":"d:r0:u:","attrs":{"size":400,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n'
+    printf '{"record":"node","node":{"key":"e:v:0","kind":"function","lsp_kind":12,"name":"vendor_fn","parent":"f:r0:v","file":"f:r0:v","language":"python","line_span":[1,10],"modifiers":[]}}\n'
+    printf '{"record":"summary","summary":{"complete":true,"nodes":2,"edges":0,"coverage":{"admitted_files":1,"inapplicable_files":0,"unread_files":0,"unsupported_files":0,"truncated_files":0,"capped_files":0,"unreliable_files":0,"inventory_complete":true,"controls_complete":true,"units":[{"unit":"code-structure","complete":true,"admitted_files":1,"entities":1,"relations":0}]}}}\n'
+    exit 0
+  fi
+  if [ "$scan_depth" = "1" ] && [ "$prefix" = "src/" ]; then
+    printf '{"record":"summary","summary":{"complete":true,"nodes":0,"edges":0,"coverage":{"admitted_files":0,"inapplicable_files":1,"unread_files":0,"unsupported_files":0,"truncated_files":0,"capped_files":0,"unreliable_files":0,"inventory_complete":true,"controls_complete":true,"units":[{"unit":"code-structure","complete":true,"admitted_files":0,"entities":0,"relations":0}]}}}\n'
+    exit 0
+  fi
+  # Files: app.py (entry) -> core.py (nucleus) -> util.py (bedrock); a.py <-> b.py (cycle); solo.js (halo)
+  printf '{"record":"node","node":{"key":"f:r0:app","kind":"file","root":"r0","path":"%sapp.py","parent":"d:r0:u:","attrs":{"size":1200,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:app:0","kind":"function","lsp_kind":12,"name":"main","parent":"f:r0:app","file":"f:r0:app","language":"python","line_span":[5,25],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:core","kind":"file","root":"r0","path":"%score.py","parent":"d:r0:u:","attrs":{"size":2400,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:core:0","kind":"class","lsp_kind":5,"name":"Engine","parent":"f:r0:core","file":"f:r0:core","language":"python","line_span":[3,48],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"e:core:1","kind":"method","lsp_kind":6,"name":"run","parent":"e:core:0","file":"f:r0:core","language":"python","line_span":[15,40],"modifiers":["async"]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:util","kind":"file","root":"r0","path":"%sutil.py","parent":"d:r0:u:","attrs":{"size":800,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:util:0","kind":"function","lsp_kind":12,"name":"helper","parent":"f:r0:util","file":"f:r0:util","language":"python","line_span":[1,18],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:a","kind":"file","root":"r0","path":"%sa.py","parent":"d:r0:u:","attrs":{"size":600,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:a:0","kind":"function","lsp_kind":12,"name":"ping","parent":"f:r0:a","file":"f:r0:a","language":"python","line_span":[4,12],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:b","kind":"file","root":"r0","path":"%sb.py","parent":"d:r0:u:","attrs":{"size":550,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:b:0","kind":"function","lsp_kind":12,"name":"pong","parent":"f:r0:b","file":"f:r0:b","language":"python","line_span":[4,12],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:solo","kind":"file","root":"r0","path":"%ssolo.js","parent":"d:r0:u:","attrs":{"size":320,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n' "$prefix"
+  printf '{"record":"node","node":{"key":"e:solo:0","kind":"function","lsp_kind":12,"name":"formatLabel","parent":"f:r0:solo","file":"f:r0:solo","language":"javascript","line_span":[1,10],"modifiers":["export"]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:app","target":".core.Engine","language":"python","byte_span":[1,20]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:app","target":"starlette.requests.Request","language":"python","byte_span":[21,45]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:core","target":".util.helper","language":"python","byte_span":[1,20]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:a","target":".b.pong","language":"python","byte_span":[1,15]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:b","target":".a.ping","language":"python","byte_span":[1,15]}}\n'
+  if [ "$ignored_mode" = "include" ]; then
+    printf '{"record":"node","node":{"key":"f:r0:v","kind":"file","root":"r0","path":"vendor/dep.py","parent":"d:r0:u:","attrs":{"size":400,"allocated":4096,"mtime_ns":1798600000000000000,"changed_ns":1798600000000000000}}}\n'
+    printf '{"record":"node","node":{"key":"e:v:0","kind":"function","lsp_kind":12,"name":"vendor_fn","parent":"f:r0:v","file":"f:r0:v","language":"python","line_span":[1,10],"modifiers":[]}}\n'
+  fi
+  printf '{"record":"summary","summary":{"complete":true,"nodes":13,"edges":5,"coverage":{"admitted_files":6,"inapplicable_files":1,"unread_files":0,"unsupported_files":0,"truncated_files":0,"capped_files":0,"unreliable_files":0,"inventory_complete":true,"controls_complete":true,"units":[{"unit":"code-structure","complete":true,"admitted_files":6,"entities":7,"relations":5}]}}}\n'
+  exit 0
+fi
+
+# Files view (`--view=files`)
+if [ "$view_arg" = "files" ]; then
+  dir_rows=""
+  if [ "$kind_arg" != "file" ]; then
+    if [ "$ignored_mode" = "exclude" ]; then
+      dir_rows='{"path":"src","kind":"dir","bytes":5870,"allocated":24576,"ignored":false},'
+    elif [ "$ignored_mode" = "include" ]; then
+      dir_rows='{"path":"src","kind":"dir","bytes":5870,"allocated":24576,"ignored":false},{"path":"vendor","kind":"dir","bytes":400,"allocated":4096,"ignored":true},'
+    else
+      dir_rows='{"path":"vendor","kind":"dir","bytes":400,"allocated":4096,"ignored":true},'
+    fi
+  fi
+
+  non_ign_files='{"path":"src/core.py","kind":"file","bytes":2400,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":64,"code_lines":50,"comment_lines":6,"code_blank_lines":8,"paragraphs":5}},"estimates":{"all":{"document_words":220}}},
+{"path":"src/app.py","kind":"file","bytes":1200,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":34,"code_lines":28,"comment_lines":2,"code_blank_lines":4,"paragraphs":3}},"estimates":{"all":{"document_words":110}}},
+{"path":"src/util.py","kind":"file","bytes":800,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":24,"code_lines":20,"comment_lines":2,"code_blank_lines":2,"paragraphs":2}},"estimates":{"all":{"document_words":80}}},
+{"path":"src/a.py","kind":"file","bytes":600,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":18,"code_lines":14,"comment_lines":1,"code_blank_lines":3,"paragraphs":2}},"estimates":{"all":{"document_words":55}}},
+{"path":"src/b.py","kind":"file","bytes":550,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":16,"code_lines":12,"comment_lines":1,"code_blank_lines":3,"paragraphs":2}},"estimates":{"all":{"document_words":50}}},
+{"path":"src/solo.js","kind":"file","bytes":320,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"javascript","family":"code"},"metrics":{"all":{"physical_lines":12,"code_lines":10,"comment_lines":1,"code_blank_lines":1,"paragraphs":1}},"estimates":{"all":{"document_words":40}}},
+{"path":"README.md","kind":"file","bytes":500,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"time_at":"2026-12-30T00:00:00Z","ignored":false,"classification":{"file_type":"markdown","family":"prose"},"metrics":{"all":{"physical_lines":20,"code_lines":null,"comment_lines":null,"code_blank_lines":null,"paragraphs":4}},"estimates":{"all":{"document_words":125}}}'
+  ign_files='{"path":"vendor/dep.py","kind":"file","bytes":400,"allocated":4096,"time_ns":1798600000000000000,"age_ns":7200000000000,"time_at":"2026-12-29T23:00:00Z","ignored":true,"classification":{"file_type":"python","family":"code"},"metrics":{"all":{"physical_lines":14,"code_lines":11,"comment_lines":1,"code_blank_lines":2,"paragraphs":1}},"estimates":{"all":{"document_words":45}}}'
+
+  if [ "$ignored_mode" = "exclude" ]; then
+    file_rows="${dir_rows}${non_ign_files}"
+    shown=7
+  elif [ "$ignored_mode" = "only" ]; then
+    file_rows="${dir_rows}${ign_files}"
+    shown=1
+  else
+    file_rows="${dir_rows}${non_ign_files},${ign_files}"
+    shown=8
+  fi
+  cat <<EOF
+{
+  "schema": "fdu.report/14",
+  "generator": "${gen_ver}",
+  "root": "${first_root}",
+  "age_reference_ns": 1798603600000000000,
+  "age_reference_at": "2026-12-30T01:00:00Z",
+  "status": {"complete": true, "coverage": {"kind": "complete"}, "errors": [], "errors_omitted": 0},
+  "selected": {"files": ${shown}, "dirs": 1, "bytes": 6370, "allocated": 28672},
+  "scanned": {"files": 8, "dirs": 2, "bytes": 6770, "allocated": 32768},
+  "provenance": {"source": "cold_scan", "freshness": "fresh", "scan_started_at": "2026-12-30T01:00:00Z", "generated_at": "2026-12-30T01:00:00Z"},
+  "ignore_rules": {"limits": {"budget": 4194304, "line_limit": 16384}, "applied": 1, "rules": 1, "refused": 0, "refusals": []},
+  "analysis": {"analyze": ["lines", "code", "words"], "type_rules_fingerprint": 13905742316352078227, "options_fingerprint": 12638149817160282822},
+  "reports": [{"view": "files", "bound": {"shown": ${shown}, "total": ${shown}}, "files": [${file_rows}]}]
+}
+EOF
+  exit 0
+fi
+
+# Combined 11-view report (`fdu.report/14`)
+if [ -n "$view_arg" ]; then
+  if [ "$ignored_mode" = "exclude" ]; then
+    tot_files=7; tot_bytes=6370; tot_alloc=28672; ign_files_n=0; ign_bytes_n=0; ign_alloc_n=0; py_code=124; total_code=134
+  elif [ "$ignored_mode" = "only" ]; then
+    tot_files=1; tot_bytes=400; tot_alloc=4096; ign_files_n=1; ign_bytes_n=400; ign_alloc_n=4096; py_code=11; total_code=11
+  else
+    tot_files=8; tot_bytes=6770; tot_alloc=32768; ign_files_n=1; ign_bytes_n=400; ign_alloc_n=4096; py_code=135; total_code=145
+  fi
+  cat <<EOF
+{
+  "schema": "fdu.report/14",
+  "generator": "${gen_ver}",
+  "root": "${first_root}",
+  "age_reference_ns": 1798603600000000000,
+  "age_reference_at": "2026-12-30T01:00:00Z",
+  "request": {"scope": {"population": "${ignored_mode}"}, "size": "${size_mode}", "time": "${time_mode}"},
+  "status": {"complete": true, "coverage": {"kind": "complete"}, "errors": [], "errors_omitted": 0},
+  "selected": {"files": ${tot_files}, "dirs": 1, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}},
+  "scanned": {"files": 8, "dirs": 2, "bytes": 6770, "allocated": 32768},
+  "provenance": {
+    "source": "cold_scan",
+    "freshness": "fresh",
+    "scan_started_at": "2026-12-30T01:00:00Z",
+    "generated_at": "2026-12-30T01:00:00Z",
+    "tiers": {
+      "entries": {"source": "scanned", "freshness": "fresh", "observed_at_ns": 1798603600000000000},
+      "content": {"source": "scanned", "freshness": "fresh", "observed_at_ns": 1798603600000000000}
+    }
+  },
+  "ignore_rules": {"limits": {"budget": 4194304, "line_limit": 16384}, "applied": 1, "rules": 1, "refused": 0, "refusals": []},
+  "analysis": {
+    "analyze": ["lines", "code", "words"],
+    "type_rules_fingerprint": 13905742316352078227,
+    "options_fingerprint": 12638149817160282822,
+    "analyzers": [{"id": "code-sloc-v1", "version": 6}]
+  },
+  "reports": [
+    {"view": "summary", "summary": {"files": ${tot_files}, "dirs": 1, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "ignored": {"files": ${ign_files_n}, "dirs": 0, "bytes": ${ign_bytes_n}, "allocated": ${ign_alloc_n}}, "newest_file_time_ns": 1798600000000000000}},
+    {"view": "tree", "tree": {"name": ".", "path": "", "kind": "dir", "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "files": ${tot_files}, "dirs": 1, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "type_mix": {"types": [{"file_type": "python", "family": "code", "metrics": {"all": {"files": 5, "bytes": 5550, "allocated_bytes": 20480, "code_lines": ${py_code}}}}], "others": null}, "children": []}},
+    {"view": "code", "code": {"population": "${ignored_mode}", "share_metric": "code_lines", "analyzed_languages": 2, "selected": {"source_files": 6, "analyzed_files": 6, "code_lines": ${total_code}, "comment_lines": 13, "blank_lines": 21, "missing_records": 0, "coverage": {"analyzed": 6}}, "languages": [{"language": "python", "share": {"numerator": ${py_code}, "denominator": ${total_code}}, "selected": {"source_files": 5, "analyzed_files": 5, "code_lines": ${py_code}, "comment_lines": 12, "blank_lines": 20}}, {"language": "javascript", "share": {"numerator": 10, "denominator": ${total_code}}, "selected": {"source_files": 1, "analyzed_files": 1, "code_lines": 10, "comment_lines": 1, "blank_lines": 1}}]}},
+    {"view": "documents", "metrics": {"group": "type", "share_metric": "document_words", "total": {"id": "total", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250, "pages": 0.5}}, "rows": [{"id": "markdown", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250, "pages": 0.5}}]}},
+    {"view": "languages", "metrics": {"group": "type", "share_metric": "code_lines", "rows": [{"id": "python", "family": "code", "files": 5, "bytes": 5550, "allocated": 20480, "metrics": {"code_lines": ${py_code}}}, {"id": "javascript", "family": "code", "files": 1, "bytes": 320, "allocated": 4096, "metrics": {"code_lines": 10}}]}},
+    {"view": "families", "metrics": {"group": "family", "share_metric": "allocated_bytes", "rows": [{"id": "code", "family": "code", "files": 6, "bytes": 5870, "allocated": 24576, "metrics": {"code_lines": ${total_code}}}, {"id": "prose", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125}}]}},
+    {"view": "types", "metrics": {"group": "type", "share_metric": "allocated_bytes", "rows": [{"id": "python", "family": "code", "files": 5, "bytes": 5550, "allocated": 20480}, {"id": "javascript", "family": "code", "files": 1, "bytes": 320, "allocated": 4096}, {"id": "markdown", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096}]}},
+    {"view": "extensions", "extensions": [{"extension": ".py", "files": 5, "bytes": 5550, "allocated": 20480}, {"extension": ".md", "files": 1, "bytes": 500, "allocated": 4096}, {"extension": ".js", "files": 1, "bytes": 320, "allocated": 4096}]},
+    {"view": "ages", "bands": [{"band": "under 1h", "since_age_ns": 3600000000000, "before_age_ns": 0, "since_ns": 1798600000000000000, "before_ns": 1798603600000000000, "files": ${tot_files}, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "cumulative": {"files": ${tot_files}, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}}}], "total": {"files": ${tot_files}, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}}},
+    {"view": "largest", "bound": {"shown": 2, "total": ${tot_files}}, "files": [{"path": "src/core.py", "kind": "file", "bytes": 2400, "allocated": 4096, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "ignored": false, "classification": {"file_type": "python", "family": "code"}}, {"path": "src/app.py", "kind": "file", "bytes": 1200, "allocated": 4096, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "ignored": false, "classification": {"file_type": "python", "family": "code"}}]},
+    {"view": "recent", "bound": {"shown": 2, "total": ${tot_files}}, "files": [{"path": "src/core.py", "kind": "file", "bytes": 2400, "allocated": 4096, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "ignored": false, "classification": {"file_type": "python", "family": "code"}}, {"path": "src/app.py", "kind": "file", "bytes": 1200, "allocated": 4096, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "ignored": false, "classification": {"file_type": "python", "family": "code"}}]}
+  ]
+}
+EOF
+  exit 0
 fi
 
 echo "fake fdu: unexpected arguments: $*" >&2
