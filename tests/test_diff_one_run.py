@@ -1290,6 +1290,7 @@ def test_the_route_answers_a_commit_alike_in_two_processes(
     assert client.get(route).status_code == 200  # the repository's identity, discovered once
 
     def counted() -> tuple[bytes, str]:
+        monkeypatch.setattr(sidekick, "_COMPARISONS", sidekick.ComparisonCache())
         answer = client.get(route)
         assert answer.status_code == 200
         return answer.content, answer.headers["server-timing"]

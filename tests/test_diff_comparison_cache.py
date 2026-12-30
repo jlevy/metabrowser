@@ -351,28 +351,53 @@ def test_a_kept_answer_is_the_bytes_of_a_computed_one(
     asyncio.run(run())
 
 
-def test_a_folder_is_never_kept_because_its_working_tree_is_an_input(tmp_path: Path) -> None:
-    """Commit IDs are not all a folder's answer depends on: an edit to `.gitattributes` moves it."""
+def test_a_folder_is_cached_by_config_and_invalidated_on_attributes_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commit IDs on a local folder are cached and revalidated, and editing `.gitattributes` moves the key and ETag."""
     root = tmp_path / "repo"
     root.mkdir()
     base, target = build_diff_fixture(root)
     server._set_root_dir(root)
+    monkeypatch.setattr(sidekick, "_COMPARISONS", ComparisonCache())
+    spy = _Spy(monkeypatch)
 
-    def ask() -> tuple[Any, dict[str, Any]]:
+    def ask(if_none_match: str = "") -> tuple[Any, dict[str, Any] | None]:
         request = _plain_request(left=base, right=target, build=BUILD_TAG)
+        if if_none_match:
+            request.headers = {"if-none-match": if_none_match}
         response = asyncio.run(sidekick.comparison_handler(request))
-        return response, json.loads(bytes(response.body))
+        body = json.loads(bytes(response.body)) if response.body else None
+        return response, body
 
     before_response, before = ask()
-    assert "etag" not in before_response.headers
-    assert "cache-control" not in before_response.headers
+    assert before is not None
+    assert before_response.status_code == 200
+    assert before_response.headers["cache-control"] == "private, no-cache"
+    etag = before_response.headers["etag"]
+    assert spy.manifests == 1
     by_path = {c["new"]["path"]: c for c in before["manifest"]["files"] if c.get("new")}
     assert by_path["a.py"]["additions"] == 1
 
+    # Repeated request hits the in-memory cache with zero Git runs.
+    spy.manifests = spy.patches = 0
+    cached_response, cached = ask()
+    assert cached == before
+    assert cached_response.headers["etag"] == etag
+    assert spy.manifests == 0 and spy.patches == 0
+
+    # Conditional reload returns 304 Not Modified with zero Git runs.
+    not_modified, empty = ask(if_none_match=etag)
+    assert not_modified.status_code == 304 and empty is None
+    assert spy.manifests == 0 and spy.patches == 0
+
     (root / ".gitattributes").write_text("a.py -diff\n")
 
-    after_response, after = ask()
-    assert "etag" not in after_response.headers
+    after_response, after = ask(if_none_match=etag)
+    assert after is not None
+    assert after_response.status_code == 200
+    assert after_response.headers["cache-control"] == "private, no-cache"
+    assert after_response.headers["etag"] != etag
     by_path = {c["new"]["path"]: c for c in after["manifest"]["files"] if c.get("new")}
     assert by_path["a.py"]["availability"] == "binary", "the same two commits, another answer"
 
@@ -919,3 +944,173 @@ def test_body_admission_does_not_revive_after_lru_eviction_or_cache_replacement(
     replacement = ComparisonCache()
     replacement.remember_body(key, b"old", generation=current)
     assert replacement.sizes() == {"manifests": 0, "bodies": 0, "body_bytes": 0}
+
+
+def test_folder_comparison_token_hardening_and_root_switch_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folder token folds subdirectory .gitattributes & core.attributesFile, fails closed on GIT_CONFIG and >64/nested replace refs, and clears on root switch."""
+    import os
+
+    from metabrowser import server
+    from metabrowser.diff.adapters import textconv
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    base, target = build_diff_fixture(work)
+    sub = work / "sub"
+    sub.mkdir()
+    sub_attr = sub / ".gitattributes"
+    sub_attr.write_text("*.bin binary\n")
+    git(work, "add", "sub/.gitattributes")
+    git(work, "commit", "-qm", "add sub gitattributes")
+    location = GitLocation.filesystem(work)
+    textconv.forget()
+
+    token1 = asyncio.run(sidekick._folder_comparison_token(location))
+    assert token1.startswith("folder-")
+
+    # Editing tracked subdirectory .gitattributes moves the folder token.
+    sub_attr.write_text("*.py -diff\n")
+    st = sub_attr.stat()
+    os.utime(sub_attr, ns=(st.st_mtime_ns + 5_000_000_000, st.st_mtime_ns + 5_000_000_000))
+    token2 = asyncio.run(sidekick._folder_comparison_token(location))
+    assert token2.startswith("folder-") and token2 != token1
+
+    # GIT_CONFIG in environment fails closed (uncached).
+    monkeypatch.setenv("GIT_CONFIG", str(tmp_path / "custom.gitconfig"))
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    monkeypatch.delenv("GIT_CONFIG")
+
+    # Nested directory under refs/replace fails closed.
+    nested = work / ".git" / "refs" / "replace" / "nested"
+    nested.mkdir(parents=True)
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    nested.rmdir()
+
+    # >64 entries under refs/replace fails closed.
+    replace_dir = work / ".git" / "refs" / "replace"
+    for i in range(65):
+        (replace_dir / f"{i:040x}").write_text(f"{target}\n")
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    for i in range(65):
+        (replace_dir / f"{i:040x}").unlink()
+    assert asyncio.run(sidekick._folder_comparison_token(location)).startswith("folder-")
+
+    # Switching roots drops local-folder entries from _COMPARISONS via register_root_callback.
+    cache = ComparisonCache()
+    monkeypatch.setattr(sidekick, "_COMPARISONS", cache)
+    folder_key = (str(work), token1, base, target, "merge_base")
+    store_key = ("/store", "store-token", base, target, "merge_base")
+    gen = cache.body_generation()
+    cache.remember_body((*folder_key, "", "50"), b"folder-body", generation=gen)
+    cache.remember_body((*store_key, "", "50"), b"store-body", generation=gen)
+    assert cache.sizes()["bodies"] == 2
+    other_root = tmp_path / "other"
+    other_root.mkdir()
+    server._set_root_dir(other_root)
+    assert cache.body((*folder_key, "", "50")) is None
+    assert cache.body((*store_key, "", "50")) == b"store-body"
+
+
+def test_loopback_non_gzip_miss_returns_without_waiting_for_gzip_compress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3: non-gzip local response returns immediately before background gzip finishes."""
+    store, base, target = _store(tmp_path)
+    location = GitLocation.revision(repository_store_target(git_dir=store), target)
+    intent = {"left": base, "right": target, "base_policy": "merge_base"}
+    cache = ComparisonCache()
+    monkeypatch.setattr(sidekick, "_COMPARISONS", cache)
+
+    async def run() -> None:
+        entered = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        real_encode = sidekick.encode_body
+
+        def blocked_encode(body: bytes) -> bytes:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10), "encode barrier timed out"
+            return real_encode(body)
+
+        monkeypatch.setattr(sidekick, "encode_body", blocked_encode)
+        try:
+            # Must complete WITHOUT waiting for release.set()!
+            resp = await asyncio.wait_for(
+                sidekick.comparison_at(_plain_request(**intent), location),
+                timeout=5,
+            )
+            assert resp.status_code == 200
+            assert "content-encoding" not in resp.headers
+            assert cache.sizes()["bodies"] == 1
+            await asyncio.wait_for(entered.wait(), timeout=5)
+        finally:
+            release.set()
+        await sidekick._drain_pending_body_encodes()
+        # After background compression finishes, the cached entry is compacted to gzip.
+        key = sidekick.comparison_cache_key(location, intent, store_tag(store))
+        assert key is not None
+        answer_key = (*key, "", "50")
+        entry = cache.body_entry(answer_key)
+        assert entry is not None and entry[1] is True
+
+    asyncio.run(run())
+
+
+def test_folder_config_stamp_evicts_stale_kept_on_unsettled_edit_and_unsure_transition(
+    tmp_path: Path,
+) -> None:
+    """D1: live edits to core.attributesFile/include.path or _Unsure transitions never hash stale _KEPT."""
+    import os
+    import time
+
+    from metabrowser.diff.adapters import textconv
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    build_diff_fixture(work)
+    attrs = tmp_path / "ext.gitattributes"
+    attrs.write_text("*.bin binary\n")
+    included = tmp_path / "included.gitconfig"
+    included.write_text("[core]\n\tattributesFile = " + str(attrs) + "\n")
+    # Backdate both files past _SETTLED_NS so the initial warm-up caches cleanly.
+    old_ns = time.time_ns() - 10_000_000_000
+    os.utime(attrs, ns=(old_ns, old_ns))
+    os.utime(included, ns=(old_ns, old_ns))
+    git_cfg = work / ".git" / "config"
+    with git_cfg.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n[include]\n\tpath = {included}\n")
+    os.utime(git_cfg, ns=(old_ns, old_ns))
+
+    location = GitLocation.filesystem(work)
+    textconv.forget()
+
+    warm_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert warm_token.startswith("folder-")
+
+    # 1) Live edit within _SETTLED_NS to core.attributesFile must NOT return warm_token.
+    attrs.write_text("*.py -diff\n")
+    live_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert live_token == "", "unsettled live edit must fail closed instead of hashing stale _KEPT"
+
+    # Once settled, the new token differs from warm_token.
+    settled_ns = time.time_ns() - 5_000_000_000
+    os.utime(attrs, ns=(settled_ns, settled_ns))
+    settled_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert settled_token.startswith("folder-") and settled_token != warm_token
+
+    # 2) Live edit within _SETTLED_NS to include.path file must NOT return settled_token.
+    included.write_text("[core]\n\tattributesFile = " + str(attrs) + "\n\twhitespace = cr-at-eol\n")
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    os.utime(included, ns=(settled_ns, settled_ns))
+    after_include = asyncio.run(sidekick._folder_comparison_token(location))
+    assert after_include.startswith("folder-") and after_include != settled_token
+
+    # 3) Transitioning .git/config to an _Unsure construct (includeIf.onbranch) must evict _KEPT
+    # and fail closed indefinitely instead of returning the old token.
+    with git_cfg.open("a", encoding="utf-8") as fh:
+        fh.write(f'\n[includeIf "onbranch:main"]\n\tpath = {included}\n')
+    os.utime(git_cfg, ns=(settled_ns, settled_ns))
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""

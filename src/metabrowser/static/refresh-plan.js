@@ -380,7 +380,16 @@
       return sourceAsked;
     };
     if (shell) {
-      plan.provide("files", () => shell.rereadFiles());
+      plan.provide("files", () => {
+        if (
+          window.METABROWSER_SOURCE_KIND !== "git_revision" &&
+          typeof window.dispatchEvent === "function" &&
+          typeof CustomEvent === "function"
+        ) {
+          window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared"));
+        }
+        return shell.rereadFiles();
+      });
     }
     void askSource();
     plan.provide("git", () => window.MetabrowserGitPanel?.refresh());

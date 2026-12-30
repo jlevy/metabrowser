@@ -7,6 +7,587 @@ import { transclusionKey } from "./transclusion.js";
 
 let mountSequence = 0;
 
+/** Same ceiling as `MAX_WIKI_SOURCE_CHARACTERS` in wiki-parser.js. */
+const MAX_WIKI_SOURCE_CHARACTERS = 2_000_000;
+/** Maximum cached Markdown KPress render payloads per SDK instance. */
+export const MAX_RENDER_CACHE_ENTRIES = 32;
+/** Maximum aggregate cached render payload size (HTML + transformed source code units). */
+export const MAX_RENDER_CACHE_BYTES = 8 * 1024 * 1024;
+/** Maximum concurrent background hover-prefetch renders. */
+const MAX_CONCURRENT_PREFETCHES = 2;
+
+/**
+ * @typedef {{changed: boolean, complete: boolean, diagnostics: Array<unknown>, source: string | null}} PrimaryPreparation
+ * @typedef {Awaited<ReturnType<MetabrowserPublicSdk["fetchKpressRender"]>>} RenderedKpressPayload
+ * @typedef {{rendered: RenderedKpressPayload, wiki: PrimaryPreparation | null, preparationDiagnostics: Array<unknown>}} ResolvedRenderPayload
+ * @typedef {{bytes: number, path: string, value: ResolvedRenderPayload}} RenderCacheEntry
+ * @typedef {{controller: AbortController, consumers: number, generation: number, path: string, promise: Promise<ResolvedRenderPayload>}} InFlightRender
+ * @typedef {{activePrefetches: number, entries: Map<string, RenderCacheEntry>, generation: number, inFlight: Map<string, InFlightRender>, totalBytes: number}} RenderCacheState
+ */
+
+/** @type {WeakMap<object, RenderCacheState>} */
+const renderCaches = new WeakMap();
+/** @type {WeakMap<Function, number>} */
+const wrapSourceIds = new WeakMap();
+let nextWrapSourceId = 0;
+
+/** @param {MetabrowserPublicSdk} mb @returns {RenderCacheState} */
+function renderCacheFor(mb) {
+  let state = renderCaches.get(mb);
+  if (!state) {
+    state = {
+      activePrefetches: 0,
+      entries: new Map(),
+      generation: 0,
+      inFlight: new Map(),
+      totalBytes: 0,
+    };
+    renderCaches.set(mb, state);
+  }
+  return state;
+}
+
+/** @param {string} target @param {Set<string>} changed */
+function pathMatchesChanged(target, changed) {
+  let ancestor = target;
+  while (true) {
+    if (changed.has(ancestor)) {
+      return true;
+    }
+    if (!ancestor) {
+      return false;
+    }
+    ancestor = ancestor.includes("/") ? ancestor.slice(0, ancestor.lastIndexOf("/")) : "";
+  }
+}
+
+/** @param {RenderCacheEntry} entry @param {Set<string>} changed */
+function renderEntryAffectedBy(entry, changed) {
+  if (pathMatchesChanged(entry.path, changed)) {
+    return true;
+  }
+  const rawVersions = entry.value.rendered.raw_versions;
+  if (rawVersions && typeof rawVersions === "object") {
+    for (const embeddedPath of Object.keys(rawVersions)) {
+      if (pathMatchesChanged(embeddedPath, changed)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Clear cached KPress render payloads for *mb*, for one *path*, a list of *paths*, or all paths.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string | readonly string[]} [pathOrPaths]
+ */
+export function clearMarkdownRenderCache(mb, pathOrPaths) {
+  const state = renderCaches.get(mb);
+  if (!state) {
+    return;
+  }
+  if (Array.isArray(pathOrPaths)) {
+    const changed = new Set(pathOrPaths.filter((p) => typeof p === "string"));
+    if (changed.size === 0) {
+      return;
+    }
+    for (const [key, entry] of state.entries) {
+      if (renderEntryAffectedBy(entry, changed)) {
+        state.entries.delete(key);
+        state.totalBytes -= entry.bytes;
+      }
+    }
+    // In-flight renders do not yet have their extracted `raw_versions`, so retire
+    // in-flight entries on any filesystem change so post-change mounts never join
+    // a pre-change request that could carry stale embedded image versions.
+    for (const [key, entry] of state.inFlight) {
+      entry.generation = -1;
+      state.inFlight.delete(key);
+    }
+    return;
+  }
+  if (typeof pathOrPaths === "string" && pathOrPaths) {
+    const changed = new Set([pathOrPaths]);
+    for (const [key, entry] of state.entries) {
+      if (renderEntryAffectedBy(entry, changed)) {
+        state.entries.delete(key);
+        state.totalBytes -= entry.bytes;
+      }
+    }
+    for (const [key, entry] of state.inFlight) {
+      if (entry.path === pathOrPaths) {
+        entry.generation = -1;
+        state.inFlight.delete(key);
+      }
+    }
+    return;
+  }
+  state.entries.clear();
+  state.totalBytes = 0;
+  state.generation += 1;
+  for (const entry of state.inFlight.values()) {
+    entry.generation = -1;
+  }
+  state.inFlight.clear();
+}
+
+/**
+ * Whether primary Markdown preprocessing can transform *source* or emit a diagnostic.
+ *
+ * Heading anchors attach post-render (`place-rendered.js`), so primary preprocessing
+ * only rewrites Obsidian wiki links/embeds (`[[...]]`, `![[...]]`) and named blocks
+ * (`^block-id`), or reports `source-too-large` past `MAX_WIKI_SOURCE_CHARACTERS`.
+ * Ordinary Markdown skips the Worker completely and renders via GET `/api/kpress/render`.
+ *
+ * @param {string} source
+ */
+export function needsPrimaryWikiPreprocessing(source) {
+  return (
+    source.length > MAX_WIKI_SOURCE_CHARACTERS || source.includes("[[") || source.includes("^")
+  );
+}
+
+/** @param {string} text */
+function hashText(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ text.length;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ ((code << 5) ^ (index & 0xff)), 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+}
+
+/** @param {((text: string) => string) | undefined} wrapSource */
+function wrapSourceKey(wrapSource) {
+  if (typeof wrapSource !== "function") {
+    return "";
+  }
+  let id = wrapSourceIds.get(wrapSource);
+  if (id === undefined) {
+    id = ++nextWrapSourceId;
+    wrapSourceIds.set(wrapSource, id);
+  }
+  return `wrap:${id}`;
+}
+
+/**
+ * Whether the active SDK/page trust mode requires inert rendering.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function requiresInertRender(mb) {
+  if (typeof mb?.sourceKind === "function" && mb.sourceKind() === "git_revision") {
+    return true;
+  }
+  if (typeof mb?.capabilities === "function") {
+    const caps = mb.capabilities();
+    if (caps && typeof caps.activeContent === "boolean") {
+      return !caps.activeContent;
+    }
+  }
+  const globals =
+    /** @type {{METABROWSER_SETTINGS?: {CAPABILITIES?: {active_content?: boolean}}}} */ (
+      globalThis
+    );
+  return globals.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === false;
+}
+
+/** @param {Record<string, unknown>} raw @param {MetabrowserPublicSdk} mb */
+function sourcePinKey(raw, mb) {
+  const kind = typeof mb.sourceKind === "function" ? mb.sourceKind() : "";
+  const subject = typeof raw.subject === "string" ? raw.subject : "";
+  const repo =
+    mb.repository && typeof mb.repository === "object"
+      ? /** @type {Record<string, unknown>} */ (mb.repository)
+      : null;
+  const repoRevision = repo && typeof repo.revision === "string" ? repo.revision : "";
+  const globals =
+    /** @type {{METABROWSER_TREE_SOURCE?: {href?: unknown, oid?: unknown}, METABROWSER_SOURCE_PIN?: unknown}} */ (
+      globalThis
+    );
+  const treeSource = globals.METABROWSER_TREE_SOURCE;
+  const treeHref = typeof treeSource?.href === "string" ? treeSource.href : "";
+  const treeOid = typeof treeSource?.oid === "string" ? treeSource.oid : "";
+  const sourcePin = globals.METABROWSER_SOURCE_PIN;
+  const pinToken =
+    typeof sourcePin === "string"
+      ? sourcePin
+      : sourcePin && typeof sourcePin === "object"
+        ? JSON.stringify(sourcePin)
+        : "";
+  const trustMode = requiresInertRender(mb) ? "inert" : "trusted";
+  return `${kind}:${trustMode}:${subject}:${repoRevision}:${treeHref}:${treeOid}:${pinToken}`;
+}
+
+/** @param {Record<string, unknown>} raw */
+function contentIdentity(raw) {
+  const parts = [];
+  let hasStrongValidator = false;
+  if (typeof raw.etag === "string" && raw.etag) {
+    parts.push(`etag:${raw.etag}`);
+    hasStrongValidator = true;
+  }
+  if (typeof raw.oid === "string" && raw.oid) {
+    parts.push(`oid:${raw.oid}`);
+    hasStrongValidator = true;
+  }
+  if (typeof raw.blob_oid === "string" && raw.blob_oid) {
+    parts.push(`boid:${raw.blob_oid}`);
+    hasStrongValidator = true;
+  }
+  if (typeof raw.sha256 === "string" && raw.sha256) {
+    parts.push(`sha256:${raw.sha256}`);
+    hasStrongValidator = true;
+  }
+  if (typeof raw.mtime_hash === "string" && raw.mtime_hash) {
+    parts.push(`mh:${raw.mtime_hash}`);
+    hasStrongValidator = true;
+  }
+  if (typeof raw.mtime === "number" && Number.isFinite(raw.mtime)) {
+    parts.push(`m:${raw.mtime}`);
+  }
+  if (typeof raw.size === "number" && Number.isFinite(raw.size)) {
+    parts.push(`s:${raw.size}`);
+  }
+  if (raw.content_truncated === true) {
+    parts.push("trunc:1");
+  }
+  if (!hasStrongValidator && typeof raw.content === "string" && raw.content_truncated !== true) {
+    parts.push(`txt:${raw.content.length}:${hashText(raw.content)}`);
+  }
+  return parts.length > 0 ? parts.join("|") : null;
+}
+
+/**
+ * @param {{path?: string, raw?: unknown}} ctx
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{includeToc?: "auto" | "on" | "off", wrapSource?: (text: string) => string}} options
+ */
+function buildRenderCacheKey(ctx, mb, options) {
+  if (!ctx || typeof ctx.path !== "string" || !ctx.path) {
+    return null;
+  }
+  const raw =
+    ctx.raw && typeof ctx.raw === "object"
+      ? /** @type {Record<string, unknown>} */ (ctx.raw)
+      : null;
+  if (!raw) {
+    return null;
+  }
+  const identity = contentIdentity(raw);
+  if (!identity) {
+    return null;
+  }
+  const includeToc = options.includeToc ?? "auto";
+  const wrap = wrapSourceKey(options.wrapSource);
+  const pin = sourcePinKey(raw, mb);
+  return JSON.stringify([ctx.path, identity, "rendered", "document", includeToc, wrap, pin]);
+}
+
+/** @param {ResolvedRenderPayload} value */
+function payloadBytes(value) {
+  const htmlBytes = typeof value.rendered.html === "string" ? value.rendered.html.length : 0;
+  const wikiBytes = typeof value.wiki?.source === "string" ? value.wiki.source.length : 0;
+  return htmlBytes + wikiBytes;
+}
+
+/** @param {RenderCacheState} cache @param {string} key */
+function getCachedRender(cache, key) {
+  const entry = cache.entries.get(key);
+  if (!entry) {
+    return null;
+  }
+  cache.entries.delete(key);
+  cache.entries.set(key, entry);
+  return entry.value;
+}
+
+/** @param {RenderCacheState} cache @param {string} key @param {string} path @param {ResolvedRenderPayload} value */
+function setCachedRender(cache, key, path, value) {
+  const bytes = payloadBytes(value);
+  if (bytes > MAX_RENDER_CACHE_BYTES) {
+    return;
+  }
+  const previous = cache.entries.get(key);
+  if (previous) {
+    cache.totalBytes -= previous.bytes;
+    cache.entries.delete(key);
+  }
+  cache.entries.set(key, { bytes, path, value });
+  cache.totalBytes += bytes;
+  while (
+    cache.entries.size > MAX_RENDER_CACHE_ENTRIES ||
+    cache.totalBytes > MAX_RENDER_CACHE_BYTES
+  ) {
+    const oldest = cache.entries.entries().next();
+    if (oldest.done) {
+      break;
+    }
+    cache.entries.delete(oldest.value[0]);
+    cache.totalBytes -= oldest.value[1].bytes;
+  }
+}
+
+/** @param {AbortSignal | undefined} signal */
+function abortErrorFor(signal) {
+  return signal?.reason ?? new DOMException("The operation was aborted", "AbortError");
+}
+
+/**
+ * Await *entry.promise* while respecting *signal*. Aborting *signal* detaches this
+ * consumer and aborts *entry.controller* only once no consumer remains.
+ *
+ * @param {RenderCacheState} cache
+ * @param {string} cacheKey
+ * @param {InFlightRender} entry
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<ResolvedRenderPayload>}
+ */
+function joinInFlightRender(cache, cacheKey, entry, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(abortErrorFor(signal));
+  }
+  entry.consumers += 1;
+  let released = false;
+  /** @param {boolean} aborted */
+  const release = (aborted) => {
+    if (released) {
+      return;
+    }
+    released = true;
+    signal?.removeEventListener("abort", onAbort);
+    entry.consumers -= 1;
+    if (aborted && entry.consumers <= 0) {
+      if (cache.inFlight.get(cacheKey) === entry) {
+        cache.inFlight.delete(cacheKey);
+      }
+      entry.controller.abort(abortErrorFor(signal));
+    }
+  };
+  /** @type {(reason: unknown) => void} */
+  let rejectSignal = () => {};
+  const onAbort = () => {
+    release(true);
+    rejectSignal(abortErrorFor(signal));
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return new Promise((resolve, reject) => {
+    rejectSignal = reject;
+    entry.promise.then(
+      (value) => {
+        release(false);
+        resolve(value);
+      },
+      (error) => {
+        release(false);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Run primary wiki preprocessing (when triggered) and fetch the KPress render payload.
+ *
+ * @param {{path?: string, raw?: unknown}} ctx
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{includeToc?: "auto" | "on" | "off", wrapSource?: (text: string) => string}} options
+ * @param {AbortSignal} signal
+ * @param {import("./markdown-worker-client.js").MarkdownWorkerRunner | null} explicitWorkerClient
+ * @returns {Promise<ResolvedRenderPayload>}
+ */
+async function executeRenderRequest(ctx, mb, options, signal, explicitWorkerClient) {
+  const raw =
+    ctx.raw && typeof ctx.raw === "object" ? /** @type {Record<string, unknown>} */ (ctx.raw) : {};
+  let content = typeof raw.content === "string" ? raw.content : null;
+  if (raw.content_truncated === true || (options.wrapSource && content === null)) {
+    content = await mb.fetchCompleteText(ctx, { signal });
+  }
+  /** @type {Array<unknown>} */
+  const preparationDiagnostics = [];
+  /** @type {PrimaryPreparation | null} */
+  let wiki = null;
+  if (content !== null && !options.wrapSource && needsPrimaryWikiPreprocessing(content)) {
+    // Wiki preprocessing is an enhancement. If the worker cannot load or
+    // fails, render the authored Markdown and say what is missing rather
+    // than replacing the whole document with an error.
+    const ownedWorker = explicitWorkerClient ? null : acquireMarkdownWorkerClient();
+    const runner = explicitWorkerClient ?? ownedWorker;
+    try {
+      const prepared = await runner?.run("prepare-primary", Object.freeze({ source: content }), {
+        signal,
+      });
+      if (!isPrimaryPreparation(prepared)) {
+        throw new TypeError("Markdown worker returned an invalid primary preparation");
+      }
+      wiki = prepared;
+    } catch (error) {
+      if (mb.errors.isAbortError(error) || signal.aborted) {
+        throw error;
+      }
+      preparationDiagnostics.push(MARKDOWN_PREPROCESSING_UNAVAILABLE_DIAGNOSTIC);
+    } finally {
+      ownedWorker?.dispose();
+    }
+  }
+  const rendered = await mb.fetchKpressRender(ctx, "rendered", {
+    dedupKey: `markdown-mount-${++mountSequence}`,
+    profile: "document",
+    includeToc: options.includeToc,
+    signal,
+    sourceText:
+      options.wrapSource && content !== null
+        ? options.wrapSource(content)
+        : wiki?.changed
+          ? wiki.source
+          : undefined,
+  });
+  return { preparationDiagnostics, rendered, wiki };
+}
+
+/**
+ * Resolve the KPress render payload through the per-SDK bounded LRU cache and in-flight
+ * coalescing table when *ctx* carries a stable cache key, or run directly otherwise.
+ *
+ * @param {{path?: string, raw?: unknown}} ctx
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{includeToc?: "auto" | "on" | "off", workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner, wrapSource?: (text: string) => string}} options
+ * @param {{cache?: RenderCacheState, cacheKey?: string | null, signal?: AbortSignal, ensureAssets?: boolean}} request
+ * @returns {Promise<ResolvedRenderPayload>}
+ */
+async function resolveRenderPayload(ctx, mb, options, request) {
+  const signal = request.signal;
+  if (signal?.aborted) {
+    throw abortErrorFor(signal);
+  }
+  const cacheKey =
+    request.cacheKey !== undefined ? request.cacheKey : buildRenderCacheKey(ctx, mb, options);
+  if (!cacheKey) {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(abortErrorFor(signal));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await executeRenderRequest(
+        ctx,
+        mb,
+        options,
+        controller.signal,
+        options.workerClient ?? null,
+      );
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+  const cache = request.cache ?? renderCacheFor(mb);
+  const cached = getCachedRender(cache, cacheKey);
+  const cachedIsInert =
+    cached !== null && /** @type {{inert?: unknown}} */ (cached.rendered).inert === true;
+  if (cached && (!requiresInertRender(mb) || cachedIsInert)) {
+    if (
+      request.ensureAssets !== false &&
+      cached.rendered.assets &&
+      typeof mb.loadKpressAssets === "function"
+    ) {
+      try {
+        await mb.loadKpressAssets(cached.rendered.assets);
+      } catch (err) {
+        console.warn(
+          "metabrowser: KPress document rendered with one or more unavailable assets",
+          err,
+        );
+      }
+    }
+    return cached;
+  }
+  if (cached) {
+    // Fail closed: evict any non-inert entry when the active trust mode requires inert rendering.
+    const evicted = cache.entries.get(cacheKey);
+    if (evicted) {
+      cache.entries.delete(cacheKey);
+      cache.totalBytes -= evicted.bytes;
+    }
+  }
+  let entry = cache.inFlight.get(cacheKey);
+  if (!entry) {
+    const sharedController = new AbortController();
+    const generation = cache.generation;
+    const path = /** @type {string} */ (ctx.path);
+    const promise = executeRenderRequest(
+      ctx,
+      mb,
+      options,
+      sharedController.signal,
+      options.workerClient ?? null,
+    )
+      .then((value) => {
+        if (entry && entry.generation === cache.generation && !sharedController.signal.aborted) {
+          setCachedRender(cache, cacheKey, path, value);
+        }
+        return value;
+      })
+      .finally(() => {
+        if (cache.inFlight.get(cacheKey) === entry) {
+          cache.inFlight.delete(cacheKey);
+        }
+      });
+    entry = {
+      consumers: 0,
+      controller: sharedController,
+      generation,
+      path,
+      promise,
+    };
+    cache.inFlight.set(cacheKey, entry);
+  }
+  return joinInFlightRender(cache, cacheKey, entry, signal);
+}
+
+/**
+ * Warm the KPress render payload for *ctx* into the bounded render cache without
+ * mounting DOM. A click arriving while this request is in flight joins the same request.
+ *
+ * @param {{path?: string, raw?: unknown}} ctx
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{signal?: AbortSignal, includeToc?: "auto" | "on" | "off", workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner, wrapSource?: (text: string) => string}} [options]
+ * @returns {Promise<void>}
+ */
+export async function prefetchMarkdownRender(ctx, mb, options = {}) {
+  const signal = options.signal;
+  if (signal?.aborted) {
+    return;
+  }
+  const cacheKey = buildRenderCacheKey(ctx, mb, options);
+  if (!cacheKey) {
+    return;
+  }
+  const cache = renderCacheFor(mb);
+  if (getCachedRender(cache, cacheKey) || cache.inFlight.has(cacheKey)) {
+    return;
+  }
+  if (cache.activePrefetches >= MAX_CONCURRENT_PREFETCHES) {
+    return;
+  }
+  cache.activePrefetches += 1;
+  try {
+    await resolveRenderPayload(ctx, mb, options, {
+      cache,
+      cacheKey,
+      ensureAssets: false,
+      signal,
+    });
+  } catch (error) {
+    if (!mb.errors.isAbortError(error) && !signal?.aborted) {
+      // Best-effort hover prefetch: a real click will render and surface any error.
+    }
+  } finally {
+    cache.activePrefetches -= 1;
+  }
+}
+
 /** Shown when the optional wiki preprocessing step could not run. */
 const MARKDOWN_PREPROCESSING_UNAVAILABLE_DIAGNOSTIC = Object.freeze({
   code: "markdown-preprocessing-unavailable",
@@ -229,46 +810,15 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
         ctx.raw && typeof ctx.raw === "object"
           ? /** @type {Record<string, unknown>} */ (ctx.raw)
           : {};
-      let content = typeof raw.content === "string" ? raw.content : null;
-      if (raw.content_truncated === true || (options.wrapSource && content === null)) {
-        content = await mb.fetchCompleteText(ctx, { signal: controller.signal });
-      }
-      /** @type {Array<unknown>} */
-      const preparationDiagnostics = [];
-      let wiki = null;
-      if (content !== null && !options.wrapSource) {
-        // Wiki preprocessing is an enhancement. If the worker cannot load or
-        // fails, render the authored Markdown and say what is missing rather
-        // than replacing the whole document with an error.
-        try {
-          const prepared = await workerClient.run(
-            "prepare-primary",
-            Object.freeze({ source: content }),
-            { signal: controller.signal },
-          );
-          if (!isPrimaryPreparation(prepared)) {
-            throw new TypeError("Markdown worker returned an invalid primary preparation");
-          }
-          wiki = prepared;
-        } catch (error) {
-          if (mb.errors.isAbortError(error) || controller.signal.aborted) {
-            throw error;
-          }
-          preparationDiagnostics.push(MARKDOWN_PREPROCESSING_UNAVAILABLE_DIAGNOSTIC);
-        }
-      }
-      const rendered = await mb.fetchKpressRender(ctx, "rendered", {
-        dedupKey: `markdown-mount-${++mountSequence}`,
-        profile: "document",
-        includeToc: options.includeToc,
-        signal: controller.signal,
-        sourceText:
-          options.wrapSource && content !== null
-            ? options.wrapSource(content)
-            : wiki?.changed
-              ? wiki.source
-              : undefined,
-      });
+      const { preparationDiagnostics, rendered, wiki } = await resolveRenderPayload(
+        ctx,
+        mb,
+        options,
+        {
+          ensureAssets: true,
+          signal: controller.signal,
+        },
+      );
       if (disposed || controller.signal.aborted) {
         return;
       }
@@ -413,7 +963,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
   return Object.freeze({ dispose, ready });
 }
 
-/** @param {unknown} value */
+/** @param {unknown} value @returns {value is PrimaryPreparation} */
 function isPrimaryPreparation(value) {
   if (!value || typeof value !== "object") {
     return false;

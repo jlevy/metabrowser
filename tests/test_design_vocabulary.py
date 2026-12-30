@@ -744,7 +744,7 @@ def test_git_row_selection_avoids_full_collection_mutation() -> None:
     assert selection.index('"gitRevision:selectionFeedback"') < selection.index(
         '"gitRevision:rowAnchor"'
     )
-    render_row = git[git.index("function renderRow") : git.index("function renderRefBadges")]
+    render_row = git[git.index("function buildMountedRow") : git.index("function renderRefBadges")]
     assert 'element.addEventListener("focus"' not in render_row
     enter_handler = git[git.index('if (event.key === "Enter"') :][:250]
     assert "{ rowElement: row }" in enter_handler

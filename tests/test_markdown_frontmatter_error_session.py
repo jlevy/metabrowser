@@ -63,5 +63,8 @@ def test_a_front_matter_error_is_one_notice_and_not_a_diagnostic_row() -> None:
         "message",
         "The document contains extra prose.",
     ]
-    assert session["sentText"]["frontMatterAsWritten"] is True
-    assert session["sentText"]["headingAnchored"] is True
+    assert session["sentText"]["ordinaryUsesGet"] is True
+    assert session["sentText"]["trustedHeadingAnchoredInDom"] is True
+    assert session["sentText"]["inertHeadingAnchoredInDom"] is False
+    assert session["sentText"]["wikiFrontMatterAsWritten"] is True
+    assert session["sentText"]["wikiNoHeadingAnchorInSource"] is True

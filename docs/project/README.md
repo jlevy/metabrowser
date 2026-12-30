@@ -101,6 +101,10 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Instant navigation and smooth large-page scrolling](specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
+  five performance-loop phases eliminating duplicate Markdown uploads, Commits tab
+  waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page
+  scroll-jank defects, and `WKWebView` reveal and prewarm delays
 - [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
   approved plan (`mb-o1k5`, decisions `D1`–`D10` resolved) starting with Phase 0
   prerequisites (0A: eliminating inline status text such as `"Refreshing…"` with an

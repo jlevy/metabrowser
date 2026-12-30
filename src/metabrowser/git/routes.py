@@ -31,16 +31,21 @@ carries an entity tag, so a repeat answers from memory or with a 304.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import os
+import stat
 import time
+from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from metabrowser import event_log, server_timing
+from metabrowser import event_log, kpress_adapter, server_timing
 from metabrowser.content_errors import ContentUnavailableError, content_error_wire
+from metabrowser.diff.adapters import textconv
 from metabrowser.git.change_size import commit_size
 from metabrowser.git.detail import read_commit_detail
 from metabrowser.git.history import (
@@ -77,9 +82,16 @@ from metabrowser.git.pulse import (
 )
 from metabrowser.git.ref_state import owned_ref_state, ref_state
 from metabrowser.git.repo import RepoContext, repo_info, repo_info_for_refs
-from metabrowser.git.route_memo import GIT_ANSWERS, answer_tag, keep_answer, kept_answer
+from metabrowser.git.route_memo import (
+    GIT_ANSWERS,
+    GitAnswerMemo,
+    answer_tag,
+    keep_answer,
+    kept_answer,
+)
 from metabrowser.git.wire import GitRepoInfo, is_full_revision
 from metabrowser.http_caching import etag_headers, matches_if_none_match
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.repository_context import is_checkout_root
 from metabrowser.settings import (
     CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
@@ -97,6 +109,141 @@ from metabrowser.source import (
 )
 
 log = logging.getLogger(__name__)
+
+# Bounded server-side LRU memos for commit detail and commit Markdown responses.
+# Kept apart from GIT_ANSWERS so browsing commits never evicts refs/summary entries.
+COMMIT_DETAIL_ANSWERS = GitAnswerMemo(max_entries=200)
+COMMIT_MARKDOWN_ANSWERS = GitAnswerMemo(max_entries=200)
+register_root_callback(COMMIT_DETAIL_ANSWERS.clear)
+register_root_callback(COMMIT_MARKDOWN_ANSWERS.clear)
+
+
+def _memo_headers(key: tuple[str, ...], *, private: bool = False) -> dict[str, str]:
+    tag = answer_tag(key)
+    if private:
+        return {"ETag": tag, "Cache-Control": "private, no-cache"}
+    return etag_headers(tag)
+
+
+def _served_from_memo(
+    request: Request,
+    memo: GitAnswerMemo,
+    key: tuple[str, ...] | None,
+    *,
+    private: bool = False,
+) -> Response | None:
+    if key is None:
+        return None
+    body = memo.get(key)
+    if body is None:
+        return None
+    headers = _memo_headers(key, private=private)
+    if matches_if_none_match(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+def _keep_in_memo(
+    request: Request,
+    memo: GitAnswerMemo,
+    key: tuple[str, ...] | None,
+    payload: dict[str, object],
+    *,
+    private: bool = False,
+) -> Response:
+    if key is None:
+        return JSONResponse(payload)
+    body = bytes(JSONResponse(payload).body)
+    memo.put(key, body)
+    headers = _memo_headers(key, private=private)
+    if matches_if_none_match(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+_MAX_REPLACE_REFS_FOR_MEMO = 64
+
+
+def _local_replace_refs_token(location: GitLocation) -> str | None:
+    """Stat fingerprint of ``refs/replace`` and ``packed-refs`` on a local folder.
+
+    Returns ``""`` for store targets, a short digest for local folders whose
+    replace-ref state can be boundedly statted, or ``None`` (uncacheable) when
+    ``refs/replace`` cannot be resolved or exceeds ``_MAX_REPLACE_REFS_FOR_MEMO``.
+    """
+    if location.target is not None:
+        return ""
+    dirs = textconv.git_dirs_for(location)
+    if dirs is None:
+        return None
+    common, _worktree = dirs
+    replace_dir = common / "refs" / "replace"
+    paths: list[Path] = [common / "packed-refs", replace_dir]
+    if replace_dir.exists():
+        if not replace_dir.is_dir():
+            return None
+        try:
+            children = sorted(replace_dir.iterdir())
+        except OSError:
+            return None
+        if len(children) > _MAX_REPLACE_REFS_FOR_MEMO:
+            return None
+        for child in children:
+            try:
+                st = os.stat(child)
+            except OSError:
+                return None
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            paths.append(child)
+    digest = hashlib.blake2b(digest_size=8)
+    for path in paths:
+        digest.update(os.fsencode(path))
+        try:
+            st = os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            digest.update(b"=!\0")
+        except OSError:
+            return None
+        else:
+            digest.update(
+                f"={st.st_mode}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}\0".encode()
+            )
+    return digest.hexdigest()
+
+
+async def _warm_refs(location: GitLocation, head_ref: str | None, state: str) -> None:
+    key = ("refs", location.identity, head_ref or "", state)
+    if GIT_ANSWERS.get(key) is not None:
+        return
+    refs = await read_refs(location, head_ref=head_ref)
+    GIT_ANSWERS.put(key, bytes(JSONResponse({"is_repo": True, "refs": refs}).body))
+
+
+async def _warm_summary(location: GitLocation, state: str) -> None:
+    key = ("summary", location.identity, "default", state)
+    if GIT_ANSWERS.get(key) is not None:
+        return
+    scope = await current_history_scope(location, wants_all=False, state=state)
+    commit_count, first_commit_at = await read_history_summary(location, revisions=scope.arguments)
+    GIT_ANSWERS.put(
+        key,
+        bytes(
+            JSONResponse(
+                {
+                    "is_repo": True,
+                    "commit_count": commit_count,
+                    "first_commit_at": first_commit_at,
+                }
+            ).body
+        ),
+    )
+
+
+async def _warm_textconv(location: GitLocation) -> None:
+    from metabrowser.diff.adapters.textconv import textconv_answer
+
+    await textconv_answer(location)
 
 
 def session_git_location() -> GitLocation:
@@ -1040,6 +1187,16 @@ async def prepare_initial_history() -> None:
             span.note_failure(type(exc).__name__)
         else:
             span.set(prepared=prepared)
+            if prepared:
+                state = await ref_state(location)
+                fast_tasks = [_warm_textconv(location)]
+                if state is not None:
+                    fast_tasks.append(_warm_refs(location, context.head["ref"], state))
+                await asyncio.gather(*fast_tasks, return_exceptions=True)
+                # Run full-graph summary warming after fast refs/textconv warming so it
+                # does not compete for disk I/O and Git subprocess slots on startup.
+                if state is not None:
+                    await asyncio.gather(_warm_summary(location, state), return_exceptions=True)
 
 
 async def prepare_initial_pulse(app: Any = None) -> None:
@@ -1319,11 +1476,15 @@ async def api_git_log(request: Request) -> Response:
     return JSONResponse(dict(page), headers=headers)
 
 
-async def api_git_commit(request: Request) -> JSONResponse:
+async def api_git_commit(request: Request) -> Response:
     """``GET /api/git/commit/{revision}`` — one commit's message and files.
 
     Backs both the hover card and the detail view, so it is called far
     more often than the other routes; the browser caches its responses.
+
+    Kept under the repository's ref state: ``git show --decorate=full``
+    includes branch and tag decorations, and shallow/graft boundaries can
+    change a commit's stats, so the cached answer moves whenever refs do.
     """
     revision = request.path_params.get("revision", "")
     if not isinstance(revision, str) or not is_full_revision(revision):
@@ -1344,6 +1505,12 @@ async def api_git_commit(request: Request) -> JSONResponse:
     if context is None:
         return JSONResponse(_negative_payload(info))
 
+    state = await ref_state(location)
+    key = None if state is None else ("commit", location.identity, state, revision)
+    kept = _served_from_memo(request, COMMIT_DETAIL_ANSWERS, key)
+    if kept is not None:
+        return kept
+
     try:
         detail = await read_commit_detail(context, revision)
     except GitError as exc:
@@ -1358,14 +1525,19 @@ async def api_git_commit(request: Request) -> JSONResponse:
             {"error": "unknown revision", "code": "commit_not_found"}, status_code=404
         )
 
-    return JSONResponse(dict(detail))
+    return _keep_in_memo(request, COMMIT_DETAIL_ANSWERS, key, dict(detail))
 
 
-async def api_git_commit_markdown(request: Request) -> JSONResponse:
+async def api_git_commit_markdown(request: Request) -> Response:
     """``GET /api/git/commit-markdown/{revision}`` -- a commit message's body as Markdown.
 
     The commit page asks for it beside ``/api/git/commit/{revision}``, which keeps the
     message as written; :mod:`metabrowser.git.message` says how a body is rendered.
+
+    A full commit OID's message is immutable in Git (modulo local ``refs/replace``), so
+    successful renders are kept in a bounded LRU keyed by repository identity, revision,
+    KPress asset prefix, and local replace-ref state, and answered with a build-scoped
+    ETag and ``Cache-Control: private, no-cache`` so upgrades and root switches revalidate.
     """
     revision = request.path_params.get("revision", "")
     if not isinstance(revision, str) or not is_full_revision(revision):
@@ -1383,6 +1555,23 @@ async def api_git_commit_markdown(request: Request) -> JSONResponse:
     if context is None:
         return JSONResponse(_negative_payload(info))
 
+    repo_key = str(location.target.git_dir) if location.target is not None else location.identity
+    replace_token = await asyncio.to_thread(_local_replace_refs_token, location)
+    key = (
+        None
+        if replace_token is None
+        else (
+            "commit-markdown",
+            repo_key,
+            revision,
+            kpress_adapter.kpress_asset_url_prefix(),
+            replace_token,
+        )
+    )
+    kept = _served_from_memo(request, COMMIT_MARKDOWN_ANSWERS, key, private=True)
+    if kept is not None:
+        return kept
+
     try:
         message = await read_commit_message(context.command_location(), revision)
     except GitError as exc:
@@ -1393,7 +1582,9 @@ async def api_git_commit_markdown(request: Request) -> JSONResponse:
             {"error": "unknown revision", "code": "commit_not_found"}, status_code=404
         )
     status, payload = await render_commit_body(message, revision)
-    return JSONResponse(payload, status_code=status)
+    if status != 200:
+        return JSONResponse(payload, status_code=status)
+    return _keep_in_memo(request, COMMIT_MARKDOWN_ANSWERS, key, payload, private=True)
 
 
 async def api_git_commit_size(request: Request) -> JSONResponse:
@@ -1466,6 +1657,8 @@ GIT_ROUTES: list[Route] = [
 
 
 __all__ = [
+    "COMMIT_DETAIL_ANSWERS",
+    "COMMIT_MARKDOWN_ANSWERS",
     "GIT_ROUTES",
     "api_git_commit",
     "api_git_commit_markdown",

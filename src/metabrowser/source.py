@@ -223,6 +223,7 @@ class ContentRef:
     stored_size: int | None
     reader: ContentReader = field(repr=False, compare=False)
     lease: SourceLease | None = field(default=None, repr=False, compare=False)
+    storage_tag: str = field(default="", repr=False, compare=False)
 
 
 class ContentSource(Protocol):
@@ -368,6 +369,10 @@ def _fingerprint_and_size(path: Path) -> tuple[str, int]:
     return _filesystem_fingerprint(path.name, status), status.st_size
 
 
+def _filesystem_storage_tag(path: Path, status: os.stat_result) -> str:
+    return f"{path}\0{status.st_dev}:{status.st_ino}:{status.st_ctime_ns}"
+
+
 def _filesystem_fingerprint(name: str, status: os.stat_result) -> str:
     try:
         name.encode()
@@ -418,7 +423,10 @@ class FilesystemContentSource:
             return None
         artifact = ArtifactPath(handle.path)
         try:
-            fingerprint, stored_size = _fingerprint_and_size(handle.path)
+            status = handle.path.stat()
+            fingerprint = _filesystem_fingerprint(handle.path.name, status)
+            stored_size = status.st_size
+            storage_tag = _filesystem_storage_tag(handle.path, status)
         except OSError:
             # Unlinked or replaced between the resolve and the hash. There is
             # nothing readable at this identity after all.
@@ -429,6 +437,7 @@ class FilesystemContentSource:
             fingerprint=fingerprint,
             stored_size=stored_size,
             reader=_FilesystemContentReader(artifact),
+            storage_tag=storage_tag,
         )
 
     def _open_container(
