@@ -36,6 +36,18 @@ $ node tests/dom/code-analysis-viz-session.js
       "src/util.py"
     ]
   },
+  "karyotype": {
+    "tracks": 1,
+    "bands": 6,
+    "default_file": "src/core.py",
+    "default_symbols": 2,
+    "symbol_hit": {
+      "served_path": "src/core.py",
+      "name": "Engine",
+      "fragment": "L3-L48"
+    },
+    "non_graph_tracks": 1
+  },
   "plate_host": {
     "active_backing": [
       1520,

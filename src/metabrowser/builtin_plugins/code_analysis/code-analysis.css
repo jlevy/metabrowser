@@ -14,6 +14,11 @@
   --ca-viz-contour: oklch(55% 0.11 235);
   --ca-viz-upstream: oklch(50% 0.14 158);
   --ca-viz-downstream: oklch(52% 0.15 248);
+  --ca-dna-type: oklch(52% 0.16 285);
+  --ca-dna-fn: oklch(50% 0.15 240);
+  --ca-dna-method: oklch(48% 0.13 175);
+  --ca-dna-const: oklch(56% 0.14 75);
+  --ca-dna-other: oklch(52% 0.13 335);
 }
 
 html[data-theme="dark"] {
@@ -28,6 +33,11 @@ html[data-theme="dark"] {
   --ca-viz-contour: oklch(68% 0.1 235);
   --ca-viz-upstream: oklch(74% 0.14 158);
   --ca-viz-downstream: oklch(74% 0.14 245);
+  --ca-dna-type: oklch(76% 0.14 285);
+  --ca-dna-fn: oklch(74% 0.14 240);
+  --ca-dna-method: oklch(75% 0.13 175);
+  --ca-dna-const: oklch(78% 0.13 78);
+  --ca-dna-other: oklch(72% 0.11 335);
 }
 
 .folder-code-analysis-host .ca-root {

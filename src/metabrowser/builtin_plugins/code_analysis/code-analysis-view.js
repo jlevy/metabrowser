@@ -214,15 +214,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     if (!mb?.navigation?.open) {
       return;
     }
-    /** @type {Record<string, unknown>} */
-    const target = { path: servedPath };
     if (navOpts?.line) {
-      target.line = navOpts.line;
-      if (navOpts.endLine && navOpts.endLine >= navOpts.line) {
-        target.endLine = navOpts.endLine;
-      }
+      const fragment =
+        navOpts.endLine && navOpts.endLine > navOpts.line
+          ? `L${navOpts.line}-L${navOpts.endLine}`
+          : `L${navOpts.line}`;
+      void mb.navigation.open({ path: servedPath, fragment }, { viewId: "source" });
+      return;
     }
-    void mb.navigation.open(/** @type {any} */ (target));
+    void mb.navigation.open({ path: servedPath });
   }
 
   /** @type {ReturnType<CodeAnalysisVizBridge["mount"]> | null} */

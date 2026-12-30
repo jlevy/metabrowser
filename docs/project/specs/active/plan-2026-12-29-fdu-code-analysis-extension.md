@@ -522,7 +522,7 @@ implementation beads under epic `mb-szim`:
 
 ### Phase 1: Plugin Availability Framework, Shared Tool Diagnostics, macOS Thin UI, and FDU Backend
 
-- [ ] **Stage 1.1 — Plugin Availability Framework, Shared External-Tool Helpers,
+- [x] **Stage 1.1 — Plugin Availability Framework, Shared External-Tool Helpers,
   Folder-Tab Seams, and macOS Thin UI** (`mb-l97b`, `mb-6kqz`, `mb-ju3i`, `mb-w6kf`):
   - Declarative `[plugin] availability = "module:callable"` in
     `plugin_loader/manifest.py`, `PluginAvailability` / `DisabledPlugin` in
@@ -540,7 +540,7 @@ implementation beads under epic `mb-szim`:
     `PluginInventory.swift` (`enabled`, `availability_summary`, `remedy`),
     `PluginsPane.swift` thin disabled-row badge and copyable remedy action, Swift unit
     tests, and `tests/golden/app-contract.txt` (`mb-w6kf`).
-- [ ] **Stage 1.2 — `fdu` Discovery, `code_analysis` Self-Disable Wiring,
+- [x] **Stage 1.2 — `fdu` Discovery, `code_analysis` Self-Disable Wiring,
   `metab doctor`, and macOS `ToolPaths`** (`mb-ricc`):
   - Add `builtin_plugins/code_analysis/` (`manifest.toml` declaring `availability`,
     `fdu_status.py` reusing `tool_install` helpers with `FDU_MINIMUM = (0, 8, 0)`,
@@ -552,7 +552,7 @@ implementation beads under epic `mb-szim`:
     `tests/fixtures/github-status/`), update `tests/golden/cli-doctor.tryscript.md` and
     `tests/golden/app-contract.txt`, and verify graceful self-disable when `fdu` is
     absent or below `0.8.0` and automatic enable when `fdu >= 0.8.0` is present.
-- [ ] **Stage 1.3 — `fdu.report/14` and `fdu.graph/1` Runners, Streaming Graph
+- [x] **Stage 1.3 — `fdu.report/14` and `fdu.graph/1` Runners, Streaming Graph
   Aggregator, and Parity Goldens** (`mb-0siw`):
   - Implement `fdu_runner.py` (metrics report + `0.8.1` clean-subtree graph batching +
     capability-probed `--ignored=exclude` fast path + 64-bit integer normalization),
@@ -566,19 +566,19 @@ implementation beads under epic `mb-szim`:
 
 ### Phase 2: Code Tab, Complete FDU Tables, and `vizz` Visualizations
 
-- [ ] **Stage 2.1 — Code Tab Shell and Complete FDU Breakdown Tables** (`mb-nonl`):
+- [x] **Stage 2.1 — Code Tab Shell and Complete FDU Breakdown Tables** (`mb-nonl`):
   Implement lazy-loaded `code-analysis-model.js`, `code-analysis-view.js` (with
   `MetabrowserSurfaceStore` `suspend()`/`resume()`/`dispose()`), and OKLCH `styles.css`
   covering controls (defaulting to `ignored=exclude`), live `onInventoryChange` refresh,
   KPI ribbon, all 11 FDU breakdown views, click-to-open navigation, and browserless DOM
   golden.
-- [ ] **Stage 2.2 — Canvas2D Plate Host, Complexity Terrain, and Bow-Tie Dependency
+- [x] **Stage 2.2 — Canvas2D Plate Host, Complexity Terrain, and Bow-Tie Dependency
   Well** (`mb-ikep`): Implement `plate-host.js` (2-stage memoized Canvas2D, DPR,
   `ResizeObserver`, `suspend()`/`resume()`/`dispose()`, reduced motion, calm tooltips),
   `terrain-layout.js`, and `bowtie-layout.js` with cross-filtering, blast-radius
   tracing, SCC cycle callouts, empty-state degradation, and browserless layout/hit-test
   goldens.
-- [ ] **Stage 2.3 — Codebase Karyotype and Symbol Micro-Locus Browser, Chrome
+- [x] **Stage 2.3 — Codebase Karyotype and Symbol Micro-Locus Browser, Chrome
   Verification, and Docs** (`mb-fx18`, `mb-8iwy`): Implement `karyotype-layout.js` with
   click-to-`#Lstart-Lend` Source navigation (`mb-fx18`), focused paint-exempt Chrome
   verification (light/dark OKLCH parity, DPR canvases, surface retention switch, lazy

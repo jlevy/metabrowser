@@ -29,6 +29,7 @@ See the [app release notes](../apps/macos/README.md#release-notes) for the chang
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
 | Read local Git history or clone public repositories | Git |
 | Open private GitHub URLs or fetch pull-request data | Git and GitHub CLI (`gh`), signed in with access, as [Git and GitHub Setup](#git-and-github-setup) describes |
+| Inspect source-line metrics and code-structure graphs in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
 
@@ -246,6 +247,25 @@ If a command is not found, install it or put it on `PATH` in the terminal that s
 Metabrowser.
 If `gh auth status` reports a connection failure, restore the network first;
 signing in again does not fix it.
+
+## Code Analysis Setup (`fdu`)
+
+The built-in `code-analysis` plugin powers the folder **Code** tab (`E`) by running
+[`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH`. Installing Metabrowser
+does not install `fdu`. When `fdu` is missing or older than `0.8.0`, the plugin disables
+itself cleanly at discovery time, `metab plugins list` shows its status as `off` with a
+remedy, and `metab doctor` reports an informational `fdu` row without blocking browsing.
+
+Install `fdu` with Homebrew, Cargo, or uv:
+
+```shell
+brew install jlevy/tap/fdu
+# or: cargo install fdu
+# or: uv tool install fdu
+```
+
+Run `metab doctor` (or **Help > Check Setup…** in the Mac app) after installing to
+verify that `fdu` is found and `code-analysis` is active.
 
 Cached repositories and pull requests need macOS or Linux and a filesystem that keeps
 Unix ownership and permissions; native Windows is not supported.

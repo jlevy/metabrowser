@@ -11,6 +11,13 @@ import {
   paintBowtieBase,
   paintBowtieOverlay,
 } from "./bowtie-layout.js";
+import {
+  computeKaryotypeLayout,
+  hitTestKaryotype,
+  karyotypeTooltipHtml,
+  paintKaryotypeBase,
+  paintKaryotypeOverlay,
+} from "./karyotype-layout.js";
 import { createPlateHost } from "./plate-host.js";
 import {
   computeTerrainLayout,
@@ -44,6 +51,18 @@ const BOWTIE_PLATE = Object.freeze({
   tooltipHtml: bowtieTooltipHtml,
 });
 
+/** @type {import("./plate-host.js").CodeAnalysisPlate} */
+const KARYOTYPE_PLATE = Object.freeze({
+  id: "karyotype",
+  title: "Codebase Karyotype & Symbol Micro-Locus Browser",
+  height: 440,
+  computeLayout: (data, dims) => computeKaryotypeLayout(data.report, data.graph, data.state, dims),
+  paintBase: paintKaryotypeBase,
+  paintOverlay: paintKaryotypeOverlay,
+  hitTest: hitTestKaryotype,
+  tooltipHtml: karyotypeTooltipHtml,
+});
+
 /** @type {ReadonlyArray<{ value: import("./code-analysis-model.js").VizMode, label: string, caption: string, plate: import("./plate-host.js").CodeAnalysisPlate }>} */
 export const VIZ_PLATES = Object.freeze([
   Object.freeze({
@@ -59,6 +78,13 @@ export const VIZ_PLATES = Object.freeze([
     caption:
       "Entry consumers, Core nucleus and cycles, and Bedrock foundations — hover to trace blast radius.",
     plate: BOWTIE_PLATE,
+  }),
+  Object.freeze({
+    value: "karyotype",
+    label: "Karyotype",
+    caption:
+      "Subdirectory chromosome tracks with Symbol-DNA barcodes — click any Micro-Locus symbol to open its lines in Source.",
+    plate: KARYOTYPE_PLATE,
   }),
 ]);
 
