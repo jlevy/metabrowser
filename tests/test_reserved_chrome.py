@@ -406,11 +406,16 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     css = _github_css()
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
     assert "placeChildren(titleRow, [title, stackColumn, counterpartSlot]);" in page
+    title_row = _rule(css, ".github-pull-title-row")
+    assert "position: relative;" in title_row
+    assert "minmax(min(100%, 7.5rem), 1fr)" in title_row
+    assert "grid-auto-columns: minmax(0, auto);" in title_row
     stacks = _rule(css, ".github-pull-stacks")
-    assert "display: inline-block;" in stacks and "min-width: 0;" in stacks
-    assert "font-size: var(--page-title-font-size);" in stacks
+    assert "display: flex;" in stacks and "min-width: 0;" in stacks
+    assert (
+        "block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));" in stacks
+    )
     assert "display: none;" in _rule(css, ".github-pull-stacks[hidden]")
-    assert 'content: "\\200b";' in _rule(css, ".github-pull-stacks::before")
     trigger = _rule(css, ".github-pull-stack-trigger")
     assert "block-size: var(--view-header-counterpart-height);" in trigger
     trigger_icon = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-icon")
@@ -422,10 +427,9 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     assert "flex: 1 1 0;" in lead and "max-width: max-content;" in lead
     position = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-position")
     assert "min-width: 0;" in position and "text-overflow: ellipsis;" in position
-    # The title row positions the stack's menu, which hangs from the row's right end.
-    assert "position: relative;" in _rule(css, ".github-pull-title-row")
     menu = _rule(css, ".github-pull-stack-menu")
     assert "inset-inline-end: 0;" in menu and "inset-inline-start" not in menu
+    assert "var(--view-header-counterpart-height)" in menu
 
 
 def test_the_freshness_note_ends_the_authors_row_in_a_slot_of_its_widest_age() -> None:

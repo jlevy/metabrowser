@@ -49,17 +49,19 @@
 .github-detail-eyebrow {
   flex: none;
 }
-/* The title and, on line 1 beside the upper-right number, View on GitHub (docs/design-system.md,
-   "View on GitHub"). The implicit second column appears only when `.view-header-end` is shown,
-   so a page with no counterpart leaves zero trailing gap and keeps `#N` flush on the content edge.
-   `align-items: start` locks `#N` and `.view-header-end` to line 1 (upper-right) across single-
-   and two-line titles, matching every PR and Issue row across nav, overview, and activity (`mb-2zu1`). */
+/* The title and, on line 1 beside the upper-right number, optional stack button(s) and View
+   on GitHub (docs/design-system.md, "View on GitHub"). Column 1 keeps a readable floor
+   (`7.5rem`) so a single stack chip stays whole at 320 px while two named stack buttons
+   beside View on GitHub shrink inside their `minmax(0, auto)` track without collapsing the
+   title, overlapping `#N`, or pushing `.view-header-end` past the header edge
+   (`mb-wzpf`). `align-items: start` locks `#N`, `.github-pull-stacks`, and
+   `.view-header-end` to line 1 across single- and two-line titles (`mb-2zu1`, `mb-wzpf`). */
 .github-pull-title-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(min(100%, 7.5rem), 1fr);
   grid-auto-flow: column;
-  grid-auto-columns: auto;
+  grid-auto-columns: minmax(0, auto);
   align-items: start;
   column-gap: 8px;
 }
@@ -76,21 +78,19 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
-/* Anchor the split button to line 1's x-height centerline via a title-font zero-width
-   strut and `vertical-align: middle`, matching `.view-header-title-group` across Clean and
-   System fonts with no hardcoded line-height pixel arithmetic. */
+/* Center View on GitHub on line 1's box (`--page-title-font-size * --page-title-line-height`),
+   sharing exact 0.00 px vertical parity with `.github-pull-stacks` across fonts and browsers. */
 .github-pull-title-row > .view-header-end {
-  display: inline-block;
-  block-size: auto;
-  font-size: var(--page-title-font-size);
-  line-height: var(--page-title-line-height);
+  display: inline-flex;
+  align-items: center;
+  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
   white-space: nowrap;
 }
-.github-pull-title-row > .view-header-end::before {
-  content: "\200b";
+.github-pull-title-row > .view-header-end:empty:not([data-counterpart]),
+.github-pull-title-row > .view-header-end[data-counterpart-state="none"]:empty {
+  display: none;
 }
 .github-pull-title-row > .view-header-end > .counterpart {
-  vertical-align: middle;
   font-size: var(--body-font-size);
   line-height: normal;
 }
@@ -166,13 +166,12 @@
   align-self: start;
   white-space: nowrap;
 }
-/* Tier 2 (Who opened & when): one line uniting the actor sentence, ages, comment tally,
-   optional freshness/hold note, and right-aligned stack chip (or chip-height strut so a
-   late stack chip causes zero layout shift). Positions the stack popover menu at its end.
-   In a narrow row, routine notes leave first (whole or gone), then ages ellipsize while
-   the comment tally stays whole, then the action gives way before the author identity. */
+/* Tier 2 (Who opened & when): one line uniting the actor sentence, ages, optional
+   freshness/hold note, and a hidden `--badge-height` row strut so cold and settled rows
+   keep one uniform envelope across PR, Issue, and Stack headers. In a narrow row, routine
+   notes leave first (whole or gone), then ages ellipsize, then the action gives way before
+   the author identity. */
 .github-pull-meta {
-  position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1819,43 +1818,34 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Optional membership has its slot at the right end of the row of ages (mb-646g), its end
-   under the end of the title's number (mb-dwha): its chip, which arrives from its own
-   /stacks answer, lands in the row's empty end and moves nothing. Nothing follows it: the
-   page's Refresh once held a slot there and kept the chip a Refresh's width short of the
-   number (mb-ablv). The ages keep their start; where the row has no room left for the chip,
-   they are cut short at their end, as at a narrow pane, Browse code following it, and the
-   row never takes a second line. The menu hangs
-   from the end of that row, so it fits a narrow pane as well as a wide one. On the author's
-   row a line below (mb-cf0l), the chip stood apart from the state and ages it belongs
-   with. */
 /* Stack buttons sit on line 1 beside View on GitHub (`.github-pull-title-row`), matching
-   `.view-header-end`'s title-font zero-width strut + `vertical-align: middle` so both
-   24 px pill buttons (`--view-header-counterpart-height`) and their 16 px icons
-   (`--counterpart-icon-size`) share the exact same centerline (`mb-wzpf`). Hidden when the
-   PR is not in a stack so non-stacked PRs leave zero gap before View on GitHub. */
+   `.view-header-end`'s line-1 box (`--page-title-font-size * --page-title-line-height`)
+   and centering so both 24 px pill buttons (`--view-header-counterpart-height`) and their
+   16 px icons (`--counterpart-icon-size`) share an exact centerline (`mb-wzpf`). Flex
+   layout lets multi-stack buttons shrink inside their `minmax(0, auto)` grid track on
+   narrow panes instead of collapsing the title or overlapping `#N` (`mb-wzpf`).
+   Hidden when the PR is not in a stack so non-stacked PRs leave zero gap. */
 .github-pull-stacks {
-  display: inline-block;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--chip-cluster-gap);
   min-width: 0;
-  font-size: var(--page-title-font-size);
-  line-height: var(--page-title-line-height);
+  max-width: 100%;
+  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
   white-space: nowrap;
 }
 .github-pull-stacks[hidden] {
   display: none;
 }
-.github-pull-stacks::before {
-  content: "\200b";
-}
 .github-pull-stack-disclosure {
   position: static;
   display: inline-flex;
-  vertical-align: middle;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--body-font-size);
   line-height: normal;
-}
-.github-pull-stacks > .github-pull-stack-disclosure + .github-pull-stack-disclosure {
-  margin-inline-start: var(--chip-cluster-gap);
 }
 .github-pull-stack-trigger {
   display: inline-flex;
@@ -1901,7 +1891,19 @@
 }
 .github-pull-stack-menu {
   position: absolute;
-  inset-block-start: calc(100% + 4px);
+  /* Anchor 4 px beneath line 1's 24 px Stack trigger rather than `100%` of
+     `.github-pull-title-row`, which grows to two lines on wrapped or cold-held titles
+     (`mb-wzpf`). Keeps `inset-inline-end: 0` against `.github-pull-title-row`
+     so the 32 rem menu still fits inside narrow panes. */
+  inset-block-start: calc(
+    (
+      var(--page-title-font-size) *
+      var(--page-title-line-height) +
+      var(--view-header-counterpart-height)
+    ) /
+    2 +
+    4px
+  );
   inset-inline-end: 0;
   width: 32rem;
   max-width: calc(100cqw - 2 * var(--content-padding-x));

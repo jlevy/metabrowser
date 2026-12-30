@@ -538,6 +538,8 @@ const MEASURE = `async (name, change, tab, width) => {
       triggerHeights: triggerBoxes.map((b) => r(b.height)),
       iconWidths: iconBoxes.map((b) => r(b.width)),
       overlap: r(box(titleEl).right - box(column).left),
+      numberOverlap: r(numberEnd - box(column).left),
+      titleTextWidth: r(box(titleEl.querySelector(".github-pull-title-text")).width),
       contentEnd: r(contentEnd),
       ends,
       chipWidth: r(box(column).width),
@@ -1577,6 +1579,13 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
   const stackTriggerBox = box(stackTriggerEl);
   const stackIconBox = box(stackTriggerEl.querySelector("svg"));
   const cpBoxWithStack = box(group);
+  // Open the menu directly inside .github-pull-title-row to verify it stays ~4 px below line 1's
+  // trigger even on wrapped 2-line titles (mb-wzpf).
+  stackMenu.element.open = true;
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const openMenuEl = stackMenu.element.querySelector(".github-pull-stack-menu");
+  const menuGap = openMenuEl ? round(box(openMenuEl).top - stackTriggerBox.bottom) : null;
+  stackMenu.element.open = false;
   const stackParity = {
     height: round(stackTriggerBox.height),
     topDelta: round(stackTriggerBox.top - cpBoxWithStack.top),
@@ -1586,15 +1595,42 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
     ),
     iconWidth: round(stackIconBox.width),
     gapToCounterpart: round(cpBoxWithStack.left - stackTriggerBox.right),
+    menuGap,
     paneScrolls: pane.scrollWidth > pane.clientWidth,
   };
   stackMenu.dispose();
+  // Also probe two named stack buttons beside View on GitHub so narrow panes (360 px) keep a
+  // readable title with zero #N overlap onto the first stack button (mb-wzpf).
+  const twoMenus = [
+    { number: 286, pulls: [body.number - 3, body.number - 2, body.number - 1, body.number] },
+    { number: 300, pulls: [body.number - 1, body.number] },
+  ].map((stack) =>
+    page.createStackMenu(stack, body.number, {
+      link: () => document.createElement("a"),
+      icon: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      currentTitle: "",
+      named: true,
+      titleNodes: mb.titleNodes,
+      shortCommit: mb.shortCommit,
+      onOpen() {},
+      menus: mb.menus,
+    }),
+  );
+  stackSlot.replaceChildren(...twoMenus.map((m) => m.element));
+  const twoStackLayout = {
+    numberOverlap: round(box(title.querySelector(".github-pull-number")).right - box(stackSlot).left),
+    titleTextWidth: round(box(title.querySelector(".github-pull-title-text")).width),
+    gapToCounterpart: round(box(group).left - box(stackSlot).right),
+    paneScrolls: pane.scrollWidth > pane.clientWidth,
+  };
+  for (const m of twoMenus) m.dispose();
   stackSlot.replaceChildren();
   stackSlot.hidden = true;
   return {
     heldTop,
     stackHiddenBefore,
     stackParity,
+    twoStackLayout,
     button: {
       top: round(placed.top - at.top),
       end: round(at.right - placed.right),
@@ -2364,15 +2400,21 @@ async function main() {
                 JSON.stringify(chip),
               );
               check(
-                `${where}: the stack button and title do not overlap`,
-                chip.overlap <= 0.5,
-                String(chip.overlap),
+                `${where}: the stack button and title/#N do not overlap and title text stays readable`,
+                chip.overlap <= 0.5 && chip.numberOverlap <= 0.5 && chip.titleTextWidth >= 20,
+                JSON.stringify({
+                  overlap: chip.overlap,
+                  numberOverlap: chip.numberOverlap,
+                  titleTextWidth: chip.titleTextWidth,
+                }),
               );
-              check(
-                `${where}: a chip's position stays whole`,
-                !chip.positionCut,
-                JSON.stringify(chip),
-              );
+              if (chip.chips === 1 || width >= 560) {
+                check(
+                  `${where}: a chip's position stays whole`,
+                  !chip.positionCut,
+                  JSON.stringify(chip),
+                );
+              }
               check(
                 `${where}: the stack menu's heading starts on its rows' inset`,
                 shape.chipMoves.headingInset !== null &&
@@ -3017,13 +3059,16 @@ async function main() {
                 JSON.stringify({ heldTop: read.heldTop, top: button.top }),
               );
               check(
-                `${where}: the line-1 stack button matches View on GitHub's 24 px height, 16 px icon, and centerline`,
+                `${where}: the line-1 stack button matches View on GitHub's 24 px height, 16 px icon, centerline, and ~4 px menu gap`,
                 read.stackHiddenBefore === true &&
                   near(read.stackParity.height, button.height) &&
                   near(read.stackParity.topDelta, 0) &&
                   near(read.stackParity.midDelta, 0) &&
                   near(read.stackParity.iconWidth, tokens.markSize) &&
                   read.stackParity.gapToCounterpart >= 6 &&
+                  read.stackParity.menuGap !== null &&
+                  read.stackParity.menuGap >= 2 &&
+                  read.stackParity.menuGap <= 8 &&
                   !read.stackParity.paneScrolls,
                 JSON.stringify({
                   stackHiddenBefore: read.stackHiddenBefore,
@@ -3031,6 +3076,14 @@ async function main() {
                   button,
                   tokens,
                 }),
+              );
+              check(
+                `${where}: two named stack buttons beside View on GitHub keep readable title text and never overlap #N`,
+                read.twoStackLayout.numberOverlap <= 0.5 &&
+                  read.twoStackLayout.titleTextWidth >= 20 &&
+                  read.twoStackLayout.gapToCounterpart >= 6 &&
+                  !read.twoStackLayout.paneScrolls,
+                JSON.stringify(read.twoStackLayout),
               );
               widths.add(button.width);
               const key = `${width} ${theme}`;

@@ -1109,8 +1109,9 @@ icon_catalog:
       stack position pill, another stack a member is in, and a link card’s stack'
     defined_in:
     - static/plugin-sdk-views.js
-    ink: '`--muted` on a row, the button’s text ink on the stack button and Activity stack
-      pill, the tooltip’s muted ink in a link card'
+    ink: '`--muted` on a row, `--status-success-text` on `stack-opened` and `--status-merged-text`
+      on `stack-merged` Activity/Overview events, the button’s text ink on the stack button
+      and Activity stack pill, and the tooltip’s muted ink in a link card'
     size: '`--counterpart-icon-size` on the PR page stack button; `--icon-glyph` on rows
       and Activity stack pills; the text’s `1em` in a stack title or member’s place'
     usages:

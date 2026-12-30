@@ -314,13 +314,16 @@
   cursor: pointer;
   transition:
     background var(--transition-fast),
-    border-color var(--transition-fast);
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 .folder-activity-stack-pill[hidden] {
   display: none;
 }
 .folder-activity-stack-pill:hover {
   background: var(--hover-bg);
+  border-color: var(--link);
+  color: var(--link);
 }
 .folder-activity-stack-icon {
   display: inline-flex;

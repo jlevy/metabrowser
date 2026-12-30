@@ -839,7 +839,7 @@ a pull request, and a commit.
 | Part | A file | A folder | A pull request | A commit |
 | --- | --- | --- | --- | --- |
 | 1. Eyebrow | Up, the address of the folder that holds it, and Copy path | Up, and the address of its parent; at the served root, the directory that holds the root | Only where it says something the rows under it do not (planned) | The same (planned) |
-| 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The commit icon, its subject (planned) |
+| 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The vertical commit icon (`gitCommitVertical`) and its subject |
 | 3. Metadata | Its badges, size, and age, after its name | Its size, file count, and age, after its name | Its author line, branches, and ages, lines under the title ([Page Headers](#page-headers)) | Its author, revision, and age, lines under the title ([Page Headers](#page-headers)) |
 | 4. Tab bar | Its views: Document, Source, and so on | Overview and Treemap | Guided Review when present, then Conversation, Docs, Changes, and Checks | None |
 | The title’s button | [View on GitHub](#view-on-github) | The same | The same, after its number | The same |
@@ -914,10 +914,11 @@ holds one control, the title’s button.
 The header has no print button ([Print](#print)).
 
 **The title’s button** is the page’s [View on GitHub](#view-on-github), directly after
-the name it opens: after the last letter of a file’s, a folder’s, or a commit’s title,
-wherever its last line ends, and after the number on a pull request’s and a stack’s. Its
-slot, `.view-header-end`, has one height, `--view-header-counterpart-height`, whatever
-it holds. On a page whose repository is on github.com the slot is marked
+the name it opens: after the last letter of a file’s or a folder’s title, wherever its
+last line ends, and right-aligned on line 1 beside the subject on a commit’s page or
+beside `#number` (and any stack button) on a pull request’s, an issue’s, and a stack’s.
+Its slot, `.view-header-end`, has one height, `--view-header-counterpart-height`,
+whatever it holds. On a page whose repository is on github.com the slot is marked
 `data-counterpart` before the server has answered, and holds the button’s width,
 `--view-header-counterpart-width` in `static/styles.css`, from first paint, so the
 button arriving moves nothing after it.
@@ -1052,10 +1053,10 @@ Pull request, issue, and stack headers follow one five-tier information hierarch
    any stack selector button (on stacked pull requests, sized to
    `--view-header-counterpart-height` with a `--counterpart-icon-size` glyph), and the
    View on GitHub button.
-2. **Who opened and when:** actor identity and sentence, relative ages, the discussion
-   comment tally (`[💬 N comments]` on pull requests and issues), any progress or
+2. **Who opened and when:** actor identity and sentence, relative ages, any progress or
    connectivity note, and a hidden `--badge-height` row strut so cold and settled rows
-   keep zero vertical shift.
+   keep one uniform envelope (discussion comment tallies sit on their own row directly
+   above the change size line).
 3. **All badges and labels:** state badge, readiness badge (open pull requests) or issue
    type badge (issues) or state tally badges (stacks), and all GitHub labels side by
    side in one wrapping chip row (`.github-pull-labels`) at uniform `--badge-height`

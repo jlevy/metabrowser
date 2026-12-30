@@ -999,7 +999,7 @@
       ? `${subjectClass} git-commit-subject-with-icon`
       : subjectClass;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
-      // Inline right after the subject so View on GitHub sits directly beside the commit title.
+      // Pair the commit heading with `.view-header-end` on line 1 in `.git-commit-title-row`.
       html +=
         `<div class="git-commit-title-row">` +
         `<${subjectTag} class="${fullSubjectClass}">${subjectInner}</${subjectTag}>` +

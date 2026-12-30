@@ -117,11 +117,14 @@ import WebKit
                 <span class="github-pull-number">#1287</span>
               </h1>
               <div class="github-pull-stacks" id="hdr-two-stacks">
-                <details class="github-pull-stack-disclosure">
+                <details class="github-pull-stack-disclosure" open>
                   <summary class="btn github-pull-stack-trigger" id="hdr-two-stack-trigger">
                     <span class="github-pull-stack-icon">\(svg)</span>
                     <span class="github-pull-stack-position">2/3</span>
                   </summary>
+                  <div class="menu github-pull-stack-menu" id="hdr-two-stack-menu">
+                    <a class="menu-item github-pull-stack-whole" href="#stack">Stack Overview</a>
+                  </div>
                 </details>
               </div>
               <span class="view-header-end">
@@ -192,6 +195,7 @@ import WebKit
             title: rect('#hdr-two .github-pull-title'),
             num: rect('#hdr-two .github-pull-number'),
             stackTrigger: rect('#hdr-two-stack-trigger'),
+            stackMenu: rect('#hdr-two-stack-menu'),
             stackIcon: rect('#hdr-two-stack-trigger svg'),
             counterpartGroup: rect('#hdr-two .counterpart-group'),
             end: rect('#hdr-two .github-pull-title-row > .view-header-end'),
@@ -212,7 +216,7 @@ import WebKit
         """) as? String
         struct Rect: Decodable { let left, right, top, bottom, height, mid: Double }
         struct HeaderReport: Decodable {
-            let row, title, num, stackTrigger, stackIcon, counterpartGroup, end, meta, labels, branches, refs, browse: Rect
+            let row, title, num, stackTrigger, stackMenu, stackIcon, counterpartGroup, end, meta, labels, branches, refs, browse: Rect
             let stateBadge, readinessBadge, labelChip, compactChip: Rect
             let heldRow, heldNum, heldEnd: Rect
         }
@@ -230,6 +234,9 @@ import WebKit
         #expect(abs(m.stackTrigger.mid - m.counterpartGroup.mid) <= 1.0)
         #expect(abs(m.stackIcon.right - m.stackIcon.left - 16.0) <= 0.5)
         #expect(m.counterpartGroup.left >= m.stackTrigger.right + 6.0)
+        // Open stack menu anchors ~4 px below line 1's trigger even on 2-line wrapped titles (mb-wzpf).
+        let stackMenuGap = m.stackMenu.top - m.stackTrigger.bottom
+        #expect(stackMenuGap >= 2.0 && stackMenuGap <= 8.0)
         // Held 1-line title packs at top of its 60 px row with upper-right #42 and View on GitHub.
         #expect(m.heldRow.height >= 58)
         #expect(m.heldNum.bottom <= m.heldRow.top + m.heldRow.height / 2 + 2.0)
