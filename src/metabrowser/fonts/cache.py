@@ -48,9 +48,11 @@ from metabrowser.fonts.schema import (
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
+    CACHEDIR_TAG_SIGNATURE,
     PrivateFileTooLargeError,
     PrivateStorageError,
     application_cache,
+    ensure_cachedir_tag,
     ensure_private_directory,
     open_private_file,
     private_directory,
@@ -63,6 +65,11 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None
 
+try:
+    import msvcrt  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None
+
 # Matches `metabrowser.cache.paths.FONTS` without importing `metabrowser.cache.*`, so
 # ordinary local folder browsing keeps repository-cache modules unloaded.
 FONTS_DIRNAME: Final = "fonts"
@@ -74,6 +81,8 @@ INSTALLED_SUFFIXES: Final[tuple[str, ...]] = (".fontset.yml", ".fontset.yaml", "
 _STORE_LOCK_NAME: Final = "_store.lock"
 _PRIVATE_DIR_MODE: Final = 0o700
 _PRIVATE_FILE_MODE: Final = 0o600
+_SHARED_BITS: Final = stat.S_IRWXG | stat.S_IRWXO
+_BINARY_FLAG: Final[int] = getattr(os, "O_BINARY", 0)
 _STDLIB_CACHE_DIR_ENV: Final = "METABROWSER_CACHE_DIR"
 
 type SharedStoragePolicy = Literal["repair", "keep", "refuse"]
@@ -95,6 +104,18 @@ class FontCacheDirectory(Protocol):
 
     def open(self, name: str, flags: int) -> int:
         """Open regular file *name* inside this directory, returning a file descriptor."""
+        ...
+
+    def list_regular_names(self) -> list[str]:
+        """List sorted regular-file names inside this directory without following symlinks."""
+        ...
+
+    def unlink_regular(self, name: str) -> bool:
+        """Unlink regular file *name* inside this directory without following symlinks."""
+        ...
+
+    def stat_entry(self, name: str) -> os.stat_result:
+        """Stat *name* inside this directory without following symlinks."""
         ...
 
 
@@ -193,13 +214,7 @@ class MetaBrowserFontCacheStorage:
         write_private_file_atomic(base, relative_path, data)
 
     def ensure_cachedir_tag(self, base: Path) -> None:
-        ensure_private_directory(base, "")
-        try:
-            read_private_file_bounded(
-                base, CACHEDIR_TAG_PATH, max_bytes=len(CACHEDIR_TAG_CONTENT) + 64, shared="keep"
-            )
-        except FileNotFoundError:
-            write_private_file_atomic(base, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+        ensure_cachedir_tag(base)
 
 
 def _validate_relative_path(relative_path: str, *, allow_root: bool) -> tuple[str, ...]:
@@ -232,40 +247,249 @@ def _write_all_fd(fd: int, data: bytes) -> None:
         written += os.write(fd, view[written:])
 
 
+def _validate_entry_name(name: str) -> None:
+    if "/" in name or "\\" in name or "\x00" in name or name in ("", ".", ".."):
+        raise ValueError("directory entry name must be a single path component")
+
+
+def _posix_owner_checks() -> bool:
+    return os.name == "posix" and hasattr(os, "getuid") and hasattr(os, "fchmod")
+
+
+def _verify_fd_mode(
+    fd: int,
+    st: os.stat_result,
+    *,
+    shared: SharedStoragePolicy,
+    kind: str,
+) -> None:
+    if not _posix_owner_checks():
+        return
+    if st.st_uid != os.getuid():
+        raise PermissionError(f"cache {kind} is not owned by the current user")
+    if kind == "file" and st.st_nlink > 1:
+        raise OSError("cache file must not have multiple hard links")
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & _SHARED_BITS:
+        if shared == "refuse":
+            raise PermissionError(f"cache {kind} has permissive mode {oct(mode)}")
+        if shared == "repair":
+            os.fchmod(fd, mode & ~_SHARED_BITS)
+
+
+def _open_dir_chain(
+    base: Path,
+    parts: tuple[str, ...],
+    *,
+    create: bool,
+    shared: SharedStoragePolicy,
+) -> int | None:
+    """Open *base* / *parts* via pinned POSIX `dir_fd` traversal (`O_DIRECTORY | O_NOFOLLOW`).
+
+    Returns an open directory descriptor on POSIX (caller must close) or ``None`` on
+    platforms without `O_DIRECTORY` / `dir_fd` support after verifying path components.
+    """
+
+    has_dir_fd = (
+        hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+    )
+    if not has_dir_fd:
+        current = base
+        if create:
+            if not current.exists():
+                current.mkdir(mode=_PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+            elif current.is_symlink() or not current.is_dir():
+                raise OSError("cache root must be a real directory")
+        else:
+            st = os.lstat(current)
+            if not stat.S_ISDIR(st.st_mode):
+                raise NotADirectoryError(str(current))
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                raise OSError("cache directory path must not traverse a symlink")
+            if create:
+                if not current.exists():
+                    current.mkdir(mode=_PRIVATE_DIR_MODE, exist_ok=True)
+                elif not current.is_dir():
+                    raise NotADirectoryError(str(current))
+            else:
+                st = os.lstat(current)
+                if not stat.S_ISDIR(st.st_mode):
+                    raise NotADirectoryError(str(current))
+        return None
+
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    if create:
+        try:
+            st_base = os.lstat(base)
+        except FileNotFoundError:
+            base.mkdir(mode=_PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+        else:
+            if stat.S_ISLNK(st_base.st_mode) or not stat.S_ISDIR(st_base.st_mode):
+                raise OSError("cache root must be a real directory")
+    dfd = os.open(base, dir_flags)
+    try:
+        st_cur = os.fstat(dfd)
+        if not stat.S_ISDIR(st_cur.st_mode):
+            raise NotADirectoryError(str(base))
+        _verify_fd_mode(
+            dfd,
+            st_cur,
+            shared="repair" if create else shared,
+            kind="directory",
+        )
+        for part in parts:
+            if create:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, _PRIVATE_DIR_MODE, dir_fd=dfd)
+            next_fd = os.open(part, dir_flags, dir_fd=dfd)
+            os.close(dfd)
+            dfd = next_fd
+            st_next = os.fstat(dfd)
+            if not stat.S_ISDIR(st_next.st_mode):
+                raise NotADirectoryError(part)
+            _verify_fd_mode(
+                dfd,
+                st_next,
+                shared="repair" if create else shared,
+                kind="directory",
+            )
+    except BaseException:
+        os.close(dfd)
+        raise
+    return dfd
+
+
+def _open_regular_in_dir(
+    dfd: int | None,
+    dir_path: Path,
+    name: str,
+    flags: int,
+    *,
+    shared: SharedStoragePolicy,
+) -> int:
+    _validate_entry_name(name)
+    wants_trunc = bool(flags & getattr(os, "O_TRUNC", 0))
+    open_flags = (flags & ~getattr(os, "O_TRUNC", 0)) | _BINARY_FLAG
+    if hasattr(os, "O_NOFOLLOW"):
+        open_flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_NONBLOCK"):
+        open_flags |= os.O_NONBLOCK
+    if dfd is not None and os.open in os.supports_dir_fd:
+        fd = os.open(name, open_flags, _PRIVATE_FILE_MODE, dir_fd=dfd)
+    else:
+        fd = os.open(dir_path / name, open_flags, _PRIVATE_FILE_MODE)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{name!r} is not a regular file")
+        _verify_fd_mode(fd, st, shared=shared, kind="file")
+        if wants_trunc:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 class _StdlibFontCacheDirectory:
     """POSIX directory-descriptor handle for :class:`StdlibFontCacheStorage`."""
 
-    __slots__ = ("_dfd", "_dir_path")
+    __slots__ = ("_closed", "_dfd", "_dir_path", "_shared")
 
-    def __init__(self, dfd: int | None, dir_path: Path) -> None:
-        self._dfd = dfd
+    def __init__(self, dfd: int | None, dir_path: Path, shared: SharedStoragePolicy) -> None:
+        self._dfd: int | None = dfd
         self._dir_path = dir_path
+        self._shared: SharedStoragePolicy = shared
+        self._closed = False
+
+    def _require_open(self) -> int | None:
+        if self._closed:
+            raise ValueError("directory handle was used after its context exited")
+        return self._dfd
+
+    def _close(self) -> None:
+        self._closed = True
+        if self._dfd is not None:
+            fd = self._dfd
+            self._dfd = None
+            os.close(fd)
 
     def open(self, name: str, flags: int) -> int:
-        if "/" in name or "\\" in name or "\x00" in name or name in ("", ".", ".."):
-            raise ValueError("directory entry name must be a single path component")
-        open_flags = flags
-        if hasattr(os, "O_NOFOLLOW"):
-            open_flags |= os.O_NOFOLLOW
-        if self._dfd is not None and os.open in os.supports_dir_fd:
-            fd = os.open(name, open_flags, _PRIVATE_FILE_MODE, dir_fd=self._dfd)
+        dfd = self._require_open()
+        return _open_regular_in_dir(dfd, self._dir_path, name, flags, shared=self._shared)
+
+    def list_regular_names(self) -> list[str]:
+        dfd = self._require_open()
+        names: list[str] = []
+        if dfd is not None and os.stat in os.supports_dir_fd:
+            for entry_name in sorted(os.listdir(dfd)):
+                try:
+                    st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    names.append(entry_name)
         else:
-            fd = os.open(self._dir_path / name, open_flags, _PRIVATE_FILE_MODE)
+            for entry_name in sorted(os.listdir(self._dir_path)):
+                try:
+                    st = os.lstat(self._dir_path / entry_name)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    names.append(entry_name)
+        return names
+
+    def unlink_regular(self, name: str) -> bool:
+        dfd = self._require_open()
+        _validate_entry_name(name)
         try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise OSError(f"{name!r} is not a regular file")
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd
+            if (
+                dfd is not None
+                and os.stat in os.supports_dir_fd
+                and os.unlink in os.supports_dir_fd
+            ):
+                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                os.unlink(name, dir_fd=dfd)
+            else:
+                target = self._dir_path / name
+                st = os.lstat(target)
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                os.unlink(target)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def stat_entry(self, name: str) -> os.stat_result:
+        dfd = self._require_open()
+        _validate_entry_name(name)
+        if dfd is not None and os.stat in os.supports_dir_fd:
+            return os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        return os.lstat(self._dir_path / name)
+
+
+def _validate_env_cache_path(raw: str, env_name: str) -> Path:
+    stripped = raw.strip()
+    if not stripped:
+        raise ValueError(f"{env_name} must not be empty")
+    path = Path(stripped).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"{env_name} must be an absolute path: {raw!r}")
+    if ".." in path.parts:
+        raise ValueError(f"{env_name} must not contain '..' segments: {raw!r}")
+    return path
 
 
 class StdlibFontCacheStorage:
     """Lightweight stdlib-only :class:`FontCacheStorage` with no `metabrowser.home` dependency.
 
-    Uses owner-only modes (`0o700` directories, `0o600` files), `O_NOFOLLOW` where available,
-    bounded descriptor reads, and atomic temporary-file replacement.
+    Uses owner-only modes (`0o700` directories, `0o600` files), pinned POSIX `dir_fd`
+    traversal (`O_DIRECTORY | O_NOFOLLOW`), bounded descriptor reads, and atomic
+    temporary-file replacement.
     """
 
     def __init__(self, default_root: Path | None = None) -> None:
@@ -274,34 +498,22 @@ class StdlibFontCacheStorage:
     def default_cache_root(self) -> Path:
         if self._default_root is not None:
             return self._default_root
-        override = os.environ.get(_STDLIB_CACHE_DIR_ENV, "").strip()
-        if override:
-            return Path(override).expanduser()
-        xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-        if xdg:
-            return Path(xdg).expanduser() / "metabrowser"
+        if _STDLIB_CACHE_DIR_ENV in os.environ:
+            return _validate_env_cache_path(
+                os.environ[_STDLIB_CACHE_DIR_ENV], _STDLIB_CACHE_DIR_ENV
+            )
+        if "XDG_CACHE_HOME" in os.environ:
+            return _validate_env_cache_path(os.environ["XDG_CACHE_HOME"], "XDG_CACHE_HOME") / (
+                "metabrowser"
+            )
         return Path.home() / ".cache" / "metabrowser"
 
     def ensure_directory(self, base: Path, relative_path: str = "") -> Path:
         parts = _validate_relative_path(relative_path, allow_root=True)
-        current = base
-        if not current.exists():
-            current.mkdir(mode=_PRIVATE_DIR_MODE, parents=True, exist_ok=True)
-            with contextlib.suppress(OSError):
-                os.chmod(current, _PRIVATE_DIR_MODE)
-        elif current.is_symlink() or not current.is_dir():
-            raise OSError("cache root must be a real directory")
-        for part in parts:
-            current = current / part
-            if current.is_symlink():
-                raise OSError("cache directory path must not traverse a symlink")
-            if not current.exists():
-                current.mkdir(mode=_PRIVATE_DIR_MODE, exist_ok=True)
-                with contextlib.suppress(OSError):
-                    os.chmod(current, _PRIVATE_DIR_MODE)
-            elif not current.is_dir():
-                raise OSError("cache directory path component is not a directory")
-        return current
+        dfd = _open_dir_chain(base, parts, create=True, shared="repair")
+        if dfd is not None:
+            os.close(dfd)
+        return base.joinpath(*parts) if parts else base
 
     @contextlib.contextmanager
     def open_directory(
@@ -311,24 +523,14 @@ class StdlibFontCacheStorage:
         *,
         shared: SharedStoragePolicy = "repair",
     ) -> Generator[FontCacheDirectory]:
-        del shared
-        target = _resolve_under_base(base, relative_path, allow_root=True)
-        flags = os.O_RDONLY
-        if hasattr(os, "O_DIRECTORY"):
-            flags |= os.O_DIRECTORY
-        if hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        if hasattr(os, "O_DIRECTORY"):
-            dfd = os.open(target, flags)
-            try:
-                yield _StdlibFontCacheDirectory(dfd, target)
-            finally:
-                os.close(dfd)
-        else:
-            st = os.lstat(target)
-            if not stat.S_ISDIR(st.st_mode):
-                raise NotADirectoryError(str(target))
-            yield _StdlibFontCacheDirectory(None, target)
+        parts = _validate_relative_path(relative_path, allow_root=True)
+        target = base.joinpath(*parts) if parts else base
+        dfd = _open_dir_chain(base, parts, create=False, shared=shared)
+        handle = _StdlibFontCacheDirectory(dfd, target, shared)
+        try:
+            yield handle
+        finally:
+            handle._close()
 
     def open_file(
         self,
@@ -338,20 +540,15 @@ class StdlibFontCacheStorage:
         *,
         shared: SharedStoragePolicy = "repair",
     ) -> int:
-        del shared
-        target = _resolve_under_base(base, relative_path, allow_root=False)
-        open_flags = flags
-        if hasattr(os, "O_NOFOLLOW"):
-            open_flags |= os.O_NOFOLLOW
-        fd = os.open(target, open_flags, _PRIVATE_FILE_MODE)
+        parts = _validate_relative_path(relative_path, allow_root=False)
+        parent_parts, leaf = parts[:-1], parts[-1]
+        parent_path = base.joinpath(*parent_parts) if parent_parts else base
+        dfd = _open_dir_chain(base, parent_parts, create=False, shared=shared)
         try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise OSError("cache entry is not a regular file")
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd
+            return _open_regular_in_dir(dfd, parent_path, leaf, flags, shared=shared)
+        finally:
+            if dfd is not None:
+                os.close(dfd)
 
     def read_file_bounded(
         self,
@@ -361,10 +558,7 @@ class StdlibFontCacheStorage:
         max_bytes: int,
         shared: SharedStoragePolicy = "repair",
     ) -> bytes:
-        flags = os.O_RDONLY
-        if hasattr(os, "O_NONBLOCK"):
-            flags |= os.O_NONBLOCK
-        fd = self.open_file(base, relative_path, flags, shared=shared)
+        fd = self.open_file(base, relative_path, os.O_RDONLY, shared=shared)
         try:
             if os.fstat(fd).st_size > max_bytes:
                 raise ValueError("the file is larger than its reader allows")
@@ -384,33 +578,65 @@ class StdlibFontCacheStorage:
         return data
 
     def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
-        target = _resolve_under_base(base, relative_path, allow_root=False)
-        parent = target.parent
-        tmp_name = f".{target.name}.{secrets.token_hex(8)}.tmp"
-        tmp_path = parent / tmp_name
-        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        parts = _validate_relative_path(relative_path, allow_root=False)
+        parent_parts, leaf = parts[:-1], parts[-1]
+        parent_path = base.joinpath(*parent_parts) if parent_parts else base
+        tmp_name = f".{leaf}.{secrets.token_hex(8)}.tmp"
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | _BINARY_FLAG
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
-        fd = os.open(tmp_path, flags, _PRIVATE_FILE_MODE)
+        dfd = _open_dir_chain(base, parent_parts, create=False, shared="repair")
         try:
+            use_dir_fd = (
+                dfd is not None
+                and os.open in os.supports_dir_fd
+                and os.replace in os.supports_dir_fd
+                and os.unlink in os.supports_dir_fd
+            )
+            if use_dir_fd:
+                assert dfd is not None
+                fd = os.open(tmp_name, flags, _PRIVATE_FILE_MODE, dir_fd=dfd)
+            else:
+                fd = os.open(parent_path / tmp_name, flags, _PRIVATE_FILE_MODE)
             try:
-                _write_all_fd(fd, data)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(tmp_path, target)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
-            raise
+                try:
+                    if _posix_owner_checks():
+                        os.fchmod(fd, _PRIVATE_FILE_MODE)
+                    _write_all_fd(fd, data)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                if use_dir_fd:
+                    assert dfd is not None
+                    os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    with contextlib.suppress(OSError):
+                        os.fsync(dfd)
+                else:
+                    os.replace(parent_path / tmp_name, parent_path / leaf)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    if use_dir_fd:
+                        assert dfd is not None
+                        os.unlink(tmp_name, dir_fd=dfd)
+                    else:
+                        os.unlink(parent_path / tmp_name)
+                raise
+        finally:
+            if dfd is not None:
+                os.close(dfd)
 
     def ensure_cachedir_tag(self, base: Path) -> None:
         self.ensure_directory(base, "")
         try:
-            self.read_file_bounded(
-                base, CACHEDIR_TAG_PATH, max_bytes=len(CACHEDIR_TAG_CONTENT) + 64, shared="keep"
-            )
+            fd = self.open_file(base, CACHEDIR_TAG_PATH, os.O_RDONLY, shared="repair")
         except FileNotFoundError:
+            self.write_file_atomic(base, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+            return
+        try:
+            existing = os.read(fd, len(CACHEDIR_TAG_SIGNATURE))
+        finally:
+            os.close(fd)
+        if existing != CACHEDIR_TAG_SIGNATURE:
             self.write_file_atomic(base, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
 
 
@@ -540,22 +766,14 @@ def blob_path(
     return blobs_dir(cache_root, storage=storage) / f"{sha256}.woff2"
 
 
-@contextlib.contextmanager
-def _open_verified_dir_fd(base: Path, rel_dir: str, *, storage: FontCacheStorage) -> Generator[int]:
-    """Open *rel_dir* below *base* after verifying directory trust via *storage*."""
+def _directory_exists(base: Path, rel_dir: str, *, storage: FontCacheStorage) -> bool:
+    """Return True when verified *rel_dir* below *base* exists via *storage*."""
 
-    with storage.open_directory(base, rel_dir, shared="keep"):
-        target = base / rel_dir
-        flags = os.O_RDONLY
-        if hasattr(os, "O_DIRECTORY"):
-            flags |= os.O_DIRECTORY
-        if hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        dfd = os.open(target, flags)
-        try:
-            yield dfd
-        finally:
-            os.close(dfd)
+    try:
+        with storage.open_directory(base, rel_dir, shared="keep"):
+            return True
+    except FileNotFoundError:
+        return False
 
 
 def _unlink_regular_in_dir(
@@ -564,12 +782,8 @@ def _unlink_regular_in_dir(
     """Unlink *name* inside verified *rel_dir* only if it is a regular file (never a symlink)."""
 
     try:
-        with _open_verified_dir_fd(base, rel_dir, storage=storage) as dfd:
-            st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-            if not stat.S_ISREG(st.st_mode):
-                return False
-            os.unlink(name, dir_fd=dfd)
-            return True
+        with storage.open_directory(base, rel_dir, shared="keep") as directory:
+            return directory.unlink_regular(name)
     except STORAGE_REFUSAL_ERRORS:
         return False
 
@@ -578,25 +792,35 @@ def _list_regular_names(base: Path, rel_dir: str, *, storage: FontCacheStorage) 
     """List regular file names in verified *rel_dir* without following symlinks."""
 
     try:
-        with _open_verified_dir_fd(base, rel_dir, storage=storage) as dfd:
-            names: list[str] = []
-            for entry_name in sorted(os.listdir(dfd)):
-                try:
-                    st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
-                except OSError:
-                    continue
-                if stat.S_ISREG(st.st_mode):
-                    names.append(entry_name)
-            return names
+        with storage.open_directory(base, rel_dir, shared="keep") as directory:
+            return directory.list_regular_names()
     except STORAGE_REFUSAL_ERRORS:
         return []
+
+
+def _acquire_file_lock(fd: int) -> None:
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    elif msvcrt is not None:  # pragma: no cover - Windows
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+
+
+def _release_file_lock(fd: int) -> None:
+    if fcntl is not None:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    elif msvcrt is not None:  # pragma: no cover - Windows
+        with contextlib.suppress(OSError):
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 
 @contextlib.contextmanager
 def _named_lock(
     cache_root: Path | None, lock_name: str, *, storage: FontCacheStorage
 ) -> Generator[None]:
-    """Thread + POSIX `flock` lock on `fonts/locks/<lock_name>` using *storage*."""
+    """Thread + cross-process file lock on `fonts/locks/<lock_name>` using *storage*."""
 
     base = _resolve_cache_root(cache_root, storage=storage)
     locks_rel = f"{FONTS_DIRNAME}/{LOCKS_DIRNAME}"
@@ -610,32 +834,34 @@ def _named_lock(
         for _ in range(3):
             storage.ensure_directory(base, locks_rel)
             candidate_fd = storage.open_file(base, lock_rel, os.O_CREAT | os.O_RDWR)
-            if fcntl is not None:
-                fcntl.flock(candidate_fd, fcntl.LOCK_EX)
+            locked = False
             try:
-                path_st = os.lstat(base / lock_rel)
+                _acquire_file_lock(candidate_fd)
+                locked = True
+                with storage.open_directory(base, locks_rel, shared="keep") as locks_dir:
+                    path_st = locks_dir.stat_entry(lock_name)
                 fd_st = os.fstat(candidate_fd)
             except OSError:
-                if fcntl is not None:
-                    with contextlib.suppress(OSError):
-                        fcntl.flock(candidate_fd, fcntl.LOCK_UN)
+                if locked:
+                    _release_file_lock(candidate_fd)
                 os.close(candidate_fd)
                 continue
+            except BaseException:
+                if locked:
+                    _release_file_lock(candidate_fd)
+                os.close(candidate_fd)
+                raise
             if path_st.st_dev == fd_st.st_dev and path_st.st_ino == fd_st.st_ino:
                 fd = candidate_fd
                 break
-            if fcntl is not None:
-                with contextlib.suppress(OSError):
-                    fcntl.flock(candidate_fd, fcntl.LOCK_UN)
+            _release_file_lock(candidate_fd)
             os.close(candidate_fd)
         if fd is None:
             raise OSError(f"could not stabilize font cache lock {lock_name!r}")
         try:
             yield
         finally:
-            if fcntl is not None:
-                with contextlib.suppress(OSError):
-                    fcntl.flock(fd, fcntl.LOCK_UN)
+            _release_file_lock(fd)
             os.close(fd)
 
 
@@ -762,7 +988,7 @@ def sweep_unreferenced_blobs(
 
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
-    if not blobs_dir(base, storage=backend).exists():
+    if not _directory_exists(base, f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}", storage=backend):
         return ()
     with _store_lock(base, storage=backend):
         return _sweep_unreferenced_blobs_unlocked(base, storage=backend)
@@ -782,7 +1008,8 @@ def packaged_yaml_digest(content: str | bytes) -> str:
     """Return a canonical SHA-256 digest of a packaged built-in fontset YAML document."""
 
     raw = content.encode("utf-8") if isinstance(content, str) else content
-    return hashlib.sha256(raw.strip()).hexdigest()
+    normalized = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").strip()
+    return hashlib.sha256(normalized).hexdigest()
 
 
 def _read_installed_digest(
@@ -1074,7 +1301,7 @@ def remove_fontset(
         raise ValueError(f"invalid fontset id: {fontset_id!r}")
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
-    if not font_cache_root(base, storage=backend).exists():
+    if not _directory_exists(base, FONTS_DIRNAME, storage=backend):
         return RemoveResult(
             fontset_id=fontset_id,
             removed_manifest=False,

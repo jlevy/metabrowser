@@ -1080,6 +1080,13 @@ which the SDK resolves for the current palette and updates when the theme change
 Call the returned instance’s `destroy()` from `dispose` to release Chart.js and the
 theme subscription.
 
+The active fontset publishes `--font-sans`, `--font-serif`, `--font-mono`, and
+`--font-sans-ex-height` on the document root.
+When the reader switches fontsets or a background fontset pull finishes loading its
+stylesheet, the shell dispatches a `metabrowser:fontset-change` `CustomEvent` on
+`window` with `detail: { id, epoch }`. Canvas2D and JavaScript renderers that cache
+font-dependent measurements can listen for it and remove their listener in `dispose`.
+
 Build DOM elements and attach listeners rather than writing inline handler strings, and
 keep cleanup handles in the renderer closure.
 Place `fileTypeIcon()` output in the shared `.file-identity-icon` box, marked

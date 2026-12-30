@@ -13,7 +13,11 @@ from pathlib import Path
 import pytest
 
 from metabrowser.cli.app import run_cli
+from metabrowser.cli.core.context import CommandContext
+from metabrowser.cli.core.output import OutputManager
 from metabrowser.cli.doctor import fonts_check
+from metabrowser.cli.fonts import export_fontsets
+from metabrowser.errors import CLIError
 from metabrowser.fonts import (
     BUILTIN_FONTSET_IDS,
     DEFAULT_FONTSET_ID,
@@ -22,6 +26,7 @@ from metabrowser.fonts import (
     Fontset,
     FontsetManifest,
     ResolvedFontFace,
+    compile_fontset_schema,
     fontset_schema_sha256,
     load_builtin_fontset,
 )
@@ -323,3 +328,14 @@ def test_font_export_cli_is_deterministic_and_validates_all_builtins(tmp_path: P
 
     rejected_text = _run_metab(["font", "export", "--format", "text"], env=env)
     assert rejected_text.exit_code != 0
+
+    # Schema digest is derived directly from the runtime Fontset model (not a stale file field).
+    assert payload["schema_sha256"] == compile_fontset_schema(check_only=True).schema_sha256
+
+    # Python handler rejects explicit text output and defaults to JSON when called directly.
+    with pytest.raises(CLIError, match="structured output format"):
+        export_fontsets(output=OutputManager(CommandContext(output_format="text")))
+    direct_buf = io.StringIO()
+    with redirect_stdout(direct_buf):
+        export_fontsets()
+    assert json.loads(direct_buf.getvalue()) == payload

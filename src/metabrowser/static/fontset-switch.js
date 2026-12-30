@@ -74,7 +74,9 @@
   /** @type {Promise<void>} */
   let cssLoadPromise = Promise.resolve();
   let cssLoadPending = false;
+  let activePendingHref = "";
   let stylesheetRevision = 0;
+  let switchSequence = 0;
   /** @type {(() => void) | null} */
   let cancelPendingStylesheet = null;
 
@@ -122,30 +124,89 @@
     }
   }
 
-  /** @param {string} font @returns {Promise<void>} */
+  /** @param {string} font @returns {{ promise: Promise<void>, changed: boolean }} */
   function updateStylesheet(font) {
     const link = /** @type {HTMLLinkElement | null} */ (document.getElementById("app-fontset-css"));
     if (!link) {
+      ++stylesheetRevision;
       cancelPendingStylesheet?.();
       cancelPendingStylesheet = null;
+      activePendingHref = "";
       cssLoadPending = false;
       cssLoadPromise = Promise.resolve();
-      return cssLoadPromise;
+      return { promise: cssLoadPromise, changed: false };
     }
     const meta = fontsets[font];
     const nextHref = meta?.cssUrl || `/api/fonts/fontsets/${encodeURIComponent(font)}.css`;
+    if (cssLoadPending && activePendingHref === nextHref) {
+      return { promise: cssLoadPromise, changed: false };
+    }
     if (link.getAttribute("href") === nextHref) {
-      return cssLoadPromise;
+      if (cssLoadPending) {
+        ++stylesheetRevision;
+        cancelPendingStylesheet?.();
+        cancelPendingStylesheet = null;
+        activePendingHref = "";
+        cssLoadPending = false;
+        cssLoadPromise = Promise.resolve();
+      }
+      return { promise: cssLoadPromise, changed: false };
     }
     cancelPendingStylesheet?.();
     const revision = ++stylesheetRevision;
+    activePendingHref = nextHref;
     cssLoadPending = true;
+
+    // Swap in a fresh <link rel="stylesheet"> per revision when DOM creation is available
+    // so a queued load/error event from a superseded href can never settle a newer switch.
+    const parent = link.parentNode;
+    if (typeof document.createElement === "function" && parent) {
+      const nextLink = /** @type {HTMLLinkElement} */ (document.createElement("link"));
+      nextLink.setAttribute("rel", "stylesheet");
+      nextLink.setAttribute("href", nextHref);
+      cssLoadPromise = new Promise((resolve) => {
+        const cleanupListeners = () => {
+          nextLink.removeEventListener("load", finish);
+          nextLink.removeEventListener("error", finish);
+        };
+        const finish = () => {
+          cleanupListeners();
+          if (stylesheetRevision !== revision) {
+            nextLink.parentNode?.removeChild(nextLink);
+            resolve();
+            return;
+          }
+          cssLoadPending = false;
+          activePendingHref = "";
+          cancelPendingStylesheet = null;
+          const currentLink = document.getElementById("app-fontset-css");
+          if (currentLink && currentLink !== nextLink) {
+            currentLink.removeAttribute("id");
+            currentLink.parentNode?.removeChild(currentLink);
+          }
+          nextLink.setAttribute("id", "app-fontset-css");
+          resolve();
+        };
+        cancelPendingStylesheet = () => {
+          cleanupListeners();
+          nextLink.parentNode?.removeChild(nextLink);
+          resolve();
+        };
+        nextLink.addEventListener("load", finish, { once: true });
+        nextLink.addEventListener("error", finish, { once: true });
+      });
+      parent.insertBefore(nextLink, link.nextSibling);
+      return { promise: cssLoadPromise, changed: true };
+    }
+
+    // Minimal DOM harness fallback when createElement/parentNode are unavailable.
     cssLoadPromise = new Promise((resolve) => {
       const finish = () => {
         link.removeEventListener("load", finish);
         link.removeEventListener("error", finish);
         if (stylesheetRevision === revision) {
           cssLoadPending = false;
+          activePendingHref = "";
           cancelPendingStylesheet = null;
         }
         resolve();
@@ -159,27 +220,30 @@
       link.addEventListener("error", finish, { once: true });
     });
     link.setAttribute("href", nextHref);
-    return cssLoadPromise;
+    return { promise: cssLoadPromise, changed: true };
   }
 
   /**
    * Dispatch `metabrowser:fontset-change` once the switched stylesheet settles so
    * Canvas2D and JS plugins can re-read CSS font tokens and invalidate glyph metric
-   * caches without polling. Ignores stale completions superseded by a newer switch.
+   * caches without polling. Ignores stale completions superseded by a newer fontset
+   * switch (gated on our private `switchSequence` rather than the shared
+   * `__metabrowserFontEpoch`, which prose-font toggles also increment).
    *
    * @param {string} font
    * @param {number} epoch
    * @param {Promise<void>} cssReady
+   * @param {number} seq
    */
-  function notifyFontsetChange(font, epoch, cssReady) {
+  function notifyFontsetChange(font, epoch, cssReady, seq) {
     const dispatch = () => {
-      if ((host.__metabrowserFontEpoch || 0) !== epoch) {
+      if (switchSequence !== seq) {
         return;
       }
       if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
         window.dispatchEvent(
           new CustomEvent("metabrowser:fontset-change", {
-            detail: { id: font, epoch },
+            detail: { id: font, epoch: host.__metabrowserFontEpoch || epoch },
           }),
         );
       }
@@ -191,13 +255,16 @@
     void cssReady.then(dispatch);
   }
 
-  /** @param {Promise<void>} cssReady */
-  function refreshRenderedMath(cssReady) {
+  /** @param {Promise<void>} cssReady @param {number} seq */
+  function refreshRenderedMath(cssReady, seq) {
     const scope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
     if (!scope.querySelector(".kpress-math-render")) {
       return;
     }
     void cssReady.then(() => {
+      if (switchSequence !== seq) {
+        return;
+      }
       const currentScope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
       if (!currentScope.querySelector(".kpress-math-render")) {
         return;
@@ -212,7 +279,7 @@
     if (existing) {
       return existing;
     }
-    const promise = (async () => {
+    const promise = Promise.resolve().then(async () => {
       try {
         const resp = await fetch(`/api/fonts/fontsets/${encodeURIComponent(font)}/pull`, {
           method: "POST",
@@ -225,20 +292,35 @@
         const data = /** @type {{ fontset?: FontsetMeta }} */ (await resp.json());
         if (data.fontset && typeof data.fontset.id === "string") {
           fontsets[data.fontset.id] = data.fontset;
-          if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
+          if (window.METABROWSER_SETTINGS?.FONTSETS) {
+            window.METABROWSER_SETTINGS.FONTSETS = {
+              ...window.METABROWSER_SETTINGS.FONTSETS,
+              [data.fontset.id]: data.fontset,
+            };
+          }
+          const root = document.documentElement;
+          if (root.getAttribute("data-app-font") === data.fontset.id) {
+            if (data.fontset.delivery === "system" || data.fontset.id === "system") {
+              root.setAttribute("data-kpress-math-text", "katex");
+            } else {
+              root.removeAttribute("data-kpress-math-text");
+            }
             const epoch = bumpFontEpoch();
-            const cssReady = updateStylesheet(data.fontset.id);
+            const seq = ++switchSequence;
+            const cssSwap = updateStylesheet(data.fontset.id);
             updateFontsetDetails(data.fontset.id);
-            refreshRenderedMath(cssReady);
-            notifyFontsetChange(data.fontset.id, epoch, cssReady);
+            refreshRenderedMath(cssSwap.promise, seq);
+            notifyFontsetChange(data.fontset.id, epoch, cssSwap.promise, seq);
           }
         }
       } catch {
         // Offline or network error: keep system fallback rendering cleanly.
       } finally {
-        inflightPulls.delete(font);
+        if (inflightPulls.get(font) === promise) {
+          inflightPulls.delete(font);
+        }
       }
-    })();
+    });
     inflightPulls.set(font, promise);
     return promise;
   }
@@ -274,11 +356,14 @@
     if (sel && sel.value !== font) {
       sel.value = font;
     }
-    const cssReady = updateStylesheet(font);
+    const cssSwap = updateStylesheet(font);
     updateFontsetDetails(font);
-    refreshRenderedMath(cssReady);
-    if (changed) {
-      notifyFontsetChange(font, epoch, cssReady);
+    if (changed || cssSwap.changed) {
+      const seq = ++switchSequence;
+      refreshRenderedMath(cssSwap.promise, seq);
+      if (changed) {
+        notifyFontsetChange(font, epoch, cssSwap.promise, seq);
+      }
     }
     if (meta?.delivery !== "cached") {
       return;
@@ -312,8 +397,15 @@
         (stored && validIds.has(stored) && stored) ||
         (active && validIds.has(active) && active) ||
         serverSelected;
-      if (target) {
+      if (target && target !== active) {
         applyInterfaceFont(target, false);
+      } else if (target) {
+        // Active fontset already matches server-rendered root: sync UI state without
+        // disturbing `data-kpress-math-text` (e.g. "katex" set by kpress-math.js offline).
+        if (fontSelect.value !== target) {
+          fontSelect.value = target;
+        }
+        updateFontsetDetails(target);
       }
     }
     fontSelect.addEventListener("change", (event) => {

@@ -325,3 +325,74 @@ def test_compile_fontset_base_css_supports_http_and_inline_data_uris_without_she
         compile_fontset_base_css(public, family_tag='bad"tag')
     with pytest.raises(ValueError, match="font_display"):
         compile_fontset_base_css(public, font_display="bogus")  # type: ignore[arg-type]
+
+
+def test_css_validators_reject_control_chars_html_breakout_and_unsafe_schemes() -> None:
+    public = load_builtin_fontset("public")
+    manifest = _dummy_manifest("public", ("sans",))
+
+    for bad_url in (
+        "/fonts/a\x0cb.woff2",
+        "/fonts/a\x00b.woff2",
+        "/fonts/</style><script>alert(1)</script>",
+        "javascript:alert(1)",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "data:font/woff2;base64,not valid!",
+        "//evil.example/font.woff2",
+        "/fonts/with space.woff2",
+    ):
+        with pytest.raises(ValueError, match="unsafe CSS URL"):
+            compile_fontset_base_css(public, manifest, face_src_fn=lambda _f, u=bad_url: u)
+
+    for bad_sel in (
+        ":root\x0c",
+        ":root</style><script>",
+        r"html\7b color:red\7d",
+        "@import",
+        'html[data-app-font="unclosed]',
+        "html]a[",
+    ):
+        with pytest.raises(ValueError, match="root_selector"):
+            compile_fontset_base_css(public, root_selector=bad_sel)
+
+    for bad_tag in ("tag\x0c", "tag</style>", "bad(tag)"):
+        with pytest.raises(ValueError, match="family_tag"):
+            compile_fontset_base_css(public, family_tag=bad_tag)
+
+
+def test_css_compiler_offline_fallback_base_url_and_role_stretch_invariants() -> None:
+    public = load_builtin_fontset("public").model_copy(deep=True)
+    public.roles.sans.stretch = "95%"
+    public.roles.sans.feature_settings = '"ss01" 1'
+    public.roles.serif.feature_settings = '"onum" 1'
+    full_manifest = _dummy_manifest("public", ("sans", "serif", "mono"))
+
+    # Trailing slash on base_url="/" never emits scheme-relative "//api/fonts/blobs/".
+    slash_css = compile_fontset_css(public, full_manifest, base_url="/")
+    assert 'src: url("/api/fonts/blobs/' in slash_css
+    assert "//api/fonts/blobs/" not in slash_css
+    # Primary and sidebar @font-face blocks both carry role.stretch.
+    assert slash_css.count("font-stretch: 95%;") >= 2
+
+    # Cached fontset whose manifest intentionally omits sans faces does not override .tree-pane
+    # with KPress's bundled Source Sans 3 offline alias.
+    no_sans_css = compile_fontset_css(public, _dummy_manifest("public", ("serif", "mono")))
+    assert "Metabrowser Sidebar Sans" not in no_sans_css
+
+    # Passing manifest with face_src_fn=None + offline_bundled_fallback=True falls back to
+    # bundled offline metrics and faces rather than keeping unemitted webfont metrics.
+    no_src_offline = compile_fontset_base_css(
+        public,
+        full_manifest,
+        face_src_fn=None,
+        offline_bundled_fallback=True,
+    )
+    assert "@font-face" not in no_src_offline
+    assert '--font-sans: "Source Sans 3 Variable",' in no_src_offline
+    assert "--font-sans-ex-height: 0.486;" in no_src_offline
+
+    # Offline fallback for a non-KPress fontset omits fontset-specific sans/serif extras so
+    # they are not misapplied to the substituted bundled Source Sans 3 / PT Serif faces.
+    offline_public = compile_fontset_css(public, None)
+    assert "font-stretch: 95%;" not in offline_public
+    assert 'font-feature-settings: "onum" 1;' not in offline_public

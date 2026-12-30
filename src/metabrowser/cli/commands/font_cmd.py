@@ -90,6 +90,8 @@ def _font_export(ctx: typer.Context) -> None:
     context = prepare_command_context(ctx)
     if context.has_explicit_format() and context.output_format == "text":
         ctx.fail("--format text is not supported by `metab font export` (use json or yaml)")
+    if not context.has_explicit_format():
+        context.output_format = "json"
     from metabrowser.cli.fonts import export_fontsets
 
     export_fontsets(output=OutputManager(context))

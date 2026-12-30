@@ -530,12 +530,14 @@ def export_fontsets(
 ) -> None:
     """Export all validated curated built-in fontset definitions as deterministic JSON or YAML."""
 
-    out = output if output is not None else OutputManager(CommandContext())
-    payload = export_builtin_fontsets()
-    if out.as_yaml:
-        out.yaml_data(payload)
-        return
-    out.json_data(payload)
+    out = output if output is not None else OutputManager(CommandContext(output_format="json"))
+    if not out.is_structured:
+        raise CLIError("font export requires a structured output format (json or yaml)")
+    try:
+        payload = export_builtin_fontsets()
+    except (OSError, ValueError) as error:
+        raise CLIError(f"failed to export built-in fontsets: {error}") from error
+    out.structured_data(payload)
 
 
 def remove_fontset_command(

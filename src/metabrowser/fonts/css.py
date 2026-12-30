@@ -14,7 +14,9 @@ never raw user CSS.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from metabrowser.fonts.schema import (
@@ -36,9 +38,13 @@ type FaceSrcFn = Callable[[ResolvedFontFace], str]
 _ALLOWED_FONT_DISPLAY: Final[frozenset[str]] = frozenset(
     {"auto", "block", "swap", "fallback", "optional"}
 )
-_UNSAFE_CSS_URL_CHARS: Final[tuple[str, ...]] = ('"', "'", ")", "\r", "\n", "\\")
-_UNSAFE_SELECTOR_TOKENS: Final[tuple[str, ...]] = ("{", "}", ";", "\r", "\n", "/*", "*/")
-_UNSAFE_TAG_CHARS: Final[tuple[str, ...]] = ('"', "\\", "\r", "\n", "{", "}", ";")
+_UNSAFE_CSS_URL_CHARS: Final[tuple[str, ...]] = ('"', "'", "(", ")", "{", "}", ";", "\\", "<", ">")
+_UNSAFE_SELECTOR_TOKENS: Final[tuple[str, ...]] = ("{", "}", ";", "/*", "*/", "\\", "@", "<", ">")
+_DATA_WOFF2_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^data:font/woff2;base64,[A-Za-z0-9+/]+={0,2}$"
+)
+_URL_SCHEME_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
+_FAMILY_TAG_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9 _.,/+-]*$")
 
 # Bundled KPress offline faces and their measured baseline tokens, used whenever a
 # `delivery: cached` fontset has not yet been pulled (`manifest is None`) so first-run
@@ -81,22 +87,63 @@ _MATH_UPRIGHT_RANGE: Final[str] = "U+0030-0039, U+0041-005A, U+0061-007A"
 _MATH_ITALIC_RANGE: Final[str] = "U+0041-005A, U+0061-007A"
 
 
+def _has_control_or_html_chars(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "<>" for ch in value)
+
+
 def _validate_css_url(url: str) -> str:
-    if not url or any(ch in url for ch in _UNSAFE_CSS_URL_CHARS):
+    if not url or _has_control_or_html_chars(url):
+        raise ValueError("font face URL contains unsafe CSS URL characters")
+    if url.startswith("//"):
+        raise ValueError("font face URL contains unsafe CSS URL scheme-relative prefix")
+    scheme_match = _URL_SCHEME_RE.match(url)
+    if scheme_match is not None:
+        scheme = scheme_match.group(1).lower()
+        if scheme == "data":
+            if _DATA_WOFF2_URL_RE.fullmatch(url) is None:
+                raise ValueError(
+                    "font face URL contains unsafe CSS URL data URI "
+                    "(expected data:font/woff2;base64,...)"
+                )
+            return url
+        if scheme not in {"http", "https"}:
+            raise ValueError(f"font face URL contains unsafe CSS URL scheme: {scheme!r}")
+    if any(ch.isspace() or ch in _UNSAFE_CSS_URL_CHARS for ch in url):
         raise ValueError("font face URL contains unsafe CSS URL characters")
     return url
 
 
 def _validate_selector(selector: str) -> str:
+    if _has_control_or_html_chars(selector):
+        raise ValueError("root_selector contains unsafe CSS selector syntax")
     stripped = selector.strip()
     if not stripped or any(tok in stripped for tok in _UNSAFE_SELECTOR_TOKENS):
         raise ValueError("root_selector contains unsafe CSS selector syntax")
+    quote: str | None = None
+    bracket_depth = 0
+    for ch in stripped:
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in {'"', "'"}:
+            quote = ch
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth -= 1
+            if bracket_depth < 0:
+                raise ValueError("root_selector contains unbalanced brackets")
+    if quote is not None or bracket_depth != 0:
+        raise ValueError("root_selector contains unbalanced quotes or brackets")
     return stripped
 
 
 def _validate_family_tag(family_tag: str) -> str:
+    if _has_control_or_html_chars(family_tag):
+        raise ValueError("family_tag contains unsafe CSS characters")
     stripped = family_tag.strip()
-    if any(ch in stripped for ch in _UNSAFE_TAG_CHARS):
+    if _FAMILY_TAG_RE.fullmatch(stripped) is None:
         raise ValueError("family_tag contains unsafe CSS characters")
     return stripped
 
@@ -109,11 +156,21 @@ def _validate_font_display(font_display: str) -> str:
 
 
 def _blob_url_src_fn(base_url: str) -> FaceSrcFn:
-    if any(ch in base_url for ch in _UNSAFE_CSS_URL_CHARS):
-        raise ValueError("base_url contains unsafe CSS URL characters")
+    if base_url:
+        if (
+            _has_control_or_html_chars(base_url)
+            or any(ch.isspace() or ch in _UNSAFE_CSS_URL_CHARS for ch in base_url)
+            or (base_url != "/" and base_url.startswith("//"))
+        ):
+            raise ValueError("base_url contains unsafe CSS URL characters")
+        prefix = base_url.rstrip("/")
+        if prefix:
+            _validate_css_url(prefix)
+    else:
+        prefix = ""
 
     def _src(face: ResolvedFontFace) -> str:
-        return f"{base_url}/api/fonts/blobs/{face.sha256}.woff2"
+        return f"{prefix}/api/fonts/blobs/{face.sha256}.woff2"
 
     return _src
 
@@ -586,7 +643,17 @@ def _emit_heading_rule(
     return rules
 
 
-def compile_fontset_base_css(
+@dataclass(frozen=True, slots=True)
+class _CompiledBaseCss:
+    css: str
+    primary_faces_by_role: dict[FontRoleName, list[ResolvedFontFace]]
+    override_faces_by_key: dict[tuple[FontRoleName, int], list[ResolvedFontFace]]
+    sans_stack: str
+    use_bundled_offline: bool
+    duplicate_families: frozenset[str]
+
+
+def _compile_fontset_base(
     fontset: Fontset,
     manifest: FontsetManifest | None = None,
     *,
@@ -595,18 +662,7 @@ def compile_fontset_base_css(
     root_selector: str = ":root",
     font_display: FontDisplay = "swap",
     offline_bundled_fallback: bool = False,
-) -> str:
-    """Compile host-neutral `@font-face` rules and design-system CSS custom properties.
-
-    When *fontset* has ``delivery == "cached"`` and both *manifest* and *face_src_fn* are
-    provided, emits `@font-face` blocks for every role override and primary face using
-    ``face_src_fn(face)`` (supporting HTTP blob URLs as well as inline
-    ``data:font/woff2;base64,...`` data URIs). Always emits the shared CSS custom
-    properties (`--font-sans`, `--font-serif`, `--kpress-host-font-serif`, `--font-mono`,
-    nine-rung weights, optical metrics, and `--mono-block-font-size-adjust`) on
-    *root_selector*.
-    """
-
+) -> _CompiledBaseCss:
     safe_tag = _validate_family_tag(family_tag)
     sel = _validate_selector(root_selector)
     display = _validate_font_display(font_display)
@@ -669,11 +725,12 @@ def compile_fontset_base_css(
                         src_url=face_src_fn(face),
                         feature_settings=role.feature_settings,
                         size_adjust=role.size_adjust,
+                        stretch_override=role.stretch,
                     )
                 )
 
     use_bundled_offline = (
-        offline_bundled_fallback and fontset.delivery == "cached" and manifest is None
+        offline_bundled_fallback and fontset.delivery == "cached" and not emit_faces
     )
 
     def role_stack(role_name: FontRoleName) -> str:
@@ -760,7 +817,46 @@ def compile_fontset_base_css(
         root_decls.append(f"  --page-title-font-size: {_fmt_num(s.page_title_px)}px;")
     blocks.append(f"{sel} {{\n" + "\n".join(root_decls) + "\n}")
 
-    return "\n\n".join(blocks) + "\n"
+    return _CompiledBaseCss(
+        css="\n\n".join(blocks) + "\n",
+        primary_faces_by_role=primary_faces_by_role,
+        override_faces_by_key=override_faces_by_key,
+        sans_stack=sans_stack,
+        use_bundled_offline=use_bundled_offline,
+        duplicate_families=duplicate_families,
+    )
+
+
+def compile_fontset_base_css(
+    fontset: Fontset,
+    manifest: FontsetManifest | None = None,
+    *,
+    face_src_fn: FaceSrcFn | None = None,
+    family_tag: str = "mb cache",
+    root_selector: str = ":root",
+    font_display: FontDisplay = "swap",
+    offline_bundled_fallback: bool = False,
+) -> str:
+    """Compile host-neutral `@font-face` rules and design-system CSS custom properties.
+
+    When *fontset* has ``delivery == "cached"`` and both *manifest* and *face_src_fn* are
+    provided, emits `@font-face` blocks for every role override and primary face using
+    ``face_src_fn(face)`` (supporting HTTP blob URLs as well as inline
+    ``data:font/woff2;base64,...`` data URIs). Always emits the shared CSS custom
+    properties (`--font-sans`, `--font-serif`, `--kpress-host-font-serif`, `--font-mono`,
+    nine-rung weights, optical metrics, and `--mono-block-font-size-adjust`) on
+    *root_selector*.
+    """
+
+    return _compile_fontset_base(
+        fontset,
+        manifest,
+        face_src_fn=face_src_fn,
+        family_tag=family_tag,
+        root_selector=root_selector,
+        font_display=font_display,
+        offline_bundled_fallback=offline_bundled_fallback,
+    ).css
 
 
 def compile_fontset_css(
@@ -773,7 +869,7 @@ def compile_fontset_css(
 
     src_fn = _blob_url_src_fn(base_url)
     sel = f'html[data-app-font="{fontset.id}"]'
-    base_css = compile_fontset_base_css(
+    base = _compile_fontset_base(
         fontset,
         manifest,
         face_src_fn=src_fn,
@@ -782,31 +878,21 @@ def compile_fontset_css(
         font_display="swap",
         offline_bundled_fallback=True,
     )
-    blocks: list[str] = [base_css.rstrip("\n")]
+    blocks: list[str] = [base.css.rstrip("\n")]
 
-    duplicate_families = _duplicate_role_families(fontset)
-    has_cached_faces = fontset.delivery == "cached" and manifest is not None
-    primary_faces_by_role, override_faces_by_key = _partition_manifest_faces(
-        manifest if has_cached_faces else None
-    )
+    duplicate_families = base.duplicate_families
+    primary_faces_by_role = base.primary_faces_by_role
+    override_faces_by_key = base.override_faces_by_key
+    sans_stack = base.sans_stack
+    use_bundled_offline = base.use_bundled_offline
     emitted_sidebar_override_families: list[str] = []
-    emitted_sans_override_families: list[str] = []
 
-    if has_cached_faces:
+    if fontset.delivery == "cached" and manifest is not None:
         sans_role = fontset.roles.sans
         for idx, override in enumerate(sans_role.overrides):
             ov_faces = override_faces_by_key.get(("sans", idx), [])
             if not ov_faces:
                 continue
-            emitted_sans_override_families.append(
-                _scoped_family(
-                    override.family,
-                    role="sans",
-                    duplicate_families=duplicate_families,
-                    override_index=idx,
-                    override_count=len(sans_role.overrides),
-                )
-            )
             sb_ov_family = _scoped_family(
                 override.family,
                 role="sans",
@@ -844,25 +930,9 @@ def compile_fontset_css(
                     src_url=src_fn(face),
                     feature_settings=sans_role.feature_settings,
                     size_adjust=sans_role.size_adjust,
+                    stretch_override=sans_role.stretch,
                 )
             )
-
-    offline_bundled_fallback = fontset.delivery == "cached" and manifest is None
-    sans_parts: list[str] = [_quote_family(fam) for fam in emitted_sans_override_families]
-    if primary_faces_by_role["sans"]:
-        sans_parts.append(
-            _quote_family(
-                _scoped_family(
-                    fontset.roles.sans.family,
-                    role="sans",
-                    duplicate_families=duplicate_families,
-                )
-            )
-        )
-    elif offline_bundled_fallback and "Source Sans 3 Variable" not in fontset.roles.sans.fallback:
-        sans_parts.append(_OFFLINE_BUNDLED_SANS)
-    sans_parts.append(fontset.roles.sans.fallback)
-    sans_stack = ", ".join(sans_parts)
 
     sidebar_stack: str | None = None
     if primary_faces_by_role["sans"] or emitted_sidebar_override_families:
@@ -877,15 +947,15 @@ def compile_fontset_css(
             sb_parts.append(_quote_family(sb_primary))
         sb_parts.append("var(--app-sans-system)")
         sidebar_stack = ", ".join(sb_parts)
-    elif fontset.delivery == "cached":
+    elif use_bundled_offline:
         # Uncached webfont fontsets fall back offline to KPress's bundled Source Sans 3
         # registered in the shell with font-display: optional so late fonts cause zero CLS.
         sidebar_stack = _OFFLINE_BUNDLED_SIDEBAR
 
-    m = _OFFLINE_BUNDLED_METRICS if offline_bundled_fallback else fontset.metrics
+    m = _OFFLINE_BUNDLED_METRICS if use_bundled_offline else fontset.metrics
     eff_prose_line_height = (
         _OFFLINE_BUNDLED_SIZES.prose_line_height
-        if offline_bundled_fallback
+        if use_bundled_offline
         else fontset.sizes.prose_line_height
     )
 
@@ -939,26 +1009,35 @@ def compile_fontset_css(
         f"}}"
     )
 
-    # Optional sans / serif role stretch and OpenType features.
-    sans_extras: list[str] = []
-    if fontset.roles.sans.stretch:
-        sans_extras.append(f"  font-stretch: {fontset.roles.sans.stretch};")
-    if fontset.roles.sans.feature_settings:
-        sans_extras.append(f"  font-feature-settings: {fontset.roles.sans.feature_settings};")
-    if sans_extras:
-        blocks.append(f"{sel} body {{\n" + "\n".join(sans_extras) + "\n}")
+    # Optional sans / serif role stretch and OpenType features, omitted when an uncached
+    # fontset falls back offline to a substituted bundled typeface.
+    sans_substituted_offline = (
+        use_bundled_offline and "Source Sans 3 Variable" not in fontset.roles.sans.fallback
+    )
+    if not sans_substituted_offline:
+        sans_extras: list[str] = []
+        if fontset.roles.sans.stretch:
+            sans_extras.append(f"  font-stretch: {fontset.roles.sans.stretch};")
+        if fontset.roles.sans.feature_settings:
+            sans_extras.append(f"  font-feature-settings: {fontset.roles.sans.feature_settings};")
+        if sans_extras:
+            blocks.append(f"{sel} body {{\n" + "\n".join(sans_extras) + "\n}")
 
-    serif_extras: list[str] = []
-    if fontset.roles.serif.stretch:
-        serif_extras.append(f"  font-stretch: {fontset.roles.serif.stretch};")
-    if fontset.roles.serif.feature_settings:
-        serif_extras.append(f"  font-feature-settings: {fontset.roles.serif.feature_settings};")
-    if serif_extras:
-        blocks.append(
-            f'{sel}:not([data-prose-font="sans"]) .kpress .kpress-prose {{\n'
-            + "\n".join(serif_extras)
-            + "\n}"
-        )
+    serif_substituted_offline = (
+        use_bundled_offline and "PT Serif" not in fontset.roles.serif.fallback
+    )
+    if not serif_substituted_offline:
+        serif_extras: list[str] = []
+        if fontset.roles.serif.stretch:
+            serif_extras.append(f"  font-stretch: {fontset.roles.serif.stretch};")
+        if fontset.roles.serif.feature_settings:
+            serif_extras.append(f"  font-feature-settings: {fontset.roles.serif.feature_settings};")
+        if serif_extras:
+            blocks.append(
+                f'{sel}:not([data-prose-font="sans"]) .kpress .kpress-prose {{\n'
+                + "\n".join(serif_extras)
+                + "\n}"
+            )
 
     # Monospace weights, stretch, and OpenType features (composing ligatures + feature_settings).
     ligature_mode = (
