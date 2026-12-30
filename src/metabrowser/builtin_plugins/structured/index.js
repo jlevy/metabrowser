@@ -527,7 +527,7 @@ mb.registerView("structured", "table", {
     let suspended = false;
     /** @type {(() => void) | null} */
     let cancelWarmup =
-      container.isConnected !== false ? scheduleParsedTreeWarmup(path, revision) : null;
+      container.isConnected !== false ? scheduleParsedTreeWarmup(path, revision ?? "") : null;
 
     function stopWarmup() {
       cancelWarmup?.();
@@ -553,9 +553,9 @@ mb.registerView("structured", "table", {
         if (
           container.isConnected !== false &&
           !cancelWarmup &&
-          peekParsedTreeCache(path, revision) === undefined
+          peekParsedTreeCache(path, revision ?? "") === undefined
         ) {
-          cancelWarmup = scheduleParsedTreeWarmup(path, revision);
+          cancelWarmup = scheduleParsedTreeWarmup(path, revision ?? "");
         }
       },
       dispose() {
