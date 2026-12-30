@@ -930,7 +930,7 @@ export function createComparisonWarmer(deps) {
     const controller = new AbortController();
     let pausedAbort = false;
     const onWarmAbort = () => {
-      pausedAbort = true;
+      pausedAbort = deps.isWarmupPaused?.() === true;
       controller.abort();
     };
     warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
@@ -1001,7 +1001,7 @@ export function createComparisonWarmer(deps) {
         running = null;
       }
       if (pausedAbort) {
-        if (!disposed && deps.isWarmupPaused?.() === true) {
+        if (!disposed) {
           if (!queue.includes(number) && !settled(number)) {
             queue.unshift(number);
           }

@@ -276,12 +276,15 @@
       shown = true;
       const pauseGen = deps.pauseForNavigation?.("nav:pulls");
       if (handle === null) {
-        void ensureMounted().finally(() => {
+        void ensureMounted()
+          .then(() => /** @type {any} */ (handle)?.whenReady?.())
+          .finally(() => {
+            deps.resumeWhenIdle?.(pauseGen);
+          });
+      } else {
+        void Promise.resolve(handle.setShown(true)).finally(() => {
           deps.resumeWhenIdle?.(pauseGen);
         });
-      } else {
-        handle.setShown(true);
-        deps.resumeWhenIdle?.(pauseGen);
       }
     }
 
@@ -926,25 +929,24 @@
       listening = new AbortController();
       const { signal } = listening;
       const tabTrigger = document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]');
+      /** @type {number | undefined} */
+      let pointerPauseGen;
       tabTrigger?.addEventListener(
         "pointerdown",
         () => {
-          pauseWarmup("nav:pulls");
+          pointerPauseGen = pauseWarmup("nav:pulls");
           sdk.objects?.prefetchList?.();
         },
         { passive: true, signal },
       );
-      tabTrigger?.addEventListener(
-        "click",
-        () => {
-          const clickGen = pauseWarmup("nav:pulls");
-          void Promise.resolve().then(() => resumeWarmup(clickGen));
-        },
-        {
-          passive: true,
-          signal,
-        },
-      );
+      const cancelPointerPause = () => {
+        if (pointerPauseGen !== undefined) {
+          resumeWarmup(pointerPauseGen);
+          pointerPauseGen = undefined;
+        }
+      };
+      tabTrigger?.addEventListener("pointercancel", cancelPointerPause, { passive: true, signal });
+      tabTrigger?.addEventListener("pointerleave", cancelPointerPause, { passive: true, signal });
       container?.addEventListener(
         "focusin",
         (event) => {

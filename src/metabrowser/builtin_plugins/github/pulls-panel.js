@@ -8142,6 +8142,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   return Object.freeze({
     currentFilter: () => controller.currentFilter(),
+    whenReady: () => initialStartPromise ?? Promise.resolve(),
     /** Quick Search selected this pull request (`pick`). @param {number} number */
     pick: (number) => {
       if (!panelStarted) {
@@ -8176,7 +8177,11 @@ export function mountPullsPanel(container, ctx, mb) {
       if (visible) {
         operational.update(controller.operation());
         queueWindow();
-        resumeWarmupIfCurrent(panelWarmup, showGen);
+        void Promise.resolve(initialStartPromise).finally(() => {
+          if (panelShown && !windowDisposed) {
+            resumeWarmupIfCurrent(panelWarmup, showGen);
+          }
+        });
       } else {
         // The place a reveal put the list in stays (keptPlace).
         cancelCoreSample();
@@ -8186,6 +8191,7 @@ export function mountPullsPanel(container, ctx, mb) {
       for (const [number, tree] of trees) {
         tree.controller.setShown(visible && treeOwner(number) !== undefined);
       }
+      return visible ? (initialStartPromise ?? Promise.resolve()) : undefined;
     },
     /**
      * The address names a pull request's page, and maybe one file of it, or, with *stack*, a

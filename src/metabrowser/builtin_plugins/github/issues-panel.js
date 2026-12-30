@@ -2159,9 +2159,12 @@ export function mountIssuesPanel(container, ctx, mb) {
   let startScheduled = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let deferredStartTimer = null;
+  /** @type {Promise<void> | null} */
+  let initialStartPromise = null;
+
   function ensureStarted() {
     if (startScheduled || disposed) {
-      return;
+      return initialStartPromise ?? Promise.resolve();
     }
     startScheduled = true;
     if (deferredStartTimer !== null) {
@@ -2170,11 +2173,14 @@ export function mountIssuesPanel(container, ctx, mb) {
     }
     const warmup = warmupOf(mb);
     const startGen = panelShown ? warmup?.generation?.() : undefined;
-    void Promise.resolve(controller.start({ shown: panelShown })).finally(() => {
-      if (panelShown && !disposed) {
-        resumeWarmupIfCurrent(warmup, startGen);
-      }
-    });
+    initialStartPromise = Promise.resolve(controller.start({ shown: panelShown }))
+      .then(() => undefined)
+      .finally(() => {
+        if (panelShown && !disposed) {
+          resumeWarmupIfCurrent(warmup, startGen);
+        }
+      });
+    return initialStartPromise;
   }
 
   const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
@@ -2212,14 +2218,17 @@ export function mountIssuesPanel(container, ctx, mb) {
 
   return Object.freeze({
     currentFilter: () => controller.query().state,
+    whenReady: () => initialStartPromise ?? Promise.resolve(),
     /** @param {boolean} shown */
     setShown(shown) {
       const warmup = warmupOf(mb);
       const showGen = shown === true ? warmup?.generation?.() : undefined;
       const wasShown = panelShown;
       panelShown = shown === true;
+      /** @type {Promise<void> | undefined} */
+      let readyPromise;
       if (panelShown) {
-        ensureStarted();
+        readyPromise = ensureStarted();
         retellVisibleAges();
       }
       controller.setShown(panelShown);
@@ -2239,8 +2248,13 @@ export function mountIssuesPanel(container, ctx, mb) {
         if (rows.length > 0) {
           queuePanelPrefetch(rows);
         }
-        resumeWarmupIfCurrent(warmup, showGen);
+        void Promise.resolve(readyPromise).finally(() => {
+          if (panelShown && !disposed) {
+            resumeWarmupIfCurrent(warmup, showGen);
+          }
+        });
       }
+      return readyPromise;
     },
     /** @param {number | null} number @param {{preserveScroll?: boolean, again?: boolean}} [options] */
     setCurrent(number, options = {}) {

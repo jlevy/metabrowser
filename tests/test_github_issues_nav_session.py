@@ -550,7 +550,16 @@ async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, 
       render: async (_c, renderCtx) => {
         mountedViews += 1;
         capturedHost = renderCtx[renderKey];
-        return { setShown() {}, setCurrent() {}, dispose() {} };
+        return {
+          setShown() {
+            return Promise.resolve();
+          },
+          whenReady() {
+            return Promise.resolve();
+          },
+          setCurrent() {},
+          dispose() {},
+        };
       },
     }),
     whenIdle: () => {
@@ -572,12 +581,18 @@ async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, 
   assert.ok(prefetchListCalls >= 1, `${tabId}: T1 warmup must call objects.prefetchList()`);
   assert.equal(mountedViews, 1, `${tabId}: T1 warmup must pre-mount hidden panel`);
 
-  // Trigger pointerdown and click on nav button -> calls pauseForNavigation, and onShow/open call resumeWhenIdle.
+  // Review D1: no bubble-phase click listener on triggerEl that prematurely resumes warmup;
+  // pointerdown pauses and pointercancel restores; onShow resumes once setShown(true) settles.
+  assert.equal((triggerListeners.get("click") ?? []).length, 0, `${tabId}: trigger must not attach bubble click resume`);
   for (const fn of triggerListeners.get("pointerdown") ?? []) fn();
-  for (const fn of triggerListeners.get("click") ?? []) fn();
+  for (const fn of triggerListeners.get("pointercancel") ?? []) fn();
+  const resumesBeforeShow = resumeCalls;
+  assert.ok(resumesBeforeShow >= 1, `${tabId}: pointercancel must resume pointerdown pause`);
   registeredPanel.onShow();
+  await Promise.resolve();
+  await Promise.resolve();
   const resumesAfterShow = resumeCalls;
-  assert.ok(resumesAfterShow >= 1, `${tabId}: onShow must resume warmup once settled`);
+  assert.ok(resumesAfterShow > resumesBeforeShow, `${tabId}: onShow must resume warmup once setShown settles`);
   await capturedHost.open({ number: 7, tab: "" });
   assert.ok(resumeCalls > resumesAfterShow, `${tabId}: open must resume warmup once settled`);
   assert.ok(pauseReasons.includes(`nav:${tabId}`), `${tabId}: nav triggers must pause warmup`);

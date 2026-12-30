@@ -275,9 +275,6 @@ function joinInflightIssue(number, signal) {
         done = true;
         signal?.removeEventListener("abort", detach);
         active.askers -= 1;
-        if (active.askers <= 0) {
-          active.controller.abort();
-        }
         resolve(result);
       },
       () => {
@@ -287,9 +284,6 @@ function joinInflightIssue(number, signal) {
         done = true;
         signal?.removeEventListener("abort", detach);
         active.askers -= 1;
-        if (active.askers <= 0) {
-          active.controller.abort();
-        }
         resolve(null);
       },
     );
