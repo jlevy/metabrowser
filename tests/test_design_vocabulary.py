@@ -1670,6 +1670,12 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
     # by treemap-map.js; the stylesheet's defaults are the small size.
     ("folder/styles.css", ".tm-cell-label"): "a cell's size, from its area",
     ("folder/styles.css", ".tm-cell-sub"): "a cell's size, from its area",
+    # Embedded commit-body headings step down one level on KPress's proportional heading ramp
+    # (derived from --kpress-host-font-size-base) so an h1 inside a commit card stays strictly
+    # smaller than the commit subject (--page-title-font-size) above it (mb-ea64).
+    ("styles.css", ".git-commit-body .kpress-prose h1"): "stepped KPress heading token",
+    ("styles.css", ".git-commit-body .kpress-prose h2"): "stepped KPress heading token",
+    ("styles.css", ".git-commit-body .kpress-prose h3"): "stepped KPress heading token",
 }
 # The ramp's tokens, and the role tokens that name one of them ("Type Scale"). A font size is
 # one of these, so a size is a decision about a role, not a variable a stylesheet invents.
@@ -5107,6 +5113,9 @@ _EXTERNAL_PROPERTIES: frozenset[str] = frozenset(
         "--mb-file-color-dark",
         # The embedded kpress document's own properties, which its stylesheet defines.
         "--kpress-font-prose",
+        "--kpress-font-size-h2",
+        "--kpress-font-size-h3",
+        "--kpress-font-size-h4",
         "--kpress-line-height-normal",
         "--kpress-toc-toggle-clearance",
         "--kpress-column-inset",

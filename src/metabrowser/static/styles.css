@@ -9812,6 +9812,30 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   overflow-wrap: break-word;
 }
 
+/* Embedded commit-body Markdown headings sit inside a card beneath the 24 px commit
+   subject (`.git-commit-subject.page-heading`). Step KPress's proportional heading ramp
+   down one tier so even an intentional `# Heading` never exceeds or overwhelms the commit
+   subject above it, while preserving visual hierarchy across h1–h6. */
+.git-commit-body .kpress-prose h1 {
+  font-size: var(--kpress-font-size-h2);
+  margin-block: 1.4rem 0.7rem;
+}
+
+.git-commit-body .kpress-prose h2 {
+  font-size: var(--kpress-font-size-h3);
+  margin-block: 1.4rem 0.7rem;
+}
+
+.git-commit-body .kpress-prose h3 {
+  font-size: var(--kpress-font-size-h4);
+  margin-block: 1rem 0.5rem;
+}
+
+.git-commit-body .kpress-prose h4 {
+  font-size: var(--document-body-font-size);
+  margin-block: 0.7rem 0.5rem;
+}
+
 /* The card's padding is the space around the body, so the first and last block have none of
    their own, as in a pull request's text (builtin_plugins/github/styles.css). */
 .git-commit-body .kpress-prose > :first-child {

@@ -23,7 +23,12 @@ from metabrowser import kpress_adapter, paths_safe
 from metabrowser.builtin_plugins.github.pull_record import MAX_BODY_BYTES
 from metabrowser.diff.markdown_projection_worker import InertRenderRefused
 from metabrowser.git import repo as git_repo
-from metabrowser.git.message import COMMIT_MESSAGE_LINK_BASE, message_body, split_trailers
+from metabrowser.git.message import (
+    COMMIT_MESSAGE_LINK_BASE,
+    fence_git_comments,
+    message_body,
+    split_trailers,
+)
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
 from metabrowser.inert_html import harden
 from metabrowser.server import app
@@ -221,6 +226,73 @@ def test_the_body_keeps_its_first_lines_indentation(message: str, body: str) -> 
     assert message_body(message) == body
 
 
+# ── Git comment blocks ───────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("prose", "expected"),
+    [
+        pytest.param(
+            "# Conflicts:\n#\tdocs/project/README.md\n#\tsrc/app.py",
+            "```\n# Conflicts:\n#\tdocs/project/README.md\n#\tsrc/app.py\n```",
+            id="git merge conflicts block",
+        ),
+        pytest.param(
+            "# Conflicts:\n#   docs/project/README.md\n#   src/app.py",
+            "```\n# Conflicts:\n#   docs/project/README.md\n#   src/app.py\n```",
+            id="conflicts block with tabs expanded to spaces",
+        ),
+        pytest.param(
+            "# On branch main\n# Changes to be committed:\n#\n#\tmodified:   foo.py",
+            "```\n# On branch main\n# Changes to be committed:\n#\n#\tmodified:   foo.py\n```",
+            id="git status comment block",
+        ),
+        pytest.param(
+            "#\tpath/one\n#\tpath/two",
+            "```\n#\tpath/one\n#\tpath/two\n```",
+            id="standalone hash-tab lines",
+        ),
+        pytest.param(
+            "# Summary\n\nProse paragraph.\n\n## Details\n\nMore prose.",
+            "# Summary\n\nProse paragraph.\n\n## Details\n\nMore prose.",
+            id="intentional markdown headings stay headings",
+        ),
+        pytest.param(
+            "#123 closes the bug.",
+            "#123 closes the bug.",
+            id="issue reference at column zero stays prose",
+        ),
+        pytest.param(
+            "```\n# Conflicts:\n#\tpath/one\n```",
+            "```\n# Conflicts:\n#\tpath/one\n```",
+            id="already inside backtick fence is not double-fenced",
+        ),
+        pytest.param(
+            "~~~\n# Conflicts:\n#\tpath/one\n~~~",
+            "~~~\n# Conflicts:\n#\tpath/one\n~~~",
+            id="already inside tilde fence is not double-fenced",
+        ),
+        pytest.param(
+            "    # Conflicts:\n    #\tpath/one",
+            "    # Conflicts:\n    #\tpath/one",
+            id="indented code block is untouched",
+        ),
+        pytest.param(
+            "# Conflicts:\n#\tweird```file.md",
+            "````\n# Conflicts:\n#\tweird```file.md\n````",
+            id="path with triple backticks uses a longer fence",
+        ),
+        pytest.param(
+            "# Overview\n\nResolved merge.\n\n# Conflicts:\n#\ta.py\n#\tb.py",
+            "# Overview\n\nResolved merge.\n\n```\n# Conflicts:\n#\ta.py\n#\tb.py\n```",
+            id="mixed intentional heading, prose, and conflicts block",
+        ),
+    ],
+)
+def test_fence_git_comments_fences_only_git_comment_blocks(prose: str, expected: str) -> None:
+    assert fence_git_comments(prose) == expected
+
+
 # ── The route ────────────────────────────────────────────────
 
 
@@ -308,6 +380,52 @@ def test_a_merge_commits_pull_request_title_renders_as_prose(served: Path) -> No
     assert status == 200, answer
     assert "<p>Files: move Show ignored into the filter drawer (mb-ey0d)</p>" in answer["html"]
     assert answer["trailers"] == ""
+
+
+def test_git_conflicts_comment_block_renders_as_code_never_headings(served: Path) -> None:
+    """Git's ``# Conflicts:`` / ``#\\t<path>`` lines stay verbatim code, never ``<h1>``s."""
+
+    revision = _commit(
+        served,
+        "Merge remote-tracking branch 'upstream/main' into feature\n\n"
+        "# Conflicts:\n"
+        "#\tdocs/project/README.md\n"
+        "#\tsrc/metabrowser/server.py\n",
+    )
+    status, answer = _answer(revision)
+    assert status == 200, answer
+    html = answer["html"]
+    assert "<h1" not in html
+    assert (
+        "<pre><code># Conflicts:\n"
+        "#\tdocs/project/README.md\n"
+        "#\tsrc/metabrowser/server.py\n"
+        "</code></pre>"
+    ) in html
+    assert answer["trailers"] == ""
+
+
+def test_mixed_heading_prose_conflicts_and_trailers_each_keep_their_role(served: Path) -> None:
+    """An intentional ``# Heading`` stays a heading while ``# Conflicts:`` is fenced and trailers split."""
+
+    revision = _commit(
+        served,
+        "fix: reconcile merge\n\n"
+        "# Summary\n\n"
+        "Kept both fixes.\n\n"
+        "# Conflicts:\n"
+        "#\tpath/one.py\n"
+        "#\tpath/two.py\n\n"
+        "Signed-off-by: Test Author <test@example.com>\n",
+    )
+    status, answer = _answer(revision)
+    assert status == 200, answer
+    html = answer["html"]
+    assert "<h1>Summary</h1>" in html
+    assert "<p>Kept both fixes.</p>" in html
+    assert "<pre><code># Conflicts:\n#\tpath/one.py\n#\tpath/two.py\n</code></pre>" in html
+    assert html.count("<h1") == 1
+    assert answer["trailers"] == "Signed-off-by: Test Author <test@example.com>"
 
 
 def test_a_body_that_opens_with_indented_code_is_code(served: Path) -> None:
