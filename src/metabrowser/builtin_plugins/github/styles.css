@@ -2613,18 +2613,18 @@
 /* A tally of all four states in a row too narrow for it leaves out each badge's noun, "12
    Merged" for "12 Pulls Merged" (`tallyBadge` in stack-page.js): cut at its end instead, every
    badge read "12 Pull…", so the four differed by ink alone (mb-y5yy). The row
-   is the query's container, and its bound, 392 px at the row's 14 px type, is the tally's
-   own width with two-digit counts, 388 px; without the nouns the four are 274 px, whole in
-   the 316 px row of a 375 px pane (Chrome 152, tests/dom/github-stack-page-chrome.mjs,
-   2026-11-25). A tally of fewer states fits that row whole, three two-digit badges at most
-   296 px with their gaps, and keeps its nouns. The rule is set for
-   that case alone, four badges in the 375 px pane measured: a narrower pane, a tally of
+   (`.github-pull-labels`, font-size `--ui-small-font-size`, 12 px) is the query's container,
+   and its bound, 33em (396 px at 12 px), sits just above the 388 px natural width of four
+   two-digit badges; without the nouns the four are 274 px, whole in the 316 px row of a 375 px
+   pane (Chrome 152, tests/dom/github-stack-page-chrome.mjs). A tally of fewer states fits that
+   row whole, three two-digit badges at most 296 px with their gaps, and keeps its nouns. The
+   rule is set for that case alone, four badges below 396 px: a narrower pane, a tally of
    fewer states in a row too narrow for it, and a longer count still cut a badge short at
    its end, and a badge cut short says its whole label in its tooltip. */
 .github-pull-stack-page .github-pull-labels {
   container: github-pull-stack-labels / inline-size;
 }
-@container github-pull-stack-labels (width < 28em) {
+@container github-pull-stack-labels (width < 33em) {
   .github-pull-stack-tally:has(> .github-pull-badge:nth-child(4)) .github-pull-stack-tally-noun {
     display: none;
   }

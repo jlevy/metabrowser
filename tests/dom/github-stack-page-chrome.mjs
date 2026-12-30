@@ -654,7 +654,7 @@ try {
     };
   })()`;
   measured.narrow = {};
-  for (const width of [560, 375]) {
+  for (const width of [560, 420, 375]) {
     await evaluate(`(() => {
       const pane = document.getElementById("preview-pane");
       pane.style.flex = "none";

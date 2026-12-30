@@ -1526,6 +1526,9 @@ export function mountIssuePage(container, ctx, mb) {
         "cold",
         seed?.state ?? null,
         seed?.title ?? null,
+        model.status,
+        model.hasIssuesEnabled,
+        model.isPullRequest,
         model.remedy,
         model.failure,
         model.message,
@@ -1562,6 +1565,13 @@ export function mountIssuePage(container, ctx, mb) {
         const parts = [titleRow, stateRow];
         if (seed !== null) {
           placeChildren(labelList, [issueStateBadge(seed.state, ISSUE_STATES[seed.state].label)]);
+          parts.push(labelsRow);
+        } else if (
+          model.status !== "unavailable" &&
+          model.hasIssuesEnabled &&
+          !model.isPullRequest
+        ) {
+          placeChildren(labelList, []);
           parts.push(labelsRow);
         }
         if (!statusRow.hidden) {

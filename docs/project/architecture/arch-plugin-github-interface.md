@@ -78,7 +78,7 @@ ellipsizing long branch names inside `.merge-refs` and wrapping Browse code clea
 ultra-narrow panes so the two never overlap.
 A cold page keeps every row, empty, at its height.
 The notice is muted after a muted dot, at the sentence’s size.
-In steady state the author’s row ends with the author’s sentence.
+In steady state the author and ages row carries no freshness note.
 The navigation’s Refresh tooltip reports when the displayed record was fetched and shows
 the provider and measurements when available.
 A later verification of an unchanged record leaves its fetch timestamp intact.
@@ -117,8 +117,8 @@ only while it has something to say: a failure and its remedy, a message, and the
 at its end, its text and then its offers’ sentences cut short, never their controls.
 A comparison’s refusal is said in the Changes body, beside its Retry, not on the status
 row, which would then show it on Changes alone and move the tab bar between tabs.
-A pull request that cannot be shown has no author’s row and no row of ages, so its
-message and its remedy are on the status row.
+A pull request that cannot be shown has no author and ages row, so its message and its
+remedy are on the status row.
 Only a failure, which says what to do, wraps the status row.
 Retry or Fetch is a [text action](../../design-system.md#control-families), a line tall,
 as Browse code is, so its row is no taller than its text.
