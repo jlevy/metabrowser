@@ -7546,28 +7546,56 @@ def test_text_box_with_overflow_clipping_always_has_block_clearance() -> None:
     (for example `3 A, 1 M` in `.github-pull-summary .change-line-statuses`, `mb-tky5`).
     """
 
+    def _is_sr_only(decls: dict[str, str]) -> bool:
+        return decls.get("clip-path", "").strip() == "inset(50%)" or (
+            decls.get("position", "").strip() == "absolute"
+            and decls.get("width", "").strip() == "1px"
+            and decls.get("height", "").strip() == "1px"
+        )
+
+    def _nonzero_length(val: str) -> bool:
+        v = val.strip().lower()
+        return bool(v) and v not in {"0", "0px", "0rem", "0em", "auto", "none", "1px"}
+
     def _has_clearance(decls: dict[str, str]) -> bool:
-        if any(
-            k in decls
-            for k in ("padding-block", "block-size", "height", "min-block-size", "min-height")
+        if _is_sr_only(decls):
+            return False
+        pb = decls.get("padding-block", "").strip()
+        if pb:
+            parts = pb.split()
+            if _nonzero_length(parts[0]) and _nonzero_length(parts[-1]):
+                return True
+        for prop in ("block-size", "height", "min-block-size", "min-height"):
+            if _nonzero_length(decls.get(prop, "")):
+                return True
+        if _nonzero_length(decls.get("padding-top", "")) and _nonzero_length(
+            decls.get("padding-bottom", "")
         ):
-            return True
-        if "padding-top" in decls and "padding-bottom" in decls:
             return True
         pad = decls.get("padding", "").strip()
         if pad:
             parts = pad.split()
             top = parts[0]
-            if top not in {"0", "0px"}:
+            bottom = parts[2] if len(parts) >= 3 else parts[0]
+            if _nonzero_length(top) and _nonzero_length(bottom):
                 return True
         return False
 
     def _clips_block(decls: dict[str, str]) -> bool:
+        if _is_sr_only(decls):
+            return False
         for prop in ("overflow", "overflow-y"):
             val = decls.get(prop, "").strip()
             if val in {"hidden", "clip"}:
                 return True
         return False
+
+    def _ancestor_classes(sel: str) -> set[str]:
+        """Classes appearing before the subject compound selector (empty for bare selectors)."""
+        parts = re.split(r"[\s>+~]+", sel.strip())
+        if len(parts) <= 1:
+            return set()
+        return set(re.findall(r"\.([A-Za-z0-9_-]+)", " ".join(parts[:-1])))
 
     # Collect per-subject-class declarations across all stylesheets so cross-rule
     # intersections (e.g. `.summary-toggle .change-line-group > span` + `.change-line-statuses`)
@@ -7578,33 +7606,46 @@ def test_text_box_with_overflow_clipping_always_has_block_clearance() -> None:
         for sel, decls in _rules_of(sheet)
     ]
 
-    # Map each class that receives `text-box` directly or via a known child selector.
-    text_box_subjects: set[str] = set()
+    # Track each class that receives `text-box` together with its scoping ancestor classes
+    # (`None` means unscoped — applies everywhere that class renders).
+    trimmed_scopes: dict[str, list[set[str] | None]] = {
+        # `.summary-toggle .change-line-group > span` and
+        # `.github-pull-summary-brief .change-line-group > span` apply `--text-box-trim`
+        # onto `.change-line-statuses` via a type selector (`> span`).
+        "change-line-statuses": [None],
+    }
     cleared_subjects: set[str] = set()
-    clipping_rules: list[tuple[str, str, set[str]]] = []
+    clipping_rules: list[tuple[str, str, set[str], set[str]]] = []
     offenders: list[str] = []
 
     for name, sel, decls in all_rules:
         subj = _subject_classes(sel)
+        ancestors = _ancestor_classes(sel)
         if _has_clearance(decls):
             cleared_subjects.update(subj)
         if _clips_block(decls):
-            clipping_rules.append((name, sel, subj))
+            clipping_rules.append((name, sel, subj, ancestors))
         if decls.get("text-box") is not None:
-            text_box_subjects.update(subj)
+            scope: set[str] | None = ancestors or None
+            for cls in subj:
+                trimmed_scopes.setdefault(cls, []).append(scope)
             if _clips_block(decls) and not _has_clearance(decls):
                 offenders.append(
                     f"{name} {sel}: combines text-box with overflow clipping and no vertical clearance"
                 )
 
-    # `.summary-toggle .change-line-group > span` and `.github-pull-summary-brief .change-line-group > span`
-    # apply `--text-box-trim` onto `.change-line-statuses` via a type selector (`> span`).
-    text_box_subjects.add("change-line-statuses")
-
-    for name, sel, subj in clipping_rules:
-        overlap = sorted(subj & text_box_subjects)
-        for cls in overlap:
-            if cls not in cleared_subjects:
+    for name, sel, subj, clip_ancestors in clipping_rules:
+        for cls in sorted(subj):
+            scopes = trimmed_scopes.get(cls)
+            if not scopes or cls in cleared_subjects:
+                continue
+            # Only flag when an unscoped text-box rule applies, or one rule's ancestor scope
+            # subsumes the other's (disjoint component parents like `.github-pull-card-head`
+            # vs `.github-rail-row` cannot match the same element).
+            may_overlap = any(
+                s is None or s <= clip_ancestors or clip_ancestors <= s for s in scopes
+            )
+            if may_overlap:
                 offenders.append(
                     f"{name} {sel}: clips .{cls} which receives --text-box-trim without vertical clearance"
                 )

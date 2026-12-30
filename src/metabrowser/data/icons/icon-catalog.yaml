@@ -1235,6 +1235,29 @@ icon_catalog:
       y: 3.0
       width: 20.0
       height: 18.0
+  - id: link
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository homepage URL mark directly below the description in the root
+      view header
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`, `--link` on hover'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: link
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.06
+      y: 2.07
+      width: 19.88
+      height: 19.86
   - id: tag
     table: git-and-github-objects
     source: View bundle

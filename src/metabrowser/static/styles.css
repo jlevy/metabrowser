@@ -1032,12 +1032,15 @@
      app via the global rules below. The transparent border with
      `background-clip: content-box` creates visual inset inside the track so
      the visible pill thumb reads narrower than the clickable track footprint
-     (7 px track − 2 × 2 px border = 3 px pill thumb) and blends into any
-     surface without per-container background overrides. */
+     (7 px track − 2 × 2 px border = 3 px pill thumb by default; 10 px track
+     − 2 × 2 px border = 6 px pill thumb on the main `.preview-pane` scroller
+     via `--scrollbar-width-main`, `mb-dcbb`) and blends into any surface
+     without per-container background overrides. */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
   --scrollbar-width: 7px;
+  --scrollbar-width-main: 10px;
   --scrollbar-thumb-border-width: 2px;
   --scrollbar-thumb-radius: var(--radius-pill);
 
@@ -1984,6 +1987,13 @@ body.standalone-page {
   width: var(--scrollbar-width);
   height: var(--scrollbar-width);
   background: transparent;
+}
+/* Main content pane keeps the previous comfortable narrow scrollbar (`--scrollbar-width-main`)
+   without overriding `--scrollbar-width`, so nested inserts inside `.preview-pane` inherit
+   the slim default (`mb-dcbb`). */
+.preview-pane::-webkit-scrollbar {
+  width: var(--scrollbar-width-main);
+  height: var(--scrollbar-width-main);
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -4253,7 +4263,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar: a file that overflows would otherwise be narrowed by
-     --scrollbar-width compared with one that does not, and every line would
+     --scrollbar-width-main compared with one that does not, and every line would
      rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
@@ -6034,6 +6044,51 @@ a.tab-btn {
 }
 .view-header-description[hidden] {
   display: none;
+}
+/* Repository homepage URL directly below `.view-header-description` (or below
+   `.view-header-standing` when there is no description), sharing the same vertical gap
+   (`--view-header-standing-gap`) and horizontal reading inset (`mb-uxcv`). */
+.view-header-homepage {
+  margin: var(--view-header-standing-gap) 0 0;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  min-height: var(--ui-row-height);
+  font-size: var(--body-font-size);
+  line-height: var(--ui-row-height);
+}
+.view-header-homepage[hidden] {
+  display: none;
+}
+.view-header-homepage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--link);
+  text-decoration: none;
+  vertical-align: top;
+}
+.view-header-homepage-link:hover {
+  text-decoration: underline;
+}
+.view-header-homepage-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.view-header-homepage-icon {
+  flex: none;
+  margin-inline-end: 0;
+  vertical-align: initial;
+}
+.view-header-homepage-link:hover .view-header-homepage-icon {
+  color: currentColor;
+}
+.view-header-homepage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined

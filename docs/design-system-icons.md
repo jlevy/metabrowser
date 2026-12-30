@@ -340,6 +340,7 @@ in `/`, so neither draws a folder icon.
 | `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `eye`, Lucide `eye` | View bundle | Repository watcher count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `scale`, Lucide `scale` | View bundle | Repository license indicator in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `link`, Lucide `link` | View bundle | Repository homepage URL mark directly below the description in the root view header | `static/plugin-sdk-views.js` | `--muted`, `--link` on hover | `--icon-glyph` |
 | `tag`, Lucide `tag` | View bundle | Repository release or tag mark in the root view header standing line and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitCommitHorizontal`, Lucide `git-commit-horizontal` | View bundle | Commit activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitBranch`, Lucide `git-branch` | View bundle | Branch activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |

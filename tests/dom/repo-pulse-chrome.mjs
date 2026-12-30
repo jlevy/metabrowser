@@ -86,6 +86,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const standing = pane.querySelector(":scope > .view-header .view-header-standing");
   const headerHeading = pane.querySelector(":scope > .view-header .view-header-heading");
   const headerDesc = pane.querySelector(":scope > .view-header .view-header-description");
+  const headerHomepage = pane.querySelector(":scope > .view-header .view-header-homepage");
+  const headerHomepageLink = headerHomepage?.querySelector(".view-header-homepage-link") ?? null;
   const tabBar = pane.querySelector(":scope > .tab-bar");
   const visiblePanels = [...view.querySelectorAll(":scope > .folder-overview-stack > .folder-overview-panel")].filter((p) => !p.hidden);
   const panelInfo = visiblePanels.map((p) => {
@@ -120,6 +122,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const headerHeadingRect = headerHeading?.getBoundingClientRect() ?? null;
   const headerDescRect =
     headerDesc && !headerDesc.hidden ? headerDesc.getBoundingClientRect() : null;
+  const headerHomepageRect =
+    headerHomepage && !headerHomepage.hidden ? headerHomepage.getBoundingClientRect() : null;
   const tabBarRect = tabBar?.getBoundingClientRect() ?? null;
   const readmeRect = readmeProse?.getBoundingClientRect() ?? null;
   const cardRect = readmeCard?.getBoundingClientRect() ?? null;
@@ -147,6 +151,28 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     headerDescriptionGapPx:
       headerDescRect && standingRect ? headerDescRect.top - standingRect.bottom : null,
     headerDescriptionHeight: headerDescRect ? headerDescRect.height : null,
+    headerDescriptionLeft: headerDescRect ? headerDescRect.left : null,
+    headerHomepageGapPx:
+      headerHomepageRect && (headerDescRect || standingRect)
+        ? headerHomepageRect.top - (headerDescRect ?? standingRect).bottom
+        : null,
+    headerHomepageHeight: headerHomepageRect ? headerHomepageRect.height : null,
+    headerHomepageLeft: headerHomepageRect ? headerHomepageRect.left : null,
+    homepageHref:
+      headerHomepage && !headerHomepage.hidden
+        ? (headerHomepageLink?.getAttribute("href") ?? null)
+        : null,
+    homepageLabel:
+      headerHomepage && !headerHomepage.hidden
+        ? (headerHomepageLink?.querySelector(".view-header-homepage-label")?.textContent?.trim() ??
+          null)
+        : null,
+    homepageHasIcon: Boolean(
+      headerHomepage &&
+        !headerHomepage.hidden &&
+        headerHomepageLink?.querySelector(".view-header-homepage-icon > svg"),
+    ),
+    hasRailHomepage: Boolean(pulseRail?.querySelector(".repo-pulse-homepage")),
     hasOverviewDuplicateDescription: Boolean(view.querySelector(".repo-pulse-description, .repo-pulse-about")),
     tabBarTop: tabBarRect ? tabBarRect.top : null,
     readmeTop: readmeRect ? readmeRect.top : null,
@@ -672,18 +698,29 @@ try {
   const afterLight = await d.evaluate(MEASURE_GITHUB_LAYOUT);
   assert.ok(afterLight, "failed to measure GitHub layout after standing arrival");
 
-  // Zero layout shift assertions (standing height, tabBarTop, readmeTop).
+  // Layout stability assertions on standing arrival: standing height stays fixed, the
+  // tab bar moves only by the optional homepage row when a repository carries one (0 px
+  // on cached reloads), and Overview panels + README do not shift relative to the tab bar.
   assert.ok(
     Math.abs(afterLight.standingHeight - beforeStanding.standingHeight) <= TOLERANCE_PX,
     `standing height shifted: ${beforeStanding.standingHeight} -> ${afterLight.standingHeight}`,
   );
+  const expectedHomepageDelta =
+    afterLight.headerHomepageHeight !== null && afterLight.headerHomepageGapPx !== null
+      ? afterLight.headerHomepageGapPx + afterLight.headerHomepageHeight
+      : 0;
   assert.ok(
-    Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop) <= TOLERANCE_PX,
-    `tab bar shifted on standing arrival: ${beforeStanding.tabBarTop} -> ${afterLight.tabBarTop}`,
+    Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop - expectedHomepageDelta) <=
+      TOLERANCE_PX,
+    `tab bar shifted unexpectedly on standing arrival: ${beforeStanding.tabBarTop} -> ${afterLight.tabBarTop} (expected delta ${expectedHomepageDelta})`,
   );
   assert.ok(
-    Math.abs(afterLight.readmeTop - beforeStanding.readmeTop) <= TOLERANCE_PX,
-    `README shifted on standing arrival: ${beforeStanding.readmeTop} -> ${afterLight.readmeTop}`,
+    Math.abs(
+      afterLight.readmeTop -
+        afterLight.tabBarTop -
+        (beforeStanding.readmeTop - beforeStanding.tabBarTop),
+    ) <= TOLERANCE_PX,
+    `README shifted relative to tab bar on standing arrival: ${beforeStanding.readmeTop - beforeStanding.tabBarTop} -> ${afterLight.readmeTop - afterLight.tabBarTop}`,
   );
   const recreatedOverviewLoading = await d.evaluate(`window.__recreatedLoading ?? 0`);
   assert.equal(
@@ -716,6 +753,26 @@ try {
   assert.ok(
     Math.abs(afterLight.headerDescriptionGapPx - afterLight.headerStandingGapPx) <= 1.0,
     `header description gap (${afterLight.headerDescriptionGapPx}) must match standing gap (${afterLight.headerStandingGapPx})`,
+  );
+  assert.equal(
+    afterLight.hasRailHomepage,
+    false,
+    "Pulse right rail must not render the homepage URL above Releases",
+  );
+  assert.equal(afterLight.homepageHref, "https://example.com/demo");
+  assert.equal(afterLight.homepageLabel, "example.com/demo");
+  assert.equal(
+    afterLight.homepageHasIcon,
+    true,
+    "root view-header homepage link must include a link SVG icon",
+  );
+  assert.ok(
+    Math.abs(afterLight.headerHomepageGapPx - afterLight.headerStandingGapPx) <= 1.0,
+    `header homepage gap (${afterLight.headerHomepageGapPx}) must match standing gap (${afterLight.headerStandingGapPx})`,
+  );
+  assert.ok(
+    Math.abs(afterLight.headerHomepageLeft - afterLight.headerDescriptionLeft) <= 1.0,
+    `header homepage left (${afterLight.headerHomepageLeft}) must align with description (${afterLight.headerDescriptionLeft})`,
   );
 
   // Panel ordering (amended RP-1), sibling sections, heading actions, default expansion, and alignment.
@@ -1159,7 +1216,13 @@ try {
           const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
           const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
           const hasDesc = Boolean(desc && !desc.hidden && desc.textContent?.trim());
-          return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc;
+          const homepage = shown.pane.querySelector(":scope > .view-header .view-header-homepage");
+          const hasHomepage = Boolean(
+            homepage &&
+              !homepage.hidden &&
+              homepage.querySelector(".view-header-homepage-link")?.getAttribute("href"),
+          );
+          return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc && hasHomepage;
         })()`,
         budgets.interact * 1000,
       ),
@@ -1199,10 +1262,12 @@ try {
           const active = document.querySelector(".preview-pane > .tab-bar > .tab-btn.active");
           const standing = document.querySelector(".preview-pane > .view-header .view-header-standing");
           const desc = document.querySelector(".preview-pane > .view-header .view-header-description");
+          const homepage = document.querySelector(".preview-pane > .view-header .view-header-homepage");
           return (
             active?.dataset.tab === "treemap" &&
             standing?.textContent?.includes("12.4k") &&
-            Boolean(desc && !desc.hidden && desc.textContent?.trim())
+            Boolean(desc && !desc.hidden && desc.textContent?.trim()) &&
+            Boolean(homepage && !homepage.hidden && homepage.querySelector(".view-header-homepage-link"))
           );
         })()`,
         budgets.interact * 1000,
@@ -1736,8 +1801,17 @@ try {
 
   report.githubShift = {
     standingHeightDelta: Math.abs(afterLight.standingHeight - beforeStanding.standingHeight),
-    tabBarTopDelta: Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop),
-    readmeTopDelta: Math.abs(afterLight.readmeTop - beforeStanding.readmeTop),
+    tabBarTopUnexpectedDelta: Math.abs(
+      afterLight.tabBarTop - beforeStanding.tabBarTop - expectedHomepageDelta,
+    ),
+    readmeOffsetDelta: Math.abs(
+      afterLight.readmeTop -
+        afterLight.tabBarTop -
+        (beforeStanding.readmeTop - beforeStanding.tabBarTop),
+    ),
+    homepageHeight: afterLight.headerHomepageHeight,
+    homepageHasIcon: afterLight.homepageHasIcon,
+    hasRailHomepage: afterLight.hasRailHomepage,
   };
   report.themes = { light: afterLight.colors, dark: afterDark.colors };
   report.localCheck = localCheck;
