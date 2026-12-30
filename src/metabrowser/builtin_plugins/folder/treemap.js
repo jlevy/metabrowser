@@ -33,8 +33,11 @@ import {
   notIndexedStatement,
 } from "./folder-totals.js";
 import {
+  createDeferredTreemapWatch,
   createTreemapMap,
   isCompleteSnapshot,
+  joinWarmTreemapRollup,
+  peekWarmTreemapRollup,
   retainTreemap,
   TREEMAP_LOADING_HTML,
   TREEMAP_VIEW_ID,
@@ -411,6 +414,18 @@ export function registerTreemap(mb, palette, rollupControls) {
     function watchTree() {
       const includeIgnored = state.includeIgnored;
       watchedIgnored = includeIgnored;
+      const scopePath = ctx.path || "";
+      const warm = peekWarmTreemapRollup(mb, scopePath, includeIgnored);
+      const warmPending = !warm ? joinWarmTreemapRollup(mb, scopePath, includeIgnored) : null;
+      if (warm || warmPending) {
+        return createDeferredTreemapWatch(mb, scopePath, includeIgnored, {
+          active: isVisible,
+          onError: onRollupError,
+          onUpdate: (raw) => onTree(raw, includeIgnored),
+          initial: warm,
+          pending: warmPending,
+        });
+      }
       return mb.watchRollup(
         ctx.path,
         {

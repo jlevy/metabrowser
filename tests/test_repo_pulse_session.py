@@ -599,10 +599,10 @@ def test_overview_decoupled_recent_activity_loading_preservation_and_idle_preloa
         "warmedContributors": True,
         "activityPostBody": {"speculative": True},
         "releasesPostBody": {"speculative": True},
-        "githubRequestCount": 6,
+        "githubRequestCount": 9,
     }
     assert step["ghFewReleases"]["activityPostBody"] == {"speculative": True}
-    assert step["ghFewReleases"]["releasesPostBody"] is None
+    assert step["ghFewReleases"]["releasesPostBody"] == {"speculative": True}
     assert step["ghRateLimited"]["activityPostBody"] is None
     assert step["ghRateLimited"]["releasesPostBody"] is None
     assert step["ghRateLimited"]["githubRequestCount"] == 2

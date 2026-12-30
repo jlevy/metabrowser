@@ -162,6 +162,518 @@ export function treemapFullRollupQuery(includeIgnored) {
 }
 
 /**
+ * Bounded LRU cache of completed full-resolution `/api/rollup` envelopes warmed in T2 idle
+ * (or fetched by `treemap.js`) so switching Overview -> Treemap paints synchronously with
+ * zero duplicate `/api/rollup` requests. Invalidated on inventory mutations touching the
+ * folder's scope, file-cache clears, and pin changes.
+ */
+const TREEMAP_ROLLUP_CACHE_MAX = 8;
+const TREEMAP_ROLLUP_FALLBACK_DEBOUNCE_MS = 1000;
+
+/**
+ * @typedef {{
+ *   path: string,
+ *   controller: AbortController | null,
+ *   consumers: number,
+ *   settled: boolean,
+ *   invalidated: boolean,
+ *   promise: Promise<Record<string, any> | null>,
+ *   attach: (signal?: AbortSignal) => Promise<Record<string, any> | null>,
+ * }} TreemapInFlightEntry
+ */
+/** @typedef {{cache: Map<string, {path: string, includeIgnored: boolean, raw: Record<string, any>}>, inFlight: Map<string, TreemapInFlightEntry>}} TreemapRollupStore */
+
+/** @type {WeakMap<object, TreemapRollupStore>} */
+const treemapRollupStores = new WeakMap();
+/**
+ * Weakly held references to active stores so global pin/cache-clear broadcasts can sweep
+ * every live SDK store without preventing `treemapRollupStores` WeakMap GC.
+ * @type {Set<WeakRef<TreemapRollupStore>>}
+ */
+const activeTreemapRollupStoreRefs = new Set();
+/** @type {WeakSet<object>} */
+const treemapInventoryBoundSdks = new WeakSet();
+let treemapGlobalListenersBound = false;
+
+/** @returns {TreemapRollupStore[]} */
+function collectLiveTreemapStores() {
+  /** @type {TreemapRollupStore[]} */
+  const live = [];
+  for (const ref of activeTreemapRollupStoreRefs) {
+    const store = ref.deref();
+    if (store) {
+      live.push(store);
+    } else {
+      activeTreemapRollupStoreRefs.delete(ref);
+    }
+  }
+  return live;
+}
+
+/**
+ * @param {MetabrowserPublicSdk | null | undefined} mb
+ * @returns {TreemapRollupStore | null}
+ */
+function treemapStoreFor(mb) {
+  if (!mb || typeof mb !== "object") {
+    return null;
+  }
+  let store = treemapRollupStores.get(mb);
+  if (!store) {
+    store = { cache: new Map(), inFlight: new Map() };
+    treemapRollupStores.set(mb, store);
+    if (activeTreemapRollupStoreRefs.size >= 16) {
+      collectLiveTreemapStores();
+    }
+    if (typeof WeakRef === "function") {
+      activeTreemapRollupStoreRefs.add(new WeakRef(store));
+    }
+  }
+  return store;
+}
+
+/**
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @returns {string}
+ */
+function treemapRollupCacheKey(path, includeIgnored) {
+  return `${path}\0${includeIgnored ? "include" : "exclude"}`;
+}
+
+/**
+ * Pure mirror of `MetabrowserInventoryScope.pathsIntersectScope` for browserless harnesses
+ * where `inventory-scope.js` is not loaded.
+ *
+ * @param {ReadonlyArray<string> | null | undefined} changedPaths
+ * @param {string} scopePath
+ * @returns {boolean}
+ */
+function treemapPathsIntersectScope(changedPaths, scopePath) {
+  const shared =
+    typeof window !== "undefined" ? window.MetabrowserInventoryScope?.pathsIntersectScope : null;
+  if (typeof shared === "function") {
+    return shared(changedPaths, scopePath);
+  }
+  if (!Array.isArray(changedPaths)) {
+    return true;
+  }
+  return changedPaths.some(
+    (changed) =>
+      typeof changed === "string" &&
+      (changed === scopePath ||
+        changed === "" ||
+        scopePath === "" ||
+        changed.startsWith(`${scopePath}/`) ||
+        scopePath.startsWith(`${changed}/`)),
+  );
+}
+
+/**
+ * Evict cached full treemap rollups intersected by *changedPaths* (or all entries when null),
+ * invalidating only matching in-flight entries so unrelated warmups continue untouched.
+ *
+ * @param {ReadonlyArray<string> | null} [changedPaths]
+ * @param {MetabrowserPublicSdk | null} [mb]
+ */
+export function clearTreemapRollupCache(changedPaths = null, mb = null) {
+  const targets = mb
+    ? /** @type {TreemapRollupStore[]} */ ([treemapRollupStores.get(mb)].filter(Boolean))
+    : collectLiveTreemapStores();
+  for (const store of targets) {
+    if (!Array.isArray(changedPaths)) {
+      store.cache.clear();
+      for (const entry of store.inFlight.values()) {
+        entry.invalidated = true;
+      }
+      store.inFlight.clear();
+      continue;
+    }
+    for (const [key, entry] of [...store.cache.entries()]) {
+      if (treemapPathsIntersectScope(changedPaths, entry.path)) {
+        store.cache.delete(key);
+      }
+    }
+    for (const [key, entry] of [...store.inFlight.entries()]) {
+      if (treemapPathsIntersectScope(changedPaths, entry.path)) {
+        entry.invalidated = true;
+        store.inFlight.delete(key);
+      }
+    }
+  }
+}
+
+/** @param {MetabrowserPublicSdk} mb */
+function ensureTreemapCacheInvalidation(mb) {
+  if (!treemapGlobalListenersBound && typeof window !== "undefined" && window.addEventListener) {
+    treemapGlobalListenersBound = true;
+    window.addEventListener("metabrowser:pin-changed", () => {
+      clearTreemapRollupCache(null);
+    });
+    window.addEventListener("metabrowser:file-cache-cleared", (event) => {
+      const detail = /** @type {CustomEvent<{path?: string, paths?: string[]}>} */ (event).detail;
+      if (Array.isArray(detail?.paths) && detail.paths.length > 0) {
+        clearTreemapRollupCache(detail.paths);
+      } else if (typeof detail?.path === "string" && detail.path.length > 0) {
+        clearTreemapRollupCache([detail.path]);
+      } else {
+        clearTreemapRollupCache(null);
+      }
+    });
+  }
+  if (
+    mb &&
+    typeof mb === "object" &&
+    !treemapInventoryBoundSdks.has(mb) &&
+    typeof mb.onInventoryChange === "function"
+  ) {
+    treemapInventoryBoundSdks.add(mb);
+    mb.onInventoryChange((changedPaths) => {
+      clearTreemapRollupCache(changedPaths, mb);
+    });
+  }
+}
+
+/**
+ * Store a completed full rollup envelope in the bounded LRU cache for *mb*.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @param {Record<string, any> | null} raw
+ */
+export function storeWarmTreemapRollup(mb, path, includeIgnored, raw) {
+  const store = treemapStoreFor(mb);
+  if (!store || !raw || !isCompleteSnapshot(raw) || !raw.node) {
+    return;
+  }
+  const key = treemapRollupCacheKey(path, includeIgnored);
+  store.cache.delete(key);
+  store.cache.set(key, { path, includeIgnored, raw });
+  while (store.cache.size > TREEMAP_ROLLUP_CACHE_MAX) {
+    const oldest = store.cache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    store.cache.delete(oldest);
+  }
+}
+
+/**
+ * Synchronously read a warm full rollup snapshot if present, promoting its LRU recency.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @returns {Record<string, any> | null}
+ */
+export function peekWarmTreemapRollup(mb, path, includeIgnored) {
+  const store = treemapRollupStores.get(mb);
+  if (!store) {
+    return null;
+  }
+  const key = treemapRollupCacheKey(path, includeIgnored);
+  const entry = store.cache.get(key);
+  if (!entry) {
+    return null;
+  }
+  store.cache.delete(key);
+  store.cache.set(key, entry);
+  return entry.raw;
+}
+
+/**
+ * Join an in-flight T2 full rollup warmup for `(path, includeIgnored)` when one is active,
+ * retaining a consumer ref on its internal `AbortController` so T2 cancellation does not abort
+ * an interactive T4 reader that joined the fetch.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @param {{signal?: AbortSignal}} [options]
+ * @returns {Promise<Record<string, any> | null> | null}
+ */
+export function joinWarmTreemapRollup(mb, path, includeIgnored, options = {}) {
+  const existing = treemapRollupStores
+    .get(mb)
+    ?.inFlight.get(treemapRollupCacheKey(path, includeIgnored));
+  return existing ? existing.attach(options.signal) : null;
+}
+
+/**
+ * Prefetch the exact `treemapFullRollupQuery(includeIgnored)` envelope for *path* into the
+ * shared LRU cache with ref-counted single-flight coalescing. Resolves to the completed raw
+ * envelope or `null` when unavailable/aborted.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @param {{signal?: AbortSignal}} [options]
+ * @returns {Promise<Record<string, any> | null>}
+ */
+export function warmTreemapRollup(mb, path, includeIgnored, options = {}) {
+  const store = treemapStoreFor(mb);
+  if (!store || typeof mb.fetchRollup !== "function") {
+    return Promise.resolve(null);
+  }
+  ensureTreemapCacheInvalidation(mb);
+  const cached = peekWarmTreemapRollup(mb, path, includeIgnored);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+  const key = treemapRollupCacheKey(path, includeIgnored);
+  const existing = store.inFlight.get(key);
+  if (existing) {
+    return existing.attach(options.signal);
+  }
+  if (options.signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  /** @type {Promise<Record<string, any> | null>} */
+  let rawPromise;
+  try {
+    rawPromise = Promise.resolve(
+      mb.fetchRollup(path, {
+        ...treemapFullRollupQuery(includeIgnored),
+        signal: controller?.signal,
+      }),
+    );
+  } catch {
+    return Promise.resolve(null);
+  }
+  /** @type {TreemapInFlightEntry} */
+  const entry = {
+    path,
+    controller,
+    consumers: 0,
+    settled: false,
+    invalidated: false,
+    promise: Promise.resolve(null),
+    attach(signal) {
+      if (signal?.aborted) {
+        return Promise.resolve(null);
+      }
+      entry.consumers += 1;
+      let released = false;
+      /** @type {(() => void) | null} */
+      let onAbort = null;
+      const release = () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        entry.consumers = Math.max(0, entry.consumers - 1);
+        if (entry.consumers === 0 && !entry.settled) {
+          entry.controller?.abort();
+        }
+      };
+      if (!signal) {
+        return entry.promise.finally(release);
+      }
+      return new Promise((resolve) => {
+        onAbort = () => {
+          release();
+          resolve(null);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        entry.promise.then(
+          (val) => {
+            release();
+            resolve(val);
+          },
+          () => {
+            release();
+            resolve(null);
+          },
+        );
+      });
+    },
+  };
+  entry.promise = rawPromise
+    .then((raw) => {
+      entry.settled = true;
+      if (
+        !entry.invalidated &&
+        raw &&
+        typeof raw === "object" &&
+        isCompleteSnapshot(raw) &&
+        raw.node
+      ) {
+        storeWarmTreemapRollup(mb, path, includeIgnored, raw);
+        return raw;
+      }
+      return null;
+    })
+    .catch(() => {
+      entry.settled = true;
+      return null;
+    })
+    .finally(() => {
+      entry.settled = true;
+      if (store.inFlight.get(key) === entry) {
+        store.inFlight.delete(key);
+      }
+    });
+  store.inFlight.set(key, entry);
+  return entry.attach(options.signal);
+}
+
+/**
+ * Lightweight rollup watch backed by a warm or in-flight T2 snapshot. Delivers the warm
+ * snapshot with zero immediate `/api/rollup` requests and promotes cleanly to `mb.watchRollup`
+ * only on subsequent inventory mutations, explicit `refresh()`, or an aborted T2 in-flight read.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {boolean} includeIgnored
+ * @param {{
+ *   active: () => boolean,
+ *   onError: (error: unknown) => void,
+ *   onUpdate: (raw: Record<string, any>) => void,
+ *   initial: Record<string, any> | null,
+ *   pending: Promise<Record<string, any> | null> | null,
+ * }} options
+ * @returns {ReturnType<MetabrowserPublicSdk["watchRollup"]>}
+ */
+export function createDeferredTreemapWatch(mb, path, includeIgnored, options) {
+  ensureTreemapCacheInvalidation(mb);
+  let disposed = false;
+  let staleValue = false;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let debounceTimer;
+  /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
+  let liveWatch = null;
+  /** @type {(() => void) | null} */
+  let settleFirstLiveFetch = null;
+
+  function cancelDebounce() {
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+    }
+  }
+
+  /** @returns {Promise<void>} */
+  function promoteToLiveWatch() {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    if (liveWatch) {
+      return liveWatch.refresh();
+    }
+    cancelDebounce();
+    unsubInventory();
+    unsubInventory = () => {};
+    staleValue = false;
+    /** @type {Promise<void>} */
+    const firstDone = new Promise((resolve) => {
+      settleFirstLiveFetch = () => {
+        settleFirstLiveFetch = null;
+        resolve();
+      };
+    });
+    liveWatch = mb.watchRollup(
+      path,
+      {
+        active: options.active,
+        ...treemapFullRollupQuery(includeIgnored),
+        onError(error) {
+          settleFirstLiveFetch?.();
+          options.onError(error);
+        },
+      },
+      (raw) => {
+        storeWarmTreemapRollup(mb, path, includeIgnored, raw);
+        settleFirstLiveFetch?.();
+        options.onUpdate(raw);
+      },
+    );
+    return firstDone;
+  }
+
+  /** @type {() => void} */
+  let unsubInventory =
+    typeof mb.onInventoryChange === "function"
+      ? mb.onInventoryChange((changedPaths) => {
+          if (disposed || liveWatch || !treemapPathsIntersectScope(changedPaths, path)) {
+            return;
+          }
+          const rawDebounce =
+            typeof window !== "undefined"
+              ? window.METABROWSER_SETTINGS?.ROLLUP_WATCH_DEBOUNCE_MS
+              : undefined;
+          const delay =
+            typeof rawDebounce === "number" && Number.isFinite(rawDebounce)
+              ? Math.max(0, rawDebounce)
+              : TREEMAP_ROLLUP_FALLBACK_DEBOUNCE_MS;
+          cancelDebounce();
+          debounceTimer = setTimeout(() => {
+            debounceTimer = undefined;
+            if (disposed || liveWatch) {
+              return;
+            }
+            if (!options.active()) {
+              staleValue = true;
+              return;
+            }
+            void promoteToLiveWatch();
+          }, delay);
+        })
+      : () => {};
+
+  if (options.initial) {
+    options.onUpdate(options.initial);
+  } else if (options.pending) {
+    void options.pending.then(
+      (raw) => {
+        if (disposed || liveWatch) {
+          return;
+        }
+        if (raw && isCompleteSnapshot(raw) && raw.node) {
+          options.onUpdate(raw);
+        } else {
+          void promoteToLiveWatch();
+        }
+      },
+      () => {
+        if (!disposed && !liveWatch) {
+          void promoteToLiveWatch();
+        }
+      },
+    );
+  }
+
+  return Object.freeze({
+    refresh() {
+      if (disposed) {
+        return Promise.resolve();
+      }
+      clearTreemapRollupCache([path], mb);
+      return promoteToLiveWatch();
+    },
+    stale() {
+      return liveWatch ? liveWatch.stale() : staleValue;
+    },
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      cancelDebounce();
+      unsubInventory();
+      unsubInventory = () => {};
+      settleFirstLiveFetch?.();
+      liveWatch?.dispose();
+      liveWatch = null;
+    },
+  });
+}
+
+/**
  * The index has stopped, and has said all it will about this folder.
  * @param {Record<string, any> | null} snapshot
  * @returns {boolean}
