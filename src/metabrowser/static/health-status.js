@@ -1935,7 +1935,10 @@
   function createHealthMonitor(deps = {}) {
     const fetchImpl =
       deps.fetch ??
-      (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+      (typeof globalThis.fetch === "function"
+        ? (/** @type {RequestInfo | URL} */ input, /** @type {RequestInit | undefined} */ init) =>
+            globalThis.fetch(input, init)
+        : null);
     const setTimer = deps.setTimeout ?? globalThis.setTimeout.bind(globalThis);
     const clearTimer = deps.clearTimeout ?? globalThis.clearTimeout.bind(globalThis);
     const isHidden =
@@ -3099,7 +3102,10 @@
         : defaultFormatBytes;
     const fetchImpl =
       deps.fetch ??
-      (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+      (typeof globalThis.fetch === "function"
+        ? (/** @type {RequestInfo | URL} */ input, /** @type {RequestInit | undefined} */ init) =>
+            globalThis.fetch(input, init)
+        : null);
     const monitor =
       deps.monitor ?? createHealthMonitor(deps.monitorDeps ?? { fetch: fetchImpl ?? undefined });
     const ownedMonitor = deps.monitor === undefined;

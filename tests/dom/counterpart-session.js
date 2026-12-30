@@ -598,6 +598,10 @@ async function mountSteps() {
   const moved =
     "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md";
   answers.set("/view/README.md", counterpart(moved));
+  // Revision moves: a fresh slot draws the previous link synchronously while revalidating.
+  sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+    revision: "89abcdef0123456789abcdef0123456789abcdef",
+  };
   again.replaceChildren();
   const fresh = document.createElement("span");
   fresh.className = "view-header-end";
@@ -611,6 +615,53 @@ async function mountSteps() {
     drawnBeforeTheAnswer: stale ?? "nothing",
     asked: [...asked],
     slot: fresh.querySelector(".counterpart-open").getAttribute("href"),
+  });
+  // Explicit invalidation (manual Refresh or pin change) also serves stale-while-revalidate.
+  const refreshed =
+    "https://github.com/octo/demo/blob/fedcba9876543210fedcba9876543210fedcba98/README.md";
+  answers.set("/view/README.md", counterpart(refreshed));
+  mb.invalidateCounterpartCache();
+  const afterInvalidate = document.createElement("span");
+  afterInvalidate.className = "view-header-end";
+  document.body.append(afterInvalidate);
+  asked.length = 0;
+  const refreshing = mb.mountCounterpart(afterInvalidate, "/view/README.md");
+  const staleBeforeInvalidate = afterInvalidate
+    .querySelector(".counterpart-open")
+    ?.getAttribute("href");
+  await refreshing;
+  told.push({
+    step: "after invalidateCounterpartCache()",
+    drawnBeforeTheAnswer: staleBeforeInvalidate ?? "nothing",
+    asked: [...asked],
+    slot: afterInvalidate.querySelector(".counterpart-open").getAttribute("href"),
+  });
+  // Mutable negative null counterparts (`untracked`, `not_on_origin`, etc.) must NOT be
+  // cached as fresh: a new slot at the same revision revalidates without `{ revalidate: true }`
+  // so staging or pushing changes immediately surfaces View on GitHub.
+  answers.set("/view/notes.txt", { status: 200, body: { counterpart: null, reason: "untracked" } });
+  const nullSlot = document.createElement("span");
+  nullSlot.className = "view-header-end";
+  document.body.append(nullSlot);
+  asked.length = 0;
+  await mb.mountCounterpart(nullSlot, "/view/notes.txt");
+  const notesFirstAsked = [...asked];
+  answers.set(
+    "/view/notes.txt",
+    counterpart(
+      "https://github.com/octo/demo/blob/fedcba9876543210fedcba9876543210fedcba98/notes.txt",
+    ),
+  );
+  const notesNextSlot = document.createElement("span");
+  notesNextSlot.className = "view-header-end";
+  document.body.append(notesNextSlot);
+  asked.length = 0;
+  await mb.mountCounterpart(notesNextSlot, "/view/notes.txt");
+  told.push({
+    step: "revalidating a cached null working-tree view path",
+    initialAsked: notesFirstAsked,
+    asked: [...asked],
+    slot: notesNextSlot.querySelector(".counterpart-open").getAttribute("href"),
   });
   answers.set(
     "/view/docs/",
@@ -692,11 +743,19 @@ async function run() {
   const byStep = Object.fromEntries(mountTold.map((step) => [step.step, step]));
   const answered = byStep["a new slot for a page answered before"];
   assert.equal(answered.drawnBeforeTheAnswer, URL_OF_PAGE);
-  assert.equal(answered.asked.length, 1);
+  assert.equal(answered.asked.length, 0);
   assert.equal(answered.sameButton, true);
   const changed = byStep["a page whose answer changed since"];
   assert.equal(changed.drawnBeforeTheAnswer, URL_OF_PAGE);
+  assert.equal(changed.asked.length, 1);
   assert.notEqual(changed.slot, URL_OF_PAGE);
+  const invalidated = byStep["after invalidateCounterpartCache()"];
+  assert.equal(invalidated.drawnBeforeTheAnswer, changed.slot);
+  assert.equal(invalidated.asked.length, 1);
+  assert.notEqual(invalidated.slot, changed.slot);
+  const revalidatedNull = byStep["revalidating a cached null working-tree view path"];
+  assert.equal(revalidatedNull.asked.length, 1);
+  assert.match(revalidatedNull.slot, /notes\.txt$/);
   const came = byStep["a page whose answer came before its header"];
   assert.equal(came.drawnBeforeTheAnswer, came.slot, "an answer in hand comes with the header");
   assert.equal(came.asked.length, 1, "a prefetched page is asked once");

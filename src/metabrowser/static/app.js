@@ -18,8 +18,14 @@ const TREE_AUTO_EXPAND_FALLBACK_ROWS =
   window.METABROWSER_SETTINGS?.TREE_AUTO_EXPAND_FALLBACK_ROWS || 24;
 const TREE_AUTO_EXPAND_ROW_HEIGHT_PROPERTY = "--tree-auto-expand-row-height";
 const FILE_PREFETCH_HOVER_DELAY_MS = 250;
+const TREE_FILE_HOVER_DELAY_MS =
+  /** @type {any} */ (window.METABROWSER_SETTINGS)?.FILE_PREFETCH_HOVER_DELAY_MS ??
+  FILE_PREFETCH_HOVER_DELAY_MS;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
+var treeExpandedDirty = false;
+var firstViewSettled = false;
+var fileCacheGeneration = 0;
 // Chunking comes from settings.py so the two planes cannot drift; see
 // docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
@@ -1092,6 +1098,9 @@ async function loadTree(options = {}) {
       if (!data.summary) {
         scheduleRootSummaryRefresh();
       }
+      if (typeof firstViewSettled !== "undefined" && firstViewSettled) {
+        scheduleTopRootFilesWarmup();
+      }
     });
   } finally {
     _rootTreeRequestsInFlight -= 1;
@@ -1368,64 +1377,24 @@ function fetchGroups(url, options) {
   return kept.answer;
 }
 
-/**
- * Ask ahead for the grouping whose Group by row the pointer pressed.
- *
- * @param {Event} event
- */
+/** @param {Event} event */
 function prefetchPressedGrouping(event) {
-  var row = /** @type {Element | null} */ (event.target)?.closest?.(
-    '#filter-group-menu .chip-menu-item[data-chip-key="group"]',
-  );
-  var url = row ? groupingRowPrefetchUrl(row) : null;
-  if (url) {
-    groupsPrefetch.want(url);
-  }
+  /** @type {any} */ (window.MetabrowserMainTabs)?.prefetchPressedGrouping?.(event, {
+    treeFilterModel,
+    currentFilterSnapshot,
+    treeFilterSizeFloors,
+    groupsPrefetch,
+  });
 }
 
-/**
- * Keyboard focus moved to a Group by row (filter-controls.js, onMenuFocus): ask for its
- * grouping once focus has rested there (GROUPS_PREFETCH_DWELL_MS), and still is there.
- * Focus alone is not intent: a rebuild of the bar puts focus back on the row that had it,
- * which is no reader's move, and reports nothing.
- *
- * @param {string} key
- * @param {string | null} value
- */
+/** @param {string} key @param {string | null} value */
 function restOnGroupingRow(key, value) {
-  if (key !== "group") {
-    return;
-  }
-  var url = treeFilterModel.groupPrefetchUrl(
-    value ?? "none",
-    currentFilterSnapshot(),
-    treeFilterSizeFloors(),
-  );
-  groupsPrefetch.rest(url, () => focusedGroupingValue() === (value ?? "none"));
-}
-
-// The grouping of the Group by row focus is on, "none" for No grouping, or null.
-function focusedGroupingValue() {
-  var row = document.activeElement?.closest?.(
-    '#filter-group-menu .chip-menu-item[data-chip-key="group"]',
-  );
-  if (!row) {
-    return null;
-  }
-  return row.hasAttribute("data-chip-any") ? "none" : row.getAttribute("data-chip-value");
-}
-
-/**
- * The request a Group by row asks for ahead, if any (tree-filter-model.js, groupPrefetchUrl).
- *
- * @param {Element} row
- */
-function groupingRowPrefetchUrl(row) {
-  return treeFilterModel.groupPrefetchUrl(
-    row.hasAttribute("data-chip-any") ? "none" : row.getAttribute("data-chip-value") || "",
-    currentFilterSnapshot(),
-    treeFilterSizeFloors(),
-  );
+  /** @type {any} */ (window.MetabrowserMainTabs)?.restOnGroupingRow?.(key, value, {
+    treeFilterModel,
+    currentFilterSnapshot,
+    treeFilterSizeFloors,
+    groupsPrefetch,
+  });
 }
 
 /** @param {unknown} cause */
@@ -1832,6 +1801,9 @@ function renderFilesFromTree(asHome = false) {
   if (!_lastTreeRender) {
     return false;
   }
+  if (typeof treeExpandedDirty !== "undefined") {
+    treeExpandedDirty = false;
+  }
   var snapshot = _lastTreeRender;
   treeKeyboard?.prepareForMutation();
   _perf.measure(
@@ -2016,10 +1988,10 @@ function updateRootDetailsStats() {
 
 function initRootDetails() {
   const details = document.getElementById("root-details");
-  const panel = queryHtml("#root-details-panel");
   const trigger = details?.querySelector("button");
+  const panel = /** @type {HTMLElement | null} */ (document.querySelector("#root-details-panel"));
   const status = details?.querySelector(".root-details-status");
-  if (!details || !panel || !trigger || !status) {
+  if (!details || !trigger || !panel || !status) {
     return;
   }
   trigger.innerHTML = `<span aria-hidden="true">${ICONS.info ?? ""}</span>`;
@@ -2965,22 +2937,10 @@ function isNearNavViewport(row, view, lookahead) {
 }
 
 async function prefetchPendingSubtrees() {
-  const paths = pendingSubtreePaths();
-  let next = 0;
-  const worker = async () => {
-    while (next < paths.length) {
-      const { path, group } = paths[next];
-      next += 1;
-      try {
-        await fetchSubtree(path, group);
-      } catch (_error) {
-        // Best-effort: a failed warm-up costs nothing, and the expansion
-        // that needs this folder reports its own failure.
-      }
-    }
-  };
-  const lanes = Math.min(SUBTREE_PREFETCH_MAX_CONCURRENT, paths.length);
-  await Promise.all(Array.from({ length: lanes }, worker));
+  const helper = /** @type {any} */ (window.MetabrowserMainTabs)?.prefetchPendingSubtrees;
+  if (helper) {
+    await helper(pendingSubtreePaths(), fetchSubtree, SUBTREE_PREFETCH_MAX_CONCURRENT);
+  }
 }
 
 /**
@@ -3533,42 +3493,21 @@ var hoverPrefetchPromise = null;
 var hoverPrefetchInFlight = 0;
 
 function hasCleanRetainedFile(path) {
-  const rt = window.MetabrowserSurfaceStore;
-  if (!rt || !path || activeFiles.has(path) || fileNeedsRevalidate.has(path)) {
-    return false;
-  }
-  const e = getSurfaceStore()?.acquire(rt.fileSurfaceKey(path));
   return Boolean(
-    e &&
-      !e.validator.revalidateFile &&
-      !e.validator.rerenderRequired &&
-      e.validator.sourceScope === rt.fileSurfaceScope() &&
-      e.validator.trustMode === rt.currentTrustMode() &&
-      (fileCache.has(path)
-        ? e.validator.etag === (fileETags.get(path) ?? null)
-        : e.kind === "folder"),
+    /** @type {any} */ (window.MetabrowserMainTabs)?.hasCleanRetainedFile?.(path, {
+      store: getSurfaceStore(),
+      isActive: activeFiles.has(path),
+      needsRevalidate: fileNeedsRevalidate.has(path),
+      hasCached: fileCache.has(path),
+      etag: fileETags.get(path) ?? null,
+    }),
   );
 }
 
 async function settleHoverPrefetchForSelection(path) {
   clearTimeout(hoverPrefetchTimer);
   hoverPrefetchTimer = null;
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const e =
-    rt && path && !activeFiles.has(path) && !fileNeedsRevalidate.has(path)
-      ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path))
-      : null;
-  const clean = Boolean(
-    rt &&
-      e &&
-      !e.validator?.revalidateFile &&
-      !e.validator?.rerenderRequired &&
-      e.validator.sourceScope === rt.fileSurfaceScope() &&
-      e.validator.trustMode === rt.currentTrustMode() &&
-      (fileCache.has(path)
-        ? e.validator.etag === (fileETags.get(path) ?? null)
-        : e.kind === "folder"),
-  );
+  const clean = typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path);
   if (clean || hoverPrefetchPath !== path) {
     abortHoverPrefetch();
     return;
@@ -3585,18 +3524,11 @@ async function settleHoverPrefetchForSelection(path) {
 
 function shouldPrefetchFile(item) {
   var path = item.dataset.path;
-  if (!path || fileCache.has(path) || activeFiles.has(path)) {
-    return false;
-  }
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const retained = rt?.shell?.()?.acquire?.(rt.fileSurfaceKey(path));
   if (
-    rt &&
-    retained &&
-    !retained.validator?.revalidateFile &&
-    !retained.validator?.rerenderRequired &&
-    retained.validator.sourceScope === rt.fileSurfaceScope() &&
-    retained.validator.trustMode === rt.currentTrustMode()
+    !path ||
+    fileCache.has(path) ||
+    activeFiles.has(path) ||
+    (typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path))
   ) {
     return false;
   }
@@ -3647,21 +3579,55 @@ function warmMarkdownHoverRender(path, data, controller) {
   return true;
 }
 
-function startHoverPrefetch(path) {
-  if (!path || activeFiles.has(path) || path === currentPath) {
-    return;
-  }
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const e =
-    rt && !fileNeedsRevalidate.has(path) ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path)) : null;
+function invalidateFilesWarmup() {
+  fileCacheGeneration += 1;
+  /** @type {any} */ (window.metabrowser)?.warmup?.cancelScope?.("files:root");
+}
+
+function resumeWarmupIfCurrent(warmup, pauseGen) {
   if (
-    rt &&
-    e &&
-    !e.validator?.revalidateFile &&
-    !e.validator?.rerenderRequired &&
-    e.validator.sourceScope === rt.fileSurfaceScope() &&
-    e.validator.trustMode === rt.currentTrustMode() &&
-    (fileCache.has(path) ? e.validator.etag === (fileETags.get(path) ?? null) : e.kind === "folder")
+    pauseGen !== undefined &&
+    typeof warmup?.resumeWhenIdle === "function" &&
+    (typeof warmup.generation !== "function" || warmup.generation() === pauseGen)
+  ) {
+    warmup.resumeWhenIdle();
+  }
+}
+
+function scheduleTopRootFilesWarmup() {
+  /** @type {any} */ (window.MetabrowserMainTabs)?.scheduleTopRootFilesWarmup?.({
+    currentPath: () => currentPath,
+    cacheGeneration: () => fileCacheGeneration,
+    currentPin: () => window.METABROWSER_SOURCE_PIN?.pin ?? "",
+    isActive: (path) => activeFiles.has(path),
+    isCached: (path) => fileCache.has(path),
+    hasCleanRetained: hasCleanRetainedFile,
+    shouldPrefetch: shouldPrefetchFile,
+    extOf: (item, path) =>
+      (item.dataset.logicalExt || item.dataset.ext || getExt(path)).toLowerCase(),
+    cacheFile: (path, data, etag, gen, pin) => {
+      if (
+        gen !== fileCacheGeneration ||
+        (window.METABROWSER_SOURCE_PIN?.pin ?? "") !== pin ||
+        fileCache.has(path)
+      ) {
+        return;
+      }
+      cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
+      if (etag) {
+        fileETags.set(path, etag);
+        boundMapSize(fileETags, ETAG_REVALIDATE_MAX);
+      }
+    },
+  });
+}
+
+function startHoverPrefetch(path) {
+  if (
+    !path ||
+    activeFiles.has(path) ||
+    path === currentPath ||
+    (typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path))
   ) {
     return;
   }
@@ -3725,6 +3691,15 @@ function startHoverPrefetch(path) {
   hoverPrefetchPromise = request;
 }
 
+function prefetchFileCounterpart(path) {
+  if (path && window.METABROWSER_REPOSITORY_CONTEXT) {
+    const hrefForPath = window.MetabrowserNavigationRoute?.href?.({ path });
+    if (hrefForPath) {
+      void window.metabrowser?.prefetchCounterpart?.(hrefForPath);
+    }
+  }
+}
+
 treePane.addEventListener(
   "mouseenter",
   (e) => {
@@ -3752,7 +3727,8 @@ treePane.addEventListener(
     hoverPrefetchPath = path;
     hoverPrefetchTimer = setTimeout(() => {
       startHoverPrefetch(hoverPrefetchPath);
-    }, FILE_PREFETCH_HOVER_DELAY_MS);
+      prefetchFileCounterpart(hoverPrefetchPath);
+    }, TREE_FILE_HOVER_DELAY_MS);
   },
   true,
 );
@@ -3802,6 +3778,9 @@ function setFolderExpanded(row, expanded, options) {
     !children?.classList.contains("tree-children")
   ) {
     return;
+  }
+  if (typeof treeExpandedDirty !== "undefined") {
+    treeExpandedDirty = true;
   }
   window.MetabrowserTreeExpansion.setFolderExpanded(row, children, expanded, !!options.instant);
   row.setAttribute("aria-expanded", String(expanded));
@@ -4262,17 +4241,8 @@ var pendingTallyDiagnosticSequence = 0;
 
 function collectPendingTallyDiagnostic(context) {
   const diagnosticId = `pending-tally-${Date.now()}-${++pendingTallyDiagnosticSequence}`;
-  const collect =
-    /** @type {Window & { __metabrowserCollectPendingTallyDiagnostic?: Function }} */ (window)
-      .__metabrowserCollectPendingTallyDiagnostic;
-  if (typeof collect !== "function") {
-    return {
-      diagnostic_id: diagnosticId,
-      kind: "pending-folder-tallies",
-      elapsed_ms: context.elapsedMs,
-    };
-  }
-  return collect(context, {
+  const helper = /** @type {any} */ (window.MetabrowserMainTabs)?.collectPendingTallyDiagnostic;
+  const state = {
     diagnosticId,
     sampleLimit: PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT,
     lastTreeRender: _lastTreeRender,
@@ -4296,7 +4266,14 @@ function collectPendingTallyDiagnostic(context) {
       reconnect_backoff_ms: _esBackoffMs,
       file_store_entries: fileStore?.size || 0,
     },
-  });
+  };
+  return helper
+    ? helper(context, state)
+    : {
+        diagnostic_id: diagnosticId,
+        kind: "pending-folder-tallies",
+        elapsed_ms: context.elapsedMs,
+      };
 }
 
 async function refreshAfterPendingTallyDiagnostic(serverDiagnostic) {
@@ -4664,13 +4641,38 @@ function mountUnmanagedPreviewHost(preview, content, reason = "handoff") {
   return host;
 }
 
-function clearSurfacePins() {
+/** @param {{ preserveCleanRoot?: boolean }} [options] */
+function clearSurfacePins(options) {
   const store = getSurfaceStore();
   if (store) {
-    store.clearHomePins();
+    /** @type {any} */ (store).clearHomePins(options);
   } else {
     window.MetabrowserViewComposition?.disposePendingSurface?.();
   }
+}
+
+function cleanRetainedRootSurface() {
+  const entry = getSurfaceStore()?.acquireValidFile("") ?? null;
+  return entry &&
+    !entry.validator.revalidateFile &&
+    !entry.validator.rerenderRequired &&
+    !fileNeedsRevalidate.has("")
+    ? entry
+    : null;
+}
+
+function isFilesTreeCleanHome() {
+  return Boolean(
+    /** @type {any} */ (window.MetabrowserMainTabs)?.isFilesTreeCleanHome?.({
+      filterOpenMenu,
+      filterDrawerOpen,
+      treeExpandedDirty,
+      filterState,
+      usesRecent: filesPanelUsesRecentSource(),
+      usesGrouped: filesPanelUsesGroupedSource(),
+      cleanRoot: cleanRetainedRootSurface(),
+    }),
+  );
 }
 
 function cancelPendingFilePreviewStage() {
@@ -4821,6 +4823,7 @@ function beginPreviewNavigation(claim) {
 function endPreviewNavigation(claim) {
   if (isPreviewClaimCurrent(claim)) {
     shellKeymap?.syncPane();
+    /** @type {any} */ (window.metabrowser)?.warmup?.resumeWhenIdle?.();
   }
   const preview = document.getElementById("preview-pane");
   if (!preview || preview.getAttribute("data-preview-pending-claim") !== String(claim)) {
@@ -4854,28 +4857,32 @@ function suspendMainTabPreview() {
 function attachMainTabs() {
   getSurfaceStore();
   mainTabs ??=
-    window.MetabrowserMainTabs?.create({
-      cancelPreview: suspendMainTabPreview,
-      suspendPreview: suspendMainTabPreview,
-      clearSurfacePins,
-      filesShown: resumeRootSummaryRefresh,
-      filesHidden: closeFilterMenu,
-      flushPage: () => {
-        pullPageHost?.page()?.flush?.();
-        if (typeof issuePageHost !== "undefined") {
-          issuePageHost?.page()?.flush?.();
-        }
-      },
-      // Read when called: the tree controller is created after the main tabs.
-      focusFilesRow: () => treeKeyboard?.focusCurrent() ?? false,
-      isGitHistoryLanding,
-      isPullAddress,
-      openHome: openHomeRoot,
-      resetFiles: resetFilesTab,
-      restore: () => navigationController.restore(),
-      revealFile: (how) => revealFileRow(addressedFilePath(), how),
-      scrollShadow: () => navScrollShadowUpdate?.(),
-    }) ?? null;
+    window.MetabrowserMainTabs?.create(
+      /** @type {any} */ ({
+        cancelPreview: suspendMainTabPreview,
+        suspendPreview: suspendMainTabPreview,
+        clearSurfacePins,
+        isCleanHome: () =>
+          typeof isFilesTreeCleanHome === "function" ? isFilesTreeCleanHome() : false,
+        filesShown: resumeRootSummaryRefresh,
+        filesHidden: closeFilterMenu,
+        flushPage: () => {
+          pullPageHost?.page()?.flush?.();
+          if (typeof issuePageHost !== "undefined") {
+            issuePageHost?.page()?.flush?.();
+          }
+        },
+        // Read when called: the tree controller is created after the main tabs.
+        focusFilesRow: () => treeKeyboard?.focusCurrent() ?? false,
+        isGitHistoryLanding,
+        isPullAddress,
+        openHome: openHomeRoot,
+        resetFiles: resetFilesTab,
+        restore: () => navigationController.restore(),
+        revealFile: (how) => revealFileRow(addressedFilePath(), how),
+        scrollShadow: () => navScrollShadowUpdate?.(),
+      }),
+    ) ?? null;
   return mainTabs;
 }
 
@@ -4931,12 +4938,14 @@ function goHome() {
     queryHtml(".nav-tab-bar")?.querySelector(".tab-btn.active") ?? null
   );
   if ((front?.dataset.tab ?? "files") === "files") {
+    /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("nav.home");
+    const preserveCleanRoot = typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome();
     resetFilesTab();
     const scroller = document.getElementById("tree-content");
     if (scroller) {
       scroller.scrollTop = 0;
     }
-    void openHomeRoot().catch(console.error);
+    void openHomeRoot({ preserveCleanRoot }).catch(console.error);
     return;
   }
   const intent = ++mainTabIntent;
@@ -4950,28 +4959,34 @@ function goHome() {
     .catch(console.error);
 }
 
-/**
- * The served root, drawn again at its default view, as a fresh load draws it. What the
- * pane shows is released first, as a tab switch releases it, so the root already shown is
- * drawn again from the file cache rather than kept at the view tab and the place the
- * reader left it at; the old view stays on screen until the root's replaces it.
- *
- * @returns {Promise<unknown>}
- */
-function openHomeRoot() {
-  clearSurfacePins();
+/** @param {{ preserveCleanRoot?: boolean }} [options] @returns {Promise<unknown>} */
+function openHomeRoot(options = {}) {
+  const preserveCleanRoot =
+    options?.preserveCleanRoot ??
+    (typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome());
+  const retainedRoot =
+    preserveCleanRoot && typeof cleanRetainedRootSurface === "function"
+      ? cleanRetainedRootSurface()
+      : null;
+  clearSurfacePins({ preserveCleanRoot: retainedRoot !== null });
+  if (retainedRoot) {
+    retainedRoot.scrollTop = 0;
+    const preview = document.getElementById("preview-pane");
+    if (preview) {
+      preview.scrollTop = 0;
+    }
+    const defaultViewId =
+      retainedRoot.host
+        ?.querySelector?.(":scope > .tab-bar > .tab-btn[data-tab]")
+        ?.getAttribute("data-tab") || "overview";
+    suspendMainTabPreview();
+    return navigateToPath("", defaultViewId);
+  }
   suspendMainTabPreview();
   return navigateToPath("");
 }
 
-/**
- * The Files tab as a page that has just loaded draws it: every filter and Group by at its
- * default, the filter drawer closed with no menu open, and the tree drawn again from the
- * server's answer with the folders a first paint opens and no other. A change of filter
- * draws the tree that way already (onFilterStateChange), so a reset that changes one
- * leaves the drawing to it, and one that changes none asks for the tree itself. The
- * subtree cache stays, so a folder the reader opens again opens at once.
- */
+/** Reset the Files tab to its clean default state, skipping a reload when already clean. */
 function resetFilesTab() {
   var barChanged = filterOpenMenu !== null || filterDrawerOpen;
   filterOpenMenu = null;
@@ -4993,6 +5008,13 @@ function resetFilesTab() {
   }
   if (barChanged) {
     renderNavFilterBar();
+  }
+  if (!barChanged && typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome()) {
+    const scroller = document.getElementById("tree-content");
+    if (scroller) {
+      scroller.scrollTop = 0;
+    }
+    return;
   }
   void loadTree({ asHome: true });
 }
@@ -6620,6 +6642,8 @@ function beginViewCompositionLoad() {
 
 /** @returns {Promise<QuickFileOpenOutcome>} */
 async function selectFile(path, preferredViewId, refreshMounted = false) {
+  const warmup = /** @type {any} */ (window.metabrowser)?.warmup;
+  const pauseGen = warmup?.pauseForNavigation?.("selectFile");
   // Folder routes carry a trailing slash and the served root is the empty
   // path, so the route says whether this selection is a folder before its
   // envelope arrives. The placeholder names what is loading.
@@ -6653,28 +6677,16 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             status: "error",
           };
         }
-        var retainedPreview = beginPreviewNavigation(previewClaim);
-        // The page's View on GitHub link is asked for while its file loads, so it can come
-        // with the header (plugin-sdk-views.js, prefetchCounterpart). Only a page whose
-        // repository is on github.com draws the button (view-header.js).
-        if (window.METABROWSER_REPOSITORY_CONTEXT) {
-          window.metabrowser?.prefetchCounterpart?.(location.pathname);
-        }
-        await settleHoverPrefetchForSelection(path);
-        if (currentPath !== path || !isPreviewClaimCurrent(previewClaim)) {
-          return { status: "cancelled" };
-        }
-
         const store = getSurfaceStore();
         const retainedEntry = store?.acquireValidFile(path) ?? null;
-        const cached = fileCache.get(path);
+        const retainedCached = fileCache.get(path);
         const needsRevalidate =
           fileNeedsRevalidate.has(path) || Boolean(retainedEntry?.validator.revalidateFile);
         const revalidationMarker = fileNeedsRevalidate.has(path)
           ? fileNeedsRevalidate.capture(path)
           : null;
-        /** @param {"clean" | "304"} mode */
-        const tryResumeRetained = (mode) =>
+        /** @param {"clean" | "304"} mode @param {any} cachedData */
+        const tryResumeRetained = (mode, cachedData) =>
           Boolean(
             retainedEntry &&
               window.MetabrowserViewComposition?.resumeRetainedFile({
@@ -6687,7 +6699,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 refreshMounted,
                 active: activeFiles.has(path),
                 needsRevalidate,
-                cached,
+                cached: cachedData,
                 etag: fileETags.get(path) ?? null,
                 preferredViewId,
                 hasFragment: Boolean(
@@ -6703,17 +6715,29 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 onCanonicalizePath: (p, isFolder) =>
                   navigationController.canonicalizePath(p, isFolder),
                 showTab: (tabId) => showPreviewTab(path, tabId),
-                onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
+                onAfterResume: () => cachedData && maybeOpenLiveStream(path, cachedData),
               }),
           );
-        if (retainedEntry && tryResumeRetained("clean")) {
+        if (window.METABROWSER_REPOSITORY_CONTEXT) {
+          window.metabrowser?.prefetchCounterpart?.(location.pathname);
+        }
+        if (retainedEntry && tryResumeRetained("clean", retainedCached)) {
+          if (typeof abortHoverPrefetch === "function") {
+            abortHoverPrefetch();
+          }
           return openedFileOutcome(
             path,
-            cached ?? { kind: retainedEntry.kind },
+            retainedCached ?? { kind: retainedEntry.kind },
             preview,
             previewClaim,
           );
         }
+        var retainedPreview = beginPreviewNavigation(previewClaim);
+        await settleHoverPrefetchForSelection(path);
+        if (currentPath !== path || !isPreviewClaimCurrent(previewClaim)) {
+          return { status: "cancelled" };
+        }
+        const cached = fileCache.get(path);
 
         // Every file envelope uses the universal compositor. Begin that
         // independent request before /api/file so its transfer and evaluation
@@ -6794,7 +6818,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 clearTimeout(loadingIndicatorTimer);
                 loadingIndicatorTimer = null;
               }
-              if (retainedEntry && tryResumeRetained("304")) {
+              if (retainedEntry && tryResumeRetained("304", cached)) {
                 return openedFileOutcome(path, cached, preview, previewClaim);
               }
               navigationController.canonicalizePath(path, cached.kind === "folder");
@@ -6915,6 +6939,9 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
       loadingIndicatorTimer = null;
     }
     endPreviewNavigation(previewClaim);
+    if (typeof resumeWarmupIfCurrent === "function") {
+      resumeWarmupIfCurrent(warmup, pauseGen);
+    }
   });
   return _perf.measureAsync("fileNavigation:selectToReady", () => readySelection, {
     path: path,
@@ -7185,7 +7212,13 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
             mountInitialView = mount;
           } else {
             container._metabrowserMount = () => {
-              void mount();
+              const warmup = /** @type {any} */ (window.metabrowser)?.warmup;
+              const gen = warmup?.generation?.();
+              void Promise.resolve(mount()).finally(() => {
+                if (typeof resumeWarmupIfCurrent === "function") {
+                  resumeWarmupIfCurrent(warmup, gen);
+                }
+              });
             };
           }
         }
@@ -7370,7 +7403,10 @@ function showPreviewTab(path, tabId) {
  * @param {string} tabId
  */
 function selectPreviewTab(bar, tabId) {
-  return window.MetabrowserViewComposition.selectTab(bar, tabId);
+  const helper = /** @type {any} */ (window.MetabrowserMainTabs)?.selectPreviewTabWithWarmup;
+  return helper && typeof resumeWarmupIfCurrent === "function"
+    ? helper(bar, tabId, resumeWarmupIfCurrent)
+    : window.MetabrowserViewComposition.selectTab(bar, tabId);
 }
 
 // ── Pane resizing (deferred to nav-collapse.js in shell-tools) ──
@@ -7592,6 +7628,10 @@ function observeFileAges(ages, undated) {
 // Cached files stay intact and are marked for revalidation (skipped on unchanged pinned Git
 // commits, where file contents are immutable while folder views still refresh via handle.refresh).
 function rereadFiles() {
+  if (typeof invalidateFilesWarmup === "function") {
+    invalidateFilesWarmup();
+  }
+  /** @type {any} */ (window.metabrowser)?.invalidateCounterpartCache?.();
   subtreeCache.clear();
   if (!isGitRevisionSource()) {
     for (const path of fileCache.keys()) {
@@ -7674,6 +7714,9 @@ function fileStoreApplySnapshotInner(scope, entries) {
     requestGroupedRefresh();
   } else if (!filtered) {
     retryFailedExpandedSubtrees();
+  }
+  if (typeof invalidateFilesWarmup === "function") {
+    invalidateFilesWarmup();
   }
   notifyFileStoreSubscribers({ kind: "snapshot", scope: scope });
 }
@@ -8919,7 +8962,11 @@ function _createInventoryEventSource() {
     lastInventorySnapshot = null;
     try {
       var data = JSON.parse(e.data);
-      fileStoreApplyChange(data.ops || []);
+      const ops = data.ops || [];
+      if (ops.length > 0 && typeof invalidateFilesWarmup === "function") {
+        invalidateFilesWarmup();
+      }
+      fileStoreApplyChange(ops);
       _scheduleRecentRecompute();
     } catch (_e) {
       /* ignore */
@@ -9181,33 +9228,35 @@ async function loadIssuePageHost() {
   if (issuePageHost) {
     return issuePageHost;
   }
-  if (!window.MetabrowserIssueRoute) {
-    await window.MetabrowserAssets?.ensureAsset("issue-route");
-  }
+  const assets = window.MetabrowserAssets;
+  await Promise.all([
+    !window.MetabrowserIssueRoute && assets?.ensureAsset("issue-route"),
+    !window.MetabrowserMainTabs && assets?.ensureAsset("main-tabs"),
+  ]);
   const routes = window.MetabrowserIssueRoute;
   if (!routes) {
     throw new Error("Metabrowser issue routes are unavailable");
   }
-  issuePageHost ??= routes.createShellHost({
-    sdk: window.metabrowser,
-    isCurrent: isPreviewClaimCurrent,
-    claim: () => claimRoutePage("issue"),
-    renderHtml: renderPreviewHtml,
-    renderNode: renderPreviewNode,
-    beginNavigation: beginPreviewNavigation,
-    endNavigation: endPreviewNavigation,
-    stageNode: stagePreviewNode,
-    showLoadFailure: showPullPageLoadFailure,
-    getSurfaceStore,
-    onNavigate: (mode, href) => {
-      pullPageHost?.page()?.flush?.();
-      mainTabIntent += 1;
-      window.history[mode === "push" ? "pushState" : "replaceState"](null, "", href);
-      mainTabs?.remember();
-      void mainTabs?.reveal(mode === "push" ? "open" : "nav");
-      window.MetabrowserPullsNav?.routeChanged();
-    },
-  });
+  const created = /** @type {NonNullable<typeof issuePageHost>} */ (
+    /** @type {any} */ (window.MetabrowserMainTabs).createIssuePageHost(routes, {
+      isCurrent: isPreviewClaimCurrent,
+      claim: () => claimRoutePage("issue"),
+      renderHtml: renderPreviewHtml,
+      renderNode: renderPreviewNode,
+      beginNavigation: beginPreviewNavigation,
+      endNavigation: endPreviewNavigation,
+      stageNode: stagePreviewNode,
+      showLoadFailure: showPullPageLoadFailure,
+      getSurfaceStore,
+      flushPullPage: () => pullPageHost?.page()?.flush?.(),
+      bumpMainTabIntent: () => {
+        mainTabIntent += 1;
+      },
+      rememberTab: () => mainTabs?.remember(),
+      revealTab: (route) => mainTabs?.reveal(route),
+    })
+  );
+  issuePageHost ??= created;
   return issuePageHost;
 }
 
@@ -9241,25 +9290,16 @@ async function openQuickSearchPull(number) {
 }
 
 /** @param {number} number @returns {Promise<QuickFileOpenOutcome>} */
-async function openQuickSearchIssue(number) {
-  if (window.METABROWSER_TREE_SOURCE !== undefined) {
-    window.location.assign(`/issue/${number}`);
-    return { status: "cancelled" };
-  }
-  const intent = ++mainTabIntent;
-  const claim = previewPane.snapshot().claim;
-  const host = await loadIssuePageHost();
-  const routes = window.MetabrowserIssueRoute;
-  if (!routes) {
-    return { status: "cancelled" };
-  }
-  return /** @type {Promise<QuickFileOpenOutcome>} */ (
-    routes.openQuickSearch(number, host, {
-      isStillCurrent: () => intent === mainTabIntent && isPreviewClaimCurrent(claim),
-      remember: () => mainTabs?.remember(),
-      revealAgain: () => void mainTabs?.reveal("open", { again: true }),
-    })
-  );
+function openQuickSearchIssue(number) {
+  return /** @type {any} */ (window.MetabrowserMainTabs).openQuickSearchIssue(number, {
+    bumpIntent: () => ++mainTabIntent,
+    currentIntent: () => mainTabIntent,
+    snapshotClaim: () => previewPane.snapshot().claim,
+    isCurrentClaim: isPreviewClaimCurrent,
+    loadIssueHost: loadIssuePageHost,
+    remember: () => mainTabs?.remember(),
+    revealAgain: () => void mainTabs?.reveal("open", { again: true }),
+  });
 }
 
 /**
@@ -10165,6 +10205,9 @@ function initQuickFileFinder() {
 }
 
 function clearBrowserFileCache(path) {
+  if (typeof invalidateFilesWarmup === "function") {
+    invalidateFilesWarmup();
+  }
   if (path) {
     fileCache.delete(path);
     fileETags.delete(path);
@@ -10186,6 +10229,9 @@ function clearBrowserFileCache(path) {
 if (typeof window !== "undefined") {
   window.addEventListener("metabrowser:file-cache-cleared", (event) => {
     getSurfaceStore()?.handleCacheCleared(/** @type {CustomEvent} */ (event).detail);
+  });
+  window.addEventListener("metabrowser:pin-changed", () => {
+    invalidateFilesWarmup();
   });
 
   window.metabrowser.debug = Object.freeze({
@@ -10225,15 +10271,30 @@ async function initDeferredShellTools() {
   startNavCollapse();
   initKeyboardInfrastructure();
   initQuickFileFinder();
-  window.MetabrowserPullsNav?.init().catch((error) => {
-    console.error("metabrowser pulls tab: init failed", error);
+  await /** @type {any} */ (window.MetabrowserMainTabs)?.finishShellToolsInit?.({
+    assets,
+    mainTabs,
+    isPullRoute: window.location.pathname.startsWith(PULL_ROUTE_PREFIX),
+    firstViewSettled: () => firstViewSettled,
+    releaseCatalog: () => quickFileCatalogFeed?.release(),
+    treePane,
+    pointerPrefetchOpts: {
+      eventTargetElement,
+      currentPath: () => currentPath,
+      isActive: (path) => activeFiles.has(path),
+      clearHoverTimer: () => {
+        clearTimeout(hoverPrefetchTimer);
+        hoverPrefetchTimer = null;
+      },
+      hasCleanRetained: hasCleanRetainedFile,
+      getCached: (path) => fileCache.get(path),
+      needsRevalidate: (path) => fileNeedsRevalidate.has(path),
+      shouldPrefetch: shouldPrefetchFile,
+      startHoverPrefetch,
+      prefetchCounterpart: prefetchFileCounterpart,
+    },
+    scheduleTopRootFilesWarmup,
   });
-  window.MetabrowserIssuesNav?.init().catch((error) => {
-    console.error("metabrowser issues tab: init failed", error);
-  });
-  await window.MetabrowserGitPanel?.init();
-  await mainTabs?.finishGitDiscovery();
-  document.documentElement.dataset.shellToolsReady = "true";
 }
 
 /**
@@ -10377,17 +10438,16 @@ function onEarlyNavCollapseClick(event) {
 
 /** Run the chevron with its module, once the `shell-tools` bundle has loaded it. */
 function startNavCollapse() {
-  if (navCollapse || !window.MetabrowserNavCollapse?.mountShell) {
-    return navCollapse;
-  }
-  navCollapse = window.MetabrowserNavCollapse.mountShell({
-    onEarlyClick: onEarlyNavCollapseClick,
-    onHide: () => {
-      closeFilterMenu();
-      queryHtml(".root-details-trigger[aria-expanded=true]")?.click();
-      window.MetabrowserSourceRefSelector?.mounted()?.close();
-    },
-  });
+  navCollapse ??=
+    /** @type {any} */ (window.MetabrowserMainTabs)?.mountNavCollapse?.(
+      onEarlyNavCollapseClick,
+      closeFilterMenu,
+      () => {
+        /** @type {HTMLElement | null} */ (
+          document.querySelector(".root-details-trigger[aria-expanded=true]")
+        )?.click();
+      },
+    ) ?? null;
   return navCollapse;
 }
 
@@ -10420,8 +10480,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     console.error("Could not initialize browser navigation", error);
     settleUnclaimedPreview();
   });
-  // For metabrowser.whenIdle.
-  started.finally(() => window.dispatchEvent(new Event("metabrowser:first-view-settled")));
+  // For metabrowser.whenIdle and tiered T2 root-file warmup.
+  started.finally(() => {
+    firstViewSettled = true;
+    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
+    scheduleTopRootFilesWarmup();
+  });
   // These application-lifetime controls are not prerequisites for a usable
   // tree. Start their ordered on-demand bundle only after the first tree
   // request settles, so eleven unrelated scripts cannot delay the inline row,

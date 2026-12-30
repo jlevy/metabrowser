@@ -78,7 +78,7 @@ async function serve() {
 }
 
 // In the page: what each check reads.
-const TABS = `[...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn")].map((tab) => ({
+const TABS = `[...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn")].map((tab) => ({
   text: tab.textContent.trim(),
   selected: tab.getAttribute("aria-selected") === "true" || tab.classList.contains("active"),
 }))`;
@@ -452,7 +452,7 @@ async function main() {
       );
     } catch (error) {
       const seen = await chrome.evaluate(
-        `JSON.stringify({rows: __v().qa(".event-log-row").length, chips: [...__v().qa('.event-log-filters .chip[aria-pressed="true"]')].map((c) => c.textContent), body: __v().body?.textContent.slice(0, 160), tab: [...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn.active")].map((t) => t.textContent)})`,
+        `JSON.stringify({rows: __v().qa(".event-log-row").length, chips: [...__v().qa('.event-log-filters .chip[aria-pressed="true"]')].map((c) => c.textContent), body: __v().body?.textContent.slice(0, 160), tab: [...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn.active")].map((t) => t.textContent)})`,
       );
       throw new Error(`${error.message}; the page: ${seen}`);
     }
@@ -473,7 +473,7 @@ async function main() {
       (pane) => !pane.classList.contains("view-tab-panel-hidden") && pane.querySelector(".event-log-body") === null,
     )`;
     await chrome.evaluate(
-      `[...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn")].find((tab) => tab.textContent.trim().startsWith("Raw"))?.click()`,
+      `[...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn")].find((tab) => tab.textContent.trim().startsWith("Raw"))?.click()`,
     );
     await chrome.waitFor(`(${rawPane})?.textContent.includes("server.start") === true`);
     measured.raw = true;

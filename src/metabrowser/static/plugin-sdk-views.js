@@ -3894,19 +3894,33 @@
   }
 
   /** The page each slot last asked for, so a repaint of the same page asks once. */
-  /** @type {WeakMap<Element, string>} */
+  /** @type {WeakMap<Element, { pageKey: string, slotKey: string }>} */
   const counterpartAsked = new WeakMap();
   /**
-   * The pages answered or asked for lately, most recent last: the last answer, whether no
-   * drawing has used it yet (`fresh`), and the request in flight. Each answer serves one
-   * drawing as it is: a page drawn again, by a return to it or a repaint with a new header,
-   * draws its last answer with the header and asks again, unless that answer is fresh, as
-   * one `prefetchCounterpart` asked for is. The button had come about 30 ms after the
-   * header on a return to a file's page (median of 7, a mutation observer timing both,
-   * Chrome 152, 2026-11-18).
-   * @type {Map<string, {answer?: MetabrowserCounterpart | null, fresh?: boolean, asking?: Promise<MetabrowserCounterpart | null>}>}
+   * The pages answered or asked for lately, most recent last: the last answer, the
+   * server reason (so mutable negative answers like `untracked` or `not_on_origin`
+   * revalidate on the next mount instead of staying stale), the revision + invalidation
+   * generation it was answered at, and the request in flight.
+   * Within one revision, a cached answer serves subsequent slots with zero fetches; when
+   * the revision changes or `invalidateCounterpartCache()` fires, the stale answer is
+   * drawn synchronously while a fresh request revalidates it.
+   * @type {Map<string, {
+   *   answer?: MetabrowserCounterpart | null,
+   *   reason?: string | null,
+   *   revision?: string,
+   *   generation?: number,
+   *   asking?: Promise<MetabrowserCounterpart | null>,
+   *   askingKey?: string,
+   * }>}
    */
   const counterpartPages = new Map();
+  /**
+   * Negative reasons that remain immutable for the lifetime of a revision/session.
+   * Mutable working-tree / origin-reachability negatives (`uncommitted`, `untracked`,
+   * `ignored`, `missing`, `not_on_origin`) must revalidate rather than being served fresh
+   * from cache so `git add` / `git commit` / `git push` immediately surfaces View on GitHub.
+   */
+  const IMMUTABLE_NEGATIVE_COUNTERPART_REASONS = new Set(["no_repository", "not_a_page"]);
   /**
    * How many pages `counterpartPages` keeps: more than a session goes back to. An entry is
    * the address and the answer's three strings. In Node 24 on 2026-11-18, 64 entries of
@@ -3914,12 +3928,41 @@
    * `MAX_PAGE_CHARS` (16 KiB), 2.1 MB, with every string flat and distinct.
    */
   const COUNTERPART_PAGES_MAX = 64;
+  let counterpartCacheGeneration = 0;
 
-  /** @param {string} page @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
-  function counterpartPage(page) {
-    const kept = counterpartPages.get(page) ?? {};
-    counterpartPages.delete(page);
-    counterpartPages.set(page, kept);
+  /** @returns {string} */
+  function currentCounterpartRevision() {
+    const scopeRev =
+      /** @type {{ scope?: () => { revision?: string } | null } | undefined} */ (objects)?.scope?.()
+        ?.revision ?? "";
+    const ctxRev = global.METABROWSER_REPOSITORY_CONTEXT?.revision ?? "";
+    return `${scopeRev}\0${ctxRev}`;
+  }
+
+  /**
+   * Invalidate all cached counterpart answers while retaining their last known links for
+   * stale-while-revalidate drawing on the next mount.
+   */
+  function invalidateCounterpartCache() {
+    counterpartCacheGeneration += 1;
+    for (const entry of counterpartPages.values()) {
+      delete entry.asking;
+      delete entry.askingKey;
+    }
+  }
+
+  global.addEventListener?.("metabrowser:pin-changed", () => {
+    invalidateCounterpartCache();
+  });
+  global.addEventListener?.("metabrowser:file-cache-cleared", () => {
+    invalidateCounterpartCache();
+  });
+
+  /** @param {string} key @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
+  function counterpartPage(key) {
+    const kept = counterpartPages.get(key) ?? {};
+    counterpartPages.delete(key);
+    counterpartPages.set(key, kept);
     for (const oldest of counterpartPages.keys()) {
       if (counterpartPages.size <= COUNTERPART_PAGES_MAX) {
         break;
@@ -3942,41 +3985,92 @@
   }
 
   /**
-   * Ask for *page*'s counterpart, once while a request is in flight.
+   * Whether *kept* holds a fresh revision-scoped answer at *revision*.
+   *
+   * @param {NonNullable<ReturnType<typeof counterpartPages.get>> | undefined} kept
+   * @param {string} revision
+   * @param {number} generation
+   * @param {{ revalidate?: boolean }} [options]
+   * @returns {boolean}
+   */
+  function isCounterpartCacheFresh(kept, revision, generation, options) {
+    if (!kept || kept.answer === undefined) {
+      return false;
+    }
+    if (
+      kept.answer === null &&
+      (typeof kept.reason !== "string" || !IMMUTABLE_NEGATIVE_COUNTERPART_REASONS.has(kept.reason))
+    ) {
+      return false;
+    }
+    if (kept.revision !== revision || kept.generation !== generation) {
+      return false;
+    }
+    if (options?.revalidate === true) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Ask for *page*'s counterpart, returning a cached revision-scoped answer with zero
+   * fetches when fresh and coalescing concurrent requests for the same revision.
    * @param {string} page
    * @param {string} [view]
+   * @param {{ revalidate?: boolean }} [options]
    * @returns {Promise<MetabrowserCounterpart | null>}
    */
-  function askCounterpart(page, view = "") {
+  function askCounterpart(page, view = "", options) {
     const cleanView = typeof view === "string" ? view.trim() : "";
     const key = counterpartKey(page, cleanView);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
     const kept = counterpartPage(key);
-    if (kept.asking === undefined) {
+    if (isCounterpartCacheFresh(kept, revision, generation, options)) {
+      return Promise.resolve(/** @type {MetabrowserCounterpart | null} */ (kept.answer));
+    }
+    const flightKey = `${revision}\0${generation}`;
+    if (kept.asking === undefined || kept.askingKey !== flightKey) {
       const asking = (async () => {
-        /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
+        /** @type {{counterpart?: MetabrowserCounterpart | null, reason?: string | null} | null} */
         let answer = null;
+        let ok = false;
         try {
           const url = `/api/counterpart?page=${encodeURIComponent(page)}${
             cleanView ? `&view=${encodeURIComponent(cleanView)}` : ""
           }`;
           const response = await global.fetch(url);
+          ok = response.ok;
           answer = response.ok ? await response.json() : null;
         } catch {
           // A server that went away draws no button; the next page asks again.
           answer = null;
         }
         const counterpart = answer?.counterpart ?? null;
-        return counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const resolved =
+          counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const reason = typeof answer?.reason === "string" ? answer.reason : null;
+        return { ok, resolved, reason };
       })();
-      kept.asking = asking;
-      // Registered before any drawing waits for the request, so it runs first.
-      asking.then((counterpart) => {
-        kept.answer = counterpart;
-        kept.fresh = true;
-        if (kept.asking === asking) {
-          delete kept.asking;
+      const resultPromise = asking.then(({ ok, resolved, reason }) => {
+        if (
+          ok &&
+          generation === counterpartCacheGeneration &&
+          revision === currentCounterpartRevision()
+        ) {
+          kept.answer = resolved;
+          kept.reason = reason;
+          kept.revision = revision;
+          kept.generation = generation;
         }
+        if (kept.asking === resultPromise) {
+          delete kept.asking;
+          delete kept.askingKey;
+        }
+        return resolved;
       });
+      kept.asking = resultPromise;
+      kept.askingKey = flightKey;
     }
     return /** @type {Promise<MetabrowserCounterpart | null>} */ (kept.asking);
   }
@@ -3986,11 +4080,11 @@
    * arrive with it: the shell calls this as a file's or a folder's page starts loading.
    * `mountCounterpart` then waits for this request rather than making another.
    * @param {string} page
-   * @param {{view?: string}} [options]
+   * @param {{view?: string, revalidate?: boolean}} [options]
    * @returns {Promise<void>} Resolves when the counterpart request finishes.
    */
   async function prefetchCounterpart(page, options) {
-    await askCounterpart(page, options?.view ?? "");
+    await askCounterpart(page, options?.view ?? "", options);
   }
 
   /**
@@ -4027,10 +4121,11 @@
    * page's title. *page* is the page's address as `location.pathname` spells it. A page
    * with none, or an answer that does not arrive, leaves the slot empty. Asked
    * again for the page a slot already asked for, it asks nothing; a slot asked for
-   * another page before an answer lands drops that answer. A page answered before is
-   * drawn at once, before this returns its promise, and asked again unless its answer is
-   * fresh; the new answer replaces the button only when it differs. A request
-   * `prefetchCounterpart` started is waited for, not repeated.
+   * another page before an answer lands drops that answer. A page answered for the active
+   * revision is drawn synchronously with zero fetches; after a revision change or cache
+   * invalidation, the previous answer is drawn synchronously while revalidating, and the
+   * new answer replaces the button only when it differs. A request `prefetchCounterpart`
+   * started is waited for, not repeated.
    *
    * When a deactivating view passes `releaseView`, the slot is restored to *page*'s
    * default counterpart only if that view is still the current owner of *slot*, so a
@@ -4038,7 +4133,7 @@
    *
    * @param {Element} slot
    * @param {string} page
-   * @param {{view?: string, releaseView?: string}} [options]
+   * @param {{view?: string, releaseView?: string, revalidate?: boolean}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
   async function mountCounterpart(slot, page, options) {
@@ -4058,32 +4153,36 @@
     const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
     if (releaseView) {
       const currentOwner = counterpartAsked.get(slot);
-      if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
+      if (
+        currentOwner !== undefined &&
+        currentOwner.pageKey !== counterpartKey(page, releaseView)
+      ) {
         return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
-    const key = counterpartKey(page, view);
-    if (counterpartAsked.get(slot) === key) {
+    const pageKey = counterpartKey(page, view);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
+    const slotKey = `${revision}\0${generation}\0${pageKey}`;
+    if (options?.revalidate !== true && counterpartAsked.get(slot)?.slotKey === slotKey) {
       return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     }
-    counterpartAsked.set(slot, key);
-    const kept = counterpartPages.get(key);
+    counterpartAsked.set(slot, { pageKey, slotKey });
+    const kept = counterpartPages.get(pageKey);
     if (kept?.answer !== undefined) {
       const drawn = drawCounterpart(slot, kept.answer);
-      if (kept.fresh && kept.asking === undefined) {
-        kept.fresh = false;
-        counterpartPage(key);
+      if (
+        isCounterpartCacheFresh(kept, revision, generation, options) &&
+        kept.asking === undefined
+      ) {
+        counterpartPage(pageKey);
         return drawn;
       }
     }
-    const counterpart = await askCounterpart(page, view);
-    if (counterpartAsked.get(slot) !== key) {
+    const counterpart = await askCounterpart(page, view, options);
+    if (counterpartAsked.get(slot)?.slotKey !== slotKey) {
       return null;
-    }
-    const answered = counterpartPages.get(key);
-    if (answered !== undefined) {
-      answered.fresh = false;
     }
     return drawCounterpart(slot, counterpart);
   }
@@ -13530,6 +13629,11 @@
   async function loadKpressAssets(manifest) {
     _validateKpressAssetManifest(manifest);
     const entryPoints = manifest.assets.filter((asset) => asset?.entry_point === true);
+    // Install the import map before launching any async loads so a synchronous throw
+    // never leaves orphaned stylesheet or script promises with unhandled rejections.
+    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const styleLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "stylesheet") {
         continue;
@@ -13538,9 +13642,10 @@
       if (!url) {
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
-      await _loadStylesheet(url);
+      styleLoads.push(_loadStylesheet(url));
     }
-    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const scriptLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "module" && asset.loading !== "classic") {
         continue;
@@ -13550,7 +13655,7 @@
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
       if (_isTocScript(asset, url)) {
-        await _loadKpressTocModule(url);
+        scriptLoads.push(_loadKpressTocModule(url));
         continue;
       }
       // The Markdown plugin imports KPress's diagram module itself, with the figures and
@@ -13560,8 +13665,9 @@
       if (asset?.id === "js/diagrams.js" || url.endsWith("/diagrams.js")) {
         continue;
       }
-      await _loadScript(url, asset.loading);
+      scriptLoads.push(_loadScript(url, asset.loading));
     }
+    await Promise.all([...styleLoads, ...scriptLoads]);
   }
 
   // Wire KPress's TOC for a freshly mounted document and return its disposer.
@@ -13858,6 +13964,7 @@
     loadChangedFilesTree,
     loadPullStateIcon,
     loadRepositoryLinks,
+    invalidateCounterpartCache,
     mountCounterpart,
     prefetchCounterpart,
     previewLink,
