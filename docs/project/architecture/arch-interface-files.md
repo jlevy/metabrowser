@@ -417,8 +417,8 @@ regions are installed:
   while repository description with topic tags beside it and homepage URL with link icon
   sit directly under `.view-header-standing` in the root view header), shared KPI tally
   strip, compact stacked per-commit or bucketed commit timeline, and concise Top
-  Branches cues. It hides on plain folders and subfolders without issuing pulse or
-  metadata requests.
+  Contributors and Branches cues.
+  It hides on plain folders and subfolders without issuing pulse or metadata requests.
 - **Recent Activity** (`repo.recent-activity`, `order: -5`,
   `data-section="recent-activity"`) is a sibling summary panel on Git repository roots
   that starts expanded directly below **Pulse Overview** and above **File Overview** and

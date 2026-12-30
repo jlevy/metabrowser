@@ -56,7 +56,7 @@ const HTML = `<!doctype html>
     <span class="github-pull-label" id="lbl-lower">bug</span>
     <span class="github-pull-label" id="lbl-title">Feature</span>
     <span class="github-pull-required" id="req">Required</span>
-    <span class="repo-pulse-topic" id="topic">design-system</span>
+    <span class="view-header-topic" id="topic">design-system</span>
     <span class="file-header-badge badge-live" id="bg-live">Live</span>
     <span class="table-stored-mark" id="stored-mark">text</span>
     <span class="table-chip" id="table-chip"><span class="table-chip-label">A very long filter label that truncates cleanly</span><a class="table-chip-remove" id="chip-remove" href="#clear">×</a></span>
@@ -930,7 +930,7 @@ try {
       const topic = m.badges.find((b) => b.id === "topic");
       assert.equal(req.outerH, 16, `${label} .github-pull-required height`);
       assert.equal(req.fontSize, "12px", `${label} .github-pull-required font-size`);
-      assert.equal(topic.outerH, 16, `${label} .repo-pulse-topic height`);
+      assert.equal(topic.outerH, 16, `${label} .view-header-topic height`);
 
       // Bordered card and bar headers: 30px height, centered text, matching baselines, centered avatar.
       for (const [name, h] of [
