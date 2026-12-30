@@ -1881,27 +1881,28 @@ export function stackSizeInput(answer, files) {
 
 /**
  * The header a paint draws, row by row, a pull request's page's header made of the parts a
- * stack has, in a pull request's order (docs/design-system.md, "Stacks", "The Stack Page"):
- * its title and its View on GitHub button; the row of ages, led by the tally of its members'
- * states (`stateTally`), when a member was last opened and last updated (`ages`); the
- * author's row, its sentence (`stackSentence`) and the offline note when needed; the merge
- * the stack makes; the labels its members carry, each
- * once; the status line; the size line; the members, a toggle that shows them, "**12**
- * Pulls"; and the Diff summary. *rows* names them in order, and the rest is what they hold:
- * `status` the status line's notices, there only while it has something to say, and
- * `comparison` whether the size line and the Diff summary hold the comparison's pending
+ * stack has, in the five-tier order (docs/design-system.md, "Page Headers" and
+ * arch-plugin-github-interface.md, "The Stack Page"):
+ * 1. its title and its View on GitHub button (`title`);
+ * 2. the author and ages row (`meta`): its sentence (`stackSentence`), when a member was last
+ *    opened and last updated (`ages`), and the offline note when needed;
+ * 3. the unified badges and labels row (`labels`): led by the tally of its members' states
+ *    (`stateTally`) followed by the union of labels its members carry, each once;
+ * 4. the merge the stack makes (`merge`);
+ * 5. the status line (`status`, only while it has something to say), the size line (`size`),
+ *    the members toggle (`members`, "**12** Pulls"), and the Diff summary (`summary`).
+ * `comparison` says whether the size line and the Diff summary hold the comparison's pending
  * placeholder (`pending`), their lines (`drawn`), or are not there (`none`), for a stack that
  * cannot be shown as one comparison and has none drawn.
  *
  * Every row but the status line is decided at first paint, as a pull request's are: the
  * members and the labels from what the Pulls tab knows of the stack (`knownLabels`), and the
  * rest held a line tall until the answer fills them. The members' toggle is held, its words
- * empty, while neither the Pulls tab nor the answer names a member. The labels row is there
- * for a stack whose members carry labels, as a pull request's is, and held while they are not
- * known (`labels` null): an answer that says the stack has none then takes it away, as a
- * pull request's record does. Until the answer the page is `cold`, held out of sight for the
- * quiet period as a pull request's page with no record in hand is (`.github-pull-cold`), so
- * an answer that lands within it is the first header the reader sees.
+ * empty, while neither the Pulls tab nor the answer names a member. The unified badges and
+ * labels row (`labels`) is always present because every loaded stack carries state tally badges.
+ * Until the answer the page is `cold`, held out of sight for the quiet period as a pull
+ * request's page with no record in hand is (`.github-pull-cold`), so an answer that lands
+ * within it is the first header the reader sees.
  *
  * The notice gives the oldest cached record's fetch when the browser reports no network
  * (*offline*) and a member's record needs refreshing (`pending`).
@@ -1924,23 +1925,25 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     : envelope === null || envelope.state !== "absent"
       ? "pending"
       : "none";
+  const tally = stateTally(envelope);
   const labels =
     (envelope?.labels ?? knownLabels(known))?.map((label) => describeLabel(label)) ?? null;
   const sized = comparison === "none" ? [] : ["size"];
+  const hasBadgesOrLabels =
+    envelope === null || tally.length > 0 || labels === null || labels.length > 0;
   return {
     cold: envelope === null,
     rows: [
       "title",
-      "opened",
-      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       "meta",
+      ...(hasBadgesOrLabels ? ["labels"] : []),
       "merge",
       ...(status.length === 0 ? [] : ["status"]),
       ...sized,
       ...(members === null && envelope !== null ? [] : ["members"]),
       ...(comparison === "none" ? [] : ["summary"]),
     ],
-    tally: stateTally(envelope),
+    tally,
     ages: envelope === null ? null : { opened: envelope.opened_at, updated: envelope.updated_at },
     sentence: stackSentence(envelope),
     note:
@@ -2071,22 +2074,20 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   // The header: a pull request's page's (docs/design-system.md, "Page Headers"), made of
-  // the rows a stack has, in the order a pull request's come (`stackHeader`).
+  // the rows a stack has, in the shared 5-tier hierarchy (`stackHeader`).
   const {
     header,
-    opened: openedRow,
     meta,
-    branches: branchesRow,
     labels: { row: labelsRow, list: labelList },
+    branches: branchesRow,
     status,
     size: sizeRow,
     summary: summaryRow,
   } = pageHeaderParts();
-  // The row of ages: the tally of the members' states where a pull request's badge is, the
-  // ages, and at its end a strut where a pull request's stack chip is, which holds the row at
-  // a chip's height, as on a pull request's page (`rowStrut`).
+  // Tier 2 holds a hidden chip-height strut (`rowStrut`) matching a pull request's stack chip
+  // slot, and Tier 3 (`labelsRow`) unites the state tally badges (`tallySlot`) and union labels.
   const tallySlot = h("span", { class: "github-pull-stack-tally" });
-  const openedStrut = rowStrut();
+  const metaStrut = rowStrut();
   // The Layers glyph in the title's icon slot, where a pull request's state is, then the
   // stack's label, its number where a pull request's is.
   const layersMarkup = mb.pulseGlyph?.("layers") || "";
@@ -2264,10 +2265,10 @@ export function mountStackPage(container, ctx, mb) {
    */
   const memberRows = new Map();
   let mergeKey = "";
-  let openedKey = "";
-  /** The ages the row of ages shows, kept while they are the same (`paintOpened`).
-   * @type {HTMLElement | null} */
-  let agesNode = null;
+  let agesKey = "";
+  /** The ages shown on Tier 2 (`paintMeta`), kept while the same.
+   * @type {HTMLElement[]} */
+  let agesNodes = [];
   let metaKey = "";
   /** The sentence's actors, by login and avatar, kept while they are, so an avatar keeps its
    * image. @type {Map<string, HTMLElement>} */
@@ -2477,48 +2478,17 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
-   * The row of ages: the tally's badges (`tallyBadge`), then when a member was last opened
-   * and last updated, each in its freshness ink (`pullAge`), held a line tall while the
-   * answer is on its way. Kept while the same, and their ages told again as time passes.
-   *
-   * @param {ReturnType<typeof stackHeader>} model
-   */
-  function paintOpened(model) {
-    const key = JSON.stringify([model.tally, model.ages]);
-    if (key === openedKey && agesNode !== null) {
-      retellAges(mb, agesNode);
-      return;
-    }
-    openedKey = key;
-    tallySlot.replaceChildren(...model.tally.map(tallyBadge));
-    const opened = model.ages?.opened ?? null;
-    const updated = model.ages?.updated ?? null;
-    /** @type {Array<Node | string>} */
-    const ages = [];
-    if (opened !== null) {
-      ages.push("Last opened ", pullAge(mb, opened));
-    }
-    if (updated !== null) {
-      ages.push(ages.length === 0 ? "Last update " : " · Last update ", pullAge(mb, updated));
-    }
-    agesNode =
-      ages.length === 0
-        ? h("div", { class: "github-pull-quiet" }, [" "])
-        : agesLine([...(model.tally.length === 0 ? [] : ["· "]), ...ages]);
-    place(openedRow, [...(model.tally.length === 0 ? [] : [tallySlot]), agesNode, openedStrut]);
-  }
-
-  /**
-   * The author's row: its sentence (`actorSentence`), each actor kept while the same so its
-   * avatar keeps its image, and the freshness note (`showNote`).
+   * Tier 2 (Who & when): the stack's author sentence (`actorSentence`), each actor kept while
+   * the same so its avatar keeps its image, followed by when a member was last opened and
+   * updated (`pullAge`), the offline freshness note (`showNote`), and the chip-height strut.
    *
    * @param {ReturnType<typeof stackHeader>} model
    */
   function paintMeta(model) {
     const sentence = model.sentence;
-    const key = JSON.stringify(sentence);
-    if (key !== metaKey) {
-      metaKey = key;
+    const sentenceKey = JSON.stringify(sentence);
+    if (sentenceKey !== metaKey) {
+      metaKey = sentenceKey;
       meta.details.hidden = sentence === null;
       /** @type {Map<string, HTMLElement>} */
       const kept = new Map();
@@ -2538,19 +2508,48 @@ export function mountStackPage(container, ctx, mb) {
       actorNodes = kept;
       place(meta.details, nodes);
     }
-    showNote(meta, model.note, { sized: true, after: sentence !== null });
+    const opened = model.ages?.opened ?? null;
+    const updated = model.ages?.updated ?? null;
+    const nextAgesKey = JSON.stringify([sentence !== null, opened, updated]);
+    if (nextAgesKey !== agesKey) {
+      agesKey = nextAgesKey;
+      /** @type {Array<Node | string>} */
+      const ages = [];
+      if (opened !== null) {
+        ages.push(`${sentence !== null ? " · " : ""}Last opened `, pullAge(mb, opened));
+      }
+      if (updated !== null) {
+        ages.push(
+          ages.length === 0 ? `${sentence !== null ? " · " : ""}Last update ` : " · Last update ",
+          pullAge(mb, updated),
+        );
+      }
+      agesNodes = agesLine(ages);
+    } else {
+      for (const node of agesNodes) {
+        retellAges(mb, node);
+      }
+    }
+    const hasPrimary = sentence !== null || agesNodes.length > 0;
+    meta.primary.hidden = !hasPrimary;
+    place(meta.primary, [meta.details, ...agesNodes]);
+    showNote(meta, model.note, { sized: true, after: hasPrimary });
+    place(meta.row, [meta.lead, metaStrut]);
   }
 
   /**
-   * The labels row's chips (`labelChip`), the members' labels each once.
+   * Tier 3 (Badges & labels): the state tally badges (`tallyBadge`) and the members' union
+   * labels (`labelChip`) together on one unified wrapping chip row.
    *
    * @param {ReturnType<typeof stackHeader>} model
    */
   function paintLabels(model) {
-    const key = JSON.stringify(model.labels);
+    const key = JSON.stringify([model.tally, model.labels]);
     if (key !== labelsKey) {
       labelsKey = key;
-      labelList.replaceChildren(...(model.labels ?? []).map((label) => labelChip(label)));
+      tallySlot.replaceChildren(...model.tally.map(tallyBadge));
+      const chips = (model.labels ?? []).map((label) => labelChip(label));
+      place(labelList, [...(model.tally.length === 0 ? [] : [tallySlot]), ...chips]);
     }
   }
 
@@ -2801,7 +2800,6 @@ export function mountStackPage(container, ctx, mb) {
       offline,
     );
     holdCold(model.cold);
-    paintOpened(model);
     paintMeta(model);
     paintMembers(model.members);
     paintMembersCount(model.members?.length ?? null);
@@ -2816,10 +2814,9 @@ export function mountStackPage(container, ctx, mb) {
     /** @type {Record<string, HTMLElement>} */
     const rows = {
       title: titleRow,
-      opened: openedRow,
       meta: meta.row,
-      merge: branchesRow,
       labels: labelsRow,
+      merge: branchesRow,
       status,
       size: sizeRow,
       members: membersRow,

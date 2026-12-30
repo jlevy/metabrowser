@@ -97,13 +97,14 @@ import WebKit
         return webView
     }
 
-    /// Verifies WebKit CSS layout geometry against static header markup (JS DOM row ordering is
-    /// verified by Layer 2's browserless, Chrome, and tryscript golden tests): a two-line
-    /// PR/Issue/Stack title never overflows `.github-pull-title-row` onto `.github-pull-opened`,
+    /// Verifies WebKit CSS layout geometry against static 5-tier header markup (JS DOM row ordering
+    /// is verified by Layer 2's browserless, Chrome, and tryscript golden tests): a two-line
+    /// PR/Issue/Stack title never overflows `.github-pull-title-row` onto `.github-pull-meta`,
     /// `.view-header-end` aligns on line 2 beside `#number` (mb-1x71), `.github-pull-title-held`
-    /// packs a 1-line title at the top of its 2-line hold box, standard `.github-pull-label`
-    /// matches the 20 px `[ Open ]` badge height, and `.github-pull-label-compact` stays 16 px
-    /// (mb-fj2i).
+    /// packs a 1-line title at the top of its 2-line hold box, Tier 3 `.github-pull-labels` aligns
+    /// `[ Open ]`, `[ Ready to merge ]`, and `.github-pull-label` at the 20 px badge height while
+    /// `.github-pull-label-compact` stays 16 px (mb-fj2i), and Tier 4 `.github-pull-branches`
+    /// keeps `Browse code` right-aligned without overlapping `.merge-refs` (mb-v5u3).
     @Test func twoLinePullHeaderContainsTitleAndPlacesLabelsBelowOpen() async throws {
         let svg = "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\"><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>"
         let body = """
@@ -124,18 +125,30 @@ import WebKit
                 </span>
               </span>
             </div>
-            <div class="github-pull-opened page-header-line inline-text-row">
-              <span class="github-pull-state-slot"><span class="file-header-badge github-pull-badge github-pull-state" data-state="open">Open</span></span>
-              <span class="github-pull-readiness-slot"><span class="file-header-badge github-pull-badge github-pull-readiness github-pull-tone" data-tone="success">Ready to merge</span></span>
-              <span class="github-pull-quiet inline-text-anchor">Opened 9h ago · updated just now</span>
+            <div class="github-pull-meta page-header-line">
+              <span class="github-pull-meta-lead">
+                <span class="github-pull-meta-primary">
+                  <span class="github-pull-sentence">jlevy wants to merge 2 commits</span>
+                  <span class="github-pull-quiet github-pull-ages"> · Opened 9h ago · updated just now</span>
+                </span>
+              </span>
             </div>
             <div class="github-pull-labels">
               <div class="github-pull-label-list">
+                <span class="file-header-badge github-pull-badge github-pull-state" data-state="open">Open</span>
+                <span class="file-header-badge github-pull-badge github-pull-readiness github-pull-tone" data-tone="success">Ready to merge</span>
                 <span class="github-pull-label" data-color="d73a4a" style="--github-label-r:215;--github-label-g:58;--github-label-b:74;--github-label-h:354;--github-label-s:66;--github-label-l:54">bug</span>
                 <span class="github-pull-label" data-color="a2eeef" style="--github-label-r:162;--github-label-g:238;--github-label-b:239;--github-label-h:181;--github-label-s:71;--github-label-l:79">enhancement</span>
               </div>
             </div>
-            <div class="github-pull-meta page-header-line"><span class="github-pull-meta-lead">jlevy wants to merge 2 commits</span></div>
+            <div class="github-pull-branches page-header-line">
+              <span class="merge-refs">
+                <span class="git-ref">feat/header-hierarchy</span>
+                <span class="merge-arrow">→</span>
+                <span class="git-ref">main</span>
+              </span>
+              <a class="github-pull-action-link" id="hdr-browse" href="#tree">Browse code</a>
+            </div>
           </header>
           <header class="github-pull-header github-pull-title-held page-header page-reading-column" id="hdr-held" style="margin-top:24px;">
             <div class="github-pull-title-row">
@@ -163,17 +176,20 @@ import WebKit
         (() => {
           const rect = (sel) => {
             const r = document.querySelector(sel).getBoundingClientRect();
-            return { top: r.top, bottom: r.bottom, height: r.height, mid: r.top + r.height / 2 };
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height, mid: r.top + r.height / 2 };
           };
           return JSON.stringify({
             row: rect('#hdr-two .github-pull-title-row'),
             title: rect('#hdr-two .github-pull-title'),
             num: rect('#hdr-two .github-pull-number'),
             end: rect('#hdr-two .github-pull-title-row > .view-header-end'),
-            opened: rect('#hdr-two .github-pull-opened'),
-            labels: rect('#hdr-two .github-pull-labels'),
             meta: rect('#hdr-two .github-pull-meta'),
+            labels: rect('#hdr-two .github-pull-labels'),
+            branches: rect('#hdr-two .github-pull-branches'),
+            refs: rect('#hdr-two .merge-refs'),
+            browse: rect('#hdr-browse'),
             stateBadge: rect('#hdr-two .github-pull-state'),
+            readinessBadge: rect('#hdr-two .github-pull-readiness'),
             labelChip: rect('#hdr-two .github-pull-label'),
             compactChip: rect('#lbl-compact'),
             heldRow: rect('#hdr-held .github-pull-title-row'),
@@ -182,10 +198,10 @@ import WebKit
           });
         })()
         """) as? String
-        struct Rect: Decodable { let top, bottom, height, mid: Double }
+        struct Rect: Decodable { let left, right, top, bottom, height, mid: Double }
         struct HeaderReport: Decodable {
-            let row, title, num, end, opened, labels, meta: Rect
-            let stateBadge, labelChip, compactChip: Rect
+            let row, title, num, end, meta, labels, branches, refs, browse: Rect
+            let stateBadge, readinessBadge, labelChip, compactChip: Rect
             let heldRow, heldNum, heldEnd: Rect
         }
         let m = try JSONDecoder().decode(HeaderReport.self, from: #require(raw?.data(using: .utf8)))
@@ -193,19 +209,23 @@ import WebKit
         // Title actually wrapped to 2 lines (~60 px) and row encloses all of it.
         #expect(m.title.height >= 50)
         #expect(m.title.bottom <= m.row.bottom + 0.5)
-        // Badges row sits cleanly below title with zero overlap.
-        #expect(m.opened.top >= m.title.bottom + 4)
+        // Tier 2 author+ages row sits cleanly below title with zero overlap.
+        #expect(m.meta.top >= m.title.bottom + 4)
         // View on GitHub sits on line 2 beside #1287, never stranded on line 1.
         #expect(abs(m.end.mid - m.num.mid) <= 2.0)
         // Held 1-line title packs at top of its 60 px row with View on GitHub beside #42.
         #expect(m.heldRow.height >= 58)
         #expect(m.heldNum.bottom <= m.heldRow.top + m.heldRow.height / 2 + 2.0)
         #expect(abs(m.heldEnd.mid - m.heldNum.mid) <= 2.0)
-        // Labels sit directly below [ Open ] before author meta; standard = 20 px, compact = 16 px.
-        #expect(m.labels.top >= m.opened.bottom + 4)
-        #expect(m.meta.top >= m.labels.bottom + 4)
+        // Tier 3 unified badges & labels sit below Tier 2 at uniform 20 px height; compact = 16 px.
+        #expect(m.labels.top >= m.meta.bottom + 4)
+        #expect(abs(m.readinessBadge.height - m.stateBadge.height) <= 0.5)
         #expect(abs(m.labelChip.height - m.stateBadge.height) <= 0.5)
         #expect(abs(m.compactChip.height - 16.0) <= 0.5)
+        // Tier 4 branches sit below Tier 3 with Browse code right-aligned and non-overlapping.
+        #expect(m.branches.top >= m.labels.bottom + 4)
+        #expect(m.browse.left >= m.refs.right + 4)
+        #expect(abs(m.browse.right - m.branches.right) <= 1.0)
     }
 
     /// Wrapped `.btn` / Guided Review pager buttons and `.btn.event-log-show` / `.event-log-more`

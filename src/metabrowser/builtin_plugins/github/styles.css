@@ -166,35 +166,46 @@
   align-self: end;
   white-space: nowrap;
 }
-/* One line: the author's sentence is cut short instead of wrapping the row, which made it
-   21 to 67 px tall when the branches shared it. A narrow row gives way in its freshness note
-   first, which leaves the line whole, and then in its sentence: the action is cut to nothing
-   before the author is. */
+/* Tier 2 (Who opened & when): one line uniting the actor sentence, ages, comment tally,
+   optional freshness/hold note, and right-aligned stack chip (or chip-height strut so a
+   late stack chip causes zero layout shift). Positions the stack popover menu at its end.
+   In a narrow row, routine notes leave first (whole or gone), then ages ellipsize while
+   the comment tally stays whole, then the action gives way before the author identity. */
 .github-pull-meta {
+  position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px 8px;
+  min-width: 0;
   white-space: nowrap;
 }
-/* The row's lead: the sentence, then the freshness note (mb-ne91). The note is whole beside
-   the sentence or not on the line: the lead wraps, so a note that cannot be whole there goes
-   to a second line, dot and all, which the lead's one-line box leaves out of view. A wrapping flex line takes
-   each item at its own width before it shrinks any, so the sentence keeps its natural width
-   while the note is on the line, and gives way only once the note has left it. Shrunk
-   together, the note's factor 100 times the sentence's, the sentence still lost 0.38 px at
-   560 px and with it whole letters to its ellipsis, and the note was drawn "F." at 420 px
-   (Chrome 152). The sentence leads the line, so it never wraps out. */
+/* The row's lead: primary (author + action + ages + comments), then the optional note
+   (mb-ne91). Its zero basis lets `.github-pull-stacks` keep its natural width while any
+   lead text shows, and `flex-wrap: wrap` + `height: 1lh` drops a routine note cleanly to
+   the hidden second line before shrinking primary. */
 .github-pull-meta-lead {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   flex-wrap: wrap;
   align-content: flex-start;
   align-items: center;
   column-gap: 8px;
   min-width: 0;
+  max-width: max-content;
   height: 1lh;
   overflow: hidden;
+}
+.github-pull-meta-primary {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.github-pull-meta-primary[hidden] {
+  display: none;
 }
 .github-pull-meta-details {
   /* The sentence's one gap, between its names and before its action, which the comma after
@@ -217,16 +228,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Branches have their own metadata row under the author's sentence. The shared row
-   envelope holds the merge and an empty row alike. A long name is cut short, its chip's
-   tooltip holding all of it, and never past the merge group's floor (static/styles.css,
-   `.merge-refs`). Each chip keeps its own size: docs/design-system.md, "Branch Chips". */
-.github-pull-branches {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
+/* Ages give way first (`flex-shrink: 100000`), ellipsizing cleanly while the author sentence
+   and trailing comment tally (`flex: none`) stay whole; once ages reach zero, the sentence
+   gives way (action first, then author down to its floor). `white-space: pre` keeps leading
+   spaces (`" · Opened "`, `" opened "`) collapsing cleanly when ages shrink to zero. */
+.github-pull-meta-primary > .github-pull-ages {
+  flex: 0 100000 auto;
   min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.github-pull-meta-primary > .github-pull-ages-links {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  white-space: pre;
+}
+/* Tier 4 (Branches & browsing): `<head> → <base>` on the left, `Browse code` pinned to the
+   right end. Branch chips ellipsize cleanly inside `.merge-refs` down to a legible floor
+   before wrapping `Browse code` cleanly onto a second line so the two never overlap.
+   Each chip keeps its own size: docs/design-system.md, "Branch Chips". */
+.github-pull-branches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.github-pull-branches > .merge-refs {
+  flex: 1 1 8em;
+}
+.github-pull-branches > :is(a, button) {
+  flex: none;
+  margin-inline-start: auto;
   white-space: nowrap;
 }
 /* Quiet text on the page — a row of ages, the Checks summary and a check's detail, a note that
@@ -331,61 +367,6 @@
 .github-pull-summary-brief .change-line-stats > span {
   text-box: var(--text-box-trim);
 }
-/* The pull request's state leads the row of its ages (mb-4ydo): the badge, as wide as the
-   widest state's (`.github-pull-state-slot`), then when it was opened, updated, merged, or
-   closed and Browse code, and at its right end the stack chip's (mb-646g, mb-dwha), which
-   ends the row at the content edge, never before the end of the title's number: nothing
-   comes after it, since the page has no Refresh of its own (mb-ablv). One line in every
-   state: the badge's box and the ages' line are both 18 px in Chrome 152, the stack's
-   strut holds the row at a chip's height, and a page with no record yet holds the line with
-   no badge. The row positions the stack's menu, which hangs from its end. */
-.github-pull-opened {
-  /* What a narrow row's readiness badge is measured against (`.github-pull-readiness-slot`);
-     a stack's page names its own row (`github-pull-stack-opened`). */
-  container: github-pull-opened / inline-size;
-  position: relative;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  white-space: nowrap;
-}
-/* One line tall whatever it holds: the GitHub mark in its link made it 0.6 px taller. Its
-   quiet text is the muted ink at its line's size, the body's, as every line under the title
-   is (`.page-header-line`) and as quiet text is everywhere on the page. It takes the width
-   the row's other parts leave it, up to its own (mb-646g): its basis is nothing and it grows
-   to its whole width at most, so the stack's chips keep their whole width while any of the
-   ages or Browse code shows, and give way only once those have none left
-   (`.github-pull-stacks`). Shrunk from its own width beside a chip of its own, as the
-   author's sentence was, the two would have shared the cut. */
-.github-pull-opened > .github-pull-quiet {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: max-content;
-  height: 1lh;
-  overflow: hidden;
-  white-space: nowrap;
-}
-/* The ages give way first, cut short with an ellipsis, and Browse code after them stays
-   whole, down to 420 px with ages of a record's length, measured when View on GitHub stood
-   beside it too, before it moved out of the row; below that the ages have no width
-   left and the links are clipped at the row's end. Cut at the row's end, with
-   Refresh's slot there, the row drew Browse code "…" from 560 px for an open pull request,
-   and lost it from 580 px for a merged one, with every age whole (Chrome 152). */
-.github-pull-quiet > .github-pull-ages {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.github-pull-quiet > .github-pull-ages-links {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  white-space: pre;
-}
 .github-pull-header a.github-comment-count-link {
   color: var(--muted);
   text-decoration: none;
@@ -478,25 +459,25 @@
 .github-pull-badge[data-state="DISMISSED"] {
   color: var(--muted);
 }
-/* One line of labels, centered in the shared metadata envelope, cut short at the row's
-   end. The row is there for a pull request with labels, and held empty at that height
-   while the record is on its way; a pull request with none has no row (pull-page.js, mb-2u08). */
+/* Tier 3 (All badges & labels): one unified wrapping chip row holding the state badge,
+   readiness or issue-type badge (when present), and all GitHub labels at one uniform
+   `--badge-height` chip box. Held at `--page-header-row-height` from first paint so both
+   labelled and unlabelled PRs/Issues/Stacks land without vertical shift. */
 .github-pull-labels {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--chip-cluster-gap);
   min-height: var(--page-header-row-height);
-  white-space: nowrap;
   font-size: var(--ui-small-font-size);
 }
 .github-pull-label-list {
   display: flex;
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--chip-cluster-gap);
   min-width: 0;
-  overflow: hidden;
 }
 /* A name the pull request, issue, or stack carries, not a filter: shares the exact box,
    padding, weight, corners, and capital-band centering of `.file-header-badge` /
@@ -507,6 +488,8 @@
 .github-pull-label {
   display: inline-block;
   flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
   block-size: var(--badge-height);
   padding: 0 var(--badge-padding-inline);
   border: var(--chip-border) solid var(--border);
@@ -517,6 +500,8 @@
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-bold);
   line-height: calc(var(--badge-height) - 2 * var(--chip-border));
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   align-content: center;
   text-box: var(--text-box-trim);
@@ -1396,33 +1381,6 @@
 .github-pull-readiness-icon svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
-}
-/* The link's glyph, shown only in a narrow row's compact form (below): after the glyph's
-   own rule above, whose display it overrides. */
-.github-pull-readiness-link > .github-pull-readiness-icon {
-  display: none;
-}
-/* A narrow row of ages draws the verdict's glyph in its tone in the chip's place, its
-   compact form, and the slot is the glyph's width: the link, its name, and its tooltip are
-   the chip's, so it says the same. The bound is where the full chip leaves the ages what they
-   had before it, at the row's 420 px limit: there the ages had 150.28 px beside one stack's
-   chip. The longer readiness labels leave the ages that much at a row of about 518 px
-   in Chrome at 14 px. Round up to 37.05em (518.7 px). Below it the glyph costs the ages 22 px, its 14 px and the row's gap, so at 420 px
-   they keep 128.28 px. Measured in headless Chrome for Testing 158, 2026-11-26, by setting a
-   pane's width a pixel at a time; tests/dom/github-pull-header-chrome.mjs ("readiness" part)
-   holds each form to its side of the bound. Two stacks' named chips take 101.56 px more of
-   the row, which the bound does not answer: Browse code stays whole beside them from
-   560 px. */
-@container github-pull-opened (width < 37.05em) {
-  .github-pull-opened > .github-pull-readiness-slot {
-    align-self: center;
-  }
-  .github-pull-readiness-link > .github-pull-badge {
-    display: none;
-  }
-  .github-pull-readiness-link > .github-pull-readiness-icon {
-    display: inline-flex;
-  }
 }
 
 /* ── The Pulls tab ───────────────────────────────────────────────
@@ -2655,18 +2613,18 @@
 /* A tally of all four states in a row too narrow for it leaves out each badge's noun, "12
    Merged" for "12 Pulls Merged" (`tallyBadge` in stack-page.js): cut at its end instead, every
    badge read "12 Pull…", so the four differed by ink alone (mb-y5yy). The row
-   is the query's container, and its bound, 392 px at the row's 14 px type, is the tally's
-   own width with two-digit counts, 388 px; without the nouns the four are 274 px, whole in
-   the 316 px row of a 375 px pane (Chrome 152, tests/dom/github-stack-page-chrome.mjs,
-   2026-11-25). A tally of fewer states fits that row whole, three two-digit badges at most
-   296 px with their gaps, and keeps its nouns. The rule is set for
-   that case alone, four badges in the 375 px pane measured: a narrower pane, a tally of
+   (`.github-pull-labels`, font-size `--ui-small-font-size`, 12 px) is the query's container,
+   and its bound, 33em (396 px at 12 px), sits just above the 388 px natural width of four
+   two-digit badges; without the nouns the four are 274 px, whole in the 316 px row of a 375 px
+   pane (Chrome 152, tests/dom/github-stack-page-chrome.mjs). A tally of fewer states fits that
+   row whole, three two-digit badges at most 296 px with their gaps, and keeps its nouns. The
+   rule is set for that case alone, four badges below 396 px: a narrower pane, a tally of
    fewer states in a row too narrow for it, and a longer count still cut a badge short at
    its end, and a badge cut short says its whole label in its tooltip. */
-.github-pull-stack-page .github-pull-opened {
-  container: github-pull-stack-opened / inline-size;
+.github-pull-stack-page .github-pull-labels {
+  container: github-pull-stack-labels / inline-size;
 }
-@container github-pull-stack-opened (width < 28em) {
+@container github-pull-stack-labels (width < 33em) {
   .github-pull-stack-tally:has(> .github-pull-badge:nth-child(4)) .github-pull-stack-tally-noun {
     display: none;
   }
@@ -3768,7 +3726,20 @@
 }
 
 .github-issue-badge {
+  padding-block: 0;
+  border: 1px solid currentcolor;
+  block-size: var(--badge-height);
   font-weight: var(--weight-bold);
+  line-height: calc(var(--badge-height) - 2 * 1px);
+}
+
+.github-issue-type-badge {
+  padding-block: 0;
+  border: var(--chip-border) solid var(--border);
+  block-size: var(--badge-height);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  line-height: calc(var(--badge-height) - 2 * var(--chip-border));
 }
 
 .github-issue-badge[data-state="open"] {

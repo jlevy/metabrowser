@@ -252,9 +252,9 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   // The note breathes the factual age while refreshing (zero synthetic "Refreshing…" text).
   const refreshing = warm.querySelector(".github-pull-note");
   assert.match(refreshing.querySelector(".github-pull-freshness").textContent, /^Updated /);
-  // The stack's slot ends the row of ages: the page has no Refresh of its own (mb-ablv).
+  // The stack's slot ends Tier 2 (`github-pull-meta`): the page has no Refresh of its own.
   assert.ok(
-    warm.querySelector(".github-pull-opened").children.at(-1).classes.has("github-pull-stacks"),
+    warm.querySelector(".github-pull-meta").children.at(-1).classes.has("github-pull-stacks"),
   );
   assert.equal(warm.querySelector(".github-pull-refresh"), null);
   assert.equal(refreshing.querySelector(".spinner"), null, "nothing spins over the cached page");
@@ -265,11 +265,12 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
       refreshing.getAttribute("aria-busy") === null,
     "the cached page's progress breathes, and is the one thing busy, while it refreshes",
   );
-  // The header's rows and the row of ages' parts before the stack arrives: its chip lands in
-  // the slot that ends that row (mb-646g), so it adds, takes, and reorders no row or part. tests/dom/github-pull-header-chrome.mjs measures that nothing moves.
-  const agesRow = warm.querySelector(".github-pull-opened");
+  // The header's rows and Tier 2's parts before the stack arrives: its chip lands in the
+  // slot at the right end of Tier 2 (`github-pull-meta`), adding, taking, and reordering no
+  // row or part. tests/dom/github-pull-header-chrome.mjs measures that nothing moves.
+  const metaRow = warm.querySelector(".github-pull-meta");
   const rowsBefore = [...warm.querySelector(".github-pull-header").children];
-  const partsBefore = [...agesRow.children];
+  const partsBefore = [...metaRow.children];
   resolveStacks({
     status: optionalStacks.current.status,
     headers: { get: () => optionalStacks.current.etag },
@@ -283,8 +284,8 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   assert.equal(trigger.getAttribute("aria-label"), "Navigate Stack #286, position 2 of 3");
   assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
   assert(
-    agesRow.children.at(-1).contains(trigger),
-    "stack control ends the row of ages (mb-646g, mb-ablv)",
+    metaRow.children.at(-1).contains(trigger),
+    "stack control ends Tier 2 (author + ages row)",
   );
   // The same nodes, by identity, in the same order.
   const same = (now, before) =>
@@ -293,11 +294,11 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     same([...warm.querySelector(".github-pull-header").children], rowsBefore),
     "the chip arriving adds, takes, and reorders no header row",
   );
-  assert(same([...agesRow.children], partsBefore), "the chip lands in the row of ages' own slot");
+  assert(same([...metaRow.children], partsBefore), "the chip lands in Tier 2's own stack slot");
   assert.deepEqual(
-    warm.querySelector(".github-pull-meta").children.map((node) => node.getAttribute("class")),
-    ["github-pull-meta-lead"],
-    "the author's row holds no stack control",
+    metaRow.children.map((node) => node.getAttribute("class")),
+    ["github-pull-meta-lead", "github-pull-stacks inline-text-box"],
+    "Tier 2 holds its lead and the stack slot",
   );
   assert(warm.querySelector(".github-pull-author"), "page actor uses semantic username treatment");
   const disclosure = warm.querySelector(".github-pull-stack-disclosure");

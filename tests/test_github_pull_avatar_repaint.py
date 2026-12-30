@@ -41,27 +41,16 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "step": "Conversation",
                 "header": "first",
                 "rebuilt": "first",
-                # The header: the branches (mb-fon5) and the state and its ages (mb-4ydo) have
-                # rows of their own, and the row of ages ends in the stack's slot (mb-646g), no
-                # row in a strut of its own (mb-cf0l); the Diff summary's row ends it, built once
-                # and kept by every repaint below (mb-pb35), with its pending placeholder, a
-                # reveal and its block, built once at mount and kept across the waits (mb-onr2).
-                # The author is the shell's identity, its avatar in a box of its own (mb-nunw).
-                # The author's row's lead holds the sentence and the freshness note, its dot,
-                # slot, and sizer (mb-ne91); the row of ages its ages, a span of their own so
-                # they give way before the trailing links span (`github-pull-ages-links`,
-                # which holds the conversation comment anchor's link, icon wrapper, SVG, and
-                # numeral span, +4 nodes, mb-3561; Browse code is absent on this record, B4 of
-                # review B on #506). The View on GitHub button's corner is an empty span here:
-                # the SDK draws the button (mb-4wqh), and this page has none to draw it with.
-                # The size line's row, its placeholder, and the placeholder's block are three
-                # (docs/design-system.md, "Change Size Line"). The page has no Refresh of its
-                # own (mb-ablv), which a hidden button in the row of ages was. The readiness's
-                # slot after the state's is seven: the slot, its link, the verdict's chip, the
-                # chip's glyph box and its drawing, and the glyph alone for a narrow row and
-                # its drawing. Both state and readiness badges size naturally to their label
-                # with no hidden sizers (mb-r0vi).
-                "built": 62,
+                # The 5-tier header (`mb-v5u3`): Tier 1 title row (5 nodes + empty counterpart
+                # corner), Tier 2 meta row (lead -> primary [details (identity 4 + action 1) +
+                # ages (2) + links (comment anchor 5)] + note (4) + stack slot & strut (3)),
+                # Tier 3 unified badges & labels row (label list + state slot & badge + readiness
+                # slot, link, badge, glyph box & svg + label chip), Tier 4 branches row (merge
+                # refs 8; Browse code absent on this record), hidden status row (2), Tier 5 size
+                # row (3) and Diff summary row (3). Compared to the prior 6-row layout (62):
+                # -1 removed `.github-pull-opened`, -1 removed `.github-pull-quiet` wrapper,
+                # -2 removed hidden compact readiness icon + svg, +1 `.github-pull-meta-primary`.
+                "built": 59,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 7},
                 "shown": 8,
@@ -143,9 +132,9 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                     "action",
                     "opened row",
                 ],
-                # The row of ages is its ages plus the trailing links span holding the
-                # 4-node conversation comment anchor (B4 of review B on #506, mb-3561).
-                "built": 21,
+                # Rebuilt: title (5) + state badge (1) + identity (4) + action (1) + ages (3)
+                # + comment anchor links span (5) = 19 (no wrapper div; Browse code stays on Tier 4).
+                "built": 19,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
                 "shown": 8,

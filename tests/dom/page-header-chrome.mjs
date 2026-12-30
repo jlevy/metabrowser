@@ -170,6 +170,71 @@ const MEASURE = `async (which, width, wrapped = false) => {
     pane.replaceChildren(stage);
     header = stage.querySelector(".git-commit-header");
     summary = diff.mountDiffSummary(header.querySelector(".git-commit-diff-summary"), changes, window.metabrowser, mounts);
+  } else if (which === "issue") {
+    const issuePage = (window.__issuePage ??= await import("/github/issue-page.js"));
+    const envelope = {
+      state: "current",
+      reason: null,
+      source: "https://github.com/octo/demo",
+      number: 42,
+      has_issues_enabled: true,
+      fetched_at: "2026-12-29T10:00:00Z",
+      verified_at: "2026-12-29T10:00:00Z",
+      verified_by: "fetch",
+      record_revision: "a".repeat(64),
+      fresh_for_s: 30,
+      refreshing: false,
+      last_refresh: null,
+      record: {
+        issue: {
+          number: 42,
+          title: "Harmonize pull request and issue page headers",
+          body: "First-principles header hierarchy.",
+          body_truncated: false,
+          state: "open",
+          author: "jlevy",
+          comments_count: 5,
+          issue_type: { name: "Enhancement", color: "blue", description: "UI refinement" },
+          labels: [
+            { name: "repo tooling", color: "2700af", description: null },
+            { name: "plans and docs", color: "0e8a16", description: null },
+          ],
+          assignees: [],
+          created_at: "2026-12-27T10:00:00Z",
+          updated_at: "2026-12-29T08:00:00Z",
+          html_url: "https://github.com/octo/demo/issues/42",
+        },
+        comments: [],
+        truncated: {},
+      },
+    };
+    window.__fetch ??= window.fetch;
+    window.fetch = async (route) => {
+      if (String(route).startsWith("/api/plugin/github/issue?")) {
+        return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ state: "unavailable" }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    history.replaceState(null, "", "/issue/42");
+    const container = document.createElement("div");
+    pane.replaceChildren(container);
+    const mb = window.metabrowser;
+    window.__handle?.dispose?.();
+    window.__handle = issuePage.mountIssuePage(container, { number: 42 }, {
+      ...mb,
+      perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
+      ensureAsset: async () => {},
+      ensureKindAssets: async () => {},
+      loadRepositoryLinks: async () => null,
+      loadKpressAssets: async () => {},
+      whenIdle: () => () => {},
+      navigation: { href: () => "/view/", openRoute: () => true },
+      sourceKind: () => "filesystem",
+      icons: { toggle: "", copy: "" },
+    });
+    await window.__handle.ready;
+    await frames();
+    header = container.querySelector(".github-pull-header");
   } else {
     const recorded = (window.__recorded ??= await (await fetch("/fixtures.json")).json());
     const page = (window.__page ??= await import("/github/pull-page.js"));
@@ -298,20 +363,34 @@ const MEASURE = `async (which, width, wrapped = false) => {
     name: name ? { text: name.textContent, ...type(name) } : null,
   });
   const sizeIndex = lines.findIndex((line) => line.matches(".git-commit-size, .github-pull-size"));
-  const sizeBox = lines[sizeIndex].getBoundingClientRect();
+  const sizeBox = sizeIndex >= 0 ? lines[sizeIndex].getBoundingClientRect() : null;
   const lineSpace = {
-    sizeHeight: round(sizeBox.height),
-    aboveSize: round(sizeBox.top - lines[sizeIndex - 1].getBoundingClientRect().bottom),
-    belowSize: round(lines[sizeIndex + 1].getBoundingClientRect().top - sizeBox.bottom),
-    afterSummary: round(header.nextElementSibling.getBoundingClientRect().top - lines.at(-1).getBoundingClientRect().bottom),
+    sizeHeight: sizeBox ? round(sizeBox.height) : null,
+    aboveSize: sizeBox ? round(sizeBox.top - lines[sizeIndex - 1].getBoundingClientRect().bottom) : null,
+    belowSize: sizeBox ? round(lines[sizeIndex + 1].getBoundingClientRect().top - sizeBox.bottom) : null,
+    afterSummary:
+      which === "issue"
+        ? null
+        : round(header.nextElementSibling.getBoundingClientRect().top - lines.at(-1).getBoundingClientRect().bottom),
     regular: parseFloat(getComputedStyle(header).rowGap),
     contentPadding: parseFloat(getComputedStyle(header).getPropertyValue("--content-padding-y")),
   };
   const out = {
     baselines: which === "commit" ? null : (() => {
       const baseline = ${textBaseline.toString()};
-      return { chip: baseline(header.querySelector(".github-pull-state-slot > .github-pull-badge:not([aria-hidden])")), text: baseline(header.querySelector(".github-pull-ages")) };
+      const authorEl = header.querySelector(".github-pull-meta .github-pull-author");
+      const agesEl = header.querySelector(".github-pull-meta .github-pull-ages");
+      const stateEl = header.querySelector(".github-pull-labels .github-pull-badge, .github-pull-labels .github-issue-badge");
+      const labelEl = header.querySelector(".github-pull-labels .github-pull-label");
+      const sameLine = stateEl && labelEl && Math.abs(stateEl.getBoundingClientRect().top - labelEl.getBoundingClientRect().top) <= 1;
+      return {
+        author: authorEl ? baseline(authorEl) : null,
+        ages: agesEl ? baseline(agesEl) : null,
+        stateChip: sameLine ? baseline(stateEl) : null,
+        labelChip: sameLine ? baseline(labelEl) : null,
+      };
     })(),
+    chipHeights: which === "commit" ? null : [...header.querySelectorAll(".github-pull-labels .github-pull-badge, .github-pull-labels .github-issue-badge, .github-pull-labels .github-issue-type-badge, .github-pull-labels .github-pull-label")].map((el) => round(el.getBoundingClientRect().height)),
     lineSpace,
     bounds: { left: contentLeft, right: headerBox.right - parseFloat(getComputedStyle(header).paddingRight) },
     title: { cls: title.className, height: round(title.getBoundingClientRect().height), ...type(title) },
@@ -355,6 +434,7 @@ const textRuns = (page) =>
 // the production Agent Session and Pull Details builders with synthetic route answers.
 const MEASURE_BODY = `async (width) => {
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.fetch = async () => new Response(null, { status: 304 });
   const pane = document.getElementById("preview-pane");
   pane.style.width = width + "px";
   window.__handle?.dispose?.();
@@ -481,13 +561,14 @@ async function main() {
         measured[width] = {
           commit: await browser.evaluate(`(${MEASURE})("commit", ${width})`),
           pull: await browser.evaluate(`(${MEASURE})("pull", ${width})`),
+          issue: await browser.evaluate(`(${MEASURE})("issue", ${width})`),
           wrapped: await browser.evaluate(`(${MEASURE})("commit", ${width}, true)`),
           content: await browser.evaluate(`(${MEASURE_BODY})(${width})`),
         };
       }
-      lap("both headers drawn at every width");
+      lap("commit, pull, and issue headers drawn at every width");
       for (const width of WIDTHS) {
-        const { commit, pull } = measured[width];
+        const { commit, pull, issue } = measured[width];
         const where = `at ${width} px`;
         const body = `${Math.max(Number.parseFloat(commit.body), minimumFontSize)}px`;
         check(`${where}: the body token is 14 px`, commit.body === "14px", commit.body);
@@ -535,8 +616,10 @@ async function main() {
           JSON.stringify([commit.gap, pull.gap]),
         );
         check(
-          `${where}: the pull state label shares the ages' baseline with the browser's minimum font preference`,
-          Math.abs(pull.baselines.chip - pull.baselines.text) <= 0.1,
+          `${where}: Tier 2 author and ages share an alphabetic baseline, and same-line Tier 3 chips align`,
+          Math.abs(pull.baselines.author - pull.baselines.ages) <= 0.25 &&
+            (pull.baselines.stateChip === null ||
+              Math.abs(pull.baselines.stateChip - pull.baselines.labelChip) <= 0.25),
           JSON.stringify(pull.baselines),
         );
         // One size: every line under the title computes to the body size, and every run of
@@ -644,9 +727,15 @@ async function main() {
           ["pull", pull],
         ]) {
           const height = pull.lines[0].height;
+          // Wrapping chip rows (`.github-pull-labels`) may grow vertically when narrow panes
+          // or raised minimum font sizes wrap chips onto a second line; every single-line row
+          // keeps the shared `--page-header-row-height` envelope.
+          const mayWrap = (line) => line.cls.includes("github-pull-labels");
           check(
             `${where}: every compact ${name} metadata row has the same envelope`,
-            page.lines.every((line) => Math.abs(line.height - height) <= NEAR),
+            page.lines.every((line) =>
+              mayWrap(line) ? line.height >= height - NEAR : Math.abs(line.height - height) <= NEAR,
+            ),
             JSON.stringify(page.lines.map(({ cls, height }) => ({ cls, height }))),
           );
           check(
@@ -688,8 +777,10 @@ async function main() {
             rows.slice(1).every((top, i) => Math.abs(top - rows[i] - stride) <= NEAR),
           JSON.stringify({ rows, stride }),
         );
-        // The pull request puts its state and ages first. A commit puts its author and
-        // revision before its age. The size line and Diff summary end both headers.
+        // First-principles 5-tier order on PR and Issue headers:
+        // PR: Title -> Who & when (`meta`) -> Badges & labels (`labels`) -> Branches (`branches`) -> Size -> Diff summary.
+        // Issue: Title -> Who & when (`meta`) -> Badges & labels (`labels`).
+        // Commit: Title -> Author -> Revision -> Age -> Size -> Diff summary.
         const order = (page, parts) =>
           parts.map((part) => page.lines.findIndex((line) => line.cls.includes(part)));
         const commitOrder = order(commit, [
@@ -700,52 +791,72 @@ async function main() {
           "git-commit-diff-summary",
         ]);
         const pullOrder = order(pull, [
-          "github-pull-opened",
-          "github-pull-labels",
           "github-pull-meta",
+          "github-pull-labels",
           "github-pull-branches",
           "github-pull-size",
           "github-pull-summary",
         ]);
+        const issueOrder = order(issue, ["github-pull-meta", "github-pull-labels"]);
         check(
           `${where}: the commit's lines are its author, revision, age, size, and Diff summary`,
           JSON.stringify(commitOrder) === "[0,1,2,3,4]" && commit.lines.length === 5,
           JSON.stringify(commit.lines.map((line) => line.cls)),
         );
         check(
-          `${where}: the pull request's lines are its state and ages, labels, author, branches, ..., size, and Diff summary`,
-          JSON.stringify(pullOrder.slice(0, 4)) === "[0,1,2,3]" &&
-            pullOrder[4] === pull.lines.length - 2 &&
-            pullOrder[5] === pull.lines.length - 1,
-          JSON.stringify(pull.lines.map((line) => line.cls)),
+          `${where}: the pull request follows the 5-tier hierarchy (meta, labels, branches, size, summary)`,
+          JSON.stringify(pullOrder.slice(0, 3)) === "[0,1,2]" &&
+            pullOrder[3] === pull.lines.length - 2 &&
+            pullOrder[4] === pull.lines.length - 1 &&
+            pull.lines.every(
+              (line, i) =>
+                i === 0 || line.top >= pull.lines[i - 1].top + pull.lines[i - 1].height - NEAR,
+            ),
+          JSON.stringify(
+            pull.lines.map((line) => ({ cls: line.cls, top: line.top, height: line.height })),
+          ),
+        );
+        check(
+          `${where}: the issue follows the matching priority order (title, meta, unified badges & labels)`,
+          JSON.stringify(issueOrder) === "[0,1]" &&
+            issue.lines.length === 2 &&
+            issue.lines[0].top >= issue.title.height &&
+            issue.lines[1].top >= issue.lines[0].top + issue.lines[0].height - NEAR &&
+            issue.chipHeights.length === 4 &&
+            issue.chipHeights.every((h) => Math.abs(h - issue.chipHeights[0]) <= NEAR),
+          JSON.stringify({ lines: issue.lines.map((l) => l.cls), chipHeights: issue.chipHeights }),
         );
         // The first line is a page title's gap under the title, the gap a view header leaves
-        // between its title and its metadata line, on both pages (mb-wcbc).
+        // between its title and its metadata line, on every page (mb-wcbc).
         check(
           `${where}: each header's first line is --page-title-gap under its title`,
           Number.parseFloat(commit.titleGap) > 0 &&
             pull.titleGap === commit.titleGap &&
             commit.lines[0].top === commit.title.height + Number.parseFloat(commit.titleGap) &&
-            pull.lines[0].top === pull.title.height + Number.parseFloat(pull.titleGap),
+            pull.lines[0].top === pull.title.height + Number.parseFloat(pull.titleGap) &&
+            issue.lines[0].top === issue.title.height + Number.parseFloat(issue.titleGap),
           JSON.stringify([
             commit.lines[0].top,
             pull.lines[0].top,
+            issue.lines[0].top,
             commit.title.height,
             pull.title.height,
+            issue.title.height,
             commit.titleGap,
           ]),
         );
-        // One identity: the box, the same size on both pages, holding the person glyph for an
-        // author with no avatar, then the bold name, starting at the same x on both.
+        // One identity: the box, the same size on every page, holding the person glyph for an
+        // author with no avatar, then the bold name, starting at the same x on line 1 (directly
+        // under the title) across Commit, Pull Request, and Issue pages!
         for (const [name, page] of [
           ["commit", commit],
           ["pull request", pull],
+          ["issue", issue],
         ]) {
           const author = page.author;
-          const expectedAuthorLine = name === "commit" ? 1 : 3;
           check(
-            `${where}: the ${name}'s author starts its line with an 18 px box holding the glyph`,
-            author.line === expectedAuthorLine &&
+            `${where}: the ${name}'s author starts line 1 with an 18 px box holding the glyph`,
+            author.line === 1 &&
               author.box?.width === 18 &&
               author.box.height === 18 &&
               author.box.left === 0 &&

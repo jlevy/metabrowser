@@ -41,6 +41,7 @@ import {
   h,
   holdLiftText,
   issueStateBadge,
+  issueTypeBadge,
   knownLabels,
   labelChip,
   notice,
@@ -1156,12 +1157,12 @@ export function mountIssuePage(container, ctx, mb) {
   container.classList.add("github-pull", "github-issue-page");
   const {
     header,
-    opened: openedRow,
     meta,
     labels: { row: labelsRow, list: labelList },
     status: statusRow,
   } = pageHeaderParts();
-  const { row: stateRow, details: stateDetails } = meta;
+  const { row: stateRow, primary: statePrimary, details: stateDetails } = meta;
+  const metaStrut = rowStrut();
 
   const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
@@ -1525,6 +1526,9 @@ export function mountIssuePage(container, ctx, mb) {
         "cold",
         seed?.state ?? null,
         seed?.title ?? null,
+        model.status,
+        model.hasIssuesEnabled,
+        model.isPullRequest,
         model.remedy,
         model.failure,
         model.message,
@@ -1551,17 +1555,25 @@ export function mountIssuePage(container, ctx, mb) {
         statusLine.failed(statusRow, Boolean(model.failure));
         statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
+        placeChildren(stateDetails, []);
+        stateDetails.hidden = true;
+        statePrimary.hidden = true;
+        placeChildren(statePrimary, [stateDetails]);
+        placeChildren(stateRow, [meta.lead, metaStrut]);
         placeChildren(titleRow, [heading, counterpartCorner]);
         /** @type {HTMLElement[]} */
-        const parts = [titleRow];
+        const parts = [titleRow, stateRow];
         if (seed !== null) {
-          placeChildren(openedRow, [
-            issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
-            rowStrut(),
-          ]);
-          parts.push(openedRow);
+          placeChildren(labelList, [issueStateBadge(seed.state, ISSUE_STATES[seed.state].label)]);
+          parts.push(labelsRow);
+        } else if (
+          model.status !== "unavailable" &&
+          model.hasIssuesEnabled &&
+          !model.isPullRequest
+        ) {
+          placeChildren(labelList, []);
+          parts.push(labelsRow);
         }
-        parts.push(stateRow);
         if (!statusRow.hidden) {
           parts.push(statusRow);
         }
@@ -1592,6 +1604,7 @@ export function mountIssuePage(container, ctx, mb) {
       issue.updatedAt,
       issue.closedAt,
       issue.commentsCount,
+      issue.issueType,
       issue.labels,
       model.remedy,
       model.failureHold,
@@ -1634,22 +1647,7 @@ export function mountIssuePage(container, ctx, mb) {
       });
     }
 
-    /** @type {Array<Node | string>} */
-    const ages = [];
-    if (issue.createdAt) {
-      ages.push("Opened ", pullAge(mb, issue.createdAt));
-    }
-    if (issue.closedAt) {
-      if (ages.length > 0) {
-        ages.push(" · ");
-      }
-      ages.push("closed ", pullAge(mb, issue.closedAt));
-    } else if (issue.updatedAt && issue.updatedAt !== issue.createdAt) {
-      if (ages.length > 0) {
-        ages.push(" · ");
-      }
-      ages.push("updated ", pullAge(mb, issue.updatedAt));
-    }
+    // Tier 2: `<avatar> author opened 2d ago [· updated/closed ...] · [💬 N comments]`
     const commentLink = createDetailCommentAnchor(issue.commentsCount, {
       doc: document,
       mb,
@@ -1657,25 +1655,39 @@ export function mountIssuePage(container, ctx, mb) {
       onActivate: scrollToIssueConversation,
       signal,
     });
-    placeChildren(openedRow, [
+    /** @type {Array<Node | string>} */
+    const ages = [];
+    if (issue.createdAt) {
+      placeChildren(stateDetails, [
+        authorLabel(mb, issue.author, issue.avatar, "", { loading: "eager" }),
+      ]);
+      ages.push(" opened ", pullAge(mb, issue.createdAt));
+    } else {
+      placeChildren(
+        stateDetails,
+        actorSentence(
+          [{ login: issue.author, avatar: issue.avatar }],
+          (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
+          actionText("opened this issue", true),
+        ),
+      );
+    }
+    if (issue.closedAt) {
+      ages.push(" · closed ", pullAge(mb, issue.closedAt));
+    } else if (issue.updatedAt && issue.updatedAt !== issue.createdAt) {
+      ages.push(" · updated ", pullAge(mb, issue.updatedAt));
+    }
+    statePrimary.hidden = false;
+    stateDetails.hidden = false;
+    placeChildren(statePrimary, [stateDetails, ...agesLine(ages, [" · ", commentLink])]);
+    placeChildren(stateRow, [meta.lead, metaStrut]);
+
+    // Tier 3: unified wrapping row of state badge, issue type (when present), and all labels.
+    placeChildren(labelList, [
       issueStateBadge(issue.displayState, issue.stateLabel),
-      agesLine(ages, ages.length > 0 ? [" · ", commentLink] : [commentLink]),
-      rowStrut(),
+      ...(issue.issueType ? [issueTypeBadge(issue.issueType)] : []),
+      ...issue.labels.map((lbl) => labelChip(lbl)),
     ]);
-
-    placeChildren(
-      stateDetails,
-      actorSentence(
-        [{ login: issue.author, avatar: issue.avatar }],
-        (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
-        actionText("opened this issue", true),
-      ),
-    );
-
-    placeChildren(
-      labelList,
-      issue.labels.map((lbl) => labelChip(lbl)),
-    );
 
     const end = remedyEnd(model.remedy, "Retry");
     const statusMsg = !model.failureHold ? (model.failure ?? model.message) : model.message;
@@ -1694,11 +1706,7 @@ export function mountIssuePage(container, ctx, mb) {
 
     placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [titleRow, openedRow];
-    if (issue.labels.length > 0) {
-      headerChildren.push(labelsRow);
-    }
-    headerChildren.push(stateRow);
+    const headerChildren = [titleRow, stateRow, labelsRow];
     if (!statusRow.hidden) {
       headerChildren.push(statusRow);
     }

@@ -21,8 +21,8 @@ page’s glue between them.
   it has when a stack button opens the page.
   The first paint lists the members top first, each the stack menu’s member row, ending
   in the author the stacks route names, 10’s, under their toggle, “2 Pulls”, closed; it
-  holds the row of ages, the author’s row, the merge’s row, and the labels row a line
-  tall, and the size line and summary pending.
+  holds the author and ages row, the unified badges and labels row, and the merge’s row
+  a line tall, and the size line and summary pending.
   The answer lands in the same rows, naming 8’s author from its record too, so nothing
   under the title moves; the page is held out of sight until it does.
   A fetch’s age is said as of the clock, so it is printed as `<age>`. The Diff summary
@@ -105,13 +105,10 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "first_paint": [
       "title",
       {
-        "opened": "  "
+        "meta": "· "
       },
       {
         "labels": []
-      },
-      {
-        "meta": "·"
       },
       {
         "merge": ""
@@ -137,17 +134,16 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "settled": [
       "title",
       {
-        "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
+        "meta": "maintainer wants to merge 2 commits · Last opened now · Last update now· "
       },
       {
         "labels": [
+          "1 Pull Draft",
+          "1 Pull Merged",
           "bugfix",
           "shared design",
           "earnings analysis"
         ]
-      },
-      {
-        "meta": "maintainer wants to merge 2 commits·"
       },
       {
         "merge": "wip → topic"
@@ -296,10 +292,10 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "first_paint": [
       "title",
       {
-        "opened": "  "
+        "meta": "· "
       },
       {
-        "meta": "·"
+        "labels": []
       },
       {
         "merge": ""
@@ -325,10 +321,13 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "settled": [
       "title",
       {
-        "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
+        "meta": "maintainer wants to merge 2 commits · Last opened now · Last update now· "
       },
       {
-        "meta": "maintainer wants to merge 2 commits·"
+        "labels": [
+          "1 Pull Draft",
+          "1 Pull Merged"
+        ]
       },
       {
         "merge": "wip → topic"
@@ -356,13 +355,10 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "first_paint": [
       "title",
       {
-        "opened": "  "
+        "meta": "· "
       },
       {
         "labels": []
-      },
-      {
-        "meta": "·"
       },
       {
         "merge": ""
@@ -385,17 +381,16 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "settled": [
       "title",
       {
-        "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
+        "meta": "maintainer wants to merge 2 commits · Last opened now · Last update now· "
       },
       {
         "labels": [
+          "1 Pull Draft",
+          "1 Pull Merged",
           "bugfix",
           "shared design",
           "earnings analysis"
         ]
-      },
-      {
-        "meta": "maintainer wants to merge 2 commits·"
       },
       {
         "merge": "wip → topic"
