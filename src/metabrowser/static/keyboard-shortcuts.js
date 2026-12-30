@@ -121,6 +121,8 @@
   // How a Control chord is written, `⌃N`, as macOS and iOS write it: the only platforms
   // where one is bound.
   const CONTROL_GLYPH = "⌃";
+  // How the standalone Shift key is drawn on a keycap, `⇧`.
+  const SHIFT_GLYPH = "⇧";
   // Scopes that are always active below the activated ones, in order. `plugin` holds the
   // keys plugin views attach through static/plugin-shortcuts.js, below every shell key.
   const PERMANENT_SCOPES = Object.freeze(["global", "view-tabs", "plugin"]);
@@ -244,7 +246,7 @@
   // refuses them.
   /** @type {Readonly<Record<string, Readonly<{aria: string, spoken: string, visible: string}>>>} */
   const STANDALONE_KEY_DEFINITIONS = Object.freeze({
-    Shift: Object.freeze({ aria: "Shift", spoken: "Shift", visible: "Shift" }),
+    Shift: Object.freeze({ aria: "Shift", spoken: "Shift", visible: SHIFT_GLYPH }),
   });
 
   /** @param {string} key */
@@ -588,7 +590,7 @@
 
   /**
    * One key that is not a binding: a binding key, or a standalone name such
-   * as `Shift`, which reads as its name.
+   * as `Shift`, which draws `⇧` and is spoken as "Shift".
    *
    * @param {string} key
    */
@@ -603,14 +605,20 @@
 
   /**
    * Render one key as one keycap and return it, so a caller can mark it, as a
-   * badge marks its keycap hidden from assistive technology.
+   * badge marks its keycap hidden from assistive technology. When the visible
+   * glyph or abbreviation differs from the spoken name (such as `⇧` for Shift),
+   * sets `aria-label` so assistive technology announces the key's spoken name.
    *
    * @param {Document} hostDocument
    * @param {HTMLElement} container
    * @param {string} key
    */
   function appendKey(hostDocument, container, key) {
-    const keycap = createKeycap(hostDocument, describeKey(key).visible);
+    const definition = describeKey(key);
+    const keycap = createKeycap(hostDocument, definition.visible);
+    if (definition.visible !== definition.spoken) {
+      keycap.setAttribute("aria-label", definition.spoken);
+    }
     container.append(keycap);
     return keycap;
   }

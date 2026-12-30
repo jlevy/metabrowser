@@ -36,18 +36,18 @@ $ node tests/dom/shortcut-strip-session.js
       "step": "before a layout, the strip lists Shift, Help, and Quick Search",
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       }
     },
     {
       "step": "a narrowing pane drops Quick Search, then Help, and keeps Shift",
       "panes": [
-        [300,"Shift Reveal keys","? Help","T Quick Search"],
-        [273,"Shift Reveal keys","? Help","T Quick Search"],
-        [272,"Shift Reveal keys","? Help"],
-        [200,"Shift Reveal keys","? Help"],
-        [181,"Shift Reveal keys","? Help"],
-        [180,"Shift Reveal keys"]
+        [300,"⇧ Reveal keys","? Help","T Quick Search"],
+        [273,"⇧ Reveal keys","? Help","T Quick Search"],
+        [272,"⇧ Reveal keys","? Help"],
+        [200,"⇧ Reveal keys","? Help"],
+        [181,"⇧ Reveal keys","? Help"],
+        [180,"⇧ Reveal keys"]
       ],
       "unannounced": true
     },
@@ -64,46 +64,46 @@ $ node tests/dom/shortcut-strip-session.js
       "reveal": "idle",
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys"]
+        "items": ["⇧ Reveal keys"]
       },
       "unannounced": true
     },
     {
       "step": "text redrawn in the narrowest pane is measured with every item shown",
       "panes": [
-        [180,"Shift Reveal keys"],
-        [181,"Shift Reveal keys","? Help"],
-        [273,"Shift Reveal keys","? Help","T Quick Search"]
+        [180,"⇧ Reveal keys"],
+        [181,"⇧ Reveal keys","? Help"],
+        [273,"⇧ Reveal keys","? Help","T Quick Search"]
       ]
     },
     {
       "step": "a command the strip gains in the narrowest pane is dropped there",
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys"]
+        "items": ["⇧ Reveal keys"]
       },
       "panes": [
-        [180,"Shift Reveal keys"],
-        [273,"Shift Reveal keys","? Help","T Quick Search"],
-        [319,"Shift Reveal keys","? Help","T Quick Search","X Extra"]
+        [180,"⇧ Reveal keys"],
+        [273,"⇧ Reveal keys","? Help","T Quick Search"],
+        [319,"⇧ Reveal keys","? Help","T Quick Search","X Extra"]
       ]
     },
     {
       "step": "a widening pane brings Help, then Quick Search, back",
       "panes": [
-        [180,"Shift Reveal keys"],
-        [181,"Shift Reveal keys","? Help"],
-        [272,"Shift Reveal keys","? Help"],
-        [273,"Shift Reveal keys","? Help","T Quick Search"],
-        [300,"Shift Reveal keys","? Help","T Quick Search"]
+        [180,"⇧ Reveal keys"],
+        [181,"⇧ Reveal keys","? Help"],
+        [272,"⇧ Reveal keys","? Help"],
+        [273,"⇧ Reveal keys","? Help","T Quick Search"],
+        [300,"⇧ Reveal keys","? Help","T Quick Search"]
       ],
       "unannounced": false
     },
     {
       "step": "wider text is measured again: the default pane drops Quick Search, a pixel more keeps it",
       "panes": [
-        [300,"Shift Reveal keys","? Help"],
-        [301,"Shift Reveal keys","? Help","T Quick Search"]
+        [300,"⇧ Reveal keys","? Help"],
+        [301,"⇧ Reveal keys","? Help","T Quick Search"]
       ]
     },
     {
