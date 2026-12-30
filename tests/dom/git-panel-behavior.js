@@ -8144,6 +8144,44 @@ async function run() {
     }
   }
 
+  // ── D3: steady-state scroll skips full-subtree querySelector(".git-graph-more") ──
+  {
+    const commits = Array.from({ length: 80 }, (_, idx) => {
+      const id = idx.toString(16).padStart(40, "c");
+      const next = idx + 1 < 80 ? [(idx + 1).toString(16).padStart(40, "c")] : [];
+      return commit(id, next, `commit ${idx}`);
+    });
+    const nextState = internals.emptyState();
+    nextState.headRevision = commits[0].id;
+    internals.setStateForTests(nextState);
+    appendTestPage(commits, null);
+    internals.renderPanel();
+    const list = document.getElementById("tab-git")?.querySelector(".git-graph-list");
+    let queryCalls = 0;
+    const origQuerySelector = list.querySelector.bind(list);
+    list.querySelector = (selector) => {
+      if (selector === ".git-graph-more") {
+        queryCalls += 1;
+      }
+      return origQuerySelector(selector);
+    };
+    try {
+      const scroller = document.getElementById("tab-git");
+      scroller.scrollTop = 480;
+      internals.renderVirtualRows();
+      scroller.scrollTop = 960;
+      internals.renderVirtualRows();
+      assertEqual(
+        "D3: steady-state scroll does not call list.querySelector('.git-graph-more')",
+        queryCalls,
+        0,
+      );
+    } finally {
+      list.querySelector = origQuerySelector;
+      internals.teardown();
+    }
+  }
+
   if (failures.length > 0) {
     console.error(`FAILURES (${failures.length}):`);
     for (const failure of failures) {

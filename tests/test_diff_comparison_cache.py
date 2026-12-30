@@ -1056,3 +1056,61 @@ def test_loopback_non_gzip_miss_returns_without_waiting_for_gzip_compress(
         assert entry is not None and entry[1] is True
 
     asyncio.run(run())
+
+
+def test_folder_config_stamp_evicts_stale_kept_on_unsettled_edit_and_unsure_transition(
+    tmp_path: Path,
+) -> None:
+    """D1: live edits to core.attributesFile/include.path or _Unsure transitions never hash stale _KEPT."""
+    import os
+    import time
+
+    from metabrowser.diff.adapters import textconv
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    build_diff_fixture(work)
+    attrs = tmp_path / "ext.gitattributes"
+    attrs.write_text("*.bin binary\n")
+    included = tmp_path / "included.gitconfig"
+    included.write_text("[core]\n\tattributesFile = " + str(attrs) + "\n")
+    # Backdate both files past _SETTLED_NS so the initial warm-up caches cleanly.
+    old_ns = time.time_ns() - 10_000_000_000
+    os.utime(attrs, ns=(old_ns, old_ns))
+    os.utime(included, ns=(old_ns, old_ns))
+    git_cfg = work / ".git" / "config"
+    with git_cfg.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n[include]\n\tpath = {included}\n")
+    os.utime(git_cfg, ns=(old_ns, old_ns))
+
+    location = GitLocation.filesystem(work)
+    textconv.forget()
+
+    warm_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert warm_token.startswith("folder-")
+
+    # 1) Live edit within _SETTLED_NS to core.attributesFile must NOT return warm_token.
+    attrs.write_text("*.py -diff\n")
+    live_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert live_token == "", "unsettled live edit must fail closed instead of hashing stale _KEPT"
+
+    # Once settled, the new token differs from warm_token.
+    settled_ns = time.time_ns() - 5_000_000_000
+    os.utime(attrs, ns=(settled_ns, settled_ns))
+    settled_token = asyncio.run(sidekick._folder_comparison_token(location))
+    assert settled_token.startswith("folder-") and settled_token != warm_token
+
+    # 2) Live edit within _SETTLED_NS to include.path file must NOT return settled_token.
+    included.write_text("[core]\n\tattributesFile = " + str(attrs) + "\n\twhitespace = cr-at-eol\n")
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    os.utime(included, ns=(settled_ns, settled_ns))
+    after_include = asyncio.run(sidekick._folder_comparison_token(location))
+    assert after_include.startswith("folder-") and after_include != settled_token
+
+    # 3) Transitioning .git/config to an _Unsure construct (includeIf.onbranch) must evict _KEPT
+    # and fail closed indefinitely instead of returning the old token.
+    with git_cfg.open("a", encoding="utf-8") as fh:
+        fh.write(f'\n[includeIf "onbranch:main"]\n\tpath = {included}\n')
+    os.utime(git_cfg, ns=(settled_ns, settled_ns))
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""

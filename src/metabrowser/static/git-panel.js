@@ -3635,8 +3635,17 @@
     ) {
       return;
     }
-    if (desiredKind === "none" && !list.querySelector(".git-graph-more")) {
-      return;
+    if (desiredKind === "none") {
+      let hasTrailing = false;
+      for (let i = 0; i < list.children.length; i += 1) {
+        if (list.children[i].classList.contains("git-graph-more")) {
+          hasTrailing = true;
+          break;
+        }
+      }
+      if (!hasTrailing) {
+        return;
+      }
     }
     for (const child of Array.from(list.children)) {
       if (child.classList.contains("git-graph-more")) {

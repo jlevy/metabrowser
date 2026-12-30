@@ -7719,6 +7719,13 @@ function rereadFiles() {
     for (const path of fileCache.keys()) {
       fileNeedsRevalidate.add(path);
     }
+    if (
+      typeof window !== "undefined" &&
+      typeof window.dispatchEvent === "function" &&
+      typeof CustomEvent === "function"
+    ) {
+      window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared"));
+    }
   }
   var tree = loadTree({ reconcileMountedRoot: true });
   if (filesPanelUsesRecentSource()) {
@@ -7767,6 +7774,13 @@ function fileStoreApplySnapshotInner(scope, entries) {
   subtreeRequests.clear();
   for (const path of fileCache.keys()) {
     fileNeedsRevalidate.add(path);
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
+    window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared"));
   }
   knownFileCatalog?.observeEventSnapshot(entries);
   window.MetabrowserNavigationRoute.replaceFileSnapshot(fileStore, entries, {
@@ -8988,6 +9002,13 @@ function _createInventoryEventSource() {
         recentContinuity.dirtyActiveRequest();
         for (const path of fileCache.keys()) {
           fileNeedsRevalidate.add(path);
+        }
+        if (
+          typeof window !== "undefined" &&
+          typeof window.dispatchEvent === "function" &&
+          typeof CustomEvent === "function"
+        ) {
+          window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared"));
         }
         retryFailedExpandedSubtrees(true);
         announceUnchangedSnapshot();
@@ -10267,7 +10288,11 @@ function clearBrowserFileCache(path) {
     fileETags.clear();
     fileNeedsRevalidate.clear();
   }
-  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
     window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared", { detail: { path } }));
   }
 }

@@ -347,8 +347,12 @@ async def textconv_named(location: GitLocation) -> bool | None:
     try:
         current = await asyncio.to_thread(_stamp, paths)
     except _Unsure:
+        if _KEPT.get(key) is kept:
+            _KEPT.pop(key, None)
         return None
     if current != kept.stamp:
+        if _KEPT.get(key) is kept:
+            _KEPT.pop(key, None)
         return None
     if key in _KEPT:
         _KEPT.move_to_end(key)
@@ -367,9 +371,10 @@ async def read_textconv_named(location: GitLocation) -> bool | None:
     None when Git could not say, which a caller takes as a driver that may be named.
     """
     env = _environment(location)
+    key = _key(location, env)
+    _KEPT.pop(key, None)
     if "GIT_CONFIG" in env:
         return None
-    key = _key(location, env)
     try:
         common, worktree = await asyncio.to_thread(_git_dirs, location)
         system = await _system_file(location, env)
