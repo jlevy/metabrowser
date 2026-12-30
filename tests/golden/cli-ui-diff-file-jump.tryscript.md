@@ -16,25 +16,27 @@ whatever else was being asked for, and keeps the file there as anything else fil
 the contract and `tests/dom/diff-file-jump-session.js` says how this session lays itself
 out.
 
-The diff asks for one file at a time, from the top of the pane through a short lookahead
-below it. A jump takes that slot immediately after a quiet moment.
+The diff asks for one deferred file at a time, preferring visible files before downward
+and upward lookahead.
+A jump takes that slot immediately after a quiet moment.
 The file at the top stays where it is as others fill in.
 Routine loading has no count notice.
 A failed request reports the failure.
 
 The first batch draws rows for files in the pane and one screen below it.
 Later ready files reserve their rows.
-The view draws them one per frame as they come near or when a reader jumps to them,
-using the patch it already received.
-A diff that fits is drawn whole at mount, as is one with no layout to measure.
+The view batch-hydrates nearby held files within a single frame time budget using the
+patches it already received, while still drawing a jumped held file on the frame after
+its bar appears. A diff that fits is drawn whole at mount, as is one with no layout to
+measure.
 
 The session checks that the inner pane owns the lookahead and a jump retains its
 spinner.
 A held key keeps one request in flight at most and pins the selected file at the
 top. A wheel hands the place back to the reader.
 Disposal cancels requests and releases listeners.
-Held patches draw one per frame, skip intermediate jumps, and leave the top file in
-place. A replaced view stops drawing and observing.
+Held patches batch within the frame budget, skip intermediate jumps, and leave the top
+file in place. A replaced view stops drawing and observing.
 
 ```console
 $ node tests/dom/diff-file-jump-session.js
@@ -66,8 +68,7 @@ $ node tests/dom/diff-file-jump-session.js
       "step": "a lookahead failure keeps the heading in place",
       "atTop": "r1.py",
       "asked": [
-        "d1.py",
-        "d2.py (waiting)"
+        "d1.py"
       ],
       "failure": "Could not load changes for 1 file."
     },
@@ -75,8 +76,7 @@ $ node tests/dom/diff-file-jump-session.js
       "step": "a lookahead failure keeps the current file in place",
       "atTop": "r1.py",
       "asked": [
-        "d1.py",
-        "d2.py (waiting)"
+        "d1.py"
       ],
       "failure": "Could not load changes for 1 file."
     },
@@ -191,7 +191,9 @@ $ node tests/dom/diff-file-jump-session.js
       "asked": [
         "src/a.py (cancelled)",
         "src/h.py",
-        "src/i.py"
+        "src/i.py",
+        "src/last.py",
+        "src/g.py"
       ],
       "targetTop": 0
     },
@@ -310,20 +312,33 @@ $ node tests/dom/diff-file-jump-session.js
     },
     {
       "step": "the reader scrolls: the topmost file on screen is asked for, not all of them",
-      "atTop": "src/f.py",
+      "atTop": "src/g.py",
       "asked": [
         "src/a.py (cancelled)",
-        "src/f.py (waiting)"
+        "src/g.py (waiting)"
       ]
     },
     {
       "step": "as they fill in, the file at the top stays",
-      "atTop": "src/f.py",
+      "atTop": "src/g.py",
       "asked": [
         "src/a.py (cancelled)",
+        "src/g.py",
+        "src/h.py",
         "src/f.py"
       ],
       "top": 0
+    },
+    {
+      "step": "a file the reader scrolled past is no longer asked for",
+      "atTop": null,
+      "asked": [
+        "src/a.py (cancelled)",
+        "src/g.py",
+        "src/h.py",
+        "src/f.py",
+        "src/last.py (cancelled)"
+      ]
     },
     {
       "step": "a first file that is too large does not strand the next visible file",
@@ -351,6 +366,10 @@ $ node tests/dom/diff-file-jump-session.js
         "r10.py",
         "r11.py",
         "r12.py",
+        "r13.py",
+        "r14.py",
+        "r15.py",
+        "r16.py",
         "d1.py",
         "d2.py"
       ],
@@ -369,18 +388,17 @@ $ node tests/dom/diff-file-jump-session.js
       ]
     },
     {
-      "step": "the reader scrolls to them: one a frame, topmost first, nothing asked for",
-      "atTop": "r6.py",
+      "step": "the reader scrolls to them: held files batch-hydrate in one frame, topmost first, nothing asked for",
+      "atTop": "r10.py",
       "asked": [],
-      "drawnPerFrame": [
-        [
-          "r6.py"
-        ],
-        [],
-        [
-          "r7.py"
-        ],
-        []
+      "drawnInOneFrame": [
+        "r10.py",
+        "r11.py",
+        "r12.py",
+        "r13.py",
+        "r14.py",
+        "r15.py",
+        "r16.py"
       ],
       "top": 0,
       "rows": 8
@@ -389,11 +407,11 @@ $ node tests/dom/diff-file-jump-session.js
       "step": "a jump to a held file: at the top at once, its bar's frame first, then its lines",
       "answer": {
         "kind": "jumped",
-        "fileId": "r11",
-        "path": "r11.py",
+        "fileId": "r14",
+        "path": "r14.py",
         "availability": "ready"
       },
-      "atTop": "r11.py",
+      "atTop": "r14.py",
       "asked": [],
       "targetTop": 0,
       "rowsInTheBarsFrame": 0,
@@ -455,7 +473,7 @@ $ node tests/dom/diff-file-jump-session.js
     },
     {
       "step": "a key held over held files: nothing drawn it passed, then the file it rests on",
-      "atTop": "r9.py",
+      "atTop": "r14.py",
       "asked": [],
       "outcomes": [
         "superseded",
@@ -469,7 +487,11 @@ $ node tests/dom/diff-file-jump-session.js
         "r2.py",
         "r3.py",
         "r4.py",
-        "r9.py"
+        "r5.py",
+        "r6.py",
+        "r7.py",
+        "r8.py",
+        "r14.py"
       ]
     },
     {

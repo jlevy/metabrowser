@@ -542,9 +542,14 @@ const INTRALINE_WORK_BUDGET = 1_000_000;
 // succeeds: a reader watching a spinner deserves a diagnosable stall.
 const SLOW_LOAD_MS = 4000;
 
-// Match the Pulls list's short forward lookahead. Only one nearby file is worked on,
-// and extending the bottom edge keeps on-screen files ahead of off-screen files.
-const HYDRATION_AHEAD_PX = 240;
+// Asymmetric hydration lookahead: prepare further ahead in the dominant downward
+// reading direction while keeping a shorter upward margin for scroll-back so wheel
+// scrolling does not hit unhydrated stubs.
+export const HYDRATION_BEHIND_PX = 400;
+export const HYDRATION_AHEAD_PX = 1200;
+// Frame time budget for batch-hydrating already-held in-memory files in a single rAF.
+// At least one file always hydrates per frame so progress is guaranteed.
+export const HYDRATION_FRAME_BUDGET_MS = 8;
 
 /**
  * The app's standard progress box: hidden until --loading-state-delay,
@@ -988,10 +993,12 @@ function renderSplitSide(state, line, side) {
 
 /** @param {FileViewState} state @param {SplitRow} row */
 function renderSplitLine(state, row) {
+  const refined =
+    row.refined || row.old?.intralineRefined === true || row.new?.intralineRefined === true;
   const className =
     row.changedRun === null
       ? "diff-split-context"
-      : `diff-split-change${row.refined ? " diff-line-refined" : ""}`;
+      : `diff-split-change${refined ? " diff-line-refined" : ""}`;
   const element = el("div", `diff-split-row ${className}`);
   element.append(renderSplitSide(state, row.old, "old"), renderSplitSide(state, row.new, "new"));
   return element;
@@ -1668,6 +1675,27 @@ function refreshTextHosts(state) {
 }
 
 /**
+ * Refresh split text hosts and refined row/side classes in place when similarity
+ * pairing kept positional alignment, avoiding a full `renderFileBody` rebuild.
+ * @param {FileViewState} state
+ */
+function refreshSplitHosts(state) {
+  for (const { host, line, side } of state.textHosts) {
+    const runs = sideTokens(line, side);
+    const ranges = sideIntralineRanges(line, side);
+    if (runs !== null || ranges.length > 0) {
+      renderComposedText(host, line.text, runs, ranges);
+    }
+    const splitSide = host.closest(".diff-split-side");
+    splitSide?.classList.toggle("diff-line-refined", line.intralineRefined);
+    const splitRow = splitSide?.closest(".diff-split-row") ?? host.closest(".diff-split-row");
+    if (splitRow?.classList.contains("diff-split-change")) {
+      splitRow.classList.toggle("diff-line-refined", line.intralineRefined);
+    }
+  }
+}
+
+/**
  * Attach browser-local changed ranges before syntax for the same file.
  * @param {FileViewState} state
  * @param {DiffViewApi} api
@@ -1677,7 +1705,7 @@ function refreshTextHosts(state) {
  */
 async function enhanceFileIntraline(state, api, signal, isCurrent, currentLayout) {
   try {
-    const enhanced = await measureEnhancement(
+    const { enhanced, splitLayoutChanged } = await measureEnhancement(
       api,
       "diffIntraline:file",
       async () =>
@@ -1688,7 +1716,11 @@ async function enhanceFileIntraline(state, api, signal, isCurrent, currentLayout
       return;
     }
     if (currentLayout() === "split") {
-      renderFileBody(state, "split");
+      if (splitLayoutChanged || state.drawn !== "split") {
+        renderFileBody(state, "split");
+      } else {
+        refreshSplitHosts(state);
+      }
     } else {
       refreshTextHosts(state);
     }
@@ -3986,6 +4018,11 @@ export const JUMP_QUIET_MS = 50;
  * @typedef {{
  *   load(id: string, signal: AbortSignal): Promise<unknown>,
  *   render(id: string, payload: unknown): JumpOutcome,
+ *   takeHeld?(id: string): unknown | null,
+ *   orderNearby?(ids: string[]): string[],
+ *   beginBatch?(): unknown,
+ *   endBatch?(anchor: unknown): void,
+ *   frameBudgetMs?: number,
  *   fail(id: string, error: unknown): void,
  *   abandon(id: string): void,
  *   frame(callback: () => void): unknown,
@@ -4004,7 +4041,7 @@ export const JUMP_QUIET_MS = 50;
 export function createHydrationScheduler(deps) {
   /** @type {Map<string, HydrationEntry>} */
   const entries = new Map();
-  /** Files in or immediately below the viewport. @type {Set<HydrationEntry>} */
+  /** Files in or near the viewport. @type {Set<HydrationEntry>} */
   const nearby = new Set();
   /**
    * The request in flight. A request, not its file: an abandoned request's rejection
@@ -4016,6 +4053,8 @@ export function createHydrationScheduler(deps) {
   let active = null;
   /** A request that answered, waiting for its frame. @type {{entry: HydrationEntry, frame: unknown} | null} */
   let arrived = null;
+  /** A synchronous held-file batch waiting for its frame. @type {unknown} */
+  let heldFrame = null;
   /** A passive continuation waiting one frame for updated observations. @type {unknown} */
   let continuation = null;
   /** @type {{entry: HydrationEntry, settle: (outcome: JumpOutcome) => void} | null} */
@@ -4042,8 +4081,16 @@ export function createHydrationScheduler(deps) {
     }
   }
 
+  function clearHeldFrame() {
+    if (heldFrame !== null) {
+      deps.cancelFrame(heldFrame);
+      heldFrame = null;
+    }
+  }
+
   /** Forget the request or the answer in hand, and leave its file to be asked for again. */
   function abandonWork() {
+    clearHeldFrame();
     if (active !== null) {
       const { entry, controller } = active;
       active = null;
@@ -4137,20 +4184,118 @@ export function createHydrationScheduler(deps) {
     );
   }
 
-  /** The first pending file in or below the viewport. @returns {HydrationEntry | null} */
-  function nextNearby() {
-    /** @type {HydrationEntry | null} */
-    let best = null;
+  /**
+   * Pending nearby files ordered by priority (visible first when `orderNearby` is supplied,
+   * otherwise document order).
+   * @returns {HydrationEntry[]}
+   */
+  function orderedNearby() {
+    /** @type {HydrationEntry[]} */
+    const pending = [];
     for (const entry of nearby) {
-      if (entry.state === "pending" && (best === null || entry.index < best.index)) {
-        best = entry;
+      if (entry.state === "pending") {
+        pending.push(entry);
       }
     }
-    return best;
+    pending.sort((left, right) => left.index - right.index);
+    if (!deps.orderNearby || pending.length <= 1) {
+      return pending;
+    }
+    const orderedIds = deps.orderNearby(pending.map((entry) => entry.id));
+    /** @type {HydrationEntry[]} */
+    const ordered = [];
+    for (const id of orderedIds) {
+      const entry = entries.get(id);
+      if (entry !== undefined && entry.state === "pending" && nearby.has(entry)) {
+        ordered.push(entry);
+      }
+    }
+    return ordered;
+  }
+
+  /** The first pending file in or near the viewport. @returns {HydrationEntry | null} */
+  function nextNearby() {
+    return orderedNearby()[0] ?? null;
+  }
+
+  /**
+   * Batch-hydrate already-held in-memory files in a single rAF under `frameBudgetMs`
+   * (always hydrating at least one file), bracketing the whole batch in one scroll-anchor
+   * read/restore and one current-file notification.
+   */
+  function flushHeldBatch() {
+    heldFrame = null;
+    if (disposed || paused || active !== null || arrived !== null || target !== null) {
+      return;
+    }
+    const queue = orderedNearby();
+    if (queue.length === 0) {
+      return;
+    }
+    const firstPayload = deps.takeHeld?.(queue[0].id) ?? null;
+    if (firstPayload === null) {
+      pump();
+      return;
+    }
+    const budgetMs = deps.frameBudgetMs ?? HYDRATION_FRAME_BUDGET_MS;
+    const startedAt = deps.now();
+    const anchor = deps.beginBatch?.();
+    let hydrated = 0;
+    try {
+      for (let index = 0; index < queue.length; index += 1) {
+        if (disposed || paused || target !== null) {
+          break;
+        }
+        const entry = queue[index];
+        if (entry.state !== "pending" || !nearby.has(entry)) {
+          continue;
+        }
+        const payload = index === 0 ? firstPayload : (deps.takeHeld?.(entry.id) ?? null);
+        if (payload === null) {
+          break;
+        }
+        if (hydrated > 0 && deps.now() - startedAt >= budgetMs) {
+          break;
+        }
+        entry.state = "done";
+        nearby.delete(entry);
+        hydrated += 1;
+        try {
+          deps.render(entry.id, payload);
+        } catch (error) {
+          deps.fail(entry.id, error);
+        }
+      }
+    } finally {
+      if (hydrated > 0) {
+        deps.endBatch?.(anchor);
+      }
+    }
+    if (disposed || paused || target !== null || nearby.size === 0) {
+      return;
+    }
+    const remaining = nextNearby();
+    if (remaining !== null) {
+      if (deps.takeHeld && deps.takeHeld(remaining.id) !== null) {
+        heldFrame = deps.frame(flushHeldBatch);
+      } else if (continuation === null) {
+        continuation = deps.frame(() => {
+          continuation = null;
+          pump();
+        });
+      }
+    }
   }
 
   function pump() {
-    if (disposed || paused || active !== null || arrived !== null || quietTimer !== null) {
+    if (
+      disposed ||
+      paused ||
+      active !== null ||
+      arrived !== null ||
+      heldFrame !== null ||
+      quietTimer !== null
+    ) {
       return;
     }
     if (target !== null) {
@@ -4169,9 +4314,14 @@ export function createHydrationScheduler(deps) {
       return;
     }
     const entry = nextNearby();
-    if (entry !== null) {
-      begin(entry);
+    if (entry === null) {
+      return;
     }
+    if (deps.takeHeld && deps.takeHeld(entry.id) !== null) {
+      heldFrame = deps.frame(flushHeldBatch);
+      return;
+    }
+    begin(entry);
   }
 
   return Object.freeze({
@@ -4202,10 +4352,24 @@ export function createHydrationScheduler(deps) {
           nearby.delete(entry);
         }
       }
+      if (nearby.size === 0) {
+        clearHeldFrame();
+      }
       if (active !== null && target === null) {
-        const first = nextNearby();
-        if (!nearby.has(active.entry) || (first !== null && first.index < active.entry.index)) {
+        if (!nearby.has(active.entry)) {
           abandonWork();
+        } else {
+          const candidates = [
+            active.entry,
+            ...[...nearby].filter((entry) => entry.state === "pending"),
+          ].sort((left, right) => left.index - right.index);
+          const firstId =
+            deps.orderNearby && candidates.length > 1
+              ? deps.orderNearby(candidates.map((entry) => entry.id))[0]
+              : candidates[0]?.id;
+          if (firstId !== active.entry.id) {
+            abandonWork();
+          }
         }
       }
       pump();
@@ -4225,6 +4389,7 @@ export function createHydrationScheduler(deps) {
       lastJumpAt = deps.now();
       settleTarget("superseded");
       clearQuiet();
+      clearHeldFrame();
       const entry = entries.get(id);
       const working = active?.entry ?? arrived?.entry ?? null;
       if (working !== null && working !== entry) {
@@ -4633,16 +4798,18 @@ function settleDeferred(file, view) {
 }
 
 /**
- * Splice an answer in. Runs in its own frame, and what the reader is looking at stays where it
- * is: a jump's file, or the first file at the top of the pane.
+ * Splice an answer in. Runs in its own frame (or inside a held-file batch), and what the
+ * reader is looking at stays where it is: a jump's file, or the first file at the top of
+ * the pane.
  *
  * @param {DeferredFile} file
  * @param {OneFileAnswer} loaded
  * @param {MountedDiffState} view
+ * @param {boolean} [batched]
  * @returns {JumpOutcome}
  */
-function renderDeferred(file, loaded, view) {
-  const anchor = view.pinned === null ? placeOfTopFile(view, true) : null;
+function renderDeferred(file, loaded, view, batched = false) {
+  const anchor = !batched && view.pinned === null ? placeOfTopFile(view, true) : null;
   settleDeferred(file, view);
   /** @type {JumpOutcome} */
   let outcome;
@@ -4653,8 +4820,10 @@ function renderDeferred(file, loaded, view) {
     // own failure path looks the file up by id and would find nothing (review of #284, D4).
     outcome = failDeferred(file, error, view);
   }
-  holdPlace(view, anchor);
-  view.notifyCurrentFile();
+  if (!batched) {
+    holdPlace(view, anchor);
+    view.notifyCurrentFile();
+  }
   if (outcome === "painted") {
     notifySurfaceGrowth(file.body, { checkGlobalIds: true });
   }
@@ -4798,7 +4967,7 @@ function observeHydration(view) {
       }
       view.hydration.setNearby(changes);
     },
-    { root, rootMargin: `0px 0px ${HYDRATION_AHEAD_PX}px 0px` },
+    { root, rootMargin: `${HYDRATION_BEHIND_PX}px 0px ${HYDRATION_AHEAD_PX}px 0px` },
   );
   for (const section of view.deferredBySection.keys()) {
     view.hydrationObserver.observe(section);
@@ -4840,13 +5009,64 @@ function bodyShownChanged(view, id) {
 function hydrationHost(view) {
   /** @param {string} id */
   const fileOf = (id) => /** @type {DeferredFile} */ (view.deferred.get(id));
+  let inBatch = false;
   return {
+    takeHeld(id) {
+      const file = view.deferred.get(id);
+      return file?.held ?? null;
+    },
+    orderNearby(ids) {
+      if (ids.length <= 1) {
+        return ids;
+      }
+      const pane = scrollerOf(view);
+      if (pane === null) {
+        return ids;
+      }
+      const paneRect = pane.getBoundingClientRect();
+      if (paneRect.height <= 0) {
+        return ids;
+      }
+      /** @type {string[]} */
+      const visible = [];
+      /** @type {string[]} */
+      const below = [];
+      /** @type {string[]} */
+      const above = [];
+      for (const id of ids) {
+        const file = view.deferred.get(id);
+        if (file === undefined) {
+          continue;
+        }
+        const rect = file.section.getBoundingClientRect();
+        if (rect.bottom <= paneRect.top) {
+          above.push(id);
+        } else if (rect.top >= paneRect.bottom) {
+          below.push(id);
+        } else {
+          visible.push(id);
+        }
+      }
+      above.reverse();
+      return [...visible, ...below, ...above];
+    },
+    beginBatch() {
+      inBatch = true;
+      return view.pinned === null ? placeOfTopFile(view, true) : null;
+    },
+    endBatch(anchor) {
+      inBatch = false;
+      holdPlace(view, /** @type {Place | null} */ (anchor));
+      view.notifyCurrentFile();
+    },
+    frameBudgetMs: HYDRATION_FRAME_BUDGET_MS,
     load: (id, signal) => loadDeferred(fileOf(id), signal, view),
     render: (id, payload) =>
       renderDeferred(
         fileOf(id),
         /** @type {Parameters<typeof renderDeferred>[1]} */ (payload),
         view,
+        inBatch,
       ),
     fail(id, error) {
       const file = view.deferred.get(id);
@@ -4857,13 +5077,15 @@ function hydrationHost(view) {
         reportLoad("file hydration", { fileId: id, hook: "diff/comparison" }, error);
         return;
       }
-      const anchor = view.pinned === null ? placeOfTopFile(view, true) : null;
+      const anchor = !inBatch && view.pinned === null ? placeOfTopFile(view, true) : null;
       settleDeferred(file, view);
       try {
         failDeferred(file, error, view);
       } finally {
-        holdPlace(view, anchor);
-        view.notifyCurrentFile();
+        if (!inBatch) {
+          holdPlace(view, anchor);
+          view.notifyCurrentFile();
+        }
       }
     },
     abandon: (id) => stopLoading(fileOf(id)),
