@@ -64,6 +64,8 @@ const AGE_RETELL_MS = 60_000;
  *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
  *   ) => () => void,
  *   pauseForNavigation?: (reason?: string) => number,
+ *   resumeWhenIdle?: () => void,
+ *   generation?: () => number,
  *   cancelScope?: (scope: string) => void,
  *   isPaused?: () => boolean,
  * } | null}
@@ -71,6 +73,21 @@ const AGE_RETELL_MS = 60_000;
 function warmupOf(sdk) {
   const api = /** @type {any} */ (sdk)?.warmup;
   return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * @param {ReturnType<typeof warmupOf>} warmup
+ * @param {number | undefined} pauseGen
+ */
+function resumeWarmupIfCurrent(warmup, pauseGen) {
+  if (
+    typeof warmup?.resumeWhenIdle === "function" &&
+    (pauseGen === undefined ||
+      typeof warmup?.generation !== "function" ||
+      warmup.generation() === pauseGen)
+  ) {
+    warmup.resumeWhenIdle();
+  }
 }
 
 /**
@@ -2039,8 +2056,8 @@ export function mountIssuesPanel(container, ctx, mb) {
         clearTimeout(hoverPrefetchTimer);
         hoverPrefetchTimer = null;
       }
-      warmupOf(mb)?.pauseForNavigation?.("issue-row-intent");
       void prefetchIssueBundle(num, mb, signal);
+      warmupOf(mb)?.pauseForNavigation?.("issue-row-intent");
     },
     { passive: true, signal },
   );
@@ -2151,7 +2168,13 @@ export function mountIssuesPanel(container, ctx, mb) {
       clearTimeout(deferredStartTimer);
       deferredStartTimer = null;
     }
-    controller.start({ shown: panelShown });
+    const warmup = warmupOf(mb);
+    const startGen = panelShown ? warmup?.generation?.() : undefined;
+    void Promise.resolve(controller.start({ shown: panelShown })).finally(() => {
+      if (panelShown && !disposed) {
+        resumeWarmupIfCurrent(warmup, startGen);
+      }
+    });
   }
 
   const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
@@ -2191,6 +2214,8 @@ export function mountIssuesPanel(container, ctx, mb) {
     currentFilter: () => controller.query().state,
     /** @param {boolean} shown */
     setShown(shown) {
+      const warmup = warmupOf(mb);
+      const showGen = shown === true ? warmup?.generation?.() : undefined;
       const wasShown = panelShown;
       panelShown = shown === true;
       if (panelShown) {
@@ -2214,6 +2239,7 @@ export function mountIssuesPanel(container, ctx, mb) {
         if (rows.length > 0) {
           queuePanelPrefetch(rows);
         }
+        resumeWarmupIfCurrent(warmup, showGen);
       }
     },
     /** @param {number | null} number @param {{preserveScroll?: boolean, again?: boolean}} [options] */

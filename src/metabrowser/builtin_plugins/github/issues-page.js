@@ -578,8 +578,22 @@ export function mountIssuesPage(container, _ctx, mb) {
       options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
     ) => () => void,
     pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
     cancelScope?: (scope: string) => void,
   } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
 
   const unsubSavedWarm = mb.savedGitHubData?.subscribe(() => {
     issueKeep.clear();
@@ -1273,8 +1287,8 @@ export function mountIssuesPage(container, _ctx, mb) {
             return;
           }
           clearHoverPrefetch();
-          warmup?.pauseForNavigation?.("issues-page-row-intent");
           void prefetchIssueBundle(num, mb, sessionSignal);
+          warmup?.pauseForNavigation?.("issues-page-row-intent");
         },
         { passive: true, signal: sessionSignal },
       );
@@ -1481,7 +1495,11 @@ export function mountIssuesPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  const ready = Promise.all([headerReady, listReady]).then(() => {});
+  const ready = Promise.all([headerReady, listReady]).then(() => {
+    if (!suspended && !stopped && !disposed) {
+      resumeWarmupIfCurrent(mountWarmupGen);
+    }
+  });
 
   /** Whether `window.location.search` differs from the retained `pageQuery`. */
   function queryChanged() {

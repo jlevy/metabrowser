@@ -3765,15 +3765,13 @@ async function headerSummary(page) {
   await settle();
   assert.deepEqual(conversation.steps.summaries, ["the comparison read"]);
   tell("the comparison read", conversation.row());
-  // Inside the same idle callback that loaded the comparison, the page immediately asks for
-  // the first screen's Markdown (collapsing the former double `whenIdle` hop) under a signal
-  // of its own that leaving the page aborts.
+  // Once idle again, the page asks for the first screen's Markdown itself, apart from the
+  // comparison the document keeps, under a signal of its own that its leaving aborts.
+  assert.equal(conversation.steps.markdown.length, 0, "Markdown asked for before idle");
+  conversation.idle();
+  await settle();
   const [markdownAsk] = conversation.steps.markdown;
-  assert.equal(
-    conversation.steps.markdown.length,
-    1,
-    "the first screen's Markdown asked once without a second idle hop",
-  );
+  assert.equal(conversation.steps.markdown.length, 1, "the first screen's Markdown asked once");
   assert.deepEqual(
     [markdownAsk.rendered, markdownAsk.read, markdownAsk.signal.aborted],
     ["string", true, false],

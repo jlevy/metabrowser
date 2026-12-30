@@ -92,10 +92,11 @@
    *   scrollRoot(): HTMLElement | null,
    *   openIssue(route: {number: number, replace?: boolean}): Promise<unknown>,
    *   pageFor(number: number): unknown,
-   *   schedulePrefetch(callback: () => void): unknown,
+   *   schedulePrefetch(callback: () => void | Promise<unknown>): unknown,
    *   cancelPrefetch(handle: unknown): void,
-   *   pauseForNavigation?(reason: string): void,
-   *   prefetchList?(): void,
+   *   pauseForNavigation?(reason: string): number | undefined,
+   *   resumeWhenIdle?(pauseGen?: number): void,
+   *   prefetchList?(): void | Promise<unknown>,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    *   onDisabled?: () => void,
@@ -172,8 +173,10 @@
                 refreshParts: deps.refreshParts?.() ?? null,
                 scrollRoot: deps.scrollRoot(),
                 open: (/** @type {{number: number, replace?: boolean}} */ route) => {
-                  deps.pauseForNavigation?.("nav:issues:open");
-                  return deps.openIssue(route);
+                  const pauseGen = deps.pauseForNavigation?.("nav:issues:open");
+                  return Promise.resolve(deps.openIssue(route)).finally(() => {
+                    deps.resumeWhenIdle?.(pauseGen);
+                  });
                 },
                 pageFor: (/** @type {number} */ number) => deps.pageFor(number),
                 onPageChange: (listener) => deps.routes.onPageChange(listener),
@@ -219,11 +222,14 @@
         return;
       }
       shown = true;
-      deps.pauseForNavigation?.("nav:issues");
+      const pauseGen = deps.pauseForNavigation?.("nav:issues");
       if (handle === null) {
-        void ensureMounted();
+        void ensureMounted().finally(() => {
+          deps.resumeWhenIdle?.(pauseGen);
+        });
       } else {
         handle.setShown(true);
+        deps.resumeWhenIdle?.(pauseGen);
       }
     }
 
@@ -315,7 +321,7 @@
         prefetch = deps.schedulePrefetch(() => {
           prefetch = null;
           if (!disposed && !disabled && handle === null) {
-            void ensureMounted();
+            return ensureMounted();
           }
         });
       }
@@ -507,10 +513,21 @@
           options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
         ) => () => void,
         pauseForNavigation?: (reason?: string) => number,
+        resumeWhenIdle?: () => void,
+        generation?: () => number,
       } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
       /** @param {string} reason */
-      const pauseWarmup = (reason) => {
-        warmup?.pauseForNavigation?.(reason);
+      const pauseWarmup = (reason) => warmup?.pauseForNavigation?.(reason);
+      /** @param {number | undefined} [pauseGen] */
+      const resumeWarmup = (pauseGen) => {
+        if (
+          typeof warmup?.resumeWhenIdle === "function" &&
+          (pauseGen === undefined ||
+            typeof warmup?.generation !== "function" ||
+            warmup.generation() === pauseGen)
+        ) {
+          warmup.resumeWhenIdle();
+        }
       };
       const nav = createIssuesNav({
         routes,
@@ -543,19 +560,26 @@
           }),
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
         pauseForNavigation: pauseWarmup,
+        resumeWhenIdle: resumeWarmup,
         prefetchList: () => sdk.objects?.prefetchList?.(),
         schedulePrefetch: (callback) => {
-          const run = () => {
-            sdk.objects?.prefetchList?.();
-            callback();
+          const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await Promise.resolve(sdk.objects?.prefetchList?.()).catch(() => {});
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await callback();
           };
           if (typeof warmup?.registerWarmup === "function") {
-            return warmup.registerWarmup("T1", "nav:issues", () => run(), {
+            return warmup.registerWarmup("T1", "nav:issues", ({ signal: s }) => run(s), {
               scope: "nav:issues",
               timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
             });
           }
-          return sdk.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+          return sdk.whenIdle(() => void run(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
         },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
@@ -591,10 +615,17 @@
         },
         { passive: true, signal },
       );
-      tabTrigger?.addEventListener("click", () => pauseWarmup("nav:issues"), {
-        passive: true,
-        signal,
-      });
+      tabTrigger?.addEventListener(
+        "click",
+        () => {
+          const clickGen = pauseWarmup("nav:issues");
+          void Promise.resolve().then(() => resumeWarmup(clickGen));
+        },
+        {
+          passive: true,
+          signal,
+        },
+      );
       container?.addEventListener(
         "focusin",
         (event) => {

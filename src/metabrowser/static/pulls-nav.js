@@ -112,10 +112,11 @@
    *   openPull(route: {number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}): Promise<unknown>,
    *   pageFor(number: number): unknown,
    *   stackFor?(number: number): unknown,
-   *   schedulePrefetch(callback: () => void): unknown,
+   *   schedulePrefetch(callback: () => void | Promise<unknown>): unknown,
    *   cancelPrefetch(handle: unknown): void,
-   *   pauseForNavigation?(reason: string): void,
-   *   prefetchList?(): void,
+   *   pauseForNavigation?(reason: string): number | undefined,
+   *   resumeWhenIdle?(pauseGen?: number): void,
+   *   prefetchList?(): void | Promise<unknown>,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    * }} deps
@@ -192,8 +193,10 @@
                 open: (
                   /** @type {{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}} */ route,
                 ) => {
-                  deps.pauseForNavigation?.("nav:pulls:open");
-                  return deps.openPull(route);
+                  const pauseGen = deps.pauseForNavigation?.("nav:pulls:open");
+                  return Promise.resolve(deps.openPull(route)).finally(() => {
+                    deps.resumeWhenIdle?.(pauseGen);
+                  });
                 },
                 // A changed file's row links to its address through the route's encoder, and
                 // has no link where the path cannot be one.
@@ -271,11 +274,14 @@
 
     function onShow() {
       shown = true;
-      deps.pauseForNavigation?.("nav:pulls");
+      const pauseGen = deps.pauseForNavigation?.("nav:pulls");
       if (handle === null) {
-        void ensureMounted();
+        void ensureMounted().finally(() => {
+          deps.resumeWhenIdle?.(pauseGen);
+        });
       } else {
         handle.setShown(true);
+        deps.resumeWhenIdle?.(pauseGen);
       }
     }
 
@@ -451,7 +457,7 @@
         if (handle === null && mounting === null) {
           prefetch = deps.schedulePrefetch(() => {
             prefetch = null;
-            void ensureMounted();
+            return ensureMounted();
           });
         }
       },
@@ -835,10 +841,21 @@
           options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
         ) => () => void,
         pauseForNavigation?: (reason?: string) => number,
+        resumeWhenIdle?: () => void,
+        generation?: () => number,
       } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
       /** @param {string} reason */
-      const pauseWarmup = (reason) => {
-        warmup?.pauseForNavigation?.(reason);
+      const pauseWarmup = (reason) => warmup?.pauseForNavigation?.(reason);
+      /** @param {number | undefined} [pauseGen] */
+      const resumeWarmup = (pauseGen) => {
+        if (
+          typeof warmup?.resumeWhenIdle === "function" &&
+          (pauseGen === undefined ||
+            typeof warmup?.generation !== "function" ||
+            warmup.generation() === pauseGen)
+        ) {
+          warmup.resumeWhenIdle();
+        }
       };
       const nav = createPullsNav({
         routes,
@@ -872,19 +889,26 @@
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
         stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
         pauseForNavigation: pauseWarmup,
+        resumeWhenIdle: resumeWarmup,
         prefetchList: () => sdk.objects?.prefetchList?.(),
         schedulePrefetch: (callback) => {
-          const run = () => {
-            sdk.objects?.prefetchList?.();
-            callback();
+          const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await Promise.resolve(sdk.objects?.prefetchList?.()).catch(() => {});
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await callback();
           };
           if (typeof warmup?.registerWarmup === "function") {
-            return warmup.registerWarmup("T1", "nav:pulls", () => run(), {
+            return warmup.registerWarmup("T1", "nav:pulls", ({ signal: s }) => run(s), {
               scope: "nav:pulls",
               timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
             });
           }
-          return sdk.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+          return sdk.whenIdle(() => void run(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
         },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
@@ -910,10 +934,17 @@
         },
         { passive: true, signal },
       );
-      tabTrigger?.addEventListener("click", () => pauseWarmup("nav:pulls"), {
-        passive: true,
-        signal,
-      });
+      tabTrigger?.addEventListener(
+        "click",
+        () => {
+          const clickGen = pauseWarmup("nav:pulls");
+          void Promise.resolve().then(() => resumeWarmup(clickGen));
+        },
+        {
+          passive: true,
+          signal,
+        },
+      );
       container?.addEventListener(
         "focusin",
         (event) => {

@@ -478,6 +478,7 @@ const staticDir = path.join(process.cwd(), "src/metabrowser/static");
 async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, renderKey, expectedWarmupId }) {
   const registeredWarmups = [];
   const pauseReasons = [];
+  let resumeCalls = 0;
   let prefetchListCalls = 0;
   let mountedViews = 0;
   const triggerListeners = new Map();
@@ -538,6 +539,12 @@ async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, 
         pauseReasons.push(reason);
         return pauseReasons.length;
       },
+      resumeWhenIdle() {
+        resumeCalls += 1;
+      },
+      generation() {
+        return pauseReasons.length;
+      },
     },
     getRegisteredView: () => ({
       render: async (_c, renderCtx) => {
@@ -558,18 +565,21 @@ async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, 
   assert.equal(registeredWarmups[0].id, expectedWarmupId);
   assert.equal(mountedViews, 0);
 
-  // Execute T1 warmup callback -> calls objects.prefetchList() and mounts hidden panel.
-  registeredWarmups[0].fn({ signal: new AbortController().signal, generation: 1 });
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
+  // Execute T1 warmup callback -> returns a Promise awaiting objects.prefetchList() and hidden panel mount.
+  const t1Result = registeredWarmups[0].fn({ signal: new AbortController().signal, generation: 1 });
+  assert.ok(t1Result && typeof t1Result.then === "function", `${tabId}: T1 warmup must return a Promise`);
+  await t1Result;
   assert.ok(prefetchListCalls >= 1, `${tabId}: T1 warmup must call objects.prefetchList()`);
   assert.equal(mountedViews, 1, `${tabId}: T1 warmup must pre-mount hidden panel`);
 
-  // Trigger pointerdown and click on nav button -> calls pauseForNavigation.
+  // Trigger pointerdown and click on nav button -> calls pauseForNavigation, and onShow/open call resumeWhenIdle.
   for (const fn of triggerListeners.get("pointerdown") ?? []) fn();
   for (const fn of triggerListeners.get("click") ?? []) fn();
   registeredPanel.onShow();
+  const resumesAfterShow = resumeCalls;
+  assert.ok(resumesAfterShow >= 1, `${tabId}: onShow must resume warmup once settled`);
   await capturedHost.open({ number: 7, tab: "" });
+  assert.ok(resumeCalls > resumesAfterShow, `${tabId}: open must resume warmup once settled`);
   assert.ok(pauseReasons.includes(`nav:${tabId}`), `${tabId}: nav triggers must pause warmup`);
   assert.ok(pauseReasons.includes(`nav:${tabId}:open`), `${tabId}: item open must pause warmup`);
   ctx[globalName].dispose();

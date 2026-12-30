@@ -975,8 +975,22 @@ export function mountPullsPage(container, _ctx, mb) {
       options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
     ) => () => void,
     pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
     cancelScope?: (scope: string) => void,
   } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
   const unsubSavedWarm = mb.savedGitHubData?.subscribe(() => {
     topWarmKey = "";
     cancelTopWarmup?.();
@@ -1053,7 +1067,10 @@ export function mountPullsPage(container, _ctx, mb) {
       if (activeSession?.warmPulls) {
         activeSession.warmPulls(topNums);
         for (const num of topNums) {
-          void mb.prefetchCounterpart?.(`/pull/${num}`)?.catch?.(() => {});
+          if (suspended || stopped || disposed || warmSignal?.aborted) {
+            return;
+          }
+          await Promise.resolve(mb.prefetchCounterpart?.(`/pull/${num}`)).catch(() => {});
         }
         return;
       }
@@ -1061,7 +1078,10 @@ export function mountPullsPage(container, _ctx, mb) {
         if (suspended || stopped || disposed || warmSignal?.aborted) {
           return;
         }
-        void mb.prefetchCounterpart?.(`/pull/${num}`)?.catch?.(() => {});
+        await Promise.resolve(mb.prefetchCounterpart?.(`/pull/${num}`)).catch(() => {});
+        if (suspended || stopped || disposed || warmSignal?.aborted) {
+          return;
+        }
         await pullsRequest(mb.perf, "GET", `/api/plugin/github/pull?number=${num}&warm=1`, {
           signal: warmSignal ?? sessionAbort.signal,
         }).catch(() => {});
@@ -1802,8 +1822,8 @@ export function mountPullsPage(container, _ctx, mb) {
             return;
           }
           clearHoverPrefetch();
-          warmup?.pauseForNavigation?.("pulls-page-row-intent");
           warmPullIntent(num, sessionSignal);
+          warmup?.pauseForNavigation?.("pulls-page-row-intent");
         },
         { passive: true, signal: sessionSignal },
       );
@@ -2052,7 +2072,11 @@ export function mountPullsPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  const ready = Promise.all([headerReady, listReady]).then(() => {});
+  const ready = Promise.all([headerReady, listReady]).then(() => {
+    if (!suspended && !stopped && !disposed) {
+      resumeWarmupIfCurrent(mountWarmupGen);
+    }
+  });
 
   /** Whether `window.location.search` differs from the retained `pageQuery`. */
   function queryChanged() {

@@ -144,6 +144,8 @@ const ROW_HOVER_PREFETCH_MS = 60;
  *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
  *   ) => () => void,
  *   pauseForNavigation?: (reason?: string) => number,
+ *   resumeWhenIdle?: () => void,
+ *   generation?: () => number,
  *   cancelScope?: (scope: string) => void,
  *   isPaused?: () => boolean,
  * } | null}
@@ -151,6 +153,21 @@ const ROW_HOVER_PREFETCH_MS = 60;
 function warmupOf(sdk) {
   const api = /** @type {any} */ (sdk)?.warmup;
   return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * @param {ReturnType<typeof warmupOf>} warmup
+ * @param {number | undefined} pauseGen
+ */
+function resumeWarmupIfCurrent(warmup, pauseGen) {
+  if (
+    typeof warmup?.resumeWhenIdle === "function" &&
+    (pauseGen === undefined ||
+      typeof warmup?.generation !== "function" ||
+      warmup.generation() === pauseGen)
+  ) {
+    warmup.resumeWhenIdle();
+  }
 }
 
 /**
@@ -1627,26 +1644,49 @@ export function createPullsController(deps, options = {}) {
     if (warmPaused) {
       return;
     }
+    const hasVisibleWork = (shown || primeHeldCores) && visibleCoreAt < visibleCores.length;
+    if (hasVisibleWork) {
+      // Visible viewport cores must never wait behind a queued background T3 task.
+      if (warmTimerCancel !== null) {
+        const cancel = warmTimerCancel;
+        warmTimerCancel = null;
+        cancel();
+      }
+      if (warmTimer !== null) {
+        return;
+      }
+      warmTimer = deps.schedule(() => {
+        warmTimer = null;
+        void pumpCores();
+      }, CORE_BUSY_RETRY_MS);
+      return;
+    }
     // Coalesce rather than debounce: a fast catalog watch must not postpone warming forever.
     if (warmTimer !== null || warmTimerCancel !== null) {
       return;
     }
-    const hasVisibleWork = (shown || primeHeldCores) && visibleCoreAt < visibleCores.length;
-    if (!hasVisibleWork && typeof deps.scheduleBackgroundCores === "function") {
+    if (typeof deps.scheduleBackgroundCores === "function") {
       /** @type {() => void} */
       let activeCancel = () => {};
       activeCancel = deps.scheduleBackgroundCores((warmSignal) => {
         if (warmTimerCancel === activeCancel) {
           warmTimerCancel = null;
         }
+        if (disposed) {
+          return;
+        }
         if (warmSignal?.aborted || isBackgroundPaused()) {
           abortBackgroundCores();
-          queueCores();
+          if (!disposed && isBackgroundPaused()) {
+            queueCores();
+          }
           return;
         }
         const onAbort = () => {
           abortBackgroundCores();
-          queueCores();
+          if (!disposed && isBackgroundPaused()) {
+            queueCores();
+          }
         };
         warmSignal?.addEventListener("abort", onAbort, { once: true });
         return Promise.resolve(pumpCores()).finally(() => {
@@ -1720,11 +1760,6 @@ export function createPullsController(deps, options = {}) {
     if (!coreLive() || warmPaused || warmRead !== null || walkingTo !== null) {
       return;
     }
-    if (isBackgroundPaused()) {
-      abortBackgroundCores();
-      queueCores();
-      return;
-    }
     if (coreWanted !== null && !coreWanted.done && coreWanted.canRetry) {
       return;
     }
@@ -1749,6 +1784,11 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (!warming) {
+      return;
+    }
+    if (isBackgroundPaused()) {
+      abortBackgroundCores();
+      queueCores();
       return;
     }
     if (
@@ -2225,10 +2265,6 @@ export function createPullsController(deps, options = {}) {
     warmHoldUntil = 0;
     if (rows.length === 0) {
       clearCoreWindow();
-      queueCores();
-      return;
-    }
-    if (isBackgroundPaused()) {
       queueCores();
       return;
     }
@@ -6706,7 +6742,6 @@ export function mountPullsPanel(container, ctx, mb) {
           windowDisposed ||
           !panelShown ||
           document.visibilityState !== "visible" ||
-          warmupOf(mb)?.isPaused?.() === true ||
           view === undefined ||
           view.bottom <= view.top
         ) {
@@ -7390,15 +7425,23 @@ export function mountPullsPanel(container, ctx, mb) {
           loadSize: pullSizeLoader(),
           schedule: (callback) =>
             typeof panelWarmup?.registerWarmup === "function"
-              ? panelWarmup.registerWarmup("T2", "pulls:top-rows", () => callback(), {
-                  scope: "panel:pulls",
-                  timeoutMs: WARM_IDLE_TIMEOUT_MS,
-                })
-              : mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+              ? panelWarmup.registerWarmup(
+                  "T2",
+                  "pulls:top-rows",
+                  ({ signal: warmSignal }) => callback(warmSignal),
+                  {
+                    scope: "panel:pulls",
+                    timeoutMs: WARM_IDLE_TIMEOUT_MS,
+                  },
+                )
+              : mb.whenIdle(() => void callback(), { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
+          isWarmupPaused: () => panelWarmup?.isPaused?.() === true,
           now: () => Date.now(),
         });
+  /** @type {{prefetchStack?: (number: number, signal?: AbortSignal, mb?: Partial<MetabrowserPublicSdk>) => Promise<unknown>} | null} */
+  let stackPageModule = null;
   /** @type {string} */
   let topStacksWarmKey = "";
   /** @type {(() => void) | null} */
@@ -7453,7 +7496,10 @@ export function mountPullsPanel(container, ctx, mb) {
       if (windowDisposed || signal.aborted || warmSignal?.aborted) {
         return;
       }
-      const mod = await import("./stack-page.js").catch(() => null);
+      const mod = stackPageModule ?? (await import("./stack-page.js").catch(() => null));
+      if (mod) {
+        stackPageModule = mod;
+      }
       if (!mod || typeof mod.prefetchStack !== "function") {
         return;
       }
@@ -7815,8 +7861,15 @@ export function mountPullsPanel(container, ctx, mb) {
       return;
     }
     void mb.prefetchCounterpart?.(`/stack/${stackNumber}`)?.catch?.(() => {});
+    if (stackPageModule && typeof stackPageModule.prefetchStack === "function") {
+      void stackPageModule.prefetchStack(stackNumber, signal, mb).catch(() => {});
+      return;
+    }
     void import("./stack-page.js")
-      .then((mod) => mod.prefetchStack?.(stackNumber, signal, mb))
+      .then((mod) => {
+        stackPageModule = mod;
+        return mod.prefetchStack?.(stackNumber, signal, mb);
+      })
       .catch(() => {});
   }
   list.addEventListener(
@@ -7828,18 +7881,18 @@ export function mountPullsPanel(container, ctx, mb) {
       const wholeRow = wholeRowOf(event.target);
       if (wholeRow !== null) {
         window.clearTimeout(peekTimer);
-        warmupOf(mb)?.pauseForNavigation?.("stack-row-intent");
         warmStackIntent(Number(wholeRow.dataset.stack));
+        warmupOf(mb)?.pauseForNavigation?.("stack-row-intent");
         return;
       }
       const row = rowOf(event.target);
       if (row !== null) {
         window.clearTimeout(peekTimer);
         const number = Number(row.dataset.number);
-        warmupOf(mb)?.pauseForNavigation?.("pull-row-intent");
         controller.peek(number);
         warmer?.want([number]);
         void mb.prefetchCounterpart?.(`/pull/${number}`)?.catch?.(() => {});
+        warmupOf(mb)?.pauseForNavigation?.("pull-row-intent");
       }
     },
     { passive: true, signal },
@@ -8005,7 +8058,12 @@ export function mountPullsPanel(container, ctx, mb) {
       refreshAhead,
       requests,
     );
-    initialStartPromise = controller.start({ shown: visibleNow, refreshAhead });
+    const startGen = visibleNow ? panelWarmup?.generation?.() : undefined;
+    initialStartPromise = controller.start({ shown: visibleNow, refreshAhead }).finally(() => {
+      if (visibleNow && !windowDisposed) {
+        resumeWarmupIfCurrent(panelWarmup, startGen);
+      }
+    });
     return initialStartPromise;
   }
 
@@ -8093,6 +8151,7 @@ export function mountPullsPanel(container, ctx, mb) {
     },
     /** @param {boolean} visible */
     setShown(visible) {
+      const showGen = visible ? panelWarmup?.generation?.() : undefined;
       panelShown = visible;
       if (visible && !panelStarted) {
         startPanelWork(true);
@@ -8117,6 +8176,7 @@ export function mountPullsPanel(container, ctx, mb) {
       if (visible) {
         operational.update(controller.operation());
         queueWindow();
+        resumeWarmupIfCurrent(panelWarmup, showGen);
       } else {
         // The place a reveal put the list in stays (keptPlace).
         cancelCoreSample();
@@ -8291,11 +8351,11 @@ export function mountPullsPanel(container, ctx, mb) {
       cancelTopStacksWarmup?.();
       cancelTopStacksWarmup = null;
       unsubSavedStackWarm?.();
-      warmupOf(mb)?.cancelScope?.("panel:pulls");
       unbindFilters();
       stacks.dispose();
       controller.dispose();
       warmer?.dispose();
+      warmupOf(mb)?.cancelScope?.("panel:pulls");
       stackLines?.dispose();
       rowLines?.dispose();
       rowReadiness?.dispose();

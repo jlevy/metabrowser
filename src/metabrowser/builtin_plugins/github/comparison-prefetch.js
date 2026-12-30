@@ -60,7 +60,7 @@ import { browserRequests } from "./operational-requests.js";
  *   reading?(comparison: ComparisonEnds): void,
  *   loaded?(comparison: ComparisonEnds, payload: unknown): void,
  *   failed?(comparison: ComparisonEnds): void,
- *   schedule(callback: () => void): unknown,
+ *   schedule(callback: (signal?: AbortSignal) => void | Promise<unknown>): unknown,
  *   cancel(handle: unknown): void,
  *   isVisible(): boolean,
  *   keep?: ComparisonKeep,
@@ -594,13 +594,22 @@ export function createComparisonPrefetch(deps) {
     return keep.read(entry.key, (signal) => deps.load(comparison, signal), entry.controller.signal);
   }
 
-  /** @param {PrefetchEntry} entry @param {ComparisonEnds} comparison */
-  function start(entry, comparison) {
-    if (disposed || current !== entry) {
+  /** @param {PrefetchEntry} entry @param {ComparisonEnds} comparison @param {AbortSignal} [warmSignal] */
+  function start(entry, comparison, warmSignal) {
+    if (disposed || current !== entry || warmSignal?.aborted) {
       return;
     }
     deps.warm(comparison);
+    const onWarmAbort = () => {
+      if (entry.phase === "fetching") {
+        entry.controller?.abort();
+      }
+    };
+    warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
     follow(entry, comparison, readThrough(entry, comparison));
+    return entry.payload?.finally(() => {
+      warmSignal?.removeEventListener("abort", onWarmAbort);
+    });
   }
 
   return Object.freeze({
@@ -655,7 +664,7 @@ export function createComparisonPrefetch(deps) {
         deps.reading?.(comparison);
         return;
       }
-      entry.handle = deps.schedule(() => start(entry, comparison));
+      entry.handle = deps.schedule((warmSignal) => start(entry, comparison, warmSignal));
       // A read of it is on its way, for the page's Diff summary to wait on (mb-onr2), the
       // same comparison's again after another's.
       deps.reading?.(comparison);
@@ -795,9 +804,10 @@ export function createWarmBudget(now, limit = WARM_PER_HOUR) {
  *   read(number: number, signal: AbortSignal): Promise<WarmRecord>,
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
  *   loadSize?(route: string, signal: AbortSignal): Promise<KeptPullSize | null>,
- *   schedule(callback: () => void): unknown,
+ *   schedule(callback: (signal?: AbortSignal) => void | Promise<unknown>): unknown,
  *   cancel(handle: unknown): void,
  *   isVisible(): boolean,
+ *   isWarmupPaused?(): boolean,
  *   now(): number,
  * }} deps
  */
@@ -860,11 +870,20 @@ export function createComparisonWarmer(deps) {
     if (!deps.isVisible()) {
       return;
     }
-    handle = deps.schedule(() => {
+    handle = deps.schedule((warmSignal) => {
       handle = null;
+      if (disposed || !deps.isVisible()) {
+        return;
+      }
+      if (warmSignal?.aborted || deps.isWarmupPaused?.() === true) {
+        if (!disposed && queue.length > 0 && deps.isWarmupPaused?.() === true) {
+          next();
+        }
+        return;
+      }
       const number = queue.shift();
       if (number !== undefined) {
-        void run(number);
+        return run(number, warmSignal);
       }
     });
   }
@@ -884,9 +903,18 @@ export function createComparisonWarmer(deps) {
     );
   }
 
-  /** @param {number} number */
-  async function run(number) {
+  /** @param {number} number @param {AbortSignal} [warmSignal] */
+  async function run(number, warmSignal) {
     if (disposed || !deps.isVisible()) {
+      return;
+    }
+    if (warmSignal?.aborted || deps.isWarmupPaused?.() === true) {
+      if (!queue.includes(number) && !settled(number)) {
+        queue.unshift(number);
+      }
+      if (deps.isWarmupPaused?.() === true) {
+        next();
+      }
       return;
     }
     if (settled(number)) {
@@ -900,6 +928,12 @@ export function createComparisonWarmer(deps) {
       return;
     }
     const controller = new AbortController();
+    let pausedAbort = false;
+    const onWarmAbort = () => {
+      pausedAbort = true;
+      controller.abort();
+    };
+    warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
     running = { number, controller };
     /** @type {string | null} */
     let key = null;
@@ -924,7 +958,8 @@ export function createComparisonWarmer(deps) {
           sizeRoute !== null &&
           typeof deps.loadSize === "function" &&
           !sizeKeep.has(sizeRoute) &&
-          !controller.signal.aborted
+          !controller.signal.aborted &&
+          deps.isWarmupPaused?.() !== true
         ) {
           const readSize = deps.loadSize;
           void sizeKeep
@@ -939,7 +974,7 @@ export function createComparisonWarmer(deps) {
       }
       // Behind the reader: a comparison a page is reading, the open pull request's, goes
       // first, since a warm sent beside it would share the server with it.
-      await keep.quiet();
+      await keep.quiet(controller.signal);
       if (controller.signal.aborted) {
         return;
       }
@@ -952,7 +987,7 @@ export function createComparisonWarmer(deps) {
       warmSize();
       // The keep measures an answer in a task after the one that hands it on, and declines
       // one too large to keep.
-      await keep.quiet();
+      await keep.quiet(controller.signal);
       settle(number, key, keep.has(key) ? "warmed" : "not kept");
     } catch {
       if (controller.signal.aborted) {
@@ -961,10 +996,20 @@ export function createComparisonWarmer(deps) {
         settle(number, key, "failed");
       }
     } finally {
+      warmSignal?.removeEventListener("abort", onWarmAbort);
       if (running?.controller === controller) {
         running = null;
       }
-      next();
+      if (pausedAbort) {
+        if (!disposed && deps.isWarmupPaused?.() === true) {
+          if (!queue.includes(number) && !settled(number)) {
+            queue.unshift(number);
+          }
+          next();
+        }
+      } else {
+        next();
+      }
     }
   }
 

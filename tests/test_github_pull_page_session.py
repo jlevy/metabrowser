@@ -1674,6 +1674,29 @@ if (!Object.getOwnPropertyDescriptor(FakeElement.prototype, "children")) {
   handle.dispose();
   assert.equal(subs.size, subsBeforeMount, "mountStackPage dispose must leak 0 savedGitHubData subscriptions");
 
+  // 1b. Single-flight join: mountStackPage while prefetchStack is in flight sends 1 GET /stack, not 2 (B3/C2)!
+  let releaseInflightStack = null;
+  let stackJoinGets = 0;
+  const origStackFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/api/plugin/github/stack?")) {
+      stackJoinGets += 1;
+      await new Promise((resolve) => { releaseInflightStack = resolve; });
+      return { ok: true, status: 200, headers: { get: () => '"s-13"' }, json: async () => ({ ...stackEnvelope, number: 13 }) };
+    }
+    return origStackFetch(url);
+  };
+  const stackPrefetchP = stackPage.prefetchStack(13, undefined, mb);
+  const joinHost = new FakeElement("div");
+  const joinHandle = stackPage.mountStackPage(joinHost, { number: 13, tab: "docs" }, mb);
+  for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(stackJoinGets, 1, "mountStackPage must join in-flight prefetchStack instead of duplicating GET");
+  releaseInflightStack?.(undefined);
+  await Promise.all([stackPrefetchP, joinHandle.ready]);
+  assert.equal(stackJoinGets, 1, "stack single-flight join must complete with exactly 1 GET /stack");
+  joinHandle.dispose();
+  globalThis.fetch = origStackFetch;
+
   // 2. Behavioral PR page test on Guided Review: Plane-A pull-timeline cache GET & pull-commits T3 warmup run!
   const pullPage = await import(
     pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/pull-page.js")).href

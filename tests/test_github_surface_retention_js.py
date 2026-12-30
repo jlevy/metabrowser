@@ -182,7 +182,9 @@ def test_issue_page_suspend_resume_saved_data_reset_and_single_disposal(
     assert dom["themeResumeEvents"] == ["dispose", "draw"]
     assert dom["scrolledAnchorId"] == "issuecomment-501"
     assert dom["diagramsBalancedAfterDispose"] is True
-    assert dom["savedDataSubsAfterDispose"] == 0
+    # Only the single WeakSet-deduped persistent issueKeep listener stays bound (zero per-mount leak).
+    assert dom["savedDataSubsAfterDispose"] == 1
+    assert dom["savedDataSubsAfterSecondDispose"] == 1
     assert dom["hashchangeAfterDispose"] == 0
 
 

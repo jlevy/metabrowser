@@ -935,6 +935,33 @@ const { openPage } = require("./tests/dom/github-issues-page-session.js");
   assert.equal(issuePageMod.issueKeep.get(55), undefined, "savedGitHubData reset must clear issueKeep");
   handle.dispose();
   issuePageMod.issueKeep.clear();
+
+  // 4. Single-flight join: mountIssuePage while prefetchIssueBundle is in flight sends 1 GET, not 2!
+  let releaseInflightIssue = null;
+  let inflightGets = 0;
+  page.serve(async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (String(url).startsWith("/api/plugin/github/issue?")) {
+      inflightGets += 1;
+      await new Promise((resolve) => { releaseInflightIssue = resolve; });
+      return { ok: true, status: 200, headers: { get: () => '"etag-56"' }, json: async () => ({ ...sampleEnvelope, number: 56, record: { ...sampleEnvelope.record, issue: { ...sampleEnvelope.record.issue, number: 56, body: "" } } }) };
+    }
+    if (String(url).startsWith("/api/plugin/github/issue-timeline")) {
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ state: "complete", record_revision: rev, events: [] }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+  });
+  const prefetchPromise = issuePageMod.prefetchIssueBundle(56, mb);
+  const hostJoin = doc.createElement("div");
+  doc.body.appendChild(hostJoin);
+  const joinHandle = issuePageMod.mountIssuePage(hostJoin, { number: 56 }, mb);
+  for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(inflightGets, 1, "mountIssuePage must join in-flight prefetchIssueBundle instead of duplicating GET");
+  releaseInflightIssue?.(undefined);
+  await Promise.all([prefetchPromise, joinHandle.ready]);
+  assert.equal(inflightGets, 1, "single-flight join must complete with exactly 1 GET /issue");
+  joinHandle.dispose();
+  issuePageMod.issueKeep.clear();
   process.stdout.write("OK\n");
 })().catch((e) => {
   console.error(e);

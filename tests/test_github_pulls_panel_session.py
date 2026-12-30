@@ -1465,18 +1465,90 @@ const { pathToFileURL } = require("node:url");
   assert.equal(inFlightWarmAbort, true, "T4 abort signal must immediately abort in-flight warmRead");
   assert.ok(bgTask !== null, "must re-queue walk after abort so resumeWhenIdle picks it up");
 
-  // Also ensure prepareVisible does not fire pull-cores-prepare while paused.
+  // Visible-lane prepareVisible MUST still fire pull-cores-prepare even while background warmup is paused!
   const beforeVisible = sent.length;
   controller.setShown(true);
   controller.prepareVisible([10, 9]);
   for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
   assert.equal(
     sent.slice(beforeVisible).filter((r) => r.includes("pull-cores-prepare")).length,
-    0,
-    "prepareVisible must not fire pull-cores-prepare while paused for navigation",
+    1,
+    "visible-lane prepareVisible must never be gated by background warmup pause",
   );
 
-  controller.dispose();
+  // Disposing the controller before aborting the background T3 signal must NOT re-enqueue pulls:core-walk (A5).
+  paused = false;
+  const disposeEntry = bgTask;
+  bgTask = null;
+  if (disposeEntry !== null) {
+    const p = disposeEntry.cb(disposeEntry.ac.signal);
+    for (let i = 0; i < 2; i += 1) await new Promise((r) => setImmediate(r));
+    controller.dispose();
+    paused = true;
+    disposeEntry.ac.abort();
+    await p;
+    assert.equal(bgTask, null, "aborted T3 signal after controller.dispose() must not re-enqueue pulls:core-walk");
+  } else {
+    controller.dispose();
+  }
+
+  // 3. createComparisonWarmer returns the run() Promise and aborts on warmSignal / isWarmupPaused (A1/B1/C1).
+  const compMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/comparison-prefetch.js")).href
+  );
+  let warmerPaused = false;
+  let scheduledWarm = null;
+  let warmReadAborted = false;
+  let warmReads = 0;
+  const warmer = compMod.createComparisonWarmer({
+    keep: compMod.createComparisonKeep(),
+    sizeKeep: compMod.createPullSizeKeep(),
+    read(number, readSignal) {
+      warmReads += 1;
+      return new Promise((_resolve, reject) => {
+        readSignal.addEventListener(
+          "abort",
+          () => {
+            warmReadAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    },
+    load: async () => ({}),
+    schedule(cb) {
+      const ac = new AbortController();
+      scheduledWarm = { cb, ac };
+      return () => ac.abort();
+    },
+    cancel(cancel) {
+      cancel();
+    },
+    isVisible: () => true,
+    isWarmupPaused: () => warmerPaused,
+    now: () => now,
+  });
+  warmer.want([679, 680]);
+  assert.ok(scheduledWarm !== null, "warmer must schedule its first item");
+  const warmItem = scheduledWarm;
+  scheduledWarm = null;
+  const warmPromise = warmItem.cb(warmItem.ac.signal);
+  assert.ok(warmPromise && typeof warmPromise.then === "function", "warmer schedule callback must return run() Promise");
+  for (let i = 0; i < 2; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(warmReads, 1);
+  // Pausing for navigation aborts the in-flight warm and re-queues without reading the next item while paused.
+  warmerPaused = true;
+  warmItem.ac.abort();
+  await warmPromise;
+  assert.equal(warmReadAborted, true, "T4 abort signal must abort in-flight comparison warmer read");
+  assert.ok(scheduledWarm !== null, "paused warmer re-schedules for resumeWhenIdle");
+  const pausedWarmItem = scheduledWarm;
+  scheduledWarm = null;
+  await pausedWarmItem.cb(pausedWarmItem.ac.signal);
+  assert.equal(warmReads, 1, "paused warmer must not start new PR reads");
+  warmer.dispose();
+
   process.stdout.write("OK\n");
 })().catch((e) => {
   console.error(e);

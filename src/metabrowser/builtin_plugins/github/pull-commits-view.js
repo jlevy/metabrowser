@@ -56,6 +56,7 @@ const DAY_FORMATTERS = new Map();
 const PULSE_SVG_CACHE = new Map();
 
 const PULL_COMMITS_CACHE_MAX = 16;
+export const PULL_COMMITS_CACHE_FRESH_MS = 60_000;
 
 /**
  * @typedef {{
@@ -63,37 +64,101 @@ const PULL_COMMITS_CACHE_MAX = 16;
  *   etag: string,
  *   fetchedAt: number,
  * }} CachedPullCommits
+ *
+ * @typedef {{
+ *   promise: Promise<PullCommitsEnvelope | null>,
+ *   controller: AbortController,
+ *   askers: number,
+ *   generation: number,
+ * }} InflightCommitsEntry
+ *
+ * @typedef {{
+ *   cache: Map<string, CachedPullCommits>,
+ *   inflight: Map<string, InflightCommitsEntry>,
+ *   generation: number,
+ *   boundSavedData: WeakSet<object>,
+ * }} CommitsCacheBucket
  */
 
 /** @type {Map<string, CachedPullCommits>} */
 export const pullCommitsCache = new Map();
-/** @type {WeakMap<object, Map<string, CachedPullCommits>>} */
-const commitsCacheBySdk = new WeakMap();
-/** @type {Map<string, {promise: Promise<PullCommitsEnvelope | null>, controller: AbortController, askers: number, generation: number}>} */
-const inflightCommitsPrefetch = new Map();
-let commitsCacheGeneration = 0;
+/** @type {CommitsCacheBucket} */
+const defaultCommitsBucket = {
+  cache: pullCommitsCache,
+  inflight: new Map(),
+  generation: 0,
+  boundSavedData: new WeakSet(),
+};
+/** @type {WeakMap<object, CommitsCacheBucket>} */
+const commitsBucketBySdk = new WeakMap();
 
 /**
- * Resolve the bounded commits cache map for *mb* (scoped per SDK instance so independent
- * browserless tests never share cached envelopes, while the browser singleton `window.metabrowser`
- * shares one cache across T3 warmups and view mounts).
+ * Resolve the bounded commits cache bucket for *mb* (scoped per SDK instance so independent
+ * browserless tests never share cached envelopes or in-flight prefetches, while the browser
+ * singleton `window.metabrowser` shares one bucket across T3 warmups and view mounts).
  *
  * @param {object | null | undefined} [mb]
- * @returns {Map<string, CachedPullCommits>}
+ * @returns {CommitsCacheBucket}
  */
-function commitsMapFor(mb) {
+function commitsBucketFor(mb) {
   if (!mb || typeof mb !== "object") {
-    return pullCommitsCache;
+    return defaultCommitsBucket;
   }
   if (typeof window !== "undefined" && mb === window.metabrowser) {
-    return pullCommitsCache;
+    return defaultCommitsBucket;
   }
-  let map = commitsCacheBySdk.get(mb);
-  if (map === undefined) {
-    map = new Map();
-    commitsCacheBySdk.set(mb, map);
+  let bucket = commitsBucketBySdk.get(mb);
+  if (bucket === undefined) {
+    bucket = {
+      cache: new Map(),
+      inflight: new Map(),
+      generation: 0,
+      boundSavedData: new WeakSet(),
+    };
+    commitsBucketBySdk.set(mb, bucket);
   }
-  return map;
+  return bucket;
+}
+
+/** @param {CommitsCacheBucket} bucket */
+function clearCommitsBucket(bucket) {
+  bucket.generation += 1;
+  bucket.cache.clear();
+  for (const entry of bucket.inflight.values()) {
+    entry.controller.abort();
+  }
+  bucket.inflight.clear();
+}
+
+/**
+ * Bind `savedGitHubData` persistently (`WeakSet`-deduped) so resets clear *bucket* even when
+ * only `prefetchPullCommits` ran or after a mounted commits view has disposed.
+ *
+ * @param {CommitsCacheBucket} bucket
+ * @param {Pick<MetabrowserSavedGitHubData, "subscribe"> | null | undefined} savedData
+ */
+function bindSavedDataForCommits(bucket, savedData) {
+  if (
+    !savedData ||
+    typeof savedData.subscribe !== "function" ||
+    bucket.boundSavedData.has(savedData)
+  ) {
+    return;
+  }
+  bucket.boundSavedData.add(savedData);
+  savedData.subscribe(() => {
+    clearCommitsBucket(bucket);
+  });
+}
+
+/** @param {CachedPullCommits | null} entry */
+function isFreshPullCommits(entry) {
+  return (
+    entry !== null &&
+    entry.envelope.state === "current" &&
+    !entry.envelope.refreshing &&
+    Date.now() - entry.fetchedAt < PULL_COMMITS_CACHE_FRESH_MS
+  );
 }
 
 /** @param {number} number @param {string | null | undefined} [headSha] */
@@ -158,22 +223,30 @@ function lookupPullCommits(cache, number, headSha = "") {
   return null;
 }
 
-/** Evict every cached commits entry for PR *number* (used on explicit `reload()`). @param {Map<string, CachedPullCommits>} cache @param {number} number */
-function evictPullCommitsFor(cache, number) {
+/** Evict every cached commits entry and in-flight prefetch for PR *number* (used on explicit `reload()`). @param {CommitsCacheBucket} bucket @param {number} number */
+function evictPullCommitsFor(bucket, number) {
   const prefix = `${number}:`;
-  for (const key of [...cache.keys()]) {
+  for (const key of [...bucket.cache.keys()]) {
     if (key.startsWith(prefix)) {
-      cache.delete(key);
+      bucket.cache.delete(key);
+    }
+  }
+  for (const [key, entry] of [...bucket.inflight.entries()]) {
+    if (key.startsWith(prefix)) {
+      entry.controller.abort();
+      bucket.inflight.delete(key);
     }
   }
 }
 
 /** Clear the commits cache for *mb* (or the default singleton cache when omitted). @param {object | null | undefined} [mb] */
 export function clearPullCommitsCache(mb = undefined) {
-  commitsCacheGeneration += 1;
-  pullCommitsCache.clear();
+  clearCommitsBucket(defaultCommitsBucket);
   if (mb && typeof mb === "object") {
-    commitsCacheBySdk.get(mb)?.clear();
+    const bucket = commitsBucketBySdk.get(mb);
+    if (bucket !== undefined && bucket !== defaultCommitsBucket) {
+      clearCommitsBucket(bucket);
+    }
   }
 }
 
@@ -191,14 +264,16 @@ export function prefetchPullCommits(number, headSha = "", signal = undefined, mb
   if (!Number.isSafeInteger(number) || number <= 0 || signal?.aborted) {
     return Promise.resolve(null);
   }
-  const cache = commitsMapFor(mb);
+  const bucket = commitsBucketFor(mb);
+  bindSavedDataForCommits(bucket, mb?.savedGitHubData ?? null);
+  const { cache, inflight } = bucket;
   const existing = lookupPullCommits(cache, number, headSha);
-  if (existing !== null && existing.envelope.state === "current" && !existing.envelope.refreshing) {
-    return Promise.resolve(existing.envelope);
+  if (isFreshPullCommits(existing)) {
+    return Promise.resolve(/** @type {CachedPullCommits} */ (existing).envelope);
   }
   const key = pullCommitsCacheKey(number, headSha);
-  const gen = commitsCacheGeneration;
-  const active = inflightCommitsPrefetch.get(key);
+  const gen = bucket.generation;
+  const active = inflight.get(key);
   if (active !== undefined && active.generation === gen && !active.controller.signal.aborted) {
     active.askers += 1;
     const detach = () => {
@@ -234,13 +309,13 @@ export function prefetchPullCommits(number, headSha = "", signal = undefined, mb
         `${PULL_COMMITS_ROUTE}?number=${encodeURIComponent(String(number))}`,
         { method: "GET", cache: "no-store", signal: controller.signal },
       );
-      if (!response.ok || controller.signal.aborted || gen !== commitsCacheGeneration) {
+      if (!response.ok || controller.signal.aborted || gen !== bucket.generation) {
         return null;
       }
       const body = /** @type {PullCommitsEnvelope | null} */ (
         await response.json().catch(() => null)
       );
-      if (!body || typeof body !== "object" || gen !== commitsCacheGeneration) {
+      if (!body || typeof body !== "object" || gen !== bucket.generation) {
         return null;
       }
       const etag = response.headers.get("etag") ?? "";
@@ -251,13 +326,13 @@ export function prefetchPullCommits(number, headSha = "", signal = undefined, mb
       return null;
     } finally {
       signal?.removeEventListener("abort", detach);
-      if (inflightCommitsPrefetch.get(key) === entry) {
-        inflightCommitsPrefetch.delete(key);
+      if (inflight.get(key) === entry) {
+        inflight.delete(key);
       }
     }
   })();
 
-  inflightCommitsPrefetch.set(key, entry);
+  inflight.set(key, entry);
   return entry.promise;
 }
 
@@ -825,10 +900,9 @@ function commitRowSignature(commit, checks) {
  */
 export function mountPullCommitsView(host, options) {
   const { number, mb } = options;
-  const cache = commitsMapFor(mb);
-  const unsubSavedCommits = mb?.savedGitHubData?.subscribe(() => {
-    clearPullCommitsCache(mb);
-  });
+  const bucket = commitsBucketFor(mb);
+  const { cache } = bucket;
+  bindSavedDataForCommits(bucket, mb?.savedGitHubData ?? null);
   const abort = new AbortController();
   options.signal?.addEventListener("abort", () => dispose(), { once: true });
 
@@ -1667,6 +1741,7 @@ export function mountPullCommitsView(host, options) {
     refreshAsked = true;
     polls = 0;
     failed = null;
+    const gen = bucket.generation;
     const asked = send(PULL_COMMITS_REFRESH_ROUTE, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1681,15 +1756,17 @@ export function mountPullCommitsView(host, options) {
       // Clear cached ETag so the next conditional GET never matches a pre-refresh response.
       etag = "";
       envelope = /** @type {PullCommitsEnvelope} */ (answer.body.commits);
-      rememberPullCommits(
-        cache,
-        pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
-        {
-          envelope,
-          etag,
-          fetchedAt: Date.now(),
-        },
-      );
+      if (gen === bucket.generation) {
+        rememberPullCommits(
+          cache,
+          pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
+          {
+            envelope,
+            etag,
+            fetchedAt: Date.now(),
+          },
+        );
+      }
       unanswered = 0;
     } else {
       failed = {
@@ -1708,6 +1785,7 @@ export function mountPullCommitsView(host, options) {
     if (disposed) {
       return;
     }
+    const gen = bucket.generation;
     const answer = await send(
       `${PULL_COMMITS_ROUTE}?number=${encodeURIComponent(String(number))}`,
       { method: "GET", headers: etag ? { "if-none-match": etag } : {} },
@@ -1718,15 +1796,17 @@ export function mountPullCommitsView(host, options) {
     if (answer?.status === 200) {
       etag = answer.etag;
       envelope = /** @type {PullCommitsEnvelope} */ (answer.body);
-      rememberPullCommits(
-        cache,
-        pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
-        {
-          envelope,
-          etag,
-          fetchedAt: Date.now(),
-        },
-      );
+      if (gen === bucket.generation) {
+        rememberPullCommits(
+          cache,
+          pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
+          {
+            envelope,
+            etag,
+            fetchedAt: Date.now(),
+          },
+        );
+      }
     }
     if (answer?.status === 200 || answer?.status === 304) {
       unanswered = 0;
@@ -1772,7 +1852,8 @@ export function mountPullCommitsView(host, options) {
     refreshAsked = false;
     etag = "";
     polls = 0;
-    evictPullCommitsFor(cache, number);
+    bucket.generation += 1;
+    evictPullCommitsFor(bucket, number);
     return fetchCommits();
   }
 
@@ -1825,12 +1906,11 @@ export function mountPullCommitsView(host, options) {
     sent = null;
     disposeCommitDiff();
     listRowCache.clear();
-    unsubSavedCommits?.();
     abort.abort();
   }
 
   paint();
-  if (envelope !== null && envelope.state === "current" && !envelope.refreshing) {
+  if (isFreshPullCommits(seededCommits)) {
     resolveSettled();
   } else {
     void fetchCommits();

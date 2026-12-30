@@ -218,8 +218,83 @@ export function createIssueKeep(options = {}) {
 
 export const issueKeep = createIssueKeep({ max: ISSUE_KEEP_MAX });
 
-/** @type {Map<number, {promise: Promise<KeptIssueEntry | null>, controller: AbortController, askers: number, generation: number}>} */
+/**
+ * @typedef {{
+ *   status: number,
+ *   etag: string | null,
+ *   verified: string | null,
+ *   body: IssueEnvelope,
+ * }} JoinedIssueResponse
+ */
+
+/** @type {Map<number, {promise: Promise<KeptIssueEntry | null>, envelopePromise: Promise<JoinedIssueResponse | null>, controller: AbortController, askers: number, generation: number}>} */
 const inflightIssuePrefetches = new Map();
+
+/**
+ * Join an in-flight `prefetchIssueBundle` GET for *number* if active for the current
+ * `issueKeep` generation, preserving its ref-count until the envelope resolves or *signal* aborts.
+ * Returns `null` synchronously when no matching prefetch is in flight so callers avoid adding
+ * an unnecessary microtask before starting a fresh fetch.
+ *
+ * @param {number} number
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<JoinedIssueResponse | null> | null}
+ */
+function joinInflightIssue(number, signal) {
+  const active = inflightIssuePrefetches.get(number);
+  if (
+    active === undefined ||
+    active.generation !== issueKeep.generation() ||
+    active.controller.signal.aborted
+  ) {
+    return null;
+  }
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("The issue read was cancelled.", "AbortError"));
+  }
+  active.askers += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const detach = () => {
+      if (done) {
+        return;
+      }
+      done = true;
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+      reject(new DOMException("The issue read was cancelled.", "AbortError"));
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    active.envelopePromise.then(
+      (result) => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        if (active.askers <= 0) {
+          active.controller.abort();
+        }
+        resolve(result);
+      },
+      () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        if (active.askers <= 0) {
+          active.controller.abort();
+        }
+        resolve(null);
+      },
+    );
+  });
+}
 
 /**
  * Single-flight, abortable browser-side warmer for one issue:
@@ -274,8 +349,15 @@ export function prefetchIssueBundle(number, mb, signal) {
   }
 
   const controller = new AbortController();
+  /** @type {(value: JoinedIssueResponse | null) => void} */
+  let resolveEnvelope = () => {};
+  /** @type {Promise<JoinedIssueResponse | null>} */
+  const envelopePromise = new Promise((resolve) => {
+    resolveEnvelope = resolve;
+  });
   const entry = {
     promise: /** @type {Promise<KeptIssueEntry | null>} */ (Promise.resolve(null)),
+    envelopePromise,
     controller,
     askers: 1,
     generation: gen,
@@ -303,6 +385,7 @@ export function prefetchIssueBundle(number, mb, signal) {
           signal: controller.signal,
         });
         if (!res.ok || controller.signal.aborted || gen !== issueKeep.generation()) {
+          resolveEnvelope(null);
           return null;
         }
         const parsed = await res.json().catch(() => null);
@@ -312,6 +395,7 @@ export function prefetchIssueBundle(number, mb, signal) {
           controller.signal.aborted ||
           gen !== issueKeep.generation()
         ) {
+          resolveEnvelope(null);
           return null;
         }
         envelope = /** @type {IssueEnvelope} */ (parsed);
@@ -319,6 +403,7 @@ export function prefetchIssueBundle(number, mb, signal) {
         verified = res.headers.get(VERIFIED_HEADER);
         fetchedAt = Date.now();
       }
+      resolveEnvelope({ status: 200, etag, verified, body: envelope });
 
       if (envelope.record === null || envelope.is_pull_request === true) {
         return null;
@@ -413,8 +498,10 @@ export function prefetchIssueBundle(number, mb, signal) {
 
       return gen === issueKeep.generation() ? kept : null;
     } catch {
+      resolveEnvelope(null);
       return null;
     } finally {
+      resolveEnvelope(null);
       signal?.removeEventListener("abort", detach);
       if (inflightIssuePrefetches.get(number) === entry) {
         inflightIssuePrefetches.delete(number);
@@ -1657,12 +1744,25 @@ export function mountIssuePage(container, ctx, mb) {
   let timelineProjection = null;
   let redirected = false;
   let settledReady = false;
+  const pageWarmup = /** @type {{
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
+  } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = pageWarmup?.generation?.();
   /** @type {() => void} */
   let resolveReady = () => {};
   const ready = new Promise((resolve) => {
     resolveReady = () => {
       if (!settledReady) {
         settledReady = true;
+        if (
+          typeof pageWarmup?.resumeWhenIdle === "function" &&
+          (mountWarmupGen === undefined ||
+            typeof pageWarmup?.generation !== "function" ||
+            pageWarmup.generation() === mountWarmupGen)
+        ) {
+          pageWarmup.resumeWhenIdle();
+        }
         resolve(undefined);
       }
     };
@@ -2383,13 +2483,26 @@ export function mountIssuePage(container, ctx, mb) {
     paintRail(model);
   }
 
+  issueKeep.bindSavedData(mb.savedGitHubData);
   const initialKept = issueKeep.get(number) ?? null;
+  const baseRequest = issueRequest(mb, signal);
+  const expectedIssueRoute = `${ISSUE_ROUTE}?number=${encodeURIComponent(String(number))}`;
 
   const controller = createIssueController(
     {
       savedData: mb.savedGitHubData,
       keep: issueKeep,
-      request: issueRequest(mb, signal),
+      request(method, route, options = {}) {
+        if (method === "GET" && route === expectedIssueRoute && !options.etag) {
+          const joined = joinInflightIssue(number, options.signal ?? signal);
+          if (joined !== null) {
+            return joined.then((result) =>
+              result !== null ? result : baseRequest(method, route, options),
+            );
+          }
+        }
+        return baseRequest(method, route, options);
+      },
       schedule: (cb, ms) => window.setTimeout(cb, ms),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),

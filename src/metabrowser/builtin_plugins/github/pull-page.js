@@ -5820,8 +5820,22 @@ export function mountPullPage(container, ctx, mb) {
       options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
     ) => () => void,
     pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
     cancelScope?: (scope: string) => void,
   } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
   const requests = createOperationalRequests(mb.errors);
   // Page-lifetime abort controller, aborted ONLY on terminal `dispose()` (or legacy
   // `cancelPending()`). Active-session listeners and shortcuts attach to `sessionAbort`,
@@ -5974,10 +5988,17 @@ export function mountPullPage(container, ctx, mb) {
    * @type {PullModel | null} */
   let drawnConversation = null;
   let bodyKey = "";
+  let settledReady = false;
   /** @type {() => void} */
   let resolveReady = () => {};
   const ready = new Promise((resolve) => {
-    resolveReady = () => resolve(undefined);
+    resolveReady = () => {
+      if (!settledReady) {
+        settledReady = true;
+        resumeWarmupIfCurrent(mountWarmupGen);
+      }
+      resolve(undefined);
+    };
   });
   /** The record or core preview the conversation last asked for Markdown from. @type {string | null} */
   let markdownRevision = null;
@@ -7166,6 +7187,7 @@ export function mountPullPage(container, ctx, mb) {
     /** @type {{number: number, tab: string}} */
     const route = { number, tab: id };
     const link = pageLink(route, "tab-btn", [label]);
+    link.setAttribute("role", "tab");
     link.addEventListener("pointerdown", () => warmup?.pauseForNavigation?.("pull-tab"), {
       passive: true,
       signal: listening.signal,
@@ -7175,7 +7197,6 @@ export function mountPullPage(container, ctx, mb) {
     } else {
       tabBar.append(link);
     }
-    link.setAttribute("role", "tab");
     return { id, link, route };
   });
   /** The links' keys, from `attachTabKeys` once the page can end them. @type {MetabrowserPublicPluginShortcutHandle[]} */
@@ -8986,12 +9007,12 @@ export function mountPullPage(container, ctx, mb) {
         learnChangedPaths(comparison, payload);
         if (mb.getRegisteredView("diff", "diff")) {
           showSummary(comparison, payload);
-          askMarkdown(comparison, payload, "concise", { immediate: true });
+          askMarkdown(comparison, payload);
         } else {
           void mb.ensureKindAssets("diff").then(
             () => {
               showSummary(comparison, payload);
-              askMarkdown(comparison, payload, "concise", { immediate: true });
+              askMarkdown(comparison, payload);
             },
             () => summaryUnavailable(comparison),
           );
@@ -9000,11 +9021,11 @@ export function mountPullPage(container, ctx, mb) {
       failed: (comparison) => summaryUnavailable(comparison),
       schedule: (callback) =>
         typeof warmup?.registerWarmup === "function"
-          ? warmup.registerWarmup("T3", `pull:${number}:diff`, () => callback(), {
+          ? warmup.registerWarmup("T3", `pull:${number}:diff`, ({ signal: s }) => callback(s), {
               scope: `pull:${number}`,
               timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
             })
-          : mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+          : mb.whenIdle(() => void callback(), { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
       cancel: (cancel) => /** @type {() => void} */ (cancel)(),
       isVisible: () => !pageSuspended && document.visibilityState === "visible",
     });
@@ -9017,15 +9038,15 @@ export function mountPullPage(container, ctx, mb) {
         void mb.ensureKindAssets("diff").catch(() => {});
       },
       loaded(comparison, payload) {
-        askMarkdown(comparison, payload, "prefer-full", { immediate: true });
+        askMarkdown(comparison, payload, "prefer-full");
       },
       schedule: (callback) =>
         typeof warmup?.registerWarmup === "function"
-          ? warmup.registerWarmup("T3", `pull:${number}:docs`, () => callback(), {
+          ? warmup.registerWarmup("T3", `pull:${number}:docs`, ({ signal: s }) => callback(s), {
               scope: `pull:${number}`,
               timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
             })
-          : mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+          : mb.whenIdle(() => void callback(), { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
       cancel: (cancel) => /** @type {() => void} */ (cancel)(),
       isVisible: () => !pageSuspended && document.visibilityState === "visible",
     });
@@ -9191,9 +9212,8 @@ export function mountPullPage(container, ctx, mb) {
    * @param {{left: string, right: string, route?: string, rendered_route?: string}} comparison
    * @param {unknown} raw
    * @param {"concise" | "prefer-full"} [opens]
-   * @param {{immediate?: boolean}} [options]
    */
-  function askMarkdown(comparison, raw, opens = "concise", { immediate = false } = {}) {
+  function askMarkdown(comparison, raw, opens = "concise") {
     const key = comparisonKey(comparison);
     const slot = markdownAsked[opens];
     if (listening.signal.aborted || comparison.rendered_route === undefined || slot.key === key) {
@@ -9202,33 +9222,45 @@ export function mountPullPage(container, ctx, mb) {
     slot.controller?.abort();
     const controller = new AbortController();
     markdownAsked[opens] = { key, controller };
-    const runPrefetch = () => {
+    const runPrefetch = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (warmSignal?.aborted || controller.signal.aborted) {
+        return;
+      }
+      const onWarmAbort = () => controller.abort();
+      warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
       const view =
         /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
           mb.getRegisteredView("diff", "diff")
         );
-      if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
-        const asked = {
-          left: comparison.left,
-          right: comparison.right,
-          base_policy: "merge_base",
-          ...(comparison.route === undefined ? {} : { route: comparison.route }),
-          rendered_route: comparison.rendered_route,
-        };
-        void view.prefetchMarkdown(asked, raw, controller.signal, opens).catch(() => {});
+      if (typeof view?.prefetchMarkdown !== "function") {
+        warmSignal?.removeEventListener("abort", onWarmAbort);
+        return;
       }
+      const asked = {
+        left: comparison.left,
+        right: comparison.right,
+        base_policy: "merge_base",
+        ...(comparison.route === undefined ? {} : { route: comparison.route }),
+        rendered_route: comparison.rendered_route,
+      };
+      return Promise.resolve(view.prefetchMarkdown(asked, raw, controller.signal, opens))
+        .catch(() => {})
+        .finally(() => {
+          warmSignal?.removeEventListener("abort", onWarmAbort);
+        });
     };
-    if (immediate) {
-      runPrefetch();
-      return;
-    }
     const cancel =
       typeof warmup?.registerWarmup === "function"
-        ? warmup.registerWarmup("T3", `pull:${number}:md:${opens}`, () => runPrefetch(), {
-            scope: `pull:${number}`,
-            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
-          })
-        : mb.whenIdle(runPrefetch, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        ? warmup.registerWarmup(
+            "T3",
+            `pull:${number}:md:${opens}`,
+            ({ signal: s }) => runPrefetch(s),
+            {
+              scope: `pull:${number}`,
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            },
+          )
+        : mb.whenIdle(() => void runPrefetch(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     controller.signal.addEventListener("abort", () => cancel(), { once: true });
   }
 
@@ -10452,21 +10484,21 @@ export function mountPullPage(container, ctx, mb) {
     }
     guideAhead = ahead;
     cancelGuideAhead?.();
-    const runGuide = () => {
+    const runGuide = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
       cancelGuideAhead = null;
-      if (listening.signal.aborted) {
+      if (listening.signal.aborted || warmSignal?.aborted) {
         return;
       }
       guideReads.prefetch(guideAsks({ kind: "pull", number }), 1, revision, moved);
-      void import("./guided-review.js").catch(() => {});
+      await import("./guided-review.js").catch(() => {});
     };
     cancelGuideAhead =
       typeof warmup?.registerWarmup === "function"
-        ? warmup.registerWarmup("T3", `pull:${number}:guide`, () => runGuide(), {
+        ? warmup.registerWarmup("T3", `pull:${number}:guide`, ({ signal: s }) => runGuide(s), {
             scope: `pull:${number}`,
             timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
           })
-        : mb.whenIdle(runGuide, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        : mb.whenIdle(() => void runGuide(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
   }
 
   /**
@@ -10569,24 +10601,31 @@ export function mountPullPage(container, ctx, mb) {
     }
     counterpartsAheadKey = key;
     cancelCounterpartsAhead?.();
-    const run = () => {
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
       cancelCounterpartsAhead = null;
-      if (listening.signal.aborted || pageSuspended) {
-        return;
-      }
       for (const page of pages) {
-        void mb.prefetchCounterpart?.(page)?.catch?.(() => {});
+        if (listening.signal.aborted || pageSuspended || warmSignal?.aborted) {
+          return;
+        }
+        await Promise.resolve(mb.prefetchCounterpart?.(page)).catch(() => {});
       }
     };
     if (typeof warmup?.registerWarmup === "function") {
       cancelCounterpartsAhead = warmup.registerWarmup(
         "T3",
         `pull:${number}:counterparts`,
-        () => run(),
+        ({ signal: s }) => run(s),
         { scope: `pull:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
       );
     } else if (typeof mb.whenIdle === "function") {
-      cancelCounterpartsAhead = mb.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void run(ac.signal), {
+        timeout: PREFETCH_IDLE_TIMEOUT_MS,
+      });
+      cancelCounterpartsAhead = () => {
+        ac.abort();
+        cancelIdle();
+      };
     }
   }
 
@@ -11658,11 +11697,12 @@ export function mountPullPage(container, ctx, mb) {
     cancelTimeline();
     const kind = wantedKind;
     const retrying = kind === "refresh" && held.retryPending;
-    const startRead = () => {
+    const startRead = (/** @type {AbortSignal | undefined} */ warmSignal = undefined) => {
       if (
         !active ||
         pageSuspended ||
         listening.signal.aborted ||
+        warmSignal?.aborted ||
         commitTimeline !== held ||
         held.settled ||
         (kind === "cache" && held.cacheChecked) ||
@@ -11673,6 +11713,8 @@ export function mountPullPage(container, ctx, mb) {
       }
       const read = { kind, abort: new AbortController() };
       held.read = read;
+      const onWarmAbort = () => read.abort.abort();
+      warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
       const owns = () =>
         commitTimeline === held && held.read === read && (kind === "cache" || addressShows(""));
       const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
@@ -11739,7 +11781,10 @@ export function mountPullPage(container, ctx, mb) {
           } catch {
             // The held discussion is already readable when the optional projection fails.
           }
-          if (!owns()) {
+          if (!owns() || read.abort.signal.aborted) {
+            if (held.read === read) {
+              held.read = null;
+            }
             return;
           }
           held.read = null;
@@ -11957,7 +12002,9 @@ export function mountPullPage(container, ctx, mb) {
           once: true,
         });
       } else if (kind === "cache" && !addressShows("")) {
-        return load();
+        return load().finally(() => {
+          warmSignal?.removeEventListener("abort", onWarmAbort);
+        });
       } else if (typeof window.requestAnimationFrame === "function") {
         let frame = window.requestAnimationFrame(() => {
           frame = window.requestAnimationFrame(() => void load());
@@ -11976,7 +12023,7 @@ export function mountPullPage(container, ctx, mb) {
       const runWarmup = (/** @type {AbortSignal | undefined} */ warmSignal) => {
         cancelTimelineWarmup = null;
         if (!warmSignal?.aborted) {
-          return startRead();
+          return startRead(warmSignal);
         }
       };
       if (typeof warmup?.registerWarmup === "function") {
@@ -12798,6 +12845,7 @@ export function mountPullPage(container, ctx, mb) {
           sessionAbort.signal,
         );
       }
+      resumeWarmupIfCurrent(warmup?.generation?.());
     },
     /**
      * History arrived at this route. Its saved position takes priority over a file start,
@@ -12805,6 +12853,7 @@ export function mountPullPage(container, ctx, mb) {
      * @param {{tab: string, file?: string}} route
      */
     land(route) {
+      const landGen = warmup?.generation?.();
       if (route.tab === "commits") {
         wantedCommit = (route.file ?? "").trim().toLowerCase();
       } else {
@@ -12826,6 +12875,7 @@ export function mountPullPage(container, ctx, mb) {
           sessionAbort.signal,
         );
       }
+      resumeWarmupIfCurrent(landGen);
     },
     /**
      * Show one commit of this pull request (`/pull/<n>/commits/<sha>`), or the commit list
