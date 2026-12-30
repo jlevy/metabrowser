@@ -1210,10 +1210,20 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
         if (!entry.conversationHref || !isPlainPrimaryClick(mouse)) {
           return;
         }
+        const targetHref = safeRelativeHref(entry.conversationHref);
+        if (!targetHref) {
+          return;
+        }
         mouse.preventDefault();
         mouse.stopPropagation();
         if (typeof mb.navigation?.openRoute === "function") {
-          mb.navigation.openRoute(entry.conversationHref);
+          const handled = mb.navigation.openRoute(targetHref);
+          if (handled === true) {
+            return;
+          }
+        }
+        if (typeof doc.defaultView?.location?.assign === "function") {
+          doc.defaultView.location.assign(targetHref);
         }
       });
       cached = entry;

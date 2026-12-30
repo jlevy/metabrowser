@@ -888,7 +888,15 @@ function mapUpdatesRowsToRecentActivity(
     Array.isArray(/** @type {Record<string, unknown>} */ (updatesSnapshot).rows)
       ? /** @type {readonly unknown[]} */ (
           /** @type {Record<string, unknown>} */ (updatesSnapshot).rows
-        )
+        ).filter((item) => {
+          if (!item || typeof item !== "object") {
+            return false;
+          }
+          const r = /** @type {Record<string, unknown>} */ (item);
+          return (
+            (r.type === "event" || r.type === "update") && typeof r.id === "string" && r.id !== ""
+          );
+        })
       : [];
   const selectedRaw = selectOverviewEvents(rawUpdatesRows, { limit: OVERVIEW_RECENT_ITEMS });
   /** @type {RecentActivityRow[]} */
@@ -901,7 +909,7 @@ function mapUpdatesRowsToRecentActivity(
     const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
     const id = typeof rec.id === "string" && rec.id ? rec.id : "";
     const rawTitle = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
-    if (!rowType || !id || !rawTitle) {
+    if (!rowType || !id) {
       continue;
     }
     const subjectObj =
@@ -1040,7 +1048,8 @@ function mapUpdatesRowsToRecentActivity(
           rowTitle === refPill.label || rowTitle === refPill.name || rowTitle === subjectObj?.id;
         refPlacement = matchesRef ? "lead" : "trail";
         if (matchesRef) {
-          rowTitle = "";
+          const pushCount = rowType === "update" ? positiveInt(countsObj.pushes) : null;
+          rowTitle = pushCount !== null && pushCount > 1 ? `${fmt(pushCount)} pushes` : "";
         }
       }
       const ctxPr = positiveInt(detailObj?.pull_number);
@@ -1068,16 +1077,14 @@ function mapUpdatesRowsToRecentActivity(
                     !ZERO_OID_RE.test(detailObj.before)
                   ? detailObj.before.trim()
                   : null;
-    // Compact Overview rows show short SHAs for commits/tags/branches; PRs, issues, stacks,
-    // and releases already lead with `#N`, `Stack #N`, or tag chips.
+    // Compact Overview rows show short SHAs for commits/tags/branches via the single-source
+    // `shortCommit` formatter; PRs, issues, stacks, and releases already lead with `#N`,
+    // `Stack #N`, or tag chips.
     const commitSha =
-      kind === "commit" || kind === "branch"
-        ? typeof detailObj?.short_id === "string" && detailObj.short_id.trim()
-          ? detailObj.short_id.trim()
-          : fullCommitOid
-            ? fmtCommit(fullCommitOid)
-            : null
-        : null;
+      (kind === "commit" || kind === "branch") && fullCommitOid ? fmtCommit(fullCommitOid) : null;
+    if (!rowTitle && !entityRef && !refPill && !commitSha) {
+      rowTitle = verbLabel;
+    }
 
     const rawRelHref = safeRelativeHref(rec.href);
     const relHref =
