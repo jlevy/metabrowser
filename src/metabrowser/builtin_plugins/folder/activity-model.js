@@ -213,6 +213,15 @@ const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
  * }>} ActivityEndOfWindow
  *
  * @typedef {Readonly<{
+ *   number: number,
+ *   position: number | null,
+ *   size: number | null,
+ *   label: string,
+ *   tip: string,
+ *   href: string,
+ * }>} ActivityStackRef
+ *
+ * @typedef {Readonly<{
  *   type: "event" | "update",
  *   id: string,
  *   kind: string,
@@ -228,6 +237,7 @@ const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
  *   hideTitleBesideRef: boolean,
  *   pill: string | null,
  *   stackBadge: string | null,
+ *   stackRef: ActivityStackRef | null,
  *   refPill: ActivityRefPill | null,
  *   refPlacement: "title" | "meta" | null,
  *   baseRef: ActivityRefPill | null,
@@ -828,6 +838,8 @@ export function describeFeedRow(object, options = {}) {
   let pill = null;
   /** @type {string | null} */
   let stackBadge = null;
+  /** @type {ActivityStackRef | null} */
+  let stackRef = null;
   /** @type {ActivityRefPill | null} */
   let refPill = null;
   /** @type {"title" | "meta" | null} */
@@ -926,15 +938,27 @@ export function describeFeedRow(object, options = {}) {
         hideTitleBesideRef = true;
       }
 
-      // Single-PR stack context chip (`Stack #12 (2/5)`).
+      // Single-PR stack position pill (`[LayersIcon] 1/3`, matching the PR page's stack
+      // button, placed directly below `#N` in `slots.trail` with `Stack #N, position P of S` tip).
       const singleStackNum = positiveInt(detail.stack_number);
       if (singleStackNum !== null) {
         const pos = positiveInt(detail.stack_position);
         const size = positiveInt(detail.stack_size);
-        stackBadge =
+        const label =
+          pos !== null && size !== null ? `${fmt(pos)}/${fmt(size)}` : `#${fmt(singleStackNum)}`;
+        const tip =
           pos !== null && size !== null
-            ? `Stack #${fmt(singleStackNum)} (${fmt(pos)}/${fmt(size)})`
+            ? `Stack #${fmt(singleStackNum)}, position ${fmt(pos)} of ${fmt(size)}`
             : `Stack #${fmt(singleStackNum)}`;
+        stackBadge = label;
+        stackRef = Object.freeze({
+          number: singleStackNum,
+          position: pos,
+          size,
+          label,
+          tip,
+          href: `/stack/${singleStackNum}`,
+        });
       }
 
       // Open-PR contextualized push / force-push (Rule R5).
@@ -1030,6 +1054,7 @@ export function describeFeedRow(object, options = {}) {
     hideTitleBesideRef,
     pill,
     stackBadge,
+    stackRef,
     refPill,
     refPlacement,
     baseRef,

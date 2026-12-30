@@ -960,7 +960,7 @@ export function mountPullCommitsView(host, options) {
     const seenShas = new Set();
 
     for (const day of desc.days) {
-      const nodeIcon = pulseSvg(mb, "gitCommitHorizontal");
+      const nodeIcon = pulseSvg(mb, "gitCommitVertical");
       const dayAge =
         typeof day.newestAt === "string" && Number.isFinite(Date.parse(day.newestAt))
           ? pullAge(mb, day.newestAt)
@@ -1155,15 +1155,21 @@ export function mountPullCommitsView(host, options) {
     }
 
     const detailsBlock = renderCommitDetailsBlock(commit);
+    const detailIcon = pulseSvg(mb, "gitCommitVertical");
     const summaryCard = h(
       "section",
       { class: "page-reading-column page-card github-commit-detail-header" },
       [
-        h(
-          "h2",
-          { class: "github-commit-detail-title" },
-          mb.titleNodes(commit.subject || "(no subject)"),
-        ),
+        h("h2", { class: "github-commit-detail-title" }, [
+          detailIcon
+            ? h("span", { class: "github-commit-detail-icon", "aria-hidden": "true" }, [detailIcon])
+            : null,
+          h(
+            "span",
+            { class: "github-commit-detail-title-text" },
+            mb.titleNodes(commit.subject || "(no subject)"),
+          ),
+        ]),
         h("div", { class: "github-commit-detail-meta" }, [
           actorNode,
           bot ? " " : null,

@@ -467,10 +467,10 @@ const MEASURE = `async (name, change, tab, width) => {
       nested.dispose();
     }
   }
-  // A stack's chip arrives late at the right end of Tier 2 (.github-pull-meta), ending at
-  // the content edge under the PR number. Its strut holds the row at chip height so arrival
-  // moves nothing vertically.
-  const heldBy = header.querySelector(".github-pull-meta > .github-pull-stacks > .github-pull-stack-strut");
+  // Tier 2's row strut holds .github-pull-meta at one metadata line's height (20 px)
+  // across cold and settled headers; stack buttons live on line 1 in .github-pull-title-row
+  // immediately beside View on GitHub at 24 px height / 16 px icon (mb-wzpf).
+  const heldBy = header.querySelector(".github-pull-meta > .github-pull-stack-strut");
   const strutHeight = heldBy ? Math.round(box(heldBy).height * 100) / 100 : null;
   let chipMoves = null;
   if (change.stackChip && group) {
@@ -495,51 +495,51 @@ const MEASURE = `async (name, change, tab, width) => {
         menus: mb.menus,
       }),
     );
+    const titleRow = header.querySelector(".github-pull-title-row");
     const column = header.querySelector(".github-pull-stacks");
+    column.hidden = false;
     column.replaceChildren(...menus.map((menu) => menu.element));
     await frames();
     const after = places();
-    // Nothing outside Tier 2's trailing content moves: every row keeps its exact height, the
-    // tab bar stays put, and the author identity keeps its left start. On narrow panes, Tier 2's
-    // ages/action/identity widths and trailing comment link position adjust inside .github-pull-meta-lead.
-    const follows = new Set([".github-pull-ages", ".github-pull-ages-links", ".github-pull-action"]);
-    const shrinks = new Set([".github-pull-ages", ".github-pull-action", ".github-pull-identity"]);
-    const kept = (shape) => ({
-      parts: shape.parts.map(([selector, left, width]) => [
-        selector,
-        follows.has(selector) ? null : left,
-        shrinks.has(selector) ? null : width,
-      ]),
-      rows: shape.rows,
-      tabBar: shape.tabBar,
-    });
-    const agesWidth = (shape) =>
-      shape.parts.find(([selector]) => selector === ".github-pull-ages")?.[2] ?? 0;
-    const row = header.querySelector(".github-pull-meta");
-    const leadEl = row.querySelector(":scope > .github-pull-meta-lead");
-    const ages = leadEl.querySelector(".github-pull-ages");
-    const links = leadEl.querySelector(".github-pull-ages-links");
+    // Tier 2 (author + ages), Tier 3 (labels), and Tier 4 (branches) stay identical in height
+    // and horizontal layout when stack chips arrive on line 1 beside View on GitHub.
+    const metaBefore = before.parts.filter(([sel]) => sel !== ".github-pull-title");
+    const metaAfter = after.parts.filter(([sel]) => sel !== ".github-pull-title");
     const r = (value) => Math.round(value * 100) / 100;
+    const titleEl = header.querySelector(".github-pull-title-with-state");
+    const numberEl = titleEl.querySelector(".github-pull-number");
     const numberRange = document.createRange();
-    numberRange.selectNodeContents(header.querySelector(".github-pull-title-with-state .github-pull-number"));
-    const numberEnd = numberRange.getBoundingClientRect().right;
+    numberRange.selectNodeContents(numberEl);
+    const numberRect = numberRange.getBoundingClientRect();
+    const numberEnd = numberRect.right;
+    const numberMid = numberRect.top + numberRect.height / 2;
     const contentEnd = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
+    const endSlot = titleRow.querySelector(".view-header-end");
+    const titleRowGap = parseFloat(getComputedStyle(titleRow).columnGap) || 0;
+    const expectedRight = endSlot && box(endSlot).width > 0 ? box(endSlot).left - titleRowGap : contentEnd;
     const chipEnd = () => Math.max(...menus.map((menu) => box(menu.element).right));
-    const ends = { number: r(chipEnd() - numberEnd), content: r(chipEnd() - contentEnd) };
+    const ends = { number: r(chipEnd() - numberEnd), beforeCounterpart: r(chipEnd() - expectedRight) };
+    const triggerBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-trigger")));
+    const iconBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-icon svg")));
+    const metaRowBefore = before.rows.slice(1);
+    const metaRowAfter = after.rows.slice(1);
     chipMoves = {
       chips: stacks.length,
-      moved: JSON.stringify(kept(before)) === JSON.stringify(kept(after)) ? null : { before, after },
-      cut: r(agesWidth(before) - agesWidth(after)),
+      metaMoved:
+        JSON.stringify({ parts: metaBefore, rows: metaRowBefore }) ===
+        JSON.stringify({ parts: metaAfter, rows: metaRowAfter })
+          ? null
+          : { before: { parts: metaBefore, rows: metaRowBefore }, after: { parts: metaAfter, rows: metaRowAfter } },
       chipShown: Math.min(...menus.map((menu) => shown(menu.element))),
-      onMetaRow:
-        column.parentElement === row &&
-        column === row.lastElementChild &&
-        menus.every((menu) => {
-          const chip = box(menu.element);
-          return chip.top >= box(row).top - 0.5 && chip.bottom <= box(row).bottom + 0.5;
-        }),
-      overlap: r(box(leadEl).right - box(column).left),
-      rowGap: parseFloat(getComputedStyle(row).columnGap),
+      onTitleRow:
+        column.parentElement === titleRow &&
+        column.nextElementSibling === titleRow.querySelector(".view-header-end") &&
+        triggerBoxes.every((b) => Math.abs(b.top + b.height / 2 - numberMid) <= 2.5),
+      triggerHeights: triggerBoxes.map((b) => r(b.height)),
+      iconWidths: iconBoxes.map((b) => r(b.width)),
+      overlap: r(box(titleEl).right - box(column).left),
+      numberOverlap: r(numberEnd - box(column).left),
+      titleTextWidth: r(box(titleEl.querySelector(".github-pull-title-text")).width),
       contentEnd: r(contentEnd),
       ends,
       chipWidth: r(box(column).width),
@@ -547,7 +547,6 @@ const MEASURE = `async (name, change, tab, width) => {
         const position = menu.element.querySelector(".github-pull-stack-trigger > .github-pull-stack-position");
         return position !== null && position.scrollWidth > position.clientWidth;
       }),
-      textLeft: r(box(leadEl).width) >= 1,
     };
     // Its member menu heads its rows with the host's menu group, whose heading starts
     // on the rows' inset (docs/design-system.md, "Groups in a Menu"). A second menu of
@@ -1544,6 +1543,7 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
     return { ink: style.color, fill: style.backgroundColor };
   };
   const title = header.querySelector(".github-pull-title");
+  const stackSlot = header.querySelector(".github-pull-stacks");
   const group = button.querySelector(".counterpart-group");
   const open = button.querySelector('[data-web-view="open"]');
   const external = button.querySelector('[data-web-view="external"]');
@@ -1556,8 +1556,81 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
   header.classList.add("github-pull-title-held");
   const heldTop = round(box(group).top - at.top);
   header.classList.remove("github-pull-title-held");
+  // Probe a stack button sitting directly beside View on GitHub on line 1 (mb-wzpf):
+  // exact height (24 px), exact vertical alignment, 16 px icon parity, zero overlap.
+  const stackMenu = page.createStackMenu(
+    { number: 286, pulls: [body.number - 1, body.number, body.number + 1] },
+    body.number,
+    {
+      link: () => document.createElement("a"),
+      icon: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      currentTitle: "",
+      named: false,
+      titleNodes: mb.titleNodes,
+      shortCommit: mb.shortCommit,
+      onOpen() {},
+      menus: mb.menus,
+    },
+  );
+  const stackHiddenBefore = stackSlot?.hidden ?? null;
+  stackSlot.hidden = false;
+  stackSlot.replaceChildren(stackMenu.element);
+  const stackTriggerEl = stackMenu.element.querySelector(".github-pull-stack-trigger");
+  const stackTriggerBox = box(stackTriggerEl);
+  const stackIconBox = box(stackTriggerEl.querySelector("svg"));
+  const cpBoxWithStack = box(group);
+  // Open the menu directly inside .github-pull-title-row to verify it stays ~4 px below line 1's
+  // trigger even on wrapped 2-line titles (mb-wzpf).
+  stackMenu.element.open = true;
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const openMenuEl = stackMenu.element.querySelector(".github-pull-stack-menu");
+  const menuGap = openMenuEl ? round(box(openMenuEl).top - stackTriggerBox.bottom) : null;
+  stackMenu.element.open = false;
+  const stackParity = {
+    height: round(stackTriggerBox.height),
+    topDelta: round(stackTriggerBox.top - cpBoxWithStack.top),
+    midDelta: round(
+      (stackTriggerBox.top + stackTriggerBox.height / 2) -
+      (cpBoxWithStack.top + cpBoxWithStack.height / 2),
+    ),
+    iconWidth: round(stackIconBox.width),
+    gapToCounterpart: round(cpBoxWithStack.left - stackTriggerBox.right),
+    menuGap,
+    paneScrolls: pane.scrollWidth > pane.clientWidth,
+  };
+  stackMenu.dispose();
+  // Also probe two named stack buttons beside View on GitHub so narrow panes (360 px) keep a
+  // readable title with zero #N overlap onto the first stack button (mb-wzpf).
+  const twoMenus = [
+    { number: 286, pulls: [body.number - 3, body.number - 2, body.number - 1, body.number] },
+    { number: 300, pulls: [body.number - 1, body.number] },
+  ].map((stack) =>
+    page.createStackMenu(stack, body.number, {
+      link: () => document.createElement("a"),
+      icon: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      currentTitle: "",
+      named: true,
+      titleNodes: mb.titleNodes,
+      shortCommit: mb.shortCommit,
+      onOpen() {},
+      menus: mb.menus,
+    }),
+  );
+  stackSlot.replaceChildren(...twoMenus.map((m) => m.element));
+  const twoStackLayout = {
+    numberOverlap: round(box(title.querySelector(".github-pull-number")).right - box(stackSlot).left),
+    titleTextWidth: round(box(title.querySelector(".github-pull-title-text")).width),
+    gapToCounterpart: round(box(group).left - box(stackSlot).right),
+    paneScrolls: pane.scrollWidth > pane.clientWidth,
+  };
+  for (const m of twoMenus) m.dispose();
+  stackSlot.replaceChildren();
+  stackSlot.hidden = true;
   return {
     heldTop,
+    stackHiddenBefore,
+    stackParity,
+    twoStackLayout,
     button: {
       top: round(placed.top - at.top),
       end: round(at.right - placed.right),
@@ -1565,7 +1638,10 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
       height: round(placed.height),
       width: round(placed.width),
     },
-    afterTitle: slot.previousElementSibling === title,
+    afterTitle:
+      stackSlot !== null &&
+      stackSlot.previousElementSibling === title &&
+      slot.previousElementSibling === stackSlot,
     marked: slot.hasAttribute("data-counterpart"),
     hooks: {
       root: button.hasAttribute("data-view-on-github"),
@@ -2300,38 +2376,45 @@ async function main() {
             if (shape.chipMoves !== null) {
               const chip = shape.chipMoves;
               check(
-                `${where}: a late stack chip moves nothing outside Tier 2's trailing content, and every row keeps its height`,
-                chip.moved === null,
-                JSON.stringify(chip.moved),
+                `${where}: a late stack button on line 1 moves nothing in Tier 2–4 metadata rows`,
+                chip.metaMoved === null,
+                JSON.stringify(chip.metaMoved),
               );
-              // The chip ends on the content column's edge, never before the title's number,
-              // which the View on GitHub button follows.
+              // The stack button sits right of `#N` on line 1, flush before View on GitHub's slot.
               check(
-                `${where}: the stack chip ends on the content column's edge and not before the title's number`,
-                Math.abs(chip.ends.content) <= 0.5 && chip.ends.number >= -0.5,
+                `${where}: the stack button ends flush before View on GitHub and right of #N`,
+                Math.abs(chip.ends.beforeCounterpart) <= 0.5 && chip.ends.number >= -0.5,
                 JSON.stringify({ ends: chip.ends }),
               );
               check(
-                `${where}: a late stack chip shows whole`,
+                `${where}: a late stack button shows whole`,
                 chip.chipShown >= 0.99,
                 String(chip.chipShown),
               );
-              // On Tier 2 (`.github-pull-meta`), at its right end.
+              // On line 1 (`.github-pull-title-row`) beside `.view-header-end`, at 24 px height & 16 px icon (`mb-wzpf`).
               check(
-                `${where}: the stack chip ends Tier 2 (author + ages row)`,
-                chip.onMetaRow,
+                `${where}: the stack button sits on line 1 beside View on GitHub at 24 px / 16 px icon`,
+                chip.onTitleRow &&
+                  chip.triggerHeights.every((h) => Math.abs(h - 24) <= 0.5) &&
+                  chip.iconWidths.every((w) => Math.abs(w - 16) <= 0.5),
                 JSON.stringify(chip),
               );
               check(
-                `${where}: the stack chip and Tier 2 lead do not overlap`,
-                chip.overlap <= 0.5,
-                String(chip.overlap),
+                `${where}: the stack button and title/#N do not overlap and title text stays readable`,
+                chip.overlap <= 0.5 && chip.numberOverlap <= 0.5 && chip.titleTextWidth >= 20,
+                JSON.stringify({
+                  overlap: chip.overlap,
+                  numberOverlap: chip.numberOverlap,
+                  titleTextWidth: chip.titleTextWidth,
+                }),
               );
-              check(
-                `${where}: a chip's position is cut short only once Tier 2 lead has no width left`,
-                !chip.positionCut || !chip.textLeft,
-                JSON.stringify(chip),
-              );
+              if (chip.chips === 1 || width >= 560) {
+                check(
+                  `${where}: a chip's position stays whole`,
+                  !chip.positionCut,
+                  JSON.stringify(chip),
+                );
+              }
               check(
                 `${where}: the stack menu's heading starts on its rows' inset`,
                 shape.chipMoves.headingInset !== null &&
@@ -2974,6 +3057,33 @@ async function main() {
                 `${where}: the button stays on the title's line over a held second line`,
                 near(read.heldTop, button.top),
                 JSON.stringify({ heldTop: read.heldTop, top: button.top }),
+              );
+              check(
+                `${where}: the line-1 stack button matches View on GitHub's 24 px height, 16 px icon, centerline, and ~4 px menu gap`,
+                read.stackHiddenBefore === true &&
+                  near(read.stackParity.height, button.height) &&
+                  near(read.stackParity.topDelta, 0) &&
+                  near(read.stackParity.midDelta, 0) &&
+                  near(read.stackParity.iconWidth, tokens.markSize) &&
+                  read.stackParity.gapToCounterpart >= 6 &&
+                  read.stackParity.menuGap !== null &&
+                  read.stackParity.menuGap >= 2 &&
+                  read.stackParity.menuGap <= 8 &&
+                  !read.stackParity.paneScrolls,
+                JSON.stringify({
+                  stackHiddenBefore: read.stackHiddenBefore,
+                  stackParity: read.stackParity,
+                  button,
+                  tokens,
+                }),
+              );
+              check(
+                `${where}: two named stack buttons beside View on GitHub keep readable title text and never overlap #N`,
+                read.twoStackLayout.numberOverlap <= 0.5 &&
+                  read.twoStackLayout.titleTextWidth >= 20 &&
+                  read.twoStackLayout.gapToCounterpart >= 6 &&
+                  !read.twoStackLayout.paneScrolls,
+                JSON.stringify(read.twoStackLayout),
               );
               widths.add(button.width);
               const key = `${width} ${theme}`;

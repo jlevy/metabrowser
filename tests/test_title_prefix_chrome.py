@@ -82,7 +82,10 @@ SURFACES = (
         STATIC / "git-panel.js",
         "subjectEl.innerHTML = subjectHtml(commit.subject);",
     ),
-    (STATIC / "git-panel.js", "${subjectHtml(commit.subject)}</${subjectTag}>`"),
+    (
+        STATIC / "git-panel.js",
+        '<span class="git-commit-subject-text">${subjectHtml(commit.subject)}</span>',
+    ),
     (STATIC / "git-panel.js", "return window.MetabrowserFormatters.titleHtml(subject);"),
 )
 

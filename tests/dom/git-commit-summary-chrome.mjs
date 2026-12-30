@@ -246,11 +246,14 @@ const MEASURE = `async (widths) => {
     const { stage, place, handle } = draw(width, true);
     await frames();
     const subject = stage.querySelector(".git-commit-subject");
+    const titleIconSvg = stage.querySelector(".git-commit-title-icon > svg");
     const meta = stage.querySelector(".git-commit-ages");
     const body = stage.querySelector(".git-commit-body");
     const toggle = place.querySelector(".diff-summary");
     out.widths[width] = {
       subject: box(subject),
+      titleIconHtml: titleIconSvg ? titleIconSvg.innerHTML : null,
+      titleIconBox: titleIconSvg ? box(titleIconSvg) : null,
       meta: box(meta),
       place: box(place),
       toggle: toggle ? box(toggle) : null,
@@ -542,6 +545,15 @@ async function main() {
         );
         // The place starts where the subject does; the header in it hangs by the toggle's own
         // margin, as every Diff summary's does, and by nothing of the commit page's.
+        check(
+          `${where}: commit page header leads with the vertical commit icon flush at the subject's edge`,
+          typeof at.titleIconHtml === "string" &&
+            at.titleIconHtml.includes("M12 3v6") &&
+            at.titleIconHtml.includes("M12 15v6") &&
+            at.titleIconBox !== null &&
+            Math.abs(at.titleIconBox.left - at.subject.left) <= 0.5,
+          JSON.stringify({ icon: at.titleIconHtml, iconBox: at.titleIconBox, subject: at.subject }),
+        );
         check(
           `${where}: the summary starts on the subject's edge`,
           Math.abs(at.place.left - at.subject.left) <= 0.5 &&

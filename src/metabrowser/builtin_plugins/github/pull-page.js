@@ -5693,12 +5693,13 @@ export function mountPullPage(container, ctx, mb) {
   // state badge (plus readiness when open and any GitHub labels), even an unlabelled pull
   // request keeps that row on landing with zero layout shift. Only the status line comes and
   // goes for a failure, a message, or an offer (`mb-ne91`).
-  // A stack's chip arrives from its own /stacks answer, so it has a slot at the right end of
-  // Tier 2 (`stateRow`), ending under the title's number (`mb-646g`, `mb-dwha`), with nothing
-  // after it. With no stack, the slot holds a strut (`rowStrut`) at chip height so arrival
-  // moves nothing vertically.
-  const stackStrut = rowStrut();
-  const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
+  // Stack buttons live on line 1 in `.github-pull-title-row` immediately beside the View on
+  // GitHub split button, matching its 24 px height (`--view-header-counterpart-height`) and
+  // 16 px icon (`--counterpart-icon-size`, `mb-wzpf`). Hidden when the PR is not in a stack so
+  // non-stacked PRs leave zero dead gap before View on GitHub; Tier 2 (`stateRow`) holds a
+  // zero-width `metaStrut` mirroring `issue-page.js` so its row envelope never shifts.
+  const metaStrut = rowStrut();
+  const stackColumn = h("div", { class: "github-pull-stacks", hidden: "" });
   const stateSlot = h("span", { class: "github-pull-state-slot" });
   // An open pull request's readiness follows its state's badge in Tier 3 (`paintReadiness`),
   // sized naturally to its own label and glyph. A closed or merged pull request, and a page
@@ -6914,14 +6915,15 @@ export function mountPullPage(container, ctx, mb) {
       stackMenus.set(stack.number, menu);
       return menu.element;
     });
-    const slot = nodes.length === 0 ? [stackStrut] : nodes;
+    const hasStacks = nodes.length > 0;
+    stackColumn.hidden = !hasStacks;
     if (
-      slot.length !== stackColumn.children.length ||
-      slot.some((node, at) => node !== stackColumn.children[at])
+      nodes.length !== stackColumn.children.length ||
+      nodes.some((node, at) => node !== stackColumn.children[at])
     ) {
       const focused = document.activeElement;
       const restore = focused instanceof HTMLElement && stackColumn.contains(focused);
-      stackColumn.replaceChildren(...slot);
+      stackColumn.replaceChildren(...nodes);
       if (restore && focused.isConnected) {
         focused.focus({ preventScroll: true });
       }
@@ -7048,7 +7050,7 @@ export function mountPullPage(container, ctx, mb) {
       ),
     );
     placeChildren(statePrimary, [stateDetails, ...openedNodes]);
-    placeChildren(stateRow, [meta.lead, stackColumn]);
+    placeChildren(stateRow, [meta.lead, metaStrut]);
     const mergeNode = headerPart(
       "branches",
       [
@@ -7366,7 +7368,7 @@ export function mountPullPage(container, ctx, mb) {
         ...(paintReadiness(model.readiness) ? [readinessSlot] : []),
         ...labelNodes,
       ]);
-      placeChildren(titleRow, [title, counterpartSlot]);
+      placeChildren(titleRow, [title, stackColumn, counterpartSlot]);
       children.push(titleRow, stateRow, labelsRow, branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
@@ -7392,6 +7394,7 @@ export function mountPullPage(container, ctx, mb) {
               ])
             : pullTitle(seed.state, seed.title, model.number).heading,
         ),
+        stackColumn,
         counterpartSlot,
       ]);
       children.push(titleRow);
@@ -7404,7 +7407,7 @@ export function mountPullPage(container, ctx, mb) {
         stateDetails.hidden = true;
         statePrimary.hidden = true;
         placeChildren(statePrimary, [stateDetails]);
-        placeChildren(stateRow, [meta.lead, stackColumn]);
+        placeChildren(stateRow, [meta.lead, metaStrut]);
         placeChildren(labelList, [stateSlot]);
         placeChildren(branchesRow, []);
         placeChildren(commentsRow, []);

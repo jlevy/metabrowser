@@ -1550,10 +1550,10 @@ $ node tests/dom/repo-pulse-session.js highlights
     },
     {
       "href": "/pull/43",
-      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-info",
+      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-neutral",
       "iconHasCheckmark": false,
       "badgeText": "Draft",
-      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-info",
+      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-neutral",
       "entityRef": "#43",
       "title": "Draft follow-up cleanup",
       "leadRef": null,

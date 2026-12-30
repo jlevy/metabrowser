@@ -116,6 +116,17 @@ import WebKit
                 <span class="github-pull-title-text"><span class="title-prefix">feat(setup): </span>add macOS FontWarmup, Makefile fonts-pull, docs, and changelog fragments</span>
                 <span class="github-pull-number">#1287</span>
               </h1>
+              <div class="github-pull-stacks" id="hdr-two-stacks">
+                <details class="github-pull-stack-disclosure" open>
+                  <summary class="btn github-pull-stack-trigger" id="hdr-two-stack-trigger">
+                    <span class="github-pull-stack-icon">\(svg)</span>
+                    <span class="github-pull-stack-position">2/3</span>
+                  </summary>
+                  <div class="menu github-pull-stack-menu" id="hdr-two-stack-menu">
+                    <a class="menu-item github-pull-stack-whole" href="#stack">Stack Overview</a>
+                  </div>
+                </details>
+              </div>
               <span class="view-header-end">
                 <span class="counterpart">
                   <span class="chip-group counterpart-group">
@@ -157,6 +168,7 @@ import WebKit
                 <span class="github-pull-title-text">Short held title</span>
                 <span class="github-pull-number">#42</span>
               </h1>
+              <div class="github-pull-stacks" hidden></div>
               <span class="view-header-end">
                 <span class="counterpart">
                   <span class="chip-group counterpart-group">
@@ -182,6 +194,10 @@ import WebKit
             row: rect('#hdr-two .github-pull-title-row'),
             title: rect('#hdr-two .github-pull-title'),
             num: rect('#hdr-two .github-pull-number'),
+            stackTrigger: rect('#hdr-two-stack-trigger'),
+            stackMenu: rect('#hdr-two-stack-menu'),
+            stackIcon: rect('#hdr-two-stack-trigger svg'),
+            counterpartGroup: rect('#hdr-two .counterpart-group'),
             end: rect('#hdr-two .github-pull-title-row > .view-header-end'),
             meta: rect('#hdr-two .github-pull-meta'),
             labels: rect('#hdr-two .github-pull-labels'),
@@ -200,7 +216,7 @@ import WebKit
         """) as? String
         struct Rect: Decodable { let left, right, top, bottom, height, mid: Double }
         struct HeaderReport: Decodable {
-            let row, title, num, end, meta, labels, branches, refs, browse: Rect
+            let row, title, num, stackTrigger, stackMenu, stackIcon, counterpartGroup, end, meta, labels, branches, refs, browse: Rect
             let stateBadge, readinessBadge, labelChip, compactChip: Rect
             let heldRow, heldNum, heldEnd: Rect
         }
@@ -211,9 +227,16 @@ import WebKit
         #expect(m.title.bottom <= m.row.bottom + 0.5)
         // Tier 2 author+ages row sits cleanly below title with zero overlap.
         #expect(m.meta.top >= m.title.bottom + 4)
-        // Upper-right #1287 and View on GitHub stay anchored to line 1 on wrapped 2-line titles (mb-2zu1).
+        // Upper-right #1287, Stack button, and View on GitHub stay anchored to line 1 on wrapped 2-line titles (`mb-2zu1`, `mb-wzpf`).
         #expect(m.num.bottom <= m.title.top + m.title.height / 2 + 2.0)
         #expect(abs(m.end.mid - m.num.mid) <= 2.0)
+        #expect(abs(m.stackTrigger.height - m.counterpartGroup.height) <= 0.5)
+        #expect(abs(m.stackTrigger.mid - m.counterpartGroup.mid) <= 1.0)
+        #expect(abs(m.stackIcon.right - m.stackIcon.left - 16.0) <= 0.5)
+        #expect(m.counterpartGroup.left >= m.stackTrigger.right + 6.0)
+        // Open stack menu anchors ~4 px below line 1's trigger even on 2-line wrapped titles (mb-wzpf).
+        let stackMenuGap = m.stackMenu.top - m.stackTrigger.bottom
+        #expect(stackMenuGap >= 2.0 && stackMenuGap <= 8.0)
         // Held 1-line title packs at top of its 60 px row with upper-right #42 and View on GitHub.
         #expect(m.heldRow.height >= 58)
         #expect(m.heldNum.bottom <= m.heldRow.top + m.heldRow.height / 2 + 2.0)

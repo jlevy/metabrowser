@@ -543,7 +543,9 @@ const MEASURE = `async (titles) => {
     const summary = (subject, compact) => {
       const host = compact ? tip : view;
       host.innerHTML = compact ? internals.renderCommitTooltip(detail(subject)) : internals.renderCommitSummary(detail(subject));
-      return read(host.querySelector(".git-commit-subject"));
+      return read(
+        host.querySelector(".git-commit-subject-text") ?? host.querySelector(".git-commit-subject"),
+      );
     };
     await document.fonts.ready;
     out.commitPage = { prefixed: summary(COMMIT, false), plain: summary(COMMIT_PLAIN, false) };
