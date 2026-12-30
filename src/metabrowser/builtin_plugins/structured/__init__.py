@@ -30,9 +30,12 @@ import asyncio
 import functools
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
-from metabrowser.builtin_plugins.structured.nodes_route import read_projection
+from metabrowser.builtin_plugins.structured.nodes_route import (
+    read_projection,
+    structured_ref_scope,
+)
 from metabrowser.builtin_plugins.structured.parser import (
     STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
@@ -44,7 +47,7 @@ from metabrowser.builtin_plugins.structured.parser import (
     truncated_payload,
 )
 from metabrowser.content_errors import content_error_wire
-from metabrowser.http_caching import build_scoped_etag
+from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -64,6 +67,7 @@ def _envelope(
     fingerprint: str,
     size: int | None,
     payload: StructuredPayload,
+    headers: dict[str, str],
 ) -> JSONResponse:
     return JSONResponse(
         {
@@ -80,11 +84,11 @@ def _envelope(
             "parse_error": payload.parse_error,
             "truncated": payload.truncated,
         },
-        headers={"ETag": build_scoped_etag(fingerprint)},
+        headers=headers,
     )
 
 
-async def parsed_handler(request: Request) -> JSONResponse:
+async def parsed_handler(request: Request) -> Response:
     """``GET /api/plugin/structured/parsed?path=<identity>``.
 
     Returns the parsed structure plus a canonical YAML re-serialization. The
@@ -109,12 +113,21 @@ async def parsed_handler(request: Request) -> JSONResponse:
                 )
             )
         ):
-            return await read_projection(ref, request.query_params)
+            return await read_projection(ref, request.query_params, request=request)
         if ext not in STRUCTURED_EXTS:
             return JSONResponse(
                 {"error": "Unsupported extension", "path": raw_path, "ext": ext},
                 status_code=400,
             )
+        etag = build_scoped_etag(
+            f"structured-parsed\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
+            f"{ref.fingerprint}\0{STRUCTURED_PARSE_MAX_BYTES}"
+        )
+        headers = etag_headers(etag)
+        if matches_if_none_match(request, etag, wildcard=False):
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return Response(status_code=304, headers=headers)
         payload = await load_structured_payload(ref)
     except ContentReadError as exc:
         return JSONResponse(
@@ -126,6 +139,7 @@ async def parsed_handler(request: Request) -> JSONResponse:
         fingerprint=ref.fingerprint,
         size=ref.stored_size,
         payload=payload,
+        headers=headers,
     )
 
 

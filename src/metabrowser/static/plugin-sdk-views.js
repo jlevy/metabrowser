@@ -3253,6 +3253,7 @@
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>', // Lucide `eye`
     scale: // Lucide `scale`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', // Lucide `link`
     tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>', // Lucide `tag`
     gitCommitHorizontal: // Lucide `git-commit-horizontal`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/></svg>',
@@ -12776,6 +12777,12 @@
             element.parentElement.querySelector("[data-repo-description]")
           )
         : null;
+    const homepageEl =
+      element.parentElement && typeof element.parentElement.querySelector === "function"
+        ? /** @type {HTMLElement | null} */ (
+            element.parentElement.querySelector("[data-repo-homepage]")
+          )
+        : null;
     const paintDescription = () => {
       if (!descEl) {
         return;
@@ -12796,8 +12803,35 @@
       descEl.removeAttribute("data-tip-text");
       descEl.hidden = true;
     };
+    const paintHomepage = () => {
+      if (!homepageEl) {
+        return;
+      }
+      if (desc.mode === "ready" && desc.homepage) {
+        const link = doc.createElement("a");
+        link.className = "view-header-homepage-link";
+        link.setAttribute("href", desc.homepage.url);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.setAttribute("data-tip-text", desc.homepage.url);
+        const iconWrap = doc.createElement("span");
+        iconWrap.className = "view-header-standing-icon view-header-homepage-icon";
+        iconWrap.setAttribute("aria-hidden", "true");
+        iconWrap.innerHTML = pulseGlyph("link");
+        const label = doc.createElement("span");
+        label.className = "view-header-homepage-label";
+        label.textContent = desc.homepage.label;
+        link.append(iconWrap, label);
+        homepageEl.replaceChildren(link);
+        homepageEl.hidden = false;
+        return;
+      }
+      homepageEl.replaceChildren();
+      homepageEl.hidden = true;
+    };
     element.setAttribute("data-standing-mode", desc.mode);
     paintDescription();
+    paintHomepage();
     if (desc.mode === "hidden" || desc.mode === "quiet") {
       element.replaceChildren();
       return;

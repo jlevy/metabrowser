@@ -150,6 +150,9 @@
       const description = parts.hasStanding
         ? `<p class="view-header-description" data-repo-description${parts.descriptionHidden === false ? "" : " hidden"}${parts.descriptionTip ? ` data-tip-text="${esc(parts.descriptionTip)}"` : ""}>${esc(parts.descriptionText ?? "")}</p>`
         : "";
+      const homepage = parts.hasStanding
+        ? `<div class="view-header-homepage" data-repo-homepage${parts.homepageHidden === false ? "" : " hidden"}>${parts.homepageHtml ?? ""}</div>`
+        : "";
       const iconId = parts.iconId ? ` data-page-icon="${esc(parts.iconId)}"` : "";
       return (
         `<div class="file-header view-header${parts.className ? ` ${parts.className}` : ""}" data-path="${esc(parts.path)}" data-kbd-badge-anchor>` +
@@ -164,6 +167,7 @@
         "</div>" +
         standing +
         description +
+        homepage +
         "</div>"
       );
     }
@@ -204,6 +208,8 @@
       let descriptionHidden = true;
       /** @type {string | null} */
       let descriptionTip = null;
+      let homepageHtml = "";
+      let homepageHidden = true;
       if (hasStanding) {
         const cachedRepo = window.metabrowser?.objects?.get({ type: "repository", id: "root" });
         if (cachedRepo) {
@@ -220,6 +226,12 @@
             descriptionHidden = false;
             descriptionTip = desc.description;
           }
+          if (desc.mode === "ready" && desc.homepage) {
+            homepageHtml = renderRepoHomepageHtml(desc, {
+              pulseGlyph: window.metabrowser?.pulseGlyph,
+            });
+            homepageHidden = false;
+          }
         }
       }
       return viewHeaderHtml({
@@ -234,6 +246,8 @@
         descriptionText,
         descriptionHidden,
         descriptionTip,
+        homepageHtml,
+        homepageHidden,
       });
     }
 
@@ -485,6 +499,22 @@
   }
 
   /**
+   * Short display label for a repository homepage URL (`example.com/demo`).
+   *
+   * @param {string} url
+   * @returns {string}
+   */
+  function formatHomepageLabel(url) {
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+      return `${parsed.host}${path}`;
+    } catch {
+      return url;
+    }
+  }
+
+  /**
    * Default integer grouping when `mb.formatInteger` is not supplied (browserless tests).
    *
    * @param {number} value
@@ -577,6 +607,7 @@
         counters: Object.freeze([]),
         license: null,
         description: null,
+        homepage: null,
       });
     }
 
@@ -591,6 +622,7 @@
           counters: Object.freeze([]),
           license: null,
           description: null,
+          homepage: null,
         });
       }
       // Only work in flight earns the skeleton: a hold, a failure, a signed-out reader, and
@@ -603,6 +635,7 @@
         counters: Object.freeze([]),
         license: null,
         description: null,
+        homepage: null,
       });
     }
 
@@ -697,6 +730,10 @@
       typeof standing.description === "string" && standing.description.trim()
         ? standing.description.trim()
         : null;
+    const homepageUrl = safeHttpUrl(standing.homepage_url);
+    const homepage = homepageUrl
+      ? Object.freeze({ url: homepageUrl, label: formatHomepageLabel(homepageUrl) })
+      : null;
 
     return Object.freeze({
       visible: true,
@@ -706,7 +743,29 @@
       counters: Object.freeze(counters),
       license,
       description,
+      homepage,
     });
+  }
+
+  /**
+   * Render a ready repository homepage link with its link glyph for synchronous frame-0
+   * paint when `mb.objects` already holds cached standing (`mb-uxcv`).
+   *
+   * @param {MetabrowserRepoStandingDescription} desc
+   * @param {{ pulseGlyph?: (name: string) => string }} [helpers]
+   * @returns {string}
+   */
+  function renderRepoHomepageHtml(desc, helpers = {}) {
+    if (desc.mode !== "ready" || !desc.homepage) {
+      return "";
+    }
+    const glyph = helpers.pulseGlyph ?? (() => "");
+    return (
+      `<a class="view-header-homepage-link" href="${escapeHtml(desc.homepage.url)}" target="_blank" rel="noopener noreferrer" data-tip-text="${escapeHtml(desc.homepage.url)}">` +
+      `<span class="view-header-standing-icon view-header-homepage-icon" aria-hidden="true">${glyph("link")}</span>` +
+      `<span class="view-header-homepage-label">${escapeHtml(desc.homepage.label)}</span>` +
+      "</a>"
+    );
   }
 
   /**

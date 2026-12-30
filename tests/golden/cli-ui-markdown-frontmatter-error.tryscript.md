@@ -23,8 +23,10 @@ Each document’s preamble, at the top of its prose, holds one notice with that 
 and not the parser’s reason (`detailShown`), and the Diagnostics disclosure lists the
 render’s other diagnostics in a field and value table.
 The disclosure starts closed, and appears only when there are other diagnostics to list.
-`sentText` is what the view sent to render: the front matter as the file has it, with
-the heading’s anchor written into the body only.
+`sentText` checks what the view sent to render: ordinary Markdown without wiki syntax
+uses GET (no POSTed `sourceText`) and attaches Obsidian heading anchors post-render on
+trusted renders only, while a note with wiki syntax POSTs its front matter verbatim with
+no heading anchors injected into the source.
 
 ```console
 $ node tests/dom/markdown-frontmatter-error-session.js
@@ -144,8 +146,11 @@ $ node tests/dom/markdown-frontmatter-error-session.js
   },
   "sentText": {
     "renders": 4,
-    "frontMatterAsWritten": true,
-    "headingAnchored": true
+    "ordinaryUsesGet": true,
+    "trustedHeadingAnchoredInDom": true,
+    "inertHeadingAnchoredInDom": false,
+    "wikiFrontMatterAsWritten": true,
+    "wikiNoHeadingAnchorInSource": true
   }
 }
 ? 0

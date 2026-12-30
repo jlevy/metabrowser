@@ -229,6 +229,7 @@ try {
         forcedColors: matchMedia("(forced-colors: active)").matches,
         tokens: {
           width: token("--scrollbar-width"),
+          mainWidth: token("--scrollbar-width-main"),
           borderWidth: token("--scrollbar-thumb-border-width"),
           thumb: token("--scrollbar-thumb"),
           thumbHover: token("--scrollbar-thumb-hover"),
@@ -269,20 +270,30 @@ try {
       `${label}Chrome supports ::-webkit-scrollbar selector`,
     );
     const expectedWidth = parseFloat(res.tokens.width);
+    const expectedMainWidth = parseFloat(res.tokens.mainWidth);
     const borderWidth = parseFloat(res.tokens.borderWidth);
     const visibleThumb = expectedWidth - 2 * borderWidth;
+    const visibleMainThumb = expectedMainWidth - 2 * borderWidth;
     assert(
       expectedWidth > 0 && expectedWidth <= 8,
       `${label}--scrollbar-width must be slim (<= 8px), got ${res.tokens.width}`,
     );
     assert(
+      expectedMainWidth > expectedWidth && expectedMainWidth <= 11,
+      `${label}--scrollbar-width-main must be narrower than classic OS bars yet wider than --scrollbar-width, got ${res.tokens.mainWidth}`,
+    );
+    assert(
       visibleThumb >= 3 && visibleThumb <= 4,
       `${label}visible pill thumb (width - 2*border) must be 3..4px, got ${visibleThumb}px`,
     );
+    assert(
+      visibleMainThumb >= 5 && visibleMainThumb <= 7,
+      `${label}visible main pill thumb (mainWidth - 2*border) must be 5..7px, got ${visibleMainThumb}px`,
+    );
 
-    // Primary panes & nav column
+    // Primary panes & nav column (main pane uses --scrollbar-width-main; nested inserts stay slim)
     expectAxis(res.surfaces, "tree-content", "x", expectedWidth, "auto", label);
-    expectAxis(res.surfaces, "preview-pane", "x", expectedWidth, "auto", label);
+    expectAxis(res.surfaces, "preview-pane", "x", expectedMainWidth, "auto", label);
 
     // Code and text inserts
     expectAxis(res.surfaces, "code-block", "x", expectedWidth, "auto", label);
@@ -340,13 +351,14 @@ try {
   assert.equal(forced.tokens.thumbHover.toLowerCase(), "highlight");
   assert.equal(forced.tokens.thumbBorder.toLowerCase(), "canvas");
   const expectedForcedWidth = parseFloat(forced.tokens.width);
+  const expectedForcedMainWidth = parseFloat(forced.tokens.mainWidth);
   expectAxis(forced.surfaces, "tree-content", "x", expectedForcedWidth, "auto", "[forced] ");
-  expectAxis(forced.surfaces, "preview-pane", "x", expectedForcedWidth, "auto", "[forced] ");
+  expectAxis(forced.surfaces, "preview-pane", "x", expectedForcedMainWidth, "auto", "[forced] ");
   expectAxis(forced.surfaces, "kpress-code", "y", expectedForcedWidth, "auto", "[forced] ");
   expectAxis(forced.surfaces, "kpress-toc-docked", "x", 0, "none", "[forced] ");
 
   process.stdout.write(
-    `scrollbars in Chrome: ok (width=${forced.tokens.width}, border=${forced.tokens.borderWidth}, surfaces=25)\n`,
+    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=25)\n`,
   );
 } finally {
   if (chrome) {

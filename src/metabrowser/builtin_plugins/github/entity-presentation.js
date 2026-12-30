@@ -585,7 +585,14 @@ export function renderCommentTally(host, count, options = {}) {
   }
   const num = doc.createElement("span");
   num.className = "github-comment-count-num";
-  num.textContent = visibleText;
+  if (verbose) {
+    const figure = doc.createElement("span");
+    figure.className = "summary-number";
+    figure.textContent = formatted;
+    num.append(figure, ` ${word}`);
+  } else {
+    num.textContent = formatted;
+  }
   children.push(num);
   host.replaceChildren(...children);
   return true;

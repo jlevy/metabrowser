@@ -25,7 +25,7 @@ import {
   describeFeedRow,
   findActivityKindGroup,
   formatActivityFragment,
-  formatLocalDaySection,
+  formatAgeGroupSection,
   isActivityWindow,
   parseActivityFragment,
   safeHttpUrl,
@@ -383,13 +383,6 @@ function createAssociatedChildRow(mb, doc, childRow, githubContributorsSnapshot)
         })();
   rowEl.append(badgeEl);
 
-  if (desc.entityRef) {
-    const refText = doc.createElement("span");
-    refText.className = "folder-activity-child-entity-ref";
-    refText.textContent = desc.entityRef;
-    rowEl.append(refText);
-  }
-
   if (desc.refPill && desc.refPlacement === "title") {
     rowEl.append(
       createRefChipElement(mb, doc, desc.refPill.name, {
@@ -463,6 +456,13 @@ function createAssociatedChildRow(mb, doc, childRow, githubContributorsSnapshot)
         tip: exactTimestampTip(mb, desc.updatedEpoch),
       }),
     );
+  }
+
+  if (desc.entityRef) {
+    const refText = doc.createElement("span");
+    refText.className = "folder-activity-child-entity-ref";
+    refText.textContent = desc.entityRef;
+    rowEl.append(refText);
   }
 
   li.append(rowEl);
@@ -596,7 +596,9 @@ function ensureFeedObjectViews(mb) {
     iconEl.className = "folder-activity-feed-icon";
     iconEl.setAttribute("aria-hidden", "true");
 
-    // Line 1 (verb-first): [Verb Badge] [Entity Ref] [Clean Title] [Title Ref Chip] [Pill] [into baseRef]
+    // Line 1 (verb-first): [Verb Badge] [Clean Title] [Title Ref Chip] [Pill] [into baseRef]
+    // Trailing column: upper-right `[Entity Ref (#N)]` (bold `--text` matching PR/Issue overview
+    // & nav), lower-right `[Age]` (`mb-uvc1`).
     const badgeEl =
       typeof mb.statusBadge === "function"
         ? mb.statusBadge("", { className: "folder-activity-kind-badge", doc })
@@ -669,14 +671,7 @@ function ensureFeedObjectViews(mb) {
     ageSlot.className = "folder-activity-feed-age";
 
     frame.slots.lead.replaceChildren(iconEl);
-    frame.slots.title.replaceChildren(
-      badgeEl,
-      entityRefEl,
-      titleText,
-      titleRefSlot,
-      pillEl,
-      targetSlot,
-    );
+    frame.slots.title.replaceChildren(badgeEl, titleText, titleRefSlot, pillEl, targetSlot);
     frame.slots.meta.replaceChildren(
       actorSlot,
       metaRefSlot,
@@ -687,7 +682,7 @@ function ensureFeedObjectViews(mb) {
       provenanceEl,
       detailEl,
     );
-    frame.slots.trail.replaceChildren(ageSlot);
+    frame.slots.trail.replaceChildren(entityRefEl, ageSlot);
 
     /** @type {string | null} */
     let activeConversationHref = null;
@@ -763,10 +758,14 @@ function ensureFeedObjectViews(mb) {
       }
 
       if (!desc.hideTitleBesideRef && desc.title) {
-        titleText.textContent = desc.title;
+        if (typeof mb.titleNodes === "function") {
+          titleText.replaceChildren(...mb.titleNodes(desc.title));
+        } else {
+          titleText.textContent = desc.title;
+        }
         titleText.hidden = false;
       } else {
-        titleText.textContent = "";
+        titleText.replaceChildren();
         titleText.hidden = true;
       }
 
@@ -1812,9 +1811,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             activation: "enter",
             ariaLabel: "Repository activity feed",
             sectionOf: (obj) =>
-              formatLocalDaySection(obj, {
+              formatAgeGroupSection(obj, {
                 nowMs: options.nowMs,
-                useUtc: options.useUtcDaySections,
+                windows:
+                  typeof window !== "undefined"
+                    ? (window.METABROWSER_SETTINGS?.RECENT_WINDOW_SECONDS ?? null)
+                    : null,
               }),
             dividerBefore: (obj) => {
               if (!activeSourceHorizon) {

@@ -1032,12 +1032,15 @@
      app via the global rules below. The transparent border with
      `background-clip: content-box` creates visual inset inside the track so
      the visible pill thumb reads narrower than the clickable track footprint
-     (7 px track − 2 × 2 px border = 3 px pill thumb) and blends into any
-     surface without per-container background overrides. */
+     (7 px track − 2 × 2 px border = 3 px pill thumb by default; 10 px track
+     − 2 × 2 px border = 6 px pill thumb on the main `.preview-pane` scroller
+     via `--scrollbar-width-main`, `mb-dcbb`) and blends into any surface
+     without per-container background overrides. */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
   --scrollbar-width: 7px;
+  --scrollbar-width-main: 10px;
   --scrollbar-thumb-border-width: 2px;
   --scrollbar-thumb-radius: var(--radius-pill);
 
@@ -1984,6 +1987,13 @@ body.standalone-page {
   width: var(--scrollbar-width);
   height: var(--scrollbar-width);
   background: transparent;
+}
+/* Main content pane keeps the previous comfortable narrow scrollbar (`--scrollbar-width-main`)
+   without overriding `--scrollbar-width`, so nested inserts inside `.preview-pane` inherit
+   the slim default (`mb-dcbb`). */
+.preview-pane::-webkit-scrollbar {
+  width: var(--scrollbar-width-main);
+  height: var(--scrollbar-width-main);
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -4253,7 +4263,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar: a file that overflows would otherwise be narrowed by
-     --scrollbar-width compared with one that does not, and every line would
+     --scrollbar-width-main compared with one that does not, and every line would
      rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
@@ -5459,6 +5469,13 @@ a.tab-btn {
   background: var(--sidebar-bg);
   transition: box-shadow var(--transition-fast);
 }
+/* Match the right edge of rows inside `.tree-content` (which reserves `--scrollbar-width`
+   via `scrollbar-gutter: stable`) so right-aligned totals in the metadata band align flush
+   with file and folder sizes below while the bottom border still spans the full pane width
+   (`mb-fgca`). */
+.nav-metadata-band > .nav-metadata {
+  padding-inline-end: calc(var(--pane-header-padding-x) + var(--scrollbar-width));
+}
 [data-nav-toolbar][hidden] + .nav-metadata-band {
   display: none;
 }
@@ -5668,22 +5685,28 @@ a.tab-btn {
    It takes the shared tokens, not an .age-* class, because the name is not an age: the
    heading keeps its size, weight, caps, and tracking, and its tally stays muted.
    tests/test_tree_groups.py holds the mapping to the menu's and to the tiers. */
-.tree-section[data-tree-group="age:live"] .tree-section-label {
+.tree-section[data-tree-group="age:live"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:live"] {
   color: var(--file-age-live);
 }
-.tree-section[data-tree-group="age:1h"] .tree-section-label {
+.tree-section[data-tree-group="age:1h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:1h"] {
   color: var(--file-age-min);
 }
-.tree-section[data-tree-group="age:24h"] .tree-section-label {
+.tree-section[data-tree-group="age:24h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:24h"] {
   color: var(--file-age-hr);
 }
-.tree-section[data-tree-group="age:7d"] .tree-section-label {
+.tree-section[data-tree-group="age:7d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:7d"] {
   color: var(--file-age-day);
 }
-.tree-section[data-tree-group="age:30d"] .tree-section-label {
+.tree-section[data-tree-group="age:30d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:30d"] {
   color: var(--file-age-wk);
 }
-.tree-section[data-tree-group="age:older"] .tree-section-label {
+.tree-section[data-tree-group="age:older"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:older"] {
   color: var(--file-age-old);
 }
 /* Regrouping (docs/project/architecture/arch-interface-files.md,
@@ -6021,6 +6044,51 @@ a.tab-btn {
 }
 .view-header-description[hidden] {
   display: none;
+}
+/* Repository homepage URL directly below `.view-header-description` (or below
+   `.view-header-standing` when there is no description), sharing the same vertical gap
+   (`--view-header-standing-gap`) and horizontal reading inset (`mb-uxcv`). */
+.view-header-homepage {
+  margin: var(--view-header-standing-gap) 0 0;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  min-height: var(--ui-row-height);
+  font-size: var(--body-font-size);
+  line-height: var(--ui-row-height);
+}
+.view-header-homepage[hidden] {
+  display: none;
+}
+.view-header-homepage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--link);
+  text-decoration: none;
+  vertical-align: top;
+}
+.view-header-homepage-link:hover {
+  text-decoration: underline;
+}
+.view-header-homepage-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.view-header-homepage-icon {
+  flex: none;
+  margin-inline-end: 0;
+  vertical-align: initial;
+}
+.view-header-homepage-link:hover .view-header-homepage-icon {
+  color: currentColor;
+}
+.view-header-homepage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined
@@ -9190,6 +9258,23 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   animation: tally-pending-pulse 1.6s ease-in-out infinite;
 }
 
+.git-history-skeleton.mb-delayed-loading,
+.git-history-skeleton-more.mb-delayed-loading,
+.git-history-summary .tally-pending.mb-delayed-loading {
+  animation:
+    mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards,
+    tally-pending-pulse 1.6s ease-in-out var(--loading-state-delay) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-history-skeleton.mb-delayed-loading,
+  .git-history-skeleton-more.mb-delayed-loading,
+  .git-history-summary .tally-pending.mb-delayed-loading {
+    animation: mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards;
+    opacity: 0.7;
+  }
+}
+
 .git-history-skeleton-first {
   flex: 0 0 auto;
   margin: 0 12px;
@@ -10322,9 +10407,12 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .mb-object-section-heading {
   padding: 10px var(--content-padding-x) 4px;
+  font-family: var(--font-sans);
   font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
-  color: var(--muted);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -10397,8 +10485,12 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   padding: 2px 6px;
   gap: 5px;
   font-family: var(--font-sans);
+  font-size: var(--body-font-size);
   font-weight: var(--weight-medium);
   line-height: 1.25;
+}
+.mb-object-list--nav-row .mb-object-disclosure--labeled {
+  font-size: var(--nav-font-size);
 }
 .mb-object-disclosure-label {
   text-box: var(--text-box-trim);

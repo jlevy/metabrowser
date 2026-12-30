@@ -24,7 +24,6 @@ import {
   safeHttpsUrl,
   safeHttpUrl,
   safeRelativeHref,
-  UTC_MONTHS,
 } from "./pulse-model.js";
 
 export {
@@ -369,42 +368,48 @@ export function formatActorChipLabel(actorFilter, resolvedName = null) {
 }
 
 /**
- * Group a feed row into a local (or UTC when requested) day section heading (`Today`,
- * `Yesterday`, or `Dec 9, 2026`) for `mb.objects.mountList`'s `sectionOf`.
+ * Canonical age-group bands shared with the Files tab's "Group by age" (`tree_groups.py` /
+ * `RECENT_WINDOW_SECONDS` in `settings.py`; pinned by `tests/test_tree_groups.py`).
+ * Using one band vocabulary and `age:*` id everywhere keeps headings and `--file-age-*`
+ * colorization identical whenever a list groups by age (`mb-9eof`).
+ *
+ * @type {ReadonlyArray<Readonly<{key: string, id: string, label: string, maxSeconds: number | null}>>}
+ */
+export const ACTIVITY_AGE_GROUPS = Object.freeze([
+  Object.freeze({ key: "live", id: "age:live", label: "Live", maxSeconds: 90 }),
+  Object.freeze({ key: "1h", id: "age:1h", label: "Past hour", maxSeconds: 3600 }),
+  Object.freeze({ key: "24h", id: "age:24h", label: "Past day", maxSeconds: 86_400 }),
+  Object.freeze({ key: "7d", id: "age:7d", label: "Past week", maxSeconds: 7 * 86_400 }),
+  Object.freeze({ key: "30d", id: "age:30d", label: "Past month", maxSeconds: 30 * 86_400 }),
+  Object.freeze({ key: "older", id: "age:older", label: "Older", maxSeconds: null }),
+]);
+
+/**
+ * Group a feed row into its canonical age-band section heading (`Live`, `Past hour`,
+ * `Past day`, `Past week`, `Past month`, `Older`) for `mb.objects.mountList`'s `sectionOf`.
+ * Matches `tree_groups.py` and `static/styles.css` `[data-section-id="age:*"]` colorization.
  *
  * @param {{updated_at?: unknown}} object
- * @param {{nowMs?: number, useUtc?: boolean}} [options]
+ * @param {{nowMs?: number, windows?: Record<string, number | null> | null}} [options]
  * @returns {{id: string, label: string, collapsible: false} | null}
  */
-export function formatLocalDaySection(object, options = {}) {
+export function formatAgeGroupSection(object, options = {}) {
   const epoch = parseUtcEpochSeconds(object?.updated_at);
   if (epoch === null) {
     return null;
   }
-  const useUtc = options.useUtc === true;
-  const nowDate = new Date(options.nowMs ?? Date.now());
-  const rowDate = new Date(epoch * 1000);
-
-  const rowYear = useUtc ? rowDate.getUTCFullYear() : rowDate.getFullYear();
-  const rowMonth = useUtc ? rowDate.getUTCMonth() : rowDate.getMonth();
-  const rowDay = useUtc ? rowDate.getUTCDate() : rowDate.getDate();
-
-  const nowYear = useUtc ? nowDate.getUTCFullYear() : nowDate.getFullYear();
-  const nowMonth = useUtc ? nowDate.getUTCMonth() : nowDate.getMonth();
-  const nowDay = useUtc ? nowDate.getUTCDate() : nowDate.getDate();
-
-  const rowMidnightUtc = Date.UTC(rowYear, rowMonth, rowDay);
-  const nowMidnightUtc = Date.UTC(nowYear, nowMonth, nowDay);
-  const dayDiff = Math.round((nowMidnightUtc - rowMidnightUtc) / 86_400_000);
-
-  const id = `${rowYear}-${String(rowMonth + 1).padStart(2, "0")}-${String(rowDay).padStart(2, "0")}`;
-  let label = `${UTC_MONTHS[rowMonth]} ${rowDay}, ${rowYear}`;
-  if (dayDiff === 0) {
-    label = "Today";
-  } else if (dayDiff === 1) {
-    label = "Yesterday";
+  const nowSec = (options.nowMs ?? Date.now()) / 1000;
+  const elapsed = Math.max(0, nowSec - epoch);
+  const windows = options.windows ?? null;
+  for (const group of ACTIVITY_AGE_GROUPS) {
+    const rawLimit =
+      windows && typeof windows[group.key] === "number" ? windows[group.key] : group.maxSeconds;
+    if (rawLimit === null || elapsed < rawLimit) {
+      return { id: group.id, label: group.label, collapsible: false };
+    }
   }
-  return { id, label, collapsible: false };
+  const older = ACTIVITY_AGE_GROUPS[ACTIVITY_AGE_GROUPS.length - 1];
+  return { id: older.id, label: older.label, collapsible: false };
 }
 
 /**

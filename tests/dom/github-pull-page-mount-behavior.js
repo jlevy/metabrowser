@@ -3030,8 +3030,8 @@ async function headerShape(page) {
         [
           "title meta labels branches",
           ...(name in STATUS ? ["status"] : []),
-          // The size line, then the Diff summary under it (docs/design-system.md, "Change
-          // Size Line").
+          // Comments on its own dark-font row above the size line and Diff summary (`mb-2zzb`).
+          "comments",
           "size",
           "summary",
         ].join(" "),
@@ -3043,8 +3043,8 @@ async function headerShape(page) {
   assert.deepEqual(
     new Set(Object.values(shapes)),
     new Set([
-      "title meta labels branches size summary",
-      "title meta labels branches status size summary",
+      "title meta labels branches comments size summary",
+      "title meta labels branches status comments size summary",
     ]),
     JSON.stringify(shapes, null, 2),
   );
@@ -4595,11 +4595,19 @@ async function run() {
     assert.ok(primary.classes.has("github-pull-meta-primary"));
     assert.ok(note.classes.has("github-pull-note"));
     assert.equal(lead.children.length, 2);
-    const [details, ages, agesLinks] = primary.children;
+    const [details, ages] = primary.children;
     assert.ok(details.classes.has("github-pull-meta-details"));
     assert.ok(ages.classes.has("github-pull-quiet") && ages.classes.has("github-pull-ages"));
     assert.ok(ages.textContent.startsWith(" · Opened "));
-    assert.ok(agesLinks.classes.has("github-pull-ages-links"));
+    assert.equal(primary.children.length, 2);
+    const commentsRow = container.querySelector(".github-pull-comments");
+    const sizeRow = container.querySelector(".github-pull-size");
+    assert.ok(commentsRow !== null && sizeRow !== null);
+    assert.equal(
+      commentsRow.parentNode.children.indexOf(commentsRow) + 1,
+      sizeRow.parentNode.children.indexOf(sizeRow),
+    );
+    assert.ok(commentsRow.querySelector(".github-comment-count") !== null);
     // Tier 3 unites the state badge, readiness badge, and GitHub labels in one wrapping list.
     const labelList = labels.children[0];
     assert.ok(labelList.classes.has("github-pull-label-list"));

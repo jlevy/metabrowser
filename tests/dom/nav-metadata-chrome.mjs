@@ -347,6 +347,21 @@ try {
   await waitFor(`document.querySelector(".tree-summary .tree-summary-tracked") !== null`);
   await measure("files");
   await measureRules("files");
+  const tallyRightAlign = await evaluate(`(() => {
+    const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
+    const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
+    if (!summaryBytes || !rowSize) return null;
+    return {
+      summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
+      rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
+    };
+  })()`);
+  check(
+    "files: right-aligned tally totals align flush with tree row sizes below (mb-fgca)",
+    tallyRightAlign !== null &&
+      Math.abs(tallyRightAlign.summaryRight - tallyRightAlign.rowRight) <= 0.5,
+    JSON.stringify(tallyRightAlign),
+  );
   // The line as the inline first paint draws it, before its counts arrive, and as it
   // reads while the index is still being counted: the same words in the same type.
   const stubSummary = (args) =>

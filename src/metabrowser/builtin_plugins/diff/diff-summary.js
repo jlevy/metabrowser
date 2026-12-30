@@ -410,6 +410,42 @@ export function mountSummaryTree(host) {
   }
 
   /**
+   * Cached clipping/scrolling ancestors above *body*, so scroll frames do not walk the
+   * ancestor chain calling `getComputedStyle` on every node.
+   * @type {HTMLElement[] | null}
+   */
+  let cachedClippers = null;
+  /** @type {HTMLElement | null} */
+  let cachedParent = null;
+  /** @type {boolean | undefined} */
+  let cachedConnected;
+
+  /** @returns {HTMLElement[]} */
+  function clippersOf() {
+    if (
+      cachedClippers !== null &&
+      body.parentElement === cachedParent &&
+      body.isConnected === cachedConnected &&
+      cachedClippers.every((node) => node.isConnected !== false)
+    ) {
+      return cachedClippers;
+    }
+    /** @type {HTMLElement[]} */
+    const found = [];
+    for (let node = body.parentElement; node; node = node.parentElement) {
+      if (CLIPS.test(getComputedStyle(node).overflowY ?? "")) {
+        found.push(node);
+      }
+    }
+    if (body.isConnected !== false) {
+      cachedClippers = found;
+      cachedParent = body.parentElement;
+      cachedConnected = body.isConnected;
+    }
+    return found;
+  }
+
+  /**
    * The part of the window the tree can be seen through, in client coordinates: the window,
    * cut by every box above the tree that scrolls or clips, such as the pane the page scrolls.
    * @returns {{top: number, bottom: number}}
@@ -418,12 +454,10 @@ export function mountSummaryTree(host) {
     let top = 0;
     let bottom =
       typeof window.innerHeight === "number" ? window.innerHeight : Number.POSITIVE_INFINITY;
-    for (let node = body.parentElement; node; node = node.parentElement) {
-      if (CLIPS.test(getComputedStyle(node).overflowY ?? "")) {
-        const box = node.getBoundingClientRect();
-        top = Math.max(top, box.top);
-        bottom = Math.min(bottom, box.bottom);
-      }
+    for (const node of clippersOf()) {
+      const box = node.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
     }
     return { top, bottom };
   }
@@ -582,8 +616,12 @@ export function mountSummaryTree(host) {
       onScroll();
     }
   };
+  const onResize = () => {
+    cachedClippers = null;
+    onScroll();
+  };
   document.addEventListener("scroll", onPageScroll, { capture: true, passive: true, signal });
-  window.addEventListener("resize", onScroll, { passive: true, signal });
+  window.addEventListener("resize", onResize, { passive: true, signal });
   const sized = typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null;
   sized?.observe(body);
 
@@ -620,6 +658,8 @@ export function mountSummaryTree(host) {
         window.cancelAnimationFrame(frame);
       }
       drawn.clear();
+      cachedClippers = null;
+      cachedParent = null;
       body.remove();
     },
   });

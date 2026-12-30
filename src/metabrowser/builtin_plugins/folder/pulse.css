@@ -881,10 +881,14 @@ a.pulse-commit-bracket--stack:hover {
   color: var(--badge-merged-text);
 }
 
+/* Entity numbers (`#N`, `Stack #N`) follow the repository's one Pull Request & Issue
+   Number contract: bold `--pull-number-weight` in normal text ink (`--text`), tabular
+   numerals, never muted gray and never prefixed before the title (`mb-uvc1`). */
 .pulse-digest-entity-ref {
   flex: none;
-  color: var(--muted);
-  font-weight: var(--weight-medium);
+  color: var(--text);
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
 }
 

@@ -448,8 +448,10 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
     assert run.returncode == 0, f"Chrome measurement failed:\n{run.stderr}\n{run.stdout}"
     payload = json.loads(run.stdout)
     assert payload["githubShift"]["standingHeightDelta"] <= 0.5
-    assert payload["githubShift"]["tabBarTopDelta"] <= 0.5
-    assert payload["githubShift"]["readmeTopDelta"] <= 0.5
+    assert payload["githubShift"]["tabBarTopUnexpectedDelta"] <= 0.5
+    assert payload["githubShift"]["readmeOffsetDelta"] <= 0.5
+    assert payload["githubShift"]["homepageHasIcon"] is True
+    assert payload["githubShift"]["hasRailHomepage"] is False
     assert payload["contributorShareAlignment"]["wide"]["maxLeftDelta"] <= 0.5
     assert payload["contributorShareAlignment"]["wide"]["maxRightDelta"] <= 0.5
     assert payload["contributorShareAlignment"]["narrow"]["maxLeftDelta"] <= 0.5

@@ -168,6 +168,16 @@
   flex-wrap: nowrap;
 }
 
+.folder-activity-feed-list-host
+  .mb-object-row--wide-row:not(.mb-object-row--compact)
+  .mb-object-slot-trail {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  align-self: stretch;
+  gap: 2px;
+}
+
 .folder-activity-feed-list-host .mb-object-disclosure-row {
   padding: 0 8px 8px calc(8px + var(--icon-glyph) + 10px);
 }
@@ -245,12 +255,19 @@
   color: var(--badge-merged-text);
 }
 
+/* Entity numbers (`#N`, `Stack #N`) follow the repository's one Pull Request & Issue
+   Number contract: bold `--pull-number-weight` in normal text ink (`--text`), tabular
+   numerals, never muted gray and never prefixed before the title (`mb-uvc1`). */
 .folder-activity-entity-ref,
 .folder-activity-child-entity-ref {
   flex: none;
-  color: var(--muted);
-  font-weight: var(--weight-medium);
+  color: var(--text);
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
+}
+.folder-activity-entity-ref[hidden] {
+  display: none;
 }
 
 .folder-activity-feed-title {
@@ -304,7 +321,7 @@
 .folder-activity-comment-tally {
   display: inline-flex;
   flex: none;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
@@ -317,6 +334,7 @@
 
 .folder-activity-comment-tally-icon {
   display: inline-flex;
+  align-self: center;
   align-items: center;
   justify-content: center;
   width: var(--icon-glyph);

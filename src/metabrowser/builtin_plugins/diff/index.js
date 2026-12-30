@@ -1106,20 +1106,29 @@ const diffView = {
       comparison.group ? { group: comparison.group } : {},
     ),
   /**
-   * The modules a diff of this comparison mounts with, for a page whose reader is about to
-   * open it (a pull request's page before Changes): diff-view-file.js and diff-type-filter.js,
-   * which `render` imports on demand and awaits before it draws. Opened with the diff, they
-   * were two local requests after the key, 7 to 25 ms of it the diff's whole wait, serial
-   * with the mount (docs/dev-workflow.md, Asset Loading Tiers). Nothing is read from the
-   * server; each import is the one `render` would make, so it finds the module in hand. A
-   * failure is `render`'s to report when it asks again.
+   * The modules a diff of this comparison or commit revision mounts with, for a page whose
+   * reader is about to open it (a pull request's page before Changes, or the Commits tab
+   * while a commit's comparison is in flight): changed-files-tree, diff-view-file.js (when
+   * the page has file controls), and diff-type-filter.js, which `render` imports on demand
+   * and awaits before it draws. Opened with the diff, they were local requests after the
+   * key, 7 to 25 ms of it the diff's whole wait, serial with the mount
+   * (docs/dev-workflow.md, Asset Loading Tiers). Nothing is read from the server; each import
+   * is the one `render` would make, so it finds the module in hand. A failure is `render`'s
+   * to report when it asks again.
    *
-   * @param {Comparison} comparison
+   * @param {Comparison | {revision: string}} [target]
    * @returns {void}
    */
-  preloadChanges: (comparison) => {
-    viewFileOpener(comparison, undefined).catch(() => {});
-    typeFilterModule(comparisonKey(comparison), undefined)?.catch(() => {});
+  preloadChanges: (target) => {
+    const isComparison = target !== undefined && "left" in target;
+    const comparison = isComparison ? target : undefined;
+    const revision = isComparison ? undefined : target?.revision;
+    const key = isComparison ? comparisonKey(target) : (revision ?? "");
+    void changedFilesTree();
+    void viewFileOpener(comparison, revision).catch(() => {});
+    if (key) {
+      void typeFilterModule(key, undefined)?.catch(() => {});
+    }
   },
   /**
    * A comparison's File type counts, the route's `view=types` answer at the address

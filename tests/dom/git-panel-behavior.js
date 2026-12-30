@@ -1778,7 +1778,8 @@ async function run() {
         pendingLine.children.length === 1 &&
         pendingLine.children[0] === pendingCount &&
         pendingCount.children.length === 1 &&
-        pendingCount.children[0].classNames.has("tally-pending"),
+        pendingCount.children[0].classNames.has("tally-pending") &&
+        pendingCount.children[0].classNames.has("mb-delayed-loading"),
     );
     fresh.summary = { commitCount: 2, firstCommitAt: null };
     internals.setStateForTests(fresh);
@@ -1885,11 +1886,16 @@ async function run() {
     assertEqual("virtual panel: scrolled window remains bounded", rows.length, 3);
     assertEqual("virtual panel: scrolled window advances ordinals", rows[0].dataset.ordinal, "2");
 
-    // WebKit can clamp the outer scroller to 0 during replaceChildren unless height is
-    // held and scrollTop is restored. Verify both the min-height hold and scrollTop restore.
+    // WebKit can clamp the outer scroller to 0 during window DOM updates unless height is
+    // held and scrollTop is restored. Verify both the min-height hold and scrollTop restore
+    // on recycled in-place window updates and on full list replaceChildren rebuilds.
     const list = container.querySelector(".git-graph-list");
+    const windowHost = list.querySelector(".git-history-window");
     const origReplaceChildren = list.replaceChildren.bind(list);
+    const origInsertBefore = windowHost.insertBefore.bind(windowHost);
     let replaceCalls = 0;
+    let insertCalls = 0;
+    let minHeightDuringRecycle = "";
     let minHeightDuringReplace = "";
     list.replaceChildren = (...nodes) => {
       replaceCalls += 1;
@@ -1897,12 +1903,39 @@ async function run() {
       container.scrollTop = 0;
       return origReplaceChildren(...nodes);
     };
+    windowHost.insertBefore = (child, before) => {
+      insertCalls += 1;
+      minHeightDuringRecycle = list.style.minHeight || "";
+      container.scrollTop = 0;
+      return origInsertBefore(child, before);
+    };
     try {
       container.scrollTop = 22;
       internals.renderVirtualRows();
-      assertEqual("virtual panel: scrolling into a new range replaces children", replaceCalls, 1);
+      assertEqual(
+        "virtual panel: scrolling into a new range recycles host without replacing list",
+        replaceCalls,
+        0,
+      );
+      assertTrue("virtual panel: scrolling into a new range inserts entered rows", insertCalls > 0);
       assertTrue(
-        "virtual panel: holds a non-zero min-height while replacing window children",
+        "virtual panel: holds a non-zero min-height while recycling window children",
+        Number.parseFloat(minHeightDuringRecycle) > 0,
+      );
+      assertEqual(
+        "virtual panel: restores scroller scrollTop when window mutation clamps it",
+        container.scrollTop,
+        22,
+      );
+      origReplaceChildren();
+      internals.renderVirtualRows(true);
+      assertEqual(
+        "virtual panel: rebuilding detached parts calls replaceChildren",
+        replaceCalls,
+        1,
+      );
+      assertTrue(
+        "virtual panel: holds a non-zero min-height while replacing list children",
         Number.parseFloat(minHeightDuringReplace) > 0,
       );
       assertEqual(
@@ -1911,9 +1944,10 @@ async function run() {
         22,
       );
     } finally {
+      windowHost.insertBefore = origInsertBefore;
       list.replaceChildren = origReplaceChildren;
       container.scrollTop = 66;
-      internals.renderVirtualRows();
+      internals.renderVirtualRows(true);
     }
 
     rows = container.querySelectorAll(".git-graph-row");
@@ -3979,13 +4013,24 @@ async function run() {
       });
       const releaseRepo = holdRepo(repoAt(SHA_E));
       filesRow.focus();
-      const routesBefore = replacedRoutes.length;
+      // The landing selects the cached newest immediately without blocking on HEAD; when
+      // the background HEAD check later reports that HEAD moved, the panel supersedes the
+      // walk and lands on the new newest commit.
       const landing = clickCommitsTab();
       await settle();
+      assertEqual(
+        "read: the cached newest opens immediately",
+        internals.stateForTests().selectedId,
+        SHA_D,
+      );
+      assertEqual(
+        "read: the cached newest address lands before HEAD answers",
+        replacedRoutes.at(-1),
+        `/commit/${SHA_D}`,
+      );
       // The reader scrolls, and the old walk's next page settles while HEAD is read.
       assertTrue("read: the old walk's next page loads", await internals.loadNextPage(false));
       await settle();
-      assertEqual("read: the landing waits for HEAD", replacedRoutes.length, routesBefore);
       releaseRepo();
       await landing;
       await settle();
@@ -4037,15 +4082,14 @@ async function run() {
       assertTrue("unmoved: the next page loads", await page);
       await landing;
       await settle();
-      assertEqual(
-        "unmoved: the landing waits for the panel's read",
-        replacedRoutes.length,
-        routesBefore,
+      assertTrue(
+        "unmoved: the landing opens the cached newest without waiting for HEAD",
+        replacedRoutes.length > routesBefore && replacedRoutes.at(-1) === `/commit/${SHA_D}`,
       );
       releaseRepo();
       await settle();
       assertEqual(
-        "unmoved: the read answers the landing",
+        "unmoved: the cached newest stays selected after HEAD confirms",
         internals.stateForTests().selectedId,
         SHA_D,
       );
@@ -4091,15 +4135,14 @@ async function run() {
       assertTrue("no answer: the next page loads", await page);
       await landing;
       await settle();
-      assertEqual(
-        "no answer: the landing waits for the panel's read",
-        replacedRoutes.length,
-        routesBefore,
+      assertTrue(
+        "no answer: the landing opens the cached newest without waiting for HEAD",
+        replacedRoutes.length > routesBefore && replacedRoutes.at(-1) === `/commit/${SHA_D}`,
       );
       releaseRepo();
       await settle();
       assertEqual(
-        "no answer: the walk answers the landing",
+        "no answer: the walk keeps the newest selected",
         internals.stateForTests().selectedId,
         SHA_D,
       );
@@ -4234,9 +4277,8 @@ async function run() {
         SHA_E,
       );
       assertTrue(
-        "moved, page loading: only its address replaces the entry",
-        replacedRoutes.length > routesBefore &&
-          replacedRoutes.slice(routesBefore).every((route) => route === `/commit/${SHA_E}`),
+        "moved, page loading: the new newest address replaces the entry",
+        replacedRoutes.length > routesBefore && replacedRoutes.at(-1) === `/commit/${SHA_E}`,
       );
       assertEqual(
         "moved, page loading: the walk is the new one",
@@ -4612,6 +4654,8 @@ async function run() {
         "replaced: the row shows the selection",
         replacedRow?.classList.contains("selected") === true,
       );
+      // Force the list DOM to rebuild so the original row is detached while selectCommit awaits.
+      container.querySelector(".git-graph-list")?.replaceChildren();
       internals.renderPanel();
       assertTrue("replaced: the render replaced the row", rowAt(1) !== replacedRow);
       releaseDetail();
@@ -6758,6 +6802,402 @@ async function run() {
     internals.teardown();
   }
 
+  // ── First Commits open reuses init()'s repoInfo and runs refs/log/summary in parallel ──
+  {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const HEAD_SHA = "e1".repeat(20);
+    const PREV_SHA = "e2".repeat(20);
+    internals.teardown();
+    responses.clear();
+    let releaseRefs = () => {};
+    const refsHeld = new Promise((resolve) => {
+      releaseRefs = resolve;
+    });
+    let refsAsked = false;
+    let logAsked = false;
+    let summaryAsked = false;
+    responses.set("/api/git/repo", {
+      is_repo: true,
+      root: "",
+      head: { ref: "refs/heads/main", revision: HEAD_SHA, detached: false, unborn: false },
+    });
+    responses.set("/api/git/refs", async () => {
+      refsAsked = true;
+      await refsHeld;
+      return {
+        is_repo: true,
+        refs: [{ id: "refs/heads/other", name: "other", kind: "branch", is_head: true }],
+      };
+    });
+    responses.set("/api/git/log", () => {
+      logAsked = true;
+      return historyPage(
+        0,
+        [
+          commit(HEAD_SHA, [PREV_SHA], "parallel head", [
+            { id: "refs/heads/other", name: "other", kind: "branch", is_head: true },
+          ]),
+          commit(PREV_SHA, [], "parallel prev"),
+        ],
+        2,
+        HEAD_SHA,
+      );
+    });
+    responses.set("/api/git/summary", () => {
+      summaryAsked = true;
+      return { is_repo: true, commit_count: 2, first_commit_at: 1700000000 };
+    });
+    const repoCountBeforeInit = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/repo"),
+    ).length;
+    await panel.init();
+    const repoCountAfterInit = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/repo"),
+    ).length;
+    assertEqual(
+      "parallel: init reads /api/git/repo once",
+      repoCountAfterInit,
+      repoCountBeforeInit + 1,
+    );
+    registeredPanel.onShow();
+    await tick();
+    await tick();
+    const repoCountAfterFirstShow = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/repo"),
+    ).length;
+    assertEqual(
+      "parallel: first show reuses init() repoInfo without duplicate /api/git/repo",
+      repoCountAfterFirstShow,
+      repoCountAfterInit,
+    );
+    assertTrue(
+      "parallel: refs, log, and summary all launch in parallel",
+      refsAsked && logAsked && summaryAsked,
+    );
+    assertEqual(
+      "parallel: log rows paint before refs resolves",
+      document.getElementById("tab-git").querySelectorAll(".git-graph-row").length,
+      2,
+    );
+    const rowBeforeLateRefs = document
+      .getElementById("tab-git")
+      .querySelector('.git-graph-row[data-ordinal="0"]');
+    releaseRefs();
+    await tick();
+    await tick();
+    const rowAfterLateRefs = document
+      .getElementById("tab-git")
+      .querySelector('.git-graph-row[data-ordinal="0"]');
+    assertTrue(
+      "parallel: late refs with changed refColors repaints mounted rows",
+      rowAfterLateRefs !== null && rowAfterLateRefs !== rowBeforeLateRefs,
+    );
+    // Explicit Refresh still forces a fresh /api/git/repo read.
+    const repoCountBeforeRefresh = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/repo"),
+    ).length;
+    await panel.refresh();
+    const repoCountAfterRefresh = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/repo"),
+    ).length;
+    assertEqual(
+      "parallel: explicit refresh forces a fresh /api/git/repo",
+      repoCountAfterRefresh,
+      repoCountBeforeRefresh + 1,
+    );
+    internals.teardown();
+  }
+
+  // ── Diff sub-modules preload in parallel with comparison ───
+  {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const PRELOAD_SHA = "e3".repeat(20);
+    const preloadedTargets = [];
+    const originalGetRegisteredView = sandbox.metabrowser.getRegisteredView;
+    const originalComparisonResponder = comparisonResponder;
+    let releaseComp = () => {};
+    comparisonResponder = () =>
+      new Promise((resolve) => {
+        releaseComp = () => resolve({ comparison_id: PRELOAD_SHA });
+      });
+    sandbox.metabrowser.getRegisteredView = (kind, view) => {
+      const base = originalGetRegisteredView(kind, view);
+      if (!base) {
+        return null;
+      }
+      return {
+        ...base,
+        preloadChanges: (target) => preloadedTargets.push(target),
+      };
+    };
+    const prep = internals.beginDiffPreparation(PRELOAD_SHA, null);
+    await prep.assets;
+    await tick();
+    assertEqual("diff preload: sub-modules preload before comparison finishes", preloadedTargets, [
+      { revision: PRELOAD_SHA },
+    ]);
+    releaseComp();
+    await prep.comparison;
+    sandbox.metabrowser.getRegisteredView = originalGetRegisteredView;
+    comparisonResponder = originalComparisonResponder;
+  }
+
+  // ── Client idle warm-up via sdk.whenIdle + H131 transient failure retry ──
+  {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const WARM_SHA = "e4".repeat(20);
+    const WARM_PREV = "e5".repeat(20);
+    const container = document.getElementById("tab-git");
+    container.style.display = "none";
+    const scheduledIdle = [];
+    let canceledIdle = 0;
+    sandbox.metabrowser.whenIdle = (callback, options) => {
+      const entry = { callback, options, canceled: false };
+      scheduledIdle.push(entry);
+      return () => {
+        if (!entry.canceled) {
+          entry.canceled = true;
+          canceledIdle += 1;
+        }
+      };
+    };
+    responses.clear();
+    responses.set("/api/git/repo", {
+      is_repo: true,
+      root: "",
+      head: { ref: "refs/heads/main", revision: WARM_SHA, detached: false, unborn: false },
+    });
+    responses.set("/api/git/refs", {
+      is_repo: true,
+      refs: [{ id: "refs/heads/main", name: "main", kind: "branch", is_head: true }],
+    });
+    responses.set("/api/git/summary", {
+      is_repo: true,
+      commit_count: 2,
+      first_commit_at: 1700000000,
+    });
+    responses.set("/api/git/log", () =>
+      historyPage(
+        0,
+        [commit(WARM_SHA, [WARM_PREV], "warmed head"), commit(WARM_PREV, [], "warmed prev")],
+        2,
+        WARM_SHA,
+      ),
+    );
+    responses.set(`/api/git/commit/${WARM_SHA}`, {
+      is_repo: true,
+      commit: commit(WARM_SHA, [WARM_PREV], "warmed head"),
+      body: "",
+      stats: { files_changed: 1, additions: 1, deletions: 0 },
+      files: [],
+      files_truncated: false,
+    });
+
+    // H131 transient failure retry: idle warmup hits a transient diff-asset failure; a
+    // subsequent real click must retry ensureKindAssets("diff") and succeed cleanly.
+    const originalEnsureKindAssets = sandbox.metabrowser.ensureKindAssets;
+    let diffAssetAttempts = 0;
+    sandbox.metabrowser.ensureKindAssets = async (kind) => {
+      diffAssetAttempts += 1;
+      if (diffAssetAttempts === 1) {
+        throw new Error("transient network error");
+      }
+      return originalEnsureKindAssets(kind);
+    };
+    await panel.init();
+    assertEqual("idle warmup: scheduled via sdk.whenIdle", scheduledIdle.length, 1);
+    assertEqual("idle warmup: uses 2000ms timeout", scheduledIdle[0].options, { timeout: 2000 });
+    const logBeforeIdle = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/log"),
+    ).length;
+    const sizeBeforeIdle = sizeRequests.length;
+    scheduledIdle[0].callback();
+    await tick();
+    await tick();
+    const logAfterIdle = fetchRequests.filter((r) =>
+      String(r.url).startsWith("/api/git/log"),
+    ).length;
+    assertEqual("idle warmup: warmed page 0 while hidden", logAfterIdle, logBeforeIdle + 1);
+    assertEqual(
+      "idle warmup: warmed summary while hidden",
+      internals.stateForTests().summary?.commitCount,
+      2,
+    );
+    assertTrue(
+      "idle warmup: warmed HEAD commit size while hidden",
+      sizeRequests.slice(sizeBeforeIdle).includes(WARM_SHA),
+    );
+    assertEqual("idle warmup H131: attempted diff assets once during idle", diffAssetAttempts, 1);
+
+    // Now open Commits and select WARM_SHA: rows mount immediately without re-fetching log,
+    // and selectCommit retries diff assets cleanly after the transient idle failure.
+    container.style.display = "";
+    registeredPanel.onShow();
+    await tick();
+    await tick();
+    assertEqual(
+      "idle warmup: opening Commits paints warmed rows with no extra /api/git/log",
+      fetchRequests.filter((r) => String(r.url).startsWith("/api/git/log")).length,
+      logAfterIdle,
+    );
+    assertEqual(
+      "idle warmup: warmed rows mounted in DOM",
+      container.querySelectorAll(".git-graph-row").length,
+      2,
+    );
+    await internals.selectCommit(WARM_SHA);
+    assertEqual(
+      "idle warmup H131: real click retries diff assets cleanly after transient failure",
+      diffAssetAttempts,
+      2,
+    );
+
+    // Opening Commits before idle fires cancels the pending idle callback.
+    internals.teardown();
+    container.style.display = "none";
+    const canceledBefore = canceledIdle;
+    await panel.init();
+    assertEqual("idle cancel: scheduled on new init", scheduledIdle.length, 2);
+    container.style.display = "";
+    registeredPanel.onShow();
+    await tick();
+    assertEqual(
+      "idle cancel: opening Commits cancels pending idle work",
+      canceledIdle,
+      canceledBefore + 1,
+    );
+
+    sandbox.metabrowser.ensureKindAssets = originalEnsureKindAssets;
+    delete sandbox.metabrowser.whenIdle;
+    delete container.style.display;
+    internals.teardown();
+  }
+
+  // ── onTreeScroll rAF throttling + commit row DOM recycling ──
+  {
+    const container = document.getElementById("tab-git");
+    const scroller = document.register("tree-content", document.createElement("div"));
+    const total = 10;
+    const revisions = Array.from({ length: total }, (_v, i) =>
+      (i + 9500).toString(16).padStart(40, "0"),
+    );
+    const commits = revisions.map((rev, i) =>
+      commit(rev, i + 1 < total ? [revisions[i + 1]] : [], `scroll row ${i}`),
+    );
+    responses.clear();
+    responses.set("/api/git/repo", {
+      is_repo: true,
+      root: "",
+      head: { ref: "refs/heads/main", revision: revisions[0], detached: false, unborn: false },
+    });
+    responses.set("/api/git/refs", { is_repo: true, refs: [] });
+    responses.set("/api/git/summary", { is_repo: true, commit_count: total });
+    responses.set("/api/git/log", () => historyPage(0, commits, total, revisions[0]));
+
+    const rafQueue = [];
+    let rafId = 0;
+    const canceledRafIds = [];
+    const previousRaf = sandbox.requestAnimationFrame;
+    const previousCancelRaf = sandbox.cancelAnimationFrame;
+    sandbox.requestAnimationFrame = (cb) => {
+      rafId += 1;
+      rafQueue.push({ id: rafId, cb });
+      return rafId;
+    };
+    sandbox.cancelAnimationFrame = (id) => {
+      canceledRafIds.push(id);
+      const index = rafQueue.findIndex((item) => item.id === id);
+      if (index >= 0) {
+        rafQueue.splice(index, 1);
+      }
+    };
+
+    const rowReleases = [];
+    const originalMountRefMenus = sandbox.metabrowser.mountRefMenus;
+    sandbox.metabrowser.mountRefMenus = (rowEl, itemEl) => {
+      const release = originalMountRefMenus(rowEl, itemEl);
+      const rev = rowEl.dataset.revision;
+      return () => {
+        rowReleases.push(rev);
+        release();
+      };
+    };
+
+    await panel.init();
+    scroller.clientHeight = 44; // 2 visible rows (+1 overscan = 3 rows initially)
+    scroller.scrollTop = 0;
+    const st = internals.emptyState();
+    st.headRevision = revisions[0];
+    st.headRef = "refs/heads/main";
+    st.pageCache.put({
+      page: 0,
+      startOrdinal: 0,
+      commits,
+      checkpoint: {
+        version: 1,
+        priorSwimlanes: [],
+        colorIndex: -1,
+        headRevision: revisions[0],
+        scopeFingerprint: "scroll-scope",
+      },
+      pageCursor: "page-0",
+      nextCursor: null,
+      previousCursor: null,
+    });
+    st.rowCount = total;
+    st.virtualWindow.setRowCount(total);
+    st.scopeFingerprint = "scroll-scope";
+    internals.setStateForTests(st);
+    internals.renderPanel();
+
+    const rowByOrdinal = (ord) => container.querySelector(`.git-graph-row[data-ordinal="${ord}"]`);
+    const before0 = rowByOrdinal(0);
+    const before1 = rowByOrdinal(1);
+    const before2 = rowByOrdinal(2);
+    assertTrue(
+      "scroll recycle: initial window mounts rows 0..2",
+      Boolean(before0 && before1 && before2),
+    );
+
+    // Rapid scroll events within one frame coalesce into a single rAF callback.
+    scroller.scrollTop = 10;
+    scroller.dispatch("scroll");
+    scroller.scrollTop = 22;
+    scroller.dispatch("scroll");
+    scroller.scrollTop = 22;
+    scroller.dispatch("scroll");
+    assertEqual("scroll rAF: multiple scroll events schedule one frame", rafQueue.length, 1);
+
+    // Flush the frame: window shifts from [0, 3) to [1, 4) — rows 1 and 2 must be recycled in place!
+    const releasesBeforeShift = rowReleases.length;
+    rafQueue.shift().cb();
+    assertEqual("scroll recycle: exited row 0 was removed", rowByOrdinal(0), null);
+    assertTrue("scroll recycle: row 1 kept its exact DOM node", rowByOrdinal(1) === before1);
+    assertTrue("scroll recycle: row 2 kept its exact DOM node", rowByOrdinal(2) === before2);
+    assertTrue("scroll recycle: newly entered row 3 mounted", rowByOrdinal(3) !== null);
+    assertEqual(
+      "scroll recycle: only exited row 0 released its copy controls",
+      rowReleases.slice(releasesBeforeShift),
+      [revisions[0]],
+    );
+
+    // Teardown cancels any pending rAF cleanly.
+    scroller.scrollTop = 66;
+    scroller.dispatch("scroll");
+    assertEqual("scroll rAF: pending frame queued before teardown", rafQueue.length, 1);
+    const pendingId = rafQueue[0].id;
+    internals.teardown();
+    assertTrue("scroll rAF: teardown cancels pending frame", canceledRafIds.includes(pendingId));
+
+    sandbox.metabrowser.mountRefMenus = originalMountRefMenus;
+    sandbox.requestAnimationFrame = previousRaf;
+    sandbox.cancelAnimationFrame = previousCancelRaf;
+    document.byId.delete("tree-content");
+    scroller.remove();
+    delete container.clientHeight;
+    container.scrollTop = 0;
+  }
+
   // Offline GitHub contributor identity enrichment via `commit.author.contributor_id`
   // (`mb-1flp`): strictly offline read-only `GET /api/plugin/github/contributors` (zero
   // `POST` refresh calls, zero requests on non-GitHub repos, zero raw email leakage, and
@@ -7541,6 +7981,205 @@ async function run() {
       },
     );
     internals.teardown();
+  }
+
+  // ── B5: Page swimlanes cached across scroll ticks & .git-graph-more preserved ──
+  {
+    const pageCommits = Array.from({ length: 40 }, (_, i) => {
+      const id = i.toString(16).padStart(40, "a");
+      const parent = i + 1 < 40 ? [(i + 1).toString(16).padStart(40, "a")] : [];
+      return commit(id, parent, `commit ${i}`);
+    });
+    const nextState = internals.emptyState();
+    nextState.headRevision = pageCommits[0].id;
+    internals.setStateForTests(nextState);
+    internals.appendPage(pageCommits, "page:1", {
+      is_repo: true,
+      page: 0,
+      commits: pageCommits,
+      cursor: "page:1",
+      has_more: true,
+      page_cursor: "b5:0",
+      previous_cursor: null,
+      scope: "all",
+      scope_refs: [],
+      scope_fingerprint: "b5-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: pageCommits[0].id,
+        scope_fingerprint: "b5-fp",
+      },
+    });
+    let swimlaneCalls = 0;
+    const realGraph = sandbox.MetabrowserGitGraph;
+    sandbox.MetabrowserGitGraph = Object.freeze({
+      ...realGraph,
+      computeSwimlanes: (...args) => {
+        swimlaneCalls += 1;
+        return realGraph.computeSwimlanes(...args);
+      },
+    });
+    try {
+      const tabGit = document.getElementById("tab-git");
+      const origClientHeight = tabGit.clientHeight;
+      tabGit.clientHeight = 200;
+      nextState.loading = true;
+      nextState.loadingPage = nextState.nextPageNumber;
+      internals.renderPanel();
+      const list = tabGit.querySelector(".git-graph-list");
+      const moreBefore = list?.querySelector(".git-graph-more");
+      for (let scroll = 80; scroll <= 400; scroll += 80) {
+        tabGit.scrollTop = scroll;
+        internals.renderVirtualRows();
+      }
+      const moreAfter = list?.querySelector(".git-graph-more");
+      assertEqual(
+        "B5: scrolling through a cached page computes swimlanes once and keeps .git-graph-more node",
+        { swimlaneCalls, sameMoreNode: Boolean(moreBefore && moreBefore === moreAfter) },
+        { swimlaneCalls: 1, sameMoreNode: true },
+      );
+      tabGit.clientHeight = origClientHeight;
+    } finally {
+      sandbox.MetabrowserGitGraph = realGraph;
+      internals.teardown();
+    }
+  }
+
+  // ── A7: appendPage bumps refColorsVersion when later page changes compacted ref labels ──
+  {
+    const refA = "feature/alpha/shared";
+    const refB = "feature/beta/shared";
+    const prevCompact = sandbox.metabrowser.compactRefLabels;
+    // Simulate disambiguating compaction: alone -> "shared", with colliding tail -> "<parent>/shared".
+    sandbox.metabrowser.compactRefLabels = (labels) => {
+      const list = Array.from(labels);
+      const out = new Map();
+      const tailCounts = new Map();
+      for (const name of list) {
+        const tail = name.split("/").at(-1);
+        tailCounts.set(tail, (tailCounts.get(tail) ?? 0) + 1);
+      }
+      for (const name of list) {
+        const parts = name.split("/");
+        const tail = parts.at(-1);
+        out.set(name, (tailCounts.get(tail) ?? 0) > 1 ? parts.slice(-2).join("/") : tail);
+      }
+      return out;
+    };
+    try {
+      const c1 = commit(SHA_A, [SHA_B], "first", [
+        { id: `refs/heads/${refA}`, name: refA, kind: "branch", is_head: true },
+      ]);
+      const c2 = commit(SHA_B, [], "second", [
+        { id: `refs/heads/${refB}`, name: refB, kind: "branch", is_head: false },
+      ]);
+      const nextState = internals.emptyState();
+      nextState.headRevision = SHA_A;
+      internals.setStateForTests(nextState);
+      internals.appendPage([c1], "p1", {
+        is_repo: true,
+        page: 0,
+        commits: [c1],
+        cursor: "p1",
+        has_more: true,
+        page_cursor: "a7:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a7-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_A,
+          scope_fingerprint: "a7-fp",
+        },
+      });
+      internals.renderPanel();
+      const tabGit = document.getElementById("tab-git");
+      const refsHtmlBefore =
+        tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_A}"] .git-graph-refs`)
+          ?.innerHTML ?? "";
+      internals.appendPage([c2], null, {
+        is_repo: true,
+        page: 1,
+        commits: [c2],
+        cursor: null,
+        has_more: false,
+        page_cursor: "a7:1",
+        previous_cursor: "a7:0",
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a7-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [{ id: SHA_B, color: "var(--git-ref-head)" }],
+          color_index: 0,
+          head_revision: SHA_A,
+          scope_fingerprint: "a7-fp",
+        },
+      });
+      internals.renderPanel();
+      const refsHtmlAfter =
+        tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_A}"] .git-graph-refs`)
+          ?.innerHTML ?? "";
+      assertEqual(
+        "A7: recycled row refreshes compacted ref badge when later page introduces disambiguating ref",
+        {
+          changed: refsHtmlBefore !== refsHtmlAfter,
+          beforeHasShort: refsHtmlBefore.includes(">shared<"),
+          afterHasDisambiguated: refsHtmlAfter.includes(">alpha/shared<"),
+        },
+        { changed: true, beforeHasShort: true, afterHasDisambiguated: true },
+      );
+    } finally {
+      if (prevCompact === undefined) {
+        delete sandbox.metabrowser.compactRefLabels;
+      } else {
+        sandbox.metabrowser.compactRefLabels = prevCompact;
+      }
+      internals.teardown();
+    }
+  }
+
+  // ── D3: steady-state scroll skips full-subtree querySelector(".git-graph-more") ──
+  {
+    const commits = Array.from({ length: 80 }, (_, idx) => {
+      const id = idx.toString(16).padStart(40, "c");
+      const next = idx + 1 < 80 ? [(idx + 1).toString(16).padStart(40, "c")] : [];
+      return commit(id, next, `commit ${idx}`);
+    });
+    const nextState = internals.emptyState();
+    nextState.headRevision = commits[0].id;
+    internals.setStateForTests(nextState);
+    appendTestPage(commits, null);
+    internals.renderPanel();
+    const list = document.getElementById("tab-git")?.querySelector(".git-graph-list");
+    let queryCalls = 0;
+    const origQuerySelector = list.querySelector.bind(list);
+    list.querySelector = (selector) => {
+      if (selector === ".git-graph-more") {
+        queryCalls += 1;
+      }
+      return origQuerySelector(selector);
+    };
+    try {
+      const scroller = document.getElementById("tab-git");
+      scroller.scrollTop = 480;
+      internals.renderVirtualRows();
+      scroller.scrollTop = 960;
+      internals.renderVirtualRows();
+      assertEqual(
+        "D3: steady-state scroll does not call list.querySelector('.git-graph-more')",
+        queryCalls,
+        0,
+      );
+    } finally {
+      list.querySelector = origQuerySelector;
+      internals.teardown();
+    }
   }
 
   if (failures.length > 0) {

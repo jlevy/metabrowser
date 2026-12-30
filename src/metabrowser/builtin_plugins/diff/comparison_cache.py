@@ -127,6 +127,7 @@ class ComparisonCache:
         self._max_body_entry_bytes = max_body_entry_bytes
         self._manifests: OrderedDict[tuple[str, ...], ResolvedManifest] = OrderedDict()
         self._bodies: OrderedDict[tuple[str, ...], bytes] = OrderedDict()
+        self._compressed_keys: set[tuple[str, ...]] = set()
         self._body_bytes = 0
         self._body_generation = object()
         self._computing: dict[tuple[str, ...], asyncio.Task[ResolvedManifest]] = {}
@@ -187,20 +188,41 @@ class ComparisonCache:
             self._bodies.move_to_end(key)
         return kept
 
+    def body_entry(self, key: tuple[str, ...]) -> tuple[bytes, bool] | None:
+        """One kept answer as ``(bytes, is_gzip)``, or None."""
+        kept = self.body(key)
+        if kept is None:
+            return None
+        return kept, key in self._compressed_keys
+
     def body_generation(self) -> object:
         """Capture before asynchronous work; invalidation retires all older body writers."""
         return self._body_generation
 
-    def remember_body(self, key: tuple[str, ...], body: bytes, *, generation: object) -> None:
+    def remember_body(
+        self,
+        key: tuple[str, ...],
+        body: bytes,
+        *,
+        generation: object,
+        compressed: bool = True,
+        replace_only: bool = False,
+    ) -> None:
         if generation is not self._body_generation or len(body) > self._max_body_entry_bytes:
+            return
+        if replace_only and key not in self._bodies:
             return
         replaced = self._bodies.pop(key, None)
         if replaced is not None:
             self._body_bytes -= len(replaced)
+            self._compressed_keys.discard(key)
         self._bodies[key] = body
+        if compressed:
+            self._compressed_keys.add(key)
         self._body_bytes += len(body)
         while self._body_bytes > self._max_body_bytes:
-            _, oldest = self._bodies.popitem(last=False)
+            oldest_key, oldest = self._bodies.popitem(last=False)
+            self._compressed_keys.discard(oldest_key)
             self._body_bytes -= len(oldest)
 
     def invalidate(self, key: tuple[str, ...]) -> None:
@@ -213,6 +235,21 @@ class ComparisonCache:
         self._computing.pop(key, None)
         for body_key in tuple(self._bodies):
             if body_key[: len(key)] == key:
+                self._compressed_keys.discard(body_key)
+                self._body_bytes -= len(self._bodies.pop(body_key))
+
+    def clear_folder_entries(self) -> None:
+        """Drop all local-folder comparison entries on a served-root switch."""
+        self._body_generation = object()
+        for key in tuple(self._manifests):
+            if len(key) >= 2 and key[1].startswith("folder-"):
+                self._manifests.pop(key, None)
+        for key in tuple(self._computing):
+            if len(key) >= 2 and key[1].startswith("folder-"):
+                self._computing.pop(key, None)
+        for body_key in tuple(self._bodies):
+            if len(body_key) >= 2 and body_key[1].startswith("folder-"):
+                self._compressed_keys.discard(body_key)
                 self._body_bytes -= len(self._bodies.pop(body_key))
 
     def sizes(self) -> dict[str, int]:

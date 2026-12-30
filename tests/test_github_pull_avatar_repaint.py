@@ -41,16 +41,15 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "step": "Conversation",
                 "header": "first",
                 "rebuilt": "first",
-                # The 5-tier header (`mb-v5u3`): Tier 1 title row (5 nodes + empty counterpart
-                # corner), Tier 2 meta row (lead -> primary [details (identity 4 + action 1) +
-                # ages (2) + links (comment anchor 5)] + note (4) + stack slot & strut (3)),
-                # Tier 3 unified badges & labels row (label list + state slot & badge + readiness
-                # slot, link, badge, glyph box & svg + label chip), Tier 4 branches row (merge
-                # refs 8; Browse code absent on this record), hidden status row (2), Tier 5 size
-                # row (3) and Diff summary row (3). Compared to the prior 6-row layout (62):
-                # -1 removed `.github-pull-opened`, -1 removed `.github-pull-quiet` wrapper,
-                # -2 removed hidden compact readiness icon + svg, +1 `.github-pull-meta-primary`.
-                "built": 59,
+                # The 5-tier header (`mb-v5u3`, `mb-2zzb`): Tier 1 title row (5 nodes + empty
+                # counterpart corner), Tier 2 meta row (lead -> primary [details (identity 4 +
+                # action 1) + ages (2) + empty links span (1)] + note (4) + stack slot & strut
+                # (3)), Tier 3 unified badges & labels row (label list + state slot & badge +
+                # readiness slot, link, badge, glyph box & svg + label chip), Tier 4 branches
+                # row (merge refs 8; Browse code absent on this record), hidden status row (2),
+                # dedicated comments row (1 wrapper + 4 comment anchor nodes), Tier 5 size row
+                # (3) and Diff summary row (3). Compared to 59 before `mb-2zzb`: +1 `.github-pull-comments`.
+                "built": 60,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 7},
                 "shown": 8,
@@ -132,9 +131,10 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                     "action",
                     "opened row",
                 ],
-                # Rebuilt: title (5) + state badge (1) + identity (4) + action (1) + ages (3)
-                # + comment anchor links span (5) = 19 (no wrapper div; Browse code stays on Tier 4).
-                "built": 19,
+                # Rebuilt: title (5) + state badge (1) + identity (4) + action (1) + ages (3) = 14.
+                # The comment anchor lives in its own keyed `.github-pull-comments` row (`mb-2zzb`),
+                # so state transitions no longer rebuild those 5 nodes; Browse code stays on Tier 4.
+                "built": 14,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
                 "shown": 8,

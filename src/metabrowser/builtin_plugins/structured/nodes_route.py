@@ -6,16 +6,19 @@ import asyncio
 import json
 import math
 import re
+from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from starlette.datastructures import QueryParams
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from metabrowser.builtin_plugins.structured.offer import offers_table
 from metabrowser.builtin_plugins.structured.parser import STRUCTURED_PARSE_MAX_BYTES
 from metabrowser.frontmatter_yaml import FRONTMATTER_MAX_BYTES, YAML_MAX_DEPTH
+from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -24,11 +27,323 @@ from metabrowser.plugin_api import (
     read_content_window,
     resolve_content,
 )
+from metabrowser.source import SubjectNotOpenError, get_source_session
+from metabrowser.structured_nodes import (
+    Format,
+    ParsedStructured,
+    parse_structured,
+    slice_structured,
+)
 
 if TYPE_CHECKING:
-    from metabrowser.structured_nodes import Format
+    from starlette.requests import Request
 
 _MARKDOWN_METADATA_FENCE = re.compile(rb"^---[^\S\r\n]*(?:\r\n|\n|\r)")
+
+# Bounded by measured CPython retained heap (`ParsedStructured.retained_bytes`), not
+# raw input bytes. Measured 2026-12-30 with tracemalloc after replacing boxed
+# `list[int]` offsets with ASCII `None` / non-ASCII `array("I")`:
+#   90 KiB ASCII JSON (7,502 nodes)       -> 2.23 MiB actual (2.38 MiB accounted)
+#   91.5 KiB UTF-8 JSON (7,502 nodes)     -> 2.60 MiB actual (2.72 MiB accounted)
+#   60 KiB YAML keep_source=False (2,500) -> 0.76 MiB actual (0.79 MiB accounted)
+#   60 KiB YAML keep_source=True  (2,500) -> 3.16 MiB actual (3.26 MiB accounted)
+_NODES_PARSE_CACHE_MAX_ENTRIES: Final = 16
+_NODES_PARSE_CACHE_MAX_BYTES: Final = 16 * 1024 * 1024
+_NODES_PARSE_CACHE_MAX_ENTRY_BYTES: Final = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedStandalone:
+    parsed: ParsedStructured | None
+    window_bytes: int
+    has_more: bool
+    offers_table: bool
+    fallback_grid: bool
+    weight: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedFrontmatter:
+    status_override: dict[str, Any] | None
+    excerpt: bytes
+    start: int
+    first_line: int
+    is_json_grammar: bool
+    parsed: ParsedStructured | None
+    weight: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedFence:
+    missing: bool
+    excerpt: bytes
+    format: Format
+    start: int
+    first_line: int
+    parsed: ParsedStructured | None
+    weight: int
+
+
+type _CacheEntry = _CachedStandalone | _CachedFrontmatter | _CachedFence
+
+
+class _NodesParseCache:
+    """Bounded LRU cache for parsed structured-node trees keyed by content fingerprint."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = _NODES_PARSE_CACHE_MAX_ENTRIES,
+        max_bytes: int = _NODES_PARSE_CACHE_MAX_BYTES,
+        max_entry_bytes: int = _NODES_PARSE_CACHE_MAX_ENTRY_BYTES,
+    ) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
+        self._items: OrderedDict[tuple[object, ...], _CacheEntry] = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple[object, ...]) -> _CacheEntry | None:
+        entry = self._items.get(key)
+        if entry is not None:
+            self._items.move_to_end(key)
+        return entry
+
+    def delete(self, key: tuple[object, ...]) -> None:
+        removed = self._items.pop(key, None)
+        if removed is not None:
+            self._bytes -= max(1, removed.weight)
+
+    def put(self, key: tuple[object, ...], entry: _CacheEntry) -> None:
+        weight = max(1, entry.weight)
+        replaced = self._items.pop(key, None)
+        if replaced is not None:
+            self._bytes -= max(1, replaced.weight)
+        if weight > self._max_entry_bytes:
+            return
+        self._items[key] = entry
+        self._bytes += weight
+        while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
+            _, dropped = self._items.popitem(last=False)
+            self._bytes -= max(1, dropped.weight)
+
+    def clear(self) -> None:
+        self._items.clear()
+        self._bytes = 0
+
+
+_NODES_PARSE_CACHE = _NodesParseCache()
+register_root_callback(_NODES_PARSE_CACHE.clear)
+
+
+def structured_ref_scope(ref: ContentRef) -> str:
+    """Scope a structured cache key or ETag to the active subject and file inode."""
+    try:
+        subject_identity = get_source_session().subject.identity
+    except SubjectNotOpenError:
+        subject_identity = ""
+    return f"{subject_identity}\0{ref.storage_tag}"
+
+
+def _slice_parsed_document(
+    parsed: ParsedStructured,
+    selection: _Selection,
+    *,
+    presentation: Format | None = None,
+) -> dict[str, Any]:
+    """Project one addressed node page from an already-parsed ``ParsedStructured``."""
+    return slice_structured(
+        parsed,
+        document=selection.document,
+        path=selection.path,
+        offset=selection.offset,
+        limit=selection.limit,
+        depth=selection.depth,
+        copy_row=selection.copy_row,
+        tree=selection.tree,
+        presentation=presentation,
+    )
+
+
+def _excerpt_from_parsed(
+    excerpt: bytes,
+    parsed: ParsedStructured,
+    format: Format,
+    start: int,
+    first_line: int,
+    selection: _Selection,
+    *,
+    show_source: bool,
+    grammar: Format | None = None,
+) -> dict[str, Any]:
+    response = _slice_parsed_document(
+        parsed,
+        selection,
+        presentation=(grammar or format) if selection.values else None,
+    )
+    response["record_table"] = False
+    response["excerpt"] = {"start_byte": start, "end_byte": start + len(excerpt)}
+    summary = response.get("node", {})
+    if show_source:
+        selected_node = bool(selection.path) or response.get("document_count", 0) > 1
+        source_range = summary.get("source_range") if selected_node else None
+        source_start = source_range["start_byte"] if source_range else 0
+        source_end = source_range["end_byte"] if source_range else len(excerpt)
+        if source_range is not None or (not selected_node and response.get("status") != "missing"):
+            raw = excerpt[source_start:source_end]
+            with suppress(UnicodeDecodeError):
+                response["source_text"] = raw.decode("utf-8")
+            prefix = excerpt[:source_start]
+            response["source_start_line"] = len(re.findall(rb"\r\n|\r|\n", prefix)) + first_line
+    nodes = [summary, *(child["node"] for child in response.get("children", []))]
+    while nodes:
+        node = nodes.pop()
+        if source_range := node.get("source_range"):
+            source_range["start_byte"] += start
+            source_range["end_byte"] += start
+        nodes.extend(child["node"] for child in node.get("children", []))
+    if "error_byte" in response:
+        response["error_byte"] += start
+    return response
+
+
+def _build_frontmatter_cache_entry(
+    data: bytes, *, truncated: bool, keep_source: bool
+) -> _CachedFrontmatter:
+    from frontmatter_format import FmFormatError, fmf_split_frontmatter
+
+    from metabrowser.structured_nodes import projection_byte_limit
+
+    opening = _MARKDOWN_METADATA_FENCE.match(data)
+    if opening is None:
+        return _CachedFrontmatter(
+            status_override={"status": "missing"},
+            excerpt=b"",
+            start=0,
+            first_line=2,
+            is_json_grammar=False,
+            parsed=None,
+            weight=len(data),
+        )
+    try:
+        metadata, _, _ = fmf_split_frontmatter(data.decode("utf-8", "surrogateescape"))
+    except FmFormatError:
+        return _CachedFrontmatter(
+            status_override={
+                "status": "too_large" if truncated else "invalid",
+                "diagnostic": "Unclosed frontmatter",
+            },
+            excerpt=b"",
+            start=0,
+            first_line=2,
+            is_json_grammar=False,
+            parsed=None,
+            weight=len(data),
+        )
+    if metadata is None:
+        return _CachedFrontmatter(
+            status_override={"status": "missing"},
+            excerpt=b"",
+            start=0,
+            first_line=2,
+            is_json_grammar=False,
+            parsed=None,
+            weight=len(data),
+        )
+    excerpt = metadata.encode("utf-8", "surrogateescape")
+    is_json_grammar = False
+    if len(excerpt) <= projection_byte_limit("yaml") and excerpt.lstrip().startswith(b"{"):
+        try:
+            json.loads(excerpt)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            is_json_grammar = True
+    parsed = parse_structured(excerpt, "yaml", keep_source=keep_source)
+    return _CachedFrontmatter(
+        status_override=None,
+        excerpt=excerpt,
+        start=opening.end(),
+        first_line=2,
+        is_json_grammar=is_json_grammar,
+        parsed=parsed,
+        weight=parsed.retained_bytes + len(excerpt),
+    )
+
+
+def _build_fence_cache_entry(data: bytes, line: int, *, keep_source: bool) -> _CachedFence:
+    from metabrowser.markdown_fences import structured_fences
+
+    fence = next((f for f in structured_fences(data) if f.opening_line == line), None)
+    if fence is None:
+        return _CachedFence(
+            missing=True,
+            excerpt=b"",
+            format="yaml",
+            start=0,
+            first_line=1,
+            parsed=None,
+            weight=256,
+        )
+    excerpt = data[fence.start_byte : fence.end_byte]
+    parsed = parse_structured(
+        excerpt,
+        fence.format,
+        keep_source=keep_source and fence.format == "yaml",
+    )
+    return _CachedFence(
+        missing=False,
+        excerpt=excerpt,
+        format=fence.format,
+        start=fence.start_byte,
+        first_line=fence.opening_line + 1,
+        parsed=parsed,
+        weight=parsed.retained_bytes + len(excerpt),
+    )
+
+
+def _build_standalone_cache_entry(
+    data: bytes,
+    ext: str,
+    format: Format,
+    *,
+    has_more: bool,
+    expanded: bool,
+    keep_source: bool,
+    need_parse: bool,
+) -> _CachedStandalone:
+    from metabrowser.structured_nodes import projection_byte_limit
+
+    table_offered = offers_table(data, ext) if has_more else False
+    parsed: ParsedStructured | None = None
+    fallback_grid = False
+    if need_parse or not has_more or (format == "yaml" and not table_offered):
+        parsed = parse_structured(
+            data,
+            format,
+            truncated_yaml=has_more,
+            expanded_yaml=expanded,
+            keep_source=keep_source and format == "yaml",
+        )
+        error_byte = (
+            parsed.invalid_result.get("error_byte") if parsed.invalid_result is not None else None
+        )
+        if (
+            not has_more
+            and parsed.invalid_result is not None
+            and parsed.invalid_result.get("status") == "invalid"
+            and len(data) <= projection_byte_limit(format)
+            and isinstance(error_byte, int)
+        ):
+            fallback_grid = _fallback_grid(data, ext, error_byte)
+    return _CachedStandalone(
+        parsed=parsed,
+        window_bytes=len(data),
+        has_more=has_more,
+        offers_table=table_offered,
+        fallback_grid=fallback_grid,
+        weight=parsed.retained_bytes if parsed is not None else 256,
+    )
 
 
 @dataclass(frozen=True)
@@ -57,118 +372,6 @@ def _parse_selection(query: QueryParams) -> _Selection:
         tree=query.get("tree") == "1",
         values=query.get("presentation") == "values",
     )
-
-
-def _frontmatter_projection(
-    data: bytes, selection: _Selection, *, truncated: bool, show_source: bool
-) -> dict[str, Any]:
-    from frontmatter_format import FmFormatError, fmf_split_frontmatter
-
-    from metabrowser.structured_nodes import projection_byte_limit
-
-    opening = _MARKDOWN_METADATA_FENCE.match(data)
-    if opening is None:
-        return {"status": "missing"}
-    try:
-        metadata, _, _ = fmf_split_frontmatter(data.decode("utf-8", "surrogateescape"))
-    except FmFormatError:
-        return {
-            "status": "too_large" if truncated else "invalid",
-            "diagnostic": "Unclosed frontmatter",
-        }
-    if metadata is None:
-        return {"status": "missing"}
-    excerpt = metadata.encode("utf-8", "surrogateescape")
-    grammar: Format = "yaml"
-    if (
-        (show_source or selection.values)
-        and len(excerpt) <= projection_byte_limit("yaml")
-        and excerpt.lstrip().startswith(b"{")
-    ):
-        # Source and Values select the same display grammar from the entire block.
-        # Continue using the YAML parser for its original frontmatter and copy ranges.
-        try:
-            json.loads(excerpt)
-        except (ValueError, RecursionError):
-            pass
-        else:
-            grammar = "json"
-    response = _excerpt_projection(
-        excerpt, "yaml", opening.end(), 2, selection, show_source=show_source, grammar=grammar
-    )
-    if show_source and grammar == "json" and response.get("status") == "ready":
-        response["format"] = grammar
-    return response
-
-
-def _fence_projection(
-    data: bytes, line: int, selection: _Selection, *, show_source: bool
-) -> dict[str, Any]:
-    from metabrowser.markdown_fences import structured_fences
-
-    fence = next((f for f in structured_fences(data) if f.opening_line == line), None)
-    if fence is None:
-        return {"status": "missing"}
-    response = _excerpt_projection(
-        data[fence.start_byte : fence.end_byte],
-        fence.format,
-        fence.start_byte,
-        fence.opening_line + 1,
-        selection,
-        show_source=show_source,
-    )
-    response["format"] = fence.format
-    return response
-
-
-def _excerpt_projection(
-    excerpt: bytes,
-    format: Format,
-    start: int,
-    first_line: int,
-    selection: _Selection,
-    *,
-    show_source: bool,
-    grammar: Format | None = None,
-) -> dict[str, Any]:
-    from metabrowser.structured_nodes import project_structured
-
-    response = project_structured(
-        excerpt,
-        format,
-        document=selection.document,
-        path=selection.path,
-        offset=selection.offset,
-        limit=selection.limit,
-        depth=selection.depth,
-        copy_row=selection.copy_row,
-        tree=selection.tree,
-        presentation=(grammar or format) if selection.values else None,
-    )
-    response["record_table"] = False
-    response["excerpt"] = {"start_byte": start, "end_byte": start + len(excerpt)}
-    summary = response.get("node", {})
-    if show_source:
-        selected_node = bool(selection.path) or response.get("document_count", 0) > 1
-        source_range = summary.get("source_range") if selected_node else None
-        source_start = source_range["start_byte"] if source_range else 0
-        source_end = source_range["end_byte"] if source_range else len(excerpt)
-        if source_range is not None or (not selected_node and response.get("status") != "missing"):
-            raw = excerpt[source_start:source_end]
-            with suppress(UnicodeDecodeError):
-                response["source_text"] = raw.decode("utf-8")
-            prefix = excerpt[:source_start]
-            response["source_start_line"] = len(re.findall(rb"\r\n|\r|\n", prefix)) + first_line
-    nodes = [summary, *(child["node"] for child in response.get("children", []))]
-    while nodes:
-        node = nodes.pop()
-        if source_range := node.get("source_range"):
-            source_range["start_byte"] += start
-            source_range["end_byte"] += start
-        nodes.extend(child["node"] for child in node.get("children", []))
-    if "error_byte" in response:
-        response["error_byte"] += start
-    return response
 
 
 def _grid_value(value: object, depth: int = 0) -> bool:
@@ -230,8 +433,10 @@ def _fallback_grid(data: bytes, ext: str, error_byte: int) -> bool:
         return False
 
 
-async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
-    from metabrowser.structured_nodes import project_structured, projection_byte_limit
+async def read_projection(
+    ref: ContentRef, query: QueryParams, *, request: Request | None = None
+) -> Response:
+    from metabrowser.structured_nodes import projection_byte_limit
 
     address = {
         "type": "structured_nodes",
@@ -280,87 +485,237 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
         from metabrowser.markdown_limits import MARKDOWN_DIFF_MAX_BYTES
 
         max_bytes = MARKDOWN_DIFF_MAX_BYTES
+    show_source = query.get("source") == "1"
+    scope_tag = structured_ref_scope(ref)
+    etag = build_scoped_etag(
+        "\0".join(
+            (
+                "structured-nodes",
+                scope_tag,
+                ref.identity,
+                ref.logical_ext,
+                ref.fingerprint,
+                str(ref.stored_size),
+                json.dumps(list(selection.path), separators=(",", ":")),
+                str(selection.document),
+                str(selection.offset),
+                str(selection.limit),
+                str(selection.depth),
+                "1" if selection.copy_row else "0",
+                "1" if selection.tree else "0",
+                "1" if selection.values else "0",
+                "1" if expanded else "0",
+                "" if fence_line is None else str(fence_line),
+                "1" if show_source else "0",
+                str(max_bytes),
+            )
+        )
+    )
+    headers = etag_headers(etag)
+    if request is not None and matches_if_none_match(request, etag, wildcard=False):
+        if ref.lease is not None:
+            ref.lease.require_held()
+        return Response(status_code=304, headers=headers)
+
     if max_bytes < 0:
-        return JSONResponse({**address, "status": "too_large"})
-    try:
-        window = await read_content_window(ref, max_bytes=max_bytes)
-    except ArtifactDecompressionLimitError:
-        return JSONResponse({**address, "status": "too_large"})
-    except ArtifactCompressionError as exc:
-        return JSONResponse({**address, "status": "invalid", "diagnostic": str(exc)})
-    except ContentReadError as exc:
-        if exc.http_status == 413:
-            return JSONResponse({**address, "status": "too_large"})
-        raise
-    # A filesystem ref captures its fingerprint before its reader opens the path.
-    # Refuse a replacement during that read before publishing ranges or copy text.
-    after = await resolve_content(ref.identity)
-    if after is None or after.fingerprint != ref.fingerprint:
-        return JSONResponse({**address, "status": "changed"}, status_code=409)
+        return JSONResponse({**address, "status": "too_large"}, headers=headers)
+
+    reader_id = id(read_content_window)
+    want_source = selection.copy_row and (frontmatter or fence_line is not None or format == "yaml")
+
+    def _lookup_key(keep_source: bool) -> tuple[object, ...]:
+        if fence_line is not None:
+            return (
+                "fence",
+                scope_tag,
+                ref.identity,
+                ref.fingerprint,
+                fence_line,
+                max_bytes,
+                keep_source,
+                reader_id,
+            )
+        if frontmatter:
+            return (
+                "frontmatter",
+                scope_tag,
+                ref.identity,
+                ref.fingerprint,
+                max_bytes,
+                keep_source,
+                reader_id,
+            )
+        return (
+            "file",
+            scope_tag,
+            ref.identity,
+            ref.logical_ext,
+            ref.fingerprint,
+            expanded,
+            max_bytes,
+            keep_source,
+            reader_id,
+        )
+
+    def _store_cached(entry: _CacheEntry) -> None:
+        if want_source:
+            # A keep_source=True entry subsumes keep_source=False for the same document.
+            _NODES_PARSE_CACHE.delete(_lookup_key(False))
+        _NODES_PARSE_CACHE.put(cache_key, entry)
+
+    cache_key = _lookup_key(want_source)
+    cached = _NODES_PARSE_CACHE.get(cache_key)
+    if cached is None and not want_source:
+        # A keep_source=True entry (from an earlier copy=row) also serves normal reads.
+        cached = _NODES_PARSE_CACHE.get(_lookup_key(True))
+
+    async def _read_verified_window() -> tuple[bytes, bool] | JSONResponse:
+        try:
+            window = await read_content_window(ref, max_bytes=max_bytes)
+        except ArtifactDecompressionLimitError:
+            return JSONResponse({**address, "status": "too_large"}, headers=headers)
+        except ArtifactCompressionError as exc:
+            return JSONResponse(
+                {**address, "status": "invalid", "diagnostic": str(exc)}, headers=headers
+            )
+        except ContentReadError as exc:
+            if exc.http_status == 413:
+                return JSONResponse({**address, "status": "too_large"}, headers=headers)
+            raise
+        if ref.lease is not None:
+            ref.lease.require_held()
+        else:
+            # A filesystem ref captures its fingerprint before its reader opens the path.
+            # Refuse a replacement during that read before publishing ranges or copy text.
+            after = await resolve_content(ref.identity)
+            if after is None or after.fingerprint != ref.fingerprint:
+                return JSONResponse({**address, "status": "changed"}, status_code=409)
+        return window.data, window.has_more
+
     if fence_line is not None:
-        if window.has_more:
-            return JSONResponse({**address, "status": "too_large"})
+        fence_entry = cached if isinstance(cached, _CachedFence) else None
+        if fence_entry is None:
+            loaded = await _read_verified_window()
+            if isinstance(loaded, JSONResponse):
+                return loaded
+            data, has_more = loaded
+            if has_more:
+                return JSONResponse({**address, "status": "too_large"}, headers=headers)
+            fence_entry = await asyncio.to_thread(
+                _build_fence_cache_entry, data, fence_line, keep_source=want_source
+            )
+            _store_cached(fence_entry)
+        elif ref.lease is not None:
+            ref.lease.require_held()
+        if fence_entry.missing or fence_entry.parsed is None:
+            return JSONResponse({**address, "status": "missing"}, headers=headers)
         projection = await asyncio.to_thread(
-            _fence_projection,
-            window.data,
-            fence_line,
+            _excerpt_from_parsed,
+            fence_entry.excerpt,
+            fence_entry.parsed,
+            fence_entry.format,
+            fence_entry.start,
+            fence_entry.first_line,
             selection,
-            show_source=query.get("source") == "1",
+            show_source=show_source,
         )
-        return JSONResponse({**address, **projection})
+        projection["format"] = fence_entry.format
+        return JSONResponse({**address, **projection}, headers=headers)
+
     if frontmatter:
-        projection = await asyncio.to_thread(
-            _frontmatter_projection,
-            window.data,
-            selection,
-            truncated=window.has_more,
-            show_source=query.get("source") == "1",
+        fm_entry = cached if isinstance(cached, _CachedFrontmatter) else None
+        if fm_entry is None:
+            loaded = await _read_verified_window()
+            if isinstance(loaded, JSONResponse):
+                return loaded
+            data, has_more = loaded
+            fm_entry = await asyncio.to_thread(
+                _build_frontmatter_cache_entry,
+                data,
+                truncated=has_more,
+                keep_source=want_source,
+            )
+            _store_cached(fm_entry)
+        elif ref.lease is not None:
+            ref.lease.require_held()
+        if fm_entry.status_override is not None or fm_entry.parsed is None:
+            return JSONResponse(
+                {**address, **(fm_entry.status_override or {"status": "missing"})},
+                headers=headers,
+            )
+        grammar: Format = (
+            "json" if ((show_source or selection.values) and fm_entry.is_json_grammar) else "yaml"
         )
-        return JSONResponse({**address, **projection})
+        projection = await asyncio.to_thread(
+            _excerpt_from_parsed,
+            fm_entry.excerpt,
+            fm_entry.parsed,
+            "yaml",
+            fm_entry.start,
+            fm_entry.first_line,
+            selection,
+            show_source=show_source,
+            grammar=grammar,
+        )
+        if show_source and grammar == "json" and projection.get("status") == "ready":
+            projection["format"] = grammar
+        return JSONResponse({**address, **projection}, headers=headers)
+
+    standalone = cached if isinstance(cached, _CachedStandalone) else None
+    if standalone is None or (
+        standalone.parsed is None and standalone.has_more and format == "yaml" and selection.path
+    ):
+        loaded = await _read_verified_window()
+        if isinstance(loaded, JSONResponse):
+            return loaded
+        data, has_more = loaded
+        standalone = await asyncio.to_thread(
+            _build_standalone_cache_entry,
+            data,
+            ref.logical_ext,
+            format,
+            has_more=has_more,
+            expanded=expanded,
+            keep_source=want_source,
+            need_parse=bool(selection.path) and format == "yaml",
+        )
+        _store_cached(standalone)
+    elif ref.lease is not None:
+        ref.lease.require_held()
+
     # Beyond the exact-range parser's budget, keep the existing record grid when
     # its bounded prefix offer found a record list.
-    if window.has_more:
-        record_table = not selection.path and await asyncio.to_thread(
-            offers_table, window.data, ref.logical_ext
-        )
+    if standalone.has_more:
+        record_table = (not selection.path) and standalone.offers_table
         if record_table or format != "yaml":
-            return JSONResponse({**address, "status": "too_large", "record_table": record_table})
+            return JSONResponse(
+                {**address, "status": "too_large", "record_table": record_table},
+                headers=headers,
+            )
+    assert standalone.parsed is not None
     projection = await asyncio.to_thread(
-        project_structured,
-        window.data,
-        format,
-        document=selection.document,
-        path=selection.path,
-        offset=selection.offset,
-        limit=selection.limit,
-        depth=selection.depth,
-        copy_row=selection.copy_row,
-        tree=selection.tree,
-        truncated_yaml=window.has_more,
-        expanded_yaml=expanded,
+        _slice_parsed_document,
+        standalone.parsed,
+        selection,
         presentation=format if selection.values else None,
     )
     if projection.get("preview"):
-        projection["window_bytes"] = len(window.data)
+        projection["window_bytes"] = standalone.window_bytes
         if (
-            window.has_more
+            standalone.has_more
             and not expanded
             and max_bytes
             < min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit("yaml", expanded_yaml=True))
         ):
             projection["can_load_more"] = True
-    error_byte = projection.get("error_byte")
     if (
-        not window.has_more
+        standalone.fallback_grid
         and projection["status"] == "invalid"
-        and len(window.data) <= projection_byte_limit(format)
-        and isinstance(error_byte, int)
         and not selection.path
         and selection.document == selection.offset == 0
         and not selection.copy_row
         and not selection.tree
-        and query.get("source") != "1"
-        and await asyncio.to_thread(_fallback_grid, window.data, ref.logical_ext, error_byte)
+        and not show_source
     ):
         projection["record_table"] = True
-    return JSONResponse({**address, **projection})
+    return JSONResponse({**address, **projection}, headers=headers)

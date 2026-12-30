@@ -2,7 +2,8 @@
 // two distinct sibling `mb.folderOverview` summary panels rendered above `File Overview`
 // and `README`:
 // 1. `repo.pulse` (`Pulse Overview`, `data-section="pulse-overview"`) — abbreviated
-//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail (homepage, topics,
+//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail (topics,
+//    releases, community files; description and homepage live in the root view header),
 //    recent releases with ages, community files), shared KPI strip, compact stacked
 //    per-commit or bucketed commit timeline, and concise Top Contributors and Branches
 //    summary.
@@ -1314,7 +1315,7 @@ export function describeRepoPulse(
         : null;
   const communityFiles = detectCommunityFiles(options.rootFiles);
   const hasRail = Boolean(
-    homepage || topics.length > 0 || recentReleases.length > 0 || communityFiles.length > 0,
+    topics.length > 0 || recentReleases.length > 0 || communityFiles.length > 0,
   );
   const about = Object.freeze({
     description,
@@ -2431,7 +2432,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
    */
   function paintRail(about) {
     const railSig = JSON.stringify({
-      homepage: about.homepage,
       topics: about.topics,
       releasesTotal: about.releasesTotal,
       recentReleases: about.recentReleases,
@@ -2449,19 +2449,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
     /** @type {Node[]} */
     const railNodes = [];
-    if (about.homepage) {
-      const section = doc.createElement("div");
-      section.className = "repo-pulse-rail-group";
-      const link = doc.createElement("a");
-      link.className = "repo-pulse-rail-link repo-pulse-homepage";
-      link.setAttribute("href", about.homepage.url);
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-      link.setAttribute("data-tip-text", about.homepage.url);
-      link.textContent = about.homepage.label;
-      section.append(link);
-      railNodes.push(section);
-    }
     if (about.topics.length > 0) {
       const section = doc.createElement("div");
       section.className = "repo-pulse-rail-group repo-pulse-topics";
