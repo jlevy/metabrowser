@@ -132,7 +132,7 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 # KPress LaTeX math delimiters, host math composites, and leading-$ fix
 # (jlevy/kpress#111) is pinned by commit until its next release. The publish workflow
 # rejects commit builds. Switch back to an exact release before publishing.
-kpress = { git = "https://github.com/jlevy/kpress", rev = "fee24ed5aed6dfd2f98e9cc4da349ce251d95704" }
+kpress = { git = "https://github.com/jlevy/kpress", rev = "3ea76ed5a5f178f0eeb3519894324a39bbd436a8" }
 
 [tool.hatch.build]
 exclude = [

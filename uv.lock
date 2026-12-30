@@ -284,8 +284,8 @@ wheels = [
 
 [[package]]
 name = "kpress"
-version = "0.3.14.dev92+fee24ed"
-source = { git = "https://github.com/jlevy/kpress?rev=fee24ed5aed6dfd2f98e9cc4da349ce251d95704#fee24ed5aed6dfd2f98e9cc4da349ce251d95704" }
+version = "0.3.14.dev93+3ea76ed"
+source = { git = "https://github.com/jlevy/kpress?rev=3ea76ed5a5f178f0eeb3519894324a39bbd436a8#3ea76ed5a5f178f0eeb3519894324a39bbd436a8" }
 dependencies = [
     { name = "frontmatter-format" },
     { name = "jinja2" },
@@ -459,7 +459,7 @@ requires-dist = [
     { name = "funlog", specifier = ">=0.2.1" },
     { name = "json5", specifier = ">=0.15.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "kpress", git = "https://github.com/jlevy/kpress?rev=fee24ed5aed6dfd2f98e9cc4da349ce251d95704" },
+    { name = "kpress", git = "https://github.com/jlevy/kpress?rev=3ea76ed5a5f178f0eeb3519894324a39bbd436a8" },
     { name = "markdown-it-py", specifier = "==4.3.0" },
     { name = "pathspec", specifier = ">=1.1.1" },
     { name = "prettyfmt", specifier = ">=0.4.1" },
