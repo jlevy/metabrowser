@@ -619,7 +619,10 @@ async function panelStory() {
     const headingOf = (number) => childByClass(rowOf(number), "github-pulls-heading");
     const tailOf = (number) => childByClass(rowOf(number), "github-pulls-tail");
     const cellOf = (number) =>
-      childByClass(childByClass(tailOf(number), "github-pull-row-end"), "github-pulls-readiness");
+      childByClass(
+        childByClass(headingOf(number), "github-pull-row-end"),
+        "github-pulls-readiness",
+      );
     /** What a row draws of its readiness: the glyph's verdict and tone, the label after it,
      * whether the column is hidden from assistive technology, the words after the state icon,
      * the last line's parts, and the name its link is read by. */
@@ -705,11 +708,7 @@ async function panelStory() {
     );
     for (const number of SHOWN) {
       const row = settled[`#${number}`];
-      assert.deepEqual(row.last, [
-        "github-pulls-change",
-        "github-pulls-age",
-        "github-pull-row-end",
-      ]);
+      assert.deepEqual(row.last, ["github-pulls-by", "github-pulls-age", "github-pulls-change"]);
       assert.ok(row.hidden, `#${number}'s column is hidden from assistive technology`);
       const drawn = invariants[String(number)];
       // The name says the verdict after the state, as the state icon says the state.
@@ -912,7 +911,7 @@ async function menuStory(readiness) {
       Object.fromEntries(
         links(menu).map((link) => {
           const parts = elements(link);
-          const end = elements(parts.at(-1)).at(-1);
+          const end = parts.at(-1);
           const cell = elements(end).find((part) =>
             part.classList.contains("github-pull-stack-member-readiness"),
           );

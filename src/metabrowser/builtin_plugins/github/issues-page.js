@@ -315,12 +315,12 @@ export function paintIssueWideRow(frame, initial, mb) {
       lastAgeKey = ageKey;
       const epoch = desc.ageTimestamp ? Date.parse(desc.ageTimestamp) / 1000 : Number.NaN;
       if (Number.isFinite(epoch) && mb && typeof mb.ageLabel === "function") {
-        const prefix = doc.createElement("span");
-        prefix.className = "github-age-verb";
-        prefix.textContent = `${desc.ageVerb} `;
-        const ageEl = mb.ageLabel(epoch);
+        const verbLabel = desc.ageVerb === "closed" ? "Closed" : "Opened";
+        const exact =
+          typeof mb.formatTimestamp === "function" ? mb.formatTimestamp(epoch) : desc.ageTimestamp;
+        const ageEl = mb.ageLabel(epoch, exact ? { tip: `${verbLabel} ${exact}` } : undefined);
         ageEl.setAttribute("data-age-at", String(epoch));
-        ageHost.replaceChildren(prefix, ageEl);
+        ageHost.replaceChildren(ageEl);
       } else {
         ageHost.textContent = desc.ageTimestamp ?? "";
       }

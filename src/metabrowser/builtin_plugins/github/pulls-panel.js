@@ -5292,6 +5292,7 @@ export function mountPullsPanel(container, ctx, mb) {
    *   stack: HTMLElement,
    *   title: HTMLElement,
    *   comments: HTMLElement,
+   *   tail: HTMLElement,
    *   change: HTMLElement,
    *   changeLine: HTMLElement,
    *   changeWords: HTMLElement,
@@ -5869,7 +5870,7 @@ export function mountPullsPanel(container, ctx, mb) {
   }
 
   /**
-   * Paint the compact `[💬 N]` tally immediately after `.github-pulls-by` (`[Avatar] [💬 N]`),
+   * Paint the compact `[💬 N]` tally on the metadata row right after the age (`[Avatar] [Age] [💬 N]`),
    * hiding and detaching it when `count === 0` so zero-comment rows carry no stray nodes.
    *
    * @param {PaintedRow} entry
@@ -5884,8 +5885,8 @@ export function mountPullsPanel(container, ctx, mb) {
       tooltip: false,
     });
     if (shown) {
-      if (entry.comments.parentNode !== entry.run.copy) {
-        entry.run.copy.append(entry.comments);
+      if (entry.comments.parentNode !== entry.tail) {
+        entry.tail.insertBefore(entry.comments, entry.change);
       }
     } else if (entry.comments.parentNode !== null) {
       entry.comments.remove();
@@ -5949,20 +5950,18 @@ export function mountPullsPanel(container, ctx, mb) {
       ],
     );
     change.dataset.number = String(row.number);
-    // The age follows the toggle. The link's name says it (rowSaid).
+    // Row 1: `[StateIcon] [Title]` with upper-right `[Readiness] #N` (`run.end`).
+    // Row 2: `[Avatar] [Age] [💬 N]` with lower-right `[+N −M ▾]` directly below `#N`.
     const updated = mb.ageLabel(at, { className: "github-pulls-age" });
     updated.setAttribute("aria-hidden", "true");
     const label = updated.textContent ?? "";
-    // The avatar follows the title in the same wrapping flow.
     const heading = h("span", { class: "github-pulls-heading" });
     const run = stackMemberRow(heading, mb.titleNodes, rowAuthor, PULLS_RUN);
     const line = runLine(row, null);
     run.show(line);
     const comments = h("span", { class: "github-comment-count github-pulls-comments" });
     comments.hidden = true;
-    const separator = h("span", { class: "github-pull-stack-dot", "aria-hidden": "true" }, ["·"]);
-    run.end.insertBefore(separator, run.end.firstChild);
-    const tail = h("span", { class: "github-pulls-tail" }, [change, updated, run.end]);
+    const tail = h("span", { class: "github-pulls-tail" }, [run.by, updated, change]);
     const said = h("span", { class: "sr-only" }, [rowSaid(row, label)]);
     // A link, so a new tab and a copied address are the browser's, in the role of a tree's
     // item: its level is the list's one, and `placeRows` tells its place. Its changed files
@@ -6012,6 +6011,7 @@ export function mountPullsPanel(container, ctx, mb) {
       stack: run.place,
       title: run.title,
       comments,
+      tail,
       change,
       changeLine,
       changeWords,

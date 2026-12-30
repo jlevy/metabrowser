@@ -71,8 +71,10 @@ def test_single_source_message_square_glyph_and_delegation() -> None:
     assert "renderCommentTally(" in chrome_js
     assert "createDetailCommentAnchor(" in issue_page_js
     assert "createDetailCommentAnchor(" in pull_page_js
-    assert "createCommentTallyElement(" in issue_page_js
-    assert "createCommentTallyElement(" in pull_page_js
+    ui_js = (GITHUB_DIR / "github-ui.js").read_text(encoding="utf-8")
+    for source in (ui_js, issue_page_js, pull_page_js):
+        assert "stickyHeaderBar" not in source
+        assert "github-sticky-header" not in source
 
 
 def test_pull_comments_count_breakdown_and_entity_descriptor() -> None:
@@ -366,9 +368,9 @@ const mb = {
   ...sdkSandbox.metabrowser,
   formatInteger: (n) => n.toLocaleString("en-US"),
   titleNodes: (t) => [t],
-  ageLabel: (epoch) => {
+  ageLabel: (epoch, opts = {}) => {
     const s = doc.createElement("span");
-    s.className = "age";
+    s.className = opts.className ? `age ${opts.className}` : "age";
     s.textContent = epoch ? "2h" : "";
     return s;
   },
@@ -616,10 +618,20 @@ const settle = async () => {
   const prRows = pullsContainer.querySelectorAll(".github-pulls-row");
   const pullRowA = prRows.find((r) => r.dataset.number === "201");
   const pullRowB = prRows.find((r) => r.dataset.number === "202");
-  const pullRowABy = pullRowA.querySelector(".github-pulls-by");
+  const pullRowAHeading = pullRowA.querySelector(".github-pulls-heading");
+  const pullRowATail = pullRowA.querySelector(".github-pulls-tail");
+  const pullRowABy = pullRowATail.querySelector(".github-pulls-by");
+  const pullRowAAge = pullRowATail.querySelector(".github-pulls-age");
+  const pullRowAChange = pullRowATail.querySelector(".github-pulls-change");
   const pullRowAAvatarBefore = pullRowABy.querySelector("img");
-  const pullRowATally = pullRowA.querySelector(".github-comment-count");
-  const pullRowATallyAfterBy = pullRowATally.previousElementSibling === pullRowABy;
+  const pullRowATally = pullRowATail.querySelector(".github-comment-count");
+  const pullRowATallyAfterAge =
+    pullRowAAge.previousElementSibling === pullRowABy &&
+    pullRowATally.previousElementSibling === pullRowAAge &&
+    pullRowATally.nextElementSibling === pullRowAChange;
+  const pullRowANumberInHeading =
+    pullRowAHeading.querySelector(".github-pulls-number")?.textContent === "#201" &&
+    pullRowATail.querySelector(".github-pulls-number") === null;
   const pullRowATallyHasSvg = pullRowATally.querySelector("svg")?.getAttribute("data-glyph") === "message-square";
   const pullRowATallyTip = pullRowATally.getAttribute("data-tip-text");
   const pullRowATallyTextBefore = textOf(pullRowATally);
@@ -659,7 +671,12 @@ const settle = async () => {
       authorVisibleText: textOf(author101),
       authorAriaLabel: author101.getAttribute("aria-label"),
       authorTip: author101.getAttribute("data-tip-text"),
-      tallyImmediatelyAfterAuthor: tally101.previousElementSibling === author101,
+      numberInTop:
+        row101.querySelector(".github-issues-row-top").querySelector(".github-issue-row-number")?.textContent === "#101" &&
+        meta101.querySelector(".github-issue-row-number") === null,
+      tallyAfterAge:
+        meta101.querySelector(".github-issues-row-age")?.previousElementSibling === author101 &&
+        tally101.previousElementSibling === meta101.querySelector(".github-issues-row-age"),
       tallyHasSvg: tally101.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
       tallyText: tally101TextBefore,
       tallyHiddenWhenZero: tally102 === null || tally102.hidden === true,
@@ -668,7 +685,8 @@ const settle = async () => {
       metaTextHasNoFullName: !textOf(meta101).includes("Ada"),
     },
     pulls: {
-      tallyImmediatelyAfterBy: pullRowATallyAfterBy,
+      numberInHeading: pullRowANumberInHeading,
+      tallyAfterAgeBeforeChange: pullRowATallyAfterAge,
       tallyHasSvg: pullRowATallyHasSvg,
       tallyTip: pullRowATallyTip,
       tallyText: pullRowATallyTextBefore,
@@ -691,7 +709,8 @@ const settle = async () => {
         "authorVisibleText": "",
         "authorAriaLabel": "Ada Lovelace",
         "authorTip": "Ada Lovelace",
-        "tallyImmediatelyAfterAuthor": True,
+        "numberInTop": True,
+        "tallyAfterAge": True,
         "tallyHasSvg": True,
         "tallyText": "5",
         "tallyHiddenWhenZero": True,
@@ -700,7 +719,8 @@ const settle = async () => {
         "metaTextHasNoFullName": True,
     }
     assert out["pulls"] == {
-        "tallyImmediatelyAfterBy": True,
+        "numberInHeading": True,
+        "tallyAfterAgeBeforeChange": True,
         "tallyHasSvg": True,
         "tallyTip": None,
         "tallyText": "6",
@@ -1022,8 +1042,9 @@ const settle = async () => {
     const headerTally = commentsRow.querySelector(".github-comment-count");
     const stateRowText = textOf(host.querySelector(".github-pull-meta-details"));
     const metaHasCommentTally = metaRow.querySelector(".github-comment-count") !== null;
-    const stickySub = host.querySelector(".github-sticky-subtitle");
-    const stickyTally = stickySub.querySelector(".github-comment-count");
+    const hasStickyHeadroom =
+      host.querySelector(".github-sticky-slot") !== null ||
+      host.querySelector(".github-sticky-header") !== null;
     const prevented = headerTally.dispatchClick();
     const targetCard = count > 0
       ? host.querySelector('[id^="issuecomment-"]')
@@ -1036,9 +1057,7 @@ const settle = async () => {
       headerHref: headerTally.getAttribute("href"),
       stateRowHasPlainCommentText: /comment/i.test(stateRowText),
       metaHasCommentTally,
-      stickyHidden: stickySub.hidden,
-      stickyText: stickyTally ? textOf(stickyTally) : null,
-      stickySvg: stickyTally?.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
+      hasStickyHeadroom,
       clickedPrevented: prevented,
       scrolled,
     };
@@ -1160,8 +1179,9 @@ const settle = async () => {
     const browseControlText = [...branchesRow.querySelectorAll("a, button")]
       .map(textOf)
       .find((t) => t === "Browse code") ?? null;
-    const stickySub = host.querySelector(".github-sticky-subtitle");
-    const stickyTally = stickySub.querySelector(".github-comment-count");
+    const hasStickyHeadroom =
+      host.querySelector(".github-sticky-slot") !== null ||
+      host.querySelector(".github-sticky-header") !== null;
     const convTab = host.querySelectorAll("a").find((b) => b.getAttribute("href") === "/pull/77");
     const convTabCount = convTab?.getAttribute("data-count") ?? null;
 
@@ -1191,9 +1211,7 @@ const settle = async () => {
       linkOrder: linkTexts,
       browseControlText,
       convTabCount,
-      stickyHidden: stickySub.hidden,
-      stickyText: stickyTally ? textOf(stickyTally) : null,
-      stickySvg: stickyTally?.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
+      hasStickyHeadroom,
       openedRoutes,
       clickedPrevented,
       scrolledAfterClick,
@@ -1280,22 +1298,17 @@ const settle = async () => {
     assert out["issue0"]["headerSvg"] is True
     assert out["issue0"]["stateRowHasPlainCommentText"] is False
     assert out["issue0"]["metaHasCommentTally"] is False
-    assert out["issue0"]["stickyHidden"] is True
-    assert out["issue0"]["stickyText"] is None
+    assert out["issue0"]["hasStickyHeadroom"] is False
 
     assert out["issue1"]["headerText"] == "1 comment"
     assert out["issue1"]["headerSvg"] is True
-    assert out["issue1"]["stickyHidden"] is False
-    assert out["issue1"]["stickyText"] == "1"
-    assert out["issue1"]["stickySvg"] is True
+    assert out["issue1"]["hasStickyHeadroom"] is False
 
     assert out["issue5"]["headerText"] == "5 comments"
     assert out["issue5"]["headerSvg"] is True
     assert out["issue5"]["stateRowHasPlainCommentText"] is False
     assert out["issue5"]["metaHasCommentTally"] is False
-    assert out["issue5"]["stickyHidden"] is False
-    assert out["issue5"]["stickyText"] == "5"
-    assert out["issue5"]["stickySvg"] is True
+    assert out["issue5"]["hasStickyHeadroom"] is False
     assert out["issue5"]["clickedPrevented"] is True
     assert out["issue5"]["scrolled"] == 1
 
@@ -1305,8 +1318,7 @@ const settle = async () => {
     assert out["pull0"]["commentsBeforeSize"] is True
     assert out["pull0"]["convTabCount"] is None
     assert out["pull0"]["headerSvg"] is True
-    assert out["pull0"]["stickyHidden"] is True
-    assert out["pull0"]["stickyText"] is None
+    assert out["pull0"]["hasStickyHeadroom"] is False
     assert out["pull0"]["linkOrder"] == ["0 comments"]
     assert out["pull0"]["browseControlText"] == "Browse code"
 
@@ -1324,9 +1336,7 @@ const settle = async () => {
     )
     assert out["pull5FromChanges"]["linkOrder"] == ["5 comments"]
     assert out["pull5FromChanges"]["browseControlText"] == "Browse code"
-    assert out["pull5FromChanges"]["stickyHidden"] is False
-    assert out["pull5FromChanges"]["stickyText"] == "5"
-    assert out["pull5FromChanges"]["stickySvg"] is True
+    assert out["pull5FromChanges"]["hasStickyHeadroom"] is False
     assert out["pull5FromChanges"]["clickedPrevented"] is True
     assert out["pull5FromChanges"]["openedRoutes"] == [{"number": 77, "tab": ""}]
     assert out["pull5FromChanges"]["scrolledAfterClick"] == 1
@@ -1336,5 +1346,4 @@ const settle = async () => {
 
     # Core preview falls back to catalog `comments_count` (7) from `mb.objects`.
     assert out["pullCorePreview"]["headerText"] == "7 comments"
-    assert out["pullCorePreview"]["stickyHidden"] is False
-    assert out["pullCorePreview"]["stickyText"] == "7"
+    assert out["pullCorePreview"]["hasStickyHeadroom"] is False

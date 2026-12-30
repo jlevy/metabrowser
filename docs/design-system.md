@@ -283,9 +283,12 @@ A size outranks an age for the row’s end.
 When a row shows both, its size or count ends the row, right-aligned, and its age sits
 before it, because sizes compared down one column are worth more than ages are.
 A Files tree row places the age just after the name and its size or count at the right
-edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull requests
-and after the pull count on stack headings.
-The readiness icon and PR number anchor the right edge of a pull request’s summary line.
+edge. Pull request and issue rows across the navigation sidebars, `/pulls` and `/issues`
+overview pages, and Activity place the bold `#N` identifier in the upper-right corner
+(preceded by the readiness glyph on pull requests) and follow one metadata order on the
+second line: author, optional context, age, and `[💬 N]` comment tally, with a pull
+request’s change totals right-aligned directly below `#N`. Stack headings keep the same
+age spacing after the pull count.
 
 ## Latency
 

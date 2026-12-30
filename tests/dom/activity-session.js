@@ -4247,6 +4247,32 @@ async function main() {
     ).includes("m15 6.5 2 2 4-4");
     const pr42CommentTally = pr42Item?.querySelector(".folder-activity-comment-tally");
     const pr42CommentText = pr42CommentTally?.textContent.trim() ?? null;
+    // Wide Activity row keeps upper-right `#N` alone in trail and `[Actor] ... [Age] [💬 N]` in meta (`mb-2zu1`).
+    const pr42Meta = pr42Item?.querySelector(".mb-object-slot-meta");
+    const pr42Trail = pr42Item?.querySelector(".mb-object-slot-trail");
+    const pr42MetaChildren = pr42Meta?.children ?? [];
+    const pr42ActorIdx = pr42MetaChildren.findIndex((el) =>
+      el.classList?.contains("folder-activity-feed-actor-slot"),
+    );
+    const pr42AgeIdx = pr42MetaChildren.findIndex((el) =>
+      el.classList?.contains("folder-activity-feed-age"),
+    );
+    const pr42CommentIdx = pr42MetaChildren.findIndex((el) =>
+      el.classList?.contains("folder-activity-comment-tally"),
+    );
+    assert.ok(
+      pr42ActorIdx >= 0 && pr42AgeIdx > pr42ActorIdx && pr42CommentIdx > pr42AgeIdx,
+      `expected [Actor] -> [Age] -> [💬 N] in Activity meta slot (got ${pr42ActorIdx}, ${pr42AgeIdx}, ${pr42CommentIdx})`,
+    );
+    assert.equal(
+      pr42Trail?.querySelector(".folder-activity-feed-age"),
+      null,
+      "Activity trail slot keeps upper-right #N without duplicating age",
+    );
+    assert.equal(
+      pr42Trail?.querySelector(".folder-activity-entity-ref")?.textContent.trim(),
+      "#42",
+    );
     pr42CommentTally?.click();
 
     // 9b. Inline complete `Associated events (4)` on landed stack -> ZERO `/api/updates/item` fetch,

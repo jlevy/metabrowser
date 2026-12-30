@@ -779,19 +779,14 @@ function createPaintStories({
       /** @param {any} parent @param {string} name */
       const child = (parent, name) =>
         parent.childNodes.find((node) => node.classList?.contains(name));
-      // The row's run holds the title, a stack member's place, the number, and the author; its
-      // last line, the lines changed with the chevron after them, and the age at its end
-      // (mb-rb3n). A row names no branches; the pull request's page does.
+      // Row 1 (`.github-pulls-heading`): `[StateIcon] [Title] [Readiness #N (upper-right)]`.
+      // Row 2 (`.github-pulls-tail`): `[Avatar] [Age] [💬 N] ... [+N −M ▾ (lower-right)]` (`mb-2zu1`).
       const heading = child(row(hostile), "github-pulls-heading");
       const copy = child(heading, "github-pull-row-copy");
+      const end = child(heading, "github-pull-row-end");
       const tail = child(row(hostile), "github-pulls-tail");
-      const end = child(tail, "github-pull-row-end");
       const numberLabel = child(end, "github-pulls-number");
-      const by = child(copy, "github-pulls-by");
-      // The stylesheet lays the run out as one flow (mb-85op, mb-pw8t, mb-rb3n): the state icon,
-      // then the title, the place, the number, and the author, a dot before each part after the
-      // title, every line of it in the text column; then the last line, the toggle and the age.
-      // tests/dom/github-pulls-row-lines-chrome.mjs lays these rows out in Chrome.
+      const by = child(tail, "github-pulls-by");
       const classesOf = (node) =>
         node.childNodes
           .filter((child) => typeof child.className === "string")
@@ -803,7 +798,7 @@ function createPaintStories({
       assert(
         JSON.stringify(classesOf(row(hostile))) ===
           JSON.stringify(["github-pulls-heading", "github-pulls-tail", "sr-only"]),
-        `the row's link is its run, its last line, and its number, author, and age in words: ${classesOf(row(hostile))}`,
+        `the row's link is its heading, its metadata/change row, and its spoken summary: ${classesOf(row(hostile))}`,
       );
       assert(
         JSON.stringify(classesOf(heading)) ===
@@ -811,44 +806,37 @@ function createPaintStories({
             "github-pull-state-icon",
             "github-pull-readiness-said",
             "github-pull-row-copy",
+            "github-pull-row-end",
           ]),
         JSON.stringify(classesOf(heading)),
       );
       assert(
         JSON.stringify(classesOf(copy)) ===
-          JSON.stringify(["github-pulls-title", "github-pulls-place", "github-pulls-by"]),
+          JSON.stringify(["github-pulls-title", "github-pulls-place"]),
         JSON.stringify(classesOf(copy)),
       );
       assert(
         JSON.stringify(classesOf(end)) ===
-          JSON.stringify([
-            "github-pull-stack-dot",
-            "github-pulls-readiness",
-            "github-pulls-number",
-          ]),
+          JSON.stringify(["github-pulls-readiness", "github-pulls-number"]),
         JSON.stringify(classesOf(end)),
       );
       assert(
-        JSON.stringify(classesOf(by)) ===
-          JSON.stringify(["github-pull-stack-dot", "github-pull-identity"]),
-        "the author follows a bullet",
+        JSON.stringify(classesOf(by)) === JSON.stringify(["github-pull-identity"]),
+        "the author avatar sits cleanly on row 2 without a stray bullet",
       );
       const identity = child(by, "github-pull-identity");
       const authorLabel = child(identity, "github-pulls-author");
       const firstAuthor = first.body.rows[0].actor?.login ?? first.body.rows[0].actor?.name;
       assert(authorLabel?.textContent === firstAuthor, "the identity preserves the login");
-      assert(child(identity, "actor-avatar"), "the avatar follows the bullet");
+      assert(child(identity, "actor-avatar"), "the avatar renders on row 2");
       assert(by.getAttribute("aria-hidden") === "true", "the row supplies the author’s name");
-      // The number holds its text alone, and the last line is the toggle, the lines, then the
-      // chevron after them, then their words for a screen reader (mb-f0pz, mb-pw8t), then the
-      // readiness's column (mb-3n21), and the age at the row's end, hidden, since the link's
-      // name says it (mb-rb3n).
+      // Row 2 holds `[Avatar] [Age] ([💬 N] when > 0) [+N −M ▾]`.
       const toggle = child(tail, "github-pulls-change");
       const tailAge = child(tail, "github-pulls-age");
       assert(
         classesOf(numberLabel).length === 0 &&
           JSON.stringify(classesOf(tail)) ===
-            JSON.stringify(["github-pulls-change", "github-pulls-age", "github-pull-row-end"]) &&
+            JSON.stringify(["github-pulls-by", "github-pulls-age", "github-pulls-change"]) &&
           tailAge.getAttribute("aria-hidden") === "true" &&
           JSON.stringify(classesOf(toggle)) ===
             JSON.stringify([
@@ -856,7 +844,7 @@ function createPaintStories({
               "github-pulls-toggle",
               "github-pulls-change-words",
             ]),
-        `the number is its text, and the toggle is the lines, the chevron, and their words: ${classesOf(toggle)}`,
+        `the number is its text, and row 2 is avatar, age, and diff toggle: ${classesOf(tail)} / ${classesOf(toggle)}`,
       );
       assert(
         JSON.stringify(classesOf(hostile).slice(0, 1)) === JSON.stringify(["github-pulls-entry"]) &&
@@ -868,7 +856,7 @@ function createPaintStories({
               "github-pulls-toggle",
               "github-pulls-change-words",
             ]),
-        "one zone, the link: its run ends with the author, and its last line is the toggle, the lines, the chevron after them, and their words, which describe the row, and the age",
+        "one zone, the link: row 1 carries title + upper-right #N, row 2 carries avatar + age + lower-right diff toggle",
       );
       assert(
         child(copy, "github-pulls-place").hidden &&
@@ -878,7 +866,7 @@ function createPaintStories({
       assert(
         numberLabel.firstChild.textContent === `#${first.body.rows[0].number}` &&
           by.textContent.includes(firstAuthor),
-        "the summary line shows the number and the heading holds the author identity",
+        "the heading shows upper-right #N and row 2 holds the author identity",
       );
       assert(
         !heading.textContent.includes("→") && !tail.textContent.includes("→"),

@@ -1,7 +1,7 @@
 // Canonical Issue and Pull Request presentation model shared across all GitHub densities:
 // compact navigation rows (`issues-panel.js`, `pulls-panel.js`), `/issues` and `/pulls`
 // overview wide rows (`issues-page.js`, `pulls-page.js`), `/issue/<N>` and `/pull/<N>`
-// detail headers and sticky scroll bars (`issue-page.js`, `pull-page.js`), and activity rows.
+// detail headers (`issue-page.js`, `pull-page.js`), and activity rows.
 //
 // Owns:
 // - `GitHubEntityDescriptor` (`describeGitHubEntity`): one normalized shape for Issue and PR
@@ -13,7 +13,7 @@
 //   breakdown when multiple comment kinds contribute.
 // - `renderCommentTally` / `createCommentTallyElement` / `createDetailCommentAnchor`: one
 //   Lucide `message-square` + tabular-numeral primitive honoring the per-density zero/label
-//   policy (`detail` always shows `[💬 N comments]`; `nav`/`overview`/`sticky`/`event` show
+//   policy (`detail` always shows `[💬 N comments]`; `nav`/`overview`/`event` show
 //   compact `[💬 N]` only when `N > 0`).
 
 import { avatarUrl, isPlainClick, labelColorProperties } from "./github-ui.js";
@@ -22,7 +22,7 @@ import { displayState, PULL_STATES } from "./pull-state.js";
 
 /**
  * @typedef {"issue" | "pull"} GitHubEntityKind
- * @typedef {"nav" | "overview" | "detail" | "sticky" | "event"} EntityDensity
+ * @typedef {"nav" | "overview" | "detail" | "event"} EntityDensity
  *
  * @typedef {{
  *   total: number,
@@ -85,7 +85,6 @@ export const DENSITY_COMMENT_POLICY = Object.freeze({
   nav: Object.freeze({ showZero: false, verbose: false }),
   overview: Object.freeze({ showZero: false, verbose: false }),
   detail: Object.freeze({ showZero: true, verbose: true }),
-  sticky: Object.freeze({ showZero: false, verbose: false }),
   event: Object.freeze({ showZero: false, verbose: false }),
 });
 

@@ -1646,8 +1646,7 @@ const PULLS_ROWS = `async (rows, width) => {
     const age = h("span", { class: "github-pulls-age", "aria-hidden": "true" }, ["12mo"]);
     const toggle = h("span", { class: "github-pulls-toggle", "aria-hidden": "true" });
     const change = h("span", { class: "github-pulls-change disclosure-toggle collapsed", "aria-hidden": "true" }, [toggle]);
-    run.end.prepend(h("span", { class: "github-pull-stack-dot", "aria-hidden": "true" }, ["·"]));
-    const tail = h("span", { class: "github-pulls-tail" }, [change, age, run.end]);
+    const tail = h("span", { class: "github-pulls-tail" }, [run.by, age, change]);
     const anchor = h("a", { class: "github-pulls-row", href: "#", role: "treeitem", "aria-expanded": "false" }, [
       heading, tail,
       h("span", { class: "sr-only" }, [row.author + " · #" + row.number + " · 12mo"]),
@@ -1677,11 +1676,10 @@ const PULLS_ROWS = `async (rows, width) => {
     const time = bounds(age);
     const box = bounds(anchor);
     const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
-    const avatar = heading.querySelector(".github-pulls-by .actor-avatar");
-    const dot = heading.querySelector(".github-pulls-by .github-pull-stack-dot");
-    const name = heading.querySelector(".github-pulls-author");
+    const avatar = tail.querySelector(".github-pulls-by .actor-avatar");
+    const name = tail.querySelector(".github-pulls-author");
     const lines = new Map();
-    for (const rect of [...run.title.getClientRects(), bounds(avatar), bounds(dot)]) {
+    for (const rect of [...run.title.getClientRects()]) {
       if (rect.width === 0) continue;
       const index = Math.floor((rect.top + rect.height / 2 - header.top) / lineHeight);
       const before = lines.get(index);
@@ -1695,14 +1693,15 @@ const PULLS_ROWS = `async (rows, width) => {
       number: row.number,
       placeAccessible: run.place.classList.contains('sr-only') && run.place.getAttribute('aria-label') === row.stack,
       placeKeepsLayout: near(box.height, before[at].height) && JSON.stringify(firstLine(run.title)) === JSON.stringify(before[at].title),
-      whole: number.scrollWidth <= Math.ceil(end.width) && near(end.right, summary.right),
-      inside: near(summary.right, header.right) && time.right < end.left && nav.scrollWidth <= nav.clientWidth,
+      whole: number.scrollWidth <= Math.ceil(end.width) && near(end.right, header.right) && near(bounds(run.end).top, header.top),
+      inside: near(summary.right, header.right) && time.right < bounds(change).left && nav.scrollWidth <= nav.clientWidth,
       titleAndAvatar: boxes.length > 0 && near(header.height, boxes.length * lineHeight) &&
-        boxes.every((line) => line.left >= textLeft - 0.5 && line.right <= header.right + 0.5) &&
-        !heading.contains(number) && getComputedStyle(name).visibility === "hidden" && bounds(name).width === 0 &&
-        Math.abs(bounds(avatar).top + bounds(avatar).height / 2 - (header.bottom - lineHeight / 2)) <= 1,
-      lastLine: near(summary.top, header.bottom) && near(bounds(change).left, textLeft) &&
-        near(time.left, bounds(change).right + dateGap) && near(bounds(item).height, box.height),
+        boxes.every((line) => line.left >= textLeft - 0.5 && line.right <= bounds(run.end).left + 0.5) &&
+        heading.contains(number) && getComputedStyle(name).visibility === "hidden" && bounds(name).width === 0 &&
+        Math.abs(bounds(avatar).top + bounds(avatar).height / 2 - (summary.top + summary.height / 2)) <= 1,
+      lastLine: near(summary.top, header.bottom) && near(bounds(avatar).left, textLeft) &&
+        near(time.left, bounds(avatar).right + dateGap) && near(bounds(change).right, summary.right) &&
+        near(bounds(item).height, box.height),
       iconOnFirst: near(icon.top, header.top) && near(icon.height, lineHeight),
       titleWidth: boxes.reduce((sum, line) => sum + line.right - line.left, 0),
       lines: boxes.length,

@@ -459,12 +459,11 @@ const READ = `(() => {
     const heading = row.querySelector(".github-pulls-heading");
     const title = row.querySelector(".github-pulls-title");
     const place = row.querySelector(".github-pulls-place");
-    const avatar = heading.querySelector(".github-pulls-by .actor-avatar");
-    const authorName = heading.querySelector(".github-pulls-author");
-    const authorDot = heading.querySelector(".github-pulls-by .github-pull-stack-dot");
     const shown = row.querySelector(".github-pulls-number");
     const tail = row.querySelector(":scope > .github-pulls-tail");
-    // The age, at the end of the last line (docs/design-system.md, "Ages End the Row").
+    const by = tail?.querySelector(":scope > .github-pulls-by") ?? null;
+    const avatar = by?.querySelector(".actor-avatar") ?? null;
+    const authorName = by?.querySelector(".github-pulls-author") ?? null;
     const age = tail?.querySelector(":scope > .github-pulls-age") ?? null;
     const change = tail?.querySelector(".github-pulls-change") ?? null;
     const line = change?.querySelector(".github-pulls-change-line") ?? null;
@@ -478,13 +477,9 @@ const READ = `(() => {
     const lh = runStyle ? parseFloat(runStyle.lineHeight) : null;
     const run = heading?.getBoundingClientRect() ?? null;
     const top = run ? run.top + parseFloat(runStyle.paddingTop) : 0;
-    // The line of the run a box is on, by its middle.
     const lineOf = (rect) => Math.floor((rect.top + rect.height / 2 - top) / lh);
-    // The run's lines, from its parts' fragments: a line's start and end are its fragments'
-    // outermost. The dots are left out: a line never starts with one, and a dot's trailing
-    // space hangs past the end of a line it ends.
     const lines = [];
-    for (const piece of [title, avatar, authorDot]) {
+    for (const piece of [title]) {
       for (const rect of piece?.getClientRects() ?? []) {
         if (rect.width === 0) continue;
         const at = lineOf(rect);
@@ -494,7 +489,6 @@ const READ = `(() => {
           : { left: rect.left, right: rect.right };
       }
     }
-    // A text's own box, its glyphs' line box, whatever box holds it.
     const glyphs = (el) => {
       const text = el ? [...el.childNodes].find((node) => node.nodeType === Node.TEXT_NODE) : null;
       if (!text) return null;
@@ -502,18 +496,26 @@ const READ = `(() => {
       range.selectNodeContents(text);
       return box(range);
     };
+    const comments = tail?.querySelector(":scope > .github-pulls-comments") ?? null;
+    const leftMetaRight =
+      comments && !comments.hidden
+        ? comments.getBoundingClientRect().right
+        : age
+          ? age.getBoundingClientRect().right
+          : tail
+            ? tail.getBoundingClientRect().left + parseFloat(getComputedStyle(tail).paddingInlineStart)
+            : null;
     rows[number] = {
       item: box(item), row: box(row), heading: box(heading), title: box(title), lh,
       runLines: Array.from(lines, (each) => each ?? null),
-      // Past its box, a run cut short.
       clamped: heading !== null && heading.scrollHeight > heading.clientHeight + 1,
       column: heading?.querySelector(".github-pull-row-copy").getBoundingClientRect().left ?? null,
       icon: box(row.querySelector(".github-pull-state-icon")),
       noPlace: place.hidden,
       headingHasNumber: heading.contains(shown),
+      end: box(heading.querySelector(".github-pull-row-end")),
       avatar: box(avatar),
-      authorDot: box(authorDot),
-      authorLine: avatar ? lineOf(avatar.getBoundingClientRect()) : null,
+      byHidden: by === null || by.hidden,
       authorNameHidden: authorName !== null && getComputedStyle(authorName).visibility === "hidden" && authorName.getBoundingClientRect().width === 0,
       rowToggles: row.querySelectorAll(".github-pulls-toggle").length,
       inset: inset(row),
@@ -521,7 +523,6 @@ const READ = `(() => {
       number: box(shown),
       age: box(age), ageText: glyphs(age),
       tail: box(tail), tailHeight: tail ? parseFloat(getComputedStyle(tail).height) : null,
-      // The end of the last line's content, which the age ends at.
       tailEnd: tail ? tail.getBoundingClientRect().right - parseFloat(getComputedStyle(tail).paddingInlineEnd) : null,
       lastStart: tail ? tail.getBoundingClientRect().left + parseFloat(getComputedStyle(tail).paddingInlineStart) : null,
       change: box(change), toggle: box(toggle), chevron: box(chevron),
@@ -529,12 +530,10 @@ const READ = `(() => {
       pendingShown: pending !== null && getComputedStyle(pending).visibility === "visible",
       line: box(said), stats: box(stats), said: said?.textContent ?? null,
       statsWhole: stats === null || stats.scrollWidth <= stats.clientWidth + 0.5,
-      // The lines' own width, whole or not, and the readiness's column after the toggle
-      // (mb-3n21), which the toggle never runs into.
       statsNatural: stats?.scrollWidth ?? null,
-      readiness: box(tail?.querySelector(".github-pulls-readiness") ?? null),
+      readiness: box(heading?.querySelector(".github-pulls-readiness") ?? null),
       tailGap: tail ? parseFloat(getComputedStyle(tail).columnGap) : null,
-      changeRoom: tail && age && shown ? tail.getBoundingClientRect().right - shown.closest(".github-pull-row-end").getBoundingClientRect().width - age.getBoundingClientRect().width - 2 * parseFloat(getComputedStyle(tail).columnGap) - change.getBoundingClientRect().left : null,
+      changeRoom: tail && leftMetaRight !== null ? tail.getBoundingClientRect().right - parseFloat(getComputedStyle(tail).paddingInlineEnd) - leftMetaRight - parseFloat(getComputedStyle(tail).columnGap) : null,
       toggleRoom: toggle ? toggle.getBoundingClientRect().width + parseFloat(getComputedStyle(toggle).marginInlineStart) : null,
       // The line counts no files by status (mb-lqkb).
       statuses: said?.querySelectorAll(".change-line-statuses, .change-line-group, .file-change-status").length ?? 0,
@@ -624,7 +623,7 @@ const REAL_ROWS = `((titles) => {
   };
 })`;
 
-// The longest compact age takes only its own width, even at the minimum pane width.
+// The longest compact age fits cleanly on Row 2 between the avatar and the diff toggle.
 const LONG_AGE = `(() => {
   const item = document.querySelector('li.github-pulls-item[data-number="104"]');
   const copy = item.cloneNode(true);
@@ -632,11 +631,11 @@ const LONG_AGE = `(() => {
   const age = copy.querySelector(".github-pulls-age");
   age.textContent = "12mo";
   item.parentElement.append(copy);
+  const by = copy.querySelector(".github-pulls-by").getBoundingClientRect();
   const change = copy.querySelector(".github-pulls-change").getBoundingClientRect();
-  const end = copy.querySelector(".github-pull-row-end").getBoundingClientRect();
   const ageBox = age.getBoundingClientRect();
   const gap = parseFloat(getComputedStyle(age.closest(".github-pulls-tail")).gap);
-  const read = { ageWhole: age.scrollWidth <= age.clientWidth + 0.5, gap, beforeEnd: ageBox.right < end.left, measuredGap: ageBox.left - change.right };
+  const read = { ageWhole: age.scrollWidth <= age.clientWidth + 0.5, gap, beforeEnd: ageBox.right <= change.left + 0.5, measuredGap: ageBox.left - by.right };
   copy.remove();
   return read;
 })()`;
@@ -712,40 +711,37 @@ function rowShape(r) {
       (line) =>
         line !== null &&
         line.left >= r.column - TOLERANCE_PX &&
-        line.right <= r.heading.right + TOLERANCE_PX,
+        line.right <= (r.end ? r.end.left : r.heading.right) + TOLERANCE_PX,
     ),
-    // The state icon is the run's start, on the row's inset in the one icon slot (mb-3vil),
-    // centered on the first line's box, and the text column is one column gap past it.
     iconOnFirst: near(r.icon.top, r.heading.top) && near(r.icon.height, r.lh),
     iconOnInset:
       near(r.icon.left, r.inset) &&
       near(r.icon.width, r.slot) &&
       near(r.column, r.icon.right + r.gap),
-    authorFollowsTitle:
+    numberUpperRight:
       r.noPlace &&
-      !r.headingHasNumber &&
+      r.headingHasNumber &&
+      r.end !== null &&
+      near(r.end.top, r.heading.top) &&
+      near(r.number.right, r.heading.right),
+    avatarOnSecondLine:
       r.authorNameHidden &&
-      r.authorDot !== null &&
       r.avatar !== null &&
-      r.authorLine === n - 1 &&
-      Math.abs(
-        r.avatar.top + r.avatar.height / 2 - (r.heading.top + (r.authorLine + 0.5) * r.lh),
-      ) <= 1,
+      near(r.avatar.left, r.column) &&
+      within(r.avatar, r.tail),
     lastLine:
       near(r.tail.top, r.heading.bottom) &&
       near(r.tail.bottom, r.row.bottom) &&
       near(r.tail.height, r.tailHeight) &&
       r.rowToggles === 1 &&
       near(r.lastStart, r.column) &&
-      near(r.change.left, r.column) &&
+      near(r.change.right, r.tailEnd) &&
       within(r.chevron, r.tail) &&
       (r.changeLine === null || r.chevron.left >= r.changeLine.right - TOLERANCE_PX),
     summaryFields:
       within(r.age, r.tail) &&
-      within(r.number, r.tail) &&
-      near(r.number.right, r.tailEnd) &&
-      near(r.age.left, r.change.right + r.tailGap) &&
-      r.age.right < r.number.left &&
+      near(r.age.left, r.avatar.right + r.tailGap) &&
+      r.age.right <= r.change.left + TOLERANCE_PX &&
       r.ageText !== null &&
       near(r.ageText.right, r.age.right),
     // A closed row's item is its link.
@@ -1017,16 +1013,17 @@ async function main() {
           }
           if (NONE.includes(number)) {
             check(
-              `${at}: #${number}'s last line is the chevron alone, with no lines and no placeholder`,
+              `${at}: #${number}'s last line holds only the right-aligned chevron, with no lines and no placeholder`,
               now.nodes === 0 &&
                 now.pending === null &&
                 now.chevron !== null &&
                 now.text === "" &&
-                now.chevron.left <= now.column + now.slot,
+                near(now.change.right, now.tailEnd),
               JSON.stringify({
                 nodes: now.nodes,
                 text: now.text,
-                column: now.column,
+                tailEnd: now.tailEnd,
+                change: now.change,
                 chevron: now.chevron,
               }),
             );
@@ -1053,12 +1050,12 @@ async function main() {
             now.stats.right <= now.changeLine.right + TOLERANCE_PX &&
             now.stats.right <= now.chevron.left + TOLERANCE_PX;
           check(
-            `${at}: #${number}'s lines are whole, before the chevron on the last line, and in the row, where the line has their room beside the readiness column, and give way only where it has not`,
+            `${at}: #${number}'s lines are whole, before the chevron on the right of Row 2, and give way only where Row 2 lacks room`,
             now.line !== null &&
               room !== null &&
               whole === room >= needs - TOLERANCE_PX &&
               within(now.line, now.tail) &&
-              now.chevron.right <= now.age.left - now.tailGap + TOLERANCE_PX &&
+              now.age.right + now.tailGap <= now.change.left + TOLERANCE_PX &&
               now.chevron.right <= now.tail.right + TOLERANCE_PX,
             JSON.stringify({
               line: now.line,
@@ -1077,9 +1074,9 @@ async function main() {
             JSON.stringify({ text: now.text }),
           );
           check(
-            `${at}: #${number}'s lines start where its placeholder did`,
-            near(now.line.left, was.pending.left),
-            `${now.line.left} ${was.pending.left}`,
+            `${at}: #${number}'s chevron keeps its right-aligned position when lines replace its placeholder`,
+            near(now.change.right, was.change.right),
+            `${now.change.right} ${was.change.right}`,
           );
           measured[at][number] = { runLines: now.runLines.length, lines: now.line?.width ?? null };
         }
@@ -1215,7 +1212,7 @@ async function main() {
           zeroWhole === zeroFits &&
             within(none.line, none.tail) &&
             within(none.chevron, none.tail) &&
-            none.chevron.right <= none.age.left + TOLERANCE_PX,
+            none.age.right <= none.change.left + TOLERANCE_PX,
           JSON.stringify({ stats: none.stats, chevron: none.chevron, tail: none.tail }),
         );
         const shape = rowShape(none);
@@ -1397,20 +1394,20 @@ async function main() {
         Math.abs(result.number.row.top - result.title.row.top) <= TOLERANCE_PX,
       JSON.stringify(result.number),
     );
-    // A press on the last line past the chevron, the item's link's, opens the pull request too
-    // (mb-rb3n).
-    result.lastPastChevron = await browser.evaluate(
-      `(() => { const tail = document.querySelector(${JSON.stringify(`${ROW} > .github-pulls-tail`)}); const chevron = tail?.querySelector(".github-pulls-toggle"); return tail !== null && chevron !== null && tail.getBoundingClientRect().right - 4 > chevron.getBoundingClientRect().right; })()`,
+    // A press on Row 2 outside the diff toggle (e.g. on the age) opens the pull request and
+    // expands nothing (mb-rb3n, mb-2zu1).
+    result.lastOutsideToggle = await browser.evaluate(
+      `(() => { const age = document.querySelector(${JSON.stringify(`${ROW} > .github-pulls-tail > .github-pulls-age`)}); const change = document.querySelector(${JSON.stringify(CHANGE)}); return age !== null && change !== null && age.getBoundingClientRect().right < change.getBoundingClientRect().left; })()`,
     );
-    await pointAt(`${ROW} > .github-pulls-tail`, true, "end");
+    await pointAt(`${ROW} > .github-pulls-tail > .github-pulls-age`, true);
     await pause(250);
     result.last = await browser.evaluate(state);
     check(
-      `${at}: a press on a row's last line past the chevron opens the pull request and expands nothing`,
-      result.lastPastChevron &&
+      `${at}: a press on a row's last line outside the diff toggle opens the pull request and expands nothing`,
+      result.lastOutsideToggle &&
         opens(result.last, result.number.opened) &&
         Math.abs(result.last.row.top - result.title.row.top) <= TOLERANCE_PX,
-      JSON.stringify({ past: result.lastPastChevron, last: result.last }),
+      JSON.stringify({ outsideToggle: result.lastOutsideToggle, last: result.last }),
     );
     // A press on the chevron opens the files, under the row, and opens no page.
     await pointAt(`${CHANGE} > .github-pulls-toggle`, true);

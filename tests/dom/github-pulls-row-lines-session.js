@@ -619,7 +619,9 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
         SHOWN.map((number) => {
           const heading = headingOf(number);
           const copy = childByClass(heading, "github-pull-row-copy");
-          const end = childByClass(tailOf(number), "github-pull-row-end");
+          const end = childByClass(heading, "github-pull-row-end");
+          const tail = tailOf(number);
+          const change = childByClass(tail, "github-pulls-change");
           return [
             `#${number}`,
             {
@@ -627,8 +629,9 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
                 ...heading.childNodes.slice(0, 2),
                 ...copy.childNodes.filter((part) => part.className),
               ].map(runPart),
-              last: tailOf(number).childNodes[0].childNodes.map((node) => node.className),
-              age: childByClass(tailOf(number), "github-pulls-age").className,
+              by: runPart(childByClass(tail, "github-pulls-by")),
+              last: change.childNodes.map((node) => node.className),
+              age: childByClass(tail, "github-pulls-age").className,
               end: end.childNodes.map(runPart),
               shown: shownOf(heading).replaceAll("\u00a0", " "),
               spoken: textOf(childByClass(rowOf(number), "sr-only")),
@@ -772,7 +775,7 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
       shape([...sdk.changeLineNodes(said106)]),
       "the row draws the component, after the dot before it",
     );
-    // The heading ends with readiness and the PR number. The diff toggle and age stay below.
+    // Row 1 holds title + upper-right readiness/PR number; Row 2 holds avatar, age, and diff toggle.
     for (const number of SHOWN) {
       const row = arrived[`#${number}`];
       assert.deepEqual(row.run.slice(1, 4), [
@@ -780,11 +783,7 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
         "github-pulls-title",
         "github-pulls-place sr-only",
       ]);
-      assert.deepEqual(row.end, [
-        "github-pull-stack-dot",
-        "github-pulls-readiness",
-        "github-pulls-number",
-      ]);
+      assert.deepEqual(row.end, ["github-pulls-readiness", "github-pulls-number"]);
       assert.deepEqual(row.last, [
         "github-pulls-change-line",
         "github-pulls-toggle",

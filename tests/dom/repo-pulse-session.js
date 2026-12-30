@@ -956,6 +956,22 @@ async function main() {
       });
 
       const pr42CommentEl = rowsBefore[1].querySelector(".pulse-digest-comment-tally");
+      // Overview Recent Activity keeps `[Actor] [Age] [💬 N] [#N]` order (`mb-2zu1`).
+      const pr42RowKids = rowsBefore[1].children;
+      const actorPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-activity-actor"),
+      );
+      const agePos = pr42RowKids.findIndex((el) => el.classList?.contains("pulse-digest-age"));
+      const commentPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-comment-tally"),
+      );
+      const entityPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-entity-ref"),
+      );
+      assert.ok(
+        actorPos >= 0 && agePos > actorPos && commentPos > agePos && entityPos > commentPos,
+        `expected [Actor] -> [Age] -> [💬 N] -> [#N] in Recent Activity row (got ${actorPos}, ${agePos}, ${commentPos}, ${entityPos})`,
+      );
       let defaultPrevented = false;
       let propagationStopped = false;
       pr42CommentEl.dispatchEvent({
