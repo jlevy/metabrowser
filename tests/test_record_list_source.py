@@ -317,9 +317,19 @@ def test_a_typed_filter_refuses_a_value_of_another_type(client: TestClient, tmp_
     assert _keys(_ok(client, "rows", path, **{"f.n": "ge:2"})) == ["@2"]
 
 
-def test_a_search_reads_text_fields_only(client: TestClient, mixed: str) -> None:
+def test_a_search_reads_searchable_scalar_and_unknown_fields_and_skips_json(
+    client: TestClient, mixed: str
+) -> None:
     body = _ok(client, "rows", mixed, q="d")
-    assert (body["searched"], _keys(body)) == (["name"], ["@1", "@4"])
+    assert (body["searched"], _keys(body)) == (["name", "age"], ["@1", "@2", "@4"])
+    assert _keys(_ok(client, "rows", mixed, q="36")) == ["@1"]
+    assert _keys(_ok(client, "rows", mixed, q="true")) == ["@6"]
+    # `tags` is a json column and is excluded from quick search.
+    assert _keys(_ok(client, "rows", mixed, q="z")) == []
+
+
+def test_empty_contains_excludes_null_and_absent_fields(client: TestClient, mixed: str) -> None:
+    assert _keys(_ok(client, "rows", mixed, **{"f.age": "contains:"})) == ["@1", "@2", "@4", "@6"]
 
 
 def test_a_cursor_with_a_key_the_field_cannot_hold_is_refused(
@@ -671,3 +681,105 @@ def test_a_git_pin_reads_a_record_list(tmp_path: Path) -> None:
     assert _cells(rows) == [{"name": "bob", "n": 1}, {"name": "ada", "n": 3}]
     assert answers["record"][1]["cells"] == {"name": "ada", "n": 3}
     assert answers["mapping"][0] == 422
+
+
+def test_payload_cache_enforces_byte_bound_and_clears_on_root_switch(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _write(tmp_path, "first.json", [{"t": "a" * 200}])
+    second = _write(tmp_path, "second.json", [{"t": "b" * 200}])
+    sample = parser.parse_structured_bytes(
+        (tmp_path / first).read_bytes(), ".json", serialize=False
+    )
+    one_size = parser._estimated_bytes(sample)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(parser, "STRUCTURED_CACHE_MAX_BYTES", one_size + one_size // 2)
+
+    _ok(client, "rows", first)
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    _ok(client, "rows", second)
+    # Adding the second entry exceeds the byte budget, evicting the LRU first entry.
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes <= one_size + one_size // 2  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert len(parser._PAYLOAD_CACHE) == 0  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes == 0  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys() == []
+
+
+def test_nan_is_null_not_text_and_finite_floats_search_cleanly(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "nums.yaml").write_text(
+        "- name: missing\n  score: .nan\n- name: finite\n  score: 3.125\n",
+        encoding="utf-8",
+    )
+    null_rows = _ok(client, "rows", "nums.yaml", **{"f.score": "null"})
+    assert [row["cells"]["name"] for row in null_rows["rows"]] == ["missing"]
+    empty_contains = _ok(client, "rows", "nums.yaml", **{"f.score": "contains:"})
+    assert [row["cells"]["name"] for row in empty_contains["rows"]] == ["finite"]
+    nan_search = _ok(client, "rows", "nums.yaml", q="NaN")
+    assert nan_search["rows"] == []
+    float_search = _ok(client, "rows", "nums.yaml", q="3.125")
+    assert [row["cells"]["name"] for row in float_search["rows"]] == ["finite"]
+
+
+def test_inflight_parse_across_root_switch_cannot_poison_new_root_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    root_a.mkdir()
+    root_b.mkdir()
+    file_a = root_a / "data.json"
+    file_b = root_b / "data.json"
+    file_a.write_text('[{"secret": "A"}]', encoding="utf-8")
+    file_b.write_text('[{"secret": "B"}]', encoding="utf-8")
+    # Matching size and mtime_ns produce identical filesystem fingerprints across roots.
+    os.utime(file_a, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    os.utime(file_b, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+
+    _clear()
+    server._set_root_dir(root_a)
+    real_parse = structured._parse  # pyright: ignore[reportPrivateUsage]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_parse(ref: Any, ext: str, *, serialize: bool = True) -> parser.StructuredPayload:
+        result = await real_parse(ref, ext, serialize=serialize)
+        entered.set()
+        await release.wait()
+        return result
+
+    monkeypatch.setattr(structured, "_parse", slow_parse)
+
+    async def run() -> Any:
+        ref_a = await structured.resolve_content("data.json")
+        assert ref_a is not None
+        task_a = asyncio.create_task(structured.load_structured_payload(ref_a, serialize=False))
+        await entered.wait()
+        server._set_root_dir(root_b)
+        release.set()
+        payload_a = await task_a
+        assert payload_a.parsed == [{"secret": "A"}]
+        monkeypatch.setattr(structured, "_parse", real_parse)
+        ref_b = await structured.resolve_content("data.json")
+        assert ref_b is not None
+        return await structured.load_structured_payload(ref_b, serialize=False)
+
+    payload_b = asyncio.run(run())
+    assert payload_b.parsed == [{"secret": "B"}]
+
+
+def test_estimated_bytes_caps_yaml_alias_node_inflation() -> None:
+    keys = "".join(f"  k{i}: {i}\n" for i in range(16))
+    doc = f"base: &b\n{keys}items:\n" + "  - *b\n" * 500
+    raw = doc.encode("utf-8")
+    parsed = parser.parse_structured_bytes(raw, ".yaml", serialize=False)
+    assert parsed.node_count > parsed.source_bytes
+    estimated = parser._estimated_bytes(parsed)  # pyright: ignore[reportPrivateUsage]
+    unbounded_nodes = parsed.node_count * parser._HELD_BYTES_PER_NODE  # pyright: ignore[reportPrivateUsage]
+    assert estimated < unbounded_nodes

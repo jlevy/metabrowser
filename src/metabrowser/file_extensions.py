@@ -147,6 +147,7 @@ BROWSER_TEXT_EXTS: frozenset[str] = frozenset(
         # Tabular
         ".csv",
         ".tsv",
+        ".psv",
         # Configuration without a matching shipped grammar
         ".env",
         # Plain logs (.jsonl gets structured rendering)

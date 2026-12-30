@@ -256,16 +256,35 @@
     function renderFileHeader(data) {
       const path = data.path || "";
       const name = viewHeaderName(path);
-      // Keyed off the logical name, as a tree row's icon is.
+      const containerData =
+        /** @type {MetabrowserViewHeaderFile & { container?: string, container_inner?: string }} */ (
+          data
+        );
+      const isContainerChild =
+        typeof containerData.container_inner === "string" &&
+        containerData.container_inner.length > 0;
+      const isTableChild =
+        isContainerChild && (data.kind === "sqlite" || data.kind === "sqlite-store");
+      // Keyed off the logical name, as a tree row's icon is; container-child tables use the
+      // shared table/grid icon in their parent container's file-type color.
       const logicalName = getLogicalName({
         name: name,
         compressed: data.compressed,
         compression: data.compression,
       });
-      const icon = getFileIcon(logicalName);
+      const baseIcon = getFileIcon(logicalName);
+      const parentIcon =
+        isTableChild && typeof containerData.container === "string" && containerData.container
+          ? getFileIcon(containerData.container)
+          : null;
+      const iconHtml = isTableChild ? window.MetabrowserIcons?.grid || baseIcon.svg : baseIcon.svg;
+      const iconClass = isTableChild ? (parentIcon?.cls ?? "") : baseIcon.cls;
+      const iconStyle = isTableChild ? (parentIcon?.style ?? "") : baseIcon.style;
       const family = window.MetabrowserFileTypes?.familyFor?.(logicalName);
-      const iconId =
-        (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
+      const iconId = isTableChild
+        ? "grid"
+        : (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
+      const showSize = !(isContainerChild && !(typeof data.size === "number" && data.size > 0));
       return viewHeaderHtml({
         path: path,
         // Copy path at the eyebrow's end, so the title keeps the heading row's width.
@@ -274,15 +293,15 @@
           `<button class="icon-btn icon-btn-reveal file-header-copy" type="button" data-mb-copy="text" data-mb-copy-text="${esc(window.MetabrowserNavigationRoute.displayPath(path))}"${ownedControlAttr()} data-mb-copy-label="Copy path" data-tip-text="Copy path" aria-label="Copy path">` +
           (window.MetabrowserIcons?.copy || "") +
           "</button>",
-        iconHtml: icon.svg,
+        iconHtml,
         iconId,
-        iconClass: icon.cls,
-        iconStyle: icon.style,
+        iconClass,
+        iconStyle,
         title: name,
         line:
           renderBadges(data) +
           viewHeaderItemsHtml([
-            sizeHtml(data.size, "file-header-size"),
+            showSize ? sizeHtml(data.size, "file-header-size") : "",
             viewHeaderAgeHtml(data.mtime),
           ]),
       });

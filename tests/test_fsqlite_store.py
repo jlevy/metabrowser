@@ -8,6 +8,7 @@ real reader pool. The CLI transcripts are in ``tests/golden/cli-api-fsqlite.trys
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -40,7 +41,7 @@ from metabrowser.plugin_loader.classify import collect_folder_markers
 from metabrowser.plugin_loader.static_assets import build_plugin_routes
 from metabrowser.source import reset_source_session
 from metabrowser.sqlite_access import SqliteAccessError
-from metabrowser.table_source import TableInfo
+from metabrowser.table_source import SourceUnreadableError, TableInfo, open_table_source
 from tests.sqlite_guest_scenarios import create, hot_journal
 
 STORE_ID = "550e8400-e29b-41d4-a716-446655440000"
@@ -809,3 +810,38 @@ def test_a_path_that_is_not_a_marker_is_not_found(client: TestClient, tmp_path: 
     for path in ("s/current", "s/absent.json", "../escape/fsqlite.json"):
         status, body = _get(client, "info", path)
         assert status == 404, (path, body)
+
+
+def test_store_source_generation_is_stat_only_with_zero_worker_rpcs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _store(tmp_path / "s", current="2", versions=(1, 2))
+    expected = store_generation(root / "fsqlite.json", root / "current", 2)
+    reset_source_session()
+    server._set_root_dir(tmp_path)
+
+    def forbid_worker(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("StoreSource.generation() must not invoke SQLite worker RPCs")
+
+    monkeypatch.setattr(Database, "call", forbid_worker)
+    monkeypatch.setattr(source, "open_store", forbid_worker)
+
+    for target in ("s/fsqlite.json", "s/fsqlite.json/notes"):
+        opened = asyncio.run(open_table_source(target))
+        assert opened.source.generation() == expected
+
+    # Corrupt pointer and invalid/deleted marker preserve their error semantics without RPCs.
+    (root / "current").write_text("bad")
+    opened = asyncio.run(open_table_source("s/fsqlite.json"))
+    with pytest.raises(StoreError) as corrupt:
+        opened.source.generation()
+    assert corrupt.value.state == "corrupt"
+
+    (root / "fsqlite.json").write_text(MARKER.replace("f1.0", "f9.0"))
+    with pytest.raises(StoreError) as unsupported:
+        opened.source.generation()
+    assert unsupported.value.state == "unsupported"
+
+    (root / "fsqlite.json").unlink()
+    with pytest.raises(SourceUnreadableError):
+        opened.source.generation()

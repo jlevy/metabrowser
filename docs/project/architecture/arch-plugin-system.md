@@ -222,7 +222,7 @@ requires = ["table"]
 
 [[kind]]
 id = "delimited"
-match = { exts = [".csv", ".tsv"] }
+match = { exts = [".csv", ".tsv", ".psv"] }
 
 [[table_source]]
 kind = "delimited"
@@ -272,8 +272,8 @@ that read only part of its content or a cursor from another generation says so.
 
 Two built-in sources read rows into memory:
 
-- **`delimited`** (`builtin_plugins/delimited/source.py`): a `.csv` or `.tsv` file as
-  one table.
+- **`delimited`** (`builtin_plugins/delimited/source.py`): a `.csv`, `.tsv`, or `.psv`
+  file as one table.
 - **The structured plugin’s record lists** (`builtin_plugins/structured/records.py`): a
   JSON or YAML file whose top level is a list of mappings as one table, its fields the
   keys typed from their values (plan Decision 12). It reads the structured plugin’s own

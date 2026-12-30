@@ -45,9 +45,9 @@
   min-height: 0;
 }
 .table-view {
-  /* One line of the body text: Source Sans 3 at the body size takes 20 px, so a shorter
-     line box spilled a pixel and every cell read as cut (tests/test_table_view_chrome.py). */
-  --table-line-height: 20px;
+  /* One line of the body text, measured dynamically into px by table-view.js on mount and
+     fontset changes so every fontset keeps clean single- and two-line row heights. */
+  --table-line-height: 1.43em;
   position: relative;
   display: flex;
   flex: 1;
@@ -65,7 +65,8 @@
 .table-notes[hidden],
 .table-scroll[hidden],
 .table-record[hidden],
-.table-fit-note[hidden] {
+.table-fit-note[hidden],
+.table-clear-all[hidden] {
   display: none;
 }
 .table-search {
@@ -148,7 +149,7 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--ui-small-font-size);
+  font-size: var(--body-font-size);
   text-decoration: underline dotted;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -173,6 +174,14 @@
 .table-empty {
   margin: 12px 0;
   color: var(--muted);
+}
+.table-scan-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 /* ── The grid ─────────────────────────────────────────────── */
@@ -223,9 +232,6 @@
 .table-cell-error {
   color: var(--muted);
 }
-.table-cell-error {
-  font-style: italic;
-}
 .table-cut {
   color: var(--muted);
 }
@@ -236,7 +242,7 @@
   block-size: var(--compact-chip-height);
   margin-inline-start: 4px;
   padding: 0 4px;
-  border: 1px solid var(--status-warning);
+  border: var(--chip-border) solid var(--status-warning);
   border-radius: var(--radius-chrome);
   color: var(--status-warning-text);
   font-family: var(--font-sans);
@@ -389,6 +395,31 @@
 .table-value-filter:hover {
   color: var(--link);
 }
+.table-url {
+  color: var(--link);
+  text-decoration: none;
+}
+.table-url:hover {
+  text-decoration: underline;
+}
+.table-list-chip {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-end: 4px;
+  padding: 0 5px;
+  overflow: hidden;
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  color: var(--text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+a.table-list-chip:hover {
+  border-color: var(--muted);
+  color: var(--link);
+}
 .table-ref {
   display: inline-block;
   box-sizing: border-box;
@@ -432,6 +463,18 @@
 .table-pinned thead tr > :first-child {
   z-index: 3;
 }
+.table-view .data-grid.table-pinned tbody tr:not(.table-spacer):hover > :first-child,
+.table-view .data-grid.table-pinned tbody tr:not(.table-spacer):focus > :first-child {
+  background: var(--hover-bg);
+}
+.table-view
+  .data-grid.table-pinned
+  tbody
+  tr:not(.table-spacer)[aria-selected="true"]
+  > :first-child {
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--highlight-bg) 0 0);
+}
 /* The focused row's bar (after the pinned column's rules, which it outranks). */
 .table-view .data-grid tbody tr:focus > :first-child {
   box-shadow: inset 2px 0 0 var(--link);
@@ -445,6 +488,12 @@
   position: absolute;
   visibility: hidden;
   white-space: pre;
+}
+.table-line-probe {
+  position: absolute;
+  visibility: hidden;
+  line-height: 1.43;
+  white-space: nowrap;
 }
 /* A cell's padding and nothing else, so its width is the padding a column adds. */
 .table-pad-probe {
@@ -467,6 +516,12 @@
 .table-menu-check {
   cursor: pointer;
 }
+.table-columns-filter {
+  display: block;
+  width: calc(100% - 2 * var(--menu-row-inset));
+  margin: 6px var(--menu-row-inset);
+  box-sizing: border-box;
+}
 .table-menu-note {
   max-width: 24em;
   padding: 6px var(--menu-row-inset);
@@ -485,6 +540,7 @@
 
 /* ── The record ───────────────────────────────────────────── */
 .table-record {
+  container-type: inline-size;
   max-width: 72rem;
   overflow-y: auto;
   padding-bottom: 24px;
@@ -495,6 +551,13 @@
   align-items: baseline;
   gap: 4px 16px;
   margin-bottom: 12px;
+}
+.table-record-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 .table-record-title {
   margin: 0;
@@ -534,9 +597,53 @@
 .table-record-value.data-num-value {
   font-variant-numeric: var(--tabular-numerals);
 }
+.table-record-value-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.table-record-value-row > .table-record-value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.table-record-copy-field {
+  flex: none;
+}
+.table-record-value-row:is(:hover, :focus-within) .table-record-copy-field,
+.table-record-copy-field.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .table-record-copy-field {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .table-record-note {
   margin: 4px 0 0;
   color: var(--muted);
+}
+.table-record-diagnostic {
+  margin: 4px 0 0;
+  color: var(--status-warning-text);
+}
+.table-record-body {
+  margin-top: 20px;
+}
+.table-record-markdown-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 34rem) {
+  .table-record-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 0;
+  }
+  .table-record-fields > dd {
+    margin-bottom: 10px;
+  }
 }
 .table-record-backrefs {
   margin-top: 20px;

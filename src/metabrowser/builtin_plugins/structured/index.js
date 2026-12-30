@@ -161,10 +161,15 @@ mb.registerView("structured", "table", {
   /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} ctx */
   async render(container, ctx) {
     const path = ctx.path ?? "";
-    const revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
+    /** @type {string | undefined} */
+    let revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
     /** @type {ReturnType<typeof mb.createStructuredPageReader> | undefined} */
     let reader;
     const pages = () => (reader ??= mb.createStructuredPageReader(path, { revision }));
+    const resetReader = () => {
+      revision = undefined;
+      reader = undefined;
+    };
     return mb.mountStructuredNodeTable(
       container,
       async (...args) => (await pages()).table(...args),
@@ -179,6 +184,7 @@ mb.registerView("structured", "table", {
           return mountTable(host, {
             path,
             renderJson: renderRecordValue,
+            onGenerationChange: resetReader,
             rowAction: createRowCopy
               ? {
                   label: "Copy record",

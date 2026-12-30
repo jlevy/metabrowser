@@ -52,6 +52,7 @@ import json
 import math
 import re
 import sqlite3
+import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -730,6 +731,24 @@ def _guard(column: str) -> str:
     return f"octet_length({quote(column)}) <= {sqlite_access.VALUE_MAX_BYTES}"
 
 
+def _skip_expr(column: str) -> str:
+    return (
+        f"(CASE WHEN octet_length({quote(column)}) > {sqlite_access.VALUE_MAX_BYTES} "
+        "THEN 1 ELSE 0 END)"
+    )
+
+
+def _like_expr(column: str, *, is_boolean: bool) -> str:
+    q = quote(column)
+    if is_boolean:
+        return (
+            f"(CASE WHEN typeof({q}) = 'integer' AND {q} = 1 THEN 'true' "
+            f"WHEN typeof({q}) = 'integer' AND {q} = 0 THEN 'false' "
+            f"ELSE {q} END)"
+        )
+    return q
+
+
 def _like(needle: str) -> str:
     escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
@@ -753,12 +772,12 @@ def _predicates(spec: dict[str, Any]) -> tuple[list[str], list[Any], list[str]]:
         elif op == "notnull":
             clauses.append(f"typeof({q}) != 'null'")
         elif op == "contains":
+            expr = _like_expr(column, is_boolean=bool(item.get("boolean")))
             clauses.append(
-                f"(typeof({q}) IN ('text', 'integer', 'real') AND {_guard(column)} "
-                f"AND {q} LIKE ? ESCAPE '\\')"
+                f"(typeof({q}) != 'blob' AND {_guard(column)} AND {expr} LIKE ? ESCAPE '\\')"
             )
             params.append(_like(str(item["value"])))
-            skips.append(f"(octet_length({q}) > {sqlite_access.VALUE_MAX_BYTES})")
+            skips.append(_skip_expr(column))
         else:
             mark, param = bind(item["value"])
             typed = ""
@@ -769,19 +788,21 @@ def _predicates(spec: dict[str, Any]) -> tuple[list[str], list[Any], list[str]]:
                 typed = f"typeof({q}) IN ({kinds}) AND "
             clauses.append(f"({typed}{_guard(column)} AND {q} {_OPERATORS[op]} {mark})")
             params.append(param)
-            skips.append(f"(octet_length({q}) > {sqlite_access.VALUE_MAX_BYTES})")
+            skips.append(_skip_expr(column))
     search = spec.get("search")
     if search:
         fields = [str(name) for name in search["fields"]]
+        boolean_fields = {str(name) for name in search.get("boolean_fields") or ()}
         if fields:
             parts: list[str] = []
             for column in fields:
                 q = quote(column)
+                expr = _like_expr(column, is_boolean=column in boolean_fields)
                 parts.append(
-                    f"(typeof({q}) = 'text' AND {_guard(column)} AND {q} LIKE ? ESCAPE '\\')"
+                    f"(typeof({q}) != 'blob' AND {_guard(column)} AND {expr} LIKE ? ESCAPE '\\')"
                 )
                 params.append(_like(str(search["needle"])))
-                skips.append(f"(octet_length({q}) > {sqlite_access.VALUE_MAX_BYTES})")
+                skips.append(_skip_expr(column))
             clauses.append("(" + " OR ".join(parts) + ")")
         else:
             clauses.append("0")
@@ -896,9 +917,8 @@ def _region_sql(
     return sql, values
 
 
-def _select(spec: dict[str, Any], positioned: bool, inline: int) -> tuple[str, list[str]]:
-    """The select list: the key's values with their types, the sort value's, then each
-    read column's type, size, and value."""
+def _meta_select(spec: dict[str, Any], positioned: bool) -> str:
+    """Key, sort, and rowid expressions without inline data columns."""
     key = _key_columns(spec, positioned)
     parts: list[str] = []
     for name in key:
@@ -912,9 +932,16 @@ def _select(spec: dict[str, Any], positioned: bool, inline: int) -> tuple[str, l
         parts += [f"typeof({q})", f"CASE WHEN octet_length({q}) <= {token_bytes} THEN {q} END"]
     if spec.get("rowid") is not None:
         parts.append(quote(spec["rowid"]))
+    return ", ".join(parts)
+
+
+def _select(spec: dict[str, Any], positioned: bool, inline: int) -> tuple[str, list[str]]:
+    """The select list: the key's values with their types, the sort value's, then each
+    read column's type, size, and value."""
+    meta = _meta_select(spec, positioned)
     columns = [str(name) for name in spec["columns"]]
-    for column in columns:
-        parts += _value_exprs(column, inline)
+    data = [expr for column in columns for expr in _value_exprs(column, inline)]
+    parts = [meta, *data] if meta else data
     return ", ".join(parts), columns
 
 
@@ -967,17 +994,64 @@ def _preview_cells(
                 cell[2] = previewer.preview(column, row["rowid"], kind, size, limits[kind])
 
 
+def _fill_cells_by_rowid(
+    connection: sqlite3.Connection,
+    spec: dict[str, Any],
+    found: list[dict[str, Any]],
+    columns: list[str],
+) -> bool:
+    """Hydrate data cells for matched rowid rows in batches; returns True if interrupted."""
+    rowid_q = quote(str(spec["rowid"]))
+    inline = int(spec["inline"])
+    parts = [expr for column in columns for expr in _value_exprs(column, inline)]
+    table = quote(str(spec["table"]))
+    hydrated: dict[Any, dict[str, Any]] = {}
+    for start in range(0, len(found), 500):
+        batch = found[start : start + 500]
+        rowids = [item["rowid"] for item in batch]
+        marks = ", ".join("?" for _ in rowids)
+        sql = f"SELECT {rowid_q}, {', '.join(parts)} FROM {table} WHERE {rowid_q} IN ({marks})"
+        rows, cut = _fetch(connection, sql, rowids)
+        for row in rows:
+            hydrated[row[0]] = {
+                column: _cell(row, 1 + index * 3) for index, column in enumerate(columns)
+            }
+        if cut:
+            for item in found:
+                cells = hydrated.get(item["rowid"])
+                if cells is not None:
+                    item["cells"] = cells
+            found[:] = [item for item in found if item["rowid"] in hydrated]
+            return True
+    for item in found:
+        cells = hydrated.get(item["rowid"])
+        if cells is not None:
+            item["cells"] = cells
+    return False
+
+
 def _scan_matches(
     connection: sqlite3.Connection,
     spec: dict[str, Any],
     select: str,
     columns: list[str],
     positioned: bool,
-) -> tuple[list[dict[str, Any]], bool, int, dict[str, Any] | None]:
-    """Keep the last examined row even when a window contains no matches."""
+    deadline: float,
+) -> tuple[list[dict[str, Any]], bool, bool, int, dict[str, Any] | None]:
+    """Keep the last examined row even when a window contains no matches.
+
+    Peeks at most one unread row past ``limit`` (and fetches up to ``scan_limit + 1``
+    rows when fewer than ``limit`` matches are found) so exact-boundary tables avoid
+    false budget stops without burning ``FILTER_SCAN_ROWS`` after a full page is already
+    collected. For rowid tables, defers inline cell projection to matched rowids so
+    non-matching rows never materialize wide data columns.
+    """
     where, params, _ = _predicates(spec)
     match = " AND ".join(where)
-    select = f"CASE WHEN {match} THEN 1 ELSE 0 END, {select}"
+    defer_cells = spec.get("rowid") is not None and bool(columns)
+    scan_select = _meta_select(spec, positioned) if defer_cells else select
+    scan_columns = [] if defer_cells else columns
+    scan_expr = f"CASE WHEN {match} THEN 1 ELSE 0 END, {scan_select}"
     limit = int(spec["limit"])
     scan_limit = int(spec["scan_rows"])
     after = spec.get("after")
@@ -989,34 +1063,47 @@ def _scan_matches(
     last: Row | None = None
     examined = 0
     stopped = False
+    more = False
     try:
         if after is not None and "offset" in after:
-            sql, values = _offset_sql(spec, select, [], params, positioned)
-            statements = [(sql, [*values, scan_limit, int(after["offset"])])]
+            sql, values = _offset_sql(spec, scan_expr, [], params, positioned)
+            statements = [(sql, [*values, scan_limit + 1, int(after["offset"])])]
         else:
             statements = [
-                _region_sql(spec, region, after, select, [], params, positioned)
+                _region_sql(spec, region, after, scan_expr, [], params, positioned)
                 for region in regions
             ]
         for sql, values in statements:
             if after is None or "offset" not in after:
-                values.append(scan_limit - examined)
+                values.append(1 if len(found) >= limit else scan_limit - examined + 1)
             for matched, *row in connection.execute(sql, values):
+                if len(found) >= limit:
+                    more = True
+                    break
+                if examined >= scan_limit:
+                    stopped = True
+                    break
                 last = tuple(row)
                 examined += 1
                 if matched:
-                    found.append(_split(last, spec, positioned, columns))
-                    if len(found) >= limit:
-                        break
-            if len(found) >= limit or examined >= scan_limit:
-                stopped = len(found) < limit
+                    found.append(_split(last, spec, positioned, scan_columns))
+            if more or stopped:
                 break
     except sqlite3.OperationalError as exc:
         if not _stopped(exc):
             raise
-        stopped = True
+        if len(found) < limit:
+            stopped = True
+        else:
+            more = True
     point = _split(last, spec, positioned, []) if last is not None else None
-    return found, stopped, examined, point
+    if defer_cells and found:
+        _budget(connection, deadline)
+        if _fill_cells_by_rowid(connection, spec, found, columns):
+            stopped = True
+            more = False
+            point = found[-1] if found else None
+    return found, stopped, more, examined, point
 
 
 def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float) -> dict[str, Any]:
@@ -1034,20 +1121,24 @@ def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float)
     after = spec.get("after")
     found: list[dict[str, Any]] = []
     stopped = False
+    more = False
     toobig = False
     examined: int | None = None
     point: dict[str, Any] | None = None
     try:
         if filtered:
-            found, stopped, examined, point = _scan_matches(
-                connection, spec, select, columns, positioned
+            found, stopped, more, examined, point = _scan_matches(
+                connection, spec, select, columns, positioned, deadline
             )
         elif after is not None and "offset" in after:
             # A cursor past the token bound: the rows already served, in one statement in
             # the query's order, which is the regions' order concatenated.
             sql, values = _offset_sql(spec, select, where, params, positioned)
             start = int(after["offset"])
-            rows, stopped = _fetch(connection, sql, [*values, limit, start])
+            rows, stopped = _fetch(connection, sql, [*values, limit + 1, start])
+            more = len(rows) > limit
+            if more:
+                rows = rows[:limit]
             found = [_split(row, spec, positioned, columns) for row in rows]
             if keyless and not positioned:
                 # Read in the object's own order, so its position is the offset's.
@@ -1056,7 +1147,10 @@ def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float)
         elif fast:
             start = int(after["key"][0]) if after is not None else 0
             sql = f"SELECT {select} FROM {quote(str(spec['table']))} LIMIT ? OFFSET ?"
-            rows, stopped = _fetch(connection, sql, [limit, start])
+            rows, stopped = _fetch(connection, sql, [limit + 1, start])
+            more = len(rows) > limit
+            if more:
+                rows = rows[:limit]
             found = [_split(row, spec, False, columns) for row in rows]
             for index, row in enumerate(found):
                 row["key"] = [start + index + 1]
@@ -1065,7 +1159,7 @@ def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float)
             if after is not None and after["region"] in regions:
                 regions = regions[regions.index(after["region"]) :]
             for region in regions:
-                want = limit - len(found)
+                want = (limit + 1) - len(found)
                 if want <= 0:
                     break
                 sql, values = _region_sql(spec, region, after, select, where, params, positioned)
@@ -1074,6 +1168,9 @@ def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float)
                     found.append(_split(row, spec, positioned, columns))
                 if stopped:
                     break
+            more = len(found) > limit
+            if more:
+                found = found[:limit]
     except sqlite3.Error as exc:
         # A sorted value past the length limit fails the whole statement.
         if not _toobig(exc):
@@ -1090,7 +1187,7 @@ def _page(connection: sqlite3.Connection, spec: dict[str, Any], deadline: float)
     return {
         "rows": found,
         "stopped": stopped,
-        "more": len(found) >= limit,
+        "more": more,
         "examined": examined,
         "point": point,
         "refs": refs,
@@ -1323,15 +1420,11 @@ def _backrefs(
 # ── Requests ───────────────────────────────────────────────────
 
 
-def _require_generation(path: Path, expected: str) -> None:
+def _current_generation(path: Path) -> str | None:
     try:
-        current = sqlite_access.sqlite_generation(path)
-    except FileNotFoundError:
-        current = None
-    if current != expected:
-        raise sqlite_access.SqliteAccessError(
-            "refused", "The database changed while opening this position. Read the table again."
-        )
+        return sqlite_access.sqlite_generation(path)
+    except OSError:
+        return None
 
 
 def _read[T](
@@ -1364,9 +1457,6 @@ def _read[T](
         return fn(connection, denied)
 
     path = Path(str(args["path"]))
-    expected_generation = args.get("expected_generation")
-    if expected_generation is not None:
-        _require_generation(path, str(expected_generation))
     value, access = sqlite_access.read(
         path,
         guarded,
@@ -1381,8 +1471,6 @@ def _read[T](
             "This database's tables cannot be read without its log. Open Info for details.",
             detail=f"Cannot browse tables or schema {access.plan.reason}.",
         )
-    if expected_generation is not None:
-        _require_generation(path, str(expected_generation))
     return value, access
 
 
@@ -1456,10 +1544,33 @@ def _positions_op(args: dict[str, Any], deadline: float) -> list[int | None]:
 
 def _record_op(args: dict[str, Any], deadline: float) -> dict[str, Any] | None:
     spec = dict(args["spec"])
-    value, _unused = _read(
-        args, deadline, lambda connection, _denied: _record(connection, spec, deadline)
-    )
-    return value
+    track_generation = "position" in spec and not bool(args.get("immutable_content"))
+    if not track_generation:
+        value, _unused = _read(
+            args, deadline, lambda connection, _denied: _record(connection, spec, deadline)
+        )
+        return value
+    path = Path(str(args["path"]))
+    delay = sqlite_access.RETRY_FIRST_SECONDS
+    while True:
+        before = _current_generation(path)
+        value, _unused = _read(
+            args, deadline, lambda connection, _denied: _record(connection, spec, deadline)
+        )
+        after = _current_generation(path)
+        if before is not None and before == after:
+            if value is None:
+                return None
+            return {**value, "generation": after}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise sqlite_access.SqliteAccessError(
+                "changing",
+                "The database is changing while opening this position. Retry to open the current "
+                "row.",
+            )
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, sqlite_access.RETRY_MAX_SECONDS)
 
 
 sqlite_access.OPS.update(

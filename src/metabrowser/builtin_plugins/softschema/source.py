@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import threading
 from array import array
@@ -12,6 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -159,7 +161,23 @@ class _Memory:
 
     def text(self, index: int, column: int) -> str | None:
         value = self._value(index, column)
-        return value if isinstance(value, str) else None
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, float):
+            if math.isnan(value):
+                return None
+            if math.isinf(value):
+                return "Infinity" if value > 0 else "-Infinity"
+            return repr(value)
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
+        return None
 
     def operand_key(self, column: int, raw: str) -> memory.SortKey:
         return _sort(coerce_filter_value(self.columns[column], raw))
