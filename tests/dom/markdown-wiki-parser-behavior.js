@@ -477,6 +477,12 @@ function check(name, condition, detail = "failed") {
       module.selectTransclusionSource(`${frontMatter}Kept. ^kept\n`, "obsidian-block-kept"),
     ),
   );
+  const latexMathOverRule = module.preprocessObsidianWiki("\\[x^2\\]\n---\n\n[[Body]]\n");
+  check(
+    "a LaTeX display math line over --- is not treated as a setext heading",
+    !latexMathOverRule.source.includes("obsidian-heading-"),
+    latexMathOverRule.source,
+  );
 
   if (failures.length) {
     console.error(`markdown wiki parser FAILURES:\n- ${failures.join("\n- ")}`);

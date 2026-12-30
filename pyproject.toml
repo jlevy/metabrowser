@@ -43,8 +43,8 @@ dependencies = [
     "funlog>=0.2.1",
     "json5>=0.15.0",
     "jsonschema>=4.26.0",
-    "kpress==0.3.12",
-    "markdown-it-py==4.2.0",
+    "kpress>=0.3.14.dev0",
+    "markdown-it-py==4.3.0",
     "pathspec>=1.1.1",
     "prettyfmt>=0.4.1",
     "pydantic>=2.13.4",
@@ -128,6 +128,12 @@ commit-length = 7
 # 3.6 s; a tag added or deleted in a worktree, where .git is a file, rebuilt it.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
+[tool.uv.sources]
+# KPress LaTeX math delimiters, host math composites, and leading-$ fix
+# (jlevy/kpress#111) is pinned by commit until its next release. The publish workflow
+# rejects commit builds. Switch back to an exact release before publishing.
+kpress = { git = "https://github.com/jlevy/kpress", rev = "fee24ed5aed6dfd2f98e9cc4da349ce251d95704" }
+
 [tool.hatch.build]
 exclude = [
     "/.agents/",
@@ -143,7 +149,7 @@ exclude = [
     "/attic/",
     "/dist/",
     "/node_modules/",
-    # vidtk, a submodule for co-developing demo videos (docs/dev-workflow.md, "Demo Videos").
+    # Submodules (vidtk, kpress) for co-development; never packaged into Metabrowser.
     "/vendor/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",

@@ -2,3 +2,7 @@
 	path = vendor/vidtk
 	url = https://github.com/jlevy/vidtk
 	branch = main
+[submodule "vendor/kpress"]
+	path = vendor/kpress
+	url = https://github.com/jlevy/kpress
+	branch = main

@@ -6810,6 +6810,7 @@ a.tab-btn {
   :root
     :is(
       .kpress-code,
+      .kpress-code:has(> .kpress-code-copy) > code,
       .kpress-code-scroll,
       .kpress-table-wrap,
       .kpress-math-display,

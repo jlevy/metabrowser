@@ -647,7 +647,7 @@ export function findNamedBlock(line) {
 // table row without outer pipes over `---`, which can end a section early; its
 // anchors' ids encode `|`, so the row still renders whole.
 const NON_PARAGRAPH_LINE =
-  /^ {0,3}(?:#{1,6}(?:[\t ]|$)|\t|[>|]|[-+*](?:[\t ]|$)|\d{1,9}[.)](?:[\t ]|$)|(?:=+|-+)[\t ]*$|([-*_])(?:[\t ]*\1){2,}[\t ]*$|\[[^\]]*\]:|:::|\$\$|\{[^}]*\}[\t ]*$)/;
+  /^ {0,3}(?:#{1,6}(?:[\t ]|$)|\t|[>|]|[-+*](?:[\t ]|$)|\d{1,9}[.)](?:[\t ]|$)|(?:=+|-+)[\t ]*$|([-*_])(?:[\t ]*\1){2,}[\t ]*$|\[[^\]]*\]:|:::|\$\$|\\\[|\{[^}]*\}[\t ]*$)/;
 
 /**
  * The heading a line opens, with *nextLine* as a possible setext underline.
