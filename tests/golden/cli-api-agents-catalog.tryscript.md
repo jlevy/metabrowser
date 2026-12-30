@@ -997,7 +997,7 @@ status: 200
       "status": "unknown",
       "summarized": true,
       "source_paths": [
-        ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl"
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl"
       ]
     }
   ]

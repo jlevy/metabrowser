@@ -13,6 +13,7 @@ registration order decides nothing between them.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Self, cast
@@ -116,11 +117,22 @@ def _tool_result_preview(result_content: str | list[Any] | object) -> str:
         for item in typed_list:
             if isinstance(item, dict):
                 b: dict[str, Any] = cast(dict[str, Any], item)
-                texts.append(b.get("text", str(b)))
+                text = b.get("text")
+                texts.append(text if isinstance(text, str) else str(b))
             else:
                 texts.append(str(item))
         return " ".join(texts).replace("\n", " ").strip()
     return str(result_content).replace("\n", " ").strip()
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _format_duration(duration_ms: float | None, duration_s: float | None) -> str:
@@ -152,10 +164,15 @@ _CLAUDE_TRANSCRIPT_RECORD_TYPES = frozenset(
         "agent-name",
         "api-request",
         "api-request-blob",
+        "api-request-route",
         "api-request-shape",
         "atis-latch",
+        "bridge-session",
+        "call-started",
         "cost-state",
         "custom-title",
+        "data-flow-records",
+        "derived-from",
         "file-history-delta",
         "file-history-snapshot",
         "last-prompt",
@@ -206,6 +223,17 @@ def _claude_transcript_record_label(event: dict[str, Any], etype: str) -> str:
         operation = event.get("operation")
         if isinstance(operation, str) and operation:
             return f"[queue:{operation}]"
+    if etype == "call-started":
+        name = event.get("name")
+        if isinstance(name, str) and name:
+            return f"[call-started:{name}]"
+        return "[call-started]"
+    if etype == "api-request-route":
+        # Never surface `credential` from api-request-route in the summary line.
+        provider = event.get("provider")
+        if isinstance(provider, str) and provider:
+            return f"[api-request-route:{provider}]"
+        return "[api-request-route]"
     return f"[{etype}]"
 
 
@@ -227,14 +255,16 @@ class ClaudeLogParser:
                 )
             ]
 
-        etype = event.get("type", "unknown")
-        ts = event.get("timestamp") or event.get("uuid")
+        raw_etype = event.get("type", "unknown")
+        etype = raw_etype if isinstance(raw_etype, str) and raw_etype else "unknown"
+        raw_ts = event.get("timestamp")
+        ts = raw_ts if isinstance(raw_ts, str) else None
 
         # System events
         if etype == "system":
             subtype = event.get("subtype", "")
             if subtype == "init":
-                session_id = event.get("session_id", "?")
+                session_id = str(event.get("session_id") or "?")
                 model = event.get("model", "?")
                 tools: Any = event.get("tools", [])
                 tool_count: int = len(cast(list[Any], tools)) if isinstance(tools, list) else 0
@@ -306,15 +336,13 @@ class ClaudeLogParser:
         if etype == "result":
             return self._parse_result(event, ts)
 
-        if isinstance(etype, str) and (
-            etype == "attachment" or etype in _CLAUDE_TRANSCRIPT_RECORD_TYPES
-        ):
+        if etype == "attachment" or etype in _CLAUDE_TRANSCRIPT_RECORD_TYPES:
             return [
                 LogEvent(
                     kind="system",
                     adapter=self.adapter_name,
                     timestamp=ts,
-                    summary=_claude_transcript_record_label(event, str(etype)),
+                    summary=_claude_transcript_record_label(event, etype),
                     raw=event,
                 )
             ]
@@ -333,7 +361,10 @@ class ClaudeLogParser:
         return []
 
     def _parse_assistant(self, event: dict[str, Any], ts: str | None) -> list[LogEvent]:
-        content = event.get("message", {}).get("content", [])
+        message = event.get("message")
+        content: Any = (
+            cast(dict[str, Any], message).get("content", []) if isinstance(message, dict) else []
+        )
         if not isinstance(content, list):
             return [
                 LogEvent(
@@ -351,9 +382,10 @@ class ClaudeLogParser:
             if not isinstance(block, dict):
                 continue
             b: dict[str, Any] = cast(dict[str, Any], block)
-            btype: str | None = b.get("type")
+            btype: Any = b.get("type")
             if btype == "tool_use":
-                tool_name: str = b.get("name", "?")
+                raw_name = b.get("name")
+                tool_name: str = raw_name if isinstance(raw_name, str) and raw_name else "?"
                 inp: Any = b.get("input", {})
                 inp_dict: dict[str, Any] = (
                     cast(dict[str, Any], inp) if isinstance(inp, dict) else {}
@@ -373,8 +405,8 @@ class ClaudeLogParser:
                     )
                 )
             elif btype == "text":
-                text_val: str = b.get("text", "")
-                if text_val.strip():
+                text_val = b.get("text")
+                if isinstance(text_val, str) and text_val.strip():
                     events.append(
                         LogEvent(
                             kind="text",
@@ -385,8 +417,8 @@ class ClaudeLogParser:
                         )
                     )
             elif btype == "thinking":
-                thinking_text: str = b.get("thinking", "")
-                if thinking_text.strip():
+                thinking_text = b.get("thinking")
+                if isinstance(thinking_text, str) and thinking_text.strip():
                     events.append(
                         LogEvent(
                             kind="thinking",
@@ -416,7 +448,10 @@ class ClaudeLogParser:
         return events
 
     def _parse_user(self, event: dict[str, Any], ts: str | None) -> list[LogEvent]:
-        content = event.get("message", {}).get("content", [])
+        message = event.get("message")
+        content: Any = (
+            cast(dict[str, Any], message).get("content", []) if isinstance(message, dict) else []
+        )
         if not isinstance(content, list):
             return [
                 LogEvent(
@@ -483,10 +518,14 @@ class ClaudeLogParser:
         return events
 
     def _parse_result(self, event: dict[str, Any], ts: str | None) -> list[LogEvent]:
-        is_error = event.get("is_error", False)
-        cost_usd = event.get("cost_usd") or event.get("total_cost_usd")
-        duration_ms = event.get("duration_ms")
-        duration_s = event.get("duration_s") or event.get("session_duration_seconds")
+        is_error = bool(event.get("is_error", False))
+        cost_usd = _finite_number(event.get("cost_usd"))
+        if cost_usd is None:
+            cost_usd = _finite_number(event.get("total_cost_usd"))
+        duration_ms = _finite_number(event.get("duration_ms"))
+        duration_s = _finite_number(event.get("duration_s"))
+        if duration_s is None:
+            duration_s = _finite_number(event.get("session_duration_seconds"))
 
         cost_str = _format_cost(cost_usd)
         dur_str = _format_duration(duration_ms, duration_s)
@@ -554,12 +593,14 @@ class GeminiLogParser:
                 )
             )
 
-        etype = event.get("type", "unknown")
-        ts = event.get("timestamp")
+        raw_etype = event.get("type", "unknown")
+        etype = raw_etype if isinstance(raw_etype, str) and raw_etype else "unknown"
+        raw_ts = event.get("timestamp")
+        ts = raw_ts if isinstance(raw_ts, str) else None
 
         # Init event
         if etype == "init":
-            session_id = event.get("session_id", "?")
+            session_id = str(event.get("session_id") or "?")
             model = event.get("model", "?")
             return self._flush_then(
                 LogEvent(
@@ -577,7 +618,10 @@ class GeminiLogParser:
 
         # Tool use (top-level in Gemini)
         if etype == "tool_use":
-            tool_name: str = event.get("tool_name", "?")
+            raw_tool_name = event.get("tool_name")
+            tool_name: str = (
+                raw_tool_name if isinstance(raw_tool_name, str) and raw_tool_name else "?"
+            )
             params: Any = event.get("parameters", {})
             params_dict: dict[str, Any] = (
                 cast(dict[str, Any], params) if isinstance(params, dict) else {}
@@ -603,8 +647,8 @@ class GeminiLogParser:
 
         # Tool result (top-level in Gemini)
         if etype == "tool_result":
-            tool_id = event.get("tool_id", "?")
-            status = event.get("status", "?")
+            tool_id = str(event.get("tool_id") or "?")
+            status = str(event.get("status") or "?")
             output = event.get("output", "")
             size = len(output) if isinstance(output, str) else len(str(output))
             is_error = status != "success"
@@ -702,10 +746,13 @@ class GeminiLogParser:
         )
 
     def _parse_result(self, event: dict[str, Any], ts: str | None) -> list[LogEvent]:
-        status = event.get("status", "")
+        status = str(event.get("status") or "")
         is_error = status != "success"
-        stats = event.get("stats", {})
-        duration_ms = stats.get("duration_ms")
+        raw_stats = event.get("stats")
+        stats: dict[str, Any] = (
+            cast(dict[str, Any], raw_stats) if isinstance(raw_stats, dict) else {}
+        )
+        duration_ms = _finite_number(stats.get("duration_ms"))
         cost_usd = None
 
         dur_str = _format_duration(duration_ms, None)
@@ -717,7 +764,7 @@ class GeminiLogParser:
         total_tokens = stats.get("total_tokens")
         tool_calls = stats.get("tool_calls")
         extra = ""
-        if total_tokens is not None:
+        if isinstance(total_tokens, int) and not isinstance(total_tokens, bool):
             extra += f" tokens={total_tokens:,}"
         if tool_calls is not None:
             extra += f" tools={tool_calls}"
@@ -777,18 +824,27 @@ def _extract_pi_thinking_events(
     ``LogEvent(kind="text")`` for text blocks.
     """
     # Try message_final structure first, then message_end structure.
-    partial = event.get("assistantMessageEvent", {}).get("partial") or event.get("partial")
-    content = partial.get("content", []) if partial else event.get("message", {}).get("content", [])
+    ame = event.get("assistantMessageEvent")
+    partial = (
+        cast(dict[str, Any], ame).get("partial") if isinstance(ame, dict) else None
+    ) or event.get("partial")
+    msg = event.get("message")
+    raw_content: Any = (
+        cast(dict[str, Any], partial).get("content", [])
+        if isinstance(partial, dict)
+        else (cast(dict[str, Any], msg).get("content", []) if isinstance(msg, dict) else [])
+    )
+    content: list[Any] = cast(list[Any], raw_content) if isinstance(raw_content, list) else []
 
     events: list[LogEvent] = []
     for block in content:
         if not isinstance(block, dict):
             continue
         b: dict[str, Any] = cast(dict[str, Any], block)
-        btype: str = b.get("type", "")
+        btype: Any = b.get("type", "")
         if btype == "thinking":
-            thinking_text: str = b.get("thinking", "")
-            if thinking_text.strip():
+            thinking_text = b.get("thinking")
+            if isinstance(thinking_text, str) and thinking_text.strip():
                 events.append(
                     LogEvent(
                         kind="thinking",
@@ -799,8 +855,8 @@ def _extract_pi_thinking_events(
                     )
                 )
         elif btype == "text":
-            text: str = b.get("text", "")
-            if text.strip():
+            text = b.get("text")
+            if isinstance(text, str) and text.strip():
                 events.append(
                     LogEvent(
                         kind="text",
@@ -841,9 +897,12 @@ class PiLogParser:
         # Nested message.timestamp (epoch ms)
         msg = event.get("message")
         if isinstance(msg, dict):
-            msg_ts = msg.get("timestamp")
-            if isinstance(msg_ts, (int, float)):
-                return datetime.fromtimestamp(msg_ts / 1000, tz=UTC).isoformat()
+            msg_ts = _finite_number(cast(dict[str, Any], msg).get("timestamp"))
+            if msg_ts is not None:
+                try:
+                    return datetime.fromtimestamp(msg_ts / 1000, tz=UTC).isoformat()
+                except (OverflowError, OSError, ValueError):
+                    return None
         return None
 
     def parse_line(self, line: str) -> list[LogEvent]:
@@ -853,11 +912,12 @@ class PiLogParser:
                 return [LogEvent(kind="raw", summary=f"[raw] {line.strip()}", adapter="pi")]
             return []
 
-        etype = event.get("type", "")
+        raw_etype = event.get("type", "")
+        etype = raw_etype if isinstance(raw_etype, str) else ""
         ts = self._extract_timestamp(event)
 
         if etype == "session":
-            session_id = event.get("id", "?")
+            session_id = str(event.get("id") or "?")
             return [
                 LogEvent(
                     kind="init",
@@ -881,7 +941,8 @@ class PiLogParser:
             ]
 
         if etype == "tool_execution_start":
-            tool: str = event.get("toolName", event.get("tool", event.get("name", "?")))
+            raw_tool = event.get("toolName") or event.get("tool") or event.get("name")
+            tool: str = raw_tool if isinstance(raw_tool, str) and raw_tool else "?"
             args: Any = event.get("args", {})
             args_dict: dict[str, Any] = cast(dict[str, Any], args) if isinstance(args, dict) else {}
             param_str = _format_tool_params(args_dict) if isinstance(args, dict) else str(args)
@@ -1274,7 +1335,12 @@ def _codex_duration_s(value: Any) -> float | None:
     duration = cast(dict[str, Any], value)
     secs = duration.get("secs")
     nanos = duration.get("nanos", 0)
-    if not isinstance(secs, int) or not isinstance(nanos, int):
+    if (
+        isinstance(secs, bool)
+        or isinstance(nanos, bool)
+        or not isinstance(secs, int)
+        or not isinstance(nanos, int)
+    ):
         return None
     return secs + nanos / 1e9
 
@@ -1442,11 +1508,15 @@ class CodexRolloutParser:
             return [self._event("system", "[turn.started]", ts, event)]
         if ptype in ("task_complete", "turn_aborted"):
             duration_ms = payload.get("duration_ms")
-            duration_s = duration_ms / 1000 if isinstance(duration_ms, int) else None
+            duration_s = (
+                duration_ms / 1000
+                if isinstance(duration_ms, int) and not isinstance(duration_ms, bool)
+                else None
+            )
             first_token_ms = payload.get("time_to_first_token_ms")
             if ptype == "task_complete":
                 summary = "[result] DONE" + _format_duration(None, duration_s)
-                if isinstance(first_token_ms, int):
+                if isinstance(first_token_ms, int) and not isinstance(first_token_ms, bool):
                     summary += f" first_token={fmt_timedelta(first_token_ms / 1000)}"
             else:
                 summary = f"[result] ABORTED {payload.get('reason', '')}".rstrip()

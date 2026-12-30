@@ -207,6 +207,7 @@ class HomeCatalog:
         self._fast_at: float | None = None
         self._summary_at: float | None = None
         self._live: tuple[float, list[LiveSession]] | None = None
+        self._live_lock = threading.Lock()
 
     # -- requests ---------------------------------------------------------------------
 
@@ -259,6 +260,7 @@ class HomeCatalog:
         """
 
         deadline = time.monotonic() + timeout
+        first = True
         while True:
             with self._cond:
                 if self._cancelled:
@@ -266,9 +268,13 @@ class HomeCatalog:
                 self._watched = True
                 if self._thread is None:
                     self._spawn()
-                else:
+                    target = self._started
+                elif first:
                     self._again = True
-                target = self._started + (1 if self._again else 0)
+                    target = self._started + 1
+                else:
+                    target = self._started
+                first = False
                 while self._completed < target and not self._cancelled:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -281,24 +287,37 @@ class HomeCatalog:
                 if self._state == "error" or time.monotonic() >= deadline:
                     return False
 
-    def live(self, now: float) -> list[LiveSession]:
+    def live(self, now: float, *, cache: bool = True) -> list[LiveSession]:
         """Sessions something vouches for at *now*, reused for :data:`LIVE_TTL_SECONDS`.
 
         The reuse is timed on the monotonic clock, so a request's own *now* neither
-        defeats nor poisons it.
+        defeats nor poisons it. Concurrent callers share one probe via ``_live_lock``.
+        When *cache* is False (an explicit request-supplied ``now``), the probe runs
+        against *now* without reading or replacing the shared live cache.
         """
 
+        if not cache:
+            return (
+                claude.live(self.home, now, PROBE)
+                if self.home.agent == "claude"
+                else codex.live(self.home, now)
+            )
         with self._lock:
             cached = self._live
         if cached is not None and time.monotonic() - cached[0] < LIVE_TTL_SECONDS:
             return cached[1]
-        if self.home.agent == "claude":
-            found = claude.live(self.home, now, PROBE)
-        else:
-            found = codex.live(self.home, now)
-        with self._lock:
-            self._live = (time.monotonic(), found)
-        return found
+        with self._live_lock:
+            with self._lock:
+                cached = self._live
+            if cached is not None and time.monotonic() - cached[0] < LIVE_TTL_SECONDS:
+                return cached[1]
+            if self.home.agent == "claude":
+                found = claude.live(self.home, now, PROBE)
+            else:
+                found = codex.live(self.home, now)
+            with self._lock:
+                self._live = (time.monotonic(), found)
+            return found
 
     def cancel(self) -> None:
         """Stop the worker at its next session and refuse new passes."""
@@ -328,7 +347,8 @@ class HomeCatalog:
 
     def _run(self) -> None:
         try:
-            self._store = SummaryStore.open(self.home.agent, self.home.path)
+            if self._store is None:
+                self._store = SummaryStore.open(self.home.agent, self.home.path)
             while True:
                 try:
                     self._pass()
@@ -336,6 +356,7 @@ class HomeCatalog:
                     _LOG.exception("agents catalog pass failed")
                     with self._lock:
                         self._state = "error"
+                    self._fast_ready.set()
                 with self._cond:
                     self._completed = self._started
                     self._cond.notify_all()
@@ -354,6 +375,7 @@ class HomeCatalog:
                     self._thread = None
                     return
         finally:
+            self._fast_ready.set()
             with self._cond:
                 if self._thread is threading.current_thread():
                     # Only an unexpected error leaves the worker registered at this point.
@@ -390,6 +412,9 @@ class HomeCatalog:
             previous = self._by_id
             fresh: dict[str, CatalogEntry] = {}
             for session, key in keyed:
+                if session.session_id in fresh:
+                    # `keyed` is newest first, so keep the newest file when two files share an id.
+                    continue
                 old = previous.get(session.session_id)
                 if old is not None and old.key == key:
                     # A read that failed waits FAILED_RETRY_PASSES passes before a retry;

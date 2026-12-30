@@ -19,7 +19,7 @@ import { agentLabel, separatorHtml, sessionFile, sessionLinkHtml, titleOf } from
  * @property {number | null} started_at
  * @property {number | null} last_activity
  * @property {number | null} duration_seconds
- * @property {number} turns
+ * @property {number | null} turns
  * @property {number} size_bytes
  * @property {string} status
  * @property {ReadonlyArray<string>} source_paths
@@ -55,8 +55,9 @@ const STATUS_BADGES = Object.freeze({
 
 /** @param {string} status */
 function statusBadge(status) {
-  const known = /** @type {Record<string, string>} */ (STATUS_BADGES)[status];
-  return known ?? "badge-pending";
+  return Object.hasOwn(STATUS_BADGES, status)
+    ? /** @type {Record<string, string>} */ (STATUS_BADGES)[status]
+    : "badge-pending";
 }
 
 /**
@@ -92,7 +93,7 @@ function cellHtml(mb, column, row, now) {
     case "duration":
       return text(durationText(row.duration_seconds));
     case "turns":
-      return text(mb.formatInteger(row.turns));
+      return row.turns == null ? "-" : text(mb.formatInteger(row.turns));
     case "size":
       return text(mb.formatSize(row.size_bytes));
     case "status":

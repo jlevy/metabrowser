@@ -7,12 +7,17 @@ because both agents' schemas change faster than Metabrowser releases.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import gzip
 import json
+import os
 import re
 import sqlite3
+import stat
+import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -38,6 +43,41 @@ EDGE_BYTES: Final = 64 * 1024
 # A SQLite read waits at most this long for a writer's lock, in seconds, so a read never
 # holds a WAL checkpoint back for long.
 SQLITE_BUSY_SECONDS: Final = 1.0
+
+# Hardening limits applied to every guest SQLite connection before any query reads the
+# schema. Value max admits Codex's 1 MiB UTF-8 item cap with margin; opcode and wall-clock
+# budgets admit the largest measured Codex store (22k threads / 27k items) while stopping
+# adversarial schemas or runaway queries.
+_SQLITE_VALUE_MAX_BYTES: Final = 8 * 1024 * 1024
+_SQLITE_SQL_MAX_BYTES: Final = 100_000
+_SQLITE_COLUMN_LIMIT: Final = 2000
+_SQLITE_EXPR_DEPTH_LIMIT: Final = 1000
+_SQLITE_COMPOUND_SELECT_LIMIT: Final = 500
+_SQLITE_LIKE_PATTERN_LIMIT: Final = 50_000
+_SQLITE_PROGRESS_STEP: Final = 10_000
+_SQLITE_OPCODE_BUDGET: Final = 50_000_000
+_SQLITE_DEADLINE_SECONDS: Final = 15.0
+_SQLITE_ALLOWED_FUNCTIONS: Final = frozenset(
+    {"substr", "length", "coalesce", "ifnull", "lower", "upper", "typeof", "count"}
+)
+_SQLITE_SIDECARS: Final = ("-wal", "-shm", "-journal")
+
+
+def open_regular(path: Path) -> int:
+    """Open *path* read-only without following symlinks or blocking on a FIFO.
+
+    Refuses anything other than a regular file. The caller owns the returned descriptor.
+    """
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 # The longest single line a reader materializes. A longer line is skipped, counted as an
@@ -107,7 +147,11 @@ def read_small_json(path: Path, limit: int = 64 * 1024) -> dict[str, object] | N
     """A small JSON object file, or ``None`` when absent, large, or not an object."""
 
     try:
-        with path.open("rb") as handle:
+        fd = open_regular(path)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as handle:
             raw = handle.read(limit + 1)
     except OSError:
         return None
@@ -133,34 +177,40 @@ class JsonlReader:
     truncated: bool = False
 
     def __iter__(self) -> Iterator[tuple[int, dict[str, object] | None]]:
-        opener = gzip.open if self.path.suffix == ".gz" else open
         spent = 0
         number = 0
         try:
-            with opener(self.path, "rb") as handle:
-                while True:
-                    line = handle.readline(MAX_LINE_BYTES + 1)
-                    if not line:
-                        return
-                    number += 1
-                    spent += len(line)
-                    oversize = len(line) > MAX_LINE_BYTES and not line.endswith(b"\n")
-                    while oversize:
-                        rest = handle.readline(MAX_LINE_BYTES)
-                        spent += len(rest)
+            fd = open_regular(self.path)
+            with os.fdopen(fd, "rb") as raw_handle:
+                stream = (
+                    gzip.GzipFile(fileobj=raw_handle, mode="rb")
+                    if self.path.suffix == ".gz"
+                    else raw_handle
+                )
+                with stream as handle:
+                    while True:
+                        line = handle.readline(MAX_LINE_BYTES + 1)
+                        if not line:
+                            return
+                        number += 1
+                        spent += len(line)
+                        oversize = len(line) > MAX_LINE_BYTES and not line.endswith(b"\n")
+                        while oversize:
+                            rest = handle.readline(MAX_LINE_BYTES)
+                            spent += len(rest)
+                            if spent > self.budget:
+                                self.truncated = True
+                                return
+                            oversize = bool(rest) and not rest.endswith(b"\n")
                         if spent > self.budget:
                             self.truncated = True
                             return
-                        oversize = bool(rest) and not rest.endswith(b"\n")
-                    if spent > self.budget:
-                        self.truncated = True
-                        return
-                    if len(line) > MAX_LINE_BYTES:
-                        yield number, None
-                        continue
-                    text = line.strip()
-                    if text:
-                        yield number, _decode_line(text)
+                        if len(line) > MAX_LINE_BYTES:
+                            yield number, None
+                            continue
+                        text = line.strip()
+                        if text:
+                            yield number, _decode_line(text)
         except (OSError, EOFError, zlib.error):
             self.truncated = True
 
@@ -180,8 +230,9 @@ def edge_records(path: Path) -> tuple[list[dict[str, object]], list[dict[str, ob
     """
 
     try:
-        size = path.stat().st_size
-        with path.open("rb") as handle:
+        fd = open_regular(path)
+        with os.fdopen(fd, "rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
             head = handle.read(EDGE_BYTES)
             tail_lines: list[bytes] = []
             if size > EDGE_BYTES:
@@ -216,35 +267,127 @@ def _decode_text(raw: bytes) -> str:
     return raw.decode("utf-8", "replace")
 
 
+def _sqlite_authorizer(
+    action: int, arg1: str | None, arg2: str | None, _db: str | None, _inside: str | None
+) -> int:
+    """Admit only the read-only operations Codex queries use."""
+
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_TRANSACTION):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_PRAGMA:
+        return sqlite3.SQLITE_OK if (arg1 or "").lower() == "table_info" else sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return (
+            sqlite3.SQLITE_OK
+            if (arg2 or "").lower() in _SQLITE_ALLOWED_FUNCTIONS
+            else sqlite3.SQLITE_DENY
+        )
+    return sqlite3.SQLITE_DENY
+
+
+def _sqlite_progress_guard() -> Callable[[], int]:
+    """Interrupt a query once it exceeds the opcode budget or wall-clock deadline."""
+
+    deadline = time.monotonic() + _SQLITE_DEADLINE_SECONDS
+    opcodes = 0
+
+    def check() -> int:
+        nonlocal opcodes
+        opcodes += _SQLITE_PROGRESS_STEP
+        return 1 if opcodes > _SQLITE_OPCODE_BUDGET or time.monotonic() > deadline else 0
+
+    return check
+
+
+def _sidecar_stat(path: Path) -> tuple[bool, os.stat_result | None]:
+    """``(ok, stat)`` for one sidecar: False if it exists as a symlink or non-regular file."""
+
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return True, None
+    except OSError:
+        return False, None
+    return stat.S_ISREG(info.st_mode), info
+
+
 def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Connection | None:
     """Open a SQLite database for reading without creating or changing any file.
 
+    Refuses symlinks and non-regular files on the database and its sidecars (``-wal``,
+    ``-shm``, ``-journal``) before SQLite opens anything. Applies defensive connection
+    settings, a read-only authorizer, and an opcode/deadline progress handler before the
+    first query parses the schema.
+
     Codex's databases are WAL. A read-only connection to an idle WAL database creates
-    ``-wal`` and ``-shm`` beside it, so those are used only when both already exist,
-    which means a writer has the database open and ``mode=ro`` is the safe way to see its
-    latest commits. When neither exists no process has it open and ``immutable=1`` reads
-    the file as it is and touches nothing. A ``-wal`` without a ``-shm`` is a crash
-    leftover whose content ``immutable=1`` does not see; that read can be stale.
+    ``-wal`` and ``-shm`` beside it, so those are used only when both already exist as
+    regular files and no non-empty rollback ``-journal`` is present, which means a writer
+    has the database open and ``mode=ro`` is the safe way to see its latest commits. When
+    neither exists no process has it open and ``immutable=1`` reads the file as it is and
+    touches nothing.
 
     Text is decoded tolerantly, so one undecodable value cannot fail a query. Returns
-    ``None`` when the file is absent or cannot be opened; an open that fails is a read
-    error in *drift*.
+    ``None`` when the file is absent or cannot be opened; an open that fails or refuses an
+    indirect path is a read error in *drift*.
     """
 
-    if not path.is_file():
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
         return None
-    live = (
-        path.with_name(path.name + "-wal").exists() and path.with_name(path.name + "-shm").exists()
-    )
+    except OSError:
+        if drift is not None:
+            drift.read_error(f"open.{path.name}")
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        if drift is not None:
+            drift.read_error(f"open.{path.name}")
+        return None
+
+    sidecars: dict[str, os.stat_result | None] = {}
+    for suffix in _SQLITE_SIDECARS:
+        ok, sinfo = _sidecar_stat(path.with_name(path.name + suffix))
+        if not ok:
+            if drift is not None:
+                drift.read_error(f"open.{path.name}")
+            return None
+        sidecars[suffix] = sinfo
+
+    journal = sidecars["-journal"]
+    has_live_journal = journal is not None and journal.st_size > 0
+    wal = sidecars["-wal"]
+    shm = sidecars["-shm"]
+    live = not has_live_journal and wal is not None and shm is not None and shm.st_size > 0
     mode = "mode=ro" if live else "mode=ro&immutable=1"
+    conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(
             f"file:{quote(str(path))}?{mode}", uri=True, timeout=SQLITE_BUSY_SECONDS
         )
         conn.text_factory = _decode_text
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _SQLITE_VALUE_MAX_BYTES)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, _SQLITE_SQL_MAX_BYTES)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, _SQLITE_COLUMN_LIMIT)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, _SQLITE_EXPR_DEPTH_LIMIT)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, _SQLITE_COMPOUND_SELECT_LIMIT)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, _SQLITE_LIKE_PATTERN_LIMIT)
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         conn.execute("PRAGMA query_only = 1")
+        conn.execute("PRAGMA trusted_schema = OFF")
+        conn.execute("PRAGMA cell_size_check = ON")
+        conn.execute("PRAGMA mmap_size = 0")
+        with contextlib.suppress(sqlite3.DatabaseError):
+            conn.execute("PRAGMA cache_size = -2000")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.set_authorizer(_sqlite_authorizer)
+        conn.set_progress_handler(_sqlite_progress_guard(), _SQLITE_PROGRESS_STEP)
         return conn
     except sqlite3.Error:
+        if conn is not None:
+            conn.close()
         if drift is not None:
             drift.read_error(f"open.{path.name}")
         return None
@@ -255,10 +398,20 @@ def table_columns(
 ) -> frozenset[str] | None:
     """The columns of *table* from ``PRAGMA table_info``, or ``None`` if it is absent.
 
-    A failed read is ``None`` too, unless *strict*, which lets the error through.
+    Verifies *table* is a real base table (never a view or virtual table) in
+    ``sqlite_master`` first. A failed read is ``None`` too, unless *strict*, which lets
+    the error through.
     """
 
     try:
+        meta = conn.execute(
+            "SELECT type, sql FROM sqlite_master WHERE name = ?", (table,)
+        ).fetchone()  # pyright: ignore[reportAny]
+        if meta is None or meta[0] != "table":
+            return None
+        sql = str(meta[1] or "").lstrip().upper()
+        if sql.startswith("CREATE VIRTUAL TABLE"):
+            return None
         rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
     except sqlite3.Error:
         if strict:

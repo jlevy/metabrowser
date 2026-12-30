@@ -215,8 +215,8 @@ status: 200
       "status": "finished",
       "summarized": true,
       "source_paths": [
-        "root/.codex/sessions/2026/11/18/rollout-2026-11-18T02-00-00-00000000-0000-4000-8000-000000000004.jsonl.zst",
-        "root/.codex/sessions/2026/11/18/rollout-2026-11-18T03-00-00-00000000-0000-4000-8000-000000000004_00000000-0000-4000-8000-0000000000a4.jsonl.zst"
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T02-00-00-00000000-0000-4000-8000-000000000004.jsonl.zst",
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T03-00-00-00000000-0000-4000-8000-000000000004_00000000-0000-4000-8000-0000000000a4.jsonl.zst"
       ]
     },
     {
@@ -270,7 +270,7 @@ status: 200
       "status": "failed",
       "summarized": true,
       "source_paths": [
-        "root/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
       ]
     },
     {
@@ -297,7 +297,7 @@ status: 200
       "status": "unknown",
       "summarized": true,
       "source_paths": [
-        "root/.codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl"
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl"
       ]
     },
     {
@@ -505,7 +505,7 @@ status: 200
     "status": "failed",
     "summarized": true,
     "source_paths": [
-      ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
+      ".codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
     ]
   },
   "parent": null,

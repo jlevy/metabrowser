@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -149,3 +151,64 @@ def test_a_failed_pragma_is_a_read_error(tmp_path: Path) -> None:
     conn.close()
     assert drift.freeze().read_errors == {"db.t": 1}
     assert drift.truncated
+
+
+def test_read_small_json_refuses_symlinks_and_fifos(tmp_path: Path) -> None:
+    real = tmp_path / "real.json"
+    real.write_text('{"ok": 1}', encoding="utf-8")
+    link = tmp_path / "link.json"
+    link.symlink_to(real)
+    assert readers.read_small_json(real) == {"ok": 1}
+    assert readers.read_small_json(link) is None
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    assert readers.read_small_json(fifo) is None
+
+
+def test_open_readonly_refuses_symlink_db_and_sidecars(tmp_path: Path) -> None:
+    real = tmp_path / "real.sqlite"
+    conn = sqlite3.connect(real)
+    conn.execute("CREATE TABLE threads (id TEXT)")
+    conn.commit()
+    conn.close()
+
+    link = tmp_path / "link.sqlite"
+    link.symlink_to(real)
+    drift = DriftCollector()
+    assert readers.open_readonly(link, drift) is None
+    assert drift.freeze().read_errors == {"open.link.sqlite": 1}
+
+    # A symlinked `-wal` sidecar next to a regular DB must also be refused before SQLite opens it.
+    target = tmp_path / "victim.sqlite"
+    target.write_bytes(real.read_bytes())
+    secret = tmp_path / "secret.bin"
+    secret.write_bytes(b"secret")
+    (tmp_path / "victim.sqlite-wal").symlink_to(secret)
+    sidecar_drift = DriftCollector()
+    assert readers.open_readonly(target, sidecar_drift) is None
+    assert sidecar_drift.freeze().read_errors == {"open.victim.sqlite": 1}
+
+
+def test_table_columns_rejects_views_and_authorizer_blocks_writes(tmp_path: Path) -> None:
+    db = tmp_path / "crafted.sqlite"
+    raw = sqlite3.connect(db)
+    raw.execute("CREATE TABLE real_t (id TEXT)")
+    raw.execute(
+        "CREATE VIEW threads AS WITH RECURSIVE cnt(x) AS "
+        "(SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1000000) SELECT x AS id FROM cnt"
+    )
+    raw.commit()
+    raw.close()
+
+    conn = readers.open_readonly(db)
+    assert conn is not None
+    try:
+        assert readers.table_columns(conn, "real_t") == frozenset({"id"})
+        assert readers.table_columns(conn, "threads") is None
+        with pytest.raises(sqlite3.DatabaseError):
+            conn.execute("ATTACH DATABASE ':memory:' AS other")
+        with pytest.raises(sqlite3.DatabaseError):
+            conn.execute("CREATE TABLE nope (x INT)")
+    finally:
+        conn.close()

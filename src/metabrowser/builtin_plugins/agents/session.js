@@ -100,10 +100,19 @@ const NOT_A_SESSION = Object.freeze([
   "not_found",
 ]);
 
+const STATUS_BADGES = Object.freeze({
+  running: "badge-running",
+  finished: "badge-completed",
+  failed: "badge-failed",
+});
+
+let nextMenuId = 0;
+
 /**
  * @typedef {import("./session-rows.js").SessionRow & {
- *   git_branch: string | null, parent_id: string | null, replayed_records: number, records: number,
- *   child_ids: ReadonlyArray<string>, summarized: boolean, ended_at: number | null
+ *   git_branch: string | null, parent_id: string | null, replayed_records: number,
+ *   records: number | null, child_ids: ReadonlyArray<string>, summarized: boolean,
+ *   ended_at: number | null
  * }} SessionDetail
  */
 
@@ -164,11 +173,9 @@ function headerHtml(mb, session, family) {
     `<div class="agents-stat"><span class="agents-stat-label">${esc(label)}</span><span class="agents-stat-value">${html}</span></div>`;
   const fact = (/** @type {string} */ label, /** @type {string} */ value) =>
     factHtml(label, esc(value));
-  const status = {
-    running: "badge-running",
-    finished: "badge-completed",
-    failed: "badge-failed",
-  }[/** @type {"running" | "finished" | "failed"} */ (session.status)];
+  const status = Object.hasOwn(STATUS_BADGES, session.status)
+    ? /** @type {Record<string, string>} */ (STATUS_BADGES)[session.status]
+    : undefined;
   const link = (/** @type {SessionDetail} */ other) =>
     `<li>${sessionLinkHtml(mb, titleOf(other), sessionFile(other))} <span class="agents-muted">${esc(other.status)}, ${esc(durationText(other.duration_seconds))}, ${esc(mb.formatSize(other.size_bytes))}</span></li>`;
   const relatives =
@@ -201,13 +208,15 @@ function headerHtml(mb, session, family) {
       mb.ageLabelHtml(session.last_activity, { style: "relative", now: family.now }) || "-",
     ) +
     fact("Duration", durationText(session.duration_seconds)) +
-    fact("Turns", mb.formatInteger(session.turns)) +
+    fact("Turns", session.turns == null ? "-" : mb.formatInteger(session.turns)) +
     fact(
       "Records",
-      mb.formatInteger(session.records) +
-        (session.replayed_records > 0
-          ? ` (${mb.formatInteger(session.replayed_records)} replayed)`
-          : ""),
+      session.records == null
+        ? "-"
+        : mb.formatInteger(session.records) +
+            (session.replayed_records > 0
+              ? ` (${mb.formatInteger(session.replayed_records)} replayed)`
+              : ""),
     ) +
     fact("Size", mb.formatSize(session.size_bytes)) +
     "</div>" +
@@ -225,6 +234,8 @@ function headerHtml(mb, session, family) {
 export function mountSession(container, ctx, mb, withHeader) {
   const path = ctx.path ?? "";
   const controller = new AbortController();
+  const clock = browserClock();
+  const menuId = `agents-kind-menu-${++nextMenuId}`;
   const fc = mb.filterControls;
   let disposed = false;
   /** @type {(() => void) | null} */
@@ -234,6 +245,8 @@ export function mountSession(container, ctx, mb, withHeader) {
   let menuOpen = false;
   let cursor = 0;
   let generation = 0;
+  /** @type {AbortController | null} */
+  let eventsFlight = null;
   /** @type {(() => void) | null} */
   let unbindFilter = null;
 
@@ -351,7 +364,7 @@ export function mountSession(container, ctx, mb, withHeader) {
       anyLabel: "Any kind",
       anyValue: "all",
       open: menuOpen,
-      menuId: "agents-kind-menu",
+      menuId,
     });
     unbindFilter = fc.bind(filterEl, {
       onMenuToggle(_key, open) {
@@ -361,11 +374,15 @@ export function mountSession(container, ctx, mb, withHeader) {
       onMenuPick(_key, value) {
         menuOpen = false;
         kind = value === null || value === "all" ? null : value;
+        catalogWait.stop();
         cursor = 0;
         hasMoreEvents = false;
         loadMoreError = null;
         more.hidden = true;
         moreSentinel.sync();
+        showMessage("");
+        noteEl.hidden = true;
+        noteEl.textContent = "";
         list.replaceChildren();
         void loadEvents();
         paintFilter();
@@ -381,8 +398,11 @@ export function mountSession(container, ctx, mb, withHeader) {
    *   the caller asks again.
    */
   async function loadEvents() {
+    eventsFlight?.abort();
+    const flight = new AbortController();
+    eventsFlight = flight;
     const token = ++generation;
-    const mine = controller.signal;
+    const mine = flight.signal;
     const isMorePage = cursor > 0;
     loadingEvents = true;
     loadMoreError = null;
@@ -423,7 +443,7 @@ export function mountSession(container, ctx, mb, withHeader) {
       noteEl.textContent = said.note;
       return false;
     } catch (error) {
-      if (disposed || mine.aborted || token !== generation) {
+      if (disposed || mine.aborted || controller.signal.aborted || token !== generation) {
         return false;
       }
       loadingEvents = false;
@@ -520,7 +540,16 @@ export function mountSession(container, ctx, mb, withHeader) {
   // The catalog's first pass has not listed the file's session yet: ask again, backing off
   // on a failure, until the answer is a session or a refusal that says there is none.
   const catalogWait = createPoller({
-    ...browserClock(),
+    ...clock,
+    isVisible: () => clock.isVisible() && mb.viewState.isActive(container),
+    subscribeVisibility(listener) {
+      const stopPage = clock.subscribeVisibility(listener);
+      const stopView = mb.viewState.subscribeActive(container, listener);
+      return () => {
+        stopPage();
+        stopView();
+      };
+    },
     intervalMs: PROGRESS_POLL_MS,
     run: retrying(begin),
   });
@@ -545,6 +574,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       disposed = true;
+      eventsFlight?.abort();
       controller.abort();
       catalogWait.dispose();
       unbindFilter?.();

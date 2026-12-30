@@ -626,4 +626,4 @@ if __name__ == "__main__":
     # `before` step uses it, so a golden serves the same homes the unit tests read.
     import sys
 
-    build(Path(sys.argv[1]))
+    build(Path(sys.argv[1]).resolve())

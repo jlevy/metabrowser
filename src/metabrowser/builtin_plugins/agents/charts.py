@@ -13,8 +13,10 @@ small but a long session could accumulate hundreds.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
+import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,6 +31,7 @@ from metabrowser.plugin_api import (
     create_parser,
     detect_adapter,
     jsonl_parse_max_bytes,
+    register_root_callback,
 )
 
 # ── Memoization ──────────────────────────────────────────────────
@@ -39,6 +42,7 @@ from metabrowser.plugin_api import (
 _CHARTS_CACHE_MAX = 128
 
 _CHARTS_CACHE: LRUCache[tuple[object, ...], dict[str, Any]] = LRUCache(maxsize=_CHARTS_CACHE_MAX)
+_CHARTS_LOCK = threading.Lock()
 
 
 def lookup_agent_charts(identity: str, fingerprint: str) -> dict[str, Any] | None:
@@ -51,11 +55,13 @@ def lookup_agent_charts(identity: str, fingerprint: str) -> dict[str, Any] | Non
     the content yet can consult it first.
     """
 
-    return _CHARTS_CACHE.get(("agent-content", identity, fingerprint))
+    with _CHARTS_LOCK:
+        return _CHARTS_CACHE.get(("agent-content", identity, fingerprint))
 
 
 def remember_agent_charts(identity: str, fingerprint: str, payload: dict[str, Any]) -> None:
-    _CHARTS_CACHE[("agent-content", identity, fingerprint)] = payload
+    with _CHARTS_LOCK:
+        _CHARTS_CACHE[("agent-content", identity, fingerprint)] = payload
 
 
 def _cache_key(kind: str, artifact: ArtifactPath) -> tuple[str, str, int, int] | None:
@@ -74,7 +80,11 @@ def _cache_key(kind: str, artifact: ArtifactPath) -> tuple[str, str, int, int] |
 def clear_charts_cache() -> None:
     """Drop every memoized chart payload. Wired into the browser's
     ``_clear_browser_caches`` reset for the offline bench harness."""
-    _CHARTS_CACHE.clear()
+    with _CHARTS_LOCK:
+        _CHARTS_CACHE.clear()
+
+
+register_root_callback(clear_charts_cache)
 
 
 # ── Agent log chart extraction ────────────────────────────────────
@@ -92,14 +102,16 @@ def extract_agent_charts(filepath: Path) -> dict[str, Any]:
         raise JsonlParseLimitError(f"JSONL content exceeds {parse_max_bytes} decompressed bytes")
     key = _cache_key("agent", artifact)
     if key is not None:
-        hit = _CHARTS_CACHE.get(key)
+        with _CHARTS_LOCK:
+            hit = _CHARTS_CACHE.get(key)
         if hit is not None:
             return hit
 
     with artifact.open_text(errors="replace", max_output_bytes=parse_max_bytes) as fh:
         result = _charts_from_lines(fh)
     if key is not None:
-        _CHARTS_CACHE[key] = result
+        with _CHARTS_LOCK:
+            _CHARTS_CACHE[key] = result
     return result
 
 
@@ -112,6 +124,13 @@ def extract_agent_charts_bytes(data: bytes) -> dict[str, Any]:
     # The same reader `jsonl_view.parse_jsonl_bytes` uses, so a blob and a file
     # of the same log produce the same records.
     return _charts_from_lines(io.StringIO(data.decode("utf-8", errors="replace")))
+
+
+def _safe_parse(parser: Any, line: str) -> list[LogEvent]:
+    try:
+        return list(parser.parse_line(line))
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        return []
 
 
 def _charts_from_lines(lines: Iterable[str]) -> dict[str, Any]:
@@ -145,19 +164,20 @@ def _charts_from_lines(lines: Iterable[str]) -> dict[str, Any]:
             adapter = detect_adapter(detection_buffer)
             parser = create_parser(adapter)
             for buffered in detection_buffer:
-                events.extend(parser.parse_line(buffered))
+                events.extend(_safe_parse(parser, buffered))
             detection_buffer = []
             continue
-        events.extend(parser.parse_line(stripped))
+        events.extend(_safe_parse(parser, stripped))
 
     if parser is None:
         # The log held fewer than 20 usable records.
         adapter = detect_adapter(detection_buffer)
         parser = create_parser(adapter)
         for buffered in detection_buffer:
-            events.extend(parser.parse_line(buffered))
+            events.extend(_safe_parse(parser, buffered))
 
-    events.extend(parser.flush())
+    with contextlib.suppress(TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        events.extend(parser.flush())
 
     if not events:
         return {"summary": None, "charts": []}
@@ -204,6 +224,10 @@ def _agent_taxonomy_path(ev: LogEvent) -> str | None:
         return "thinking"
     if kind == "result":
         return "result/failed" if ev.is_error else "result/done"
+    if kind == "usage":
+        return "usage"
+    if kind == "rate_limit":
+        return "rate_limit"
     if kind == "system":
         return "system"
     if kind == "raw":
@@ -255,20 +279,29 @@ def _agent_metadata(events: list[LogEvent], adapter: str) -> dict[str, Any]:
     return metadata
 
 
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
 def _agent_chart_specs(events: list[LogEvent]) -> list[dict[str, Any]]:
     """Build event activity chart for agent logs as stacked bars."""
-    timestamped = [(ev, ev.timestamp) for ev in events if ev.timestamp]
+    timestamped: list[tuple[LogEvent, datetime]] = []
+    for ev in events:
+        parsed = _parse_iso_utc(ev.timestamp)
+        if parsed is not None:
+            timestamped.append((ev, parsed))
     if len(timestamped) < 2:
         return []
 
-    # Determine time range and bin size
-    try:
-        times = [datetime.fromisoformat(ts) for _, ts in timestamped]
-    except (ValueError, TypeError):
-        return []
-
-    t0 = min(times)
-    t1 = max(times)
+    t0 = min(t for _, t in timestamped)
+    t1 = max(t for _, t in timestamped)
     duration_s = max(1, int((t1 - t0).total_seconds()))
     bin_s = max(10, min(300, duration_s // 40))
 
@@ -285,6 +318,8 @@ def _agent_chart_specs(events: list[LogEvent]) -> list[dict[str, Any]]:
         "text": "var(--agent-kind-text-fill)",
         "thinking": "var(--agent-kind-thinking-fill)",
         "result": "var(--agent-kind-metering-fill)",
+        "usage": "var(--agent-kind-metering-fill)",
+        "rate_limit": "var(--agent-kind-control-fill)",
         "init": "var(--agent-kind-context-fill)",
         "system": "var(--agent-kind-control-fill)",
     }
@@ -298,21 +333,13 @@ def _agent_chart_specs(events: list[LogEvent]) -> list[dict[str, Any]]:
     num_bins = max(1, duration_s // bin_s + 1)
     bins_by_kind: dict[str, list[int]] = {k: [0] * num_bins for k in kinds_present}
 
-    for ev, ts_str in timestamped:
-        try:
-            t = datetime.fromisoformat(ts_str)
-            bin_idx = min(int((t - t0).total_seconds()) // bin_s, num_bins - 1)
-            if ev.kind in bins_by_kind:
-                bins_by_kind[ev.kind][bin_idx] += 1
-        except (ValueError, TypeError):
-            continue
+    for ev, t in timestamped:
+        bin_idx = min(int((t - t0).total_seconds()) // bin_s, num_bins - 1)
+        if ev.kind in bins_by_kind:
+            bins_by_kind[ev.kind][bin_idx] += 1
 
     # Build bin timestamps
-    bin_times = []
-    for i in range(num_bins):
-        bt = t0.replace(tzinfo=UTC) if t0.tzinfo is None else t0
-        bt = bt + timedelta(seconds=i * bin_s)
-        bin_times.append(bt.isoformat())
+    bin_times = [(t0 + timedelta(seconds=i * bin_s)).isoformat() for i in range(num_bins)]
 
     # Build series
     series = []

@@ -62,7 +62,10 @@ def session_key(summary: SessionSummary, home: Path) -> str:
     """The cache key of a fast-pass *summary*: a hash of what the summary is computed from.
 
     *summary* is the fast pass's, whose ``source_paths`` are absolute and whose
-    ``last_activity`` is the store's own update time for a Codex thread.
+    ``last_activity`` is the store's own update time for a Codex thread. Fast-pass
+    lineage and metadata fields (parent, children, title, origin, models) and any
+    subagent ``.meta.json`` sidecar are included so changes discovered without modifying
+    the transcript invalidate the cached entry.
     """
 
     families = claude.FAMILY_VERSIONS if summary.agent == "claude" else codex.FAMILY_VERSIONS
@@ -74,8 +77,27 @@ def session_key(summary: SessionSummary, home: Path) -> str:
             files.append([_home_relative(path, home), info.st_size, info.st_mtime_ns])
         except OSError:
             files.append([_home_relative(path, home), None, None])
+        if summary.agent == "claude" and path.parent.name == "subagents":
+            stem = path.name.removesuffix(".zst").removesuffix(".jsonl")
+            meta_path = path.parent / f"{stem}.meta.json"
+            try:
+                minfo = meta_path.stat()
+                files.append([_home_relative(meta_path, home), minfo.st_size, minfo.st_mtime_ns])
+            except OSError:
+                files.append([_home_relative(meta_path, home), None, None])
     blob = json.dumps(
-        [summary.agent, summary.session_id, files, summary.last_activity, sorted(families.items())],
+        [
+            summary.agent,
+            summary.session_id,
+            files,
+            summary.last_activity,
+            summary.parent_id,
+            list(summary.child_ids),
+            summary.title,
+            summary.origin,
+            list(summary.models),
+            sorted(families.items()),
+        ],
         separators=(",", ":"),
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:32]

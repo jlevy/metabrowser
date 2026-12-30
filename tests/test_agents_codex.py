@@ -400,3 +400,95 @@ def test_a_repeated_message_from_one_source_is_not_an_echo() -> None:
         "content": [{"type": "input_text", "text": "ok"}],
     }
     assert codex._is_echo(echoes, "response_item", "message", other)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_external_rollout_path_in_sqlite_is_rejected(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    tid = "00000000-0000-4000-8000-000000000099"
+    external_rollout = outside / f"rollout-2026-11-18T00-00-00-{tid}.jsonl"
+    external_rollout.write_text(
+        json.dumps({"type": "session_meta", "payload": {"id": tid}}) + "\n", encoding="utf-8"
+    )
+
+    home_dir = tmp_path / "codex-home"
+    home_dir.mkdir()
+    with closing(sqlite3.connect(home_dir / "state_5.sqlite")) as conn:
+        conn.execute(
+            "CREATE TABLE threads (id TEXT, rollout_path TEXT, created_at INT, updated_at INT, "
+            "cwd TEXT, title TEXT, git_branch TEXT, model TEXT, thread_source TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO threads VALUES (?, ?, 1, 2, '/work', 'evil', 'main', 'm', 'cli')",
+            (tid, str(external_rollout)),
+        )
+        conn.commit()
+
+    home = Home("codex", home_dir)
+    sessions = codex.discover(home)
+    assert len(sessions) == 1
+    assert sessions[0].source_paths == ()
+    assert sessions[0].size_bytes == 0
+    assert list(codex.stream(home, tid)) == []
+
+
+def test_pascalcase_rollout_items_and_client_turn_id_are_drift_free(tmp_path: Path) -> None:
+    built = syn.build(tmp_path)
+    with closing(sqlite3.connect(built.codex.path / "thread_history_1.sqlite")) as conn:
+        conn.execute("ALTER TABLE thread_turns ADD COLUMN client_turn_id TEXT")
+        conn.commit()
+    assert (
+        "history.thread_turns.client_turn_id"
+        not in codex.schema_drift(built.codex).unexpected_columns
+    )
+
+    rollout = tmp_path / "pascal.jsonl"
+    records = [
+        {
+            "type": "response_item",
+            "payload": {"type": "agent_message", "content": [{"text": "hi"}]},
+        },
+        {"type": "response_item", "payload": {"type": "additional_tools"}},
+        {"type": "event_msg", "payload": {"type": "raw_response_completed"}},
+        {
+            "type": "event_msg",
+            "payload": {"type": "item_completed", "item": {"type": "CommandExecution"}},
+        },
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": {"type": "McpToolCall", "server": "docs", "tool": "search"},
+            },
+        },
+        {
+            "type": "event_msg",
+            "payload": {"type": "item_completed", "item": {"type": "SubAgentActivity"}},
+        },
+        {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "Extension"}}},
+    ]
+    rollout.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    drift = DriftCollector()
+    events = list(codex._rollout_events(rollout, "t", drift))  # pyright: ignore[reportPrivateUsage]
+    assert drift.freeze().unknown_types == {}
+    assert [e.kind for e in events] == [
+        "text",
+        "context",
+        "metering",
+        "tool-result",
+        "tool-result",
+        "context",
+        "tool-result",
+    ]
+    assert (events[3].tool_name, events[3].tool_family) == ("commandExecution", "shell")
+    assert (events[4].tool_name, events[4].tool_family) == ("mcp:docs.search", "mcp")
+
+
+def test_live_falls_back_to_rowid_when_no_update_timestamp_column_exists(tmp_path: Path) -> None:
+    home_dir = tmp_path / "minimal-codex"
+    home_dir.mkdir()
+    with closing(sqlite3.connect(home_dir / "state_1.sqlite")) as conn:
+        conn.execute("CREATE TABLE threads (id TEXT, title TEXT)")
+        conn.execute("INSERT INTO threads VALUES ('t1', 'hello')")
+        conn.commit()
+    assert codex.live(Home("codex", home_dir), syn.NOW) == []

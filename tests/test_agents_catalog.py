@@ -1029,3 +1029,45 @@ def test_a_failed_read_waits_for_its_key_to_change_or_several_passes(
         assert home.complete(timeout=30)
     assert attempts.count(syn.S2) == 1  # not retried while its key held
     assert home.snapshot().failed == 1
+
+
+def test_session_key_invalidates_when_a_subagent_or_meta_changes(
+    served: syn.SyntheticHomes,
+) -> None:
+    ok(routes.catalog_handler, folder=".claude")
+    before = ok(routes.session_handler, agent="claude", id=syn.S1)
+    assert before["children_total"] == 1
+
+    # Add a new subagent without touching the parent transcript.
+    subs = served.claude.path / "projects" / "-work-alpha" / syn.S1 / "subagents"
+    (subs / "agent-ccc.jsonl").write_text(
+        json.dumps({"type": "user", "sessionId": syn.S1, "message": {"content": "child 2"}}) + "\n",
+        encoding="utf-8",
+    )
+    (subs / "agent-ccc.meta.json").write_text(
+        json.dumps({"description": "Second child", "model": "claude-sub-3"}), encoding="utf-8"
+    )
+    after = ok(routes.session_handler, agent="claude", id=syn.S1)
+    assert after["children_total"] == 2
+    child_ids = after["session"]["child_ids"]  # pyright: ignore[reportIndexIssue]
+    assert "agent-ccc" in child_ids
+
+
+def test_records_handler_skips_live_probes_and_explicit_now_does_not_poison_live_cache(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok(routes.catalog_handler)
+    home = catalog.catalog_for(served.codex)
+    home._live = None  # pyright: ignore[reportPrivateUsage]
+
+    # Explicit ?now= should not populate the shared live cache.
+    ok(routes.live_handler, folder=".codex")
+    assert home._live is None  # pyright: ignore[reportPrivateUsage]
+
+    # records_handler should never invoke live probes at all.
+    def fail_live(*_args: object, **_kwargs: object) -> list[object]:
+        raise AssertionError("records_handler should not probe live sessions")
+
+    monkeypatch.setattr(catalog.HomeCatalog, "live", fail_live)
+    body = ok(routes.records_handler, agent="claude", id=syn.S1)
+    assert _events(body)

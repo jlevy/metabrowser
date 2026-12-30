@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from .homes import is_within
 from .kinds import CLAUDE_RULES, classify, tool_family
 from .model import (
     DriftCollector,
@@ -77,9 +78,16 @@ def _scan(home: Home) -> list[_Found]:
     """Every transcript under ``projects/``, by ``stat`` and directory listing only."""
 
     found: list[_Found] = []
+    root = home.path.resolve()
     projects = home.path / "projects"
+    if projects.is_symlink() or not is_within(projects, root):
+        return found
     try:
-        project_dirs = sorted(p for p in projects.iterdir() if p.is_dir())
+        project_dirs = sorted(
+            p
+            for p in projects.iterdir()
+            if not p.is_symlink() and p.is_dir() and is_within(p, root)
+        )
     except OSError:
         return found
     for project in project_dirs:
@@ -88,6 +96,8 @@ def _scan(home: Home) -> list[_Found]:
         except OSError:
             continue
         for entry in entries:
+            if entry.is_symlink() or not is_within(entry, root):
+                continue
             name = entry.name
             if entry.is_file():
                 for suffix in (".jsonl", ".jsonl.zst"):
@@ -96,12 +106,35 @@ def _scan(home: Home) -> list[_Found]:
                         break
             elif entry.is_dir():
                 subagents = entry / "subagents"
-                if not subagents.is_dir():
+                if (
+                    subagents.is_symlink()
+                    or not subagents.is_dir()
+                    or not is_within(subagents, root)
+                ):
                     continue
-                for transcript in sorted(subagents.glob(f"{_AGENT_PREFIX}*.jsonl")):
-                    stem = transcript.name[: -len(".jsonl")]
-                    meta = read_small_json(subagents / f"{stem}.meta.json")
-                    found.append(_Found(stem, transcript, entry.name, meta))
+                try:
+                    sub_entries = sorted(subagents.iterdir())
+                except OSError:
+                    continue
+                for transcript in sub_entries:
+                    if (
+                        transcript.is_symlink()
+                        or not transcript.is_file()
+                        or not is_within(transcript, root)
+                    ):
+                        continue
+                    tname = transcript.name
+                    if not tname.startswith(_AGENT_PREFIX):
+                        continue
+                    for suffix in (".jsonl", ".jsonl.zst"):
+                        if tname.endswith(suffix):
+                            stem = tname[: -len(suffix)]
+                            meta_path = subagents / f"{stem}.meta.json"
+                            meta = (
+                                read_small_json(meta_path) if is_within(meta_path, root) else None
+                            )
+                            found.append(_Found(stem, transcript, entry.name, meta))
+                            break
     return found
 
 
@@ -188,7 +221,7 @@ def _fast(item: _Found, child_ids: list[str] | tuple[str, ...]) -> SessionSummar
             last = stamp if stamp is not None else last
             title = _title_of(record) or title
         for record in head:
-            if not subagent:
+            if not subagent and not _is_replay(record, item.session_id, subagent):
                 title = title or _title_of(record)
     return SessionSummary(
         agent=AGENT,
@@ -342,10 +375,15 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     only :func:`live` can say.
     """
 
-    del home
     drift = DriftCollector()
     path = Path(session.source_paths[0]) if session.source_paths else None
-    if path is None or path.name.endswith(".zst") or not path.is_file():
+    if (
+        path is None
+        or path.name.endswith(".zst")
+        or path.is_symlink()
+        or not path.is_file()
+        or not is_within(path, home.path)
+    ):
         return session, drift.freeze()
     subagent = session.origin == "subagent"
     records = replayed = turns = 0
@@ -353,6 +391,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     cwd = branch = title = None
     first = last = None
     last_kind: str | None = None
+    turn_origin: str | None = None
     for record, events, replay in _walk(path, session.session_id, subagent=subagent, drift=drift):
         records += 1
         if replay:
@@ -369,14 +408,19 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
             model = as_str((as_dict(record.get("message")) or {}).get("model"))
             if model and model != _SYNTHETIC_MODEL:
                 models[model] = None
-        if record.get("type") == "user" and record.get("isMeta") is not True:
-            turns += any(e.kind == "prompt" for e in events)
+        if record.get("type") == "user":
+            if turn_origin is None and not subagent:
+                raw_origin = as_str(record.get("turnOrigin"))
+                if raw_origin:
+                    turn_origin = "scheduled" if raw_origin == "scheduled" else "human"
+            if record.get("isMeta") is not True:
+                turns += any(e.kind == "prompt" for e in events)
         for event in events:
             if event.kind not in ("context", "metering"):
                 last_kind = event.kind
     origin = session.origin
-    if not subagent and origin == "human":
-        origin = _origin_of(path, session.session_id)
+    if not subagent and origin == "human" and turn_origin is not None:
+        origin = turn_origin
     updated = dataclasses.replace(
         session,
         title=title or session.title,
@@ -393,18 +437,6 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         family_versions=dict(FAMILY_VERSIONS),
     )
     return updated, drift.freeze()
-
-
-def _origin_of(path: Path, session_id: str) -> str:
-    """``scheduled`` when the first own prompt's ``turnOrigin`` says so, else ``human``."""
-
-    for _, record in JsonlReader(path, budget=2 * 1024 * 1024):
-        if record is None or _is_replay(record, session_id, False):
-            continue
-        origin = as_str(record.get("turnOrigin"))
-        if record.get("type") == "user" and origin:
-            return "scheduled" if origin == "scheduled" else "human"
-    return "human"
 
 
 def stream(home: Home, session_id: str) -> Iterator[Event]:
@@ -437,14 +469,20 @@ def live(home: Home, now: float, probe: PidProbe = default_pid_probe) -> list[Li
     """
 
     del now
+    root = home.path.resolve()
     registry = home.path / "sessions"
     result: list[LiveSession] = []
+    if registry.is_symlink() or not is_within(registry, root):
+        return result
     try:
         names = sorted(n for n in os.listdir(registry) if n.endswith(".json"))[:MAX_PID_FILES]
     except OSError:
         return result
     for name in names:
-        data = read_small_json(registry / name)
+        pid_file = registry / name
+        if pid_file.is_symlink() or not is_within(pid_file, root):
+            continue
+        data = read_small_json(pid_file)
         if data is None:
             continue
         pid = as_int(data.get("pid"))

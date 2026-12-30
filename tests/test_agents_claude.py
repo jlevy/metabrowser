@@ -255,3 +255,58 @@ def test_to_json_is_plain_and_ordered(home: Home) -> None:
     assert json.loads(json.dumps(drift.to_json())) == drift.to_json()
     event = next(iter(claude.stream(home, syn.S1)))
     assert list(event.to_json())[:3] == ["session_id", "ordinal", "locator"]
+
+
+def test_discover_and_live_ignore_symlinks_outside_home(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_log = outside / "secret.jsonl"
+    secret_log.write_text('{"type":"user","sessionId":"sec"}\n', encoding="utf-8")
+    secret_pid = outside / "9999.json"
+    secret_pid.write_text(json.dumps({"pid": 9999, "sessionId": "sec"}), encoding="utf-8")
+
+    home_dir = tmp_path / "claude-home"
+    project = home_dir / "projects" / "-p"
+    project.mkdir(parents=True)
+    (project / "escaped.jsonl").symlink_to(secret_log)
+    (home_dir / "projects" / "-link-proj").symlink_to(outside)
+    sessions_dir = home_dir / "sessions"
+    sessions_dir.mkdir()
+    (sessions_dir / "9999.json").symlink_to(secret_pid)
+
+    home = Home("claude", home_dir)
+    assert claude.discover(home) == []
+    assert claude.live(home, syn.NOW, lambda _pid, _start: True) == []
+
+
+def test_compressed_subagent_transcript_is_discovered(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-p"
+    subs = project / "main-1" / "subagents"
+    subs.mkdir(parents=True)
+    (project / "main-1.jsonl").write_text(
+        json.dumps({"type": "user", "sessionId": "main-1", "message": {"content": "hi"}}) + "\n",
+        encoding="utf-8",
+    )
+    (subs / "agent-z1.jsonl.zst").write_bytes(b"\x28\xb5\x2f\xfd" + b"z" * 40)
+    (subs / "agent-z1.meta.json").write_text(
+        json.dumps({"description": "Archived child", "model": "claude-sub"}), encoding="utf-8"
+    )
+    found = {s.session_id: s for s in claude.discover(Home("claude", tmp_path))}
+    assert "agent-z1" in found
+    assert found["agent-z1"].parent_id == "main-1"
+    assert found["agent-z1"].title == "Archived child"
+    assert found["main-1"].child_ids == ("agent-z1",)
+
+
+def test_fast_pass_ignores_replayed_title_in_head(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-p"
+    project.mkdir(parents=True)
+    lines = [
+        {"type": "custom-title", "sessionId": "other", "customTitle": "Copied"},
+        {"type": "user", "sessionId": "own", "message": {"content": "hi"}},
+    ]
+    (project / "own.jsonl").write_text(
+        "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+    )
+    discovered = claude.discover(Home("claude", tmp_path))
+    assert discovered[0].title is None

@@ -346,7 +346,7 @@ status: 200
     "status": "failed",
     "summarized": true,
     "source_paths": [
-      ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
+      ".codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
     ]
   },
   "parent": null,

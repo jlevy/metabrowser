@@ -1,38 +1,43 @@
 # Claude Code: ordered mapping table (raw type, subtype, block -> kind)
-assistant        *                  api_error            -> error
-assistant        *                  usage                -> metering
-assistant        *                  text                 -> text
-assistant        *                  thinking             -> thinking
-assistant        *                  redacted_thinking    -> thinking
-assistant        *                  tool_use             -> tool-call
-assistant        *                  server_tool_use      -> tool-call
-assistant        *                  *_tool_result        -> tool-result
-user             *                  permission_decision  -> control
-user             *                  text                 -> prompt
-user             *                  image                -> prompt
-user             *                  document             -> prompt
-user             *                  tool_result          -> tool-result
-queue-operation  *                  *                    -> prompt
-attachment       hook_*             *                    -> control
-attachment       queued_command     *                    -> prompt
-attachment       *                  *                    -> context
-system           api_error          *                    -> error
-system           stop_hook_summary  *                    -> control
-system           *                  *                    -> context
-permission-mode  *                  *                    -> control
-cost-state       *                  *                    -> metering
-api-request*     *                  *                    -> metering
-custom-title     *                  *                    -> context
-agent-name       *                  *                    -> context
-last-prompt      *                  *                    -> context
-mode             *                  *                    -> context
-pr-link          *                  *                    -> context
-relocated        *                  *                    -> context
-tools-used       *                  *                    -> context
-atis-latch       *                  *                    -> context
-file-history-*   *                  *                    -> context
-summary          *                  *                    -> context
-progress         *                  *                    -> context
+assistant          *                  api_error            -> error
+assistant          *                  usage                -> metering
+assistant          *                  text                 -> text
+assistant          *                  thinking             -> thinking
+assistant          *                  redacted_thinking    -> thinking
+assistant          *                  tool_use             -> tool-call
+assistant          *                  server_tool_use      -> tool-call
+assistant          *                  *_tool_result        -> tool-result
+user               *                  permission_decision  -> control
+user               *                  text                 -> prompt
+user               *                  image                -> prompt
+user               *                  document             -> prompt
+user               *                  tool_result          -> tool-result
+queue-operation    *                  *                    -> prompt
+attachment         hook_*             *                    -> control
+attachment         queued_command     *                    -> prompt
+attachment         *                  *                    -> context
+system             api_error          *                    -> error
+system             stop_hook_summary  *                    -> control
+system             *                  *                    -> context
+permission-mode    *                  *                    -> control
+cost-state         *                  *                    -> metering
+api-request*       *                  *                    -> metering
+bridge-session     *                  *                    -> context
+call-started       *                  *                    -> context
+data-flow-records  *                  *                    -> context
+derived-from       *                  *                    -> context
+worktree-state     *                  *                    -> context
+custom-title       *                  *                    -> context
+agent-name         *                  *                    -> context
+last-prompt        *                  *                    -> context
+mode               *                  *                    -> context
+pr-link            *                  *                    -> context
+relocated          *                  *                    -> context
+tools-used         *                  *                    -> context
+atis-latch         *                  *                    -> context
+file-history-*     *                  *                    -> context
+summary            *                  *                    -> context
+progress           *                  *                    -> context
 
 # Claude Code: every raw type the research brief lists
 assistant / - / text -> text
@@ -46,6 +51,12 @@ user / - / permission_decision -> control
 api-request / - / - -> metering
 api-request-shape / - / - -> metering
 api-request-blob / - / - -> metering
+api-request-route / - / - -> metering
+bridge-session / - / - -> context
+call-started / - / - -> context
+data-flow-records / - / - -> context
+derived-from / - / - -> context
+worktree-state / - / - -> context
 queue-operation / - / - -> prompt
 attachment / hook_success / - -> control
 attachment / hook_non_blocking_error / - -> control

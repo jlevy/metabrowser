@@ -30,6 +30,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Final
 
+from .homes import is_within
 from .kinds import CODEX_RULES, classify, mcp_label, tool_family
 from .model import (
     DriftCollector,
@@ -173,6 +174,7 @@ TURNS_EXPECTED: Final = frozenset(
     [
         "thread_id",
         "turn_id",
+        "client_turn_id",
         "rollout_ordinal",
         "status",
         "error_json",
@@ -243,13 +245,30 @@ def rollout_thread_id(name: str) -> str | None:
     return match["tid"] if match else None
 
 
+_ITEM_COMPLETED_TOOLS: Final = {
+    "commandExecution": "commandExecution",
+    "CommandExecution": "commandExecution",
+    "fileChange": "fileChange",
+    "FileChange": "fileChange",
+    "webSearch": "webSearch",
+    "WebSearch": "webSearch",
+    "collabAgentToolCall": "collabAgentToolCall",
+    "CollabAgentToolCall": "collabAgentToolCall",
+    "extension": "extension",
+    "Extension": "extension",
+}
+
+
 def _generation(home: Home, prefix: str) -> Path | None:
     """The newest ``<prefix>_<N>.sqlite`` in the home, by its generation number."""
 
     pattern = re.compile(rf"^{re.escape(prefix)}_(\d+)\.sqlite$")
     best: tuple[int, Path] | None = None
+    root = home.path.resolve()
     try:
         for entry in home.path.iterdir():
+            if entry.is_symlink() or not entry.is_file() or not is_within(entry, root):
+                continue
             match = pattern.match(entry.name)
             if match and (best is None or int(match.group(1)) > best[0]):
                 best = (int(match.group(1)), entry)
@@ -284,25 +303,49 @@ def _query(
 
 
 def _rollout_files(
-    rollout_path: str | None, thread_id: str, cache: dict[Path, list[Path]]
+    home: Home,
+    rollout_path: str | None,
+    thread_id: str,
+    cache: dict[Path, dict[str, list[Path]]],
 ) -> list[Path]:
-    """The rollout segment files of a thread: its own file and any ``_<history>`` ones."""
+    """The rollout segment files of a thread inside *home*: its own file and any ``_<history>`` ones."""
 
     if not rollout_path:
         return []
+    home_root = home.path.resolve()
     named = Path(rollout_path)
-    directory = named.parent
-    if directory not in cache:
+    candidate_dir = named.parent if named.is_absolute() else (home_root / named.parent)
+    try:
+        resolved_dir = candidate_dir.resolve()
+    except OSError:
+        return []
+    if not is_within(resolved_dir, home_root):
+        if not named.is_absolute():
+            try:
+                alt_dir = named.parent.resolve()
+            except OSError:
+                return []
+            if not is_within(alt_dir, home_root):
+                return []
+            resolved_dir = alt_dir
+        else:
+            return []
+    if resolved_dir not in cache:
+        by_thread: dict[str, list[Path]] = {}
         try:
-            cache[directory] = sorted(directory.iterdir())
+            for entry in sorted(resolved_dir.iterdir()):
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                resolved_entry = entry.resolve()
+                if not is_within(resolved_entry, home_root):
+                    continue
+                match = _ROLLOUT_NAME.match(entry.name)
+                if match:
+                    by_thread.setdefault(match.group("tid"), []).append(resolved_entry)
         except OSError:
-            cache[directory] = []
-    files: list[Path] = []
-    for entry in cache[directory]:
-        match = _ROLLOUT_NAME.match(entry.name)
-        if match and match.group("tid") == thread_id and entry.is_file():
-            files.append(entry)
-    return files
+            pass
+        cache[resolved_dir] = by_thread
+    return list(cache[resolved_dir].get(thread_id, ()))
 
 
 def _history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
@@ -371,14 +414,14 @@ def discover(
                     children.setdefault(parent, []).append(child)
     finally:
         conn.close()
-    cache: dict[Path, list[Path]] = {}
+    cache: dict[Path, dict[str, list[Path]]] = {}
     sessions: list[SessionSummary] = []
     for row in rows:
         record = dict(zip(wanted, row, strict=True))
         thread_id = as_str(record.get("id"))
         if thread_id is None:
             continue
-        files = _rollout_files(as_str(record.get("rollout_path")), thread_id, cache)
+        files = _rollout_files(home, as_str(record.get("rollout_path")), thread_id, cache)
         size = 0
         for file in files:
             with contextlib.suppress(OSError):
@@ -472,6 +515,15 @@ def _item_event(
         summary = str(item.get("query") or item.get("tool") or item_type)
     elif item_type == "imageGeneration":
         tool = item_type
+    elif item_type == "extension":
+        tool = item_type
+        summary = str(item.get("kind") or item_type)
+    elif item_type == "functionCallOutput":
+        summary = str(item.get("output") or "")
+    elif item_type == "subAgentActivity":
+        summary = str(item.get("kind") or item.get("summary") or item_type)
+    elif item_type == "sleep":
+        summary = "sleep"
     elif item_type == "userMessage":
         parts = [as_dict(p) or {} for p in as_list(item.get("content"))]
         summary = " ".join(str(p.get("text", "")) for p in parts)
@@ -515,6 +567,7 @@ def _history_events(
     thread_items = 0
     thread_chars = 0
     stopped = False
+    capped = False
     for segment in segments:
         errors: list[tuple[int, float | None, str]] = []
         if turn_cols is not None and turn_cols >= TURNS_REQUIRED:
@@ -549,6 +602,7 @@ def _history_events(
                         if drift is not None:
                             drift.truncated = True
                         stopped = True
+                        capped = True
                         break
                     ordinal = as_int(ordinal_raw) or 0
                     while next_error is not None and next_error[0] <= ordinal:
@@ -569,9 +623,10 @@ def _history_events(
             if drift is not None:
                 drift.read_error("history.thread_items")
             stopped = True
-        while next_error is not None:
-            yield _error_event(session_id, segment, next_error)
-            next_error = next(pending, None)
+        if not capped:
+            while next_error is not None:
+                yield _error_event(session_id, segment, next_error)
+                next_error = next(pending, None)
         if stopped:
             return
 
@@ -623,6 +678,9 @@ def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -
         if raw == "response_item":
             if subtype == "message":
                 block = as_str(payload.get("role"))
+            elif subtype == "agent_message":
+                parts = [as_dict(p) or {} for p in as_list(payload.get("content"))]
+                summary = " ".join(str(p.get("text", "")) for p in parts)
             name = as_str(payload.get("name"))
             call_id = as_str(payload.get("call_id"))
             if subtype and subtype.endswith("_call") and subtype != "web_search_call":
@@ -638,18 +696,13 @@ def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -
             if subtype == "item_completed":
                 item = as_dict(payload.get("item")) or {}
                 block = as_str(item.get("type"))
-                if block == "mcpToolCall":
+                if block in ("mcpToolCall", "McpToolCall"):
                     label = mcp_label(
                         as_str(item.get("server")) or "?", as_str(item.get("tool")) or "?"
                     )
                     family = "mcp"
-                elif block in (
-                    "commandExecution",
-                    "fileChange",
-                    "webSearch",
-                    "collabAgentToolCall",
-                ):
-                    tool = block
+                elif block in _ITEM_COMPLETED_TOOLS:
+                    tool = _ITEM_COMPLETED_TOOLS[block]
             elif subtype in ("exec_command_begin", "exec_command_end"):
                 tool = "exec_command"
             elif subtype in ("patch_apply_begin", "patch_apply_end"):
@@ -730,8 +783,16 @@ def _ordinal(record: dict[str, object], line: int) -> int:
     return line if value is None else value
 
 
-def _plain_rollouts(paths: tuple[str, ...]) -> list[Path]:
-    return [Path(p) for p in sorted(paths) if not p.endswith(".zst") and Path(p).is_file()]
+def _plain_rollouts(home: Home, paths: tuple[str, ...]) -> list[Path]:
+    root = home.path.resolve()
+    result: list[Path] = []
+    for raw in sorted(paths):
+        if raw.endswith(".zst"):
+            continue
+        candidate = Path(raw)
+        if not candidate.is_symlink() and candidate.is_file() and is_within(candidate, root):
+            result.append(candidate)
+    return result
 
 
 def _events(
@@ -751,7 +812,7 @@ def _events(
         finally:
             conn.close()
     if not emitted:
-        for rollout in _plain_rollouts(paths):
+        for rollout in _plain_rollouts(home, paths):
             yield from _rollout_events(rollout, session_id, drift)
 
 
@@ -831,7 +892,7 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
         finally:
             conn.close()
         if rows:
-            files = _rollout_files(as_str(rows[0][0]), session_id, {})
+            files = _rollout_files(home, as_str(rows[0][0]), session_id, {})
             paths = tuple(str(f) for f in files)
     yield from stream_paths(home, session_id, paths)
 
@@ -882,7 +943,11 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
         else None
     )
     select = _thread_select(actual) if actual is not None else ""
-    order = "updated_at_ms" if actual and "updated_at_ms" in actual else "updated_at"
+    order = (
+        next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
+        if actual is not None
+        else "rowid"
+    )
 
     def thread_row(row: tuple[object, ...]) -> tuple[str | None, str | None, float | None]:
         _, cwd, name, title, ms, sec = row
@@ -904,7 +969,13 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
         return cwd, name
 
     try:
-        desktop = open_readonly(home.path / "sqlite" / "codex.db", collector)
+        sqlite_dir = home.path / "sqlite"
+        desktop_path = sqlite_dir / "codex.db"
+        desktop = (
+            open_readonly(desktop_path, collector)
+            if not sqlite_dir.is_symlink() and is_within(desktop_path, home.path)
+            else None
+        )
         if desktop is not None:
             try:
                 columns = check_table(

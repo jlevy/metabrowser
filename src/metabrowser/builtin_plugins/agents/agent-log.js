@@ -31,8 +31,14 @@ const fc = filterControls;
 // ── Per-view filter and raw-payload state ───────────────────────
 const logViewStates = new WeakMap();
 const chartsRenderGenerations = new WeakMap();
+const chartsAbortControllers = new WeakMap();
 
 function nextChartsRenderGeneration(container) {
+  const previous = chartsAbortControllers.get(container);
+  if (previous) {
+    previous.abort();
+    chartsAbortControllers.delete(container);
+  }
   const generation = (chartsRenderGenerations.get(container) || 0) + 1;
   chartsRenderGenerations.set(container, generation);
   return generation;
@@ -69,13 +75,18 @@ const EVENT_KIND_OF_ADAPTER_KIND = {
   text: "text",
   thinking: "thinking",
   result: "metering",
+  usage: "metering",
+  rate_limit: "control",
   init: "context",
   system: "control",
 };
 
 function kindClassToken(kind) {
   const name = String(kind || "unknown");
-  return EVENT_KIND_OF_ADAPTER_KIND[name] || (EVENT_KINDS.includes(name) ? name : "unknown");
+  if (Object.hasOwn(EVENT_KIND_OF_ADAPTER_KIND, name)) {
+    return EVENT_KIND_OF_ADAPTER_KIND[name];
+  }
+  return EVENT_KINDS.includes(name) ? name : "unknown";
 }
 
 function kindLabel(kind) {
@@ -120,7 +131,7 @@ function renderSummary(evt) {
         if (p.type === "omitted") {
           return `<span class="summary-omitted">${mb.escapeHtml(p.text)}</span>`;
         }
-        const cls = `summary-${p.type}`;
+        const cls = `summary-${mb.escapeHtml(String(p.type || "value"))}`;
         return `<span class="${cls}">${mb.escapeHtml(p.text)}</span>`;
       })
       .join("");
@@ -265,7 +276,7 @@ if (!window.metabrowserAgentLog) {
 window.metabrowserAgentLog.mountLogEventRaw = mountLogEventRaw;
 
 function renderFilterBar(events, state) {
-  const counts = {};
+  const counts = Object.create(null);
   for (let i = 0; i < events.length; i++) {
     const k = String(events[i].kind || "unknown");
     if (isUnknownKind(k)) {
@@ -483,6 +494,10 @@ function renderRaw(container, ctx) {
 
 async function renderCharts(container, ctx) {
   const generation = nextChartsRenderGeneration(container);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  if (controller) {
+    chartsAbortControllers.set(container, controller);
+  }
   container.innerHTML =
     '<div class="charts-placeholder preview-empty mb-delayed-loading">' +
     '<span class="sr-only">Loading charts…</span></div>';
@@ -490,10 +505,23 @@ async function renderCharts(container, ctx) {
   // other document does. The payload and bundle are independent network
   // work, so begin them together rather than putting one waterfall behind
   // the other. Resolves immediately once the bundle has been loaded.
-  const [chartData] = await Promise.all([
-    mb.fetchPluginData("agents", "charts", { path: ctx.path }),
-    mb.ensureAsset("chart"),
-  ]);
+  let chartData;
+  try {
+    [chartData] = await Promise.all([
+      mb.fetchPluginData(
+        "agents",
+        "charts",
+        { path: ctx.path },
+        controller ? { signal: controller.signal } : undefined,
+      ),
+      mb.ensureAsset("chart"),
+    ]);
+  } catch (error) {
+    if (generation !== chartsRenderGenerations.get(container) || controller?.signal.aborted) {
+      return;
+    }
+    throw error;
+  }
   if (generation !== chartsRenderGenerations.get(container)) {
     return;
   }

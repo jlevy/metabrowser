@@ -78,3 +78,39 @@ def test_home_of_finds_the_home_above_a_transcript(tmp_path: Path) -> None:
     assert found is not None
     assert (found.agent, found.path) == ("claude", homes.claude.path)
     assert home_of(tmp_path / "elsewhere" / "x.jsonl", tmp_path) is None
+
+
+def test_symlinked_nested_homes_and_stores_are_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    syn.build(outside)
+    untrusted = tmp_path / "untrusted"
+    untrusted.mkdir()
+    (untrusted / ".claude").symlink_to(outside / ".claude")
+    (untrusted / ".codex").symlink_to(outside / ".codex")
+    assert homes_in(untrusted) == ()
+    assert not holds_homes(untrusted)
+
+    sneaky_claude = tmp_path / "sneaky-claude"
+    sneaky_claude.mkdir()
+    (sneaky_claude / "projects").symlink_to(outside / ".claude" / "projects")
+    (sneaky_claude / "settings.json").write_text("{}", encoding="utf-8")
+    assert not is_claude_home(sneaky_claude)
+
+    sneaky_codex = tmp_path / "sneaky-codex"
+    sneaky_codex.mkdir()
+    (sneaky_codex / "state_5.sqlite").symlink_to(outside / ".codex" / "state_5.sqlite")
+    assert not is_codex_home(sneaky_codex)
+
+
+def test_home_of_never_escapes_a_symlinked_stop_boundary(tmp_path: Path) -> None:
+    # A Claude home lives above the served root; `stop` is passed through a symlink
+    # while `path` is already resolved (as `resolve_path` hands `routes.py`).
+    parent = tmp_path / "outer"
+    syn.build(parent)
+    served_real = parent / ".claude" / "projects" / "subroot"
+    served_real.mkdir(parents=True)
+    served_link = tmp_path / "served-link"
+    served_link.symlink_to(served_real)
+    file_inside = served_real / "note.jsonl"
+    file_inside.write_text("{}\n", encoding="utf-8")
+    assert home_of(file_inside.resolve(), served_link) is None

@@ -7,10 +7,17 @@
 // navigation.
 
 import { progressView } from "./home-model.js";
-import { browserClock, createPoller, PROGRESS_POLL_MS, progressRun } from "./poller.js";
+import {
+  browserClock,
+  createPoller,
+  isRetryable,
+  PROGRESS_POLL_MS,
+  progressRun,
+} from "./poller.js";
 import {
   initialState,
   ORIGINS,
+  PAGE_SIZE,
   pageOf,
   queryOf,
   STATUSES,
@@ -46,6 +53,8 @@ const WINDOW_LABELS = Object.freeze({
   month: "Last month",
 });
 
+let nextMenuSeq = 0;
+
 /** @param {MetabrowserPublicSdk} mb */
 export function createSessionListView(mb) {
   return Object.freeze({
@@ -62,6 +71,7 @@ export function createSessionListView(mb) {
 export function mountSessionList(container, ctx, mb) {
   const folder = folderParam(ctx.path);
   const clock = browserClock();
+  const menuSeq = ++nextMenuSeq;
   const fc = mb.filterControls;
   /** @type {ListState} */
   let state = initialState();
@@ -173,7 +183,7 @@ export function mountSessionList(container, ctx, mb) {
         anyLabel: "Any project",
         anyValue: "all",
         open: openMenu === "project",
-        menuId: "agents-project-menu",
+        menuId: `agents-project-menu-${menuSeq}`,
       }) +
       fc.menuGroupHtml({
         key: "model",
@@ -184,7 +194,7 @@ export function mountSessionList(container, ctx, mb) {
         anyLabel: "Any model",
         anyValue: "all",
         open: openMenu === "model",
-        menuId: "agents-model-menu",
+        menuId: `agents-model-menu-${menuSeq}`,
       });
     unbindFilters = fc.bind(filtersEl, {
       onChange(key, value) {
@@ -291,7 +301,15 @@ export function mountSessionList(container, ctx, mb) {
       if (disposed || token !== generation) {
         return null;
       }
-      answer = /** @type {ListAnswer} */ (/** @type {unknown} */ (fetched));
+      const loaded = /** @type {ListAnswer} */ (/** @type {unknown} */ (fetched));
+      if (loaded.sessions.length === 0 && state.offset > 0 && loaded.total > 0) {
+        const clampedOffset = Math.floor((loaded.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+        if (clampedOffset !== state.offset) {
+          state = { ...state, offset: clampedOffset };
+          return load();
+        }
+      }
+      answer = loaded;
       failure = null;
       failureEl.hidden = true;
       paintFilters();
@@ -329,8 +347,10 @@ export function mountSessionList(container, ctx, mb) {
       if (loaded && !loaded.progress.complete) {
         startRetry();
       }
-    } catch (_error) {
-      startRetry();
+    } catch (error) {
+      if (isRetryable(error)) {
+        startRetry();
+      }
     }
   }
 

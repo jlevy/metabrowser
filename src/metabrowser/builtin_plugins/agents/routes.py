@@ -46,7 +46,7 @@ from metabrowser.plugin_api import (
 
 from . import catalog as catalogs
 from . import claude, codex
-from .homes import home_of, homes_in
+from .homes import home_of, homes_in, is_within
 from .kinds import KINDS
 from .model import (
     ORIGINS,
@@ -303,6 +303,7 @@ def _scope(
     homes: list[Home] | None = None,
     folder: str | None = None,
     wait: bool = True,
+    include_live: bool = True,
 ) -> _Scope:
     if homes is None or folder is None:
         folder, homes = _resolve_homes(_text(request, "folder") or "")
@@ -325,7 +326,8 @@ def _scope(
             else:
                 catalog.refresh(catalogs.FIRST_PASS_WAIT_SECONDS if wait else 0.0)
             snapshots.append(catalog.snapshot())
-            live.extend((home, item) for item in catalog.live(clock))
+            if include_live:
+                live.extend((home, item) for item in catalog.live(clock, cache=(now is None)))
             home_relative = _relative(home.path)
             relative[(home.agent, str(home.path))] = "" if home_relative is None else home_relative
     finally:
@@ -689,7 +691,7 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     return _Refusal(404, "session_not_found", message, param)
 
 
-def _locate(request: Request) -> _Located:
+def _locate(request: Request, *, include_live: bool = True) -> _Located:
     """The session a request names, by ``path`` or by ``agent`` and ``id``."""
 
     path_param = _text(request, "path")
@@ -705,7 +707,9 @@ def _locate(request: Request) -> _Located:
         home = home_of(target, served_root())
         if home is None:
             raise _Refusal(404, "no_agent_homes", "This file is not inside an agent home", "path")
-        scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
+        scope = _scope(
+            request, homes=[home], folder=_relative(home.path) or "", include_live=include_live
+        )
         stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
         for snap in scope.snapshots:
             for entry in snap.entries:
@@ -728,7 +732,7 @@ def _locate(request: Request) -> _Located:
     identifier = _text(request, "id")
     if agent is None or identifier is None:
         raise _bad("id", "name a session with path, or with agent and id")
-    scope = _scope(request)
+    scope = _scope(request, include_live=include_live)
     for snap in scope.snapshots:
         if snap.home.agent != agent:
             continue
@@ -771,7 +775,7 @@ def records_handler(request: Request) -> dict[str, object]:
     locator = _text(request, "locator")
     limit = _integer(request, "limit", RECORDS_DEFAULT, 1, RECORDS_MAX)
     cursor = _integer(request, "cursor", 0, 0, RECORDS_SCAN_MAX)
-    found = _locate(request)
+    found = _locate(request, include_live=False)
     scope, session, relative = found.scope, found.session, found.relative
 
     def wanted(event: Event) -> bool:
@@ -825,7 +829,7 @@ def _open_stream(found: _Located) -> Iterator[Event]:
     source = found.source
     if source is None and session.source_paths:
         source = Path(session.source_paths[0])
-    if source is None:
+    if source is None or source.is_symlink() or not is_within(source, found.home.path):
         return iter(())
     return claude.stream_file(
         source, session.session_id, subagent=source.parent.name == "subagents"
