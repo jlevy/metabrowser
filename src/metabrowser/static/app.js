@@ -596,9 +596,26 @@ function initSettingsControl() {
       close: () => setOpen(false),
     });
     btn.addEventListener("click", () => {
-      void window.MetabrowserAssets?.ensureAsset("settings-menu");
-      setOpen(!isOpen());
-      dismissal?.[isOpen() ? "opened" : "closed"]();
+      if (isOpen()) {
+        setOpen(false);
+        dismissal?.closed();
+        return;
+      }
+      const openMenu = () => {
+        setOpen(true);
+        dismissal?.opened();
+      };
+      if (
+        /** @type {Window & { __metabrowserSettingsMenuWired?: boolean }} */ (window)
+          .__metabrowserSettingsMenuWired
+      ) {
+        openMenu();
+      } else {
+        void Promise.resolve(window.MetabrowserAssets?.ensureAsset("settings-menu")).then(
+          openMenu,
+          openMenu,
+        );
+      }
     });
   }
 
@@ -3531,9 +3548,12 @@ async function settleHoverPrefetchForSelection(path) {
       ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path))
       : null;
   const clean = Boolean(
-    e &&
+    rt &&
+      e &&
       !e.validator?.revalidateFile &&
       !e.validator?.rerenderRequired &&
+      e.validator.sourceScope === rt.fileSurfaceScope() &&
+      e.validator.trustMode === rt.currentTrustMode() &&
       (fileCache.has(path)
         ? e.validator.etag === (fileETags.get(path) ?? null)
         : e.kind === "folder"),
@@ -3559,7 +3579,14 @@ function shouldPrefetchFile(item) {
   }
   const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
   const retained = rt?.shell?.()?.acquire?.(rt.fileSurfaceKey(path));
-  if (retained && !retained.validator?.revalidateFile && !retained.validator?.rerenderRequired) {
+  if (
+    rt &&
+    retained &&
+    !retained.validator?.revalidateFile &&
+    !retained.validator?.rerenderRequired &&
+    retained.validator.sourceScope === rt.fileSurfaceScope() &&
+    retained.validator.trustMode === rt.currentTrustMode()
+  ) {
     return false;
   }
   if (+(item.dataset.tipSize || 0) > FILE_PREFETCH_MAX_BYTES) {
@@ -4584,6 +4611,18 @@ function mountUnmanagedPreviewHost(preview, content, reason = "handoff") {
   if (store) {
     return store.mountUnmanaged(preview, content, reason);
   }
+  if (preview.dataset) {
+    for (const attr of [
+      "activeView",
+      "renderedPath",
+      "printable",
+      "printProfile",
+      "renderRuntime",
+      "kpressEnabled",
+    ]) {
+      delete preview.dataset[attr];
+    }
+  }
   if (!preview.children || typeof preview.appendChild !== "function") {
     if (typeof content === "string") {
       preview.innerHTML = content;
@@ -4779,15 +4818,15 @@ function isGitHistoryLanding() {
   );
 }
 
-function suspendMainTabPreview(suspendActive = true) {
+function suspendMainTabPreview() {
   pullHistoryGeneration += 1;
   selectFileAbortController?.abort();
   selectFileAbortController = null;
   closeLiveStream();
   stopFolderHeaderSubscription();
-  if (suspendActive && getSurfaceStore()?.active()?.tab === "files") {
-    surfaceStore?.suspendActive("tab-switch");
-  }
+  // D1: Keep the outgoing surface visible until the incoming tab mounts via
+  // mountUnmanaged(), commit(), or resume(), so main-tab switches never flash
+  // blank frames while waiting for async list/page content.
   claimPreview("none");
 }
 
@@ -4900,7 +4939,7 @@ function goHome() {
  */
 function openHomeRoot() {
   clearSurfacePins();
-  suspendMainTabPreview(false);
+  suspendMainTabPreview();
   return navigateToPath("");
 }
 
@@ -4984,22 +5023,25 @@ function shellKeymapShell() {
 }
 
 /**
- * Finalize the retired page only after a new owner's content has been installed.
- *
- * @param {{ resetScroll?: boolean, syncPane?: boolean }} [options]
+ * Dispose any retired pull/issue page without touching scroll or keymap state.
  */
-function finishRetainedPullPage(options) {
+function disposeRetainedPullPage() {
   const dispose = retainedPullPageDispose;
   retainedPullPageDispose = null;
   dispose?.();
-  if (options?.resetScroll !== false) {
-    startPreviewAtTop();
-  }
-  if (options?.syncPane !== false) {
-    // Every install of new main-pane content ends here, so the keys that act on it follow:
-    // the view tab letters of the bar now committed, or none, and the header's Up and Copy.
-    shellKeymap?.syncPane();
-  }
+}
+
+/**
+ * Finalize the retired page only after a new owner's content has been installed.
+ */
+function finishRetainedPullPage() {
+  const dispose = retainedPullPageDispose;
+  retainedPullPageDispose = null;
+  dispose?.();
+  startPreviewAtTop();
+  // Every install of new main-pane content ends here, so the keys that act on it follow:
+  // the view tab letters of the bar now committed, or none, and the header's Up and Copy.
+  shellKeymap?.syncPane();
 }
 
 /**
@@ -6639,7 +6681,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 },
                 onCanonicalizePath: (p, isFolder) =>
                   navigationController.canonicalizePath(p, isFolder),
-                onFinishRetainedPullPage: (opts) => finishRetainedPullPage(opts),
+                onFinishRetainedPullPage: () => disposeRetainedPullPage(),
                 showTab: (tabId) => showPreviewTab(path, tabId),
                 onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
               }),

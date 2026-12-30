@@ -477,7 +477,13 @@
       return Math.floor(data.bytes_read);
     }
     const kind = data.kind || data.type;
-    if (kind === "structured" || kind === "table" || kind === "csv" || kind === "tsv") {
+    if (
+      kind === "structured" ||
+      kind === "delimited" ||
+      kind === "table" ||
+      kind === "csv" ||
+      kind === "tsv"
+    ) {
       if (typeof data.size === "number" && data.size > 0) {
         return Math.min(Math.floor(data.size), 4 * 1024 * 1024);
       }
@@ -1245,6 +1251,10 @@
             ...(preferDetached ? { preferDetached: true } : {}),
             ...(deps ? { dependentPaths: deps } : {}),
           });
+          if (record.disposed) {
+            mountedHandles.delete(container);
+            return "cancelled";
+          }
         } else if (handle && (preferDetached || deps)) {
           if (store) {
             const activeEntry = store.active();
@@ -1304,7 +1314,7 @@
           hostState !== "" &&
           hostState !== "active" &&
           hostState !== "staged";
-        if (hostSuspended || Boolean(container.classList?.contains?.("view-tab-panel-hidden"))) {
+        if (hostSuspended || container.classList?.contains?.("view-tab-panel-hidden")) {
           handle.suspend?.();
         }
       }
@@ -1587,9 +1597,23 @@
     let chosenWasHidden = false;
     /** @type {HTMLElement[]} */
     const outgoing = [];
-    for (const content of /** @type {NodeListOf<HTMLElement>} */ (
+    const panels = /** @type {NodeListOf<HTMLElement>} */ (
       host.querySelectorAll(":scope > [data-tab-content]")
-    )) {
+    );
+    // D7: Suspend outgoing visible view handles BEFORE toggling `.view-tab-panel-hidden`
+    // (`display: none !important`) so views like `table-view.js` snapshot live
+    // `scroller.scrollTop` and `scroller.clientWidth` while still laid out.
+    for (const content of panels) {
+      const wasHidden = content.classList.contains("view-tab-panel-hidden");
+      const on = content.dataset.tabContent === tabId;
+      if (!on && !wasHidden) {
+        outgoing.push(content);
+      }
+    }
+    for (const content of outgoing) {
+      mountedHandles.get(content)?.suspend?.();
+    }
+    for (const content of panels) {
       const wasHidden = content.classList.contains("view-tab-panel-hidden");
       const on = content.dataset.tabContent === tabId;
       content.classList.toggle("view-tab-panel-hidden", !on);
@@ -1600,9 +1624,6 @@
         chosenWasHidden = wasHidden;
       } else {
         content.setAttribute("aria-hidden", "true");
-        if (!wasHidden) {
-          outgoing.push(content);
-        }
       }
     }
     const inPane = isActivePreviewHost(host);
@@ -1610,11 +1631,6 @@
       host.classList.contains("preview-file-stage") || host.dataset?.surfaceState === "staged";
     if (inPane || isStaged) {
       setActiveView(host, tabId);
-    }
-    // B3: Suspend outgoing visible view handles before resuming/mounting the incoming
-    // view so shared resources (observers, canvases, print theme holds) release cleanly.
-    for (const content of outgoing) {
-      mountedHandles.get(content)?.suspend?.();
     }
     const mountChosen = chosen?._metabrowserMount;
     if (chosen && typeof mountChosen === "function") {

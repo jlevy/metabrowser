@@ -60,15 +60,15 @@
   );
 
   /**
-   * Audited file and folder kinds that are safe to retain across navigations by
-   * default. Kinds not in this allowlist (`pdf`, `html`, `agent-log`,
-   * `event-log`, `binary`, `softschema`, and third-party plugins) dispose on
-   * leave unless they explicitly opt in via `retainable: true`.
+   * Audited file and folder manifest kinds that are safe to retain across
+   * navigations by default. Kinds not in this allowlist (`pdf`, `html`,
+   * `agent-log`, `event-log`, `binary`, `sqlite`, and third-party plugins)
+   * dispose on leave unless they explicitly opt in via `retainable: true`.
    *
    * @type {ReadonlySet<string>}
    */
   const RETAINABLE_FILE_KINDS = Object.freeze(
-    new Set(["markdown", "source", "text", "image", "folder", "table", "structured"]),
+    new Set(["markdown", "text", "image", "folder", "delimited", "structured", "mermaid"]),
   );
 
   /** Dataset keys mirrored onto `#preview-pane` when a surface activates. */

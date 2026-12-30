@@ -1018,7 +1018,15 @@ function testRetainableAllowlistStageCurrentAndUpdateMeta() {
   const store = SurfaceStore.create({ pane, previewPane });
 
   // B4: Explicit RETAINABLE_FILE_KINDS allowlist
-  for (const allowed of ["markdown", "source", "text", "image", "folder", "table", "structured"]) {
+  for (const allowed of [
+    "markdown",
+    "text",
+    "image",
+    "folder",
+    "delimited",
+    "structured",
+    "mermaid",
+  ]) {
     assert.equal(SurfaceStore.RETAINABLE_FILE_KINDS.has(allowed), true, `${allowed} allowed`);
     assert.equal(SurfaceStore.isRetainableFile(allowed), true, `isRetainableFile(${allowed})`);
   }

@@ -51,6 +51,7 @@ const SHELL_FUNCTIONS = [
   "suspendMainTabPreview",
   "attachMainTabs",
   "openHomeRoot",
+  "disposeRetainedPullPage",
   "finishRetainedPullPage",
   "startPreviewAtTop",
   "renderPreviewHtml",

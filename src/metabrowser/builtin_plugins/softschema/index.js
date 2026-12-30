@@ -255,7 +255,7 @@ mb.registerView("folder", "table", {
         if (generation && generation !== answer.generation && mounted === previousMount) {
           await mounted?.refresh({ generation: answer.generation });
         }
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted || suspended) {
           return;
         }
         generation = answer.generation;
@@ -264,18 +264,46 @@ mb.registerView("folder", "table", {
           answer.state === "indexing" ? INDEX_POLL_MS : REFRESH_POLL_MS,
         );
       } catch {
-        showFailure();
+        if (!suspended && !abort.signal.aborted) {
+          showFailure();
+        }
       }
     }
 
-    const onPopState = () => void show().catch(showFailure);
+    let suspended = false;
+    const onPopState = () => {
+      if (!suspended) {
+        void show().catch(showFailure);
+      }
+    };
     window.addEventListener("popstate", onPopState);
     void refresh();
     return {
+      suspend() {
+        if (suspended || abort.signal.aborted) {
+          return;
+        }
+        suspended = true;
+        clearTimeout(timer);
+        timer = undefined;
+        window.removeEventListener("popstate", onPopState);
+        mounted?.suspend?.();
+      },
+      resume() {
+        if (!suspended || abort.signal.aborted) {
+          return;
+        }
+        suspended = false;
+        window.addEventListener("popstate", onPopState);
+        mounted?.resume?.();
+        void refresh();
+      },
       dispose() {
+        suspended = false;
         abort.abort();
         revision += 1;
         clearTimeout(timer);
+        timer = undefined;
         window.removeEventListener("popstate", onPopState);
         mounted?.dispose();
       },

@@ -303,12 +303,12 @@
       return;
     }
     settingsHost.__metabrowserSettingsMenuWired = true;
-    const icons = bridge.ICONS || {};
+    const ICONS = bridge.ICONS || {};
     /** @param {string | undefined} mode */
     const themeIcon = (mode) =>
-      mode === "light" ? icons.sun || "" : mode === "dark" ? icons.moon || "" : icons.monitor || "";
+      mode === "light" ? ICONS.sun || "" : mode === "dark" ? ICONS.moon || "" : ICONS.monitor || "";
     /** @param {string | undefined} font */
-    const fontIcon = (font) => (font === "sans" ? icons.sans || "" : icons.serif || "");
+    const fontIcon = (font) => (font === "sans" ? ICONS.sans || "" : ICONS.serif || "");
     /**
      * @param {string} attr
      * @param {string} key

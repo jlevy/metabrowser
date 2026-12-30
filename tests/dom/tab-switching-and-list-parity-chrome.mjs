@@ -67,7 +67,13 @@ const INSTALL_PROBES = `(() => {
     const appHeader = document.querySelector(".app-header");
     const navBar = document.querySelector(".nav-tab-bar");
     const visibleChildren = [...(pane?.children ?? [])].filter((c) => {
-      if (c.classList.contains("preview-file-stage")) return false;
+      if (
+        c.classList.contains("preview-file-stage") ||
+        c.dataset?.surfaceState === "suspended" ||
+        c.dataset?.surfaceState === "staged"
+      ) {
+        return false;
+      }
       const st = getComputedStyle(c);
       return st.display !== "none" && Number.parseFloat(st.opacity) > 0.05;
     });
