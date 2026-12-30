@@ -303,6 +303,7 @@ export function wireInertToc(article, options = {}) {
       }
     });
   }
+  nav.setAttribute("data-kpress-toc-bound", "true");
   update();
   return () => {
     drawerResize?.disconnect();
@@ -313,5 +314,6 @@ export function wireInertToc(article, options = {}) {
       cancel(frame);
       frame = 0;
     }
+    nav.removeAttribute("data-kpress-toc-bound");
   };
 }

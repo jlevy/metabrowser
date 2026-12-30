@@ -10,6 +10,7 @@ from devtools.public_hygiene import (
     ROOT,
     _git_ignored,
     _text_files,
+    _walk_candidate_files,
     find_documentation_findings,
     find_hygiene_findings,
 )
@@ -137,10 +138,13 @@ def test_production_property_names_are_not_plan_markers() -> None:
 def test_generated_tbd_content_is_not_scanned() -> None:
     tbd_docs = ROOT / ".tbd" / "docs"
     tbd_workspaces = ROOT / ".tbd" / "workspaces"
+    vendor = ROOT / "vendor"
     text_files = _text_files()
 
     assert all(not path.is_relative_to(tbd_docs) for path in text_files)
     assert all(not path.is_relative_to(tbd_workspaces) for path in text_files)
+    assert all(not path.is_relative_to(vendor) for path in text_files)
+    assert all(not path.is_relative_to(vendor) for path in _walk_candidate_files())
 
 
 def test_project_markdown_requires_common_document_footer() -> None:

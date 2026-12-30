@@ -36,6 +36,7 @@ FALLBACK_SKIP_PARTS = DOC_SKIP_PARTS | {
     "attic",
     "dist",
     "node_modules",
+    "vendor",
 }
 
 

@@ -56,6 +56,7 @@ lock change it introduces.
 | `kpress==0.3.10` | `0.3.9` | Releases jlevy/kpress#82, which this repository built from commit `0c0f857` until KPress released it; the release adds the PR’s final-review fixes on top of that commit: the structural box style keeps an ordered or footnote item’s number and applies only to a disabled checkbox (`components.css`), and an `<input>` the sanitizer’s rewrite does not recognize is removed rather than kept (`sanitize.py`). Against `0.3.9` it draws task-list boxes from KPress’s own token (`kpress_task_checkbox`) instead of `mdit-py-plugins`’ `tasklists` raw HTML, keeps an `<input>` in `sanitized` mode only as a disabled checkbox, removes a raw `<link>`, and styles the box by structure as well as by class; its other sanitizer and parser changes, that a `<button>` is always `type="button"` and no element keeps `form`, that each footnote’s note and a host’s `body_html` are sanitized, that an `svg` fence drops any `<input>`, and that a document defining `[x]` as a link shows the link and no box, a marker ending its line is text, and any whitespace between the brackets is an open box, reach no untrusted page unchecked, because Metabrowser’s own allowlist runs after KPress on every untrusted path (`kpress_adapter.inert_render`, `markdown_projection._hardened`, `markdown_projection_worker._render`); runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `205d7f58…f9a28ab1` and sdist `8a00b909…cd5c110e` match `uv.lock` |
 | `kpress==0.3.11` | `0.3.10` | Releases jlevy/kpress#84: `sanitize_raw_html` takes `diagnose=False`, which returns the same HTML with no diagnostics and skips the audit and content-event parses that write them; neither feeds the output, which still comes from `nh3.clean` and the checkbox rewrite, and KPress’s sanitizer tests run every call both ways and require the same HTML. Metabrowser passes it only in `markdown_projection._hardened`, which discards the diagnostics. Also #83 (test temp-output cleanup) and release notes. Runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `65e7a972…320700d9` and sdist `1ffc254e…62960461` match `uv.lock` |
 | `kpress==0.3.12` | `0.3.11` | [KPress 0.3.12](https://github.com/jlevy/kpress/releases/tag/v0.3.12) includes jlevy/kpress#86 and jlevy/kpress#88. It moves the Contents rail from 75 to 70 rem of pane width and releases the drawer’s scroll lock when the rail docks. Runtime dependencies are unchanged. The lock delta is KPress alone. Wheel SHA-256 `53abe2d3…82f60399` and sdist SHA-256 `8a180a35…a9dac2f2` match PyPI and `uv.lock`. |
+| `kpress==0.4.0` | `0.3.12` | [KPress 0.4.0](https://github.com/jlevy/kpress/releases/tag/v0.4.0) includes the `0.3.13` Markdown parser and sanitizer security upgrades (`markdown-it-py==4.3.0`, `mdit-py-plugins==0.7.0`, `nh3==0.3.8`, all past the 14-day cool-off), opt-in alpha modules (`kpress.devices`, `kpress.definitions`), first-paint canvas updates, and jlevy/kpress#111: linear-time math parsing (`format/_math.py`: inline `\(...\)`, block `\[...\]` strictly block-level so inline escaped brackets stay literal prose, fenced `` ```math `` blocks, inline `$$...$$` as phrasing `<span>`, and fixing `dollarmath`’s `pos == 0` negative-index bug), dynamic host composite lookup and table-swap invalidation in `katex-math-runtime.js`, and migrating KPress’s optional `optimizer_tool` cache to `html-minifier@5.6.4` (covered by upstream KPress’s owner-reviewed 14-day CVE exception—published 2026-12-28, clears 2027-01-11, SLSA v1 provenance, with all other 44 packages in that lock past the 14-day cool-off—and never installed automatically by Metabrowser’s build, CI, or `/api/kpress/export` without an explicit `kpress doctor --profile optimize --allow-network`). Untrusted pages still pass through Metabrowser’s own allowlist after KPress. Wheel SHA-256 `1b6aa871…2414aeea` and sdist SHA-256 `02a9d48f…bda278de` match PyPI and `uv.lock`. |
 | `flowmark-rs==0.3.2` | `0.3.1` | Formatting output unchanged |
 | `softschema==0.8.1` | `0.8.0` | Runtime contract validation; adds SoftSchema and upgrades `frontmatter-format` from 0.3.0 to 0.4.0 |
 | `softschema==0.9.1` | `0.8.1` | Portable YAML guards and explicit validation execution. Release clears the ordinary cool-off. See [SoftSchema 0.9 review](#softschema-09-review). |
@@ -299,6 +300,26 @@ co-developed in linked pull requests without waiting for an npm release
   `make demo-audit` use the submodule, and only CI’s `demo` job checks it out.
   The wheel and source distribution exclude `vendor/` (`pyproject.toml`), and nothing in
   the published package, the other CI jobs, or the publish workflow runs vidtk.
+
+## kpress Submodule
+
+[KPress](https://github.com/jlevy/kpress), the Markdown and document rendering library,
+is first-party: the project owner’s repository, vendored as a Git submodule at
+`vendor/kpress` and pinned to one commit by the gitlink
+(`git submodule status vendor/kpress`) so Metabrowser and KPress can be co-developed in
+linked pull requests.
+
+- **Source.** `https://github.com/jlevy/kpress`, over HTTPS with no credentials.
+  The pull request that moves the pointer names the KPress commit, pull request, or
+  release tag it tracks, and the change is reviewed as a source change.
+- **Install and runtime.** Metabrowser installs and runs published `kpress` releases
+  from PyPI through `uv.lock`, never from `vendor/kpress`. Nothing in `make install`,
+  `make verify`, the CI jobs, or the publish workflow initializes, installs, or executes
+  code from `vendor/kpress`.
+- **Reach.** Used only for local co-development alongside upstream KPress.
+  CI’s `demo` job initializes `vendor/vidtk` alone and does not clone `vendor/kpress`.
+  Both the wheel and source distribution exclude `vendor/` (`pyproject.toml` and
+  `devtools/check_distribution.py`).
 
 ## Admitted Git in CI
 

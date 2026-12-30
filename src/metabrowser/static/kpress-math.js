@@ -27,6 +27,7 @@
  *   "Math-Italic": KatexMetricTable,
  *   "Math-BoldItalic": KatexMetricTable,
  *   scale?: Record<string, number>,
+ *   family?: string,
  *   fonts?: string[],
  * }} KatexRoleTables
  * @typedef {KatexRoleTables & {
@@ -411,6 +412,7 @@ function buildRoleMathProfile(
         "Main-BoldItalic": scaleMathBoldIt,
         "Math-BoldItalic": scaleMathBoldIt,
       },
+      family,
       fonts: [
         `${regWeight} 1em '${family}'`,
         `italic ${regWeight} 1em '${family}'`,
@@ -561,6 +563,8 @@ async function syncFontsetMathProfile(runtime, generation) {
       "Math-Italic": serifResult.tables["Math-Italic"],
       "Math-BoldItalic": serifResult.tables["Math-BoldItalic"],
       scale: serifResult.tables.scale,
+      family: serifResult.tables.family,
+      fonts: serifResult.tables.fonts,
       sans: sansResult.tables,
       katex: stockMetrics.katex,
     };

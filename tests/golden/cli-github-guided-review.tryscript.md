@@ -115,9 +115,9 @@ status: 200
         "path": "css/style-tokens.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8efb2fa07a0a0370",
+        "content_hash": "f48bec4d7274f9cf",
         "output_path": "css/style-tokens.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/style-tokens.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/style-tokens.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -129,7 +129,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "807cf5be35b5a8dd",
         "output_path": "css/syntax.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/syntax.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/syntax.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -139,9 +139,9 @@ status: 200
         "path": "css/document.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "bc14c4d38a7a4d65",
+        "content_hash": "2e21f183c50d3e96",
         "output_path": "css/document.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/document.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/document.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -151,9 +151,9 @@ status: 200
         "path": "css/components.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "dd7a6187fed676c7",
+        "content_hash": "252615ad60b05a81",
         "output_path": "css/components.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/components.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/components.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -163,9 +163,9 @@ status: 200
         "path": "css/print.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8a8f7b928ad6be2f",
+        "content_hash": "274ab8fa3a4d39e6",
         "output_path": "css/print.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -177,7 +177,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "f4a0751b8416f372",
         "output_path": "css/print-fonts.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print-fonts.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print-fonts.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -189,7 +189,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "9a5f82ca54019902",
         "output_path": "css/mono-planetaire-400-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -201,7 +201,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "c5232ad5d38dc5a6",
         "output_path": "css/mono-planetaire-700-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -213,7 +213,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "34bd1d5b7aa5a794",
         "output_path": "css/mono-planetaire-400-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -225,7 +225,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "8fe04148a6caac2d",
         "output_path": "css/mono-planetaire-700-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       }
@@ -387,9 +387,9 @@ status: 200
         "path": "css/style-tokens.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8efb2fa07a0a0370",
+        "content_hash": "f48bec4d7274f9cf",
         "output_path": "css/style-tokens.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/style-tokens.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/style-tokens.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -401,7 +401,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "807cf5be35b5a8dd",
         "output_path": "css/syntax.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/syntax.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/syntax.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -411,9 +411,9 @@ status: 200
         "path": "css/document.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "bc14c4d38a7a4d65",
+        "content_hash": "2e21f183c50d3e96",
         "output_path": "css/document.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/document.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/document.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -423,9 +423,9 @@ status: 200
         "path": "css/components.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "dd7a6187fed676c7",
+        "content_hash": "252615ad60b05a81",
         "output_path": "css/components.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/components.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/components.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -435,9 +435,9 @@ status: 200
         "path": "css/print.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8a8f7b928ad6be2f",
+        "content_hash": "274ab8fa3a4d39e6",
         "output_path": "css/print.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -449,7 +449,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "f4a0751b8416f372",
         "output_path": "css/print-fonts.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print-fonts.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print-fonts.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -461,7 +461,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "9a5f82ca54019902",
         "output_path": "css/mono-planetaire-400-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -473,7 +473,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "c5232ad5d38dc5a6",
         "output_path": "css/mono-planetaire-700-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -485,7 +485,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "34bd1d5b7aa5a794",
         "output_path": "css/mono-planetaire-400-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -497,7 +497,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "8fe04148a6caac2d",
         "output_path": "css/mono-planetaire-700-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       }
@@ -608,9 +608,9 @@ status: 200
         "path": "css/style-tokens.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8efb2fa07a0a0370",
+        "content_hash": "f48bec4d7274f9cf",
         "output_path": "css/style-tokens.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/style-tokens.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/style-tokens.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -622,7 +622,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "807cf5be35b5a8dd",
         "output_path": "css/syntax.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/syntax.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/syntax.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -632,9 +632,9 @@ status: 200
         "path": "css/document.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "bc14c4d38a7a4d65",
+        "content_hash": "2e21f183c50d3e96",
         "output_path": "css/document.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/document.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/document.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -644,9 +644,9 @@ status: 200
         "path": "css/components.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "dd7a6187fed676c7",
+        "content_hash": "252615ad60b05a81",
         "output_path": "css/components.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/components.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/components.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -656,9 +656,9 @@ status: 200
         "path": "css/print.css",
         "mode": "hosted",
         "media_type": "text/css",
-        "content_hash": "8a8f7b928ad6be2f",
+        "content_hash": "274ab8fa3a4d39e6",
         "output_path": "css/print.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -670,7 +670,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "f4a0751b8416f372",
         "output_path": "css/print-fonts.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/print-fonts.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/print-fonts.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -682,7 +682,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "9a5f82ca54019902",
         "output_path": "css/mono-planetaire-400-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -694,7 +694,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "c5232ad5d38dc5a6",
         "output_path": "css/mono-planetaire-700-normal.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-normal.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-normal.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -706,7 +706,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "34bd1d5b7aa5a794",
         "output_path": "css/mono-planetaire-400-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-400-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-400-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       },
@@ -718,7 +718,7 @@ status: 200
         "media_type": "text/css",
         "content_hash": "8fe04148a6caac2d",
         "output_path": "css/mono-planetaire-700-italic.css",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/css/mono-planetaire-700-italic.css",
+        "public_url": "/kpress-static/@5723c17ddbee9ba4/v0.4.0/css/mono-planetaire-700-italic.css",
         "entry_point": true,
         "loading": "stylesheet"
       }

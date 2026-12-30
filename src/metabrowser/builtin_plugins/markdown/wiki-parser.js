@@ -8,6 +8,7 @@ const MAX_UNICODE_CODE_POINT = 0x10ffff;
 const MIN_UNICODE_SURROGATE = 0xd800;
 const MAX_UNICODE_SURROGATE = 0xdfff;
 const MAX_INLINE_DELIMITER_PASSES = 5;
+const MAX_DISPLAY_MATH_SCAN_PASSES = 6;
 
 /**
  * Convert Obsidian wiki syntax to inert, sanitizable metadata before Markdown rendering.
@@ -50,6 +51,9 @@ export function preprocessObsidianWiki(source, options = {}) {
   let targetLimited = false;
   /** @type {{character: string, length: number} | null} */
   let fence = null;
+  let mathEnd = -1;
+  /** @type {Map<string, number>} */
+  const mathFailUntil = new Map();
   /** @type {string[]} */
   const headingStack = [];
   const anchorIds = new Set();
@@ -58,6 +62,7 @@ export function preprocessObsidianWiki(source, options = {}) {
   const outputBudget = createOutputBudget(source);
   const literal = markdownLiteralMask(source, bodyStart);
   metrics.literalMaskCodeUnitsVisited = literal.codeUnitsVisited;
+  metrics.mathScanSteps += literal.mathScanSteps;
   const lines = createLineCursor(source, metrics, bodyStart);
   let current = lines.next();
   let next = lines.next();
@@ -75,91 +80,104 @@ export function preprocessObsidianWiki(source, options = {}) {
       ) {
         fence = null;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing line: leave verbatim (checked before
+      // `fenceRun` to match KPress registering display math ahead of fences, so
+      // LaTeX `~~~` spacing inside an equation never latches an unclosed fence).
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
     } else {
-      let block = findNamedBlock(line);
-      if (block && literal.mask[current.start + block.start]) {
-        block = null;
-      }
-      let blockMarkup = "";
-      if (block) {
-        const id = `obsidian-block-${block.id}`;
-        const idAttribute = anchorIds.has(id) ? "" : ` id="${escapeAttribute(id)}"`;
-        blockMarkup = `<span class="metabrowser-wiki-block"${idAttribute} data-mb-wiki-block="${escapeAttribute(block.id)}"></span>`;
-        if (!claimReplacement(outputBudget, line.slice(block.start), blockMarkup)) {
-          return outputLimitedResult(source, metrics);
-        } else {
-          anchorIds.add(id);
+      const firstNonSpace = line.search(/\S/);
+      const lineMasked = firstNonSpace !== -1 && literal.mask[current.start + firstNonSpace];
+      const openedMathEnd = lineMasked
+        ? -1
+        : findDisplayMathBlockEnd(source, current, line, mathFailUntil, metrics);
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+      } else {
+        let block = findNamedBlock(line);
+        if (block && literal.mask[current.start + block.start]) {
+          block = null;
         }
-      }
-      const content = block ? line.slice(0, block.start).trimEnd() : line;
-      const inserted = [];
-      let contentStart = 0;
-      if (includeHeadingAnchors) {
-        const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
-        const firstContentOffset = content.search(/\S/);
-        const nextContentOffset = nextLine.search(/\S/);
-        // A masked next line (code, HTML, a comment) cannot be a setext
-        // underline, but it must not suppress an ATX heading on this line.
-        const nextLineMasked =
-          next && nextContentOffset !== -1 && literal.mask[next.start + nextContentOffset];
-        const heading =
-          firstContentOffset !== -1 && literal.mask[current.start + firstContentOffset]
-            ? null
-            : findMarkdownHeading(content, nextLineMasked ? "" : nextLine);
-        if (heading) {
-          headingStack.splice(heading.level - 1);
-          headingStack[heading.level - 1] = heading.text;
-          const hierarchy = headingStack.filter(Boolean);
-          for (let index = 0; index < hierarchy.length; index += 1) {
-            const key = hierarchy.slice(index).join("#");
-            const id = `obsidian-heading-${key}`;
-            if (!anchorIds.has(id)) {
-              // `|` is a character reference: markdown-it splits a table row at every
-              // `|`, inside an attribute too, and the browser decodes it back.
-              const anchor = `<span class="metabrowser-wiki-heading" id="${escapeAttribute(id).replaceAll("|", "&#124;")}"></span>`;
-              if (claimReplacement(outputBudget, "", anchor)) {
-                inserted.push(anchor);
-                anchorIds.add(id);
-              } else {
-                return outputLimitedResult(source, metrics);
+        let blockMarkup = "";
+        if (block) {
+          const id = `obsidian-block-${block.id}`;
+          const idAttribute = anchorIds.has(id) ? "" : ` id="${escapeAttribute(id)}"`;
+          blockMarkup = `<span class="metabrowser-wiki-block"${idAttribute} data-mb-wiki-block="${escapeAttribute(block.id)}"></span>`;
+          if (!claimReplacement(outputBudget, line.slice(block.start), blockMarkup)) {
+            return outputLimitedResult(source, metrics);
+          } else {
+            anchorIds.add(id);
+          }
+        }
+        const content = block ? line.slice(0, block.start).trimEnd() : line;
+        const inserted = [];
+        let contentStart = 0;
+        if (includeHeadingAnchors) {
+          const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
+          const firstContentOffset = content.search(/\S/);
+          const nextContentOffset = nextLine.search(/\S/);
+          // A masked next line (code, HTML, a comment) cannot be a setext
+          // underline, but it must not suppress an ATX heading on this line.
+          const nextLineMasked =
+            next && nextContentOffset !== -1 && literal.mask[next.start + nextContentOffset];
+          const heading =
+            firstContentOffset !== -1 && literal.mask[current.start + firstContentOffset]
+              ? null
+              : findMarkdownHeading(content, nextLineMasked ? "" : nextLine);
+          if (heading) {
+            headingStack.splice(heading.level - 1);
+            headingStack[heading.level - 1] = heading.text;
+            const hierarchy = headingStack.filter(Boolean);
+            for (let index = 0; index < hierarchy.length; index += 1) {
+              const key = hierarchy.slice(index).join("#");
+              const id = `obsidian-heading-${key}`;
+              if (!anchorIds.has(id)) {
+                // `|` is a character reference: markdown-it splits a table row at every
+                // `|`, inside an attribute too, and the browser decodes it back.
+                const anchor = `<span class="metabrowser-wiki-heading" id="${escapeAttribute(id).replaceAll("|", "&#124;")}"></span>`;
+                if (claimReplacement(outputBudget, "", anchor)) {
+                  inserted.push(anchor);
+                  anchorIds.add(id);
+                } else {
+                  return outputLimitedResult(source, metrics);
+                }
               }
             }
+            // A heading's marker and indentation hold no wiki syntax; its anchors go
+            // between them and its inline content.
+            contentStart = heading.contentStart;
           }
-          // A heading's marker and indentation hold no wiki syntax; its anchors go
-          // between them and its inline content.
-          contentStart = heading.contentStart;
         }
-      }
-      const processed = processInline(
-        content.slice(contentStart),
-        MAX_WIKI_TARGETS - targetCount,
-        metrics,
-        outputBudget,
-        literal.mask,
-        current.start + contentStart,
-      );
-      if (processed.outputLimited) {
-        return outputLimitedResult(source, metrics);
-      }
-      targetCount += processed.targetCount;
-      targetLimited ||= processed.targetLimited;
-      const lineChanged = inserted.length > 0 || processed.changed || Boolean(block);
-      if (lineChanged) {
-        output.push(
-          source.slice(outputOffset, current.start),
-          content.slice(0, contentStart),
-          ...inserted,
-          processed.source,
+        const processed = processInline(
+          content.slice(contentStart),
+          MAX_WIKI_TARGETS - targetCount,
+          metrics,
+          outputBudget,
+          literal.mask,
+          current.start + contentStart,
         );
-        if (block) {
-          blockCount += 1;
-          output.push(blockMarkup);
+        if (processed.outputLimited) {
+          return outputLimitedResult(source, metrics);
         }
-        output.push(lineEnding);
-        outputOffset = current.end;
-        changed = true;
+        targetCount += processed.targetCount;
+        targetLimited ||= processed.targetLimited;
+        const lineChanged = inserted.length > 0 || processed.changed || Boolean(block);
+        if (lineChanged) {
+          output.push(
+            source.slice(outputOffset, current.start),
+            content.slice(0, contentStart),
+            ...inserted,
+            processed.source,
+          );
+          if (block) {
+            blockCount += 1;
+            output.push(blockMarkup);
+          }
+          output.push(lineEnding);
+          outputOffset = current.end;
+          changed = true;
+        }
       }
     }
     current = next;
@@ -328,6 +346,9 @@ function selectHeadingSection(source, target, metrics) {
   const lines = createLineCursor(source, metrics, frontMatterLength(source));
   const headingStack = [];
   let fence = null;
+  let mathEnd = -1;
+  /** @type {Map<string, number>} */
+  const mathFailUntil = new Map();
   let selectedStart = -1;
   let selectedLevel = 0;
   let current = lines.next();
@@ -344,26 +365,33 @@ function selectHeadingSection(source, target, metrics) {
       ) {
         fence = null;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing lines cannot open fences or form setext headings.
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
     } else {
-      const block = findNamedBlock(line);
-      const content = block ? line.slice(0, block.start).trimEnd() : line;
-      const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
-      const heading = findMarkdownHeading(content, nextLine);
-      if (heading) {
-        if (selectedStart !== -1 && heading.level <= selectedLevel) {
-          return selected(source.slice(selectedStart, current.start), "heading", metrics);
-        }
-        headingStack.splice(heading.level - 1);
-        headingStack[heading.level - 1] = heading.text;
-        const hierarchy = headingStack.filter(Boolean);
-        const matches = hierarchy.some(
-          (_heading, offset) => hierarchy.slice(offset).join("#") === target,
-        );
-        if (selectedStart === -1 && matches) {
-          selectedStart = current.start;
-          selectedLevel = heading.level;
+      const openedMathEnd = findDisplayMathBlockEnd(source, current, line, mathFailUntil, metrics);
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+      } else {
+        const block = findNamedBlock(line);
+        const content = block ? line.slice(0, block.start).trimEnd() : line;
+        const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
+        const heading = findMarkdownHeading(content, nextLine);
+        if (heading) {
+          if (selectedStart !== -1 && heading.level <= selectedLevel) {
+            return selected(source.slice(selectedStart, current.start), "heading", metrics);
+          }
+          headingStack.splice(heading.level - 1);
+          headingStack[heading.level - 1] = heading.text;
+          const hierarchy = headingStack.filter(Boolean);
+          const matches = hierarchy.some(
+            (_heading, offset) => hierarchy.slice(offset).join("#") === target,
+          );
+          if (selectedStart === -1 && matches) {
+            selectedStart = current.start;
+            selectedLevel = heading.level;
+          }
         }
       }
     }
@@ -383,6 +411,9 @@ function selectNamedBlock(source, target, metrics) {
   const bodyStart = frontMatterLength(source);
   const lines = createLineCursor(source, metrics, bodyStart);
   let fence = null;
+  let mathEnd = -1;
+  /** @type {Map<string, number>} */
+  const mathFailUntil = new Map();
   let blockStart = bodyStart;
   let current = lines.next();
   let next = lines.next();
@@ -400,23 +431,31 @@ function selectNamedBlock(source, target, metrics) {
         fence = null;
         blockStart = current.end;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing lines cannot open fences, declare block IDs,
+      // or reset `blockStart` via setext headings.
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
       blockStart = current.end;
     } else if (!line.trim()) {
       blockStart = current.end;
     } else {
-      const block = findNamedBlock(line);
-      if (block?.id === target) {
-        return selected(
-          `${source.slice(blockStart, current.start)}${line.slice(0, block.start).trimEnd()}${lineEnding}`,
-          "block",
-          metrics,
-        );
-      }
-      const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
-      if (findMarkdownHeading(line, nextLine) || /^ {0,3}(?:=+|-+)[\t ]*$/.test(line)) {
-        blockStart = current.end;
+      const openedMathEnd = findDisplayMathBlockEnd(source, current, line, mathFailUntil, metrics);
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+      } else {
+        const block = findNamedBlock(line);
+        if (block?.id === target) {
+          return selected(
+            `${source.slice(blockStart, current.start)}${line.slice(0, block.start).trimEnd()}${lineEnding}`,
+            "block",
+            metrics,
+          );
+        }
+        const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
+        if (findMarkdownHeading(line, nextLine) || /^ {0,3}(?:=+|-+)[\t ]*$/.test(line)) {
+          blockStart = current.end;
+        }
       }
     }
     current = next;
@@ -450,6 +489,7 @@ function createWorkMetrics() {
     inlineCursorSteps: 0,
     literalMaskCodeUnitsVisited: 0,
     lineCodeUnitsVisited: 0,
+    mathScanSteps: 0,
     triggerCodeUnitsVisited: 0,
   };
 }
@@ -555,6 +595,7 @@ function assertLinearWork(metrics, inputLength) {
     metrics.delimiterSteps > MAX_INLINE_DELIMITER_PASSES * inputLength ||
     metrics.literalMaskCodeUnitsVisited > 6 * inputLength ||
     metrics.lineCodeUnitsVisited > inputLength ||
+    metrics.mathScanSteps > MAX_DISPLAY_MATH_SCAN_PASSES * inputLength ||
     metrics.triggerCodeUnitsVisited > inputLength
   ) {
     throw new Error("Markdown preprocessing exceeded its linear-work invariant");
@@ -587,6 +628,7 @@ function frozenMetrics(metrics) {
     inlineCursorSteps: metrics.inlineCursorSteps,
     literalMaskCodeUnitsVisited: metrics.literalMaskCodeUnitsVisited,
     lineCodeUnitsVisited: metrics.lineCodeUnitsVisited,
+    mathScanSteps: metrics.mathScanSteps,
     triggerCodeUnitsVisited: metrics.triggerCodeUnitsVisited,
   });
 }
@@ -660,7 +702,7 @@ export function findNamedBlock(line) {
 // table row without outer pipes over `---`, which can end a section early; its
 // anchors' ids encode `|`, so the row still renders whole.
 const NON_PARAGRAPH_LINE =
-  /^ {0,3}(?:#{1,6}(?:[\t ]|$)|\t|[>|]|[-+*](?:[\t ]|$)|\d{1,9}[.)](?:[\t ]|$)|(?:=+|-+)[\t ]*$|([-*_])(?:[\t ]*\1){2,}[\t ]*$|\[[^\]]*\]:|:::|\$\$|\{[^}]*\}[\t ]*$)/;
+  /^ {0,3}(?:#{1,6}(?:[\t ]|$)|\t|[>|]|[-+*](?:[\t ]|$)|\d{1,9}[.)](?:[\t ]|$)|(?:=+|-+)[\t ]*$|([-*_])(?:[\t ]*\1){2,}[\t ]*$|\[[^\]]*\]:|:::|\$\$|\\\[|\{[^}]*\}[\t ]*$)/;
 
 /**
  * The heading a line opens, with *nextLine* as a possible setext underline.
@@ -957,6 +999,10 @@ export function markdownLiteralMask(source, from = 0) {
   let codeUnitsVisited = 0;
   let offset = from;
   let fence = null;
+  let mathEnd = -1;
+  /** @type {Map<string, number>} */
+  const mathFailUntil = new Map();
+  const mathMetrics = createWorkMetrics();
   let inComment = false;
   let rawLiteralElement = "";
   let rawBlockUntilBlank = false;
@@ -993,6 +1039,10 @@ export function markdownLiteralMask(source, from = 0) {
       ) {
         fence = null;
       }
+      continue;
+    }
+    if (start < mathEnd) {
+      blockBoundaries.push(start, offset);
       continue;
     }
     if (!inComment && (line.trim() === "" || /^ {0,3}#{1,6}(?:[\t ]|$)/.test(line))) {
@@ -1037,6 +1087,20 @@ export function markdownLiteralMask(source, from = 0) {
       mask.fill(1, start, offset);
       blockBoundaries.push(start, offset);
       continue;
+    }
+    if (!inComment) {
+      const openedMathEnd = findDisplayMathBlockEnd(
+        source,
+        { contentEnd, end: offset, start },
+        line,
+        mathFailUntil,
+        mathMetrics,
+      );
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+        blockBoundaries.push(start, offset);
+        continue;
+      }
     }
     if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
@@ -1117,7 +1181,7 @@ export function markdownLiteralMask(source, from = 0) {
       index = end;
     }
   }
-  return Object.freeze({ codeUnitsVisited, mask });
+  return Object.freeze({ codeUnitsVisited, mask, mathScanSteps: mathMetrics.mathScanSteps });
 }
 
 /** @param {string} source */
@@ -1138,6 +1202,106 @@ function claimReplacement(budget, original, replacement) {
 /** @param {string} value */
 function utf8ByteLength(value) {
   return new TextEncoder().encode(value).byteLength;
+}
+
+/**
+ * Return the end offset of a KPress display-math block (`$$...$$` or `\[...\]`) opened at
+ * *current*, or `-1` when *current* does not open a closed display-math block.
+ *
+ * Mirrors KPress's `kpress/format/_math.py` block rules: single-line blocks close with
+ * only optional trailing whitespace and a non-empty body; multi-line blocks close on the
+ * first subsequent non-blank line ending with an unescaped closer and never cross blank
+ * lines. *failUntil* caches failed multi-line scans per closer so repeated unclosed
+ * openers remain O(N).
+ *
+ * @param {string} source
+ * @param {{start: number, contentEnd: number, end: number}} current
+ * @param {string} line
+ * @param {Map<string, number>} failUntil
+ * @param {ReturnType<typeof createWorkMetrics>} metrics
+ */
+function findDisplayMathBlockEnd(source, current, line, failUntil, metrics) {
+  const openMatch = /^ {0,3}(\\\[|\$\$)/.exec(line);
+  if (!openMatch) {
+    return -1;
+  }
+  const opener = openMatch[1];
+  const closer = opener === "\\[" ? "\\]" : "$$";
+  const afterOpen = line.slice(openMatch[0].length);
+  const inlineClose = findUnescapedDelimiter(afterOpen, closer, metrics);
+  if (inlineClose !== -1) {
+    if (afterOpen.slice(inlineClose + closer.length).trim() !== "") {
+      return -1;
+    }
+    return afterOpen.slice(0, inlineClose).trim() ? current.end : -1;
+  }
+  if (current.start < (failUntil.get(closer) ?? -1)) {
+    return -1;
+  }
+  let bodyNonEmpty = afterOpen.trim().length > 0;
+  let cursor = current.end;
+  while (cursor < source.length) {
+    const lineStart = cursor;
+    while (cursor < source.length && source[cursor] !== "\n" && source[cursor] !== "\r") {
+      cursor += 1;
+      metrics.mathScanSteps += 1;
+    }
+    const contentEnd = cursor;
+    if (cursor < source.length) {
+      const first = source[cursor];
+      cursor += 1;
+      metrics.mathScanSteps += 1;
+      if (first === "\r" && source[cursor] === "\n") {
+        cursor += 1;
+        metrics.mathScanSteps += 1;
+      }
+    }
+    const nextLine = source.slice(lineStart, contentEnd);
+    const trimmedEnd = nextLine.trimEnd();
+    if (trimmedEnd.length === 0) {
+      failUntil.set(closer, cursor);
+      return -1;
+    }
+    if (
+      trimmedEnd.endsWith(closer) &&
+      !isEscapedMath(trimmedEnd, trimmedEnd.length - closer.length, metrics)
+    ) {
+      const prefix = trimmedEnd.slice(0, trimmedEnd.length - closer.length);
+      return bodyNonEmpty || prefix.trim().length > 0 ? cursor : -1;
+    }
+    if (!bodyNonEmpty && trimmedEnd.trim().length > 0) {
+      bodyNonEmpty = true;
+    }
+  }
+  failUntil.set(closer, source.length);
+  return -1;
+}
+
+/** @param {string} text @param {string} delimiter @param {ReturnType<typeof createWorkMetrics>} metrics */
+function findUnescapedDelimiter(text, delimiter, metrics) {
+  let cursor = 0;
+  while (cursor < text.length) {
+    const found = text.indexOf(delimiter, cursor);
+    if (found === -1) {
+      return -1;
+    }
+    metrics.mathScanSteps += 1;
+    if (!isEscapedMath(text, found, metrics)) {
+      return found;
+    }
+    cursor = found + 1;
+  }
+  return -1;
+}
+
+/** @param {string} source @param {number} index @param {ReturnType<typeof createWorkMetrics>} metrics */
+function isEscapedMath(source, index, metrics) {
+  let escapes = 0;
+  for (let probe = index - 1; probe >= 0 && source[probe] === "\\"; probe -= 1) {
+    metrics.mathScanSteps += 1;
+    escapes += 1;
+  }
+  return escapes % 2 === 1;
 }
 
 /** @param {string} source @param {number} index @param {ReturnType<typeof createWorkMetrics>} metrics */
