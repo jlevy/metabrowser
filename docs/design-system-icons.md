@@ -346,6 +346,11 @@ in `/`, so neither draws a folder icon.
 | `circleCheck`, Lucide `circle-check` | View bundle | Passing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
 | `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
+| `gitMerge`, Lucide git-merge with upper-right check | View bundle | Merged pull request row mark in Activity and Repository Pulse (merge glyph with upper-right completion check) | `static/plugin-sdk-views.js` | `--status-merged-text` | `--icon-glyph` |
+| `gitPullRequestDraft`, Lucide `git-pull-request-draft` | View bundle | Draft pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-info-text` | `--icon-glyph` |
+| `gitPullRequestClosed`, Lucide `git-pull-request-closed` | View bundle | Closed unmerged pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
+| `circleSlash`, Lucide `circle-slash` | View bundle | Issue closed as not planned row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `messageSquare`, Lucide `message-square` | View bundle | Comment event mark and comment tally cue in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 
 <!-- END GENERATED ICON TABLE: git-and-github-objects -->
 

@@ -323,8 +323,10 @@ function createMiniDocument() {
           if (node._innerHTML.includes("data-chip-key")) {
             const groupRe = /<span([^>]*)>([\s\S]*?)<\/span>/g;
             const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
-            const btnRe = /<button([^>]*)>([^<]*)<\/button>/g;
+            const btnRe = /<button([^>]*)>([\s\S]*?)<\/button>/g;
+            let matchedGroup = false;
             for (const gm of node._innerHTML.matchAll(groupRe)) {
+              matchedGroup = true;
               const span = doc.createElement("span");
               for (const am of gm[1].matchAll(attrRe)) {
                 span.setAttribute(am[1], am[2]);
@@ -334,10 +336,20 @@ function createMiniDocument() {
                 for (const am of bm[1].matchAll(attrRe)) {
                   btn.setAttribute(am[1], am[2]);
                 }
-                btn.textContent = bm[2];
+                btn.textContent = bm[2].replace(/<[^>]+>/g, "");
                 span.appendChild(btn);
               }
               node.appendChild(span);
+            }
+            if (!matchedGroup) {
+              for (const bm of node._innerHTML.matchAll(btnRe)) {
+                const btn = doc.createElement("button");
+                for (const am of bm[1].matchAll(attrRe)) {
+                  btn.setAttribute(am[1], am[2]);
+                }
+                btn.textContent = bm[2].replace(/<[^>]+>/g, "");
+                node.appendChild(btn);
+              }
             }
           }
         },
@@ -702,8 +714,10 @@ function sampleUpdatesPage1(overrides = {}) {
   return {
     is_repo: true,
     generation: "upd-gen-1",
-    window: "30d",
+    window: "all",
     scope: "default",
+    grouped: true,
+    anchored_now: 1766246399,
     complete: true,
     truncated: false,
     next_after: "cursor-p2",
@@ -725,21 +739,30 @@ function sampleUpdatesPage1(overrides = {}) {
       release: 1,
       "issue-opened": 1,
     },
+    raw_counts_by_kind: {
+      commit: 6,
+      merged: 2,
+      "branch-created": 2,
+      release: 1,
+      "issue-opened": 1,
+    },
     rows: [
       {
         type: "event",
         id: "ev-pull-52",
         href: "/pull/52",
-        title: "Merge pull request #52: Add Activity tab",
+        title: "Add Activity tab",
         updated_at: "2026-12-20T16:45:00Z",
         kind: "merged",
+        tier: 1,
+        verb: "merged",
         subject: { type: "pull-request", id: "52" },
         actor: {
           name: "Alice Octocat",
           login: "OctoAlice",
           avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
         },
-        detail: { number: 52 },
+        detail: { number: 52, base_ref: "main", comments_count: 3 },
         changes: { files: 4, additions: 210, deletions: 18 },
       },
       {
@@ -770,9 +793,11 @@ function sampleUpdatesPage1(overrides = {}) {
         type: "event",
         id: "ev-rel-v2",
         href: "/view/#pulse-releases",
-        title: "Published release v2.0.0",
+        title: "Version 2.0",
         updated_at: "2026-12-19T12:00:00Z",
         kind: "release",
+        tier: 1,
+        verb: "published release",
         subject: { type: "release", id: "RE_v2" },
         actor: {
           name: "Alice Octocat",
@@ -790,21 +815,26 @@ function sampleUpdatesPage2(overrides = {}) {
   return {
     is_repo: true,
     generation: "upd-gen-1",
-    window: "30d",
+    window: "all",
     scope: "default",
+    grouped: true,
+    anchored_now: 1766246399,
     complete: true,
     truncated: false,
     next_after: null,
     sources: sampleUpdatesPage1().sources,
     counts_by_kind: sampleUpdatesPage1().counts_by_kind,
+    raw_counts_by_kind: sampleUpdatesPage1().raw_counts_by_kind,
     rows: [
       {
         type: "event",
         id: "ev-issue-9",
         href: "https://github.com/octo/demo/issues/9",
-        title: "Opened issue #9: Keyboard focus on activity feed",
+        title: "Keyboard focus on activity feed",
         updated_at: "2026-12-09T09:15:00Z",
         kind: "issue-opened",
+        tier: 1,
+        verb: "opened issue",
         subject: { type: "issue", id: "9" },
         actor: { name: "Bob", login: "bob", avatar_url: null },
         detail: { number: 9 },
@@ -1404,6 +1434,7 @@ async function main() {
     await turn();
     const afterInitialPoll = {
       rowCount: updH.get()?.rows?.length ?? 0,
+      anchoredNow: updH.get()?.anchored_now ?? null,
       seededEventTitle: projStore.get({ type: "event", id: "ev-pull-52" })?.title ?? null,
       seededUpdateTitle:
         projStore.get({ type: "update", id: "ref/refs/heads/main@2026-12-20T13:00:00Z" })?.title ??
@@ -1418,8 +1449,37 @@ async function main() {
     const afterPage2 = {
       rowCount: updH.get()?.rows?.length ?? 0,
       nextAfter: updH.get()?.next_after ?? null,
+      anchoredNowPinnedOnPage2: updatesRequests.some(
+        (req) => req.includes("after=cursor-p2") && req.includes("now=1766246399"),
+      ),
     };
     updH.release();
+
+    // `preserveOnStale: true` keeps loaded rows and marks `stale_update_available: true` instead of resetting!
+    const preserveStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-preserve", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(preserveStore, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.includes("after=cursor-p2")) {
+          return makeResponse(409, { code: "updates_stale", error: "Cursor expired." });
+        }
+        return makeResponse(200, sampleUpdatesPage1());
+      },
+    });
+    const preserveH = preserveStore.projection({
+      name: "updates",
+      params: { window: "all", scope: "default", grouped: "0" },
+    });
+    await turn();
+    await turn();
+    await preserveH.refresh({ after: "cursor-p2", preserveOnStale: true });
+    const preserveOnStaleResult = {
+      rowCount: preserveH.get()?.rows?.length ?? 0,
+      staleUpdateAvailable: preserveH.get()?.stale_update_available === true,
+    };
+    preserveH.release();
 
     // Bare `updates.refresh()` must supersede an in-flight `Load more` (`refresh({ after })`).
     let resolveDelayedLoadMore = null;
@@ -1514,6 +1574,7 @@ async function main() {
         afterInitialPoll,
         afterStaleRestart,
         afterPage2,
+        preserveOnStaleResult,
         bareRefreshSupersededLoadMore,
       },
       counterpart: {
@@ -1724,7 +1785,7 @@ async function main() {
     // Clicking a release row in the feed routes to `Pulse (L)` `#pulse-releases`!
     const releaseRowEl = viewContainer
       .querySelectorAll(".mb-object-item")
-      .find((el) => el.textContent.includes("Published release v2.0.0"));
+      .find((el) => el.textContent.includes("Version 2.0"));
     const releaseLinkEl = releaseRowEl?.querySelector("a") ?? null;
     assert.ok(releaseLinkEl, "expected release feed row link in activity list");
     releaseLinkEl.click();
@@ -2202,8 +2263,8 @@ async function main() {
     allActivityEl.click();
     sparklineEl.click();
 
-    // Switching Overview -> Activity on the SAME store reuses the warm `"updates"` projection (0 extra GET)!
-    const updatesGetsBeforeActivity = updatesGetCount;
+    // Activity defaults to `All` (D10), and switching to `30d` reuses Overview's warm `30d`
+    // `"updates"` projection on the SAME store with zero extra GET!
     const actEl = doc.createElement("div");
     const actHandle = await activityView.renderActivityView(actEl, { path: "" }, sharedMb, {
       fetch: sharedFetch,
@@ -2212,7 +2273,18 @@ async function main() {
     });
     await actHandle.ready;
     await turn();
-    const updatesGetsAfterActivity = updatesGetCount;
+    const updatesGetsBeforeSwitchTo30d = updatesGetCount;
+    const chip30d = actEl
+      .querySelectorAll("button")
+      .find(
+        (b) =>
+          b.getAttribute("data-chip-key") === "activity-window" &&
+          b.getAttribute("data-chip-value") === "30d",
+      );
+    assert.ok(chip30d, "expected 30d timeframe chip on Activity view");
+    chip30d.click();
+    await turn();
+    const updatesGetsAfterSwitchTo30d = updatesGetCount;
     actHandle.dispose();
     overviewHandle.dispose();
     recentHandle.dispose();
@@ -2249,9 +2321,9 @@ async function main() {
         recentHeadingHasTally,
         recentTitles,
         recentRefChips,
-        updatesGetsBeforeActivity,
-        updatesGetsAfterActivity,
-        zeroExtraUpdatesFetchOnSwitch: updatesGetsAfterActivity === updatesGetsBeforeActivity,
+        updatesGetsBeforeSwitchTo30d,
+        updatesGetsAfterSwitchTo30d,
+        zeroExtraUpdatesFetchOnSwitch: updatesGetsAfterSwitchTo30d === updatesGetsBeforeSwitchTo30d,
       },
       contributorsHandoff: {
         firstActivityLinkHref,
@@ -3255,12 +3327,13 @@ async function main() {
     //   pending refreshes that handle even when github-activity stays at the same revision.
     const keyUrls = [];
     let pullsUpdatesCount = 0;
+    const pullsKindsParam = activityModel.findActivityKindGroup("pulls").kinds.join(",");
     const keyFetch = async (url, init = {}) => {
       const u = String(url);
       const method = init.method ?? "GET";
       keyUrls.push(`${method} ${u}`);
       if (u.startsWith("/api/updates")) {
-        const isPulls = u.includes("kinds=opened");
+        const isPulls = u.includes("kinds=");
         if (isPulls) {
           pullsUpdatesCount += 1;
         }
@@ -3318,7 +3391,7 @@ async function main() {
     // Pre-cache the `pulls` updates key with `github-activity: pending` while `all` gets `ready`.
     const prePulls = keyStore.projection({
       name: "updates",
-      params: { window: "30d", scope: "default", kinds: "opened,merged,closed" },
+      params: { window: "all", scope: "default", kinds: pullsKindsParam },
     });
     await waitForCondition(() => prePulls.get() !== undefined, "pre-cached pulls updates");
     prePulls.release();
@@ -3486,15 +3559,15 @@ async function main() {
       maxPolls: 10,
     });
 
-    // Simulate Overview: acquire `updates` first (local-only, github-activity: pending),
-    // then settle idle-preloaded `github-activity` to `current` BEFORE Activity mounts.
+    // Simulate preloaded `updates` (local-only, github-activity: pending) and idle-preloaded
+    // `github-activity` settling to `current` BEFORE Activity mounts on its default `all` window.
     const overviewUpdates = mountStore.projection({
       name: "updates",
-      params: { window: "30d", scope: "default" },
+      params: { window: "all", scope: "default" },
     });
     await waitForCondition(() => overviewUpdates.freshness() === "current", "overview updates");
     const idleGh = mountStore.projection(
-      { name: "github-activity", params: { window: "30d" } },
+      { name: "github-activity", params: { window: "all" } },
       { speculative: true },
     );
     await waitForCondition(() => idleGh.freshness() === "current", "idle github-activity");
@@ -3620,11 +3693,13 @@ async function main() {
       ".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel",
     );
     assert.ok(lmSentinel, "expected infinite-scroll sentinel for stale-cursor recovery");
-    lmContainer.scrollTop = 1200;
+    // Near the top (<= 120px on a short page 1): silently recovers from 409 updates_stale and fetches page 2.
+    lmContainer.scrollHeight = 800;
+    lmContainer.scrollTop = 40;
     lmContainer.dispatchEvent({ type: "scroll" });
     await waitForCondition(
       () => freshPage2Calls === 1 && lmContainer.querySelectorAll(".mb-object-item").length === 4,
-      "Auto-scroll recovers from 409 updates_stale and appends page 2 cleanly",
+      "Auto-scroll near top recovers from 409 updates_stale and appends page 2 cleanly",
     );
     const rowsAfterStaleLoadMore = lmContainer.querySelectorAll(".mb-object-item").length;
     lmHandle.dispose();
@@ -3720,7 +3795,7 @@ async function main() {
     supContainer.scrollTop = 0;
     const supProj = supStore.projection({
       name: "updates",
-      params: { window: "30d", scope: "default" },
+      params: { window: "all", scope: "default" },
     });
     await supProj.refresh();
     supProj.release();
@@ -3744,6 +3819,595 @@ async function main() {
       freshPage2Calls,
       rowsAfterStaleLoadMore,
       spuriousPage2AfterSupersede,
+    });
+  }
+
+  // ── Step 9: Verb-first layout, Associated events (inline + lazy + stack sub-group),
+  //    Comments & Stacks chips, auto-ungroup + Raw toggle + provenance, source-horizon divider,
+  //    end-of-window expansion, and scrolled-down non-disruptive stale banner ──
+  {
+    const waitFor = async (predicate, label, timeoutMs = 5000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate()) {
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out waiting for ${label}`);
+        }
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await turn();
+    };
+
+    const p2Doc = createMiniDocument();
+    const p2Pane = p2Doc.createElement("div");
+    p2Pane.setAttribute("id", "preview-pane");
+    p2Pane.clientHeight = 700;
+    const p2Container = p2Doc.createElement("div");
+    p2Container.className = "content-body folder-activity-host";
+    p2Pane.appendChild(p2Container);
+    p2Doc.body.replaceChildren(p2Pane);
+
+    const p2Requests = [];
+    const p2NavigatedRoutes = [];
+    let itemEventCalls = 0;
+    let triggerScrolledStale = false;
+
+    const stackRow = {
+      type: "event",
+      id: "pull-stack/12/stack-merged@2026-12-20T17:00:00Z",
+      href: "/stack/12",
+      title: "Stack #12: Polish buttons and guide",
+      updated_at: "2026-12-20T17:00:00Z",
+      kind: "stack-merged",
+      tier: 1,
+      verb: "landed stack",
+      subject: { type: "pull-stack", id: "12" },
+      actor: {
+        name: "Alice Octocat",
+        login: "OctoAlice",
+        avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+      },
+      detail: {
+        stack_number: 12,
+        base_ref: "main",
+        pr_count: 2,
+        pr_numbers: [40, 41],
+        complete_stack: true,
+        comments_count: 5,
+      },
+      associated_count: 4,
+      associated_truncated: false,
+      associated: [
+        {
+          type: "event",
+          id: "pull-request/40/merged@2026-12-20T16:55:00Z",
+          href: "/pull/40",
+          title: "Fix header 2-line title overlap",
+          updated_at: "2026-12-20T16:55:00Z",
+          kind: "merged",
+          tier: 1,
+          verb: "merged",
+          subject: { type: "pull-request", id: "40" },
+          actor: { name: "alice-laptop", contributor_id: "git:aaaaaaaaaaaa" },
+          detail: { number: 40, merge_commit_short: "a08df25" },
+        },
+        {
+          type: "event",
+          id: "pull-request/41/merged@2026-12-20T17:00:00Z",
+          href: "/pull/41",
+          title: "Polish buttons and guide",
+          updated_at: "2026-12-20T17:00:00Z",
+          kind: "merged",
+          tier: 1,
+          verb: "merged",
+          subject: { type: "pull-request", id: "41" },
+          actor: { name: "Alice Octocat", login: "OctoAlice" },
+          detail: { number: 41, merge_commit_short: "0ed9dcb" },
+        },
+        {
+          type: "event",
+          id: `commit/${COMMIT_1}/commit@2026-12-20T16:55:00Z`,
+          href: `/commit/${COMMIT_1}`,
+          title: "Merge pull request #40",
+          updated_at: "2026-12-20T16:55:00Z",
+          kind: "commit",
+          tier: 2,
+          verb: "merged commit",
+          subject: { type: "commit", id: COMMIT_1 },
+          actor: { name: "alice-laptop", contributor_id: "git:aaaaaaaaaaaa" },
+          detail: { short_id: "1111111", is_merge: true },
+        },
+        {
+          type: "event",
+          id: "ref/refs/heads/stack/fix-1/branch-deleted@2026-12-20T17:01:00Z",
+          href: "/view/",
+          title: "stack/fix-1",
+          updated_at: "2026-12-20T17:01:00Z",
+          kind: "branch-deleted",
+          tier: 3,
+          verb: "deleted branch",
+          subject: { type: "ref", id: "refs/heads/stack/fix-1" },
+          actor: { name: "Alice Octocat", login: "OctoAlice" },
+          detail: { branch: "stack/fix-1" },
+        },
+      ],
+    };
+
+    const truncatedPrRow = {
+      type: "event",
+      id: "pull-request/42/merged@2026-12-20T16:00:00Z",
+      href: "/pull/42",
+      title: "Enclose wrapped button text",
+      updated_at: "2026-12-20T16:00:00Z",
+      kind: "merged",
+      tier: 1,
+      verb: "merged",
+      subject: { type: "pull-request", id: "42" },
+      actor: {
+        name: "Alice Octocat",
+        login: "OctoAlice",
+        avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+      },
+      detail: {
+        number: 42,
+        base_ref: "main",
+        merge_commit_short: "29e3a2f",
+        comments_count: 4,
+      },
+      associated_count: 2,
+      associated_truncated: true,
+      associated: [
+        {
+          type: "event",
+          id: `commit/${COMMIT_2}/commit@2026-12-20T16:00:00Z`,
+          href: `/commit/${COMMIT_2}`,
+          title: "Merge pull request #42",
+          updated_at: "2026-12-20T16:00:00Z",
+          kind: "commit",
+          tier: 2,
+          verb: "merged commit",
+          subject: { type: "commit", id: COMMIT_2 },
+          actor: { name: "Alice Octocat", login: "OctoAlice" },
+          detail: { short_id: "2222222", is_merge: true },
+        },
+      ],
+    };
+
+    const olderCommitRow = {
+      type: "event",
+      id: `commit/${COMMIT_3}/commit@2026-11-15T10:00:00Z`,
+      href: `/commit/${COMMIT_3}`,
+      title: "Initial parser setup",
+      updated_at: "2026-11-15T10:00:00Z",
+      kind: "commit",
+      tier: 2,
+      verb: "committed",
+      subject: { type: "commit", id: COMMIT_3 },
+      actor: { name: "Bob", login: "bob" },
+      detail: { short_id: "3333333" },
+    };
+
+    const rawCommitWithProvenance = {
+      type: "event",
+      id: `commit/${COMMIT_2}/commit@2026-12-20T16:00:00Z`,
+      href: `/commit/${COMMIT_2}`,
+      title: "Merge pull request #42",
+      updated_at: "2026-12-20T16:00:00Z",
+      kind: "commit",
+      tier: 2,
+      verb: "merged commit",
+      subject: { type: "commit", id: COMMIT_2 },
+      actor: { name: "Alice Octocat", login: "OctoAlice" },
+      detail: {
+        short_id: "2222222",
+        is_merge: true,
+        parent_event: {
+          type: "event",
+          id: truncatedPrRow.id,
+          kind: "merged",
+          title: "Enclose wrapped button text",
+          href: "/pull/42",
+        },
+      },
+    };
+
+    const rawTagWithReleaseProvenance = {
+      type: "event",
+      id: "ref/refs/tags/v2.0.0/tag-created@2026-12-19T12:00:00Z",
+      href: `/commit/${COMMIT_1}`,
+      title: "v2.0.0",
+      updated_at: "2026-12-19T12:00:00Z",
+      kind: "tag-created",
+      tier: 2,
+      verb: "tagged",
+      subject: { type: "ref", id: "refs/tags/v2.0.0" },
+      actor: { name: "Alice Octocat", login: "OctoAlice" },
+      detail: {
+        tag_name: "v2.0.0",
+        oid: COMMIT_1,
+        parent_event: {
+          type: "event",
+          id: "ev-rel-v2",
+          kind: "release",
+          title: "v2.0.0",
+          href: "/view/",
+        },
+      },
+    };
+
+    const p2CountsGrouped = {
+      "stack-merged": 1,
+      merged: 1,
+      comment: 2,
+      commit: 1,
+    };
+    const p2CountsRaw = {
+      merged: 3,
+      comment: 2,
+      commit: 4,
+      "branch-deleted": 2,
+      "tag-created": 1,
+      release: 1,
+    };
+
+    const p2Fetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      p2Requests.push(`${method} ${u}`);
+      if (u.startsWith("/api/updates/item")) {
+        itemEventCalls += 1;
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "p2-gen-1",
+          item: truncatedPrRow,
+          member_summaries: [],
+          associated_events: [
+            truncatedPrRow.associated[0],
+            {
+              type: "event",
+              id: "ref/refs/heads/feat/buttons/branch-deleted@2026-12-20T16:02:00Z",
+              href: "/view/",
+              title: "feat/buttons",
+              updated_at: "2026-12-20T16:02:00Z",
+              kind: "branch-deleted",
+              tier: 3,
+              verb: "deleted branch",
+              subject: { type: "ref", id: "refs/heads/feat/buttons" },
+              actor: { name: "Alice Octocat", login: "OctoAlice" },
+              detail: { branch: "feat/buttons" },
+            },
+          ],
+        });
+      }
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("after=p2-cur-1") && triggerScrolledStale) {
+          return makeResponse(409, { code: "updates_stale", error: "Feed updated." });
+        }
+        if (u.includes("kinds=commit%2Cpush") || u.includes("kinds=commit,push")) {
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({
+              generation: "p2-gen-commits",
+              grouped: false,
+              next_after: null,
+              counts_by_kind: p2CountsGrouped,
+              raw_counts_by_kind: p2CountsRaw,
+              rows: [rawCommitWithProvenance, olderCommitRow],
+            }),
+          });
+        }
+        if (u.includes("grouped=0")) {
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({
+              generation: "p2-gen-raw",
+              grouped: false,
+              next_after: null,
+              counts_by_kind: p2CountsRaw,
+              raw_counts_by_kind: p2CountsRaw,
+              rows: [rawCommitWithProvenance, rawTagWithReleaseProvenance],
+            }),
+          });
+        }
+        if (u.includes("window=30d")) {
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({
+              window: "30d",
+              generation: "p2-gen-30d",
+              next_after: null,
+              counts_by_kind: p2CountsGrouped,
+              raw_counts_by_kind: p2CountsRaw,
+              rows: [stackRow, truncatedPrRow],
+            }),
+          });
+        }
+        if (u.includes("window=90d")) {
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({
+              window: "90d",
+              generation: "p2-gen-90d",
+              next_after: null,
+              counts_by_kind: p2CountsGrouped,
+              raw_counts_by_kind: p2CountsRaw,
+              rows: [stackRow, truncatedPrRow, olderCommitRow],
+            }),
+          });
+        }
+        return makeResponse(200, {
+          ...sampleUpdatesPage1({
+            window: "all",
+            generation: "p2-gen-1",
+            anchored_now: 1766246399,
+            next_after: "p2-cur-1",
+            counts_by_kind: p2CountsGrouped,
+            raw_counts_by_kind: p2CountsRaw,
+            rows: [stackRow, truncatedPrRow, olderCommitRow],
+          }),
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity({ revision: "p2-gh-1" }));
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              is_bot: false,
+            },
+          },
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 9 fetch ${method} ${u}`);
+    };
+
+    const p2Store = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-p2-full", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(p2Store, {
+      fetch: p2Fetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const p2Mb = {
+      ...mb,
+      objects: p2Store,
+      filterControls: fc,
+      sanitizeHtml: (html) => String(html),
+      navigation: {
+        ...mb.navigation,
+        openRoute(route) {
+          p2NavigatedRoutes.push(route);
+          return true;
+        },
+      },
+      viewState: {
+        subscribeActive(_el, fn) {
+          fn(true);
+          return () => {};
+        },
+      },
+      mountCounterpart: () => Promise.resolve(),
+    };
+
+    const p2Handle = await activityView.renderActivityView(p2Container, { path: "" }, p2Mb, {
+      fetch: p2Fetch,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await p2Handle.ready;
+    await waitFor(
+      () => p2Container.querySelectorAll(".mb-object-item").length === 3,
+      "Step 9 initial 3 feed rows",
+    );
+
+    // 9a. Default window is `All`, verb badges & merged PR check icon & comment tally & source horizon!
+    const defaultWindowChipChecked =
+      p2Container
+        .querySelectorAll("button")
+        .find(
+          (b) =>
+            b.getAttribute("data-chip-key") === "activity-window" &&
+            b.getAttribute("data-chip-value") === "all",
+        )
+        ?.getAttribute("aria-checked") === "true";
+    const chipSummary = p2Container
+      .querySelectorAll(".folder-activity-kind-chip")
+      .map((el) => `${el.getAttribute("data-chip-value")}:${el.textContent.trim()}`);
+    const horizonDividerText =
+      p2Container.querySelector(".mb-object-divider")?.textContent.trim() ?? null;
+    const pr42Item = p2Container
+      .querySelectorAll(".mb-object-item")
+      .find((el) => el.dataset?.objectId === truncatedPrRow.id);
+    const pr42MergedCheckGlyph = (
+      pr42Item?.querySelector(".folder-activity-feed-icon")?.innerHTML ?? ""
+    ).includes("m15 6.5 2 2 4-4");
+    const pr42CommentTally = pr42Item?.querySelector(".folder-activity-comment-tally");
+    const pr42CommentText = pr42CommentTally?.textContent.trim() ?? null;
+    pr42CommentTally?.click();
+
+    // 9b. Inline complete `Associated events (4)` on landed stack -> ZERO `/api/updates/item` fetch,
+    //     member PRs directly visible + pre-collapsed sub-disclosure (`1 merge commit, 1 deleted branch`).
+    const stackItem = p2Container
+      .querySelectorAll(".mb-object-item")
+      .find((el) => el.dataset?.objectId === stackRow.id);
+    const stackDisclosure = stackItem?.querySelector(".mb-object-disclosure");
+    const stackDisclosureLabel = stackDisclosure?.textContent.trim() ?? null;
+    stackDisclosure?.click();
+    await turn();
+    const itemCallsAfterInlineExpand = itemEventCalls;
+    const stackPrTitles = (
+      stackItem.querySelector(".folder-activity-associated-list")?.children ?? []
+    )
+      .map((li) => li.querySelector(".folder-activity-child-title")?.textContent.trim() ?? "")
+      .filter(Boolean);
+    const stackSubToggle = stackItem.querySelector(".folder-activity-sub-disclosure");
+    const stackSubLabel = stackSubToggle?.textContent.trim() ?? null;
+    const stackSubHasAriaControls = Boolean(stackSubToggle?.getAttribute("aria-controls"));
+    stackSubToggle?.click();
+    await turn();
+    const stackSubRevealedCount = stackItem.querySelectorAll(
+      ".folder-activity-sub-children-list .folder-activity-associated-item",
+    ).length;
+
+    // 9c. Truncated `Associated events (2)` on pull request #42 -> keyboard `ArrowRight` lazily fetches
+    //     `/api/updates/item?type=event&...&now=1766246399`, then `ArrowLeft` collapses keeping focus!
+    const pr42Link = pr42Item.querySelector(".mb-object-row");
+    pr42Link.focus();
+    pr42Link.dispatchEvent({ type: "focus" });
+    pr42Link.dispatchEvent({
+      type: "keydown",
+      key: "ArrowRight",
+      bubbles: true,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    await waitFor(
+      () =>
+        itemEventCalls === 1 &&
+        pr42Item.querySelectorAll(".folder-activity-associated-item").length === 2,
+      "lazy /api/updates/item?type=event expansion",
+    );
+    const lazyItemRequestPinnedNow = p2Requests.some(
+      (r) =>
+        r.includes("/api/updates/item") && r.includes("type=event") && r.includes("now=1766246399"),
+    );
+    const pr42ExpandedChildCount = pr42Item.querySelectorAll(
+      ".folder-activity-associated-item",
+    ).length;
+    pr42Link.dispatchEvent({
+      type: "keydown",
+      key: "ArrowLeft",
+      bubbles: true,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    await turn();
+    const pr42CollapsedAfterLeft = pr42Item.getAttribute("aria-expanded") === "false";
+    const pr42FocusKeptAfterLeft = p2Doc.activeElement === pr42Link;
+
+    // 9d. Scrolled down + 409 updates_stale -> non-disruptive "New activity available." banner (no row wipe!).
+    triggerScrolledStale = true;
+    p2Pane.scrollTop = 1100;
+    p2Pane.dispatchEvent({ type: "scroll" });
+    await waitFor(
+      () => Boolean(p2Container.querySelector(".folder-activity-stale-banner")),
+      "scrolled-down stale banner",
+    );
+    const rowsPreservedOnScrolledStale = p2Container.querySelectorAll(".mb-object-item").length;
+    triggerScrolledStale = false;
+    p2Container.querySelector(".folder-activity-stale-refresh")?.click();
+    await waitFor(
+      () => !p2Container.querySelector(".folder-activity-stale-banner"),
+      "stale banner cleared after Refresh click",
+    );
+
+    // 9e. Auto-ungroup on `Commits` chip (Tier-2 `kinds` without `grouped=0` so grouped counts
+    // stay intact, + `"via #42"` provenance link click -> `/pull/42`).
+    const commitsChip = p2Container
+      .querySelectorAll(".folder-activity-kind-chip")
+      .find((el) => el.getAttribute("data-chip-value") === "commits");
+    commitsChip?.click();
+    await waitFor(
+      () => Boolean(p2Container.querySelector(".folder-activity-provenance")),
+      "auto-ungrouped commits with provenance",
+    );
+    const commitsAutoUngroupedUrl = p2Requests.some(
+      (r) => r.includes("kinds=commit") && !r.includes("grouped=0"),
+    );
+    const commitsProvenanceEl = p2Container.querySelector(".folder-activity-provenance");
+    const commitsProvenanceLabel = commitsProvenanceEl?.textContent.trim() ?? null;
+    commitsProvenanceEl?.click();
+
+    // 9f. Return to `All` and toggle `Raw` (`grouped=0`) -> shows `via Release v2.0.0`!
+    const allChip = p2Container
+      .querySelectorAll(".folder-activity-kind-chip")
+      .find((el) => el.getAttribute("data-chip-value") === "all");
+    allChip?.click();
+    await waitFor(
+      () => p2Container.querySelector(".folder-activity-raw-toggle")?.hidden === false,
+      "Raw toggle visible under All",
+    );
+    const rawChipBtn = p2Container.querySelector(".folder-activity-raw-chip");
+    rawChipBtn?.click();
+    await waitFor(
+      () =>
+        p2Container
+          .querySelectorAll(".folder-activity-provenance")
+          .some((el) => el.textContent.includes("via Release")),
+      "Raw mode renders release provenance",
+    );
+    const rawProvenanceLabels = p2Container
+      .querySelectorAll(".folder-activity-provenance")
+      .map((el) => el.textContent.trim());
+    // Turn Raw mode back off before testing end-of-window expansion on 30d.
+    p2Container.querySelector(".folder-activity-raw-chip")?.click();
+    await turn();
+
+    // 9g. End-of-window footer on `30d` -> `Switch to 90d` & `Show all history`!
+    const win30dBtn = p2Container
+      .querySelectorAll("button")
+      .find(
+        (b) =>
+          b.getAttribute("data-chip-key") === "activity-window" &&
+          b.getAttribute("data-chip-value") === "30d",
+      );
+    win30dBtn?.click();
+    await waitFor(
+      () => p2Container.querySelector(".folder-activity-end-footer")?.hidden === false,
+      "end-of-window footer on 30d",
+    );
+    const endFooterLabel30d =
+      p2Container.querySelector(".folder-activity-end-label")?.textContent.trim() ?? null;
+    const endExpandButtons30d = p2Container
+      .querySelectorAll(".folder-activity-window-expand")
+      .map((b) => b.textContent.trim());
+    p2Container.querySelector('.folder-activity-window-expand[data-expand-window="90d"]')?.click();
+    await waitFor(
+      () => p2Requests.some((r) => r.includes("window=90d")),
+      "Switch to 90d fetches 90d window",
+    );
+    const switchedTo90d = p2Requests.some((r) => r.includes("window=90d"));
+    p2Handle.dispose();
+
+    steps.push({
+      step: "events UI: verb-first rows, associated events (inline/lazy/stack), chips, Raw toggle, provenance, horizon, and end-of-window",
+      defaultWindowChipChecked,
+      chipSummary,
+      horizonDividerText,
+      pr42MergedCheckGlyph,
+      pr42CommentText,
+      stackDisclosureLabel,
+      itemCallsAfterInlineExpand,
+      stackPrTitles,
+      stackSubLabel,
+      stackSubHasAriaControls,
+      stackSubRevealedCount,
+      lazyItemRequestPinnedNow,
+      pr42ExpandedChildCount,
+      pr42CollapsedAfterLeft,
+      pr42FocusKeptAfterLeft,
+      rowsPreservedOnScrolledStale,
+      commitsAutoUngroupedUrl,
+      commitsProvenanceLabel,
+      rawProvenanceLabels,
+      navigatedRoutes: p2NavigatedRoutes,
+      endFooterLabel30d,
+      endExpandButtons30d,
+      switchedTo90d,
     });
   }
 

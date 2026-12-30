@@ -80,13 +80,13 @@ $ node tests/dom/activity-session.js
           "collapsible": false
         }
       },
-      "forcePushBadge": "History rewrite",
+      "forcePushBadge": "Force-pushed",
       "mergedTone": "merged",
       "updateCountsText": "3 pushes, 2 comments",
       "updateCountsSingular": "1 push, 1 comment",
       "clumpedRow": {
         "kind": "push",
-        "badge": "Push",
+        "badge": "Pushed",
         "pill": "3 pushes",
         "refPill": {
           "name": "main",
@@ -133,11 +133,12 @@ $ node tests/dom/activity-session.js
         "status": "ready",
         "kindChipLabels": [
           "all:9",
-          "commits:4",
           "pulls:2",
-          "refs:1",
+          "comments:0",
+          "issues:1",
           "releases:1",
-          "issues:1"
+          "commits:6",
+          "refs:2"
         ],
         "hasMore": true
       },
@@ -295,7 +296,8 @@ $ node tests/dom/activity-session.js
       "updatesProjection": {
         "afterInitialPoll": {
           "rowCount": 3,
-          "seededEventTitle": "Merge pull request #52: Add Activity tab",
+          "anchoredNow": 1766246399,
+          "seededEventTitle": "Add Activity tab",
           "seededUpdateTitle": "Pushes to main"
         },
         "afterStaleRestart": {
@@ -304,7 +306,12 @@ $ node tests/dom/activity-session.js
         },
         "afterPage2": {
           "rowCount": 4,
-          "nextAfter": null
+          "nextAfter": null,
+          "anchoredNowPinnedOnPage2": true
+        },
+        "preserveOnStaleResult": {
+          "rowCount": 3,
+          "staleUpdateAvailable": true
         },
         "bareRefreshSupersededLoadMore": {
           "issuedFreshPage1WhileLoadMoreInFlight": true,
@@ -333,6 +340,7 @@ $ node tests/dom/activity-session.js
       ],
       "feedPillSummary": {
         "refChips": [
+          "main",
           "main",
           "v2.0.0"
         ]
@@ -421,16 +429,16 @@ $ node tests/dom/activity-session.js
         "railReleaseHref": "/view/#pulse-releases",
         "recentHeadingHasTally": false,
         "recentTitles": [
-          "Merge pull request #52: Add Activity tab",
+          "Add Activity tab",
           "Pushes to main",
-          "Published release v2.0.0"
+          "Version 2.0"
         ],
         "recentRefChips": [
           "main",
           "v2.0.0"
         ],
-        "updatesGetsBeforeActivity": 1,
-        "updatesGetsAfterActivity": 1,
+        "updatesGetsBeforeSwitchTo30d": 2,
+        "updatesGetsAfterSwitchTo30d": 2,
         "zeroExtraUpdatesFetchOnSwitch": true
       },
       "contributorsHandoff": {
@@ -571,6 +579,53 @@ $ node tests/dom/activity-session.js
       "freshPage2Calls": 1,
       "rowsAfterStaleLoadMore": 4,
       "spuriousPage2AfterSupersede": 0
+    },
+    {
+      "step": "events UI: verb-first rows, associated events (inline/lazy/stack), chips, Raw toggle, provenance, horizon, and end-of-window",
+      "defaultWindowChipChecked": true,
+      "chipSummary": [
+        "all:All 5",
+        "pulls:Pull Requests 2",
+        "stacks:Stacks 1",
+        "comments:Comments 2",
+        "issues:Issues",
+        "releases:Releases",
+        "commits:Commits 4",
+        "refs:Branches and Tags 3"
+      ],
+      "horizonDividerText": "GitHub comment and branch events end here; showing commits, pull requests, issues, and releases",
+      "pr42MergedCheckGlyph": true,
+      "pr42CommentText": "4",
+      "stackDisclosureLabel": "Associated events (4)",
+      "itemCallsAfterInlineExpand": 0,
+      "stackPrTitles": [
+        "Fix header 2-line title overlap",
+        "Polish buttons and guide"
+      ],
+      "stackSubLabel": "1 merge commit, 1 deleted branch",
+      "stackSubHasAriaControls": true,
+      "stackSubRevealedCount": 2,
+      "lazyItemRequestPinnedNow": true,
+      "pr42ExpandedChildCount": 2,
+      "pr42CollapsedAfterLeft": true,
+      "pr42FocusKeptAfterLeft": true,
+      "rowsPreservedOnScrolledStale": 3,
+      "commitsAutoUngroupedUrl": true,
+      "commitsProvenanceLabel": "via #42",
+      "rawProvenanceLabels": [
+        "via #42",
+        "via Release v2.0.0"
+      ],
+      "navigatedRoutes": [
+        "/pull/42#conversation",
+        "/pull/42"
+      ],
+      "endFooterLabel30d": "End of 30d window",
+      "endExpandButtons30d": [
+        "Switch to 90d",
+        "Show all history"
+      ],
+      "switchedTo90d": true
     }
   ]
 }

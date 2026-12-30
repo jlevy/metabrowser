@@ -2434,6 +2434,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/contributors-view.js": (
         '"section-disclosure-trigger disclosure-toggle folder-contributors-identities-toggle"',
     ),
+    "folder/activity-view.js": (
+        '"section-disclosure-trigger disclosure-toggle folder-activity-sub-disclosure"',
+    ),
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
@@ -2513,6 +2516,9 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
     "structured-node-table.js": (
         ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
+    ),
+    "object-list.js": (
+        ("MetabrowserIcons?.toggle ??", '"mb-object-disclosure disclosure-toggle"'),
     ),
     "markdown/frontmatter-view.js": (
         (

@@ -1368,6 +1368,117 @@ icon_catalog:
       y: 2.0
       width: 20.0
       height: 20.0
+  - id: gitMerge
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Merged pull request row mark in Activity and Repository Pulse (merge glyph with upper-right completion check)
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-merged-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: bespoke
+      id: git-merge-check
+      label: Lucide git-merge with upper-right check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: gitPullRequestDraft
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Draft pull request row mark in Activity and Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-info-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request-draft
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: gitPullRequestClosed
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Closed unmerged pull request row mark in Activity and Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-error-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request-closed
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: circleSlash
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Issue closed as not planned row mark in Activity and Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-slash
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: messageSquare
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Comment event mark and comment tally cue in Activity and Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: message-square
+    view_box: -3 -2.5 30 30
+    render_mode: stroke
+    stroke_width: 2.5
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
   - id: A
     table: status-change-letters
     source: Letter
