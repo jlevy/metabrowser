@@ -101,10 +101,17 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Phase 2 surface retention architecture](specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md):
+  technical design RFC (`mb-nc8f`, under `mb-5j51`) specifying
+  `MetabrowserSurfaceStore`, two-tier connected-hidden and detached LRU retention,
+  `#preview-pane > *` consumer scoping, `suspend()`/`resume()` contracts, PR/Stack
+  sibling sub-tab hosts, `H99a`/`H100`/`H105`, and cache-coherence invariants across all
+  Phase 1 client and server caches
 - [Instant navigation and smooth large-page scrolling](specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
   five performance-loop phases eliminating duplicate Markdown uploads, Commits tab
   waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page
-  scroll-jank defects, and `WKWebView` reveal and prewarm delays
+  scroll-jank defects, and `WKWebView` reveal and prewarm delays (Phase 1 shipped in
+  #1302)
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role

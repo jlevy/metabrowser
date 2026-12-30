@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft
+**Status:** In progress — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 architecture
+RFC drafted for adversarial technical design review (`mb-nc8f`) in
+[Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md).
 
 ## Overview
 
@@ -178,39 +180,38 @@ Each phase is one performance loop: establish the phase baseline on the named ha
 land the phase’s changes in a clean PR or small stack, verify with `make verify`, and
 record the paired before-and-after measurements before advancing.
 
-### Phase 1: Immediate Triage — Duplicate Transfers, Commits Waterfall, and Direct Scroll Bugs
+### Phase 1: Immediate Triage — Duplicate Transfers, Commits Waterfall, and Direct Scroll Bugs *(Shipped in #1302)*
 
-- [ ] **Eliminate duplicate Markdown POST uploads and uncached renders** (`mb-mbf4` /
-  `H113`): add a bounded client render-payload cache keyed by path, envelope ETag, and
-  view/profile; add ETag/`304` and a parent-side completed-render cache to
-  `/api/kpress/render`; avoid full-source `POST` uploads for documents whose only wiki
-  change is standard heading anchors; warm Markdown renders and kind assets on tree
-  hover/focus.
-- [ ] **Eliminate the Commits tab waterfall and add eager warm-up**: reuse `init()`’s
-  `/api/git/repo` response; run `refs`, `log`, and `summary` in parallel; preload `diff`
-  sub-modules (`changed-files-tree`, `diff-view-file`, `diff-type-filter`) alongside the
-  comparison instead of after it; stop blocking Commits revisits on `GET /api/git/repo`;
-  warm `refs`, `summary`, `textconv`, and newest commit detail/comparison during server
-  startup and post-paint browser idle (`H131` with transient-failure retry); add
-  server-side LRU caching and ETag/`304` for local-folder comparisons and commit detail
-  routes; fix the `.git-history-skeleton.mb-delayed-loading` CSS animation override and
-  immediate `.tally-pending` pulse.
-- [ ] **Fix backend validator, parse-cache, and local-compression bugs**: replace
-  `Cache-Control: no-store` on immutable `pull-rendered-diff` and Git-pin `/api/file`
-  and `/raw` routes with content-keyed validators; check `If-None-Match` before `.gz`
-  `logical_size` in `_api_file_impl`; add a parse cache and ETag/`304` to
-  `structured?projection=nodes`; make `sidekick.py`’s `middleware_sends_gzip()` honor
-  `delivery.gzip_wanted`.
-- [ ] **Fix the six verified scroll-jank bugs**: rAF-throttle and range-guard
-  `structured-tree.js`; rAF-throttle `git-panel.js` `onTreeScroll` with row recycling;
-  add a dirty-state guard to `initNavScrollShadow` in `app.js`; make `inert-toc.js`
-  scroll handling passive and touch only changed links; replace linear `keepPlace`
-  `getBoundingClientRect()` scans in `pull-page.js` with binary search; cache the
-  scroll-container lookup in `diff-summary.js`.
-- [ ] **Add a continuous scroll-jank harness** under `explorations/performance-loop/`
-  and run the Phase 1 before-and-after loop on `transitions.mjs` and the scroll harness.
+- [x] **Eliminate duplicate Markdown POST uploads and uncached renders** (`mb-zx0z` /
+  `H113`): bounded client render-payload cache keyed by path, envelope ETag, trust mode,
+  and source pin; ETag/`304` and parent-side `_KPRESS_RENDER_CACHE` on
+  `/api/kpress/render`; post-render heading anchors avoiding full-source `POST` uploads;
+  Markdown hover render warm-up and SSE/refresh cache invalidation.
+- [x] **Eliminate the Commits tab waterfall and add eager warm-up** (`mb-qgvd`): reused
+  `init()`’s `/api/git/repo` response; parallelized `refs`, `log`, and `summary`;
+  preloaded `diff` sub-modules alongside comparison; non-blocking Commits revisits;
+  server + post-paint browser idle warm-up; bounded `COMMIT_DETAIL_ANSWERS`,
+  `COMMIT_MARKDOWN_ANSWERS`, and local-folder `ComparisonCache` with config/attributes
+  validation; fixed `.git-history-skeleton.mb-delayed-loading` and `.tally-pending`.
+- [x] **Fix backend validator, parse-cache, and local-compression bugs** (`mb-3zvk`):
+  pre-`.gz` `If-None-Match` in `_api_file_impl`; bounded root-isolated
+  `_NodesParseCache` and ETag/`304` on `structured?projection=nodes` and `/parsed`;
+  Git-pin content route `304` short-circuits; loopback non-gzip `sidekick.py` delivery
+  without blocking `gzip.compress`.
+- [x] **Fix the six verified scroll-jank bugs** (`mb-v01t`): rAF-throttled
+  `structured-tree.js` and `git-panel.js` with row recycling and cached swimlanes;
+  dirty-state guard in `initNavScrollShadow`; passive O(1) `inert-toc.js`; binary-search
+  `keepPlace` in `pull-page.js`; cached scroll-container lookup in `diff-summary.js`.
+- [x] **Add a continuous scroll-jank harness** (`mb-dilo`): added
+  `explorations/performance-loop/scroll-probe.mjs` and recorded Phase 1 before-and-after
+  measurements.
 
 ### Phase 2: Unified Surface Retention (`H112` / `mb-wki1`)
+
+Detailed architecture, selector audit, cache-coherence matrix, and adversarial review
+checklist live in
+[Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)
+(`mb-nc8f`).
 
 - [ ] **Retain preview hosts across main tabs** (`Files`, `Commits`, `Pulls`) using
   visibility toggling and `suspend()`/`resume()` hooks instead of `cancelPreview()`
