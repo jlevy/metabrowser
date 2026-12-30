@@ -53,8 +53,8 @@ other checks after GitHub's section.
 the golden ``tests/golden/cli-doctor.tryscript.md`` pins: ``checks`` is a list in the order
 above, each an object with
 
-- ``id``: one of the ids above; ``title``: its name for a person;
-- ``state``: ``ok``, ``warning``, or ``problem``;
+- ``id``: one of the ids above (plus any availability-bearing plugin check ids); ``title``: its name for a person;
+- ``state``: ``ok``, ``info``, ``warning``, or ``problem``;
 - ``summary``: one sentence;
 - ``details``: a list of ``{"name": …, "value": …}``, both strings, in display order;
 - ``remedy``: ``null``, or ``{"text": …, "command": …, "url": …}``, where ``command`` is a
@@ -95,7 +95,7 @@ from metabrowser.tool_install import Remedy
 if TYPE_CHECKING:
     from metabrowser.cli.present import DoctorOpenIn
 
-type CheckState = Literal["ok", "warning", "problem"]
+type CheckState = Literal["ok", "info", "warning", "problem"]
 type MetabInstallMethod = Literal["uv_tool", "pipx", "checkout", "environment"]
 
 # A uv tool environment holds uv's receipt, and a pipx one pipx's metadata, at its prefix.
@@ -297,15 +297,32 @@ _INSTALLED_AS: Final[dict[MetabInstallMethod, str]] = {
 }
 
 
-def plugins_check(plugin_count: int, problems: Sequence[str]) -> Check:
+def plugins_check(
+    plugin_count: int,
+    problems: Sequence[str],
+    *,
+    disabled_count: int = 0,
+) -> Check:
     """The plugins and the packaged cache record contracts, each problem a detail."""
 
     found = "1 plugin" if plugin_count == 1 else f"{plugin_count} plugins"
+    base_details: tuple[tuple[str, str], ...] = (
+        (("plugins", str(plugin_count)), ("disabled", str(disabled_count)))
+        if disabled_count > 0
+        else (("plugins", str(plugin_count)),)
+    )
     if not problems:
-        summary = f"{found} and the packaged cache record contracts check out"
-        return Check("plugins", "Plugins", "ok", summary, (("plugins", str(plugin_count)),))
+        if disabled_count > 0:
+            active = "1 active plugin" if plugin_count == 1 else f"{plugin_count} active plugins"
+            summary = (
+                f"{active} ({disabled_count} disabled, optional tool unavailable) "
+                "and the packaged cache record contracts check out"
+            )
+        else:
+            summary = f"{found} and the packaged cache record contracts check out"
+        return Check("plugins", "Plugins", "ok", summary, base_details)
     summary = f"{len(problems)} problem(s) with the {found} or the packaged cache record contracts"
-    details = (("plugins", str(plugin_count)), *(("problem", problem) for problem in problems))
+    details = (*base_details, *(("problem", problem) for problem in problems))
     return Check("plugins", "Plugins", "problem", summary, details)
 
 
@@ -1282,6 +1299,8 @@ def doctor_checks(
     plugin_problems: Sequence[str],
     open_in: DoctorOpenIn,
     plugin_dirs: Sequence[Path] = (),
+    disabled_plugin_count: int = 0,
+    extra_checks: Sequence[Check] = (),
 ) -> tuple[Check, ...]:
     """Every check, in the order the report lists them."""
 
@@ -1294,7 +1313,7 @@ def doctor_checks(
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
     return (
-        plugins_check(plugin_count, plugin_problems),
+        plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
         metab_check(
             app_path=app_path, app_minimum=app_minimum, looked_up=looked_up, plugin_dirs=plugin_dirs
@@ -1304,6 +1323,7 @@ def doctor_checks(
         cache_check(app_path=app_path),
         fonts_check(),
         event_log_check(),
+        *extra_checks,
     )
 
 

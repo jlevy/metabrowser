@@ -115,6 +115,7 @@ The `[plugin]` table supports:
 | `requires` | no | Names of the plugins whose exports this plugin loads with `mb.plugins.load`, and `table` for a plugin with a `[[table_source]]`; see [Declared Dependencies](#declared-dependencies). |
 | `python_requires` | no | The third-party Python distributions the plugin’s Python code imports, by distribution name (`pyyaml`, not `yaml`); see [Python Dependencies](#python-dependencies). |
 | `register` | no | A dotted Python module imported once when the plugin is discovered, to register Python-side extensions; see [Python Registration Module](#python-registration-module). |
+| `availability` | no | A Python callable in `module.path:callable` form returning a `PluginAvailability`. Evaluated at discovery for built-in and entry-point plugins (ignored with a warning for operator-directory plugins). When `enabled=False`, the plugin disables itself cleanly without raising a discovery error, and `metab plugins list` and `metab doctor` report its summary and optional `Remedy`. |
 
 Extra asset entries may not contain slashes, traversal segments, or a leading dot.
 
@@ -919,10 +920,10 @@ Useful helpers include:
 - `fileTypes` for the immutable File Rollup Format type catalog: its identity (`schema`,
   `schemaVersion`, `revision`, `fingerprint`, `registryIdentity`), its ordered `groups`,
   `families`, and `kinds`, and `classify`, `matchExtension`, `canonicalExtension`,
-  `groupForFile`, and `distributionKeyForExtension`, plus `displayGroups`, the same
-  groups in the order the app lists them for a reader, Documentation first, which a view
-  that lists groups uses; compare a rollup’s `registry` identity before combining it
-  with labels or colors from here;
+  `groupForFile`, `distributionKeyForExtension`, `hueForDistributionKey`, and
+  `distributionColor`, plus `displayGroups`, the same groups in the order the app lists
+  them for a reader, Documentation first, which a view that lists groups uses; compare a
+  rollup’s `registry` identity before combining it with labels or colors from here;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
   exclusive choice among labelled values; `groupHtml` and text `toggleHtml` chips show a
@@ -1693,6 +1694,13 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   be made. Wrap a background thread’s cache work with
   `bound_cache_worker(work, cancel=...)`. It keeps the lease through the worker’s last
   access and calls the optional cancellation function when its runtime closes.
+- **Availability and bounded subprocesses:** `PluginAvailability` and `Remedy` describe
+  whether an optional external tool or runtime condition is satisfied for a
+  `[plugin] availability` check.
+  `run_bounded_tool` and `stream_bounded_tool_lines` execute external CLIs with fixed
+  argv (no shell), `stdin=DEVNULL`, disabled colour output, process-group isolation,
+  hard timeouts, stdout/stderr byte and line limits, and event-log spans, returning
+  `BoundedToolResult` or raising `ToolExecutionError`.
 - **Lifecycle:** `register_root_callback(callback)` invalidates plugin caches when the
   served root changes.
 - **Table sources:** `TableSource`, `TableHandle`, and the types, errors, cell and token

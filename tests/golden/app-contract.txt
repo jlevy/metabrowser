@@ -29,6 +29,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/agents",
       "requires": [
         "structured"
@@ -39,6 +42,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/binary",
       "requires": []
     },
@@ -47,6 +53,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/delimited",
       "requires": [
         "table"
@@ -57,6 +66,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/diff",
       "requires": [
         "structured",
@@ -69,6 +81,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/event_log",
       "requires": [
         "agents"
@@ -79,6 +94,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/folder",
       "requires": [
         "markdown"
@@ -89,6 +107,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/fsqlite",
       "requires": [
         "sqlite",
@@ -100,6 +121,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/github",
       "requires": [
         "markdown",
@@ -111,6 +135,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/html",
       "requires": []
     },
@@ -119,6 +146,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/image",
       "requires": []
     },
@@ -127,6 +157,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/markdown",
       "requires": [
         "pdf"
@@ -137,6 +170,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/pdf",
       "requires": []
     },
@@ -145,6 +181,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/softschema",
       "requires": [
         "structured",
@@ -156,6 +195,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/sqlite",
       "requires": [
         "table"
@@ -166,6 +208,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/structured",
       "requires": [
         "table"
@@ -176,6 +221,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/table",
       "requires": []
     },
@@ -184,6 +232,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/text",
       "requires": []
     },
@@ -192,6 +243,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/unknown_jsonl",
       "requires": [
         "agents"

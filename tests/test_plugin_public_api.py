@@ -124,13 +124,20 @@ PLUGIN_API_EXPORTS = {
     "stat_generation",
     "stored_cell",
     "text_cell",
+    "PluginAvailability",
     "PluginCacheUnavailableError",
+    "BoundedToolResult",
+    "Remedy",
+    "ToolErrorCode",
+    "ToolExecutionError",
     "extract_agent_charts_bytes",
     "jsonl_parse_max_bytes",
     "lookup_agent_charts",
     "plugin_cache_directory",
     "registered_log_adapters",
     "remember_agent_charts",
+    "run_bounded_tool",
+    "stream_bounded_tool_lines",
 }
 
 

@@ -477,6 +477,17 @@ class PluginInfo(BaseModel):
         ),
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$",
     )
+    availability: str | None = Field(
+        default=None,
+        description=(
+            "Optional Python callable in ``module.path:callable`` form returning a "
+            ":class:`~metabrowser.plugin_loader.availability.PluginAvailability`. "
+            "Evaluated at discovery for built-in and entry-point plugins (ignored with "
+            "a warning for operator-directory plugins). When ``enabled=False``, the "
+            "plugin disables itself cleanly without raising a discovery error."
+        ),
+        pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
+    )
     extra_scripts: list[str] = Field(
         default_factory=list,
         description=(

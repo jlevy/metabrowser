@@ -41,6 +41,7 @@ from metabrowser.cli.core.output import OutputManager, Palette, sanitize_termina
 from metabrowser.cli.plugin_paths import resolve_extra_plugin_dirs
 from metabrowser.errors import CLIError
 from metabrowser.keymap import check_view_keys
+from metabrowser.plugin_loader.availability import PluginAvailability
 from metabrowser.plugin_loader.discovery import LoadedPlugin, discover_plugins
 from metabrowser.plugin_loader.manifest import DataHookSpec, merge_views, view_entry
 
@@ -57,6 +58,10 @@ def _style_source(cell: str, palette: Palette) -> str:
     return palette.dim(cell) if cell == "builtin" else palette.option(cell)
 
 
+def _style_status(cell: str, palette: Palette) -> str:
+    return palette.dim(cell) if cell in {"disabled", "off"} else palette.success(cell)
+
+
 def _active_data_hooks(plugin: LoadedPlugin) -> list[DataHookSpec]:
     """Return only hooks the server will register for this plugin source."""
     if plugin.source.startswith("local:"):
@@ -71,13 +76,22 @@ def _disabled_data_hooks(plugin: LoadedPlugin) -> list[DataHookSpec]:
     return []
 
 
-def _plugin_summary(plugin: LoadedPlugin) -> dict[str, object]:
+def _plugin_summary(
+    plugin: LoadedPlugin,
+    *,
+    availability: PluginAvailability | None = None,
+) -> dict[str, object]:
     """Return the stable plugin summary used by registry listings."""
+    effective = availability if availability is not None else plugin.availability
+    enabled = True if effective is None else effective.enabled
     return {
         "name": plugin.name,
         "display_name": plugin.manifest.plugin.display_name,
         "version": plugin.manifest.plugin.version,
         "source": plugin.source,
+        "enabled": enabled,
+        "availability_summary": effective.summary if effective is not None else None,
+        "remedy": effective.to_remedy_json() if effective is not None else None,
         "static_root": str(plugin.static_root),
         "kinds": sorted({kind.id for kind in plugin.manifest.kind}),
         "requires": list(plugin.manifest.plugin.requires),
@@ -100,14 +114,23 @@ def _plugin_assets(plugin: LoadedPlugin) -> list[str]:
     ]
 
 
-def _plugin_details(plugin: LoadedPlugin) -> dict[str, object]:
+def _plugin_details(
+    plugin: LoadedPlugin,
+    *,
+    availability: PluginAvailability | None = None,
+) -> dict[str, object]:
     """Return the resolved plugin details exposed by ``--plugin NAME --json``."""
+    effective = availability if availability is not None else plugin.availability
+    enabled = True if effective is None else effective.enabled
     return {
         "name": plugin.name,
         "display_name": plugin.manifest.plugin.display_name,
         "version": plugin.manifest.plugin.version,
         "sdk_version": plugin.manifest.plugin.sdk_version,
         "source": plugin.source,
+        "enabled": enabled,
+        "availability_summary": effective.summary if effective is not None else None,
+        "remedy": effective.to_remedy_json() if effective is not None else None,
         "static_root": str(plugin.static_root),
         "requires": list(plugin.manifest.plugin.requires),
         "python_requires": list(plugin.manifest.plugin.python_requires),
@@ -163,9 +186,14 @@ def list_plugins(
     result = discover_plugins(extra_dirs=extra)
     out = output if output is not None else OutputManager(CommandContext())
 
+    all_entries = result.all_plugins()
+
     if out.is_structured:
         payload = {
-            "plugins": [_plugin_summary(plugin) for plugin in result.plugins],
+            "plugins": [
+                _plugin_summary(plugin, availability=availability)
+                for plugin, availability in all_entries
+            ],
             "errors": result.errors,
         }
         out.structured_data(payload)
@@ -175,36 +203,78 @@ def list_plugins(
 
     rows: list[list[str]] = []
     verbose_hooks: list[tuple[str, list[str]]] = []
-    for p in result.plugins:
+    disabled_notes: list[tuple[str, PluginAvailability]] = []
+    for p, availability in all_entries:
+        enabled = True if availability is None else availability.enabled
         kinds = sorted({k.id for k in p.manifest.kind})
         active_hooks = _active_data_hooks(p)
         if verbose and active_hooks:
             verbose_hooks.append((p.name, [h.route for h in active_hooks]))
+        if not enabled and availability is not None:
+            disabled_notes.append((p.name, availability))
         rows.append(
             [
                 p.name,
                 p.source,
+                "active" if enabled else "off",
                 ",".join(kinds) if kinds else "-",
                 ",".join(p.manifest.plugin.requires) or "-",
                 str(len(p.manifest.view)),
                 str(len(active_hooks)) if active_hooks else "-",
             ]
         )
-    headers = ["NAME", "SOURCE", "KINDS", "REQUIRES", "VIEWS", "HOOKS"]
+    headers = ["NAME", "SOURCE", "STATUS", "KINDS", "REQUIRES", "VIEWS", "HOOKS"]
     if rows:
         out.table(
             headers,
             rows,
-            alignments=("left", "left", "left", "left", "right", "right"),
+            alignments=("left", "left", "left", "left", "left", "right", "right"),
             cell_styles=(
                 lambda cell, pal: pal.command(cell),
                 _style_source,
+                _style_status,
                 _dim_dash,
                 _dim_dash,
                 _dim_dash,
                 _dim_dash,
             ),
+            column_gap=1,
         )
+        if disabled_notes:
+            pal = out.stdout_palette
+            out.text("")
+            out.text(pal.title("Disabled plugins:"))
+            for plugin_name, availability in disabled_notes:
+                safe_name = sanitize_terminal_text(plugin_name)
+                safe_summary = sanitize_terminal_text(availability.summary)
+                wrapped_summary = textwrap.fill(
+                    safe_summary,
+                    width=MAX_HELP_WIDTH,
+                    initial_indent=f"  {safe_name}: ",
+                    subsequent_indent="    ",
+                    break_on_hyphens=False,
+                    break_long_words=True,
+                )
+                styled_summary = wrapped_summary.replace(
+                    f"  {safe_name}: ",
+                    f"  {pal.command(safe_name)}: ",
+                    1,
+                )
+                out.text(styled_summary)
+                if availability.remedy is not None:
+                    step = availability.remedy.command or availability.remedy.url
+                    fix = sanitize_terminal_text(availability.remedy.text)
+                    if step:
+                        fix = f"{fix} {sanitize_terminal_text(step)}"
+                    wrapped_fix = textwrap.fill(
+                        fix,
+                        width=MAX_HELP_WIDTH,
+                        initial_indent="    fix: ",
+                        subsequent_indent="         ",
+                        break_on_hyphens=False,
+                        break_long_words=True,
+                    )
+                    out.text(wrapped_fix)
         if verbose and verbose_hooks:
             pal = out.stdout_palette
             out.text("")
@@ -238,9 +308,10 @@ def show_plugin(
     result = discover_plugins(extra_dirs=extra)
     out = output if output is not None else OutputManager(CommandContext())
 
-    plugin = next((p for p in result.plugins if p.name == name), None)
-    if plugin is None:
-        names = sorted(p.name for p in result.plugins)
+    all_entries = result.all_plugins()
+    found = next(((p, avail) for p, avail in all_entries if p.name == name), None)
+    if found is None:
+        names = sorted(p.name for p, _ in all_entries)
         message = (
             f"plugin '{name}' not discovered. Found: {', '.join(names) if names else '(none)'}"
         )
@@ -252,14 +323,22 @@ def show_plugin(
             raise typer.Exit(code=1)
         raise CLIError(message)
 
+    plugin, availability = found
+
     if out.is_structured:
-        out.structured_data({"plugin": _plugin_details(plugin), "errors": result.errors})
+        out.structured_data(
+            {
+                "plugin": _plugin_details(plugin, availability=availability),
+                "errors": result.errors,
+            }
+        )
         if result.errors:
             raise typer.Exit(code=1)
         return
 
     pal = out.stdout_palette
     safe = sanitize_terminal_text
+    enabled = True if availability is None else availability.enabled
     out.text(f"{pal.dim('name:')}            {pal.command(safe(plugin.name))}")
     out.text(
         f"{pal.dim('display_name:')}    {safe(plugin.manifest.plugin.display_name) or '(none)'}"
@@ -267,6 +346,13 @@ def show_plugin(
     out.text(f"{pal.dim('version:')}         {safe(plugin.manifest.plugin.version)}")
     out.text(f"{pal.dim('sdk_version:')}     {safe(plugin.manifest.plugin.sdk_version)}")
     out.text(f"{pal.dim('source:')}          {_style_source(safe(plugin.source), pal)}")
+    if availability is not None:
+        status_label = _style_status("enabled" if enabled else "disabled", pal)
+        out.text(f"{pal.dim('status:')}          {status_label} ({safe(availability.summary)})")
+        if availability.remedy is not None:
+            step = availability.remedy.command or availability.remedy.url
+            fix = safe(availability.remedy.text) + (f" {safe(step)}" if step else "")
+            out.text(f"{pal.dim('fix:')}             {fix}")
     out.text(f"{pal.dim('static_root:')}     {safe(str(plugin.static_root))}")
     out.text(
         f"{pal.dim('requires:')}        "
@@ -457,8 +543,17 @@ def doctor_plugins(
                 f"kind '{kind_id}' claimed at priority>=100 by multiple plugins: {sorted(set(owners))}"
             )
 
-    # Per-plugin: sidekick imports resolve.
-    for p in result.plugins:
+    all_discovered_plugins = [plugin for plugin, _ in result.all_plugins()]
+
+    # Per-plugin: sidekick imports resolve (checked for disabled non-local plugins too so
+    # broken sidekicks are caught even when an optional external tool is not installed).
+    for p in all_discovered_plugins:
+        if p.source.startswith("local:") and p.manifest.plugin.availability:
+            problems.append(
+                f"plugin '{p.name}' declares a Python availability check, but operator-directory "
+                "plugins are JavaScript-only; package the plugin behind an installed "
+                "metabrowser.plugins entry point"
+            )
         if p.source.startswith("local:") and p.manifest.plugin.register_module:
             problems.append(
                 f"plugin '{p.name}' declares a Python register module, but operator-directory "
@@ -494,11 +589,11 @@ def doctor_plugins(
                 )
 
     # Per-plugin: table source adapters import, as the table routes import them.
-    for p in result.plugins:
+    for p in all_discovered_plugins:
         problems.extend(_table_source_problems(p))
 
     # Per-plugin: index.js exists.
-    for p in _plugins_with_index_check(result.plugins):
+    for p in _plugins_with_index_check(all_discovered_plugins):
         problems.append(p)
 
     # Cross-plugin: view keys stay clear of each other and the shell within a kind.
@@ -514,11 +609,22 @@ def doctor_plugins(
     # (`cli/doctor.py`); imported here, as the registry is, so `--version` loads none of it.
     from metabrowser.cli.doctor import doctor_checks
 
+    availability_checks = tuple(
+        availability.to_doctor_check(
+            plugin_name=plugin.name,
+            display_name=plugin.manifest.plugin.display_name,
+        )
+        for plugin, availability in result.all_plugins()
+        if availability is not None and plugin.manifest.plugin.availability is not None
+    )
+
     checks = doctor_checks(
         plugin_count=len(result.plugins),
         plugin_problems=plugin_problems,
         open_in=open_in,
         plugin_dirs=extra,
+        disabled_plugin_count=len(result.disabled),
+        extra_checks=availability_checks,
     )
     # The text report's; `--plugins --json` carries each plugin's `requires`, and the
     # JSON report's checks are the macOS app's contract (`tests/golden/app-contract.txt`).
@@ -566,7 +672,8 @@ def doctor_plugins(
     # the answer of a clean one.
     out_pal = out.stdout_palette
     out.text(open_in.line)
-    out.text(out_pal.success(f"metab doctor: {len(result.plugins)} plugin(s) OK"))
+    disabled_suffix = f" ({len(result.disabled)} disabled)" if result.disabled else ""
+    out.text(out_pal.success(f"metab doctor: {len(result.plugins)} plugin(s) OK{disabled_suffix}"))
     _echo_requirements(requirements, err=False)
     _echo_sections(providers, setup, err=False, palette=out_pal)
 
@@ -602,6 +709,8 @@ def _style_check_line(line: str, state: str, palette: Palette) -> str:
     styled_state = (
         palette.success(state)
         if state == "ok"
+        else palette.dim(state)
+        if state == "info"
         else palette.warn(state)
         if state == "warning"
         else palette.error(state)

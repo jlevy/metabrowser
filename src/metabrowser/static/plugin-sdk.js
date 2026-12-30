@@ -920,6 +920,12 @@
       hueForDistributionKey() {
         return null;
       },
+      distributionColor() {
+        return null;
+      },
+      iconForFamily() {
+        return null;
+      },
     });
 
   const ROLLUP_FALLBACK_DEBOUNCE_MS = 1000;

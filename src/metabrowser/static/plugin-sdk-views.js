@@ -348,16 +348,22 @@
         : `Lines ${grouped(state.start)}–${grouped(state.end)}`;
     }
 
+    const ROOT_ONLY_FOLDER_VIEWS = new Set(["contributors", "pulse", "activity"]);
+    const VIEW_ID_FRAGMENT = /^([a-z][a-z0-9_-]*)(?:[?&]|$)/;
+
     /**
-     * The view an address asks a file to open in: its Source view when the address
-     * anchors lines or carries GitHub's `plain=1`, which on github.com shows a rendered
-     * file's source. `plain=1` is the same test as `_plain` in the GitHub reducer
-     * (builtin_plugins/github/urls.py). Null leaves the choice to the file's views.
+     * The view an address asks a file or folder to open in: its Source view when the
+     * address anchors lines or carries GitHub's `plain=1`, Table when `?table=` is set,
+     * root-only Git views (`pulse`, `activity`, `contributors`) on the root folder, or
+     * any offered folder view ID whose fragment starts with `#<viewId>` (optionally
+     * followed by `?` or `&` parameters) when *offeredViews* is supplied. Null leaves
+     * the choice to the item's views.
      *
      * @param {Target | null | undefined} target
+     * @param {ReadonlyArray<string | {id?: string}> | null} [offeredViews]
      * @returns {"source" | "table" | null}
      */
-    function preferredView(target) {
+    function preferredView(target, offeredViews) {
       if (!target) {
         return null;
       }
@@ -383,6 +389,20 @@
       }
       if (!target.path && (frag === "activity" || /^activity(?:[?&]|$)/.test(frag))) {
         return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
+      }
+      if (offeredViews && frag) {
+        const match = VIEW_ID_FRAGMENT.exec(frag);
+        if (match) {
+          const candidate = match[1];
+          if (!(target.path && ROOT_ONLY_FOLDER_VIEWS.has(candidate))) {
+            for (const entry of offeredViews) {
+              const id = typeof entry === "string" ? entry : entry?.id;
+              if (id === candidate) {
+                return /** @type {"source" | "table"} */ (/** @type {unknown} */ (candidate));
+              }
+            }
+          }
+        }
       }
       return null;
     }

@@ -41,6 +41,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from metabrowser.plugin_loader.availability import (
+    DisabledPlugin,
+    PluginAvailability,
+    evaluate_availability,
+)
 from metabrowser.plugin_loader.manifest import PluginManifest, load_manifest
 
 LOG = logging.getLogger(__name__)
@@ -67,19 +72,53 @@ class LoadedPlugin:
     static_root: Path
     manifest: PluginManifest
     source: str  # "builtin" | "entry-point:<dist>" | "local:<path>"
+    availability: PluginAvailability | None = None
 
 
 @dataclass
 class DiscoveryResult:
-    """The set of plugins discovered at startup, plus any errors.
+    """The set of plugins discovered at startup, plus any disabled plugins and errors.
 
-    Errors are surfaced separately so the server log can show them in one
-    place; a partial discovery is preferable to a server that won't start
-    because a single plugin's manifest has a typo.
+    ``plugins`` holds only enabled plugins, so every server mount (routes, static assets,
+    classifier, views, table sources) ignores disabled plugins by construction.
+    ``disabled`` holds valid plugins whose declarative ``[plugin] availability`` check
+    (or a required provider's check) was unmet. Errors are surfaced separately so the
+    server log can show them in one place; a partial discovery is preferable to a server
+    that won't start because a single plugin's manifest has a typo.
     """
 
     plugins: list[LoadedPlugin] = field(default_factory=list)
+    disabled: list[DisabledPlugin] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    discovery_order: tuple[str, ...] = ()
+
+    def all_plugins(self) -> list[tuple[LoadedPlugin, PluginAvailability | None]]:
+        """Every discovered plugin (enabled and disabled) in discovery order.
+
+        Each tuple pairs the :class:`LoadedPlugin` with its :class:`PluginAvailability`
+        (``None`` for an ordinary plugin without an availability check).
+        """
+        by_name: dict[str, tuple[LoadedPlugin, PluginAvailability | None]] = {}
+        for plugin in self.plugins:
+            by_name[plugin.name] = (plugin, plugin.availability)
+        for entry in self.disabled:
+            by_name[entry.plugin.name] = (entry.plugin, entry.availability)
+        if not self.discovery_order:
+            return [
+                *((plugin, plugin.availability) for plugin in self.plugins),
+                *((entry.plugin, entry.availability) for entry in self.disabled),
+            ]
+        ordered: list[tuple[LoadedPlugin, PluginAvailability | None]] = []
+        seen: set[str] = set()
+        for name in self.discovery_order:
+            item = by_name.get(name)
+            if item is not None:
+                ordered.append(item)
+                seen.add(name)
+        for name, item in by_name.items():
+            if name not in seen:
+                ordered.append(item)
+        return ordered
 
 
 def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None:
@@ -102,6 +141,20 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
     except (OSError, ValueError) as exc:
         return f"{manifest_path}: {exc}"
     name = manifest.plugin.name
+    availability: PluginAvailability | None = None
+    availability_spec = manifest.plugin.availability
+    if availability_spec is not None:
+        if source.startswith("local:"):
+            LOG.warning(
+                "metabrowser local plugin '%s' declares a Python availability check; "
+                "operator-directory plugins are JavaScript-only, so it is ignored",
+                name,
+            )
+        else:
+            try:
+                availability = evaluate_availability(availability_spec)
+            except Exception as exc:
+                return f"{manifest_path}: availability check {availability_spec!r} failed: {exc!r}"
     register = manifest.plugin.register_module
     if register is not None:
         if source.startswith("local:"):
@@ -110,7 +163,7 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
                 "operator-directory plugins are JavaScript-only, so it is ignored",
                 name,
             )
-        else:
+        elif availability is None or availability.enabled:
             try:
                 importlib.import_module(register)
             except Exception as exc:
@@ -120,6 +173,7 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
         static_root=plugin_dir.resolve(),
         manifest=manifest,
         source=source,
+        availability=availability,
     )
 
 
@@ -268,9 +322,47 @@ def discover_plugins(
             result.errors.append(
                 f"{reasons[name]}; the plugin it overrides ({seen[name][-1].source}) is kept"
             )
-    result.plugins = [plugin for plugin in in_use if plugin.name not in reasons]
+    kept = [plugin for plugin in in_use if plugin.name not in reasons]
+    disabled_map = _resolve_disabled_plugins(kept)
+    result.plugins = [plugin for plugin in kept if plugin.name not in disabled_map]
+    result.disabled = [
+        DisabledPlugin(plugin=plugin, availability=disabled_map[plugin.name])
+        for plugin in kept
+        if plugin.name in disabled_map
+    ]
+    result.discovery_order = tuple(plugin.name for plugin in kept)
     result.errors.extend(reasons.values())
     return result
+
+
+def _resolve_disabled_plugins(plugins: list[LoadedPlugin]) -> dict[str, PluginAvailability]:
+    """Return every plugin disabled directly by ``availability`` or transitively via ``requires``."""
+    disabled: dict[str, PluginAvailability] = {}
+    for plugin in plugins:
+        if plugin.availability is not None and not plugin.availability.enabled:
+            disabled[plugin.name] = plugin.availability
+    if not disabled:
+        return disabled
+    changed = True
+    while changed:
+        changed = False
+        for plugin in plugins:
+            if plugin.name in disabled:
+                continue
+            for provider in plugin.manifest.plugin.requires:
+                provider_avail = disabled.get(provider)
+                if provider_avail is None:
+                    continue
+                disabled[plugin.name] = PluginAvailability(
+                    enabled=False,
+                    doctor_state=provider_avail.doctor_state,
+                    summary=f"requires '{provider}', which is disabled: {provider_avail.summary}",
+                    details=(("requires", provider),),
+                    remedy=provider_avail.remedy,
+                )
+                changed = True
+                break
+    return disabled
 
 
 def resolve_requirements(plugins: list[LoadedPlugin]) -> tuple[list[LoadedPlugin], list[str]]:

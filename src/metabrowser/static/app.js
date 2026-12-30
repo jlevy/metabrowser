@@ -7073,6 +7073,19 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         return false;
       }
       const path = data.path || "";
+      if (!preferredViewId && data.kind === "folder" && Array.isArray(data.views)) {
+        const currentTarget =
+          typeof navigationController !== "undefined" ? navigationController?.current() : null;
+        if (
+          currentTarget &&
+          currentTarget.path.replace(/\/$/, "") === path &&
+          currentTarget.fragment
+        ) {
+          preferredViewId =
+            window.MetabrowserSourceLineAnchors?.preferredView(currentTarget, data.views) ??
+            undefined;
+        }
+      }
       const prepared = await viewComposition.composition.prepareFileRender({
         data,
         preview,
@@ -9381,17 +9394,18 @@ function applyPullHistoryLanding() {
 window.addEventListener("popstate", applyPullHistoryLanding);
 
 /**
- * The view *target*'s address asks a file to open in, once the line-anchor module that
- * reads it has arrived with the view compositor (*loading*). A load that failed names
- * no view, and the file's own load of the same bundle reports the failure.
+ * The view *target*'s address asks a file or folder to open in, once the line-anchor
+ * module that reads it has arrived with the view compositor (*loading*). A load that
+ * failed names no view, and the file's own load of the same bundle reports the failure.
  *
  * @param {{path: string, query?: string, fragment?: string}} target
  * @param {ReturnType<typeof beginViewCompositionLoad>} loading
+ * @param {ReadonlyArray<string | {id?: string}> | null} [offeredViews]
  * @returns {Promise<"source" | "table" | null>}
  */
-async function addressedView(target, loading) {
+async function addressedView(target, loading, offeredViews) {
   return (await loading).status === "ready"
-    ? (window.MetabrowserSourceLineAnchors?.preferredView(target) ?? null)
+    ? (window.MetabrowserSourceLineAnchors?.preferredView(target, offeredViews) ?? null)
     : null;
 }
 
@@ -9484,8 +9498,36 @@ async function applyNavigationTarget(target, context) {
     if (context.source === "user" && !target.fragment && !target.query) {
       await revealAddressedItem(route, { isCurrent: context.isCurrent, again: true });
     }
-    // A line anchor opens its Source tab; a caller's `viewId` wins, as below.
-    var shownView = anchorModule ? await addressedView(target, anchorModule) : null;
+    // A line anchor opens its Source tab; a folder fragment opens an offered folder view;
+    // a caller's `viewId` wins, as below.
+    /** @type {string[] | null} */
+    var offeredFolderViews = null;
+    if (anchorModule) {
+      var paneEl = document.getElementById("preview-pane");
+      var activeEl =
+        paneEl && typeof activePreviewRoot === "function" ? activePreviewRoot(paneEl) : null;
+      var shownFolder =
+        activeEl && (activeEl.dataset?.renderedPath ?? paneEl?.dataset?.renderedPath) === path
+          ? activeEl
+          : null;
+      if (shownFolder?.querySelector?.(".folder-header")) {
+        var tabButtons =
+          shownFolder.querySelectorAll?.(":scope > .tab-bar > .tab-btn[data-tab]") ?? [];
+        var ids = [];
+        for (const button of tabButtons) {
+          var tabId = button.getAttribute?.("data-tab");
+          if (tabId) {
+            ids.push(tabId);
+          }
+        }
+        if (ids.length) {
+          offeredFolderViews = ids;
+        }
+      }
+    }
+    var shownView = anchorModule
+      ? await addressedView(target, anchorModule, offeredFolderViews)
+      : null;
     if (!context.isCurrent()) {
       return { status: "cancelled" };
     }
