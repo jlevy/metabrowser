@@ -1022,35 +1022,50 @@ A pull request’s title while its record is on its way lands moving nothing
 ([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
 Every line under the title is a `.page-header-line` at `--body-font-size`, the Diff
 summary’s row, the last line, among them, whose header the diff plugin sets at the same
-token; the rows that are not are a pull request’s labels, a row of chips at a chip’s
-size, and a stack’s members’ card, the stack menu’s member rows at the menu’s size under
-a toggle at the line’s
+token; the rows that are not are the unified badges and labels row
+(`.github-pull-labels`), a wrapping row of chips at a chip’s size, and a stack’s
+members’ card, the stack menu’s member rows at the menu’s size under a toggle at the
+line’s
 ([The Stack Page](project/architecture/arch-plugin-github-interface.md#the-stack-page)).
 An age in a line takes the line’s size, as an age does everywhere
 ([Type Scale](#type-scale)). A chip in a line keeps its own size, a ref chip its
 [one size](project/architecture/arch-interface-git-history.md#one-size), and a state
-badge and a label at theirs
+badge, readiness badge, issue type badge, and label at theirs
 ([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)), and
 a revision takes the line’s size
 ([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)).
 
-A pull request leads with its state and ages, then its labels (when present), then its
-author and branches.
-An issue leads with its state and ages, then its labels (when present), then its author.
-A commit shows its author, revision, and age in that order.
-A stack says the same of all its members, in the same order, and adds the members
-themselves, under a toggle above its Diff summary.
+Pull request, issue, and stack headers follow one five-tier information hierarchy:
 
-| Line | A commit’s page | A pull request’s page | A stack’s page |
-| --- | --- | --- | --- |
-| Title | The subject, `.page-heading`, its own lines | The state icon, the title, and the number, `.page-heading`, cut short at two lines | The Layers glyph in the state icon’s slot, “Stack Overview”, and the number |
-| Author | The [actor identity](#actor-identity) | The actor identity and its sentence, “wants to merge 2 commits” | Every member’s author, each once, and the sentence, “want to merge 12 commits”, or every merger’s once all are merged |
-| Where it lives | The revision, its copy button, and its refs | The branches, head → base | The top member’s head → the stack’s base |
-| Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …” and Browse code, and at the end the stack chip’s slot | A state badge for each state a member is in, “2 Pulls Open”, then “Last opened 3d ago · Last update 1h ago” |
-| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; boxed status notices, while there is something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
-| Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](project/architecture/arch-plugin-diff-interface.md#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” | “12 commits · 4 files changed · 2.1 MB compressed (7.0 MB raw diff)”, the commits and sizes of the members the top contains, and the files of the stack’s combined comparison |
-| Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison | The last line, drawn from the stack’s comparison |
-| Under the header | The description, a card | The tab bar | The tab bar |
+1. **Title:** state icon (or Layers glyph on a stack), clamped title, bold `#number`,
+   and the View on GitHub button.
+2. **Who opened and when:** actor identity and sentence, relative ages, the discussion
+   comment tally (`[💬 N comments]` on pull requests and issues), any progress or
+   connectivity note, and the stack chip slot pinned to the right edge (with a hidden
+   chip-height strut when unstacked so arrival causes zero vertical shift).
+3. **All badges and labels:** state badge, readiness badge (open pull requests) or issue
+   type badge (issues) or state tally badges (stacks), and all GitHub labels side by
+   side in one wrapping chip row (`.github-pull-labels`) at uniform `--badge-height`
+   sizing. Because every loaded entity carries a state badge, this row stays present even
+   with zero labels, preventing cold-landing layout shift.
+4. **Branches and browsing:** `<head> → <base>` on the left and **Browse code** pinned
+   to the right end on pull requests (wrapping cleanly on narrow panes so long branch
+   names never collide with Browse code), or `<head> → <base>` on stacks.
+5. **Details of the change:** the change size line and Diff summary (with the stack’s
+   members toggle between them on stack pages).
+
+An issue omits tiers 4 and 5, keeping tiers 1 through 3 in the same order.
+A commit shows its author, revision, age, size line, and Diff summary.
+
+| Tier | A commit’s page | A pull request’s page | An issue’s page | A stack’s page |
+| --- | --- | --- | --- | --- |
+| 1. Title | The subject, `.page-heading`, its own lines | The state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The issue state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
+| 2. Who and when | The [actor identity](#actor-identity); “Committed 3d ago” follows the revision | `<avatar> author wants to merge N commits · Opened 3d ago · [💬 N comments]`, optional note, and stack chip slot at right | `<avatar> author opened 3d ago · [💬 N comments]` (plus closed or updated age), optional note, and chip-height strut | Every member’s author (or merger), “wants to merge N commits · Last opened 3d ago · Last update 1h ago”, optional offline note, and chip-height strut |
+| 3. Badges and labels | None | `[ Open ]`, `[ Ready to merge ]` (when open), and all GitHub labels in one wrapping row | `[ Open ]`, `[ Issue Type ]` (when set), and all GitHub labels in one wrapping row | State tally badges (`[ 1 Pull Draft ] [ 1 Pull Merged ]`) and union GitHub labels in one wrapping row |
+| 4. Branches and browsing | The revision, its copy button, and its refs | `<head> → <base>` on the left, **Browse code** on the right | None | The top member’s head → the stack’s base |
+| Status (when needed) | None | Actionable failure, message, remedy, or checkout offer | Actionable failure, message, or remedy | Boxed status notices (read error, comparison update, omitted layers, fetch failure) |
+| 5. Details of the change | Change size line and Diff summary | Change size line and Diff summary | None | Change size line, “**N** Pulls” members toggle, and Diff summary |
+| Under the header | The description, a card | The tab bar | Conversation and companion rail | The tab bar |
 
 The commit’s age line gives its commit time.
 Its refs and the pull request’s branches say where the change lives.
@@ -4782,10 +4797,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   A page keeps the ignored line once it has drawn it: when the totals say nothing is
   ignored, the line says so, “No ignored files”, in the same box, rather than go away
   and move the tree. A reload of that folder draws the one-line band.
-  A folder that gains its first ignored file while it is open gains the line, as the
-  pull request header gains its labels row with its first label
-  ([Layout](project/architecture/arch-plugin-github-interface.md#layout)); that is the
-  folder changing, not a count arriving late.
+  A folder that gains its first ignored file while it is open gains the line; that is
+  the folder changing, not a count arriving late.
   The [Files totals layout record](project/qa/qa-2026-11-16-files-totals-layout.md)
   holds the measurements.
 - **Height.** Each line reserves its own line box before anything arrives.
@@ -6502,9 +6515,9 @@ the Pulls filters), the Commits tab from the server at a repository’s root, a 
 gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
 every file, a run badge’s width, the Pulls tab’s count line and its age column, the
 Files totals’ ignored line, which a folder with nothing ignored does not have
-([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
-rows, but for a labels row a pull request with no labels does not have
-([Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request, issue,
+and stack headers’ rows ([Page Headers](#page-headers),
+[Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too
 narrow for a toolbar’s controls the toolbar wraps instead of cutting them
 ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the slot is as tall as the
 lines of the toolbar in front.

@@ -131,7 +131,6 @@ import {
   checkBadge,
   readinessBadge,
   readinessForState,
-  readinessIcon,
   requirementBadge,
   STATUS_ORDER,
   statusWord,
@@ -5620,45 +5619,36 @@ export function mountPullPage(container, ctx, mb) {
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
   container.classList.add("github-pull");
-  // The shared page header's lines start with state and ages beneath the title and end
-  // with the Diff summary (docs/design-system.md, "Page Headers"); the lines a stack's page
-  // has too are `pageHeaderParts`'s.
+  // The shared page header's lines follow the 5-tier hierarchy (docs/design-system.md,
+  // "Page Headers"): Title -> Who & when (`meta`) -> Badges & labels (`labels`) ->
+  // Branches & browsing (`branches`) -> Details of the change (`size`, `summary`).
   const {
     header,
-    opened: openedRow,
     meta,
-    branches: branchesRow,
     labels: { row: labelsRow, list: labelList },
+    branches: branchesRow,
     status,
     size: sizeRow,
     summary: summaryRow,
   } = pageHeaderParts();
-  const { row: stateRow, details: stateDetails } = meta;
+  const { row: stateRow, primary: statePrimary, details: stateDetails } = meta;
   const body = h("div", { class: "github-pull-body" });
-  // The header's box is decided at first paint: every row is there in every state, at one
-  // line each, so nothing that arrives later, a stack, a label's color, a Refresh, the age
-  // ticking, a rate limit's hold, moves the tab bar or the rows below it. Two rows depend on
-  // what the page has to say. The labels row is held while the labels are unknown, and not
-  // there for a pull request with none (mb-2u08). The status line is there only for a
-  // failure, a message, or an offer, so those, and only those, move the tab bar as they come
-  // and go (mb-ne91). docs/design-system.md, "The Pull Request Page".
+  // The header's box is decided at first paint: every tier is held at its row envelope so
+  // nothing that arrives later—a stack chip, a label's color, an age tick, or a rate limit's
+  // hold—moves the tab bar or rows below it. Because Tier 3 (`labelsRow`) always carries the
+  // state badge (plus readiness when open and any GitHub labels), even an unlabelled pull
+  // request keeps that row on landing with zero layout shift. Only the status line comes and
+  // goes for a failure, a message, or an offer (`mb-ne91`).
   // A stack's chip arrives from its own /stacks answer, so it has a slot at the right end of
-  // the row of ages, ending under the end of the title's number (mb-646g, mb-dwha), with
-  // nothing after it: arriving, it lands in the row's empty end and moves nothing, and where
-  // the row has no room left the ages give way, cut short at their end as in a narrow pane,
-  // with Browse code after them, and the row never takes a second line. The page's Refresh
-  // once held a slot after Browse code and kept the chip a Refresh's width short of the
-  // number; the page has none now (mb-ablv). With no stack the slot holds a strut, which
-  // gives the row a chip's height (`rowStrut`). At the end of the author's row (mb-cf0l)
-  // it was a row below the state and ages it belongs with; at the end of the row that also
-  // held the branches, a chip took its width from the sentence and the merge, which slid up
-  // to 35 px.
+  // Tier 2 (`stateRow`), ending under the title's number (`mb-646g`, `mb-dwha`), with nothing
+  // after it. With no stack, the slot holds a strut (`rowStrut`) at chip height so arrival
+  // moves nothing vertically.
   const stackStrut = rowStrut();
   const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
   const stateSlot = h("span", { class: "github-pull-state-slot" });
-  // An open pull request's readiness follows its state's badge (`paintReadiness`), sized
-  // naturally to its own label and glyph. A closed or merged pull request, and a page with
-  // no readiness yet, has no slot.
+  // An open pull request's readiness follows its state's badge in Tier 3 (`paintReadiness`),
+  // sized naturally to its own label and glyph. A closed or merged pull request, and a page
+  // with no readiness yet, has no slot.
   const readinessSlot = h("span", { class: "github-pull-readiness-slot" });
   // Keep the author's line in place while the first record is coming. The existing
   // freshness line remains available for the age and connectivity notices.
@@ -5669,10 +5659,7 @@ export function mountPullPage(container, ctx, mb) {
   const changesPendingNode = mb.createLoadingProgress("missing", "Fetching changes");
   changesPendingNode.classList.add("github-pull-changes-pending");
   // The navigation's Refresh button reports the completed fetch.
-  // The head and base branches (`branchesRow`) are on a line of their own under the author's
-  // sentence: a line tall, the merge's arrow's, while no record is shown too.
-  // The pull request's state leads the row of its ages (`openedRow`): its badge, then when
-  // it was opened, updated, merged, or closed, and at its end the stack's chip.
+  // Tier 4 (`branchesRow`) holds `<head> → <base>` on the left and `Browse code` on the right.
   // The pull request's Diff summary, the header's last row, above the tabs and on every one
   // of them (mb-pb35): its header the change set's file and line totals, its tree the
   // changed files. Its row is held from first paint, so the summary arriving with the
@@ -6955,12 +6942,9 @@ export function mountPullPage(container, ctx, mb) {
    * The readiness slot's badge (`readinessBadge`): a link to the Checks tab, which the Merge
    * status section opens, named by the server's label and auto-merge's sentence while it is
    * on, its tooltip the requirements that are not met. Kept across paints while what it says
-   * is the same. Answers whether there is one to show.
-   *
-   * The link holds the verdict's glyph too (`readinessIcon`), hidden from assistive
-   * technology, which a narrow row of ages shows in the badge's place
-   * (github/styles.css, `@container github-pull-opened`): the link's own name says the
-   * label in either form, so the two read alike.
+   * is the same. Because it sits on the unified wrapping badges & labels row (Tier 3), it
+   * always shows its full legible badge rather than collapsing to an unlabeled icon.
+   * Answers whether there is one to show.
    *
    * @param {ReadinessModel | null} readiness
    */
@@ -6973,7 +6957,6 @@ export function mountPullPage(container, ctx, mb) {
       headerPart("readiness", [verdict, tone, label, name, tip], () => {
         const link = pageLink({ number, tab: "checks" }, "github-pull-readiness-link", [
           readinessBadge({ verdict, tone, label }) ?? label,
-          readinessIcon({ verdict, tone, label }, { named: false }) ?? "",
         ]);
         link.setAttribute("aria-label", name);
         if (tip !== null) {
@@ -6986,19 +6969,20 @@ export function mountPullPage(container, ctx, mb) {
     return true;
   }
 
-  /** Keep stack disclosure and focus connected while ages and record details repaint.
+  /** Paint Tier 2 author sentence, Tier 3 state badge, and Tier 4 branches + Browse code.
    * @param {NonNullable<PullModel["pull"]>} pull
+   * @param {HTMLElement[]} openedNodes
+   * @param {HTMLElement | null} browseNode
    */
-  function paintStateRow(pull) {
+  function paintStateRows(pull, openedNodes, browseNode) {
     stateRow.hidden = false;
     placeChildren(stateSlot, [
       headerPart("badge", [pull.state, pull.stateLabel], () =>
         stateBadge(pull.state, pull.stateLabel),
       ),
     ]);
-    // A narrow row gives way in its sentence first: the action is cut short before the
-    // author is (styles.css, "One line"). The branches have the line below to themselves.
     const actor = pull.actor;
+    statePrimary.hidden = false;
     stateDetails.hidden = false;
     placeChildren(
       stateDetails,
@@ -7013,49 +6997,48 @@ export function mountPullPage(container, ctx, mb) {
         ),
       ),
     );
-    placeChildren(branchesRow, [
-      headerPart(
-        "branches",
-        [
-          pull.headRef,
-          pull.head,
-          pull.headRepository,
-          pull.headSha,
-          pull.baseRef,
-          pull.base,
-          pull.baseRepository,
-        ],
-        () => {
-          const sameRepository =
-            pull.headRepository !== null && pull.headRepository === pull.baseRepository;
-          const snapshot =
-            !sameRepository && mb.sourceKind() === "git_revision" ? pull.headSha : "";
-          const headRef = sameRepository
-            ? `refs/remotes/origin/${pull.headRef}`
-            : snapshot
-              ? `refs/pull/${pull.number}/head`
-              : undefined;
-          const baseRef = `refs/remotes/origin/${pull.baseRef}`;
-          return mb.mergeRefs(
-            {
-              name: pull.headRef,
-              label: pull.head,
-              repository: pull.headRepository,
-              ref: headRef,
-              snapshot: snapshot || undefined,
-            },
-            {
-              name: pull.baseRef,
-              label: pull.base,
-              repository: pull.baseRepository,
-              ref: baseRef,
-            },
-            { kind: "remote", size: "standard" },
-          );
-        },
-      ),
-    ]);
-    return stateRow;
+    placeChildren(statePrimary, [stateDetails, ...openedNodes]);
+    placeChildren(stateRow, [meta.lead, stackColumn]);
+    const mergeNode = headerPart(
+      "branches",
+      [
+        pull.headRef,
+        pull.head,
+        pull.headRepository,
+        pull.headSha,
+        pull.baseRef,
+        pull.base,
+        pull.baseRepository,
+      ],
+      () => {
+        const sameRepository =
+          pull.headRepository !== null && pull.headRepository === pull.baseRepository;
+        const snapshot = !sameRepository && mb.sourceKind() === "git_revision" ? pull.headSha : "";
+        const headRef = sameRepository
+          ? `refs/remotes/origin/${pull.headRef}`
+          : snapshot
+            ? `refs/pull/${pull.number}/head`
+            : undefined;
+        const baseRef = `refs/remotes/origin/${pull.baseRef}`;
+        return mb.mergeRefs(
+          {
+            name: pull.headRef,
+            label: pull.head,
+            repository: pull.headRepository,
+            ref: headRef,
+            snapshot: snapshot || undefined,
+          },
+          {
+            name: pull.baseRef,
+            label: pull.base,
+            repository: pull.baseRepository,
+            ref: baseRef,
+          },
+          { kind: "remote", size: "standard" },
+        );
+      },
+    );
+    placeChildren(branchesRow, [mergeNode, ...(browseNode === null ? [] : [browseNode])]);
   }
 
   /**
@@ -7273,8 +7256,8 @@ export function mountPullPage(container, ctx, mb) {
       const root = mb.navigation.href({ path: "" });
       const convTab = routeForTab("", pull.text);
       const convHref = `/pull/${pull.number}${convTab ? `/${convTab}` : ""}#conversation`;
-      // The row's ages are told again below when it is kept; which of them it shows is
-      // among its inputs.
+      // Tier 2 ages & comment tally: told again in place below when kept; which ages show
+      // is among its inputs. Browse code lives on Tier 4 (`branchesRow`), memoized on its own.
       const opened = headerPart(
         "opened",
         [
@@ -7287,11 +7270,8 @@ export function mountPullPage(container, ctx, mb) {
           model.commentsCount,
           model.commentBreakdown,
           convHref,
-          model.browse,
-          root,
         ],
         () => {
-          const browse = model.browse === null ? null : browseControl(model.browse);
           const commentLink = createDetailCommentAnchor(model.commentsCount, {
             doc: document,
             mb,
@@ -7300,28 +7280,31 @@ export function mountPullPage(container, ctx, mb) {
             onActivate: jumpToConversation,
             signal: listening.signal,
           });
-          // The ages give way first, cut short at their end, and the links after them stay
-          // whole: cut at the row's end, the row lost Browse code before any age (B4 of
-          // review B on #506).
-          const row = agesLine(
+          return agesLine(
             [
-              "Opened ",
+              " · Opened ",
               age(pull.created, repeatsOpened ? also : null),
               ...(repeatsClosed || repeatsOpened ? [] : [" · updated ", age(pull.updated)]),
               ...(closedAt === null
                 ? []
                 : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
             ],
-            [" · ", commentLink, ...(browse === null ? [] : [" · ", browse])],
+            [" · ", commentLink],
           );
-          return { row, browse };
         },
       );
-      retellAges(mb, opened.row);
-      if (opened.browse !== null) {
+      for (const node of opened) {
+        retellAges(mb, node);
+      }
+      const browseSpec = model.browse;
+      const browse =
+        browseSpec === null
+          ? null
+          : headerPart("browse", [browseSpec, root], () => browseControl(browseSpec));
+      if (browse !== null) {
         const href = mb.navigation.treeHref?.("pull", String(number));
         numbered.set("browse", {
-          element: opened.browse,
+          element: browse,
           run: href
             ? () => window.location.assign(href)
             : model.browse?.kind === "link"
@@ -7329,31 +7312,22 @@ export function mountPullPage(container, ctx, mb) {
               : () => controller.browseCode(root),
         });
       }
-      placeChildren(openedRow, [
+      paintStateRows(pull, opened, browse);
+      const labelNodes = headerPart("labels", pull.labels, () =>
+        pull.labels.map((label) => labelChip(label)),
+      );
+      // Tier 3: unified wrapping row of state badge, readiness badge (when open), and all
+      // GitHub labels. Always present on a loaded pull request so unlabelled PRs keep zero CLS.
+      placeChildren(labelList, [
         stateSlot,
         ...(paintReadiness(model.readiness) ? [readinessSlot] : []),
-        opened.row,
-        stackColumn,
+        ...labelNodes,
       ]);
       placeChildren(titleRow, [title, counterpartSlot]);
-      children.push(titleRow, openedRow);
-      // The labels sit right below the status/ages row (`[ Open ]`, mb-fj2i) and take no
-      // row or gap if absent. They come with the record or core, so the row is decided
-      // with the record's first paint; a label's color and tooltip, which the repository's
-      // set may bring later, change no chip's box.
-      if (pull.labels.length > 0) {
-        placeChildren(
-          labelList,
-          headerPart("labels", pull.labels, () => pull.labels.map((label) => labelChip(label))),
-        );
-        children.push(labelsRow);
-        if (changes.has("labels")) {
-          highlightShownChange(labelsRow);
-        }
-      }
-      children.push(paintStateRow(pull), branchesRow);
+      children.push(titleRow, stateRow, labelsRow, branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
+        ["labels", labelsRow],
         ["branches", branchesRow],
         ["readiness", readinessSlot],
       ])) {
@@ -7378,27 +7352,19 @@ export function mountPullPage(container, ctx, mb) {
         counterpartSlot,
       ]);
       children.push(titleRow);
-      // While the record is on its way the header keeps the rows it will have, empty, at
-      // their heights, and its title the Pulls tab's row's or two lines held (`coldSeed`,
-      // `holdColdPage`), so the record lands without moving the tab bar. The labels row is
-      // among them while the labels are unknown, so a record with labels lands moving
-      // nothing; one with none takes the row and its gap away in the paint that lands it,
-      // the one paint that changes the header and the body together (mb-2u08).
+      // While the record is on its way the header keeps all rows it will have, empty, at
+      // their heights, so both labelled and unlabelled pull requests land with zero shift.
       if (model.status !== "unavailable") {
         placeChildren(stateSlot, []);
-        // No sentence yet, so the note, the page's word on the record, leads the row alone.
+        placeChildren(readinessSlot, []);
         placeChildren(stateDetails, []);
         stateDetails.hidden = true;
+        statePrimary.hidden = true;
+        placeChildren(statePrimary, [stateDetails]);
+        placeChildren(stateRow, [meta.lead, stackColumn]);
+        placeChildren(labelList, [stateSlot]);
         placeChildren(branchesRow, []);
-        placeChildren(openedRow, [
-          stateSlot,
-          headerPart("opened placeholder", null, () =>
-            h("div", { class: "github-pull-quiet inline-text-anchor" }, ["\u00a0"]),
-          ),
-          stackColumn,
-        ]);
-        placeChildren(labelList, []);
-        children.push(openedRow, labelsRow, stateRow, branchesRow);
+        children.push(stateRow, labelsRow, branchesRow);
       }
     }
     // Tier 1: when a cached pull request is already visible, ambient connectivity failures
@@ -7531,7 +7497,6 @@ export function mountPullPage(container, ctx, mb) {
       ending.push(held.offer);
     }
     const end = headerPart("status end", null, () => statusLine.end());
-    const agesRow = children.includes(openedRow);
     placeChildren(end, ending);
     const resetFailed = message === savedDataCopy().failed;
     /** @type {Element[]} */
@@ -7571,9 +7536,9 @@ export function mountPullPage(container, ctx, mb) {
     }
     placeChildren(status, [...statusText, end]);
     // The line is there only while it has something to say, from what this paint put on it:
-    // the note says the rest. With no row of ages it holds the page’s message, so it is
+    // the note says the rest. With no metadata row it holds the page’s message, so it is
     // there.
-    status.hidden = agesRow && statusText.length === 0 && ending.length === 0;
+    status.hidden = noteRow && statusText.length === 0 && ending.length === 0;
     children.push(status);
     if (pull !== null || model.status !== "unavailable") {
       children.push(sizeRow, summaryRow);

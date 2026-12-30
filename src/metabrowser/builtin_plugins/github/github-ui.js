@@ -477,6 +477,24 @@ export function issueStateBadge(state, label) {
 }
 
 /**
+ * Build a standard-height Issue Type badge for the unified header badges & labels row,
+ * matching `.file-header-badge` / `.github-issue-badge` / `.github-pull-label` sizing.
+ *
+ * @param {{name: string, description?: string | null}} issueType
+ * @returns {HTMLElement}
+ */
+export function issueTypeBadge(issueType) {
+  return h(
+    "span",
+    {
+      class: "file-header-badge github-issue-type-badge",
+      ...(issueType.description ? { "data-tip-text": issueType.description } : {}),
+    },
+    [issueType.name],
+  );
+}
+
+/**
  * Build a notice box on the shell's `.notice` primitive.
  *
  * @param {"warning" | "error" | null} severity
@@ -527,7 +545,9 @@ export function titleHeading(icon, words, number) {
 }
 
 /**
- * Shared header row skeleton for PR, Issue, and Stack pages.
+ * Shared header row skeleton for PR, Issue, and Stack pages in the 5-tier hierarchy:
+ * Title -> Who & when (`meta`) -> Badges & labels (`labels`) -> Branches & browsing
+ * (`branches`) -> Details of the change (`size`, `summary`), with `status` when non-empty.
  */
 export function pageHeaderParts() {
   const line = tipWhenCut(h("span", { class: "github-pull-freshness mb-refreshing-muted" }));
@@ -538,22 +558,23 @@ export function pageHeaderParts() {
     h("span", { class: "github-pull-freshness-slot" }, [line, sizer]),
   ]);
   const details = h("span", { class: "github-pull-meta-details" });
-  const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);
+  const primary = h("span", { class: "github-pull-meta-primary" }, [details]);
+  const lead = h("span", { class: "github-pull-meta-lead" }, [primary, note]);
   const list = h("div", { class: "github-pull-label-list" });
   return {
     header: h("div", { class: "github-pull-header page-header page-reading-column" }),
-    opened: h("div", { class: "github-pull-opened page-header-line inline-text-row" }),
     meta: {
       row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),
       lead,
+      primary,
       details,
       note,
       sep,
       line,
       sizer,
     },
-    branches: h("div", { class: "github-pull-branches page-header-line" }),
     labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },
+    branches: h("div", { class: "github-pull-branches page-header-line" }),
     status: h("div", { class: "github-pull-status page-header-line" }),
     size: h("div", { class: "github-pull-size page-header-line page-header-size" }),
     summary: h("div", { class: "github-pull-summary metabrowser-diff-host page-header-line" }),
@@ -580,17 +601,23 @@ export function showNote(meta, text, { sized, after }) {
 }
 
 /**
- * Ages line with trailing non-wrapping links.
+ * Quiet ages span and optional trailing non-wrapping links span (such as the comment tally)
+ * rendered inside `.github-pull-meta-primary`. Keeping them as sibling spans lets the ages
+ * ellipsize first on narrow panes while trailing links stay whole beside the author sentence.
  *
  * @param {Array<Node | string>} ages
  * @param {Array<Node | string>} [links]
- * @returns {HTMLElement}
+ * @returns {HTMLElement[]}
  */
 export function agesLine(ages, links = []) {
-  return h("div", { class: "github-pull-quiet inline-text-anchor" }, [
-    h("span", { class: "github-pull-ages" }, ages),
-    ...(links.length === 0 ? [] : [h("span", { class: "github-pull-ages-links" }, links)]),
-  ]);
+  return [
+    ...(ages.length === 0
+      ? []
+      : [h("span", { class: "github-pull-quiet github-pull-ages" }, ages)]),
+    ...(links.length === 0
+      ? []
+      : [h("span", { class: "github-pull-quiet github-pull-ages-links" }, links)]),
+  ];
 }
 
 /**

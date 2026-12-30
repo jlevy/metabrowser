@@ -611,9 +611,9 @@ export function createCommentTallyElement(count, options = {}) {
 }
 
 /**
- * Create the interactive `[💬 N comments]` conversation anchor used in `OpenedRow` on both
- * `/issue/<N>` and `/pull/<N>` detail page headers (`density: "detail"`, always visible
- * including `[💬 0 comments]`).
+ * Create the interactive `[💬 N comments]` conversation anchor used in Tier 2
+ * (`.github-pull-meta`) on both `/issue/<N>` and `/pull/<N>` detail page headers
+ * (`density: "detail"`, always visible including `[💬 0 comments]`).
  *
  * @param {number} count
  * @param {{

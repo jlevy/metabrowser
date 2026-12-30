@@ -232,11 +232,11 @@ try {
   const header = "a pull request's header";
   await role(header, "page title", ".github-pull-header .github-pull-title-text");
   await role(header, "reading text", ".github-pull-header .github-pull-action");
-  await role(header, "reading text", ".github-pull-opened .github-pull-age");
+  await role(header, "reading text", ".github-pull-meta .github-pull-age");
   await role(header, "control", ".github-pull-header .github-pull-state");
   await role(header, "control", ".github-pull-label");
   await role(header, "label", "#preview-pane .tab-bar .tab-btn");
-  await accompanies(header, ".github-pull-opened .github-pull-quiet", ".github-pull-action");
+  await accompanies(header, ".github-pull-meta .github-pull-quiet", ".github-pull-action");
   await waitFor(
     "/^(Refreshed|Last fetched) /.test(document.querySelector('#nav-refresh')?.getAttribute('aria-description') ?? '')",
   );

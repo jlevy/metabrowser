@@ -1013,8 +1013,8 @@ const settle = async () => {
     const handle = issuePageMod.mountIssuePage(host, { number: 42 }, mb);
     await handle.ready;
     await settle();
-    const openedRow = host.querySelector(".github-pull-opened");
-    const headerTally = openedRow.querySelector(".github-comment-count");
+    const metaRow = host.querySelector(".github-pull-meta");
+    const headerTally = metaRow.querySelector(".github-comment-count");
     const stateRowText = textOf(host.querySelector(".github-pull-meta-details"));
     const stickySub = host.querySelector(".github-sticky-subtitle");
     const stickyTally = stickySub.querySelector(".github-comment-count");
@@ -1143,10 +1143,14 @@ const settle = async () => {
       mb,
     );
     await settle();
-    const openedRow = host.querySelector(".github-pull-opened");
-    const linksSpan = openedRow.querySelector(".github-pull-ages-links");
+    const metaRow = host.querySelector(".github-pull-meta");
+    const linksSpan = metaRow.querySelector(".github-pull-ages-links");
     const headerTally = linksSpan.querySelector(".github-comment-count");
     const linkTexts = linksSpan.childNodes.filter((n) => n instanceof FakeElement).map(textOf);
+    const branchesRow = host.querySelector(".github-pull-branches");
+    const browseControlText = [...branchesRow.querySelectorAll("a, button")]
+      .map(textOf)
+      .find((t) => t === "Browse code") ?? null;
     const stickySub = host.querySelector(".github-sticky-subtitle");
     const stickyTally = stickySub.querySelector(".github-comment-count");
     const convTab = host.querySelectorAll("a").find((b) => b.getAttribute("href") === "/pull/77");
@@ -1172,6 +1176,7 @@ const settle = async () => {
       headerTip: headerTally.getAttribute("data-tip-text"),
       headerAriaLabel: headerTally.getAttribute("aria-label"),
       linkOrder: linkTexts,
+      browseControlText,
       convTabCount,
       stickyHidden: stickySub.hidden,
       stickyText: stickyTally ? textOf(stickyTally) : null,
@@ -1277,8 +1282,8 @@ const settle = async () => {
     assert out["pull0"]["headerSvg"] is True
     assert out["pull0"]["stickyHidden"] is True
     assert out["pull0"]["stickyText"] is None
-    assert out["pull0"]["linkOrder"][0] == "0 comments"
-    assert out["pull0"]["linkOrder"][1] == "Browse code"
+    assert out["pull0"]["linkOrder"] == ["0 comments"]
+    assert out["pull0"]["browseControlText"] == "Browse code"
 
     # PR with 2 issue comments, 2 inline review comments, 1 empty review, 1 summary review -> 5 comments + breakdown!
     assert out["pull5FromChanges"]["headerText"] == "5 comments"
@@ -1292,7 +1297,8 @@ const settle = async () => {
         out["pull5FromChanges"]["headerAriaLabel"]
         == "5 comments (2 conversation, 2 inline review, 1 review summary)"
     )
-    assert out["pull5FromChanges"]["linkOrder"] == ["5 comments", "Browse code"]
+    assert out["pull5FromChanges"]["linkOrder"] == ["5 comments"]
+    assert out["pull5FromChanges"]["browseControlText"] == "Browse code"
     assert out["pull5FromChanges"]["stickyHidden"] is False
     assert out["pull5FromChanges"]["stickyText"] == "5"
     assert out["pull5FromChanges"]["stickySvg"] is True

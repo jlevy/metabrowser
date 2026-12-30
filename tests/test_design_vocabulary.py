@@ -1173,7 +1173,7 @@ def test_each_context_assigns_its_chip_kind() -> None:
     # pull request's page draws them; a Pulls row names no branches.
     for name in ("pull-page.js",):
         source = (REPO_ROOT / BUILTIN_PLUGINS / "github" / name).read_text(encoding="utf-8")
-        calls = re.findall(r"mb\.mergeRefs\((.*?)\n\s*\),?\n", source, re.S)
+        calls = re.findall(r"mb\.mergeRefs\((.*?)\n\s*\)[,;]?\n", source, re.S)
         assert len(calls) == 1, f"{name} draws one merge"
         options = calls[0].rsplit("{", 1)[1]
         assert 'kind: "remote"' in options, f"{name}'s branches are remote"
@@ -1322,7 +1322,6 @@ _PAGE_HEADER_LINES = (
     "git-commit-ages",
     "github-pull-meta",
     "github-pull-branches",
-    "github-pull-opened",
     "github-pull-status",
 )
 
@@ -1369,10 +1368,9 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     assert diff[".metabrowser-diff-host .diff-summary"]["font-size"] == "var(--body-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     assert github[".github-pull-summary-pending"]["font-size"] == "var(--body-font-size)"
-    # The rows of ages' quiet text is muted at its line's size, the body's, as quiet text is
-    # everywhere on the page (mb-ctlu), so the row restates no size.
+    # Quiet text on the page is muted at its line's size, the body's, so ages restate no size.
     assert github[".github-pull-quiet"]["font-size"] == "var(--body-font-size)"
-    assert "font-size" not in github[".github-pull-opened > .github-pull-quiet"]
+    assert "font-size" not in github[".github-pull-meta-primary > .github-pull-ages"]
     line = re.compile(r"\.(" + "|".join(_PAGE_HEADER_LINES) + r")(?![\w-])")
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
@@ -1398,12 +1396,13 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     for row in (
         "github-pull-meta",
         "github-pull-branches",
-        "github-pull-opened",
         "github-pull-status",
         "github-pull-summary metabrowser-diff-host",
     ):
         assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', ui), row
-    assert 'class: "github-pull-labels"' in ui, "the labels row is a row of chips"
+    assert 'class: "github-pull-labels"' in ui, (
+        "Tier 3 is a unified wrapping row of badges and labels"
+    )
     # A native stack's page is a pull request's header for the whole stack ("The Stack
     # Page"): it builds its header and the lines it shares with a pull request's page with
     # the pull request page's builders (`pageHeaderParts` and its neighbours in
@@ -1783,7 +1782,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".tree-container-badge"): "a tree row's leading letter, its slot's glyph",
     ("agents/agent-log.css", ".log-event-kind"): "a badge",
     ("folder/pulse.css", ".repo-pulse-topic"): "a topic tag",
-    ("github/styles.css", ".github-pull-labels"): "a row of label chips",
+    ("github/styles.css", ".github-pull-labels"): "a unified row of status badges and label chips",
     ("github/styles.css", ".github-pull-label"): "a label chip",
     ("github/styles.css", ".github-pull-required"): "a compact tag",
     ("github/styles.css", ".github-pull-stacks"): "the stack chip's slot",

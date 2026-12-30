@@ -511,21 +511,19 @@ async function run() {
       ? "title"
       : node.classes.has("github-pull-stack-members-row")
         ? "members"
-        : node.classes.has("github-pull-opened")
-          ? "opened"
-          : node.classes.has("github-pull-meta")
-            ? "meta"
-            : node.classes.has("github-pull-branches")
-              ? "merge"
-              : node.classes.has("github-pull-labels")
-                ? "labels"
-                : node.classes.has("github-pull-status")
-                  ? "status"
-                  : node.classes.has("github-pull-size")
-                    ? "size"
-                    : node.classes.has("github-pull-summary")
-                      ? "summary"
-                      : node.tag;
+        : node.classes.has("github-pull-meta")
+          ? "meta"
+          : node.classes.has("github-pull-branches")
+            ? "merge"
+            : node.classes.has("github-pull-labels")
+              ? "labels"
+              : node.classes.has("github-pull-status")
+                ? "status"
+                : node.classes.has("github-pull-size")
+                  ? "size"
+                  : node.classes.has("github-pull-summary")
+                    ? "summary"
+                    : node.tag;
   const holds = (node) =>
     node.querySelector(".tally-pending") !== null ? "(pending)" : node.textContent;
   const rowsOf = (shown) =>
@@ -547,8 +545,14 @@ async function run() {
           };
         }
         if (name === "labels") {
+          const tally = node.querySelector(".github-pull-stack-tally");
           return {
-            labels: node.querySelectorAll(".github-pull-label").map((chip) => chip.textContent),
+            labels: [
+              ...(tally?.querySelectorAll(".github-pull-badge") ?? []).map(
+                (badge) => badge.textContent,
+              ),
+              ...node.querySelectorAll(".github-pull-label").map((chip) => chip.textContent),
+            ],
           };
         }
         return name === "title" ? name : { [name]: holds(node) };
@@ -888,10 +892,10 @@ async function run() {
   report.failed = failed;
 
   // Two more stacks' headers, from first paint to the answer, the Pulls tab having read the
-  // repository's stacks again: 75, whose members the Pulls tab knows carry no labels, has no
-  // labels row from first paint, and its answer, which says none, moves nothing; and 76,
-  // which the Pulls tab does not know, holds its members row from first paint, its toggle out
-  // of sight and empty, and its answer fills it.
+  // repository's stacks again: 75, whose members carry no GitHub labels, still holds its
+  // unified badges & labels row (`labels`) from first paint for its state tally badges, so its
+  // answer lands in the exact same rows; and 76, which the Pulls tab does not know, holds its
+  // members row from first paint, its toggle out of sight and empty, and its answer fills it.
   const pullsAgain = stacks.watchStacks(() => {});
   await settle();
   otherAnswers.set(75, { ...stack(revision(1)), number: 75, labels: [], guide: null });
@@ -917,7 +921,10 @@ async function run() {
     mounted.dispose?.();
   }
   pullsAgain.dispose();
-  assert.ok(!names(others[75].first_paint).includes("labels"), "75 has no labels row");
+  assert.ok(
+    names(others[75].first_paint).includes("labels"),
+    "75 holds unified badges & labels row",
+  );
   assert.ok(names(others[76].first_paint).includes("members"), "76 holds its members row");
   report.cold_without_labels = others[75];
   report.unknown_stack = others[76];

@@ -626,17 +626,20 @@ async function runDomMountChecks(issuePage, sdkMb) {
     counterpartCold,
     "loaded header paint must keep counterpartCorner mounted without detaching it",
   );
-  // Loaded issue header places `.github-pull-labels` directly below `.github-pull-opened`
-  // and above `.github-pull-meta` (author/state row), using standard 20px `.github-pull-label`.
+  // Loaded issue header follows the 5-tier priority order:
+  // Title -> Who & when + comments (`.github-pull-meta`) -> Unified badges & labels (`.github-pull-labels`).
   const headerClasses = headerEl.children.map((el) => el.className);
-  const openedIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-opened"));
-  const labelsIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-labels"));
+  const titleIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-title-row"));
   const metaIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-meta"));
+  const labelsIdx = headerClasses.findIndex((c) => c.split(/\s+/).includes("github-pull-labels"));
   assert.ok(
-    openedIdx >= 0 && labelsIdx === openedIdx + 1 && metaIdx > labelsIdx,
-    `expected opened -> labels -> meta order on issue header, got ${JSON.stringify(headerClasses)}`,
+    titleIdx === 0 && metaIdx === 1 && labelsIdx === 2,
+    `expected title -> meta -> labels order on issue header, got ${JSON.stringify(headerClasses)}`,
   );
-  const headerLabelChip = headerEl.querySelector(".github-pull-label");
+  const labelsRowEl = headerEl.querySelector(".github-pull-labels");
+  const issueStateChip = labelsRowEl?.querySelector(".github-issue-badge");
+  const headerLabelChip = labelsRowEl?.querySelector(".github-pull-label");
+  assert.ok(issueStateChip, "issue state badge must live inside unified .github-pull-labels row");
   assert.ok(
     headerLabelChip && !headerLabelChip.classList.contains("github-pull-label-compact"),
     "issue detail header labels must use standard .github-pull-label (not compact)",
@@ -718,13 +721,18 @@ async function runDomMountChecks(issuePage, sdkMb) {
   handle.dispose();
   assert.equal(diagramDisposed, totalCreated, "dispose must clean up all Mermaid diagrams");
 
-  // An issue with no labels omits `.github-pull-labels` from `.github-pull-header`.
+  // An issue with no GitHub labels still renders `.github-pull-labels` holding its state
+  // badge (and issue-type badge when present) so the badges & labels row never collapses.
   {
     const noLabelsEnv = {
       ...SAMPLE_ENVELOPE,
       record: {
         ...SAMPLE_ENVELOPE.record,
-        issue: { ...SAMPLE_ENVELOPE.record.issue, labels: [] },
+        issue: {
+          ...SAMPLE_ENVELOPE.record.issue,
+          issue_type: { name: "Feature", color: "blue", description: "New capability" },
+          labels: [],
+        },
       },
     };
     timers.clear();
@@ -741,11 +749,23 @@ async function runDomMountChecks(issuePage, sdkMb) {
     const noLabelsBox = new MiniNode("div");
     const noLabelsHandle = issuePage.mountIssuePage(noLabelsBox, { number: 42 }, mb);
     await noLabelsHandle.ready;
-    assert.equal(
-      noLabelsBox.querySelector(".github-pull-header .github-pull-labels"),
-      null,
-      "unlabelled issue header must omit .github-pull-labels",
+    const unifiedRow = noLabelsBox
+      .querySelector(".github-pull-header")
+      ?.querySelector(".github-pull-labels");
+    assert.ok(
+      unifiedRow,
+      "unlabelled issue header keeps .github-pull-labels for state/type badges",
     );
+    assert.ok(
+      unifiedRow.querySelector(".github-issue-badge"),
+      "unified row holds issue state badge",
+    );
+    const typeBadge = unifiedRow.querySelector(".github-issue-type-badge");
+    assert.ok(
+      typeBadge && typeBadge.textContent === "Feature",
+      "unified row holds issue type badge",
+    );
+    assert.equal(unifiedRow.querySelector(".github-pull-label"), null, "no label chips when empty");
     noLabelsHandle.dispose();
   }
 

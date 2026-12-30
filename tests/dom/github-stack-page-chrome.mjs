@@ -442,7 +442,7 @@ try {
       const probe = document.createElement("span");
       probe.className = "file-header-badge github-pull-badge github-pull-state";
       probe.dataset.state = badge.dataset.state;
-      page.querySelector(".github-pull-opened").append(probe);
+      page.querySelector(".github-pull-labels").append(probe);
       const ink = getComputedStyle(probe).color;
       probe.remove();
       return { state: badge.dataset.state, text: badge.textContent, ink: getComputedStyle(badge).color, pullInk: ink };
@@ -590,7 +590,7 @@ try {
       copy.remove();
       return r(width);
     };
-    const row = page.querySelector(".github-pull-opened");
+    const row = page.querySelector(".github-pull-labels");
     const tally = row.querySelector(".github-pull-stack-tally");
     const badges = [...tally.querySelectorAll(".github-pull-badge")].map((badge) => {
       const style = getComputedStyle(badge);
