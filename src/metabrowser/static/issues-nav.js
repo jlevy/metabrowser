@@ -94,6 +94,8 @@
    *   pageFor(number: number): unknown,
    *   schedulePrefetch(callback: () => void): unknown,
    *   cancelPrefetch(handle: unknown): void,
+   *   pauseForNavigation?(reason: string): void,
+   *   prefetchList?(): void,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    *   onDisabled?: () => void,
@@ -147,6 +149,7 @@
           return;
         }
         try {
+          deps.prefetchList?.();
           const view = await deps.loadView(KIND);
           if (!view) {
             throw new Error("no plugin renders the list of issues");
@@ -168,8 +171,10 @@
                 operationalStatus: deps.operationalStatus?.() ?? null,
                 refreshParts: deps.refreshParts?.() ?? null,
                 scrollRoot: deps.scrollRoot(),
-                open: (/** @type {{number: number, replace?: boolean}} */ route) =>
-                  deps.openIssue(route),
+                open: (/** @type {{number: number, replace?: boolean}} */ route) => {
+                  deps.pauseForNavigation?.("nav:issues:open");
+                  return deps.openIssue(route);
+                },
                 pageFor: (/** @type {number} */ number) => deps.pageFor(number),
                 onPageChange: (listener) => deps.routes.onPageChange(listener),
                 filterChanged,
@@ -214,6 +219,7 @@
         return;
       }
       shown = true;
+      deps.pauseForNavigation?.("nav:issues");
       if (handle === null) {
         void ensureMounted();
       } else {
@@ -493,6 +499,19 @@
       if (!routes || !sdk) {
         return;
       }
+      const warmup = /** @type {{
+        registerWarmup?: (
+          tier: "T1" | "T2" | "T3",
+          id: string,
+          fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+          options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+        ) => () => void,
+        pauseForNavigation?: (reason?: string) => number,
+      } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
+      /** @param {string} reason */
+      const pauseWarmup = (reason) => {
+        warmup?.pauseForNavigation?.(reason);
+      };
       const nav = createIssuesNav({
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
@@ -523,8 +542,21 @@
             console.error("metabrowser issues tab: the issue could not open", error);
           }),
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
-        schedulePrefetch: (callback) =>
-          sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+        pauseForNavigation: pauseWarmup,
+        prefetchList: () => sdk.objects?.prefetchList?.(),
+        schedulePrefetch: (callback) => {
+          const run = () => {
+            sdk.objects?.prefetchList?.();
+            callback();
+          };
+          if (typeof warmup?.registerWarmup === "function") {
+            return warmup.registerWarmup("T1", "nav:issues", () => run(), {
+              scope: "nav:issues",
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            });
+          }
+          return sdk.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
           const said = document.createElement("p");
@@ -550,6 +582,19 @@
       const container = document.getElementById("tab-issues");
       listening = new AbortController();
       const { signal } = listening;
+      const tabTrigger = document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]');
+      tabTrigger?.addEventListener(
+        "pointerdown",
+        () => {
+          pauseWarmup("nav:issues");
+          sdk.objects?.prefetchList?.();
+        },
+        { passive: true, signal },
+      );
+      tabTrigger?.addEventListener("click", () => pauseWarmup("nav:issues"), {
+        passive: true,
+        signal,
+      });
       container?.addEventListener(
         "focusin",
         (event) => {

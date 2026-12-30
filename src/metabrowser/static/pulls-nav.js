@@ -114,6 +114,8 @@
    *   stackFor?(number: number): unknown,
    *   schedulePrefetch(callback: () => void): unknown,
    *   cancelPrefetch(handle: unknown): void,
+   *   pauseForNavigation?(reason: string): void,
+   *   prefetchList?(): void,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    * }} deps
@@ -157,6 +159,7 @@
           return;
         }
         try {
+          deps.prefetchList?.();
           const view = await deps.loadView(KIND);
           if (!view) {
             throw new Error("no plugin renders the list of pull requests");
@@ -188,7 +191,10 @@
                 scrollRoot: deps.scrollRoot(),
                 open: (
                   /** @type {{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}} */ route,
-                ) => deps.openPull(route),
+                ) => {
+                  deps.pauseForNavigation?.("nav:pulls:open");
+                  return deps.openPull(route);
+                },
                 // A changed file's row links to its address through the route's encoder, and
                 // has no link where the path cannot be one.
                 fileHref: (/** @type {number} */ number, /** @type {string} */ path) => {
@@ -265,6 +271,7 @@
 
     function onShow() {
       shown = true;
+      deps.pauseForNavigation?.("nav:pulls");
       if (handle === null) {
         void ensureMounted();
       } else {
@@ -820,6 +827,19 @@
       if (!routes) {
         return;
       }
+      const warmup = /** @type {{
+        registerWarmup?: (
+          tier: "T1" | "T2" | "T3",
+          id: string,
+          fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+          options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+        ) => () => void,
+        pauseForNavigation?: (reason?: string) => number,
+      } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
+      /** @param {string} reason */
+      const pauseWarmup = (reason) => {
+        warmup?.pauseForNavigation?.(reason);
+      };
       const nav = createPullsNav({
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
@@ -851,8 +871,21 @@
         // The page host the shell made, which pull-route.js keeps for what sits beside the pane.
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
         stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
-        schedulePrefetch: (callback) =>
-          sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+        pauseForNavigation: pauseWarmup,
+        prefetchList: () => sdk.objects?.prefetchList?.(),
+        schedulePrefetch: (callback) => {
+          const run = () => {
+            sdk.objects?.prefetchList?.();
+            callback();
+          };
+          if (typeof warmup?.registerWarmup === "function") {
+            return warmup.registerWarmup("T1", "nav:pulls", () => run(), {
+              scope: "nav:pulls",
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            });
+          }
+          return sdk.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
           const said = document.createElement("p");
@@ -868,6 +901,19 @@
       const container = document.getElementById("tab-pulls");
       listening = new AbortController();
       const { signal } = listening;
+      const tabTrigger = document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]');
+      tabTrigger?.addEventListener(
+        "pointerdown",
+        () => {
+          pauseWarmup("nav:pulls");
+          sdk.objects?.prefetchList?.();
+        },
+        { passive: true, signal },
+      );
+      tabTrigger?.addEventListener("click", () => pauseWarmup("nav:pulls"), {
+        passive: true,
+        signal,
+      });
       container?.addEventListener(
         "focusin",
         (event) => {

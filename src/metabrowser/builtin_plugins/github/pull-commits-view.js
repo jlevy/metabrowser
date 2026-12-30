@@ -55,6 +55,212 @@ const DAY_FORMATTERS = new Map();
 /** @type {Map<string, Element>} */
 const PULSE_SVG_CACHE = new Map();
 
+const PULL_COMMITS_CACHE_MAX = 16;
+
+/**
+ * @typedef {{
+ *   envelope: PullCommitsEnvelope,
+ *   etag: string,
+ *   fetchedAt: number,
+ * }} CachedPullCommits
+ */
+
+/** @type {Map<string, CachedPullCommits>} */
+export const pullCommitsCache = new Map();
+/** @type {WeakMap<object, Map<string, CachedPullCommits>>} */
+const commitsCacheBySdk = new WeakMap();
+/** @type {Map<string, {promise: Promise<PullCommitsEnvelope | null>, controller: AbortController, askers: number, generation: number}>} */
+const inflightCommitsPrefetch = new Map();
+let commitsCacheGeneration = 0;
+
+/**
+ * Resolve the bounded commits cache map for *mb* (scoped per SDK instance so independent
+ * browserless tests never share cached envelopes, while the browser singleton `window.metabrowser`
+ * shares one cache across T3 warmups and view mounts).
+ *
+ * @param {object | null | undefined} [mb]
+ * @returns {Map<string, CachedPullCommits>}
+ */
+function commitsMapFor(mb) {
+  if (!mb || typeof mb !== "object") {
+    return pullCommitsCache;
+  }
+  if (typeof window !== "undefined" && mb === window.metabrowser) {
+    return pullCommitsCache;
+  }
+  let map = commitsCacheBySdk.get(mb);
+  if (map === undefined) {
+    map = new Map();
+    commitsCacheBySdk.set(mb, map);
+  }
+  return map;
+}
+
+/** @param {number} number @param {string | null | undefined} [headSha] */
+function pullCommitsCacheKey(number, headSha = "") {
+  const sha = typeof headSha === "string" ? headSha.trim().toLowerCase() : "";
+  return `${number}:${sha}`;
+}
+
+/** @param {Map<string, CachedPullCommits>} cache @param {string} key @param {CachedPullCommits} value */
+function rememberPullCommits(cache, key, value) {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, value);
+  while (cache.size > PULL_COMMITS_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    cache.delete(oldest);
+  }
+}
+
+/**
+ * Look up a cached commits envelope for PR *number* (matching *headSha* when given).
+ *
+ * @param {Map<string, CachedPullCommits>} cache
+ * @param {number} number
+ * @param {string | null | undefined} [headSha]
+ * @returns {CachedPullCommits | null}
+ */
+function lookupPullCommits(cache, number, headSha = "") {
+  const sha = typeof headSha === "string" ? headSha.trim().toLowerCase() : "";
+  const exactKey = pullCommitsCacheKey(number, sha);
+  const exact = cache.get(exactKey);
+  if (exact !== undefined) {
+    cache.delete(exactKey);
+    cache.set(exactKey, exact);
+    return exact;
+  }
+  if (sha === "") {
+    const prefix = `${number}:`;
+    for (const [k, v] of cache) {
+      if (k.startsWith(prefix)) {
+        cache.delete(k);
+        cache.set(k, v);
+        return v;
+      }
+    }
+    return null;
+  }
+  const fallbackKey = `${number}:`;
+  const fallback = cache.get(fallbackKey);
+  if (
+    fallback !== undefined &&
+    (!fallback.envelope.head || fallback.envelope.head.toLowerCase() === sha)
+  ) {
+    cache.delete(fallbackKey);
+    cache.set(fallbackKey, fallback);
+    return fallback;
+  }
+  return null;
+}
+
+/** Evict every cached commits entry for PR *number* (used on explicit `reload()`). @param {Map<string, CachedPullCommits>} cache @param {number} number */
+function evictPullCommitsFor(cache, number) {
+  const prefix = `${number}:`;
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+    }
+  }
+}
+
+/** Clear the commits cache for *mb* (or the default singleton cache when omitted). @param {object | null | undefined} [mb] */
+export function clearPullCommitsCache(mb = undefined) {
+  commitsCacheGeneration += 1;
+  pullCommitsCache.clear();
+  if (mb && typeof mb === "object") {
+    commitsCacheBySdk.get(mb)?.clear();
+  }
+}
+
+/**
+ * Single-flight T3 warmer for `GET /api/plugin/github/pull-commits?number=<n>` so clicking
+ * a PR's `Commits` tab renders immediately from `pullCommitsCache` with 0 fetches.
+ *
+ * @param {number} number
+ * @param {string | null | undefined} [headSha]
+ * @param {AbortSignal} [signal]
+ * @param {Partial<MetabrowserPublicSdk> | null | undefined} [mb]
+ * @returns {Promise<PullCommitsEnvelope | null>}
+ */
+export function prefetchPullCommits(number, headSha = "", signal = undefined, mb = undefined) {
+  if (!Number.isSafeInteger(number) || number <= 0 || signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  const cache = commitsMapFor(mb);
+  const existing = lookupPullCommits(cache, number, headSha);
+  if (existing !== null && existing.envelope.state === "current" && !existing.envelope.refreshing) {
+    return Promise.resolve(existing.envelope);
+  }
+  const key = pullCommitsCacheKey(number, headSha);
+  const gen = commitsCacheGeneration;
+  const active = inflightCommitsPrefetch.get(key);
+  if (active !== undefined && active.generation === gen && !active.controller.signal.aborted) {
+    active.askers += 1;
+    const detach = () => {
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    return active.promise.finally(() => {
+      signal?.removeEventListener("abort", detach);
+    });
+  }
+
+  const controller = new AbortController();
+  const entry = {
+    promise: /** @type {Promise<PullCommitsEnvelope | null>} */ (Promise.resolve(null)),
+    controller,
+    askers: 1,
+    generation: gen,
+  };
+  const detach = () => {
+    entry.askers -= 1;
+    if (entry.askers <= 0) {
+      controller.abort();
+    }
+  };
+  signal?.addEventListener("abort", detach, { once: true });
+
+  entry.promise = (async () => {
+    try {
+      const response = await fetch(
+        `${PULL_COMMITS_ROUTE}?number=${encodeURIComponent(String(number))}`,
+        { method: "GET", cache: "no-store", signal: controller.signal },
+      );
+      if (!response.ok || controller.signal.aborted || gen !== commitsCacheGeneration) {
+        return null;
+      }
+      const body = /** @type {PullCommitsEnvelope | null} */ (
+        await response.json().catch(() => null)
+      );
+      if (!body || typeof body !== "object" || gen !== commitsCacheGeneration) {
+        return null;
+      }
+      const etag = response.headers.get("etag") ?? "";
+      const storeKey = pullCommitsCacheKey(number, headSha || body.head || "");
+      rememberPullCommits(cache, storeKey, { envelope: body, etag, fetchedAt: Date.now() });
+      return body;
+    } catch {
+      return null;
+    } finally {
+      signal?.removeEventListener("abort", detach);
+      if (inflightCommitsPrefetch.get(key) === entry) {
+        inflightCommitsPrefetch.delete(key);
+      }
+    }
+  })();
+
+  inflightCommitsPrefetch.set(key, entry);
+  return entry.promise;
+}
+
 /**
  * @typedef {{key: string, value: string}} CommitTrailerWire
  * @typedef {{
@@ -602,6 +808,7 @@ function commitRowSignature(commit, checks) {
  *   onOpenAllChanges?: () => void,
  *   getPullRoutes?: () => {image_route?: string, rendered_route?: string} | null,
  *   changesDrawing?: Record<string, unknown>,
+ *   headSha?: string,
  *   locale?: string,
  *   timeZone?: string,
  * }} options
@@ -618,12 +825,17 @@ function commitRowSignature(commit, checks) {
  */
 export function mountPullCommitsView(host, options) {
   const { number, mb } = options;
+  const cache = commitsMapFor(mb);
+  const unsubSavedCommits = mb?.savedGitHubData?.subscribe(() => {
+    clearPullCommitsCache(mb);
+  });
   const abort = new AbortController();
   options.signal?.addEventListener("abort", () => dispose(), { once: true });
 
+  const seededCommits = lookupPullCommits(cache, number, options.headSha ?? "");
   /** @type {PullCommitsEnvelope | null} */
-  let envelope = null;
-  let etag = "";
+  let envelope = seededCommits?.envelope ?? null;
+  let etag = seededCommits?.etag ?? "";
   let selectedSha = (options.initialCommitSha ?? "").trim().toLowerCase();
   let refreshAsked = false;
   // What the last request failed at, and what the reader's Retry does about it.
@@ -1469,6 +1681,15 @@ export function mountPullCommitsView(host, options) {
       // Clear cached ETag so the next conditional GET never matches a pre-refresh response.
       etag = "";
       envelope = /** @type {PullCommitsEnvelope} */ (answer.body.commits);
+      rememberPullCommits(
+        cache,
+        pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
+        {
+          envelope,
+          etag,
+          fetchedAt: Date.now(),
+        },
+      );
       unanswered = 0;
     } else {
       failed = {
@@ -1497,6 +1718,15 @@ export function mountPullCommitsView(host, options) {
     if (answer?.status === 200) {
       etag = answer.etag;
       envelope = /** @type {PullCommitsEnvelope} */ (answer.body);
+      rememberPullCommits(
+        cache,
+        pullCommitsCacheKey(number, options.headSha || envelope.head || ""),
+        {
+          envelope,
+          etag,
+          fetchedAt: Date.now(),
+        },
+      );
     }
     if (answer?.status === 200 || answer?.status === 304) {
       unanswered = 0;
@@ -1542,6 +1772,7 @@ export function mountPullCommitsView(host, options) {
     refreshAsked = false;
     etag = "";
     polls = 0;
+    evictPullCommitsFor(cache, number);
     return fetchCommits();
   }
 
@@ -1594,11 +1825,16 @@ export function mountPullCommitsView(host, options) {
     sent = null;
     disposeCommitDiff();
     listRowCache.clear();
+    unsubSavedCommits?.();
     abort.abort();
   }
 
   paint();
-  void fetchCommits();
+  if (envelope !== null && envelope.state === "current" && !envelope.refreshing) {
+    resolveSettled();
+  } else {
+    void fetchCommits();
+  }
 
   return {
     showCommit(sha) {

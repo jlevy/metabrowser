@@ -131,6 +131,79 @@ const PREFETCH_ROUTE = "/api/plugin/github/pulls-prefetch";
 // pull requests a reader most often opens next. With the two neighbours that is seven, under
 // the server's eight record refreshes a scan, so one scan's changes do not crowd them out.
 export const PREFETCH_TOP_ROWS = 5;
+const TOP_STACKS_WARM_COUNT = 3;
+const ROW_HOVER_PREFETCH_MS = 60;
+
+/**
+ * @param {unknown} sdk
+ * @returns {{
+ *   registerWarmup?: (
+ *     tier: "T1" | "T2" | "T3",
+ *     id: string,
+ *     fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+ *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+ *   ) => () => void,
+ *   pauseForNavigation?: (reason?: string) => number,
+ *   cancelScope?: (scope: string) => void,
+ *   isPaused?: () => boolean,
+ * } | null}
+ */
+function warmupOf(sdk) {
+  const api = /** @type {any} */ (sdk)?.warmup;
+  return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * Whether Overview's primary projections (`git-pulse` + `updates`) have already settled so
+ * hidden Pulls startup need not wait for `metabrowser:overview-primary-settled`.
+ *
+ * @param {MetabrowserObjectsApi | null | undefined} store
+ */
+export function isOverviewPrimarySettled(store) {
+  if (!store || typeof store.peekProjection !== "function") {
+    return false;
+  }
+  const pulseSnap = store.peekProjection({
+    name: "git-pulse",
+    params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+  });
+  if (!pulseSnap || typeof pulseSnap !== "object") {
+    return false;
+  }
+  const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+  if (pulseRec.is_repo === false) {
+    return true;
+  }
+  const progress =
+    pulseRec.progress && typeof pulseRec.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
+      : null;
+  if (progress?.state !== "ready") {
+    return false;
+  }
+  const updatesSnap = store.peekProjection({
+    name: "updates",
+    params: { window: "30d", scope: "default" },
+  });
+  return Boolean(updatesSnap && typeof updatesSnap === "object");
+}
+
+/**
+ * Only defer hidden Pulls startup on the Overview route (`/view/` or `/view`) when Overview's
+ * primary projections have not settled yet; non-Overview routes start immediately under T1.
+ *
+ * @param {string} pathname
+ * @param {boolean} shown
+ * @param {boolean} refreshAhead
+ * @param {MetabrowserObjectsApi | null | undefined} store
+ */
+export function shouldDeferHiddenPullsStart(pathname, shown, refreshAhead, store) {
+  if (shown || !refreshAhead) {
+    return false;
+  }
+  const isOverviewRoute = pathname === "/view/" || pathname === "/view";
+  return isOverviewRoute && !isOverviewPrimarySettled(store);
+}
 // The changed-files lists a prefetch names, the server's MAX_PREFETCH_NUMBERS: the rows the
 // pointer or focus last rested on, the open row, its neighbours, then the rows in view.
 export const PREFETCH_FILES = 16;
@@ -994,6 +1067,8 @@ export function pinChanged(response) {
  *   listingFiles?(numbers: number[]): void,
  *   listedFiles?(numbers: number[], idle: boolean): void,
  *   statusScan?(scan: unknown, endedAt: unknown): void,
+ *   isWarmupPaused?(): boolean,
+ *   scheduleBackgroundCores?(callback: (signal?: AbortSignal) => void | Promise<unknown>): () => void,
  * }} PullsDependencies
  */
 
@@ -1314,6 +1389,8 @@ export function createPullsController(deps, options = {}) {
   let warmRetryDelay = CORE_BUSY_RETRY_MS;
   /** @type {unknown} */
   let warmTimer = null;
+  /** @type {(() => void) | null} */
+  let warmTimerCancel = null;
   /** @type {AbortController | null} */
   let warmRead = null;
   // Counts describe the repository, so switching filters keeps the last accepted tallies.
@@ -1516,10 +1593,28 @@ export function createPullsController(deps, options = {}) {
     return !disposed && visible() && online() && (shown || warming);
   }
 
+  const isBackgroundPaused = () => deps.isWarmupPaused?.() === true;
+
+  function abortBackgroundCores() {
+    warmRead?.abort();
+    warmRead = null;
+    if (coreRequest !== null && coreRequest.demand.lane === "background") {
+      coreRequest.controller.abort();
+    }
+    if (coreWanted !== null && coreWanted.lane === "background") {
+      cancelCoreRetry();
+    }
+  }
+
   function cancelWarmTimer() {
     if (warmTimer !== null) {
       deps.cancel(warmTimer);
       warmTimer = null;
+    }
+    if (warmTimerCancel !== null) {
+      const cancel = warmTimerCancel;
+      warmTimerCancel = null;
+      cancel();
     }
   }
 
@@ -1533,7 +1628,32 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     // Coalesce rather than debounce: a fast catalog watch must not postpone warming forever.
-    if (warmTimer !== null) {
+    if (warmTimer !== null || warmTimerCancel !== null) {
+      return;
+    }
+    const hasVisibleWork = (shown || primeHeldCores) && visibleCoreAt < visibleCores.length;
+    if (!hasVisibleWork && typeof deps.scheduleBackgroundCores === "function") {
+      /** @type {() => void} */
+      let activeCancel = () => {};
+      activeCancel = deps.scheduleBackgroundCores((warmSignal) => {
+        if (warmTimerCancel === activeCancel) {
+          warmTimerCancel = null;
+        }
+        if (warmSignal?.aborted || isBackgroundPaused()) {
+          abortBackgroundCores();
+          queueCores();
+          return;
+        }
+        const onAbort = () => {
+          abortBackgroundCores();
+          queueCores();
+        };
+        warmSignal?.addEventListener("abort", onAbort, { once: true });
+        return Promise.resolve(pumpCores()).finally(() => {
+          warmSignal?.removeEventListener("abort", onAbort);
+        });
+      });
+      warmTimerCancel = activeCancel;
       return;
     }
     warmTimer = deps.schedule(() => {
@@ -1598,6 +1718,11 @@ export function createPullsController(deps, options = {}) {
   /** Read only the next batch of locally cataloged metadata; never extend the provider scan. */
   async function pumpCores() {
     if (!coreLive() || warmPaused || warmRead !== null || walkingTo !== null) {
+      return;
+    }
+    if (isBackgroundPaused()) {
+      abortBackgroundCores();
+      queueCores();
       return;
     }
     if (coreWanted !== null && !coreWanted.done && coreWanted.canRetry) {
@@ -1821,10 +1946,20 @@ export function createPullsController(deps, options = {}) {
           }
           continue;
         }
+        if (demand.lane === "background" && isBackgroundPaused()) {
+          coreSent = null;
+          queueCores();
+          break;
+        }
         const controller = new AbortController();
         coreRequest = { demand, controller };
         const response = await requestCoreWindow(demand, controller);
         coreRequest = null;
+        if (demand.lane === "background" && controller.signal.aborted && isBackgroundPaused()) {
+          coreSent = null;
+          queueCores();
+          break;
+        }
         const receipt =
           /** @type {{preparation?: string, ready_numbers?: number[], skipped_numbers?: number[], retry_numbers?: number[], retry_at?: string, failure?: {outcome?: string, reset_at?: string | null} | null} | null | undefined} */ (
             response?.body
@@ -2090,6 +2225,10 @@ export function createPullsController(deps, options = {}) {
     warmHoldUntil = 0;
     if (rows.length === 0) {
       clearCoreWindow();
+      queueCores();
+      return;
+    }
+    if (isBackgroundPaused()) {
       queueCores();
       return;
     }
@@ -3317,16 +3456,17 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (!live()) {
-      // Hidden, the tab warms the top pull request (`topPull`) and a pull request picked
+      // Hidden, the tab warms the top PRs (`PREFETCH_TOP_ROWS`) and a pull request picked
       // in Quick Search. Local comparison warming stays active offline.
       if (!disposed && visible() && warming) {
-        const top = topPull();
-        deps.warmComparisons([
-          ...new Set([...(top === null ? [] : [top]), ...(picked === null ? [] : [picked])]),
-        ]);
+        const order = grouping();
+        const topPulls = order.keys.filter((key) => key > 0).slice(0, PREFETCH_TOP_ROWS);
+        deps.warmComparisons([...new Set([...(picked === null ? [] : [picked]), ...topPulls])]);
       }
       return;
     }
+    const order = grouping();
+    const topPulls = order.keys.filter((key) => key > 0).slice(0, PREFETCH_TOP_ROWS);
     const identity = { source: list.envelope.source, reader: list.envelope.reader };
     const stacked =
       current === null
@@ -3345,6 +3485,7 @@ export function createPullsController(deps, options = {}) {
         ...restedRows.filter(listed),
         ...stacked,
         ...neighbours(),
+        ...(current === null ? topPulls : []),
       ]),
     ]);
   }
@@ -3646,9 +3787,11 @@ export function createPullsController(deps, options = {}) {
     const near = neighbours();
     const top = pulls.slice(0, PREFETCH_TOP_ROWS);
     // The open row's record is the page's own refresh; its files are the tree under its row.
-    const records = ahead
-      ? []
-      : [...new Set([...near, ...top])].filter((number) => number !== current);
+    // Hidden startup still warms the top PR records in the server cache (`local: true` keeps
+    // it strictly zero-GitHub-API-cost while hidden).
+    const records = [...new Set([...(ahead ? [] : near), ...top])].filter(
+      (number) => number !== current,
+    );
     const listed = (/** @type {number} */ number) => rowFor(number) !== undefined;
     // Read ahead, no row has been rested on or measured: the open row, then the tab's order.
     const own = ahead
@@ -6563,6 +6706,7 @@ export function mountPullsPanel(container, ctx, mb) {
           windowDisposed ||
           !panelShown ||
           document.visibilityState !== "visible" ||
+          warmupOf(mb)?.isPaused?.() === true ||
           view === undefined ||
           view.bottom <= view.top
         ) {
@@ -7189,6 +7333,20 @@ export function mountPullsPanel(container, ctx, mb) {
       // What the list's ask said of the scan of every open pull request's status, for the
       // rows' readiness (row-readiness.js).
       statusScan: (scan, endedAt) => rowReadiness?.scanned(scan, endedAt),
+      isWarmupPaused: () => warmupOf(mb)?.isPaused?.() === true,
+      scheduleBackgroundCores:
+        typeof warmupOf(mb)?.registerWarmup === "function"
+          ? (callback) =>
+              warmupOf(mb)?.registerWarmup?.(
+                "T3",
+                "pulls:core-walk",
+                ({ signal: warmSignal }) => callback(warmSignal),
+                {
+                  scope: "panel:pulls",
+                  timeoutMs: WARM_IDLE_TIMEOUT_MS,
+                },
+              ) ?? (() => {})
+          : undefined,
     },
     { filter: nav.filter, current: nav.current, checkout: nav.checkout === true },
   );
@@ -7200,11 +7358,13 @@ export function mountPullsPanel(container, ctx, mb) {
   // reader viewed last, and a warm is not one. Warming is idle work, so an SDK without
   // `whenIdle`, as a session's that drives the panel alone is, has none, as one without
   // `shortcuts` has no numbered controls below.
+  const panelWarmup = warmupOf(mb);
   warmer =
-    typeof mb.whenIdle !== "function"
+    typeof mb.whenIdle !== "function" && typeof panelWarmup?.registerWarmup !== "function"
       ? null
       : createComparisonWarmer({
           async read(number, readSignal) {
+            void mb.prefetchCounterpart?.(`/pull/${number}`)?.catch?.(() => {});
             let envelope = await controller.knownRecord(number);
             if (envelope === null) {
               const response = await request(
@@ -7228,11 +7388,100 @@ export function mountPullsPanel(container, ctx, mb) {
           },
           load: diffComparisonLoader(mb),
           loadSize: pullSizeLoader(),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+          schedule: (callback) =>
+            typeof panelWarmup?.registerWarmup === "function"
+              ? panelWarmup.registerWarmup("T2", "pulls:top-rows", () => callback(), {
+                  scope: "panel:pulls",
+                  timeoutMs: WARM_IDLE_TIMEOUT_MS,
+                })
+              : mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
         });
+  /** @type {string} */
+  let topStacksWarmKey = "";
+  /** @type {(() => void) | null} */
+  let cancelTopStacksWarmup = null;
+  const unsubSavedStackWarm = mb.savedGitHubData?.subscribe(() => {
+    topStacksWarmKey = "";
+    cancelTopStacksWarmup?.();
+    cancelTopStacksWarmup = null;
+  });
+
+  /**
+   * Warm the top visible stacks into `documentStacks` (stack-page.js) in T2 idle time so
+   * clicking any visible stack row paints frame 0 with 0 post-click fetches.
+   *
+   * @param {import("./pull-stacks.js").StackIndex} index
+   */
+  function scheduleTopStacksWarmup(index) {
+    if (windowDisposed) {
+      return;
+    }
+    /** @type {number[]} */
+    const stackNums = [];
+    for (const stacksForPull of index.byPull.values()) {
+      for (const stack of stacksForPull) {
+        if (
+          typeof stack.number === "number" &&
+          Number.isSafeInteger(stack.number) &&
+          stack.number >= 1 &&
+          !stackNums.includes(stack.number)
+        ) {
+          stackNums.push(stack.number);
+          if (stackNums.length >= TOP_STACKS_WARM_COUNT) {
+            break;
+          }
+        }
+      }
+      if (stackNums.length >= TOP_STACKS_WARM_COUNT) {
+        break;
+      }
+    }
+    if (stackNums.length === 0) {
+      return;
+    }
+    const key = stackNums.join(",");
+    if (key === topStacksWarmKey) {
+      return;
+    }
+    topStacksWarmKey = key;
+    cancelTopStacksWarmup?.();
+    cancelTopStacksWarmup = null;
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (windowDisposed || signal.aborted || warmSignal?.aborted) {
+        return;
+      }
+      const mod = await import("./stack-page.js").catch(() => null);
+      if (!mod || typeof mod.prefetchStack !== "function") {
+        return;
+      }
+      for (const num of stackNums) {
+        if (windowDisposed || signal.aborted || warmSignal?.aborted) {
+          return;
+        }
+        await mod.prefetchStack(num, warmSignal ?? signal, mb);
+      }
+    };
+    if (typeof panelWarmup?.registerWarmup === "function") {
+      cancelTopStacksWarmup = panelWarmup.registerWarmup(
+        "T2",
+        "pulls:top-stacks",
+        ({ signal: s }) => run(s),
+        { scope: "panel:pulls", timeoutMs: WARM_IDLE_TIMEOUT_MS },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void run(ac.signal), {
+        timeout: WARM_IDLE_TIMEOUT_MS,
+      });
+      cancelTopStacksWarmup = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
+  }
   // Each stack's brief change line, on its Stack Overview row, the stack's combined change
   // (stack-lines.js):
   // read for the stacks the list draws, when the browser is idle, once for each stack's
@@ -7485,6 +7734,7 @@ export function mountPullsPanel(container, ctx, mb) {
         // row opens its page; a new tab and a copied address are the browser's own.
         if (isPlainClick(event)) {
           event.preventDefault();
+          warmupOf(mb)?.pauseForNavigation?.("stack-row-open");
           controller.activateStack(stack);
         }
         return;
@@ -7518,6 +7768,7 @@ export function mountPullsPanel(container, ctx, mb) {
       // as they were. A new tab and a copied address are the browser's own.
       if (row !== null && isPlainClick(event)) {
         event.preventDefault();
+        warmupOf(mb)?.pauseForNavigation?.("pull-row-open");
         controller.activate(Number(row.dataset.number));
       }
     },
@@ -7558,9 +7809,51 @@ export function mountPullsPanel(container, ctx, mb) {
   );
   /** @type {number | undefined} */
   let peekTimer;
+  /** @param {number} stackNumber */
+  function warmStackIntent(stackNumber) {
+    if (!Number.isSafeInteger(stackNumber) || stackNumber <= 0 || windowDisposed) {
+      return;
+    }
+    void mb.prefetchCounterpart?.(`/stack/${stackNumber}`)?.catch?.(() => {});
+    void import("./stack-page.js")
+      .then((mod) => mod.prefetchStack?.(stackNumber, signal, mb))
+      .catch(() => {});
+  }
+  list.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (changeOf(event.target) !== null) {
+        return;
+      }
+      const wholeRow = wholeRowOf(event.target);
+      if (wholeRow !== null) {
+        window.clearTimeout(peekTimer);
+        warmupOf(mb)?.pauseForNavigation?.("stack-row-intent");
+        warmStackIntent(Number(wholeRow.dataset.stack));
+        return;
+      }
+      const row = rowOf(event.target);
+      if (row !== null) {
+        window.clearTimeout(peekTimer);
+        const number = Number(row.dataset.number);
+        warmupOf(mb)?.pauseForNavigation?.("pull-row-intent");
+        controller.peek(number);
+        warmer?.want([number]);
+        void mb.prefetchCounterpart?.(`/pull/${number}`)?.catch?.(() => {});
+      }
+    },
+    { passive: true, signal },
+  );
   list.addEventListener(
     "pointerover",
     (event) => {
+      const wholeRow = wholeRowOf(event.target);
+      if (wholeRow !== null) {
+        window.clearTimeout(peekTimer);
+        const stackNum = Number(wholeRow.dataset.stack);
+        peekTimer = window.setTimeout(() => warmStackIntent(stackNum), ROW_HOVER_PREFETCH_MS);
+        return;
+      }
       // The row, whose toggle's press opens the files a peek asks for.
       const row = rowOf(event.target);
       if (row === null) {
@@ -7568,11 +7861,17 @@ export function mountPullsPanel(container, ctx, mb) {
       }
       window.clearTimeout(peekTimer);
       const number = Number(row.dataset.number);
-      peekTimer = window.setTimeout(() => controller.peek(number), PEEK_MS);
+      peekTimer = window.setTimeout(() => {
+        controller.peek(number);
+        void mb.prefetchCounterpart?.(`/pull/${number}`)?.catch?.(() => {});
+      }, ROW_HOVER_PREFETCH_MS);
     },
-    { signal },
+    { passive: true, signal },
   );
-  list.addEventListener("pointerout", () => window.clearTimeout(peekTimer), { signal });
+  list.addEventListener("pointerout", () => window.clearTimeout(peekTimer), {
+    passive: true,
+    signal,
+  });
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -7682,37 +7981,6 @@ export function mountPullsPanel(container, ctx, mb) {
     }
   }
 
-  /** @returns {boolean} */
-  function isOverviewPrimarySettled() {
-    const store = mb.objects;
-    if (!store || typeof store.peekProjection !== "function") {
-      return false;
-    }
-    const pulseSnap = store.peekProjection({
-      name: "git-pulse",
-      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
-    });
-    if (!pulseSnap || typeof pulseSnap !== "object") {
-      return false;
-    }
-    const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
-    if (pulseRec.is_repo === false) {
-      return true;
-    }
-    const progress =
-      pulseRec.progress && typeof pulseRec.progress === "object"
-        ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
-        : null;
-    if (progress?.state !== "ready") {
-      return false;
-    }
-    const updatesSnap = store.peekProjection({
-      name: "updates",
-      params: { window: "30d", scope: "default" },
-    });
-    return Boolean(updatesSnap && typeof updatesSnap === "object");
-  }
-
   /**
    * @param {boolean} visibleNow
    * @returns {Promise<unknown>}
@@ -7728,6 +7996,7 @@ export function mountPullsPanel(container, ctx, mb) {
         const hadMembership = stackIndex.byPull.size > 0;
         stackIndex = index;
         controller.setStacks(index);
+        scheduleTopStacksWarmup(index);
         if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
           queueWindow();
         }
@@ -7741,11 +8010,14 @@ export function mountPullsPanel(container, ctx, mb) {
   }
 
   const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
-  const isPullsRoute =
-    pathname === "/pulls" || pathname.startsWith("/pull/") || pathname.startsWith("/stack/");
-  const shouldDeferHiddenStart = !nav.shown && refreshAhead && !isPullsRoute;
+  const shouldDeferHiddenStart = shouldDeferHiddenPullsStart(
+    pathname,
+    nav.shown,
+    refreshAhead,
+    mb.objects ?? null,
+  );
 
-  if (!shouldDeferHiddenStart || isOverviewPrimarySettled()) {
+  if (!shouldDeferHiddenStart) {
     startPanelWork(nav.shown);
   } else {
     const onOverviewSettled = () => {
@@ -7805,6 +8077,8 @@ export function mountPullsPanel(container, ctx, mb) {
     requests,
     open: tab.open,
     ensureStarted: () => startPanelWork(panelShown),
+    warmPulls: (numbers) => warmer?.want(numbers),
+    peekPull: (number) => controller.peek(number),
   });
   setActivePullsPanel(sharedSession);
 
@@ -8014,6 +8288,10 @@ export function mountPullsPanel(container, ctx, mb) {
         release?.();
       }
       window.clearTimeout(peekTimer);
+      cancelTopStacksWarmup?.();
+      cancelTopStacksWarmup = null;
+      unsubSavedStackWarm?.();
+      warmupOf(mb)?.cancelScope?.("panel:pulls");
       unbindFilters();
       stacks.dispose();
       controller.dispose();
@@ -8051,6 +8329,8 @@ export function mountPullsPanel(container, ctx, mb) {
  *   readonly requests: import("./operational-requests.js").OperationalRequests,
  *   readonly open: PullsDependencies["open"],
  *   readonly ensureStarted?: () => void,
+ *   readonly warmPulls?: (numbers: number[]) => void,
+ *   readonly peekPull?: (number: number) => void,
  * }} ActivePullsPanel
  */
 

@@ -803,3 +803,151 @@ const { openPage } = require("./tests/dom/github-issues-page-session.js");
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "OK"
+
+
+@needs_node
+def test_issue_keep_prefetch_hydrates_with_zero_fetches_and_clears_on_saved_data_reset() -> None:
+    """prefetchIssueBundle warms issue + body markdown + cached timeline into issueKeep so
+    mountIssuePage renders frame 0 with 0 post-click fetches, and savedGitHubData reset clears it."""
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { openPage } = require("./tests/dom/github-issues-page-session.js");
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox } = page;
+  const issuePageMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/issue-page.js")).href
+  );
+  issuePageMod.issueKeep.clear();
+
+  const rev = "c".repeat(64);
+  const subs = new Set();
+  const savedGitHubData = {
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    async reset() {
+      for (const fn of [...subs]) fn();
+      return true;
+    },
+  };
+  const counterparts = [];
+  const mb = {
+    ...sandbox.metabrowser,
+    savedGitHubData,
+    prefetchCounterpart: async (p) => { counterparts.push(p); },
+    ensureAsset: async () => {},
+    loadKpressAssets: async () => {},
+  };
+
+  const requests = [];
+  const sampleEnvelope = {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    number: 55,
+    has_issues_enabled: true,
+    fetched_at: new Date().toISOString(),
+    verified_at: new Date().toISOString(),
+    verified_by: "record",
+    record_revision: rev,
+    fresh_for_s: 300,
+    refreshing: false,
+    last_refresh: { outcome: "succeeded", at: new Date().toISOString() },
+    record: {
+      issue: {
+        number: 55,
+        title: "Zero-fetch warmed issue",
+        body: "Hello **warm** world",
+        body_truncated: false,
+        state: "open",
+        state_reason: null,
+        author: "alice",
+        author_avatar_url: null,
+        author_association: "owner",
+        author_is_bot: false,
+        created_at: "2026-12-24T10:00:00Z",
+        updated_at: "2026-12-24T10:00:00Z",
+        labels: [],
+        assignees: [],
+        reactions: [],
+        participants: [],
+        comments_count: 0,
+        html_url: "https://github.com/octo/demo/issues/55",
+      },
+      comments: [],
+    },
+  };
+
+  page.serve(async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    requests.push(`${method} ${url}`);
+    if (String(url).startsWith("/api/plugin/github/issue?")) {
+      return { ok: true, status: 200, headers: { get: () => '"etag-55"' }, json: async () => sampleEnvelope };
+    }
+    if (String(url).startsWith("/api/plugin/github/issue-markdown?")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ html: "<p>Hello <strong>warm</strong> world</p>", assets: null }),
+      };
+    }
+    if (String(url).startsWith("/api/plugin/github/issue-timeline")) {
+      const body = JSON.parse(String(init.body ?? "{}"));
+      assert.equal(body.cached_only, true, "prefetchIssueBundle must use cached_only Plane-A read");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ state: "complete", record_revision: rev, events: [] }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+  });
+
+  // 1. Prefetch issue #55 -> warms issue, body markdown, cached timeline, and counterpart.
+  const kept = await issuePageMod.prefetchIssueBundle(55, mb);
+  assert.ok(kept !== null && kept.envelope.number === 55);
+  assert.ok(kept.timeline !== null && kept.timeline.state === "complete");
+  assert.ok(counterparts.includes("/issue/55"));
+  assert.equal(requests.length, 3);
+
+  // 2. Mount /issue/55 -> hydrates synchronously with 0 post-click fetches!
+  const beforeMount = requests.length;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const handle = issuePageMod.mountIssuePage(host, { number: 55 }, mb);
+  await handle.ready;
+  for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(
+    requests.length - beforeMount,
+    0,
+    `warmed issue mount must perform 0 fetches, got ${requests.slice(beforeMount).join(", ")}`,
+  );
+
+  // 3. Reset savedGitHubData -> clears issueKeep cleanly and re-polls active page!
+  await savedGitHubData.reset();
+  assert.equal(issuePageMod.issueKeep.get(55), undefined, "savedGitHubData reset must clear issueKeep");
+  handle.dispose();
+  issuePageMod.issueKeep.clear();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

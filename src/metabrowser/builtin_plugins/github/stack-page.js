@@ -125,6 +125,213 @@ import { stackMemberRow } from "./stack-member-row.js";
 
 export const STACK_ROUTE = "/api/plugin/github/stack";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
+const STACK_KEEP_MAX = 12;
+
+/**
+ * @param {unknown} sdk
+ * @returns {{
+ *   registerWarmup?: (
+ *     tier: "T1" | "T2" | "T3",
+ *     id: string,
+ *     fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+ *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+ *   ) => () => void,
+ *   pauseForNavigation?: (reason?: string) => number,
+ *   cancelScope?: (scope: string) => void,
+ * } | null}
+ */
+function warmupOf(sdk) {
+  const api = /** @type {any} */ (sdk)?.warmup;
+  return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * @typedef {{
+ *   envelope: StackEnvelope,
+ *   etag: string | null,
+ *   fetchedAt: number,
+ *   fromPrefetch?: boolean,
+ * }} KeptStackEntry
+ */
+
+/**
+ * Bounded LRU keep of recently prefetched or viewed stack envelopes (max 12 stacks),
+ * cleared automatically on `mb.savedGitHubData` reset so opening a warmed stack renders
+ * frame 0 with 0 post-click fetches.
+ *
+ * @param {{max?: number}} [options]
+ */
+export function createStackKeep(options = {}) {
+  const max = options.max ?? STACK_KEEP_MAX;
+  /** @type {Map<number, KeptStackEntry>} */
+  const entries = new Map();
+  /** @type {WeakSet<object>} */
+  const boundSavedData = new WeakSet();
+  let gen = 0;
+
+  /** @param {number} number */
+  function get(number) {
+    const entry = entries.get(number);
+    if (entry === undefined) {
+      return undefined;
+    }
+    entries.delete(number);
+    entries.set(number, entry);
+    return entry;
+  }
+
+  /** @param {number} number @param {KeptStackEntry} entry */
+  function set(number, entry) {
+    if (entries.has(number)) {
+      entries.delete(number);
+    }
+    entries.set(number, entry);
+    while (entries.size > max) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      entries.delete(oldest);
+    }
+  }
+
+  /** @param {number} number */
+  function del(number) {
+    entries.delete(number);
+  }
+
+  function clear() {
+    gen += 1;
+    entries.clear();
+  }
+
+  /** @param {Pick<MetabrowserSavedGitHubData, "subscribe"> | null | undefined} savedData */
+  function bindSavedData(savedData) {
+    if (!savedData || typeof savedData.subscribe !== "function" || boundSavedData.has(savedData)) {
+      return;
+    }
+    boundSavedData.add(savedData);
+    savedData.subscribe(() => {
+      clear();
+    });
+  }
+
+  return Object.freeze({
+    get,
+    set,
+    delete: del,
+    clear,
+    bindSavedData,
+    generation: () => gen,
+    size: () => entries.size,
+  });
+}
+
+export const documentStacks = createStackKeep({ max: STACK_KEEP_MAX });
+
+/** @type {Map<number, {promise: Promise<StackEnvelope | null>, controller: AbortController, askers: number, generation: number}>} */
+const inflightStackPrefetches = new Map();
+
+/**
+ * Single-flight, abortable warmer for `GET /api/plugin/github/stack?number=<n>` into
+ * `documentStacks` plus `mb.prefetchCounterpart('/stack/<n>')`.
+ *
+ * @param {number} number
+ * @param {AbortSignal} [signal]
+ * @param {Partial<MetabrowserPublicSdk> | null | undefined} [mb]
+ * @returns {Promise<StackEnvelope | null>}
+ */
+export function prefetchStack(number, signal = undefined, mb = undefined) {
+  if (!Number.isSafeInteger(number) || number <= 0 || signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  documentStacks.bindSavedData(mb?.savedGitHubData ?? null);
+  void mb?.prefetchCounterpart?.(`/stack/${number}`)?.catch?.(() => {});
+  const gen = documentStacks.generation();
+  const existing = documentStacks.get(number);
+  if (existing !== undefined) {
+    const windowMs =
+      existing.envelope.probe !== null &&
+      typeof existing.envelope.probe.every_s === "number" &&
+      existing.envelope.probe.every_s > 0
+        ? existing.envelope.probe.every_s * 1000
+        : SLOW_POLL_MS;
+    const isFresh =
+      existing.envelope.state === "current" &&
+      existing.envelope.pending.length === 0 &&
+      !existing.envelope.members.some((m) => m.fetching === true) &&
+      Date.now() - existing.fetchedAt < windowMs;
+    if (isFresh) {
+      return Promise.resolve(existing.envelope);
+    }
+  }
+  const active = inflightStackPrefetches.get(number);
+  if (active !== undefined && active.generation === gen && !active.controller.signal.aborted) {
+    active.askers += 1;
+    const detach = () => {
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    return active.promise.finally(() => {
+      signal?.removeEventListener("abort", detach);
+    });
+  }
+
+  const controller = new AbortController();
+  const entry = {
+    promise: /** @type {Promise<StackEnvelope | null>} */ (Promise.resolve(null)),
+    controller,
+    askers: 1,
+    generation: gen,
+  };
+  const detach = () => {
+    entry.askers -= 1;
+    if (entry.askers <= 0) {
+      controller.abort();
+    }
+  };
+  signal?.addEventListener("abort", detach, { once: true });
+
+  entry.promise = (async () => {
+    try {
+      const response = await fetch(`${STACK_ROUTE}?number=${encodeURIComponent(String(number))}`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!response.ok || controller.signal.aborted || gen !== documentStacks.generation()) {
+        return null;
+      }
+      const body = await response.json().catch(() => null);
+      if (
+        !isStackEnvelope(body) ||
+        controller.signal.aborted ||
+        gen !== documentStacks.generation()
+      ) {
+        return null;
+      }
+      documentStacks.set(number, {
+        envelope: body,
+        etag: response.headers.get("etag"),
+        fetchedAt: Date.now(),
+        fromPrefetch: true,
+      });
+      return body;
+    } catch {
+      return null;
+    } finally {
+      signal?.removeEventListener("abort", detach);
+      if (inflightStackPrefetches.get(number) === entry) {
+        inflightStackPrefetches.delete(number);
+      }
+    }
+  })();
+
+  inflightStackPrefetches.set(number, entry);
+  return entry.promise;
+}
 // How long an ask the server refused (`too_many` while its reader jobs are all taken,
 // `MAX_PULL_JOBS` in mirror_refresh.py), or that did not reach it, waits before it is sent
 // again: doubling from the pull page's fast poll to its slow one, so a cold stack of more
@@ -1186,6 +1393,7 @@ export function bodyMounted(body, key) {
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   savedData?: Pick<MetabrowserSavedGitHubData, "subscribe">,
+ *   keep?: ReturnType<typeof createStackKeep> | null,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -1205,24 +1413,25 @@ export function bodyMounted(body, key) {
  * that changed and each change in which members it could not fetch.
  *
  * @param {StackDependencies} deps
- * @param {{number: number}} options
+ * @param {{number: number, initial?: KeptStackEntry | null}} options
  */
 export function createStackController(deps, options) {
   const requests = deps.requests ?? browserRequests;
   const online = () => deps.isOnline?.() !== false;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
+  const seeded = options.initial ?? null;
   /** @type {StackEnvelope | null} */
-  let envelope = null;
+  let envelope = seeded?.envelope ?? null;
   /** The `since` key that produced `envelope`. @type {string | null} */
   let answeredSince = null;
   /** @type {string | null} */
   let error = null;
   let consecutiveReadErrors = 0;
   /** @type {string | null} */
-  let etag = null;
+  let etag = seeded?.etag ?? null;
   /** The exact request route (including `since`) that `etag` and `envelope` belong to.
    * @type {string | null} */
-  let etagRoute = null;
+  let etagRoute = seeded !== null ? stackRoute : null;
   /** Each member's ask, by its number and the head its record has. @type {Map<string, MemberAsk>} */
   const asks = new Map();
   /** The members whose fetch ended without a usable record, as last rendered. */
@@ -1236,7 +1445,7 @@ export function createStackController(deps, options) {
   let dirty = false;
   /** When the controller last confirmed the stack with a 200 or 304 answer, by `deps.now()`.
    * @type {number | null} */
-  let lastAnsweredAt = null;
+  let lastAnsweredAt = seeded?.fetchedAt ?? null;
   const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
@@ -1525,6 +1734,7 @@ export function createStackController(deps, options) {
     if (disposed) {
       return;
     }
+    deps.keep?.clear();
     cancelTimer();
     readAgain = false;
     activeAbort?.abort();
@@ -1541,12 +1751,28 @@ export function createStackController(deps, options) {
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
-  /** Read the stack now, as the first read and a page coming back into sight do. */
-  function start() {
+  /**
+   * Read the stack now, as the first read and a page coming back into sight do.
+   *
+   * @param {{skipIfFresh?: boolean}} [startOpts]
+   */
+  function start(startOpts = {}) {
     if (disposed || paused) {
       return Promise.resolve();
     }
     cancelTimer();
+    const currentSince = deps.since();
+    if (
+      startOpts.skipIfFresh === true &&
+      !dirty &&
+      envelope !== null &&
+      (currentSince === null || currentSince === envelope.comparison?.key) &&
+      freshnessRemainingMs() > 0
+    ) {
+      const remaining = freshnessRemainingMs();
+      schedulePoll(remaining > 0 ? remaining : null);
+      return Promise.resolve();
+    }
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
@@ -2145,7 +2371,10 @@ export function mountStackPage(container, ctx, mb) {
   container.classList.add("github-pull", "github-pull-stack-page");
 
   /** @param {{number: number, tab: string, file?: string, stack?: boolean}} route */
-  const open = (route) => void openRoute(route);
+  const open = (route) => {
+    warmupOf(mb)?.pauseForNavigation?.("stack-tab");
+    void openRoute(route);
+  };
 
   /**
    * @param {{number: number, tab: string, file?: string, stack?: boolean}} route
@@ -2283,14 +2512,20 @@ export function mountStackPage(container, ctx, mb) {
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
   container.replaceChildren(eyebrow.element, header, tabColumn, body, live);
 
+  const cachedStack = documentStacks.get(number) ?? null;
+  const initialStack = cachedStack?.fromPrefetch === true ? cachedStack : null;
+  if (initialStack !== null) {
+    documentStacks.set(number, { ...initialStack, fromPrefetch: false });
+  }
+
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
   // choice decides once the stack is read.
   let routeTab = typeof ctx.tab === "string" ? ctx.tab : "";
-  /** The guide the page shows (`guideShown`). @type {StackGuide | null} */
-  let guide = null;
-  let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
-  let envelope = null;
+  let envelope = initialStack?.envelope ?? null;
+  /** The guide the page shows (`guideShown`). @type {StackGuide | null} */
+  let guide = envelope !== null ? guideShown(null, envelope) : null;
+  let tab = shownTab(routeTab, envelope, guide);
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -3239,18 +3474,22 @@ export function mountStackPage(container, ctx, mb) {
   let docsPrefetch = { key: "", cancel: null };
 
   /**
-   * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
-   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
-   * kept (`documentRendered`).
+   * Ask, once the browser is idle (or immediately when already running inside an idle
+   * callback), for the first screen's rendered Markdown of *comparison*, whose answer is
+   * *raw*, in the *view* its tab opens a document in, so the tab finds it kept
+   * (`documentRendered`).
    *
    * @param {StackComparison} comparison
    * @param {unknown} raw
    * @param {"concise" | "prefer-full"} [opens]
+   * @param {{immediate?: boolean}} [options]
    */
-  function askMarkdown(comparison, raw, opens = "concise") {
+  function askMarkdown(comparison, raw, opens = "concise", { immediate = false } = {}) {
     if (
       listening.signal.aborted ||
-      typeof mb.whenIdle !== "function" ||
+      (!immediate &&
+        typeof mb.whenIdle !== "function" &&
+        warmupOf(mb)?.registerWarmup === undefined) ||
       typeof comparison.rendered_route !== "string" ||
       comparison.rendered_route === ""
     ) {
@@ -3265,18 +3504,27 @@ export function mountStackPage(container, ctx, mb) {
     slot.controller?.abort();
     const controller = new AbortController();
     markdownAsked[opens] = { key, controller };
-    const cancel = mb.whenIdle(
-      () => {
-        const view =
-          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
-            mb.getRegisteredView("diff", "diff")
-          );
-        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
-          void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
-        }
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runPrefetch = () => {
+      const view =
+        /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+          mb.getRegisteredView("diff", "diff")
+        );
+      if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
+        void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
+      }
+    };
+    if (immediate) {
+      runPrefetch();
+      return;
+    }
+    const warmup = warmupOf(mb);
+    const cancel =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `stack:${number}:md:${opens}`, () => runPrefetch(), {
+            scope: `stack:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(runPrefetch, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     controller.signal.addEventListener("abort", () => cancel(), { once: true });
   }
 
@@ -3345,35 +3593,43 @@ export function mountStackPage(container, ctx, mb) {
       askMarkdown(comparison, kept, "prefer-full");
       return;
     }
-    if (docsPrefetch.key === key || typeof mb.whenIdle !== "function") {
+    const warmup = warmupOf(mb);
+    if (
+      docsPrefetch.key === key ||
+      (typeof warmup?.registerWarmup !== "function" && typeof mb.whenIdle !== "function")
+    ) {
       return;
     }
     docsPrefetch.cancel?.();
     const prefetchView =
       /** @type {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} */ (view);
-    const cancel = mb.whenIdle(
-      () => {
-        if (docsPrefetch.key === key) {
-          docsPrefetch.cancel = null;
-        }
-        if (listening.signal.aborted) {
-          return;
-        }
-        void readComparison(prefetchView, comparison, DOCS_GROUP).then(
-          (raw) => {
-            if (!listening.signal.aborted) {
-              askMarkdown(comparison, raw, "prefer-full");
-            }
-          },
-          () => {
-            if (docsPrefetch.key === key) {
-              docsPrefetch = { key: "", cancel: null };
-            }
-          },
-        );
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runDocs = () => {
+      if (docsPrefetch.key === key) {
+        docsPrefetch.cancel = null;
+      }
+      if (listening.signal.aborted) {
+        return;
+      }
+      return readComparison(prefetchView, comparison, DOCS_GROUP).then(
+        (raw) => {
+          if (!listening.signal.aborted) {
+            askMarkdown(comparison, raw, "prefer-full", { immediate: true });
+          }
+        },
+        () => {
+          if (docsPrefetch.key === key) {
+            docsPrefetch = { key: "", cancel: null };
+          }
+        },
+      );
+    };
+    const cancel =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `stack:${number}:docs`, () => runDocs(), {
+            scope: `stack:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(() => void runDocs(), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     docsPrefetch = { key, cancel };
   }
 
@@ -4054,6 +4310,9 @@ export function mountStackPage(container, ctx, mb) {
   let guideAhead = "";
   /** @type {(() => void) | null} */
   let cancelGuideAhead = null;
+  let counterpartsAheadKey = "";
+  /** @type {(() => void) | null} */
+  let cancelCounterpartsAhead = null;
 
   /**
    * Read the guide ahead of the reader: while Docs or Changes shows a comparison and the
@@ -4080,17 +4339,66 @@ export function mountStackPage(container, ctx, mb) {
       number,
       at: { left: drawn.left, right: drawn.right, key: drawn.key },
     };
-    cancelGuideAhead = mb.whenIdle(
-      () => {
-        cancelGuideAhead = null;
-        if (listening.signal.aborted) {
-          return;
-        }
-        guideReads.prefetch(guideAsks(subject), 1, revision, false);
-        void import("./guided-review.js").catch(() => {});
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runGuide = () => {
+      cancelGuideAhead = null;
+      if (listening.signal.aborted) {
+        return;
+      }
+      guideReads.prefetch(guideAsks(subject), 1, revision, false);
+      void import("./guided-review.js").catch(() => {});
+    };
+    const warmup = warmupOf(mb);
+    cancelGuideAhead =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `stack:${number}:guide`, () => runGuide(), {
+            scope: `stack:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(runGuide, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+  }
+
+  /** Warm sibling stack tab counterparts in T3 idle time so tab switches never refetch counterpart. */
+  function warmSiblingCounterparts() {
+    if (listening.signal.aborted || pageSuspended || typeof mb.prefetchCounterpart !== "function") {
+      return;
+    }
+    /** @type {string[]} */
+    const pages = [];
+    if (guide !== null && tab !== "guided") {
+      pages.push(`/stack/${number}/guided`);
+    }
+    if (docsChanged !== false && tab !== "docs") {
+      pages.push(`/stack/${number}/docs`);
+    }
+    if (tab !== "changes") {
+      pages.push(`/stack/${number}/changes`);
+    }
+    const key = pages.join("|");
+    if (key === "" || key === counterpartsAheadKey) {
+      return;
+    }
+    counterpartsAheadKey = key;
+    cancelCounterpartsAhead?.();
+    const run = () => {
+      cancelCounterpartsAhead = null;
+      if (listening.signal.aborted || pageSuspended) {
+        return;
+      }
+      for (const page of pages) {
+        void mb.prefetchCounterpart?.(page)?.catch?.(() => {});
+      }
+    };
+    const warmup = warmupOf(mb);
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelCounterpartsAhead = warmup.registerWarmup(
+        "T3",
+        `stack:${number}:counterparts`,
+        () => run(),
+        { scope: `stack:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      cancelCounterpartsAhead = mb.whenIdle(run, { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+    }
   }
 
   /**
@@ -4119,9 +4427,18 @@ export function mountStackPage(container, ctx, mb) {
     onSettled,
     renderSignal = listening.signal,
   ) {
-    const held = holdDiff(slotHost);
-    const { host, loading } = held;
     const docs = which === "docs";
+    const held = holdDiff(slotHost, {
+      inHand:
+        documentComparisons.held(
+          comparisonKey(
+            docs
+              ? { ...diffComparison(comparison), group: DOCS_GROUP }
+              : diffComparison(comparison),
+          ),
+        ) !== undefined,
+    });
+    const { host, loading } = held;
     /** A view the diff drew and the page has not adopted yet, which a failure disposes.
      * @type {{dispose?: () => void} | null} */
     let unadopted = null;
@@ -4297,6 +4614,7 @@ export function mountStackPage(container, ctx, mb) {
     shown = plan.body;
     body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
     readGuideAhead();
+    warmSiblingCounterparts();
     if (shown.drawn !== null) {
       disposeStaleSlots(shown.drawn.key);
       void showSummary(shown.drawn);
@@ -4587,6 +4905,7 @@ export function mountStackPage(container, ctx, mb) {
     {
       requests,
       savedData: mb.savedGitHubData,
+      keep: documentStacks,
       request: fetchStack,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
@@ -4598,7 +4917,7 @@ export function mountStackPage(container, ctx, mb) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
       },
     },
-    { number },
+    { number, initial: initialStack },
   );
 
   // The browser's network came or went: the freshness note says "Offline" while a member's
@@ -4701,10 +5020,13 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   attachActiveSession();
+  if (initialStack !== null) {
+    shown = bodyAnswered(shown, initialStack.envelope, failed, { since: null });
+  }
   paintHeader();
   paintTabs();
   void paintBody();
-  void controller.start().finally(resolveReady);
+  void controller.start({ skipIfFresh: initialStack !== null }).finally(resolveReady);
 
   /** @param {string} next */
   function setTab(next) {
@@ -4742,12 +5064,16 @@ export function mountStackPage(container, ctx, mb) {
     cancelGuideAhead?.();
     cancelGuideAhead = null;
     guideAhead = "";
+    cancelCounterpartsAhead?.();
+    cancelCounterpartsAhead = null;
+    counterpartsAheadKey = "";
     docsPrefetch.cancel?.();
     docsPrefetch = { key: "", cancel: null };
     markdownAsked.concise.controller?.abort();
     markdownAsked.concise = { key: "", controller: null };
     markdownAsked["prefer-full"].controller?.abort();
     markdownAsked["prefer-full"] = { key: "", controller: null };
+    warmupOf(mb)?.cancelScope?.(`stack:${number}`);
     controller.pause();
     stacks?.dispose();
     stacks = null;
