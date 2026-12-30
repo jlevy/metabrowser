@@ -265,10 +265,10 @@ def test_the_session_runs_on_the_recording() -> None:
     resting = [step for step in steps if step["strip"]["surface"] == "nav"]
     assert resting
     for step in resting:
-        assert step["strip"]["items"][:2] == ["Shift Reveal keys", "? Help"], step["step"]
+        assert step["strip"]["items"][:2] == ["⇧ Reveal keys", "? Help"], step["step"]
     for step in steps:
         if step["strip"]["surface"] == "reveal":
-            assert "Shift Reveal keys" not in step["strip"]["items"], step["step"]
+            assert "⇧ Reveal keys" not in step["strip"]["items"], step["step"]
     for chord in (
         "a capital typed within the threshold never reveals",
         "? within the threshold opens Help and never reveals",

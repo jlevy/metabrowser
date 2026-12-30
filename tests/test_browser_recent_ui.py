@@ -122,12 +122,29 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
 
 
 @pytest.mark.parametrize(
-    ("font_set", "preload"),
-    [(None, True), ("clean", True), ("system", False), ("unknown", True)],
+    ("font_set", "preload", "expected_css_id"),
+    [
+        (None, True, "public"),
+        ("kpress", True, "kpress"),
+        ("hyperlegible", True, "hyperlegible"),
+        ("noto", True, "noto"),
+        ("public", True, "public"),
+        ("hanken", True, "hanken"),
+        ("plex", True, "plex"),
+        ("system", False, "system"),
+        ("unknown", True, "public"),
+    ],
 )
 def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
-    font_set: str | None, preload: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    font_set: str | None,
+    preload: bool,
+    expected_css_id: str,
 ) -> None:
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(mode=0o700)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
     request = shell_request()
     if font_set is not None:
         request.cookies["metabrowser.interfaceFont"] = font_set
@@ -139,9 +156,19 @@ def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
     )
     fonts = re.findall(r'<link rel="preload" as="font"[^>]*href="([^"]+)"', html)
     assert bool(fonts) is preload
-    assert all("/fonts/source-sans-3-latin-wght-normal.woff2" in url for url in fonts)
-    # Choosing Clean from the menu still has its optional sidebar face available.
-    assert 'new FontFace("Metabrowser Sidebar Sans"' in html
+    if preload:
+        assert all("/fonts/source-sans-3-latin-wght-normal.woff2" in url for url in fonts)
+    assert f'id="app-fontset-css" href="/api/fonts/fontsets/{expected_css_id}.css?v=' in html
+    assert '<label class="menu-row" for="app-font-select">Fontset' in html
+    assert '<div class="menu-fontset-details" id="app-font-details"' in html
+    assert '<select class="field menu-select" id="default-diff-layout"' in html
+    assert '<option value="kpress"' in html
+    assert '<option value="hyperlegible"' in html
+    assert '<option value="noto"' in html
+    assert '<option value="public"' in html
+    assert '<option value="hanken"' in html
+    assert '<option value="plex"' in html
+    assert '<option value="system"' in html
 
 
 def test_index_template_versions_core_static_assets() -> None:

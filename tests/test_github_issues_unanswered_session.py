@@ -304,8 +304,7 @@ def test_no_filter_shows_the_rows_of_another(
         assert "last loaded" not in (scene.get("notice") or ""), scene
         if "notice" not in scene:
             # The job the ask started runs, and the filter's read follows.
-            fetching = scene.get("in_place_of_rows") == "Fetching issues…"
-            assert scene.get("loading_rows") or fetching, scene
+            assert scene.get("loading_rows"), scene
         assert read["rows"], read
         assert not read.get("notice"), read
     third = meanwhile["a third filter is chosen after another filter's read brought no answer"]

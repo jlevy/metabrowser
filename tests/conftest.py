@@ -48,6 +48,11 @@ os.environ["METABROWSER_RECORD_RECENT"] = "0"
 os.environ["METABROWSER_CONFIG_DIR"] = os.path.join(
     os.path.realpath(tempfile.gettempdir()), f"metabrowser-test-config-{os.getpid()}"
 )
+# Nor does anything a test runs read the operator's cached fonts or repository clones in
+# their personal application cache directory: tests start from an empty isolated cache.
+os.environ["METABROWSER_CACHE_DIR"] = os.path.join(
+    os.path.realpath(tempfile.gettempdir()), f"metabrowser-test-cache-{os.getpid()}"
+)
 # Nor does any server a test starts write an event log (metabrowser.event_log) into the
 # state directory of whoever runs the suite; and a read of the log, as `/api/event-log`
 # does, reads an empty directory of the suite's own. A test of the log opens one itself.
@@ -842,9 +847,10 @@ class SyntheticIndexWriter:
 
 @pytest.fixture(autouse=True)
 def _isolated_configuration(tmp_path: Path) -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
-    """Isolate configuration without changing other fixtures' monkeypatch lifetime."""
+    """Isolate configuration and cache without changing other fixtures' monkeypatch lifetime."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("METABROWSER_CONFIG_DIR", str(tmp_path / "metabrowser-config"))
+        patch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "metabrowser-cache"))
         yield
 
 

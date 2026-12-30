@@ -14,12 +14,12 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { normalizeCommentCount, renderCommentTally } from "./entity-presentation.js";
 import {
   defaultListQuery,
   describeListEmptyState,
   formatListQueryParams,
   hasActiveListFilters,
-  renderCommentCount,
   renderListNavTotalLine,
 } from "./github-list-chrome.js";
 import {
@@ -1042,6 +1042,7 @@ export function createIssuesController(deps, initial = {}) {
       switching: switchingEmpty,
       loadingMore: activeRead?.more === true,
       canLoadMore: nextAfter !== null && activeRead?.more !== true,
+      readError: error ? error.text : null,
       backfillCapped,
       complete,
       whole,
@@ -1144,16 +1145,22 @@ export function mountIssuesPanel(container, ctx, mb) {
   const emptyEl = doc.createElement("p");
   emptyEl.className = "github-pulls-empty";
   emptyEl.hidden = true;
+  const missingEl =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("missing", "Fetching issues", doc)
+      : (() => {
+          const fallback = doc.createElement("div");
+          fallback.className = "mb-delayed-loading";
+          fallback.setAttribute("role", "status");
+          fallback.setAttribute("aria-label", "Fetching issues");
+          return fallback;
+        })();
+  missingEl.hidden = true;
   const footEl = doc.createElement("div");
   footEl.className = "github-pulls-panel-foot";
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = "Load more";
-  loadMoreBtn.hidden = true;
-  footEl.append(loadMoreBtn);
+  footEl.hidden = true;
   container.classList.add("github-issues");
-  container.replaceChildren(listEl, emptyEl, footEl);
+  container.replaceChildren(listEl, emptyEl, missingEl, footEl);
 
   /** @type {Array<{chip: HTMLButtonElement, value: "open" | "closed" | "all", tally: HTMLElement}>} */
   let filterTallies = [];
@@ -1201,8 +1208,20 @@ export function mountIssuesPanel(container, ctx, mb) {
     window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
   }
 
-  loadMoreBtn.addEventListener("click", () => {
-    void controller.reachedEnd();
+  const scrollSentinel = mb.mountInfiniteScrollSentinel(footEl, {
+    ...(host.scrollRoot ? { scroller: host.scrollRoot } : {}),
+    label: "Loading more issues",
+    canLoadMore: () => controller.model().canLoadMore,
+    isLoading: () => controller.model().loadingMore,
+    hasError: () => {
+      const m = controller.model();
+      return m.canLoadMore && m.readError !== null;
+    },
+    errorMessage: () => controller.model().readError ?? "Could not read the next page.",
+    onLoadMore: () => controller.reachedEnd(),
+    onRetry: () => controller.reachedEnd(),
+    signal,
+    doc,
   });
 
   // Toolbar filter chip group (`Show [Open] [Closed] [All]`), matching `pulls-panel.js`.
@@ -1297,9 +1316,21 @@ export function mountIssuesPanel(container, ctx, mb) {
    * @typedef {{
    *   item: HTMLElement,
    *   link: HTMLAnchorElement,
-   *   sig: string,
+   *   top: HTMLElement,
+   *   iconNode: HTMLElement | null,
+   *   titleSpan: HTMLElement,
+   *   meta: HTMLElement,
+   *   numEl: HTMLElement,
+   *   authorEl: HTMLElement | null,
+   *   commentsEl: HTMLElement,
    *   ageEl: HTMLElement | null,
    *   ageEpoch: number | null,
+   *   sig: string,
+   *   state: import("./issue-state.js").IssueDisplayState | null,
+   *   titleText: string | null,
+   *   authorKey: string | null,
+   *   commentsCount: number | null,
+   *   stamp: string | null,
    * }} PaintedIssueRow
    */
   /** @type {Map<number, PaintedIssueRow>} */
@@ -1329,7 +1360,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       row.number,
       row.title ?? "",
       displayIssueState(row),
-      row.actor?.name ?? row.actor?.login ?? "",
+      row.actor?.name || row.actor?.login || "ghost",
       row.actor?.avatar_url ?? "",
       row.comments_count ?? 0,
       row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? ""),
@@ -1359,30 +1390,11 @@ export function mountIssuesPanel(container, ctx, mb) {
       }
       openIssueRow(row.number);
     });
-    item.append(link);
-    const rec = { item, link, sig: "", ageEl: null, ageEpoch: null };
-    paintRowContents(rec, row);
-    return rec;
-  }
 
-  /** @param {PaintedIssueRow} rec @param {Record<string, any>} row */
-  function paintRowContents(rec, row) {
-    const sig = rowSignature(row);
-    if (rec.sig === sig) {
-      return;
-    }
-    rec.sig = sig;
     const top = doc.createElement("div");
     top.className = "github-issues-row-top";
-    top.append(issueStateIcon(displayIssueState(row), { named: true }));
-
     const titleSpan = doc.createElement("span");
     titleSpan.className = "github-issues-row-title";
-    if (typeof mb.titleNodes === "function") {
-      titleSpan.append(...mb.titleNodes(row.title ?? ""));
-    } else {
-      titleSpan.textContent = row.title ?? "";
-    }
     top.append(titleSpan);
 
     const meta = doc.createElement("div");
@@ -1392,36 +1404,141 @@ export function mountIssuesPanel(container, ctx, mb) {
     numEl.textContent = `#${row.number}`;
     meta.append(numEl);
 
-    const authorName = row.actor?.name || row.actor?.login || "ghost";
-    if (typeof mb.actorIdentity === "function") {
-      meta.append(mb.actorIdentity(authorName, { avatar: avatarUrl(row.actor?.avatar_url) }));
-    } else {
-      const who = doc.createElement("span");
-      who.textContent = authorName;
-      meta.append(who);
-    }
-
     const commentsEl = doc.createElement("span");
     commentsEl.className = "github-comment-count";
-    renderCommentCount(commentsEl, row.comments_count ?? 0, doc, mb);
-    if (!commentsEl.hidden) {
-      meta.append(commentsEl);
+    commentsEl.hidden = true;
+
+    link.replaceChildren(top, meta);
+    item.append(link);
+    /** @type {PaintedIssueRow} */
+    const rec = {
+      item,
+      link,
+      top,
+      iconNode: null,
+      titleSpan,
+      meta,
+      numEl,
+      authorEl: null,
+      commentsEl,
+      ageEl: null,
+      ageEpoch: null,
+      sig: "",
+      state: null,
+      titleText: null,
+      authorKey: null,
+      commentsCount: null,
+      stamp: null,
+    };
+    paintRowContents(rec, row);
+    return rec;
+  }
+
+  /** @param {string} name @param {string | null} avatar */
+  function buildNavAuthorAvatar(name, avatar) {
+    if (typeof mb.actorIdentity === "function") {
+      const node = mb.actorIdentity(name, {
+        avatar,
+        iconOnly: true,
+        loading: "eager",
+        className: "github-issues-row-author",
+      });
+      node.setAttribute("data-tip-text", name);
+      return node;
+    }
+    const wrap = doc.createElement("span");
+    wrap.className = "actor-identity actor-identity-icon-only github-issues-row-author";
+    wrap.setAttribute("role", "img");
+    wrap.setAttribute("aria-label", name);
+    wrap.setAttribute("data-tip-text", name);
+    const box = doc.createElement("span");
+    box.className = "actor-avatar";
+    box.setAttribute("aria-hidden", "true");
+    wrap.append(box);
+    return wrap;
+  }
+
+  /** @param {PaintedIssueRow} rec @param {Record<string, any>} row */
+  function paintRowContents(rec, row) {
+    const sig = rowSignature(row);
+    if (rec.sig === sig) {
+      return;
+    }
+    rec.sig = sig;
+
+    const state = displayIssueState(row);
+    if (state !== rec.state) {
+      const nextIcon = issueStateIcon(state, { named: true });
+      if (rec.iconNode !== null) {
+        rec.top.insertBefore(nextIcon, rec.iconNode);
+        rec.iconNode.remove();
+      } else {
+        rec.top.insertBefore(nextIcon, rec.titleSpan);
+      }
+      rec.iconNode = nextIcon;
+      rec.state = state;
     }
 
-    const stamp = row.state === "closed" && row.closed_at ? row.closed_at : row.created_at;
-    const epoch = stamp ? Date.parse(stamp) / 1000 : Number.NaN;
-    if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
-      const age = mb.ageLabel(epoch);
-      age.className = `${age.className} github-issues-row-age`.trim();
-      meta.append(age);
-      rec.ageEl = age;
-      rec.ageEpoch = epoch;
-    } else {
-      rec.ageEl = null;
-      rec.ageEpoch = null;
+    const title = typeof row.title === "string" ? row.title : "";
+    if (title !== rec.titleText) {
+      if (typeof mb.titleNodes === "function") {
+        rec.titleSpan.replaceChildren(...mb.titleNodes(title));
+      } else {
+        rec.titleSpan.textContent = title;
+      }
+      rec.titleText = title;
     }
 
-    rec.link.replaceChildren(top, meta);
+    const authorName = row.actor?.name || row.actor?.login || "ghost";
+    const avatar = avatarUrl(row.actor?.avatar_url);
+    const authorKey = `${authorName}\0${avatar ?? ""}`;
+    if (authorKey !== rec.authorKey) {
+      const nextAuthor = buildNavAuthorAvatar(authorName, avatar);
+      if (rec.authorEl !== null) {
+        rec.meta.insertBefore(nextAuthor, rec.authorEl);
+        rec.authorEl.remove();
+      } else {
+        rec.meta.insertBefore(nextAuthor, rec.numEl.nextSibling);
+      }
+      rec.authorEl = nextAuthor;
+      rec.authorKey = authorKey;
+    }
+
+    const commentsCount = normalizeCommentCount(row.comments_count);
+    if (commentsCount !== rec.commentsCount) {
+      const shown = renderCommentTally(rec.commentsEl, commentsCount, {
+        doc,
+        mb,
+        density: "nav",
+      });
+      if (shown) {
+        if (rec.commentsEl.parentNode !== rec.meta) {
+          const afterAuthor = rec.authorEl ? rec.authorEl.nextSibling : rec.numEl.nextSibling;
+          rec.meta.insertBefore(rec.commentsEl, afterAuthor);
+        }
+      } else if (rec.commentsEl.parentNode !== null) {
+        rec.commentsEl.remove();
+      }
+      rec.commentsCount = commentsCount;
+    }
+
+    const stamp = row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? "");
+    if (stamp !== rec.stamp) {
+      if (rec.ageEl !== null) {
+        rec.ageEl.remove();
+        rec.ageEl = null;
+        rec.ageEpoch = null;
+      }
+      const epoch = stamp ? Date.parse(stamp) / 1000 : Number.NaN;
+      if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
+        const age = mb.ageLabel(epoch);
+        age.className = `${age.className} github-issues-row-age`.trim();
+        rec.meta.append(age);
+        rec.ageEl = age;
+        rec.ageEpoch = epoch;
+      }
+      rec.stamp = stamp;
+    }
   }
 
   function syncSelectionMarks() {
@@ -1651,18 +1768,25 @@ export function mountIssuesPanel(container, ctx, mb) {
       if ((model.operation !== null && !model.empty.canClearFilters) || model.switching) {
         emptyEl.hidden = true;
         emptyEl.textContent = "";
+        missingEl.hidden = true;
+      } else if (model.state === "pending" || model.refreshing) {
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
+        missingEl.hidden = false;
       } else {
+        missingEl.hidden = true;
         emptyEl.hidden = false;
-        emptyEl.textContent =
-          model.state === "pending" || model.refreshing ? "Fetching issues…" : model.empty.text;
+        emptyEl.textContent = model.empty.text;
       }
-      loadMoreBtn.hidden = true;
+      footEl.hidden = true;
+      scrollSentinel.sync();
       continuePendingReveal(model);
       return;
     }
 
     listEl.hidden = false;
     emptyEl.hidden = true;
+    missingEl.hidden = true;
 
     if (focusedIndex >= model.rows.length) {
       focusedIndex = Math.max(0, model.rows.length - 1);
@@ -1712,8 +1836,12 @@ export function mountIssuesPanel(container, ctx, mb) {
     }
     syncSelectionMarks();
     continuePendingReveal(model);
-    loadMoreBtn.hidden = !model.canLoadMore;
-    loadMoreBtn.disabled = model.loadingMore;
+    footEl.hidden = !(
+      model.canLoadMore ||
+      model.loadingMore ||
+      (model.canLoadMore && model.readError !== null)
+    );
+    scrollSentinel.sync();
     if (panelShown && model.rows.length > 0) {
       queuePanelPrefetch(model.rows);
     }
@@ -1835,6 +1963,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     currentFilter: () => controller.query().state,
     /** @param {boolean} shown */
     setShown(shown) {
+      const wasShown = panelShown;
       panelShown = shown === true;
       if (panelShown) {
         ensureStarted();
@@ -1843,6 +1972,9 @@ export function mountIssuesPanel(container, ctx, mb) {
       controller.setShown(panelShown);
       operationalStatus?.update(panelShown ? controller.model().operation : null);
       if (panelShown) {
+        if (!wasShown) {
+          scrollSentinel.sync();
+        }
         if (scrollPendingOnShow && currentIssueNumber !== null) {
           const rec = painted.get(currentIssueNumber);
           if (rec) {

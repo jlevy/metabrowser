@@ -357,17 +357,6 @@ check(
     Object.values(transcript.loads).join() === "after,start,start,start,start,start",
     transcript.loads,
   );
-  // Past the quiet period, the scan row says what is on its way, in the row's own words.
-  transcript.regroupingStatus = {
-    age: model.regroupingStatusText("age"),
-    type: model.regroupingStatusText("type"),
-  };
-  check(
-    "the wait names the choice as its row does",
-    transcript.regroupingStatus.age === "Grouping by age…" &&
-      transcript.regroupingStatus.type === "Grouping by file type…",
-    transcript.regroupingStatus,
-  );
 }
 
 // The prefetch asks only for what the reader is about to choose: the grouping whose row the

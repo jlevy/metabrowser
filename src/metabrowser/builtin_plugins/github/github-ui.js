@@ -849,10 +849,10 @@ export function minimizedDisclosure(reason, content) {
  *   stateIcon: Node,
  *   titleNodes: Array<Node | string>,
  *   number: number,
- *   subtitle?: string | null,
+ *   subtitle?: Node | string | null,
  *   signal?: AbortSignal,
  * }} options
- * @returns {{element: HTMLElement, update: (next: {stateIcon: Node, titleNodes: Array<Node | string>, number: number, subtitle?: string | null}) => void, dispose: () => void}}
+ * @returns {{element: HTMLElement, update: (next: {stateIcon: Node, titleNodes: Array<Node | string>, number: number, subtitle?: Node | string | null}) => void, dispose: () => void}}
  */
 export function stickyHeaderBar(options) {
   const iconSlot = h("span", { class: "github-sticky-icon" }, [options.stateIcon]);
@@ -860,8 +860,23 @@ export function stickyHeaderBar(options) {
   const numEl = h("span", { class: "github-pull-number github-sticky-number" }, [
     `#${options.number}`,
   ]);
-  const subEl = h("span", { class: "github-sticky-subtitle" }, [options.subtitle ?? ""]);
-  subEl.hidden = !options.subtitle;
+  const subEl = h("span", { class: "github-sticky-subtitle" });
+  /** @param {Node | string | null | undefined} value */
+  function paintSubtitle(value) {
+    if (value === null || value === undefined || value === "") {
+      subEl.replaceChildren();
+      subEl.hidden = true;
+      return;
+    }
+    if (typeof value === "string") {
+      subEl.textContent = value;
+      subEl.hidden = false;
+      return;
+    }
+    subEl.replaceChildren(value);
+    subEl.hidden = /** @type {{hidden?: boolean}} */ (value).hidden === true;
+  }
+  paintSubtitle(options.subtitle);
   const bar = h("div", { class: "github-sticky-header", hidden: "" }, [
     iconSlot,
     titleEl,
@@ -892,8 +907,7 @@ export function stickyHeaderBar(options) {
       iconSlot.replaceChildren(next.stateIcon);
       titleEl.replaceChildren(...next.titleNodes);
       numEl.textContent = `#${next.number}`;
-      subEl.textContent = next.subtitle ?? "";
-      subEl.hidden = !next.subtitle;
+      paintSubtitle(next.subtitle);
     },
     dispose() {
       observer?.disconnect();
@@ -1054,7 +1068,7 @@ export function entityMention(options) {
   const numberSpan = h("span", { class: "github-pull-number github-entity-mention-number" }, [
     `#${options.number}`,
   ]);
-  const inner = [icon, titleSpan, numberSpan];
+  const inner = [icon, titleSpan, " ", numberSpan];
   /** @type {HTMLElement} */
   let main;
   if (options.href) {
@@ -1085,11 +1099,12 @@ export function entityMention(options) {
   const parts = [main];
   if (options.repository) {
     parts.push(
+      " ",
       h("span", { class: "github-pull-quiet github-entity-mention-repo" }, [options.repository]),
     );
   }
   if (options.ageNode) {
-    parts.push(h("span", { class: "github-pull-quiet" }, ["·"]), options.ageNode);
+    parts.push(" ", h("span", { class: "github-pull-quiet" }, ["·"]), " ", options.ageNode);
   }
   return h("span", { class: "github-entity-mention" }, parts);
 }

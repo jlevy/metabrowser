@@ -1873,6 +1873,7 @@ def _guarded(scope: dict[str, Any]) -> bool:
         and not path.startswith(_PIN_EXEMPT_PREFIX)
         and path != _PIN_EXEMPT_EVENT_LOG
         and not path.startswith(f"{_PIN_EXEMPT_EVENT_LOG}/")
+        and not path.startswith("/api/fonts/")
     )
 
 

@@ -18,7 +18,7 @@
 // entries wrap.
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { launchChrome } from "./chrome-session.mjs";
+import { launchChrome, switchFontsetExpr } from "./chrome-session.mjs";
 
 const [metab, root, port, state] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}`;
@@ -256,13 +256,9 @@ try {
     );
     await settle(500);
     result[width] = {};
-    for (const font of ["clean", "system"]) {
-      await chrome.evaluate(
-        `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(font)})`,
-      );
-      await chrome.evaluate(
-        `document.fonts.ready.then(() => new Promise((resolve) => setTimeout(resolve, 200)))`,
-      );
+    for (const font of ["kpress", "system"]) {
+      await chrome.evaluate(switchFontsetExpr(font));
+      await chrome.evaluate(`new Promise((resolve) => setTimeout(resolve, 200))`);
       const reading = {};
       for (const measure of ["Files", "Bytes"]) {
         await setMeasure(measure);

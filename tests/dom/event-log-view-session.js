@@ -42,8 +42,34 @@ const LOG = "events-20261119T220000Z-p7007-000.jsonl";
 /** The views module, loaded by `main`, which the shell stand-in mounts views with. */
 let views;
 
+const ioByTarget = new Map();
+globalThis.IntersectionObserver = class {
+  constructor(callback, options) {
+    this.callback = callback;
+    this.options = options;
+    this.targets = new Set();
+  }
+  observe(target) {
+    this.targets.add(target);
+    ioByTarget.set(target, this);
+  }
+  disconnect() {
+    for (const target of this.targets) {
+      if (ioByTarget.get(target) === this) {
+        ioByTarget.delete(target);
+      }
+    }
+    this.targets.clear();
+  }
+  fire(isIntersecting) {
+    this.callback([{ isIntersecting }]);
+  }
+};
+
 globalThis.document = {
+  defaultView: globalThis,
   createElement: (tag) => new FakeElement(tag),
+  createTextNode: (text) => String(text),
   body: new FakeElement("body"),
 };
 
@@ -75,6 +101,7 @@ function createSdk(behavior = {}) {
   const helpers = refHelpers(document);
   const sdk = {
     createLoadingProgress: helpers.createLoadingProgress,
+    mountInfiniteScrollSentinel: helpers.mountInfiniteScrollSentinel,
     latencyClass: helpers.latencyClass,
     formatInteger: (value) => String(value),
     icons: { toggle: "<svg data-icon='toggle'></svg>" },
@@ -188,9 +215,11 @@ function outline(container) {
           `${"  ".repeat(depth)}${open ? "v" : ">"} ${kind} ${name} ${when} ${took} ${outcome}`.trimEnd() +
             (child.dataset.context !== undefined ? " (context)" : ""),
         );
-      } else if (child.classes.has("event-log-more")) {
+      } else if (child.classes.has("event-log-more-sentinel")) {
+        const sentinel = child.childNodes[0];
+        const state = sentinel?.dataset?.state ?? "idle";
         lines.push(
-          `${"  ".repeat(Number(child.style["--event-log-depth"] ?? 0))}[${child.textContent}]`,
+          `${"  ".repeat(Number(child.style["--event-log-depth"] ?? 0))}[auto-scroll:${state}]`,
         );
       } else if (child.classes.has("event-log-notice")) {
         lines.push(`notice ${child.dataset.severity ?? "neutral"}: ${child.textContent}`);
@@ -233,22 +262,23 @@ const click = (element) => {
   element.childNodes[0].focus();
   return element.childNodes[0].listeners.get("click")();
 };
-const clickMore = (container) => {
-  let more = null;
+const scrollToMore = (container) => {
+  let sentinel = null;
   const visit = (node) => {
     for (const child of node.childNodes) {
       if (child instanceof FakeElement) {
-        if (child.classes.has("event-log-more") && !child.attributes.has("disabled")) {
-          more = child;
+        if (child.classes.has("mb-infinite-scroll-sentinel") && child.dataset.state === "ready") {
+          sentinel = child;
         }
         visit(child);
       }
     }
   };
   visit(container);
-  assert(more, "no Show more");
-  more.focus();
-  more.listeners.get("click")();
+  assert(sentinel, "no ready infinite-scroll sentinel");
+  const io = ioByTarget.get(sentinel);
+  assert(io, "sentinel is not observed by IntersectionObserver");
+  io.fire(true);
 };
 
 /** The key of the row the keyboard is on: the row of the header focused, or the control's text. */
@@ -323,24 +353,25 @@ async function main() {
       "the last line": first.at(-1),
     };
 
-    // The next pages tile the first: each asks for the rows after those held, as long.
-    clickMore(container);
-    const busyMore = container.childNodes[2].childNodes.find((line) =>
-      line.classes?.has("event-log-more"),
+    // The next pages tile the first: scrolling into the sentinel asks for the rows after those held, as long.
+    scrollToMore(container);
+    const busyHost = container.childNodes[2].childNodes.find((line) =>
+      line.classes?.has("event-log-more-sentinel"),
     );
-    story["while Show more reads"] = {
-      action: busyMore.textContent,
-      busy: busyMore.getAttribute("aria-busy"),
+    const busySentinel = busyHost?.childNodes[0];
+    const busySpinner = busySentinel?.childNodes[0];
+    story["while auto-scroll reads"] = {
+      state: busySentinel?.dataset?.state ?? null,
+      spinnerVisible: busySpinner?.hidden === false,
+      spinnerLabel: busySpinner?.getAttribute("aria-label") ?? null,
     };
     await settle();
     const second = outline(container);
-    story["Show more reads the next page"] = {
+    story["auto-scroll reads the next page"] = {
       requests: taken(),
       "rows shown": second.filter((line) => !line.startsWith("[") && !line.startsWith("notice"))
         .length,
       "the last line": second.at(-1),
-      // The button the keyboard was on is replaced; it goes to the first row the page added.
-      "the keyboard is on": focusedKey(),
     };
     // A row with spans below opens to them, read when it opens and not again.
     click(rowFor(container, "7007:22"));
@@ -382,7 +413,7 @@ async function main() {
     };
     click(leaf);
 
-    clickMore(container);
+    scrollToMore(container);
     await settle();
     const third = outline(container);
     story["and the next, which ends the log"] = {

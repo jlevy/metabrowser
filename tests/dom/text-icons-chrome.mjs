@@ -103,7 +103,7 @@ try {
     const close = (a, b, tol = 0.1) => assert(Math.abs(a - b) <= tol, `${a} differs from ${b}`);
     let passCount = 0;
     for (const theme of ["light", "dark"]) {
-      for (const appFont of ["clean", "system"]) {
+      for (const appFont of ["kpress", "system"]) {
         for (const proseFont of ["serif", "sans"]) {
           await chrome.evaluate(`(() => {
             document.documentElement.dataset.theme = ${JSON.stringify(theme)};

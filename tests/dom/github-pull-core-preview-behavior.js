@@ -660,13 +660,15 @@ async function run() {
   assert.equal(pendingReveal.length, 1, "revealed after the quiet period");
   assert.equal(pendingReveal[0].getAttribute("role"), "status");
   assert.equal(pendingReveal[0].getAttribute("aria-label"), "Loading comments and reviews");
-  // The header shows progress while the full record is fetched.
+  // The header shows the delayed neutral spinner while the full record is fetched
+  // (core preview has no full-record age to breathe, and never paints "Refreshing…").
   const statusLine = container.querySelector(".github-pull-note");
   const age = statusLine.querySelector(".github-pull-freshness");
-  assert.equal(age.textContent, "Refreshing…");
-  assert.ok(age.classes.has("mb-refreshing") && age.classes.has("mb-refreshing-muted"));
-  // Busy belongs to the progress text; the header controls stay usable.
-  assert.equal(age.getAttribute("aria-busy"), "true");
+  assert.equal(age.textContent, "");
+  const headerProgress = statusLine.querySelector(".mb-loading-mark");
+  assert.ok(headerProgress, "core preview mounts delayed neutral updating spinner");
+  assert.equal(headerProgress.getAttribute("role"), "status");
+  assert.equal(headerProgress.getAttribute("aria-label"), "Refreshing pull request");
   assert.equal(statusLine.getAttribute("aria-busy"), null);
   function land(tab) {
     window.location.pathname = tab ? `/pull/7/${tab}` : "/pull/7";
@@ -730,9 +732,14 @@ async function run() {
     "Changes are unavailable because the full pull request could not be loaded.",
   );
   assert.equal(
-    page.describePull({ ...preview, core_preview: preparedCore }, filesPage).filesUnavailable,
-    "Changes are still being prepared.",
+    page.describePull({ ...preview, core_preview: preparedCore }, filesPage).changesPending,
+    true,
     "an adopted description does not make the active comparison look unrequested",
+  );
+  assert.equal(
+    page.describePull({ ...preview, core_preview: preparedCore }, filesPage).filesUnavailable,
+    "Changes are unavailable because the full pull request could not be loaded.",
+    "filesUnavailable stays strictly terminal even while changesPending is true",
   );
   // The Diff summary's row waits from the first paint for a comparison a read will bring
   // (mb-30dz), and for nothing no read brings, so its placeholder never outlives the wait.
@@ -976,14 +983,15 @@ async function run() {
     );
     await view.ready;
     const body = changes.querySelector(".github-pull-body");
-    // Changes has nothing cached and no known shape: the delayed spinner, its sentence only
-    // for a screen reader.
-    assert.equal(body.querySelector(".spinner") !== null, refreshing);
+    // Changes has nothing cached and no known shape: Case 2 breathing placeholder after
+    // the quiet period, its label only for a screen reader.
+    const pending = body.querySelector(".github-pull-changes-pending");
+    assert.equal(pending !== null, refreshing);
     if (refreshing) {
-      const pending = body.querySelector(".github-pull-changes-pending");
       assert.ok(pending.classes.has("mb-delayed-loading"));
-      assert.equal(pending.getAttribute("aria-label"), "Changes are still being prepared.");
-      assert.doesNotMatch(body.textContent, /still being prepared/);
+      assert.equal(pending.getAttribute("role"), "status");
+      assert.equal(pending.getAttribute("aria-label"), "Fetching changes");
+      assert.equal(body.textContent, "");
     } else {
       assert.match(
         body.textContent,

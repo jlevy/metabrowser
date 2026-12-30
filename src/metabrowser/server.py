@@ -142,6 +142,8 @@ from metabrowser.file_kinds import (
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
+from metabrowser.fonts.registry import DEFAULT_FONTSET_ID
+from metabrowser.fonts.routes import FONT_ROUTES, shell_font_bootstrap
 from metabrowser.frontmatter_yaml import (
     frontmatter_error_fields,
     frontmatter_title,
@@ -1625,25 +1627,13 @@ def _static_asset_url(rel_path: str) -> str:
     return f"/static/{rel_path}" if digest is None else f"/static/{rel_path}?v={digest}"
 
 
-# Interface-font sets offered by the settings dropdown. The first entry is the
-# default. Each set's actual font stacks live in styles.css as a
-# `html[data-app-font="<value>"]` block (the default uses the :root base). To add
-# a set, append one entry here and one CSS block there, which sets both --font-sans and
-# the sans's x-height, --font-sans-ex-height (tests/test_short_commit.py checks each) —
-# the dropdown options and the pre-paint bootstrap both derive from this single list,
-# so they stay in sync.
-_FONT_SETS: tuple[dict[str, str], ...] = (
-    {"value": "clean", "label": "Clean Fonts"},
-    {"value": "system", "label": "System Fonts"},
-)
-_DEFAULT_FONT_SET = _FONT_SETS[0]["value"]
-
 # The theme, reading font, and font set a page paints with on its first frame, from the
 # preference cookies (see the index shell below, which explains the keys). It reads the
 # reading width from `window.MetabrowserDocumentWidth`, so a page embeds
 # :data:`_DOCUMENT_WIDTH_SCRIPT` before it, and that script reads its default from
-# `window.METABROWSER_SETTINGS`, which the shell writes first.
-_THEME_BOOTSTRAP_SCRIPT = """
+# `window.METABROWSER_SETTINGS`, which the shell writes first. Available fontset IDs
+# come dynamically from :func:`shell_font_bootstrap` (`fonts/routes.py`).
+_THEME_BOOTSTRAP_TEMPLATE = """
   (function () {
     function cookie(name) {
       try {
@@ -1667,19 +1657,21 @@ _THEME_BOOTSTRAP_SCRIPT = """
     de.setAttribute("data-theme-mode", mode);
     de.setAttribute("data-theme", resolved);
     de.setAttribute("data-kpress-resolved-theme", resolved);
-    de.setAttribute("data-prose-font", cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif");
+    var prosePref = cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif";
+    de.setAttribute("data-prose-font", prosePref);
+    de.setAttribute("data-kpress-prose-font", prosePref);
     var fontSets = __FONT_VALUES__;
     var fontPref = cookie("metabrowser.interfaceFont");
-    de.setAttribute("data-app-font", fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__");
+    var activeFont = fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__";
+    de.setAttribute("data-app-font", activeFont);
+    if (activeFont === "system") de.setAttribute("data-kpress-math-text", "katex");
     // Reading width is also pre-paint. The exact browserless-tested state
     // machine is embedded above this bootstrap, so cookie normalization has
     // one implementation rather than a second copy of its bounds here.
     var width = window.MetabrowserDocumentWidth;
     de.style.setProperty("--doc-max-chars", String(width.readStored(cookie)));
   })();
-  """.replace("__FONT_VALUES__", _json.dumps([s["value"] for s in _FONT_SETS])).replace(
-    "__FONT_DEFAULT__", _DEFAULT_FONT_SET
-)
+  """
 
 
 # Prefetched-tier scheduling. The chain waits for the page to be idle so it
@@ -2060,21 +2052,28 @@ async def index(
     # runs so JS can read window.METABROWSER_SETTINGS.* without
     # duplicating constants in the source. A store's token travels beside the build, so
     # an answer a browser keeps is scoped to this store; a folder has none.
+    sans_url = kpress_adapter.kpress_static_url(
+        "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
+    )
+    font_bootstrap = shell_font_bootstrap(
+        request.cookies.get("metabrowser.interfaceFont"),
+        kpress_default_sans_url=sans_url,
+    )
     client_settings = {
         **client_settings_dict(
             syntax_highlight_max_bytes=_SYNTAX_HIGHLIGHT_MAX_BYTES,
             capabilities=page_capabilities,
             block_remote_images=block_remote_images,
         ),
+        "FONTSETS": font_bootstrap.client_map,
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
         "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
-    client_settings_block = (
-        f"<script>window.METABROWSER_SETTINGS={_json.dumps(client_settings)};</script>"
-    )
+    client_settings_json = _json.dumps(client_settings).replace("<", "\\u003c")
+    client_settings_block = f"<script>window.METABROWSER_SETTINGS={client_settings_json};</script>"
     settings_block = (
         f"<script>window.METABROWSER_PATH_ENCODING={_json.dumps('utf16' if os.name == 'nt' else 'bytes')};</script>"
         f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts())};</script>"
@@ -2500,10 +2499,30 @@ async def index(
     # stylesheet applies so the page paints in the right theme, reading font, and
     # font set on the first frame (no flash). The keys mirror app.js constants;
     # _THEME_BOOTSTRAP_SCRIPT fills the font-set placeholders from _FONT_SETS.
-    theme_bootstrap = f"<script>{_THEME_BOOTSTRAP_SCRIPT}</script>"
+    theme_bootstrap_script = _THEME_BOOTSTRAP_TEMPLATE.replace(
+        "__FONT_VALUES__", _json.dumps(font_bootstrap.fontset_ids)
+    ).replace("__FONT_DEFAULT__", DEFAULT_FONTSET_ID)
+    theme_bootstrap = f"<script>{theme_bootstrap_script}</script>"
     app_font_options = "".join(
-        f'<option value="{s["value"]}">{s["label"]}</option>' for s in _FONT_SETS
+        f'<option value="{html_escape(entry.id)}"'
+        f"{' selected' if entry.id == font_bootstrap.active.id else ''}>"
+        f"{html_escape(entry.label)}</option>"
+        for entry in font_bootstrap.entries
     )
+    active_role_summary = font_bootstrap.active.role_summary or {
+        "sans": "",
+        "serif": "",
+        "mono": "",
+    }
+    app_font_details_html = "".join(
+        f'<div class="menu-fontset-detail">'
+        f'<span class="menu-fontset-role">{label}</span>'
+        f'<span class="menu-fontset-value" data-font-role="{role_key}">'
+        f"{html_escape(active_role_summary.get(role_key, ''))}</span>"
+        f"</div>"
+        for role_key, label in (("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono"))
+    )
+    fontset_switch_url = _static_asset_url("fontset-switch.js")
     # Every third-party browser library is vendored into the wheel from
     # lockfile-verified npm packages (see devtools/vendor_assets.py and
     # static/vendor/manifest.json) and served same-origin, so the page has
@@ -2561,6 +2580,7 @@ async def index(
             # Hiding the navigation pane: app.js draws its chevron at first paint, and a
             # click before this bundle arrives loads it and then hides the pane.
             {"src": nav_collapse_url},
+            {"src": fontset_switch_url},
             {"src": shell_keymap_url},
             {"src": plugin_shortcuts_url},
             {"src": tree_keyboard_navigation_url},
@@ -2727,6 +2747,7 @@ async def index(
         ],
         # These preferences need listeners only when the reader opens the menu.
         "settings-menu": [
+            {"src": fontset_switch_url},
             {"src": remote_images_url, "provides": "MetabrowserRemoteImages"},
             {"src": diff_settings_url},
         ],
@@ -2862,22 +2883,19 @@ async def index(
     }}
   }})();
   </script>"""
-    # The sidebar uses an optional-display alias of KPress's stamped Source Sans
-    # faces so a late response cannot move its tabs, filter bar, or root menu.
-    # The rest of the app uses KPress's original faces and the same font bytes.
-    sans_url = kpress_adapter.kpress_static_url(
-        "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
-    )
+    # Offline KPress falls back to KPress's bundled Source Sans faces, so keep the
+    # optional-display sidebar alias registered to guarantee zero CLS when a late
+    # response arrives after first paint.
     italic_sans_url = kpress_adapter.kpress_static_url(
         "fonts/source-sans-3-latin-wght-italic.woff2", prefix=kpress_prefix
     )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
     sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
-    # System mode never consumes this face, but a preload fetches it regardless of the
-    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    # System mode never consumes a webfont, so preload only when the active fontset has one.
     sans_preload = (
-        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
-        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin '
+        f'href="{html_escape(font_bootstrap.preload_href)}">'
+        if font_bootstrap.preload_href
         else ""
     )
     kpress_font_head = f"""{sans_preload}
@@ -2891,6 +2909,10 @@ async def index(
       }}
     }}
   </script>"""
+    fontset_css_link = (
+        f'<link rel="stylesheet" id="app-fontset-css" '
+        f'href="{html_escape(font_bootstrap.active.css_url)}">'
+    )
 
     html = f"""<!DOCTYPE html>
 <html lang="en" style="--doc-max-chars: {DOC_MAX_CHARS_DEFAULT}">
@@ -2899,7 +2921,7 @@ async def index(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>{page_title}</title>
-  <!-- Preload the shared Source Sans bytes and register the sidebar face before layout. -->
+  <!-- Preload the active fontset's sans face when cached (or offline KPress fallback). -->
   {kpress_font_head}
   {client_settings_block}
   <script>{_DOCUMENT_WIDTH_SCRIPT}</script>
@@ -2908,6 +2930,7 @@ async def index(
        same-origin (see static/vendor/manifest.json), so the page loads
        with no external origins and works offline. -->
   <link rel="stylesheet" href="{styles_url}">
+  {fontset_css_link}
 </head>
 <body>
   <main class="container{mirror_class}">
@@ -2992,9 +3015,9 @@ async def index(
            change would talk over the polite index-progress row below. -->
       <div class="nav-shortcut-hints" id="nav-shortcut-hints" role="group"
            aria-label="Keyboard shortcuts" hidden></div>
-      <div class="index-progress" id="index-progress" role="status" aria-live="polite" hidden>
+      <div class="index-progress" id="index-progress" role="status" aria-live="polite" aria-label="Scanning files" hidden>
         <span class="index-progress-spinner" aria-hidden="true"></span>
-        <span class="index-progress-text">Scanning…</span>
+        <span class="index-progress-text" hidden></span>
       </div>
     </div>
     <div class="resize-handle" id="tree-resize"></div>
@@ -3038,10 +3061,13 @@ async def index(
       <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
     </div>
     <div class="menu-separator"></div>
-    <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
+    <label class="menu-row" for="app-font-select">Fontset
+      <select class="field menu-select" id="app-font-select" aria-label="Fontset">{app_font_options}</select>
+    </label>
+    <div class="menu-fontset-details" id="app-font-details" aria-live="polite">{app_font_details_html}</div>
     <div class="menu-separator"></div>
     <label class="menu-row" for="default-diff-layout">Default diff layout
-      <select class="field" id="default-diff-layout" disabled
+      <select class="field menu-select" id="default-diff-layout" disabled
               data-tip-text="Layout for source diffs in new comparisons">
         <option value="split">Split</option>
         <option value="unified">Unified</option>
@@ -6773,6 +6799,8 @@ routes = [
     *EVENT_LOG_ROUTES,
     # Strictly in-memory reachability, subsystem health, and rolling activity meter.
     *HEALTH_ROUTES,
+    # Configurable fontset metadata, compiled CSS, on-demand pulls, and local blobs.
+    *FONT_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),

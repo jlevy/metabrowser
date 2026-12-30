@@ -78,7 +78,7 @@ const MEASURE_ACTIVITY = `(() => {
     (b) => !b.hidden && getComputedStyle(b).display !== "none",
   ).length;
   const loadMoreVisible = Boolean(
-    view.querySelector(".folder-activity-load-more") &&
+    view.querySelector(".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel") &&
       !view.querySelector(".folder-activity-pagination")?.hidden,
   );
   let nestedScrollboxes = 0;
@@ -409,9 +409,14 @@ try {
   );
   assert.ok(clumpedChildCount >= 2);
 
-  // Click `Load more` -> appends page 2 rows!
+  // Scroll `#preview-pane` to bottom -> auto-scroll sentinel appends page 2 rows!
   const beforeLoadMore = await d.evaluate(`document.querySelectorAll(".mb-object-item").length`);
-  await d.evaluate(`document.querySelector(".folder-activity-load-more").click()`);
+  await d.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    if (pane) {
+      pane.scrollTop = pane.scrollHeight;
+    }
+  })()`);
   await reach(
     "interact",
     `document.querySelectorAll(".mb-object-item").length > ${beforeLoadMore}`,

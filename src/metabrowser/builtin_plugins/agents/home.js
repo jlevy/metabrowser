@@ -107,6 +107,7 @@ export function mountHome(container, ctx, mb) {
   container.append(root);
   const sections = /** @type {HTMLElement} */ (root.querySelector(".agents-sections"));
   const summaryPending = mb.createLoadingProgress("updating", "Checking session details");
+  const livePending = mb.createLoadingProgress("missing", "Checking active sessions");
   const summaryCount = document.createElement("span");
   const summaryResult = document.createElement("span");
   summaryResult.setAttribute("role", "status");
@@ -241,7 +242,23 @@ export function mountHome(container, ctx, mb) {
       element.append(summaryResult, cacheNote);
     }
     if (measured) {
-      mb.renderIndexProgress(summaryCount, view.text, { delayed: true });
+      mb.renderIndexProgress(
+        summaryCount,
+        {
+          label: view.ariaLabel || "Indexing session details",
+          count: view.done ?? 0,
+          total: view.total ?? answer.progress.total,
+          unit: "session",
+          verb: "checked",
+        },
+        { delayed: true },
+      );
+    } else if (
+      busy &&
+      view.ariaLabel &&
+      summaryPending.getAttribute("aria-label") !== view.ariaLabel
+    ) {
+      summaryPending.setAttribute("aria-label", view.ariaLabel);
     }
     const next = measured ? summaryCount : busy ? summaryPending : null;
     if (next !== activeSummaryProgress) {
@@ -295,12 +312,24 @@ export function mountHome(container, ctx, mb) {
       })),
       { label: "Active sessions", now: liveNow },
     );
-    const emptyText =
-      liveTotal === 0
-        ? "No active sessions detected."
-        : liveKnown
-          ? "Activity unavailable."
-          : "Checking…";
+    const pendingLive = live.length === 0 && liveTotal !== 0 && !liveKnown;
+    if (pendingLive) {
+      if (livePending.parentNode?.parentNode !== element) {
+        const heading = document.createElement("h3");
+        heading.className = "section-heading agents-heading";
+        heading.textContent = "Active sessions";
+        const note = document.createElement("p");
+        note.className = "agents-muted agents-live-note";
+        note.textContent = "Claude Code processes and recent Codex activity.";
+        const empty = document.createElement("div");
+        empty.className = "agents-empty";
+        empty.append(livePending);
+        element.replaceChildren(heading, note, empty);
+      }
+      reorder();
+      return;
+    }
+    const emptyText = liveTotal === 0 ? "No active sessions detected." : "Activity unavailable.";
     element.innerHTML =
       '<h3 class="section-heading agents-heading">Active sessions</h3>' +
       '<p class="agents-muted agents-live-note">Claude Code processes and recent Codex activity.</p>' +

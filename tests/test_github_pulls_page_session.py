@@ -319,7 +319,7 @@ def test_a_filtered_page_says_none_match_only_once_that_is_known(
     filtered: dict[str, dict[str, Any]],
 ) -> None:
     waiting = filtered["an earlier version saved the list, which is being read again"]
-    assert (waiting["header"], waiting["list"]) == ("Refreshing…", "skeleton")
+    assert (waiting["header"], waiting["list"]) == ("(mark)", "skeleton")
     none = filtered["the milestone of the one that matched is changed"]
     assert none["header"] == "0 matching pull requests"
     assert none["list"].startswith("No pull requests match the current filters.")
@@ -382,8 +382,9 @@ def test_a_route_that_fails_is_not_taken_for_a_list_with_no_match(
     ):
         shown, kept = failing[before], failing[failed]
         assert shown["list"] != ""
-        assert all(kept[part] == shown[part] for part in ("header", "list", "foot")), failed
+        assert all(kept[part] == shown[part] for part in ("header", "list")), failed
         assert kept["status"].startswith("The list could not be loaded.")
+        assert "[Retry]" in kept.get("foot", ""), failed
 
 
 def test_a_filtered_read_that_fails_waits_for_its_reader_or_its_list(
@@ -454,7 +455,7 @@ def test_a_stale_list_not_asked_for_yet_is_pending_until_it_is(
     # Its ask may start a job that reads it again, so none matches only once it answers.
     before = unasked["a stale list, before it is asked for"]
     assert before["asks"] == 0
-    assert (before["header"], before["list"]) == ("Refreshing…", "skeleton")
+    assert (before["header"], before["list"]) == ("(mark)", "skeleton")
     after = unasked["it is asked for, and nothing is due"]
     assert after["asks"] == 1
     assert after["header"] == "0 matching pull requests"

@@ -42,27 +42,46 @@ Because every stylesheet, script, icon, renderer, and API response comes straigh
 the live checkout, visual or behavioral fixes in `src/metabrowser/` appear in the
 playground automatically with zero drift.
 
-### 2. Declarative Font, Weight, and Token Catalog
+### 2. Declarative Font, Profile, Weight, and Token Catalog
 
-`devtools/design_playground/fonts.py` defines the curated shortlists and defaults:
+`devtools/design_playground/fonts.py` and `devtools/design_playground/profiles.py`
+define the curated shortlists, measured optical/numeral/glyph-geometry profiles, and
+defaults (enforced 1:1 by `tests/test_design_playground.py`):
 
-- **UI Sans:** Bundled `Clean (Source Sans 3)` and `System Sans`, plus on-demand
-  `Inter`, `IBM Plex Sans`, `Public Sans`, `Geist`, and `Plus Jakarta Sans`.
-- **Document Serif:** Bundled `Clean (PT Serif)` and `System Serif`, plus on-demand
-  `Source Serif 4`, `Newsreader`, `IBM Plex Serif`, `Literata`, and `Charter`.
-- **Monospace:** `Platform Mono` (`SF Mono` / `Menlo` / `Consolas`) and bundled
-  `Planetaire Mono Text`, plus on-demand `Source Code Pro`, `Google Sans Code`,
-  `Commit Mono`, `IBM Plex Mono`, `Geist Mono`, `JetBrains Mono`, and `Fira Code`.
-- **Per-Class Numeric Weights (step 10):** UI Normal (`--weight-normal`), UI Medium
-  (`--weight-medium`), UI Bold (`--weight-bold`), Prose Body, Prose Headings, Mono Body,
-  and Mono Bold.
-- **Scale and Chrome Tuners:** Inline code scale, prose code-block scale, monospace
-  block size, document body size, `--scrollbar-width`, Theme (`Light | Dark`), Reading
-  Font (`Serif | Sans`), Monospace Ligatures (`Off | On`), Selection Check Marks
-  (`On | Off`), and Optical Centerline Guides (`Off | On`).
-- **Live Optical Metrics and Export:** Offscreen `1ex` / `1em` measurement probe across
-  UI Sans, Doc Prose, Inline Code, Code Block, and Mono Block; URL hash persistence;
-  `Reset All`; and `Copy CSS Overrides`.
+- **UI Sans, Document Serif, and Monospace shortlists:** Bundled `Source Sans 3`,
+  `PT Serif`, and `Planetaire Mono Text`, platform system stacks, and curated on-demand
+  Google Fonts and Fontsource families — including every primary and numeral-override
+  donor face shipped in `src/metabrowser/data/fontsets/builtin/*.fontset.yml` (such as
+  `Public Sans`, `Atkinson Hyperlegible Next`, `Hanken Grotesk`, `Noto Sans`,
+  `IBM Plex Sans`, `Arimo`, `Radio Canada`, `Gelasio`, `Charis SIL`, `Noto Serif`,
+  `IBM Plex Serif`, `Google Sans Code`, and `IBM Plex Mono`).
+- **Curated `unicode-range` numeral overrides:** Sans options with wide or slashed
+  tabular numerals attach `overrides[]` (for example `Public Sans` with `Arimo 105.1%`
+  and `Atkinson Hyperlegible Next` with `Radio Canada 96.8%`, scoped strictly to
+  `U+0030-0039` so commas and periods preserve host kerning and dot shape; see
+  [Optical Fontset Calibration](../../../design-system.md#optical-fontset-calibration)).
+  Active overrides render live across all tabs and Font Matrix specimens, surface in the
+  Tuner role status line and Font Matrix badges, and round-trip into saved
+  `.fontset.yml` files.
+- **Per-Class Numeric Weights (step 10) and Heading Layers:** Unified 9-rung weights
+  (`sansLight`, `uiNormal`, `uiMedium`, `uiBold`, `proseBody`, `proseHeading`,
+  `proseBold`, `monoBody`, and optically balanced `monoBold`), full `H1`–`H6` heading
+  controls, heading inline-code weight tracking, and `.fontset.yml` registry round-trip
+  (`Save & Pull`, `Import`, `Copy .fontset.yml`, and `Remove` / `Reset Override`).
+- **Scale and Chrome Tuners:** Prose line height, all-caps label scale
+  (`--label-caps-scale`), per-role `size-adjust`, inline code scale, prose code-block
+  scale, monospace block size, document body size, `--scrollbar-width`, Theme
+  (`Light | Dark`), Reading Font (`Serif | Sans`), Monospace Ligatures (`Off | On`),
+  Selection Check Marks (`On | Off`), and Optical Centerline Guides (`Off | On`).
+- **Live Optical Metrics, Font Matrix, and Specimens:** Offscreen `1ex` / `1em` probe,
+  wrapped inline-code border clearance readout, `A`/`s` and `0–9` tabular alignment
+  strips, heading and bold inline-code specimens, Font Matrix similarity and pairing
+  harmony explorer (`assets/matrix.js`), URL hash persistence, and CSS or `.fontset.yml`
+  export.
+
+**Maintaining catalog parity:** Whenever a new primary or override typeface is added to
+a built-in fontset, add its `FontOption` to `devtools/design_playground/fonts.py` and
+its measured `FontProfile` to `devtools/design_playground/profiles.py`.
 
 ### 3. Modular Browser Assets
 

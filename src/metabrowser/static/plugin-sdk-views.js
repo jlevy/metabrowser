@@ -1875,7 +1875,9 @@
       return;
     }
     refMenuIsSwitching = true;
-    status.textContent = "Opening…";
+    status.replaceChildren(
+      createLoadingProgress("updating", "Opening revision", status.ownerDocument),
+    );
     /** @type {(leaving: boolean) => void} */
     let decided = () => {};
     let leaving = false;
@@ -4814,22 +4816,74 @@
   }
 
   /**
+   * Format a factual measured-progress count from a typed descriptor, or `""` when no
+   * measured count exists yet (so the caller paints only the neutral spinner + `aria-label`).
+   *
+   * @param {MetabrowserIndexProgress} progress
+   * @returns {string}
+   */
+  function formatIndexProgressText(progress) {
+    const fmt = (/** @type {number} */ n) =>
+      typeof mb.formatInteger === "function" ? mb.formatInteger(n) : n.toLocaleString("en-US");
+    const plural = progress.pluralUnit ?? `${progress.unit}s`;
+    if (
+      typeof progress.total === "number" &&
+      Number.isFinite(progress.total) &&
+      progress.total > 0 &&
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count >= 0
+    ) {
+      const done = Math.trunc(progress.count);
+      const total = Math.trunc(progress.total);
+      const noun = progress.showUnit === true ? ` ${total === 1 ? progress.unit : plural}` : "";
+      return `${fmt(done)} of ${fmt(total)}${noun} ${progress.verb ?? "checked"}`;
+    }
+    if (
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count > 0
+    ) {
+      const count = Math.trunc(progress.count);
+      const prefix = progress.approximate ? "~" : "";
+      const noun = count === 1 ? progress.unit : plural;
+      return `${prefix}${fmt(count)} ${noun} ${progress.verb ?? "scanned"}`;
+    }
+    return "";
+  }
+
+  /**
    * Paint an inline index status with the same spinner and typography as the Files scan.
-   * Repeated calls keep the nodes and change the live text only when needed.
+   * Repeated calls keep the nodes mounted and change the live text only when a factual
+   * measured count exists; when no count is known yet, paints only the neutral spinner
+   * with `aria-label` and zero visible status prose.
    * A dedicated count slot can opt into the quiet period when it first mounts.
    * @param {HTMLElement} container
-   * @param {string} message
+   * @param {MetabrowserIndexProgress} progress
    * @param {{ delayed?: boolean }} [options]
    */
-  function renderIndexProgress(container, message, options) {
+  function renderIndexProgress(container, progress, options) {
     container.classList.add("index-progress");
     if (options?.delayed) {
       container.classList.add("mb-delayed-loading");
     }
-    const previous = container.querySelector(".index-progress-text");
+    const message = formatIndexProgressText(progress);
+    const previous = /** @type {HTMLElement | null} */ (
+      container.querySelector(".index-progress-text")
+    );
     if (previous) {
-      if (previous.textContent !== message) {
-        previous.textContent = message;
+      if (message === "") {
+        container.setAttribute("aria-label", progress.label);
+        if (previous.textContent !== "") {
+          previous.textContent = "";
+        }
+        previous.hidden = true;
+      } else {
+        container.removeAttribute("aria-label");
+        previous.hidden = false;
+        if (previous.textContent !== message) {
+          previous.textContent = message;
+        }
       }
       return;
     }
@@ -4838,7 +4892,14 @@
     const spinner = indexProgressGlyph(container.ownerDocument);
     const text = container.ownerDocument.createElement("span");
     text.className = "index-progress-text";
-    text.textContent = message;
+    if (message === "") {
+      container.setAttribute("aria-label", progress.label);
+      text.textContent = "";
+      text.hidden = true;
+    } else {
+      container.removeAttribute("aria-label");
+      text.textContent = message;
+    }
     container.replaceChildren(spinner, text);
   }
 
@@ -5277,6 +5338,616 @@
     if (Number.isFinite(delta) && Math.abs(delta) > 0.5) {
       scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
     }
+  };
+
+  const DEFAULT_INFINITE_SCROLL_ROOT_MARGIN = "0px 0px 400px 0px";
+
+  /**
+   * Parse the bottom pixel lookahead from a CSS `rootMargin` string (1–4 values).
+   *
+   * @param {string} margin
+   * @returns {number}
+   */
+  function parseBottomMarginPx(margin) {
+    const parts = String(margin || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const bottomToken = parts.length >= 3 ? parts[2] : (parts[0] ?? "400px");
+    const parsed = Number.parseFloat(bottomToken);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : 400;
+  }
+
+  /**
+   * @param {Node | null | undefined} ancestor
+   * @param {Node | null | undefined} node
+   * @returns {boolean}
+   */
+  function isNodeAncestor(ancestor, node) {
+    if (!ancestor || !node) {
+      return false;
+    }
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      if (cur === ancestor) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * @param {HTMLElement} node
+   * @returns {boolean}
+   */
+  function isHiddenInTree(node) {
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      const el = /** @type {HTMLElement} */ (cur);
+      if (
+        el.hidden === true ||
+        el.hasAttribute?.("hidden") === true ||
+        el.style?.display === "none" ||
+        el.classList?.contains("preview-file-stage")
+      ) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Find the nearest scrollable ancestor containing *node*, or `null` for the viewport.
+   *
+   * @param {HTMLElement} node
+   * @returns {HTMLElement | null}
+   */
+  function findInfiniteScrollRoot(node) {
+    const view = node.ownerDocument?.defaultView ?? global;
+    const getStyle = typeof view?.getComputedStyle === "function" ? view.getComputedStyle : null;
+    /** @type {Node | null} */
+    let cur = node.parentNode;
+    /** @type {HTMLElement | null} */
+    let measuredFallback = null;
+    /** @type {HTMLElement | null} */
+    let topElement = null;
+    while (
+      cur &&
+      (cur.nodeType === 1 ||
+        typeof (/** @type {HTMLElement} */ (cur).tagName) === "string" ||
+        typeof (/** @type {HTMLElement} */ (cur).localName) === "string")
+    ) {
+      const el = /** @type {HTMLElement} */ (cur);
+      if (
+        el.id === "preview-pane" ||
+        el.classList?.contains("preview-pane") ||
+        el.classList?.contains("network-status-body") ||
+        el.classList?.contains("tree-content")
+      ) {
+        return el;
+      }
+      if (el.localName !== "body" && el.localName !== "html") {
+        if (getStyle) {
+          try {
+            const overflowY = getStyle(el)?.overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              return el;
+            }
+          } catch {
+            // Minimal fake DOM elements may not support getComputedStyle.
+          }
+        } else if (typeof el.scrollHeight === "number" && el.scrollHeight > 0) {
+          measuredFallback = el;
+        }
+        topElement = el;
+      }
+      cur = cur.parentNode;
+    }
+    if (getStyle !== null) {
+      return null;
+    }
+    return measuredFallback ?? topElement;
+  }
+
+  /**
+   * Evaluate whether *scroller* has measured geometry and is within *lookaheadPx* of its
+   * bottom (including short viewports whose rendered rows do not yet overflow *scroller*).
+   *
+   * @param {HTMLElement | null} scroller
+   * @param {number} lookaheadPx
+   * @returns {"near" | "far" | "unknown"}
+   */
+  function checkScrollGeometry(scroller, lookaheadPx) {
+    if (!scroller) {
+      return "unknown";
+    }
+    const clientHeight = scroller.clientHeight;
+    const scrollHeight = scroller.scrollHeight;
+    if (
+      typeof clientHeight !== "number" ||
+      typeof scrollHeight !== "number" ||
+      !Number.isFinite(clientHeight) ||
+      !Number.isFinite(scrollHeight) ||
+      clientHeight <= 0 ||
+      scrollHeight <= 0
+    ) {
+      return "unknown";
+    }
+    const scrollTop =
+      typeof scroller.scrollTop === "number" && Number.isFinite(scroller.scrollTop)
+        ? scroller.scrollTop
+        : 0;
+    return scrollHeight - (scrollTop + clientHeight) <= lookaheadPx ? "near" : "far";
+  }
+
+  /**
+   * Mount an automatic scroll-driven pagination sentinel inside *host*
+   * (docs/design-system.md, "Automatic Scroll-Driven Pagination").
+   *
+   * @type {Window["metabrowser"]["mountInfiniteScrollSentinel"]}
+   */
+  const mountInfiniteScrollSentinel = (host, options) => {
+    const doc = options.doc ?? host.ownerDocument ?? global.document;
+    const rootMargin =
+      typeof options.rootMargin === "string" && options.rootMargin.trim()
+        ? options.rootMargin.trim()
+        : DEFAULT_INFINITE_SCROLL_ROOT_MARGIN;
+    const lookaheadPx = parseBottomMarginPx(rootMargin);
+    const hasCustomError = typeof options.hasError === "function";
+
+    const sentinel = doc.createElement("div");
+    sentinel.className = "mb-infinite-scroll-sentinel";
+    sentinel.setAttribute("data-mb-infinite-sentinel", "");
+    sentinel.setAttribute("data-state", "idle");
+    sentinel.hidden = true;
+
+    const progress = createLoadingProgress("updating", options.label, doc);
+    progress.hidden = true;
+
+    const errorHost = doc.createElement("div");
+    errorHost.className = "mb-infinite-scroll-error";
+    errorHost.hidden = true;
+
+    sentinel.append(progress, errorHost);
+
+    const MAX_CONSECUTIVE_AUTO_REFILLS = 4;
+    let disposed = options.signal?.aborted === true;
+    let intersecting = false;
+    let prevLoading = false;
+    let prevReady = false;
+    let recheckQueued = false;
+    let requestToken = 0;
+    let activeToken = 0;
+    let sawLoadingDuringRequest = false;
+    let pausedForScroll = false;
+    /** @type {number | null} */
+    let pausedHeight = null;
+    let consecutiveAutoRefills = 0;
+    /** @type {string | null} */
+    let internalError = null;
+    /** @type {string | null} */
+    let renderedErrorText = null;
+    /** @type {IntersectionObserver | null} */
+    let observer = null;
+    /** @type {HTMLElement | null | undefined} */
+    let observedRoot;
+    /** @type {HTMLElement | null} */
+    let scrollListenerTarget = null;
+
+    if (!disposed) {
+      host.append(sentinel);
+    }
+
+    /** @returns {HTMLElement | null} */
+    function resolveScroller() {
+      if (options.scroller !== undefined) {
+        return options.scroller;
+      }
+      return findInfiniteScrollRoot(sentinel);
+    }
+
+    /** @returns {number | null} */
+    function measureScrollHeight() {
+      const scroller = resolveScroller();
+      const target = scroller ?? doc.documentElement ?? doc.body ?? null;
+      const height = target?.scrollHeight;
+      return typeof height === "number" && Number.isFinite(height) ? height : null;
+    }
+
+    function resetAutoPause() {
+      pausedForScroll = false;
+      pausedHeight = null;
+      consecutiveAutoRefills = 0;
+    }
+
+    /** @returns {boolean} */
+    function currentHasError() {
+      return (hasCustomError && Boolean(options.hasError?.())) || internalError !== null;
+    }
+
+    /** @returns {string} */
+    function currentErrorText() {
+      const fromOpt = options.errorMessage?.();
+      if (typeof fromOpt === "string" && fromOpt.trim()) {
+        return fromOpt.trim();
+      }
+      if (typeof internalError === "string" && internalError.trim()) {
+        return internalError.trim();
+      }
+      return "Could not read the next page.";
+    }
+
+    function detachScrollListener() {
+      if (scrollListenerTarget !== null) {
+        scrollListenerTarget.removeEventListener?.("scroll", onScrollFallback);
+        scrollListenerTarget = null;
+      }
+    }
+
+    function ensureObserver() {
+      if (disposed) {
+        return;
+      }
+      const view = doc.defaultView ?? global;
+      const IO =
+        typeof view?.IntersectionObserver === "function"
+          ? view.IntersectionObserver
+          : typeof global.IntersectionObserver === "function"
+            ? global.IntersectionObserver
+            : null;
+      const scroller = resolveScroller();
+      const validRoot = scroller !== null && isNodeAncestor(scroller, sentinel) ? scroller : null;
+
+      if (IO !== null) {
+        detachScrollListener();
+        if (observer === null || observedRoot !== validRoot) {
+          observer?.disconnect();
+          observedRoot = validRoot;
+          observer = new IO(
+            (entries) => {
+              if (disposed) {
+                return;
+              }
+              const nextIntersecting = entries.some((entry) => entry.isIntersecting);
+              if (!nextIntersecting) {
+                resetAutoPause();
+              }
+              intersecting = nextIntersecting;
+              if (intersecting) {
+                triggerLoadMore();
+              }
+            },
+            { root: validRoot, rootMargin },
+          );
+          observer.observe(sentinel);
+        }
+        return;
+      }
+
+      if (scrollListenerTarget !== validRoot) {
+        detachScrollListener();
+        if (validRoot !== null && typeof validRoot.addEventListener === "function") {
+          scrollListenerTarget = validRoot;
+          validRoot.addEventListener("scroll", onScrollFallback, { passive: true });
+        }
+      }
+    }
+
+    /**
+     * @param {() => unknown} invoke
+     * @param {boolean} auto
+     * @returns {boolean} True when *invoke* returned a Promise.
+     */
+    function runRequest(invoke, auto) {
+      if (disposed) {
+        return false;
+      }
+      const token = ++requestToken;
+      activeToken = token;
+      internalError = null;
+      sawLoadingDuringRequest = false;
+      const heightBefore = auto ? measureScrollHeight() : null;
+      const hadHeightMetric = heightBefore !== null && heightBefore > 0;
+      if (auto) {
+        consecutiveAutoRefills += 1;
+      }
+      /** @type {unknown} */
+      let result;
+      try {
+        result = invoke();
+      } catch {
+        if (activeToken === token) {
+          activeToken = 0;
+        }
+        internalError = "Could not read the next page.";
+        sync(false);
+        return false;
+      }
+      if (options.isLoading()) {
+        sawLoadingDuringRequest = true;
+      }
+      if (result && typeof (/** @type {Promise<unknown>} */ (result).then) === "function") {
+        void Promise.resolve(result).then(
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (disposed) {
+              return;
+            }
+            if (auto && options.canLoadMore() && !options.isLoading() && !currentHasError()) {
+              const heightAfter = measureScrollHeight();
+              const noHeightGrowth = hadHeightMetric && heightAfter === heightBefore;
+              const noLoadingTransition = !sawLoadingDuringRequest;
+              const hitCap = consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS;
+              if (noHeightGrowth || noLoadingTransition || hitCap) {
+                pausedForScroll = true;
+                pausedHeight = heightAfter;
+                sync(false);
+                return;
+              }
+            }
+            sync(true);
+          },
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (!disposed) {
+              internalError = "Could not read the next page.";
+              sync(false);
+            }
+          },
+        );
+        return true;
+      }
+      if (activeToken === token) {
+        activeToken = 0;
+      }
+      if (
+        auto &&
+        !disposed &&
+        options.canLoadMore() &&
+        !options.isLoading() &&
+        !currentHasError()
+      ) {
+        const heightAfter = measureScrollHeight();
+        if (
+          !sawLoadingDuringRequest ||
+          (hadHeightMetric && heightAfter === heightBefore) ||
+          consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS
+        ) {
+          pausedForScroll = true;
+          pausedHeight = heightAfter;
+        }
+      }
+      return false;
+    }
+
+    function triggerLoadMore() {
+      if (
+        disposed ||
+        pausedForScroll ||
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      runRequest(options.onLoadMore, true);
+    }
+
+    function handleRetry() {
+      if (disposed || activeToken !== 0 || options.isLoading()) {
+        return;
+      }
+      internalError = null;
+      renderedErrorText = null;
+      resetAutoPause();
+      const retryFn = typeof options.onRetry === "function" ? options.onRetry : options.onLoadMore;
+      const isAsync = runRequest(retryFn, false);
+      if (!disposed && !isAsync && !hasCustomError && !options.isLoading()) {
+        sync(false);
+      }
+    }
+
+    function onScrollFallback() {
+      if (disposed || isHiddenInTree(sentinel)) {
+        return;
+      }
+      resetAutoPause();
+      const scroller = resolveScroller();
+      if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+        triggerLoadMore();
+      }
+    }
+
+    function queueRecheck() {
+      if (disposed || recheckQueued || pausedForScroll) {
+        return;
+      }
+      recheckQueued = true;
+      void Promise.resolve().then(() => {
+        recheckQueued = false;
+        if (
+          disposed ||
+          pausedForScroll ||
+          activeToken !== 0 ||
+          !options.canLoadMore() ||
+          options.isLoading() ||
+          currentHasError() ||
+          isHiddenInTree(sentinel)
+        ) {
+          return;
+        }
+        if (observer !== null) {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+          return;
+        }
+        const scroller = resolveScroller();
+        if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+          triggerLoadMore();
+        }
+      });
+    }
+
+    /** @param {boolean} [allowRecheck] */
+    function sync(allowRecheck = true) {
+      if (disposed) {
+        return;
+      }
+      ensureObserver();
+      const canMore = Boolean(options.canLoadMore());
+      const loading = Boolean(options.isLoading());
+      if (loading) {
+        internalError = null;
+        if (activeToken !== 0) {
+          sawLoadingDuringRequest = true;
+        }
+      }
+      const errored = currentHasError();
+
+      if (!canMore) {
+        resetAutoPause();
+      } else if (pausedForScroll && pausedHeight !== null) {
+        const currentHeight = measureScrollHeight();
+        if (currentHeight !== null && currentHeight !== pausedHeight) {
+          resetAutoPause();
+        }
+      }
+
+      if (prevLoading && !loading) {
+        activeToken = 0;
+      }
+
+      if (errored) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "error");
+        progress.hidden = true;
+        const msg = currentErrorText();
+        if (renderedErrorText !== msg || errorHost.hidden) {
+          renderedErrorText = msg;
+          errorHost.replaceChildren(
+            renderInlineNotice({
+              severity: "error",
+              text: msg,
+              actionLabel: "Retry",
+              onAction: handleRetry,
+              doc,
+            }),
+          );
+          errorHost.hidden = false;
+        }
+      } else if (loading) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "loading");
+        progress.hidden = false;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else if (canMore) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "ready");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else {
+        sentinel.hidden = true;
+        sentinel.setAttribute("data-state", "idle");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      }
+
+      const nowReady = canMore && !loading && !errored;
+      const becameReady = nowReady && (prevLoading || !prevReady);
+      prevLoading = loading;
+      prevReady = nowReady;
+
+      if (allowRecheck && nowReady && !pausedForScroll && (becameReady || intersecting)) {
+        queueRecheck();
+      }
+    }
+
+    function check() {
+      if (disposed) {
+        return;
+      }
+      resetAutoPause();
+      ensureObserver();
+      if (
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      const scroller = resolveScroller();
+      const geometry = checkScrollGeometry(scroller, lookaheadPx);
+      if (geometry === "near") {
+        triggerLoadMore();
+        return;
+      }
+      if (geometry === "far") {
+        return;
+      }
+      if (observer !== null) {
+        if (intersecting) {
+          triggerLoadMore();
+        } else {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+        }
+        return;
+      }
+      triggerLoadMore();
+    }
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      activeToken = 0;
+      intersecting = false;
+      observer?.disconnect();
+      observer = null;
+      observedRoot = undefined;
+      detachScrollListener();
+      options.signal?.removeEventListener("abort", dispose);
+      sentinel.remove();
+    }
+
+    if (!disposed) {
+      options.signal?.addEventListener("abort", dispose, { once: true });
+      sync();
+    }
+
+    return Object.freeze({
+      sync,
+      check,
+      element: sentinel,
+      dispose,
+    });
   };
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
@@ -12004,7 +12675,34 @@
    */
   function paintRepoStanding(element, desc) {
     const doc = element.ownerDocument ?? global.document;
+    const descEl =
+      element.parentElement && typeof element.parentElement.querySelector === "function"
+        ? /** @type {HTMLElement | null} */ (
+            element.parentElement.querySelector("[data-repo-description]")
+          )
+        : null;
+    const paintDescription = () => {
+      if (!descEl) {
+        return;
+      }
+      if (desc.mode === "pending") {
+        descEl.textContent = "";
+        descEl.removeAttribute("data-tip-text");
+        descEl.hidden = false;
+        return;
+      }
+      if (desc.mode === "ready" && desc.description) {
+        descEl.textContent = desc.description;
+        descEl.setAttribute("data-tip-text", desc.description);
+        descEl.hidden = false;
+        return;
+      }
+      descEl.textContent = "";
+      descEl.removeAttribute("data-tip-text");
+      descEl.hidden = true;
+    };
     element.setAttribute("data-standing-mode", desc.mode);
+    paintDescription();
     if (desc.mode === "hidden" || desc.mode === "quiet") {
       element.replaceChildren();
       return;
@@ -12617,6 +13315,33 @@
   // KPress's own per-binding configuration, such as the toggle's `visible` policy
   // the Markdown plugin supplies (builtin_plugins/markdown/toc-toggle.js).
   /**
+   * Lazily enhance KPress KaTeX math nodes inside *container*, applying the active
+   * Metabrowser fontset's Math Text composites and measured KaTeX metric tables.
+   * Imports `./kpress-math.js` on demand only when `.kpress-math-render` nodes exist.
+   *
+   * @param {ParentNode | null | undefined} container
+   * @param {{ force?: boolean }} [options]
+   * @returns {Promise<number>}
+   */
+  async function kpressInitMath(container, options) {
+    if (!container || typeof container.querySelector !== "function") {
+      return 0;
+    }
+    if (!container.querySelector(".kpress-math-render")) {
+      return 0;
+    }
+    try {
+      const mod = await import("./kpress-math.js");
+      return await mod.enhanceKpressMath(container, options);
+    } catch (err) {
+      if (global.console?.warn) {
+        global.console.warn("metabrowser: kpress math init failed", err);
+      }
+      return 0;
+    }
+  }
+
+  /**
    * @param {HTMLElement} container
    * @param {{visible?: (context: {scrollTop(): number}) => boolean}} [config]
    * @returns {(() => void) | null}
@@ -12834,6 +13559,7 @@
     mountViewHeaderFrame,
     fetchKpressRender: fetchKpressRender,
     loadKpressAssets: loadKpressAssets,
+    kpressInitMath: kpressInitMath,
     kpressInitToc: kpressInitToc,
     formatKpressError: formatKpressError,
     loadStructuredTree,
@@ -12853,6 +13579,7 @@
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,
+    mountInfiniteScrollSentinel,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,

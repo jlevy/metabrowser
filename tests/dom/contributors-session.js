@@ -1440,6 +1440,8 @@ async function main() {
       corner.setAttribute("data-counterpart", "");
       const container = doc.createElement("div");
       container.className = "content-body folder-contributors-host";
+      container.clientHeight = 600;
+      container.scrollHeight = 2000;
       stage.append(corner, container);
       doc.body.append(stage);
 
@@ -1548,17 +1550,23 @@ async function main() {
         .querySelectorAll(".folder-contributors-identity-item")
         .map((el) => el.textContent);
 
-      // Load more pagination.
+      // Automatic scroll-driven pagination.
       const beforePageCount = container.querySelectorAll(".folder-contributors-row").length;
-      const loadMoreBtn = container.querySelector(".folder-contributors-load-more");
-      assert.ok(
-        loadMoreBtn && !loadMoreBtn.closest("[hidden]"),
-        "Load more button should be visible",
+      const sentinel = container.querySelector(
+        ".folder-contributors-pagination-sentinel .mb-infinite-scroll-sentinel",
       );
-      loadMoreBtn.click();
+      assert.ok(
+        sentinel &&
+          !sentinel.closest("[hidden]") &&
+          sentinel.getAttribute("data-state") === "ready",
+        "infinite-scroll sentinel should be mounted and ready",
+      );
+      container.scrollTop = 1200;
+      container.dispatchEvent({ type: "scroll" });
       await new Promise((r) => setTimeout(r, 20));
       await turn();
       const afterPageCount = container.querySelectorAll(".folder-contributors-row").length;
+      container.scrollTop = 0;
 
       // Refresh (`1`) preserves both directory and profile avatar <img> nodes!
       const refreshedOk = await handle.refresh();

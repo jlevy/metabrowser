@@ -382,7 +382,7 @@ icon_catalog:
     table: git-and-github-objects
     source: Plugin
     loading_tier: on-demand
-    meaning: A merged pull request
+    meaning: A merged pull request (merge glyph with upper-right completion check)
     defined_in:
     - builtin_plugins/github/pull-state.js
     ink: '`--github-pull-merged`'
@@ -390,8 +390,9 @@ icon_catalog:
     usages:
     - git-and-github-objects
     upstream:
-      family: lucide
-      id: git-merge
+      family: bespoke
+      id: git-merge-check
+      label: Lucide git-merge with upper-right check
     view_box: 0 0 24 24
     render_mode: stroke
     stroke_width: 2.0
@@ -400,6 +401,9 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+    optical_notes: >-
+      Lucide git-merge plus a 45-degree completion check in [15..21, 4.5..8.5], mirroring
+      gitPullRequestClosed’s upper-right x and circleCheck’s completion mark (Principle 10).
   - id: gitPullRequestClosed
     table: git-and-github-objects
     source: Plugin
@@ -492,9 +496,9 @@ icon_catalog:
     table: git-and-github-objects
     source: Plugin
     loading_tier: on-demand
-    meaning: Comment count cue on an issue or pull request list row
+    meaning: Comment count cue on an issue or pull request across nav, overview, and detail headers
     defined_in:
-    - builtin_plugins/github/github-list-chrome.js
+    - builtin_plugins/github/entity-presentation.js
     ink: '`--muted`'
     size: '`--icon-glyph`'
     usages:
@@ -502,9 +506,9 @@ icon_catalog:
     upstream:
       family: lucide
       id: message-square
-    view_box: 0 0.5 24 24
+    view_box: -3 -2.5 30 30
     render_mode: stroke
-    stroke_width: 2.0
+    stroke_width: 2.5
     ink_bounds:
       x: 2.0
       y: 3.0
@@ -2358,7 +2362,6 @@ icon_catalog:
     defined_in:
     - builtin_plugins/diff/diff-model.js
     - builtin_plugins/github/conversation-view.js
-    - builtin_plugins/github/pull-page.js
     - static/git-panel.js
     - static/plugin-sdk-views.js
     ink: The text’s
@@ -2720,6 +2723,18 @@ icon_catalog:
     source: Text
     loading_tier: eager
     meaning: The Control key, in a Control chord
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: ⇧
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Shift key, on its key cap
     defined_in:
     - static/keyboard-shortcuts.js
     ink: The key cap’s

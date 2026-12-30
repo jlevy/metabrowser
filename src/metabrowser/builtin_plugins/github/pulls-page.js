@@ -7,6 +7,7 @@
 // atomic `readiness` and `changes` facet lanes so navigating between the Pulls tab and `/pulls`
 // paints immediately from memory with zero duplicate polling.
 
+import { describeGitHubEntity, renderCommentTally } from "./entity-presentation.js";
 import { createFilteredPulls, describeFilteredPulls } from "./filtered-pulls.js";
 import {
   createListPageShell,
@@ -19,21 +20,14 @@ import {
   parseListQueryFromSearch,
   partitionRowLabels,
   renderAssigneeStack,
-  renderCommentCount,
   renderListHeaderLine,
   renderListPageEmpty,
   renderMilestonePill,
 } from "./github-list-chrome.js";
 import { browserRequests } from "./operational-requests.js";
-import {
-  avatarUrl,
-  isPlainClick,
-  labelChip,
-  labelColorProperties,
-  tipWhenCut,
-} from "./pull-page.js";
+import { isPlainClick, labelChip, tipWhenCut } from "./pull-page.js";
 import { readinessForState, readinessIcon } from "./pull-readiness.js";
-import { displayState, PULL_STATES, pullStateIcon } from "./pull-state.js";
+import { displayState, pullStateIcon } from "./pull-state.js";
 import {
   createPullsController,
   getActivePullsPanel,
@@ -177,62 +171,12 @@ export function normalizePullRequestObject(raw) {
  * @returns {PullWideRowDescription}
  */
 export function describePullWideRow(object, ctx = {}) {
-  const state = /** @type {import("./pull-state.js").PullState} */ (
-    VALID_STATES.has(object.state) ? object.state : displayState(object)
-  );
-  const actor = object.actor && typeof object.actor === "object" ? object.actor : null;
-  const login = nonEmptyString(actor?.login);
-  const name = nonEmptyString(actor?.name) ?? login ?? "ghost";
-  const repoName = ctx.state?.repoName ?? null;
-  const labelMap = ctx.state?.labels ?? null;
-
-  const baseRef = nonEmptyString(object.base?.ref);
-  const headRef = nonEmptyString(object.head?.ref);
-  const headRepo = nonEmptyString(object.head?.repository);
-  const headLabel =
-    headRef === null
-      ? null
-      : headRepo !== null && repoName !== null && headRepo.toLowerCase() !== repoName.toLowerCase()
-        ? `${headRepo}:${headRef}`
-        : headRef;
-
-  const rawLabels = Array.isArray(object.labels) ? object.labels : [];
-  const labels = rawLabels.flatMap((entry) => {
-    const labelName =
-      typeof entry === "string"
-        ? entry
-        : entry && typeof entry === "object" && typeof entry.name === "string"
-          ? entry.name
-          : null;
-    if (!labelName) {
-      return [];
-    }
-    const known = labelMap?.get(labelName) ?? null;
-    const rawColor =
-      (entry && typeof entry === "object" && typeof entry.color === "string"
-        ? entry.color
-        : null) ??
-      known?.color ??
-      null;
-    const color =
-      rawColor !== null && /^[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toLowerCase() : null;
-    const description =
-      (entry && typeof entry === "object" && typeof entry.description === "string"
-        ? entry.description
-        : null) ??
-      known?.description ??
-      null;
-    return [
-      {
-        name: labelName,
-        color,
-        style: color !== null ? labelColorProperties(color) : null,
-        tip: description,
-      },
-    ];
+  const entity = describeGitHubEntity("pull", object, {
+    repoName: ctx.state?.repoName ?? null,
+    knownLabels: ctx.state?.labels ?? null,
   });
-
-  const headSha = nonEmptyString(object.head?.sha);
+  const state = /** @type {import("./pull-state.js").PullState} */ (entity.displayState);
+  const headSha = entity.headSha;
   const rawChanges = object.changes && typeof object.changes === "object" ? object.changes : null;
   const changesHead = nonEmptyString(rawChanges?.head);
   const changesMatchesHead = changesHead === null || headSha === null || changesHead === headSha;
@@ -275,35 +219,21 @@ export function describePullWideRow(object, ctx = {}) {
       : null;
   const readiness = readinessForState(candidateReadiness, judgedLifecycle, state);
 
-  const rawReview = nonEmptyString(object.review_decision)?.toUpperCase() ?? null;
-  const reviewDecision =
-    rawReview === "APPROVED" || rawReview === "CHANGES_REQUESTED" || rawReview === "REVIEW_REQUIRED"
-      ? rawReview
-      : null;
-  const rawMilestone =
-    object.milestone && typeof object.milestone === "object" ? object.milestone : null;
-
   return {
-    number: object.number,
-    href: typeof object.href === "string" ? object.href : `/pull/${object.number}`,
+    number: entity.number,
+    href: entity.href,
     state,
-    stateLabel: PULL_STATES[state].label,
-    title: typeof object.title === "string" ? object.title : "",
-    author: {
-      name,
-      login,
-      avatarUrl: avatarUrl(actor?.avatar_url),
-      isBot: actor?.is_bot === true,
-      contributorId: nonEmptyString(actor?.contributor_id),
-    },
-    headLabel,
-    baseLabel: baseRef,
-    labels,
-    assignees: Array.isArray(object.assignees) ? object.assignees : [],
-    milestone: nonEmptyString(rawMilestone?.title),
-    reviewDecision,
-    commentsCount: typeof object.comments_count === "number" ? object.comments_count : 0,
-    updatedAt: typeof object.updated_at === "string" ? object.updated_at : null,
+    stateLabel: entity.stateLabel,
+    title: entity.title,
+    author: entity.author,
+    headLabel: entity.headLabel,
+    baseLabel: entity.baseLabel,
+    labels: entity.labels,
+    assignees: entity.assignees,
+    milestone: entity.milestone,
+    reviewDecision: entity.reviewDecision,
+    commentsCount: entity.commentsCount,
+    updatedAt: entity.updatedAt,
     changes,
     readiness,
     density: ctx.density === "compact" ? "compact" : "default",
@@ -528,7 +458,7 @@ export function paintPullWideRow(frame, initial, mb) {
 
     if (desc.commentsCount !== lastComments) {
       lastComments = desc.commentsCount;
-      renderCommentCount(commentsHost, desc.commentsCount, doc, mb);
+      renderCommentTally(commentsHost, desc.commentsCount, { doc, mb, density: "overview" });
     }
 
     const changesKey = desc.changes
@@ -909,9 +839,15 @@ export function mountPullsPage(container, _ctx, mb) {
   registerPullRequestObjects(mb);
 
   const doc = container.ownerDocument;
+  const listening = new AbortController();
+  const { signal } = listening;
+  const scrollRoot =
+    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
     entity: "pull",
     mb,
+    signal,
+    scroller: scrollRoot,
     onLoadMore() {
       if (stopped || disposed) {
         return;
@@ -922,11 +858,19 @@ export function mountPullsPage(container, _ctx, mb) {
         void currentController()?.reachedEnd();
       }
     },
+    onRetry() {
+      if (stopped || disposed) {
+        return;
+      }
+      if (filteredPulls.snapshot() !== null) {
+        filteredPulls.more();
+      } else {
+        void currentController()?.retryWindow?.();
+      }
+    },
   });
   const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
-  const listening = new AbortController();
-  const { signal } = listening;
   let stopped = false;
   let disposed = false;
   let labelsLoaded = false;
@@ -1373,7 +1317,7 @@ export function mountPullsPage(container, _ctx, mb) {
     { signal },
   );
 
-  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. @param {{cancelSearch?: boolean}} [opts] */
+  /** Sync header counts, filter tabs, toolbar facets, and footer scroll pagination sentinel. @param {{cancelSearch?: boolean}} [opts] */
   function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
@@ -1436,7 +1380,26 @@ export function mountPullsPage(container, _ctx, mb) {
       drawFiltered(filtered);
     }
     const { canLoadMore, loadingMore } = filtered === null ? model : filtered.said;
-    shell.syncLoadMore(canLoadMore, loadingMore);
+    const readyCanLoadMore = listHandle !== null && canLoadMore;
+    const filterTotal =
+      model.filter === "open"
+        ? (model.filterTotals?.open ?? null)
+        : model.filter === "closed"
+          ? (model.filterTotals?.closed ?? null)
+          : (model.filterTotals?.all ?? null);
+    const unfilteredReadFailure =
+      filtered === null &&
+      listHandle !== null &&
+      model.rows.length > 0 &&
+      model.connection?.state === "unavailable" &&
+      (filterTotal === null || model.rows.length < filterTotal);
+    const footError =
+      readyCanLoadMore && filtered !== null
+        ? filtered.shown.failure
+        : unfilteredReadFailure
+          ? model.connection?.summary || "Could not read the next page."
+          : null;
+    shell.syncLoadMore(readyCanLoadMore || unfilteredReadFailure, loadingMore, footError);
     retellAges();
     requestVisibleFacets();
     ensureLabelColors();
@@ -1654,9 +1617,6 @@ export function mountPullsPage(container, _ctx, mb) {
     })
   );
 
-  const scrollRoot =
-    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
-
   const listReady =
     mb.objects && typeof mb.objects.mountList === "function"
       ? mb.objects
@@ -1730,6 +1690,7 @@ export function mountPullsPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
+            syncChrome();
             // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
             // reflect the latest collection snapshot and scroll window before requesting facets.
             unsubListFacets = collectionHandle.subscribe(() => {

@@ -26,6 +26,11 @@ import {
   unavailableText,
 } from "./copy.js";
 import {
+  createCommentTallyElement,
+  createDetailCommentAnchor,
+  scrollToConversationTarget,
+} from "./entity-presentation.js";
+import {
   actionText,
   actorSentence,
   agesLine,
@@ -345,9 +350,6 @@ export function describeIssue(envelope, page) {
       !offline &&
       !held;
     model.remedy = readAgain ?? (model.canRefresh ? "refresh" : null);
-    if (model.refreshing || envelope.state === "pending") {
-      model.freshness = "Fetching issue…";
-    }
     return model;
   }
 
@@ -513,9 +515,7 @@ export function describeIssue(envelope, page) {
   }
 
   const stamp = envelope.verified_at ?? envelope.fetched_at;
-  if (model.refreshing) {
-    model.freshness = "Refreshing…";
-  } else if (offline && stamp) {
+  if (offline && stamp) {
     model.freshness = `Offline · updated ${relativeAge(stamp, page.nowMs)}`;
   } else if (stamp) {
     model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
@@ -1174,6 +1174,10 @@ export function mountIssuePage(container, ctx, mb) {
   const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const refreshProgress =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("updating", "Refreshing issue")
+      : null;
 
   container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
 
@@ -1292,6 +1296,12 @@ export function mountIssuePage(container, ctx, mb) {
   function onCommentAnchorClick(anchorId) {
     window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
     scrollToCommentFragment(body, mb, signal);
+  }
+
+  function scrollToIssueConversation() {
+    const firstComment =
+      body.querySelector('[id^="issuecomment-"]') ?? body.firstElementChild ?? body;
+    scrollToConversationTarget(firstComment);
   }
 
   /** @param {Parameters<MetabrowserPublicSdk["loadKpressAssets"]>[0]} assets */
@@ -1462,6 +1472,32 @@ export function mountIssuePage(container, ctx, mb) {
     return end;
   }
 
+  /**
+   * Breathe the existing factual age line while a refresh runs, or mount the delayed
+   * neutral spinner in the note slot when no age exists yet.
+   *
+   * @param {IssueModel} model
+   */
+  function paintRefreshing(model) {
+    const busy = model.issue !== null && model.refreshing && !model.failureHold;
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    if (hasAge) {
+      meta.line.setAttribute("aria-busy", "true");
+    } else {
+      meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge && refreshProgress !== null) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress?.remove();
+    }
+  }
+
   /** @param {IssueModel} model */
   function paintHeader(model) {
     const repo = repoNameFromSource(model.source);
@@ -1533,6 +1569,7 @@ export function mountIssuePage(container, ctx, mb) {
       } else {
         showNote(meta, model.freshness, { sized: false, after: false });
       }
+      paintRefreshing(model);
       return;
     }
 
@@ -1541,6 +1578,7 @@ export function mountIssuePage(container, ctx, mb) {
       sized: !model.failureHold,
       after: true,
     });
+    paintRefreshing(model);
     retellAges(mb, header);
 
     const headerKey = JSON.stringify([
@@ -1571,8 +1609,11 @@ export function mountIssuePage(container, ctx, mb) {
       issue.number,
     );
 
-    const commentTotal = mb.formatInteger(issue.commentsCount);
-    const subtitle = `${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`;
+    const stickyTally = createCommentTallyElement(issue.commentsCount, {
+      doc: document,
+      mb,
+      density: "sticky",
+    });
     if (sticky === null) {
       sticky = stickyHeaderBar({
         headerEl: header,
@@ -1580,7 +1621,7 @@ export function mountIssuePage(container, ctx, mb) {
         stateIcon: issueStateIcon(issue.displayState, { named: false }),
         titleNodes: mb.titleNodes(issue.title),
         number: issue.number,
-        subtitle,
+        subtitle: stickyTally,
         signal,
       });
       stickySlot.replaceChildren(sticky.element);
@@ -1589,14 +1630,14 @@ export function mountIssuePage(container, ctx, mb) {
         stateIcon: issueStateIcon(issue.displayState, { named: false }),
         titleNodes: mb.titleNodes(issue.title),
         number: issue.number,
-        subtitle,
+        subtitle: stickyTally,
       });
     }
 
     /** @type {Array<Node | string>} */
     const ages = [];
     if (issue.createdAt) {
-      ages.push("opened ", pullAge(mb, issue.createdAt));
+      ages.push("Opened ", pullAge(mb, issue.createdAt));
     }
     if (issue.closedAt) {
       if (ages.length > 0) {
@@ -1609,9 +1650,16 @@ export function mountIssuePage(container, ctx, mb) {
       }
       ages.push("updated ", pullAge(mb, issue.updatedAt));
     }
+    const commentLink = createDetailCommentAnchor(issue.commentsCount, {
+      doc: document,
+      mb,
+      href: `/issue/${issue.number}#conversation`,
+      onActivate: scrollToIssueConversation,
+      signal,
+    });
     placeChildren(openedRow, [
       issueStateBadge(issue.displayState, issue.stateLabel),
-      agesLine(ages),
+      agesLine(ages, ages.length > 0 ? [" · ", commentLink] : [commentLink]),
       rowStrut(),
     ]);
 
@@ -1620,10 +1668,7 @@ export function mountIssuePage(container, ctx, mb) {
       actorSentence(
         [{ login: issue.author, avatar: issue.avatar }],
         (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
-        actionText(
-          `opened this issue · ${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`,
-          true,
-        ),
+        actionText("opened this issue", true),
       ),
     );
 

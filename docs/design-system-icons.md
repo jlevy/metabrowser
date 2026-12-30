@@ -302,12 +302,12 @@ in `/`, so neither draws a folder icon.
 | --- | --- | --- | --- | --- | --- |
 | `gitPullRequest`, Lucide `git-pull-request` | Plugin | An open pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestDraft`, Lucide `git-pull-request-draft` | Plugin | A draft pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-draft` | `--icon-glyph` in a row; `1em` of the page’s title |
-| `gitMerge`, Lucide `git-merge` | Plugin | A merged pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `gitMerge`, Lucide git-merge with upper-right check | Plugin | A merged pull request (merge glyph with upper-right completion check) | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | Plugin | A closed pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-closed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleSlash`, Lucide `circle-slash` | Plugin | An issue closed as not planned | `builtin_plugins/github/issue-state.js` | `--github-issue-not-planned` | `--icon-glyph` in a row; `1em` of the page’s title |
-| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request across nav, overview, and detail headers | `builtin_plugins/github/entity-presentation.js` | `--muted` | `--icon-glyph` |
 | `milestone`, Lucide `milestone` | Plugin | Milestone cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `listTodo`, Lucide `list-todo` | Plugin | Sub-issue progress cue on an issue list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `checkCheck`, Lucide `check-check` | Plugin | GitHub reports no pending merge requirements. A draft still has to leave draft mode. | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -481,7 +481,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
-| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
+| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
@@ -522,6 +522,7 @@ caller never types an arrow or a modifier itself
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `⌃` | Text | The Control key, in a Control chord | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
+| `⇧` | Text | The Shift key, on its key cap | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↑` | Text | The Up arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↓` | Text | The Down arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `←` | Text | The Left arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |

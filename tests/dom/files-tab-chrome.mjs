@@ -26,7 +26,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { launchChrome } from "./chrome-session.mjs";
+import { launchChrome, switchFontsetExpr } from "./chrome-session.mjs";
 import { judge, linesOf, NARROWEST, SWEEP, WIDTHS } from "./nav-toolbar-wrap.mjs";
 
 const [metab, root, port, state] = process.argv.slice(2);
@@ -663,17 +663,16 @@ try {
   // The row wraps in a pane too narrow for it: every width from the narrowest to well past
   // the default, in both font sets, with no filter set and with one set under each Group by
   // value. The drawer is closed, so the bar is the row's lines and nothing more.
+  const initialFont =
+    (await browser.evaluate('document.documentElement.getAttribute("data-app-font")')) || "public";
   const font = async (name) => {
-    await browser.evaluate(
-      `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(name)}), true`,
-    );
-    await browser.evaluate("document.fonts.ready.then(() => true)");
+    await browser.evaluate(switchFontsetExpr(name));
     await browser.evaluate(frames);
   };
   const sweep = () =>
     browser.evaluate(`(${SWEEP})(${JSON.stringify({ widths: WIDTHS, ...ROW_WRAP })})`);
   result.wrap = {};
-  for (const set of ["clean", "system"]) {
+  for (const set of ["kpress", "system"]) {
     await font(set);
     for (const [state, patch] of [
       ["no filter", { size: "all", group: "none" }],
@@ -699,7 +698,7 @@ try {
       };
     }
   }
-  await font("clean");
+  await font(initialFont);
   // The themes lay the row out alike.
   await setFilters({ size: "1m", group: "none" });
   const light = await sweep();
@@ -1084,7 +1083,8 @@ try {
       trigger: trigger.textContent.trim(),
       // Breathing is an animation on the trigger, by any class.
       breathing: trigger.getAnimations().some((a) => a instanceof CSSAnimation) || trigger.classList.contains("mb-refreshing"),
-      progress: progress.hidden ? null : progress.querySelector(".index-progress-text").textContent,
+      progress: progress.hidden ? null : progress.getAttribute("aria-label"),
+      progressText: progress.hidden ? null : progress.querySelector(".index-progress-text").textContent,
       progressShown: !progress.hidden && getComputedStyle(progress).visibility === "visible",
       treeOpacity: tree ? Math.round(Number(getComputedStyle(tree).opacity) * 100) / 100 : null,
       busy: panel.getAttribute("aria-busy"),

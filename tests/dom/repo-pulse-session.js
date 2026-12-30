@@ -196,6 +196,9 @@ function createMiniDocument(rootKind = "git") {
         }
         return child;
       },
+      get parentElement() {
+        return node.parentNode && node.parentNode.nodeType === 1 ? node.parentNode : null;
+      },
       remove() {
         if (node.parentNode) {
           node.parentNode.removeChild(node);
@@ -258,6 +261,7 @@ function createMiniDocument(rootKind = "git") {
         }
         const results = [];
         const clsMatch = /^\.([a-zA-Z0-9_-]+)$/.exec(selector);
+        const attrMatch = /^\[([a-zA-Z0-9_-]+)\]$/.exec(selector);
         const tagMatch = /^[a-zA-Z]+$/.exec(selector);
         const walk = (el) => {
           for (const child of el.childNodes) {
@@ -265,6 +269,8 @@ function createMiniDocument(rootKind = "git") {
               continue;
             }
             if (clsMatch && child.classList.contains(clsMatch[1])) {
+              results.push(child);
+            } else if (attrMatch && child.hasAttribute(attrMatch[1])) {
               results.push(child);
             } else if (tagMatch && child.tagName === selector.toUpperCase()) {
               results.push(child);
@@ -2963,7 +2969,13 @@ async function main() {
           href: "/view/",
           title: "octo/demo",
           updated_at: "2026-12-20T15:00:00Z",
-          standing: { stars: 3, forks: 1, open_issues: 0, releases_total: 0 },
+          standing: {
+            stars: 3,
+            forks: 1,
+            open_issues: 0,
+            releases_total: 0,
+            description: "Fast local repository browser",
+          },
         },
         releases: [],
       };
@@ -3001,9 +3013,16 @@ async function main() {
         metadataPollIntervalMs: 5,
       });
       const ivDoc = createMiniDocument("git");
+      const headerEl = ivDoc.createElement("div");
+      headerEl.className = "view-header";
       const standingEl = ivDoc.createElement("div");
       standingEl.className = "view-header-standing page-header-line";
       standingEl.setAttribute("data-repo-standing", "");
+      const descEl = ivDoc.createElement("p");
+      descEl.className = "view-header-description";
+      descEl.setAttribute("data-repo-description", "");
+      descEl.hidden = true;
+      headerEl.append(standingEl, descEl);
       const standingHandle = storeApi.mountRepoStanding(standingEl, {
         store: ivStore,
         repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
@@ -3022,7 +3041,7 @@ async function main() {
         {},
       );
       const probe = ivStore.projection({ name: "repo-metadata" });
-      /** @type {{work: string, standingMode: string | null, hasData: boolean}[]} */
+      /** @type {{work: string, standingMode: string | null, hasData: boolean, descriptionHidden: boolean}[]} */
       const seen = [];
       const record = () => {
         const snap = probe.get();
@@ -3030,6 +3049,7 @@ async function main() {
           work: mb.refreshWork(probe).state,
           standingMode: standingEl.getAttribute("data-standing-mode"),
           hasData: Boolean(snap && typeof snap === "object" && snap.repository),
+          descriptionHidden: descEl.hidden,
         });
       };
       const unsubscribe = probe.subscribe(record);
@@ -3055,7 +3075,9 @@ async function main() {
         standingMode: standingEl.getAttribute("data-standing-mode"),
         noticeText: notice?.textContent ?? null,
         noticeButton: notice?.querySelector("button")?.textContent ?? null,
-        aboutReserved: panelEl.querySelector(".repo-pulse-about")?.hidden === false,
+        descriptionHidden: descEl.hidden,
+        descriptionText: descEl.textContent,
+        descriptionTip: descEl.getAttribute("data-tip-text"),
       };
       const seenAfter = seen.splice(0);
       unsubscribe();

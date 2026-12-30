@@ -58,6 +58,7 @@
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="diffs">Diffs</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="pr">PR Page</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="mono">Mono Compare</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="matrix">Font Matrix</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="widgets">Widgets</button>
         </nav>
         <div class="pg-quick-actions">
@@ -72,14 +73,25 @@
 
       <section class="pg-drawer" id="pg-drawer" aria-label="Font and token tuning controls">
         <div class="pg-drawer-bar">
-          <div class="pg-presets" aria-label="Font preset">
-            <span class="pg-font-role">Preset</span>
+          <div class="pg-presets" aria-label="Fontset">
+            <span class="pg-font-role">Fontset</span>
             <div class="pg-menu-slot pg-preset-slot" id="pg-presets"></div>
+            <span class="file-header-badge file-header-badge-compact" id="pg-preset-modified" data-tone="warning" hidden>modified</span>
+            <button type="button" class="icon-btn pg-step-btn" id="pg-preset-revert" title="Revert edits back to loaded fontset" aria-label="Revert edits back to loaded fontset" hidden>↺</button>
+            <button type="button" class="btn" id="pg-optical-calibrate" title="Balance uppercase A / lowercase s heights, all-caps labels, and regular/bold weights optically against the active UI Sans">Optical Calibrate</button>
+            <button type="button" class="btn" id="pg-save-fontset">Save to App…</button>
+            <button type="button" class="btn pg-btn-danger" id="pg-remove-fontset" hidden>Remove</button>
           </div>
           <div class="pg-drawer-utils">
+            <div id="pg-numerals-control"></div>
             <div id="pg-ligatures-control"></div>
             <div id="pg-checks-control"></div>
             <div id="pg-guides-control"></div>
+            <button type="button" class="btn" id="pg-import-yaml">Import YAML…</button>
+            <button type="button" class="btn pg-btn-with-icon" id="pg-copy-yaml">
+              <span class="pg-btn-icon" id="pg-copy-yaml-icon" aria-hidden="true"></span>
+              <span>Copy .fontset.yml</span>
+            </button>
             <button type="button" class="btn pg-btn-with-icon" id="pg-copy-css">
               <span class="pg-btn-icon" id="pg-copy-icon" aria-hidden="true"></span>
               <span>Copy CSS</span>
@@ -103,6 +115,15 @@
           </div>
         </div>
 
+        <div class="pg-headings-section">
+          <button type="button" class="summary-toggle disclosure-toggle pg-headings-toggle" id="pg-headings-toggle" aria-expanded="false" aria-controls="pg-headings-panel">
+            <span class="pg-drawer-chevron" id="pg-headings-chevron" aria-hidden="true"></span>
+            <span class="pg-group-title">Document Headings (H1–H6) — face, size, weight, italic, caps &amp; tracking</span>
+            <span class="file-header-badge file-header-badge-compact" id="pg-headings-badge" hidden>customized</span>
+          </button>
+          <div class="pg-headings-panel" id="pg-headings-panel" hidden></div>
+        </div>
+
         <div class="pg-metrics-bar" id="pg-metrics-bar" aria-live="polite"></div>
       </section>
     </header>
@@ -113,8 +134,85 @@
       <section class="pg-panel" id="pg-panel-diffs" role="tabpanel" data-pg-panel="diffs" hidden></section>
       <section class="pg-panel" id="pg-panel-pr" role="tabpanel" data-pg-panel="pr" hidden></section>
       <section class="pg-panel" id="pg-panel-mono" role="tabpanel" data-pg-panel="mono" hidden></section>
+      <section class="pg-panel" id="pg-panel-matrix" role="tabpanel" data-pg-panel="matrix" hidden></section>
       <section class="pg-panel" id="pg-panel-widgets" role="tabpanel" data-pg-panel="widgets" hidden></section>
     </main>
+
+    <dialog class="pg-dialog" id="pg-save-dialog" aria-labelledby="pg-save-title">
+      <form class="pg-dialog-form" id="pg-save-form" method="dialog">
+        <h2 class="pg-dialog-title" id="pg-save-title">Save Fontset to Metabrowser</h2>
+        <label class="pg-dialog-field">
+          <span>ID (slug)</span>
+          <input
+            type="text"
+            class="field"
+            id="pg-save-id"
+            pattern="^[a-z0-9][a-z0-9-]{0,31}$"
+            maxlength="32"
+            required
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="e.g. studio-noto"
+          >
+        </label>
+        <label class="pg-dialog-field">
+          <span>Label</span>
+          <input
+            type="text"
+            class="field"
+            id="pg-save-label"
+            maxlength="64"
+            required
+            autocomplete="off"
+            placeholder="e.g. Studio Noto"
+          >
+        </label>
+        <label class="pg-dialog-field">
+          <span>Description</span>
+          <input
+            type="text"
+            class="field"
+            id="pg-save-desc"
+            maxlength="240"
+            autocomplete="off"
+            placeholder="Short summary of this typography pairing"
+          >
+        </label>
+        <label class="pg-dialog-check" id="pg-save-pull-row">
+          <input type="checkbox" id="pg-save-pull" checked>
+          <span>Download &amp; cache font files now for offline app use</span>
+        </label>
+        <p class="pg-dialog-note" id="pg-save-note"></p>
+        <p class="pg-dialog-error" id="pg-save-error" hidden></p>
+        <div class="pg-dialog-actions">
+          <button type="button" class="btn" id="pg-save-cancel">Cancel</button>
+          <button type="submit" class="btn" id="pg-save-submit">Save &amp; Cache</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="pg-dialog" id="pg-import-dialog" aria-labelledby="pg-import-title">
+      <form class="pg-dialog-form" id="pg-import-form" method="dialog">
+        <h2 class="pg-dialog-title" id="pg-import-title">Import .fontset.yml / JSON</h2>
+        <label class="pg-dialog-field">
+          <span>Paste a <code>Fontset/v1</code> YAML or JSON document</span>
+          <textarea
+            class="field pg-dialog-textarea"
+            id="pg-import-text"
+            rows="14"
+            spellcheck="false"
+            placeholder="softschema:&#10;  contract: metabrowser.fonts:Fontset/v1&#10;id: my-fontset&#10;..."
+          ></textarea>
+        </label>
+        <p class="pg-dialog-error" id="pg-import-error" hidden></p>
+        <div class="pg-dialog-actions">
+          <button type="button" class="btn" id="pg-import-cancel">Cancel</button>
+          <button type="submit" class="btn" id="pg-import-submit">Load Fontset</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="pg-toast" id="pg-toast" role="status" aria-live="polite" hidden></div>
 
     <div class="pg-probe-host" id="pg-probe-host" aria-hidden="true"></div>
     <script src="/playground/assets/tuner.js"></script>

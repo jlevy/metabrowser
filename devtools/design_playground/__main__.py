@@ -54,6 +54,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Repository checkout served behind the playground.",
     )
     parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Optional isolated cache directory for fontset saves and pulls.",
+    )
+    parser.add_argument(
         "--no-open",
         action="store_true",
         help="Do not open the URL in the default browser.",
@@ -62,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
 
     port = args.port if args.port > 0 else _pick_free_port(args.host)
     url = f"http://{args.host}:{port}/"
-    app = create_playground_app(args.root)
+    app = create_playground_app(args.root, cache_root=args.cache_dir)
 
     print(f"PLAYGROUND_URL={url}", flush=True)
     if not args.no_open:

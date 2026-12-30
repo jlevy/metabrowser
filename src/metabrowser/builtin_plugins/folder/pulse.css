@@ -30,20 +30,6 @@
   gap: 10px;
 }
 
-.repo-pulse-about {
-  min-height: var(--ui-row-height);
-}
-
-.repo-pulse-description {
-  margin: 0;
-  color: var(--text);
-  line-height: var(--ui-row-height);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .repo-pulse-history {
   display: flex;
   flex-direction: column;
@@ -655,23 +641,16 @@ a.pulse-commit-bracket--stack:hover {
   min-width: 0;
 }
 
-/* Each digest column carries `.section-heading` on its heading with no bottom divider:
-   horizontal rules appear at the top-level section level only. */
+/* Each digest column carries `.section-heading` inside `.section-heading-row` with no
+   bottom divider: horizontal rules appear at the top-level section level only. */
 .repo-pulse-col-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  width: 100%;
 }
 
 .repo-pulse-col-heading {
   margin: 0;
   padding: 0;
   border-bottom: 0;
-  display: flex;
-  align-items: center;
-  min-width: 0;
 }
 
 .repo-pulse-col-action {
@@ -938,10 +917,6 @@ a.pulse-commit-bracket--stack:hover {
   margin: 0;
   padding: 0;
   border-bottom: 0;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  white-space: nowrap;
 }
 
 .repo-pulse-rail-link {
@@ -974,12 +949,7 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-pulse-rail-releases-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
   width: 100%;
-  min-width: 0;
 }
 
 .repo-pulse-rail-releases-list {

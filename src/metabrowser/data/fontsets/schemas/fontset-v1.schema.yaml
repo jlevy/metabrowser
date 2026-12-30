@@ -1,0 +1,519 @@
+$defs:
+  FontDelivery:
+    enum:
+    - system
+    - cached
+    type: string
+  FontFaceSource:
+    additionalProperties: false
+    description: One direct CDN `.woff2` face declared in a fontset role.
+    properties:
+      license:
+        anyOf:
+        - maxLength: 64
+          minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: License
+      style:
+        default: normal
+        enum:
+        - normal
+        - italic
+        title: Style
+        type: string
+      unicode_range:
+        anyOf:
+        - pattern: ^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,[ \t]*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Unicode Range
+      url:
+        $ref: '#/$defs/FontUrlStr'
+      weight:
+        $ref: '#/$defs/WeightRangeStr'
+        default: '400'
+    required:
+    - url
+    title: FontFaceSource
+    type: object
+  FontFeaturesSpec:
+    additionalProperties: false
+    description: Global typography feature toggles for a fontset.
+    properties:
+      mono_ligatures:
+        default: false
+        title: Mono Ligatures
+        type: boolean
+      numerals:
+        $ref: '#/$defs/NumeralsMode'
+        default: tabular
+    title: FontFeaturesSpec
+    type: object
+  FontGlyphOverrideSpec:
+    additionalProperties: false
+    description: A `unicode-range` donor face prepended ahead of a role's primary family.
+    properties:
+      faces:
+        items:
+          $ref: '#/$defs/FontFaceSource'
+        maxItems: 32
+        title: Faces
+        type: array
+      family:
+        $ref: '#/$defs/SafeFamilyStr'
+      feature_settings:
+        anyOf:
+        - $ref: '#/$defs/OpenTypeFeaturesStr'
+        - type: 'null'
+        default: null
+      google_css:
+        anyOf:
+        - $ref: '#/$defs/GoogleCssUrlStr'
+        - type: 'null'
+        default: null
+      size_adjust:
+        anyOf:
+        - $ref: '#/$defs/FontSizeAdjustStr'
+        - type: 'null'
+        default: null
+      stretch:
+        anyOf:
+        - $ref: '#/$defs/FontStretchStr'
+        - type: 'null'
+        default: null
+      subsets:
+        items:
+          $ref: '#/$defs/SubsetStr'
+        maxItems: 16
+        minItems: 1
+        title: Subsets
+        type: array
+      unicode_range:
+        $ref: '#/$defs/UnicodeRangeStr'
+    required:
+    - family
+    - unicode_range
+    title: FontGlyphOverrideSpec
+    type: object
+  FontHeadingsSpec:
+    additionalProperties: false
+    description: Optional KPress document heading layer overrides (`h1`..`h6`).
+    properties:
+      h1:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+      h2:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+      h3:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+      h4:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+      h5:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+      h6:
+        anyOf:
+        - $ref: '#/$defs/HeadingLayerSpec'
+        - type: 'null'
+        default: null
+    title: FontHeadingsSpec
+    type: object
+  FontMetricsSpec:
+    additionalProperties: false
+    description: Measured em-relative optical metrics (at opsz 16, weight 400).
+    properties:
+      sans_char_advance:
+        maximum: 0.7
+        minimum: 0.3
+        title: Sans Char Advance
+        type: number
+      sans_ex_height:
+        maximum: 0.75
+        minimum: 0.3
+        title: Sans Ex Height
+        type: number
+      serif_char_advance:
+        maximum: 0.75
+        minimum: 0.3
+        title: Serif Char Advance
+        type: number
+    required:
+    - sans_char_advance
+    - sans_ex_height
+    - serif_char_advance
+    title: FontMetricsSpec
+    type: object
+  FontRoleSpec:
+    additionalProperties: false
+    description: One typography role (`sans`, `serif`, or `mono`) inside a fontset.
+    properties:
+      faces:
+        items:
+          $ref: '#/$defs/FontFaceSource'
+        maxItems: 32
+        title: Faces
+        type: array
+      fallback:
+        $ref: '#/$defs/SafeFamilyStr'
+      family:
+        $ref: '#/$defs/SafeFamilyStr'
+      feature_settings:
+        anyOf:
+        - $ref: '#/$defs/OpenTypeFeaturesStr'
+        - type: 'null'
+        default: null
+      google_css:
+        anyOf:
+        - $ref: '#/$defs/GoogleCssUrlStr'
+        - type: 'null'
+        default: null
+      overrides:
+        items:
+          $ref: '#/$defs/FontGlyphOverrideSpec'
+        maxItems: 4
+        title: Overrides
+        type: array
+      size_adjust:
+        anyOf:
+        - $ref: '#/$defs/FontSizeAdjustStr'
+        - type: 'null'
+        default: null
+      stretch:
+        anyOf:
+        - $ref: '#/$defs/FontStretchStr'
+        - type: 'null'
+        default: null
+      subsets:
+        items:
+          $ref: '#/$defs/SubsetStr'
+        maxItems: 16
+        minItems: 1
+        title: Subsets
+        type: array
+      variable_weight:
+        default: false
+        title: Variable Weight
+        type: boolean
+    required:
+    - fallback
+    - family
+    title: FontRoleSpec
+    type: object
+  FontRolesSpec:
+    additionalProperties: false
+    description: The three typeface roles every fontset defines.
+    properties:
+      mono:
+        $ref: '#/$defs/FontRoleSpec'
+      sans:
+        $ref: '#/$defs/FontRoleSpec'
+      serif:
+        $ref: '#/$defs/FontRoleSpec'
+    required:
+    - mono
+    - sans
+    - serif
+    title: FontRolesSpec
+    type: object
+  FontSizeAdjustStr:
+    pattern: ^(?:[5-9][0-9]|1[0-9]{2}|200)(?:\.[0-9]{1,2})?%$
+    type: string
+  FontSizesSpec:
+    additionalProperties: false
+    description: UI and document type-scale knobs (defaulting to Metabrowser's standard ramp).
+    properties:
+      body_px:
+        default: 14.0
+        maximum: 20.0
+        minimum: 11.0
+        title: Body Px
+        type: number
+      code_block_scale:
+        default: 0.86
+        maximum: 1.2
+        minimum: 0.7
+        title: Code Block Scale
+        type: number
+      doc_body_px:
+        default: 15.0
+        maximum: 22.0
+        minimum: 12.0
+        title: Doc Body Px
+        type: number
+      inline_code_scale:
+        default: 0.92
+        maximum: 1.2
+        minimum: 0.7
+        title: Inline Code Scale
+        type: number
+      label_caps_scale:
+        default: 1.0
+        maximum: 1.15
+        minimum: 0.8
+        title: Label Caps Scale
+        type: number
+      mono_block_px:
+        default: 12.0
+        maximum: 18.0
+        minimum: 9.5
+        title: Mono Block Px
+        type: number
+      nav_px:
+        default: 13.0
+        maximum: 18.0
+        minimum: 10.0
+        title: Nav Px
+        type: number
+      page_title_px:
+        anyOf:
+        - maximum: 36.0
+          minimum: 14.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Page Title Px
+      prose_line_height:
+        default: 1.5
+        maximum: 2.0
+        minimum: 1.2
+        title: Prose Line Height
+        type: number
+      ui_small_px:
+        default: 12.0
+        maximum: 16.0
+        minimum: 9.0
+        title: Ui Small Px
+        type: number
+    title: FontSizesSpec
+    type: object
+  FontStretchStr:
+    pattern: ^(?:[5-9][0-9]|1[0-9]{2}|200)%$
+    type: string
+  FontUrlStr:
+    maxLength: 2048
+    minLength: 8
+    type: string
+  FontWeightsSpec:
+    additionalProperties: false
+    description: Unified 9-rung Metabrowser + KPress numeric weight vocabulary (100..900).
+    properties:
+      mono_bold:
+        default: 700
+        maximum: 900
+        minimum: 100
+        title: Mono Bold
+        type: integer
+      mono_regular:
+        default: 400
+        maximum: 900
+        minimum: 100
+        title: Mono Regular
+        type: integer
+      prose_bold:
+        default: 650
+        maximum: 900
+        minimum: 100
+        title: Prose Bold
+        type: integer
+      prose_headings:
+        default: 400
+        maximum: 900
+        minimum: 100
+        title: Prose Headings
+        type: integer
+      prose_regular:
+        default: 400
+        maximum: 900
+        minimum: 100
+        title: Prose Regular
+        type: integer
+      sans_bold:
+        default: 700
+        maximum: 900
+        minimum: 100
+        title: Sans Bold
+        type: integer
+      sans_light:
+        default: 410
+        maximum: 900
+        minimum: 100
+        title: Sans Light
+        type: integer
+      sans_medium:
+        default: 500
+        maximum: 900
+        minimum: 100
+        title: Sans Medium
+        type: integer
+      sans_regular:
+        default: 400
+        maximum: 900
+        minimum: 100
+        title: Sans Regular
+        type: integer
+    title: FontWeightsSpec
+    type: object
+  GoogleCssUrlStr:
+    maxLength: 2048
+    minLength: 8
+    type: string
+  HeadingCaps:
+    enum:
+    - normal
+    - small-caps
+    - all-small-caps
+    - uppercase
+    type: string
+  HeadingFace:
+    enum:
+    - prose
+    - sans
+    type: string
+  HeadingLayerSpec:
+    additionalProperties: false
+    description: Per-level KPress document heading formatting (`H1`..`H6`).
+    properties:
+      caps:
+        $ref: '#/$defs/HeadingCaps'
+        default: normal
+      face:
+        $ref: '#/$defs/HeadingFace'
+        default: prose
+      letter_spacing:
+        anyOf:
+        - $ref: '#/$defs/LetterSpacingStr'
+        - type: 'null'
+        default: null
+      line_height:
+        anyOf:
+        - maximum: 2.2
+          minimum: 0.9
+          type: number
+        - type: 'null'
+        default: null
+        title: Line Height
+      size:
+        anyOf:
+        - maximum: 3.0
+          minimum: 0.75
+          type: number
+        - type: 'null'
+        default: null
+        title: Size
+      style:
+        $ref: '#/$defs/HeadingStyle'
+        default: normal
+      weight:
+        anyOf:
+        - maximum: 900
+          minimum: 100
+          type: integer
+        - type: 'null'
+        default: null
+        title: Weight
+    title: HeadingLayerSpec
+    type: object
+  HeadingStyle:
+    enum:
+    - auto
+    - normal
+    - italic
+    type: string
+  LetterSpacingStr:
+    pattern: ^(?:normal|-?(?:0|[0-9]+(?:\.[0-9]+)?)(?:em|px))$
+    type: string
+  NumeralsMode:
+    enum:
+    - tabular
+    - proportional
+    type: string
+  OpenTypeFeaturesStr:
+    pattern: ^"[A-Za-z0-9 ]{4}" [0-9]+(?:, ?"[A-Za-z0-9 ]{4}" [0-9]+)*$
+    type: string
+  SafeFamilyStr:
+    maxLength: 256
+    minLength: 1
+    type: string
+  SoftSchemaHeader:
+    additionalProperties: false
+    description: SoftSchema envelope header identifying the Fontset contract.
+    properties:
+      contract:
+        const: metabrowser.fonts:Fontset/v1
+        default: metabrowser.fonts:Fontset/v1
+        title: Contract
+        type: string
+    title: SoftSchemaHeader
+    type: object
+  SubsetStr:
+    pattern: ^[a-z0-9][a-z0-9-]{0,31}$
+    type: string
+  UnicodeRangeStr:
+    maxLength: 4096
+    pattern: ^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:,[ \t]*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$
+    type: string
+  WeightRangeStr:
+    anyOf:
+    - type: string
+    - type: integer
+$schema: https://json-schema.org/draft/2020-12/schema
+additionalProperties: false
+description: Standalone `.fontset.yml` / `.fontset.json` document (`metabrowser.fonts:Fontset/v1`).
+properties:
+  delivery:
+    $ref: '#/$defs/FontDelivery'
+  description:
+    default: ''
+    maxLength: 240
+    title: Description
+    type: string
+  features:
+    $ref: '#/$defs/FontFeaturesSpec'
+  headings:
+    $ref: '#/$defs/FontHeadingsSpec'
+  id:
+    pattern: ^[a-z0-9][a-z0-9-]{0,31}$
+    title: Id
+    type: string
+  label:
+    maxLength: 64
+    minLength: 1
+    title: Label
+    type: string
+  metrics:
+    $ref: '#/$defs/FontMetricsSpec'
+  roles:
+    $ref: '#/$defs/FontRolesSpec'
+  sizes:
+    $ref: '#/$defs/FontSizesSpec'
+  softschema:
+    $ref: '#/$defs/SoftSchemaHeader'
+  weights:
+    $ref: '#/$defs/FontWeightsSpec'
+required:
+- delivery
+- id
+- label
+- metrics
+- roles
+title: Fontset
+type: object
+x-softschema:
+  contract: metabrowser.fonts:Fontset/v1
+  schema_sha256: 983781dc155deebe123b1af49251ed5aa9c7af812eac771e00a41ae31599c5e1

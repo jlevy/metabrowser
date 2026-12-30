@@ -113,7 +113,7 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
             }
             return .reveal(flag.boolValue, url: url)
         case "interface-font":
-            guard let font = fields["font"] as? String, font == "clean" || font == "system" else { return nil }
+            guard let font = fields["font"] as? String, font == "kpress" || font == "system" else { return nil }
             return .interfaceFont(font == "system", url: url)
         case "label":
             guard let title = fields["title"] as? String, !title.isEmpty, title.utf8.count <= 512

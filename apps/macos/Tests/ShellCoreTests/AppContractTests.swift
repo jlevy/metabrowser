@@ -151,6 +151,7 @@ nonisolated enum ContractGolden {
         "cache-sources/none", "cache-sources/held", "cache-sources/batch",
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
+        "font-pull-all",
         "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
     ]
 
@@ -499,6 +500,27 @@ nonisolated enum ContractGolden {
             URL(filePath: ContractGolden.sandbox + "/quiet-state/events", directoryHint: .isDirectory)))
     }
 
+    // MARK: - Font Cache Warmup
+
+    @Test func fontWarmupPullsCuratedFontsetsWithDeclaredArguments() throws {
+        let pull = try block("font-pull-all")
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        let spec = FontWarmup.spec(
+            setup: setup,
+            inherited: [
+                "HOME": "\(ContractGolden.sandbox)/home",
+                "METABROWSER_CACHE_DIR": "\(ContractGolden.sandbox)/ignored-cache",
+            ])
+        #expect(spec.executable == "/opt/metab")
+        #expect(spec.arguments == pull.words)
+        #expect(spec.environment["HOME"] == "\(ContractGolden.sandbox)/home")
+        #expect(spec.environment["METABROWSER_CACHE_DIR"] == nil)
+        #expect(pull.words == FontWarmup.arguments)
+        #expect(pull.result.succeeded)
+    }
+
     // MARK: - Check Setup
 
     /// Help > Check Setup… runs the doctor as `DoctorRun.spec` writes it, naming this
@@ -511,7 +533,7 @@ nonisolated enum ContractGolden {
                 runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
                 tools: ToolPaths()),
             inherited: [:], appBundle: bundle)
-        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "event_log", "github"]
+        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "github"]
 
         let clean = try block("doctor/clean")
         #expect(clean.words == spec.arguments)
@@ -543,7 +565,7 @@ nonisolated enum ContractGolden {
         }
         #expect(!found.ok && found.hasChecks)
         #expect(found.rows.map(\.id) == ids)
-        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .ok, .warning])
+        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == DoctorReport.Remedy(

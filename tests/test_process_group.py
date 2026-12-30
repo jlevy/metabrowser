@@ -126,6 +126,7 @@ CHROME_TESTS = (
     "tests.test_files_totals_stable_chrome",
     "tests.test_folder_home_chrome",
     "tests.test_folder_overview_alignment",
+    "tests.test_fonts_chrome",
     "tests.test_frontmatter_source_layout_chrome",
     "tests.test_git_commit_summary_chrome",
     "tests.test_github_changes_ready_chrome",

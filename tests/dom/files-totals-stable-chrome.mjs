@@ -462,9 +462,31 @@ async function main() {
             const line = document.querySelector('#nav-metadata-files .tree-summary-ignored:not(.tree-summary-ignored-none)');
             return line && { text: line.dataset.tipText, cut: tipAnchorIsCut(line), shows: tipAddsInformation(line) };
           })(),
+          cutTipProbe: (() => {
+            const line = document.querySelector('#nav-metadata-files .tree-summary-ignored:not(.tree-summary-ignored-none)');
+            const num = line?.querySelector('.summary-number');
+            if (!line || !num) return null;
+            const prevNum = num.textContent;
+            const prevTip = line.dataset.tipText;
+            num.textContent = "1,000,000";
+            line.dataset.tipText = "1,000,000 ignored 1001.4 MB";
+            const probe = { cut: tipAnchorIsCut(line), shows: tipAddsInformation(line) };
+            num.textContent = prevNum;
+            line.dataset.tipText = prevTip;
+            return probe;
+          })(),
           trackedTip: (() => {
             const line = document.querySelector('#nav-metadata-files .tree-summary-line[data-tip-text]');
             return line && { text: line.dataset.tipText, cut: tipAnchorIsCut(line), shows: tipAddsInformation(line) };
+          })(),
+          bytesAlign: (() => {
+            const t = document.querySelector('#nav-metadata-files .tree-summary-line > .tree-summary-bytes');
+            const g = document.querySelector('#nav-metadata-files .tree-summary-ignored > .tree-summary-bytes');
+            if (!t || !g) return null;
+            return {
+              trackedRight: Math.round(t.getBoundingClientRect().right * 100) / 100,
+              ignoredRight: Math.round(g.getBoundingClientRect().right * 100) / 100,
+            };
           })(),
         })`,
       );
@@ -506,7 +528,9 @@ async function main() {
           .map((frame) => frame.ignoredLine)
           .filter((one, i, all) => i === 0 || all[i - 1] !== one),
         tip: page.tip,
+        cutTipProbe: page.cutTipProbe,
         trackedTip: page.trackedTip,
+        bytesAlign: page.bytesAlign,
         moved: movement(page.frames),
         shift: sumShifts(counted),
         counted,

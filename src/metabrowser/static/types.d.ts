@@ -1,3 +1,13 @@
+type MetabrowserFontsetMeta = {
+  id: string;
+  label: string;
+  status: string;
+  delivery: string;
+  etag: string;
+  cssUrl: string;
+  roleSummary?: Readonly<{ sans: string; serif: string; mono: string }> | null;
+};
+
 type MetabrowserRenderContext = {
   kind?: string;
   path?: string;
@@ -2238,6 +2248,42 @@ type MetabrowserScrollAnchor =
   | HTMLElement
   | Readonly<{ element: HTMLElement; resolve?: () => HTMLElement | null }>;
 
+type MetabrowserInfiniteScrollSentinelOptions = Readonly<{
+  /** Scroll container used as the IntersectionObserver root (`null` for viewport, omit to auto-detect). */
+  scroller?: HTMLElement | null;
+  /** Accessible name for the delayed updating spinner while fetching the next page. */
+  label: string;
+  /** Whether another page exists to fetch. */
+  canLoadMore: () => boolean;
+  /** Whether a page fetch is currently in flight. */
+  isLoading: () => boolean;
+  /** Whether the most recent page fetch failed (pauses auto-loading until Retry). */
+  hasError?: () => boolean;
+  /** Optional reader-facing message shown beside the inline Retry button when `hasError()` is true. */
+  errorMessage?: () => string | null | undefined;
+  /** Invoked automatically when scrolled into the lookahead band or refilling a short viewport. */
+  onLoadMore: () => unknown;
+  /** Invoked when clicking Retry after an error (defaults to `onLoadMore`). */
+  onRetry?: () => unknown;
+  /** IntersectionObserver `rootMargin` lookahead (defaults to `"0px 0px 400px 0px"`). */
+  rootMargin?: string;
+  /** AbortSignal that disposes observers and listeners when aborted. */
+  signal?: AbortSignal;
+  /** Document to create DOM elements in (defaults to `host.ownerDocument ?? document`). */
+  doc?: Document;
+}>;
+
+type MetabrowserInfiniteScrollSentinelHandle = Readonly<{
+  /** Update rendered spinner/error/hidden state and re-check short viewports. */
+  sync(): void;
+  /** Re-evaluate intersection or scroll-end lookahead explicitly. */
+  check(): void;
+  /** The sentinel element mounted inside `host`. */
+  readonly element: HTMLDivElement;
+  /** Disconnect observers, remove listeners, and remove the sentinel element. */
+  dispose(): void;
+}>;
+
 type MetabrowserSdk = {
   /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
   highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
@@ -2259,6 +2305,11 @@ type MetabrowserSdk = {
     readAnchor: () => MetabrowserScrollAnchor | null,
     mutate: () => void,
   ): void;
+  /** Mount an automatic scroll-driven pagination sentinel inside *host*. */
+  mountInfiniteScrollSentinel(
+    host: HTMLElement,
+    options: MetabrowserInfiniteScrollSentinelOptions,
+  ): MetabrowserInfiniteScrollSentinelHandle;
   /** Map a duration in milliseconds to its design-system latency class (`latency-*`), or `""`. */
   latencyClass(ms: number | null | undefined): string;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
@@ -2487,6 +2538,8 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
+  kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
    * configuration, such as the narrow toggle's `visible` policy. */
   kpressInitToc(
@@ -2559,10 +2612,15 @@ type MetabrowserSdk = {
     label: string,
     document?: Document,
   ): HTMLElement;
-  /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
+  /**
+   * Paint the shared Files-scan progress row. When `count` is null or non-positive
+   * (with no positive `total`), paints only the neutral spinner with `aria-label = label`
+   * and zero visible status text; when a factual measured count is present, formats it
+   * (`~1,200 files scanned` or `34 of 120 checked`).
+   */
   renderIndexProgress(
     container: HTMLElement,
-    message: string,
+    progress: MetabrowserIndexProgress,
     options?: { delayed?: boolean },
   ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
@@ -2866,7 +2924,6 @@ type MetabrowserTreeFilterModel = {
     inFlight: { first: boolean; key: string } | null,
     asked: { first: boolean; key: string },
   ): "after" | "start";
-  regroupingStatusText(by: string): string;
   groupPrefetchUrl(
     value: string,
     state: MetabrowserFilterSnapshot | null,
@@ -4354,6 +4411,12 @@ declare global {
     standingHtml?: string;
     /** Whether to emit the reserved `.view-header-standing` row slot. */
     hasStanding?: boolean;
+    /** Optional repository description line shown directly below `.view-header-standing`. */
+    descriptionText?: string;
+    /** Whether `.view-header-description` starts hidden until standing resolves. */
+    descriptionHidden?: boolean;
+    /** Optional full-text tooltip for long repository descriptions. */
+    descriptionTip?: string | null;
   };
   type MetabrowserRepoStandingBadge = Readonly<{
     kind: "visibility" | "archived" | "template";
@@ -4381,6 +4444,7 @@ declare global {
       href: string | null;
       tooltip: string | null;
     }> | null;
+    description: string | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {
@@ -5247,10 +5311,30 @@ declare global {
     ): Node[];
   }>;
 
+  type MetabrowserIndexProgress = {
+    /** Accessible name for the neutral spinner when no factual count is known yet. */
+    label: string;
+    /** Measured count so far, or null when no count is known yet. */
+    count: number | null;
+    /** Optional known total for "X of Y checked" progress. */
+    total?: number | null;
+    /** Singular unit noun, e.g. "file", "pull request", "session". */
+    unit: string;
+    /** Optional irregular plural unit noun (defaults to `${unit}s`). */
+    pluralUnit?: string;
+    /** Past-participle verb describing the measured count (defaults to "scanned" or "checked"). */
+    verb?: string;
+    /** Prefix single-value counts with `~` (e.g. "~1,200 files scanned"). */
+    approximate?: boolean;
+    /** Include the unit noun when `total` is set (defaults to false: "34 of 120 checked"). */
+    showUnit?: boolean;
+  };
+
   type MetabrowserSourceFreshnessModel = {
     visible: boolean;
     tone: "quiet" | "stale" | "refreshing" | "warning";
     label: string;
+    ariaLabel?: string;
     detail: string;
     offer: MetabrowserSourceOffer | null;
     error: string | null;
@@ -5279,6 +5363,7 @@ declare global {
   type MetabrowserMissingCommitModel = {
     state: "pending" | "not_found" | "not_full" | "fetch_failed" | "failed";
     title: string;
+    ariaLabel?: string;
     detail: string;
     retry: boolean;
   };
@@ -6870,6 +6955,8 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */
+      FONTSETS?: Readonly<Record<string, MetabrowserFontsetMeta>>;
       /** This build's tag, which a request names to be told its answer cannot change. */
       BUILD_TAG?: string;
       /** What the page reports to the event log, and when (static/event-reports.js). */

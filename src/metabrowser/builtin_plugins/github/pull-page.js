@@ -74,6 +74,13 @@ import {
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import {
+  createCommentTallyElement,
+  createDetailCommentAnchor,
+  pullCommentBreakdown,
+  pullCommentsCount,
+  scrollToConversationTarget,
+} from "./entity-presentation.js";
+import {
   actionText,
   actorSentence,
   agesLine,
@@ -616,7 +623,6 @@ const REFRESH_FAILURES = Object.freeze({
   lender_missing: "The checkout cannot supply these changes.",
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
-const REFRESH_PROGRESS = "Refreshing…";
 /**
  * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
  * displayed, these surface through the Cloud Status health provider rather than injecting
@@ -827,6 +833,7 @@ const TRUNCATED = Object.freeze({
  *   message: string | null,
  *   refreshing: boolean,
  *   revalidating: boolean,
+ *   refreshingProgress: boolean,
  *   canRefresh: boolean,
  *   retryRead?: true,
  *   canRetryComparison: boolean,
@@ -851,6 +858,8 @@ const TRUNCATED = Object.freeze({
  *   },
  *   timeline: TimelineItem[],
  *   reviewComments: ReviewCommentItem[],
+ *   commentsCount: number,
+ *   commentBreakdown: import("./entity-presentation.js").CommentBreakdown | null,
  *   checks: {headline: string, counts: Record<string, number>, items: CheckItem[],
  *     listing?: true} | null,
  *   checkNotes: string[],
@@ -1922,7 +1931,7 @@ function describeCore(pull, known = new Map()) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null, listedComments?: number | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -1938,6 +1947,7 @@ export function describePull(envelope, page) {
     message: page.error ?? null,
     refreshing: false,
     revalidating: false,
+    refreshingProgress: false,
     canRefresh: false,
     canRetryComparison: false,
     canFetchComparison: false,
@@ -1947,6 +1957,8 @@ export function describePull(envelope, page) {
     pull: null,
     timeline: [],
     reviewComments: [],
+    commentsCount: 0,
+    commentBreakdown: null,
     checks: null,
     checkNotes: [],
     readiness: null,
@@ -2033,6 +2045,8 @@ export function describePull(envelope, page) {
       knownLabels(envelope.repository_labels),
     );
     model.corePreview = true;
+    model.commentBreakdown = null;
+    model.commentsCount = pullCommentsCount(null, page.listedComments ?? null);
     model.textRevision = textRevision(envelope);
     model.head = text(preview.pull?.head?.sha) || null;
     model.baseRef = text(preview.pull?.base?.ref) || null;
@@ -2052,9 +2066,8 @@ export function describePull(envelope, page) {
     );
     model.contentReady = true;
     model.message = page.error ?? null;
-    if (model.refreshing) {
-      model.freshness = REFRESH_PROGRESS;
-    } else if (offline) {
+    model.refreshingProgress = model.refreshing && model.failure === null;
+    if (offline) {
       model.freshness = `Offline · description fetched ${relativeAge(preview.observed_at, page.nowMs)} via GitHub CLI`;
     }
     model.canRefresh =
@@ -2068,9 +2081,8 @@ export function describePull(envelope, page) {
     model.changesPending =
       model.refreshing ||
       (diffTab(page.tab) && (page.fetching === true || page.fetchQueued === true));
-    model.filesUnavailable = model.changesPending
-      ? "Changes are still being prepared."
-      : "Changes are unavailable because the full pull request could not be loaded.";
+    model.filesUnavailable =
+      "Changes are unavailable because the full pull request could not be loaded.";
     // The record follows the core, and its comparison with it unless the server has no store;
     // a core read from the cache (`not_started`) has its record coming once a read runs.
     model.comparisonComing =
@@ -2115,10 +2127,13 @@ export function describePull(envelope, page) {
   // A refresh the page is about to ask for, said or not, is not offered as well.
   model.canRefresh =
     !envelope.refreshing && !model.revalidating && page.refreshDue !== true && !held && !offline;
-  if (model.failure === null && (model.revalidating || (envelope.refreshing && news))) {
-    model.freshness = REFRESH_PROGRESS;
-  } else if (offline && envelope.state === "stale") {
+  const stamp = record.fetched_at ?? envelope.fetched_at ?? null;
+  model.refreshingProgress =
+    model.failure === null && (model.revalidating || (envelope.refreshing && news));
+  if (offline && envelope.state === "stale") {
     model.freshness = offlineFetchNote(relativeAge(record.fetched_at ?? null, page.nowMs));
+  } else if (model.refreshingProgress && stamp !== null) {
+    model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
   }
   if (envelope.head_moved === true) {
     // The diff on screen stays until the reader takes the newer one, which a refresh offers.
@@ -2133,6 +2148,8 @@ export function describePull(envelope, page) {
   );
   model.timeline = timeline(record);
   model.reviewComments = reviewComments(record);
+  model.commentBreakdown = pullCommentBreakdown(record);
+  model.commentsCount = pullCommentsCount(record, page.listedComments ?? null);
   const head = text(pull.head?.sha);
   // The checks and the verdict are the status's, beside the record: a check that finishes
   // changes them and leaves the record, and the conversation drawn from it, alone. The
@@ -2185,14 +2202,14 @@ export function describePull(envelope, page) {
     model.canRetryComparison = !offline && !model.changesPending && failed;
     model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
-    if (model.changesPending) {
-      model.filesUnavailable = "Fetching changes…";
-    } else if (!failed) {
-      model.filesUnavailable = CHANGES_NOT_FETCHED;
-    } else if (typeof page.comparisonRefusal === "string") {
-      // A later read clears the refusal's error; its reason stays until the page asks again.
-      // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
-      model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+    if (!model.changesPending) {
+      if (!failed) {
+        model.filesUnavailable = CHANGES_NOT_FETCHED;
+      } else if (typeof page.comparisonRefusal === "string") {
+        // A later read clears the refusal's error; its reason stays until the page asks again.
+        // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
+        model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+      }
     }
   }
   const comparison = pullComparison(envelope);
@@ -2579,6 +2596,7 @@ export function renderedTextsHeld() {
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
+ *   listedComments?(number: number): number | null,
  *   noteRecord?(source: string, pull: Record<string, any>): void,
  *   heardStatus?(source: string, number: number, observedAt: string): void,
  *   refreshDetailChanged?(): void,
@@ -3019,6 +3037,7 @@ export function createPullController(deps, options) {
       checkoutPin: options.checkoutPin === true,
       sourceRoutes: options.sourceRoutes === true,
       listed: deps.listed?.(envelope?.source ?? null, options.number) ?? null,
+      listedComments: deps.listedComments?.(options.number) ?? null,
     };
   }
 
@@ -5634,9 +5653,6 @@ export function numberHeaderControls(shortcuts, held, controls, signal) {
   }
 }
 
-/** What the Checks tab says while the server has counted the head's checks and not listed them. */
-const CHECKS_BEING_LISTED = "Reading the list of checks…";
-
 /**
  * The dot between the Checks summary's counts, "3 success · 1 failure": muted and hidden
  * from a screen reader, which is told a comma in its place.
@@ -5703,6 +5719,10 @@ export function mountPullPage(container, ctx, mb) {
   // freshness line remains available for the age and connectivity notices.
   const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
   authorPending.classList.add("github-pull-author-pending");
+  const refreshProgress = mb.createLoadingProgress("updating", "Refreshing pull request");
+  const checksListingPending = mb.createLoadingProgress("missing", "Reading checks");
+  const changesPendingNode = mb.createLoadingProgress("missing", "Fetching changes");
+  changesPendingNode.classList.add("github-pull-changes-pending");
   // The navigation's Refresh button reports the completed fetch.
   // The head and base branches (`branchesRow`) are on a line of their own under the author's
   // sentence: a line tall, the merge's arrow's, while no record is shown too.
@@ -5793,6 +5813,9 @@ export function mountPullPage(container, ctx, mb) {
   let latestEnvelope = null;
   /** @type {ReturnType<typeof stickyHeaderBar> | null} */
   let sticky = null;
+  let stickyKey = "";
+  let pendingConversationScroll = false;
+  let inSetTab = false;
   /** @type {number | null} */
   let knownFilesCount = null;
   /** @type {PullModel | null} */
@@ -7091,7 +7114,9 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * Breathe the progress text while a refresh of what is shown runs or is due.
+   * Breathe the existing factual age line while a refresh of what is shown runs or is due,
+   * or mount the delayed neutral spinner in the note slot when a core preview has no
+   * full-record age yet.
    *
    * @param {PullModel | null} model
    */
@@ -7099,14 +7124,24 @@ export function mountPullPage(container, ctx, mb) {
     const busy =
       model !== null &&
       model.pull !== null &&
-      model.freshness === REFRESH_PROGRESS &&
+      model.refreshingProgress === true &&
       model.failureHold !== true;
-    meta.line.classList.toggle("mb-refreshing", busy);
-    // Busy belongs to the progress text; the header controls stay usable.
-    if (busy) {
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    // Busy belongs to the breathing age line; the header controls stay usable.
+    if (hasAge) {
       meta.line.setAttribute("aria-busy", "true");
     } else {
       meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress.remove();
     }
   }
 
@@ -7291,6 +7326,8 @@ export function mountPullPage(container, ctx, mb) {
         highlightShownChange(title);
       }
       const root = mb.navigation.href({ path: "" });
+      const convTab = routeForTab("", pull.text);
+      const convHref = `/pull/${pull.number}${convTab ? `/${convTab}` : ""}#conversation`;
       // The row's ages are told again below when it is kept; which of them it shows is
       // among its inputs.
       const opened = headerPart(
@@ -7302,11 +7339,22 @@ export function mountPullPage(container, ctx, mb) {
           pull.closedLabel,
           repeatsOpened,
           repeatsClosed,
+          model.commentsCount,
+          model.commentBreakdown,
+          convHref,
           model.browse,
           root,
         ],
         () => {
           const browse = model.browse === null ? null : browseControl(model.browse);
+          const commentLink = createDetailCommentAnchor(model.commentsCount, {
+            doc: document,
+            mb,
+            href: convHref,
+            breakdown: model.commentBreakdown,
+            onActivate: jumpToConversation,
+            signal: listening.signal,
+          });
           // The ages give way first, cut short at their end, and the links after them stay
           // whole: cut at the row's end, the row lost Browse code before any age (B4 of
           // review B on #506).
@@ -7319,7 +7367,7 @@ export function mountPullPage(container, ctx, mb) {
                 ? []
                 : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
             ],
-            browse === null ? [] : [" · ", browse],
+            [" · ", commentLink, ...(browse === null ? [] : [" · ", browse])],
           );
           return { row, browse };
         },
@@ -7590,33 +7638,46 @@ export function mountPullPage(container, ctx, mb) {
     followCounterpart();
     if (model.pull !== null) {
       const pull = model.pull;
-      const subtitle = pull.head && pull.base ? `${pull.head} → ${pull.base}` : null;
-      if (sticky === null) {
-        sticky = stickyHeaderBar({
-          headerEl: header,
-          paneEl: pane,
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-          signal: listening.signal,
+      const nextStickyKey = JSON.stringify([
+        pull.state,
+        pull.title,
+        pull.number,
+        model.commentsCount,
+        model.commentBreakdown,
+      ]);
+      if (sticky === null || nextStickyKey !== stickyKey) {
+        stickyKey = nextStickyKey;
+        const stickyTally = createCommentTallyElement(model.commentsCount, {
+          doc: document,
+          mb,
+          density: "sticky",
+          breakdown: model.commentBreakdown,
         });
-        stickySlot.replaceChildren(sticky.element);
-      } else {
-        sticky.update({
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-        });
+        if (sticky === null) {
+          sticky = stickyHeaderBar({
+            headerEl: header,
+            paneEl: pane,
+            stateIcon: pullStateIcon(pull.state, { named: false }),
+            titleNodes: mb.titleNodes(pull.title),
+            number: pull.number,
+            subtitle: stickyTally,
+            signal: listening.signal,
+          });
+          stickySlot.replaceChildren(sticky.element);
+        } else {
+          sticky.update({
+            stateIcon: pullStateIcon(pull.state, { named: false }),
+            titleNodes: mb.titleNodes(pull.title),
+            number: pull.number,
+            subtitle: stickyTally,
+          });
+        }
       }
     }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
-      const convCount = model.corePreview
-        ? null
-        : model.timeline.length + model.reviewComments.length;
+      const convCount = model.corePreview ? null : model.commentsCount;
       const checksCount = model.checks ? model.checks.items.length : null;
       const tabCounts = /** @type {Record<string, number | null>} */ ({
         "": convCount && convCount > 0 ? convCount : null,
@@ -8435,9 +8496,7 @@ export function mountPullPage(container, ctx, mb) {
       if (summary.listing === true) {
         // The server counted the head's checks and has not listed them yet: the page's own
         // read lists them, and the counts and the verdict above stand meanwhile.
-        checksSection.append(
-          h("p", { class: "github-pull-quiet mb-refreshing-muted" }, [CHECKS_BEING_LISTED]),
-        );
+        checksSection.append(checksListingPending);
       }
       checkRows = summary.items.map((item) =>
         h("li", {}, [
@@ -9684,19 +9743,11 @@ export function mountPullPage(container, ctx, mb) {
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
-        // Nothing of Changes is cached yet and its shape is unknown: the shared spinner after
-        // the quiet period, and the sentence only for a screen reader.
-        body.replaceChildren(
-          h(
-            "div",
-            {
-              class: "loading mb-delayed-loading github-pull-changes-pending",
-              role: "status",
-              "aria-label": model.filesUnavailable,
-            },
-            [h("span", { class: "spinner", "aria-hidden": "true" })],
-          ),
-        );
+        // Nothing of Changes is cached yet and its shape is unknown: Case 2 breathing
+        // placeholder after the quiet period, with the accessible name on aria-label only.
+        if (body.firstChild !== changesPendingNode || body.childNodes.length !== 1) {
+          body.replaceChildren(changesPendingNode);
+        }
         return;
       }
       const message = notice(model.corePreview ? null : "error", [model.filesUnavailable]);
@@ -10363,6 +10414,35 @@ export function mountPullPage(container, ctx, mb) {
       body.classList.add("github-pull-body-holding");
     }
     markdownRevision = model.textRevision;
+    if (pendingConversationScroll && !inSetTab && model.tab === "" && model.pull !== null) {
+      pendingConversationScroll = false;
+      scrollToConversation();
+    }
+  }
+
+  function scrollToConversation() {
+    const firstComment =
+      body.querySelector(
+        '[id^="issuecomment-"], [id^="pullrequestreview-"], [id^="discussion_r"]',
+      ) ??
+      body.querySelectorAll(".github-pull-card")[1] ??
+      body.firstElementChild ??
+      body;
+    scrollToConversationTarget(firstComment);
+  }
+
+  function jumpToConversation() {
+    if (shown?.tab === "") {
+      scrollToConversation();
+      return;
+    }
+    const targetTab = routeForTab("", shown?.pull?.text ?? null);
+    pendingConversationScroll = true;
+    if (typeof ctx.open === "function") {
+      void open({ number, tab: targetTab });
+    } else {
+      controller.setTab(targetTab);
+    }
   }
 
   /**
@@ -11114,6 +11194,10 @@ export function mountPullPage(container, ctx, mb) {
       navigate: (href) => window.location.assign(href),
       renderMarkdown,
       listed: listedState,
+      listedComments(pullNumber) {
+        const stored = mb.objects?.get?.({ type: "pull-request", id: String(pullNumber) });
+        return stored && typeof stored.comments_count === "number" ? stored.comments_count : null;
+      },
       noteRecord,
       heardStatus: documentReadiness.heard,
       refreshDetailChanged() {
@@ -11374,16 +11458,31 @@ export function mountPullPage(container, ctx, mb) {
         wantedCommit = "";
       }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
-      controller.setTab(next);
+      if (shownTabFor(next, shown?.pull?.text ?? null) !== "") {
+        pendingConversationScroll = false;
+      }
+      inSetTab = true;
+      try {
+        controller.setTab(next);
+      } finally {
+        inSetTab = false;
+      }
       if (clearedCommit) {
         bodyKey = "";
         commitsMount.view?.showCommit("");
       }
-      if (changed || clearedCommit) {
+      const consumeConversationScroll =
+        pendingConversationScroll && shown?.tab === "" && shown?.pull !== null;
+      if (consumeConversationScroll) {
+        pendingConversationScroll = false;
+      }
+      if ((changed || clearedCommit) && !consumeConversationScroll) {
         place?.keeper.land();
       }
       rememberLanded();
-      if (shown?.tab === "" && window.location.hash) {
+      if (consumeConversationScroll) {
+        scrollToConversation();
+      } else if (shown?.tab === "" && window.location.hash) {
         scrollToCommentFragment(body, mb, listening.signal);
       }
     },

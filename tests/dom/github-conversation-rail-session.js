@@ -656,7 +656,7 @@ async function main() {
     .filter(Boolean);
   assert.equal(renderedEvents.length, 5);
   assert.match(renderedEvents[1].textContent, /Old → New/);
-  assert.match(renderedEvents[2].textContent, /Fix bug#42/);
+  assert.match(renderedEvents[2].textContent, /Fix bug #42/);
   assert.match(renderedEvents[4].textContent, /closed this as completed in ccccccc/);
 
   // 3b. scrollToCommentFragment opens collapsed ancestor <details> before scrolling

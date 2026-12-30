@@ -311,6 +311,7 @@ export async function placeRendered(target, rendered, mb, enhance = null, prepar
     attachObsidianHeadingAnchors(template.content);
     target.replaceChildren(template.content);
     prepare?.(target);
+    void mb.kpressInitMath?.(target);
     return { enhanced: enhance ? enhance(target) : null, inert: null };
   }
   const inert = await import("./inert-render.js");

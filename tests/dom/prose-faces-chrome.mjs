@@ -133,11 +133,11 @@ const MARK = `async (probes, waitMs, pollMs) => {
   const chromeBodyEx = xHeight(chromeBodyRef);
   chromeBodyRef.remove();
   const fontSansExHeight = Number.parseFloat(rootStyle.getPropertyValue("--font-sans-ex-height"));
-  // Vendored Clean sans (Source Sans 3) matches --app-sans-clean-ex-height on every OS;
+  // Vendored KPress sans (Source Sans 3) matches --app-sans-kpress-ex-height on every OS;
   // --app-sans-system-ex-height is calibrated to macOS SF Pro (0.526), while Linux system-ui
   // (DejaVu Sans) has a taller x-height (~0.571). Check exact font-size-adjust invariance
   // on every OS, and also hold live chromeBodyEx parity whenever the active sans matches its
-  // declared --font-sans-ex-height token (Clean everywhere + macOS System).
+  // declared --font-sans-ex-height token (KPress everywhere + macOS System).
   // Compute 12 * (fontSansExHeight * monoBlockScale * (14 / 12)) directly since CSS custom
   // properties return the un-evaluated calc(...) string to getPropertyValue().
   const expectedChromeBlockEx = fontSansExHeight * monoBlockScale * 14;
@@ -272,7 +272,7 @@ const MARK = `async (probes, waitMs, pollMs) => {
   return {
     html: [document.documentElement.dataset.proseFont, document.documentElement.dataset.appFont],
     stacks: {
-      "sans clean": reference("--app-sans-clean"),
+      "sans kpress": reference("--app-sans-kpress"),
       "sans system": reference("--app-sans-system"),
       "serif system": reference("--app-serif-system"),
       // What the rest of the chrome reads, whatever it resolves to.
@@ -646,7 +646,7 @@ async function main() {
     // Each h2's size, weight and margins under the serif reading font, by font set.
     const serifBoxes = new Map();
     for (const prose of ["serif", "sans"]) {
-      for (const set of ["clean", "system"]) {
+      for (const set of ["kpress", "system"]) {
         await browser.send("Network.clearBrowserCookies");
         const host = new URL(base).hostname;
         for (const [name, value] of [
@@ -791,7 +791,7 @@ async function main() {
             );
             const continuityOk =
               cc != null &&
-              (set === "clean" || cc.sansMatchesToken
+              (set === "kpress" || cc.sansMatchesToken
                 ? Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05
                 : Math.abs(
                     cc.bodyPreEx * (cc.fontSansExHeight / (cc.bodyPreEncEx / cc.bodyPreEncSize)) -
@@ -860,8 +860,8 @@ async function main() {
                 );
               }
             }
-            const faces = set === "clean" ? await drawn(probe.name) : null;
-            if (serif && set === "clean") {
+            const faces = set === "kpress" ? await drawn(probe.name) : null;
+            if (serif && set === "kpress") {
               // KPress's vendored reading face, which it names itself.
               check(
                 `${label} is drawn in the vendored serif`,

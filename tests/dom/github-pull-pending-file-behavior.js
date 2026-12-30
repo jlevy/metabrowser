@@ -180,19 +180,17 @@ async function run() {
   const changesBody = () => changes.querySelector(".github-pull-body");
   waiting.land({ tab: "files", file: "docs/new.md" });
   assert.ok(
-    changesBody().querySelector(".spinner"),
+    changesBody().querySelector(".github-pull-changes-pending"),
     "Changes shows progress while metadata settles",
   );
   assert.equal(asked, undefined, "comparison waits for the existing metadata request");
   await settle();
   assert.deepEqual(asked, { number: 7, retry: true, comparison: true });
   const assertAcquiring = () => {
-    // The sentence is the delayed spinner's name for a screen reader, not painted text.
-    assert.match(
-      changesBody().querySelector(".github-pull-changes-pending")?.getAttribute("aria-label") ?? "",
-      /Fetching changes/,
-    );
-    assert.ok(changesBody().querySelector(".spinner"));
+    // The sentence is the delayed placeholder's name for a screen reader, not painted text.
+    const pending = changesBody().querySelector(".github-pull-changes-pending");
+    assert.match(pending?.getAttribute("aria-label") ?? "", /Fetching changes/);
+    assert.ok(pending?.classes.has("mb-delayed-loading"));
     assert.equal(changesBody().querySelector(".github-pull-retry-changes"), null);
   };
   assertAcquiring();
@@ -355,7 +353,7 @@ async function run() {
     const paint = () => ({
       text: body().textContent,
       pending: body().querySelector(".github-pull-changes-pending")?.getAttribute("aria-label"),
-      spinner: body().querySelector(".spinner") !== null,
+      spinner: body().querySelector(".github-pull-changes-pending") !== null,
       fetch: body().querySelector(".github-pull-fetch-changes") !== null,
       posts: posts.length,
     });

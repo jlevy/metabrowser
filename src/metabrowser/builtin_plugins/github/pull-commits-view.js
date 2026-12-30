@@ -114,6 +114,7 @@ const PULSE_SVG_CACHE = new Map();
  * @typedef {{
  *   dayKey: string,
  *   dayLabel: string,
+ *   newestAt: string | null,
  *   commits: PullCommitWire[],
  * }} CommitDayGroup
  *
@@ -286,12 +287,16 @@ export function groupCommitsByDay(commits, options = {}) {
   /** @type {CommitDayGroup[]} */
   const groups = [];
   for (const commit of commits) {
-    const { key, label } = commitDayBucket(commit.committed_at || commit.authored_at, options);
+    const stamp = commit.committed_at || commit.authored_at || null;
+    const { key, label } = commitDayBucket(stamp, options);
     const tail = groups[groups.length - 1];
     if (tail && tail.dayKey === key) {
       tail.commits.push(commit);
+      if (stamp && (!tail.newestAt || Date.parse(stamp) > Date.parse(tail.newestAt))) {
+        tail.newestAt = stamp;
+      }
     } else {
-      groups.push({ dayKey: key, dayLabel: label, commits: [commit] });
+      groups.push({ dayKey: key, dayLabel: label, newestAt: stamp, commits: [commit] });
     }
   }
   return groups;
@@ -890,8 +895,13 @@ export function mountPullCommitsView(host, options) {
       mb,
     });
 
+    const isMerge = Array.isArray(commit.parents) && commit.parents.length > 1;
     const actionsCol = h("div", { class: "github-commit-row-actions" }, [refChip]);
-    return h("li", { class: "github-commit-row" }, [mainCol, actionsCol]);
+    return h(
+      "li",
+      { class: isMerge ? "github-commit-row github-commit-row-merge" : "github-commit-row" },
+      [mainCol, actionsCol],
+    );
   }
 
   /**
@@ -951,9 +961,32 @@ export function mountPullCommitsView(host, options) {
 
     for (const day of desc.days) {
       const nodeIcon = pulseSvg(mb, "gitCommitHorizontal");
+      const dayAge =
+        typeof day.newestAt === "string" && Number.isFinite(Date.parse(day.newestAt))
+          ? pullAge(mb, day.newestAt)
+          : null;
+      /** @type {Array<Node | string>} */
+      const metaParts = [];
+      if (dayAge !== null) {
+        metaParts.push(
+          " ",
+          h("span", { class: "github-commits-day-sep", "aria-hidden": "true" }, ["·"]),
+          " ",
+          dayAge,
+        );
+      }
+      if (day.dayLabel) {
+        metaParts.push(
+          " ",
+          h("span", { class: "github-commits-day-sep", "aria-hidden": "true" }, ["·"]),
+          " ",
+          day.dayLabel,
+        );
+      }
       const dayHead = h("h2", { class: "github-commits-day-head" }, [
         h("span", { class: "github-commits-day-icon", "aria-hidden": "true" }, [nodeIcon]),
-        `Commits on ${day.dayLabel}`,
+        h("span", { class: "group-heading github-commits-day-label" }, ["Commits"]),
+        metaParts.length > 0 ? h("span", { class: "github-commits-day-meta" }, metaParts) : null,
       ]);
       const list = h("ol", { class: "github-commits-list" });
       for (const commit of day.commits) {

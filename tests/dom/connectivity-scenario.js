@@ -4565,6 +4565,11 @@ async function scenarioGithubOfflineResilienceInvariants() {
       escapeHtml: (/** @type {string} */ s) => s,
       formatTimestamp: (/** @type {number} */ t) => String(t),
       formatInteger: (/** @type {number} */ n) => String(n),
+      mountInfiniteScrollSentinel: (/** @type {any} */ host) => {
+        const element = fakeDoc.createElement("div");
+        host?.append?.(element);
+        return { element, sync() {}, check() {}, dispose() {} };
+      },
     };
     try {
       const handle = pullsPage.mountPullsPage(container, {}, /** @type {any} */ (mb));
@@ -5358,9 +5363,14 @@ async function scenarioClientDeadlinesAndWatchCatalogRecovery() {
       Promise,
       JSON,
       refMenuIsSwitching: false,
+      createLoadingProgress: (kind, label) => ({ kind, label }),
     });
     vm.runInContext(visitMatch[0], visitCtx, { filename: "plugin-sdk-views.js:visitRef" });
-    const statusEl = { textContent: "" };
+    const statusEl = {
+      textContent: "",
+      ownerDocument: {},
+      replaceChildren() {},
+    };
     const firstVisit = visitCtx.visitRef({ ref: "refs/heads/main" }, statusEl);
     await harness.advance(10_000);
     await firstVisit;

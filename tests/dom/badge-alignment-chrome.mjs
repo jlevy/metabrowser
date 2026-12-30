@@ -130,7 +130,6 @@ const HTML = `<!doctype html>
     <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;"><span>Show 12 lines</span></button>
     <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
     <button type="button" class="btn event-log-show" id="ctrl-ev-show">Show in timeline</button>
-    <button type="button" class="btn event-log-more" id="ctrl-ev-more"><span class="event-log-more-label">Show more (12 left)</span></button>
   </div>
   <div id="wrapped-buttons" style="width: 280px;">
     <button type="button" class="btn" id="ctrl-btn-wrap" style="max-width: 180px;">Retry loading this pull request comparison</button>
@@ -223,6 +222,7 @@ const HTML = `<!doctype html>
     <div class="menu chip-menu-panel" id="seg-menu-panel" style="display: flex; position: static;">
       <button type="button" class="menu-item chip-menu-item" id="seg-menu-item-on" role="menuitemradio" aria-checked="true"><span class="chip-menu-check" aria-hidden="true">✓</span><span class="menu-item-label">Past week</span></button>
       <button type="button" class="menu-item chip-menu-item" id="seg-menu-item-off" role="menuitemradio" aria-checked="false"><span class="chip-menu-check" aria-hidden="true"></span><span class="menu-item-label">Documentation</span></button>
+      <button type="button" class="menu-item chip-menu-item" id="seg-menu-item-counted" role="menuitemradio" aria-checked="false"><span class="chip-menu-check" aria-hidden="true"></span><span class="menu-item-icon">${CIRCLE_CHECK}</span><span class="menu-item-label">Open</span><span class="chip-menu-count">42</span></button>
     </div>
     <div class="menu-chooser" id="seg-menu-chooser" style="width: 120px;">
       <button type="button" class="menu-seg" id="seg-menu-seg-on" role="menuitemradio" aria-checked="true">${CIRCLE_CHECK}</button>
@@ -381,7 +381,6 @@ const PROBE = `(() => {
       tableRef: boxMetrics("ctrl-table-ref"),
       livePill: boxMetrics("live-pill"),
       evShow: boxMetrics("ctrl-ev-show"),
-      evMore: boxMetrics("ctrl-ev-more", ".event-log-more-label"),
       cpOpen: boxMetrics("cp-open", false),
       cpMore: boxMetrics("cp-more", false),
       vtBadge: boxMetrics("vt-badge"),
@@ -773,7 +772,7 @@ try {
   };
 
   for (const theme of ["light", "dark"]) {
-    for (const appFont of ["clean", "system"]) {
+    for (const appFont of ["kpress", "system"]) {
       await chrome.evaluate(`(() => {
         document.documentElement.dataset.theme = ${JSON.stringify(theme)};
         document.documentElement.dataset.appFont = ${JSON.stringify(appFont)};
@@ -783,7 +782,7 @@ try {
       const m = await chrome.evaluate(PROBE);
       const label = `${theme}/${appFont}`;
       assert.deepEqual(missingAssets, [], `${label} missing static assets`);
-      if (appFont === "clean") {
+      if (appFont === "kpress") {
         assert(m.cleanFontLoaded, `${label} Source Sans 3 Variable did not load`);
       }
 
@@ -826,8 +825,8 @@ try {
       );
       // Host Linux system-ui (DejaVu Sans 12px) has a 3px descent inside the 14px inner
       // height of the 16px compact chip, so descender clearance on the compact box is
-      // pinned on the embedded Clean font.
-      if (appFont === "clean") {
+      // pinned on the embedded KPress font.
+      if (appFont === "kpress") {
         assert(
           m.labelDescender.compact.clearance >= m.labelDescender.compact.descent - 0.25,
           `${label} 16px .github-pull-label-compact "bug" descender clearance ${m.labelDescender.compact.clearance}px < descent ${m.labelDescender.compact.descent}px`,
@@ -848,7 +847,6 @@ try {
         ["tableRef", m.controls.tableRef],
         ["livePill", m.controls.livePill],
         ["evShow", m.controls.evShow],
-        ["evMore", m.controls.evMore],
       ]) {
         assert(
           Math.abs(c.capMidErr) <= 0.35,
@@ -880,11 +878,6 @@ try {
         m.controls.evShow.outerH,
         26,
         `${label} .btn.event-log-show height must stay 26px`,
-      );
-      assert.equal(
-        m.controls.evMore.outerH,
-        26,
-        `${label} .btn.event-log-more height must stay 26px`,
       );
       for (const dg of m.tiers.diffGutters) {
         assert.equal(
@@ -1015,7 +1008,7 @@ try {
           ref.descenderClearance >= Math.min(ref.descent, ref.chipBottomClearance) - 0.25,
           `${label} ${name} clips descender ink inside chip (clearance ${ref.descenderClearance}px < min(descent ${ref.descent}px, chip ${ref.chipBottomClearance}px))`,
         );
-        if (appFont === "clean" || name === ".git-ref-standard descender") {
+        if (appFont === "kpress" || name === ".git-ref-standard descender") {
           assert(
             ref.descenderClearance >= ref.descent - 0.25,
             `${label} ${name} clips descender ink (clearance ${ref.descenderClearance}px < descent ${ref.descent}px)`,
@@ -1294,16 +1287,37 @@ try {
         const panel = document.getElementById("seg-menu-panel");
         const itemOn = document.getElementById("seg-menu-item-on");
         const itemOff = document.getElementById("seg-menu-item-off");
+        const itemCounted = document.getElementById("seg-menu-item-counted");
+        const iconItem = document.getElementById("ctrl-menu-item");
         const panelW0 = panel.getBoundingClientRect().width;
-        const itemOnW0 = itemOn.getBoundingClientRect().width;
-        const itemOffW0 = itemOff.getBoundingClientRect().width;
+        const panelH0 = panel.getBoundingClientRect().height;
+        const itemOnR0 = itemOn.getBoundingClientRect();
+        const itemOffR0 = itemOff.getBoundingClientRect();
+        const itemCountedH = itemCounted.getBoundingClientRect().height;
+        const iconItemH = iconItem.getBoundingClientRect().height;
+        // Selected (✓), unselected, iconed, and counted dropdown items must all share the
+        // exact same height as each other and as iconed menu items (mb-tuut).
+        record("menuItemOnVsOff.h", itemOnR0.height, itemOffR0.height);
+        record("menuItemOnVsIcon.h", itemOnR0.height, iconItemH);
+        record("menuItemOnVsCounted.h", itemOnR0.height, itemCountedH);
+        const onCheck = itemOn.querySelector(".chip-menu-check");
+        const offCheck = itemOff.querySelector(".chip-menu-check");
         itemOn.setAttribute("aria-checked", "false");
         itemOff.setAttribute("aria-checked", "true");
+        if (onCheck) onCheck.textContent = "";
+        if (offCheck) offCheck.textContent = "✓";
+        const itemOnR1 = itemOn.getBoundingClientRect();
+        const itemOffR1 = itemOff.getBoundingClientRect();
         record("menuPanel.w", panelW0, panel.getBoundingClientRect().width);
-        record("menuItemOn.w", itemOnW0, itemOn.getBoundingClientRect().width);
-        record("menuItemOff.w", itemOffW0, itemOff.getBoundingClientRect().width);
+        record("menuPanel.h", panelH0, panel.getBoundingClientRect().height);
+        record("menuItemOn.w", itemOnR0.width, itemOnR1.width);
+        record("menuItemOn.h", itemOnR0.height, itemOnR1.height);
+        record("menuItemOff.w", itemOffR0.width, itemOffR1.width);
+        record("menuItemOff.h", itemOffR0.height, itemOffR1.height);
         itemOn.setAttribute("aria-checked", "true");
         itemOff.setAttribute("aria-checked", "false");
+        if (onCheck) onCheck.textContent = "✓";
+        if (offCheck) offCheck.textContent = "";
 
         const segOn = document.getElementById("seg-menu-seg-on");
         const segOff = document.getElementById("seg-menu-seg-off");
@@ -1321,7 +1335,7 @@ try {
       assert.deepEqual(shiftReport, [], `${label} selection toggle caused horizontal shift`);
 
       // Hovering chips adjacent to the checked segment keeps neutral --viz-border-subtle dividers.
-      if (appFont === "clean") {
+      if (appFont === "kpress") {
         for (const [sel, expectBg, desc] of [
           ["#seg-joined-mid > .chip:nth-child(1)", hoverBg, "hover chip before middle checked"],
           ["#seg-joined-mid > .chip:nth-child(3)", hoverBg, "hover chip after middle checked"],

@@ -2,7 +2,7 @@
 name = "softschema"
 display_name = "SoftSchema Collections"
 version = "0.0.1"
-sdk_version = "0.9"
+sdk_version = "0.10"
 requires = ["structured", "table"]
 python_requires = ["softschema", "starlette"]
 

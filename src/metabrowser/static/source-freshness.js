@@ -254,15 +254,18 @@
       OUTCOME_DETAIL[code] ??
       OUTCOME_DETAIL.failed;
     let label = "";
+    /** @type {string | undefined} */
+    let ariaLabel;
     let detail = "";
     // Ambient mirror/origin refresh failures surface in Cloud Status (`describeHealth`)
     // rather than injecting a noisy inline banner over already-visible local content.
     if (refreshing) {
       tone = "refreshing";
-      label = "Refreshing…";
-      detail = `Fetching from the origin, last fetched ${age}.`;
+      label = "";
+      ariaLabel = "Refreshing from origin";
+      detail = `Origin refresh in progress; last fetched ${age}.`;
     } else if (!failed && outcome !== null && outcome.outcome === "refreshing_elsewhere") {
-      label = "Refreshing elsewhere";
+      label = "Refresh in another window";
       detail = why("refreshing_elsewhere");
     } else if (!failed && outcome !== null && outcome.outcome === "default_branch_unknown") {
       label = "Default branch unknown";
@@ -280,7 +283,7 @@
     }
     const selection = status.selection_state ?? null;
     const retrySelection = selection === "fetch_failed" && !refreshing;
-    if (selection === "pending") {
+    if (selection === "pending" && !refreshing) {
       label ||= "Address pending";
       detail = SELECTION_DETAIL.pending;
     } else if (selection === "not_found") {
@@ -332,10 +335,20 @@
       label ||= `${refLabel(status, { start: true })} is no longer on the origin`;
       detail = `${refLabel(status, { start: true })} is no longer on the origin; its commits stay readable here.`;
     }
-    if (label === "" && offer === null && error === null) {
+    if (label === "" && tone !== "refreshing" && offer === null && error === null) {
       return hidden;
     }
-    return { visible: true, tone, label, detail, offer, error, follow: null, details: null };
+    return {
+      visible: true,
+      tone,
+      label,
+      ...(ariaLabel === undefined ? {} : { ariaLabel }),
+      detail,
+      offer,
+      error,
+      follow: null,
+      details: null,
+    };
   }
 
   /**
@@ -459,7 +472,8 @@
     return {
       visible: true,
       tone: "refreshing",
-      label: `Updating to ${refLabel(status)}…`,
+      label: "",
+      ariaLabel: `Updating to ${refLabel(status)}`,
       detail: `${refLabel(status, { start: true })} has moved, and this page follows it.`,
       offer: null,
       error: null,
@@ -506,9 +520,8 @@
 
   // What the commit view says about a commit the mirror lacks. The states are the ones a
   // URL selection passes through, named for a commit instead of the page's address.
-  /** @type {Readonly<Record<"pending" | "not_found" | "fetch_failed" | "no_mirror" | "pull_refused", string>>} */
+  /** @type {Readonly<Record<"not_found" | "fetch_failed" | "no_mirror" | "pull_refused", string>>} */
   const MISSING_COMMIT_DETAIL = Object.freeze({
-    pending: "It opens when it arrives.",
     not_found: "No branch or tag on the origin has this commit.",
     fetch_failed: "This commit could not be fetched.",
     no_mirror: "This commit is not in the repository.",
@@ -537,8 +550,9 @@
     if (page.phase === "fetching") {
       return {
         state: "pending",
-        title: "Fetching this commit…",
-        detail: MISSING_COMMIT_DETAIL.pending,
+        title: "",
+        ariaLabel: "Fetching this commit",
+        detail: "",
         retry: false,
       };
     }
@@ -1360,7 +1374,12 @@
       return "";
     }
     const parts = [];
-    if (model.tone === "refreshing" || model.tone === "warning") {
+    if (model.tone === "refreshing") {
+      const spoken = model.ariaLabel || model.label;
+      if (spoken) {
+        parts.push(spoken);
+      }
+    } else if (model.tone === "warning" && model.label) {
       parts.push(model.label);
     }
     if (model.offer !== null) {
@@ -1401,7 +1420,37 @@
         : undefined;
     /** @type {HTMLElement[]} */
     const children = [];
-    if (model.label) {
+    if (model.tone === "refreshing" && !model.label) {
+      const spoken = model.ariaLabel || "Refreshing from origin";
+      const existing = /** @type {HTMLElement | null} */ (
+        element.querySelector(".source-freshness-progress")
+      );
+      let progress;
+      if (existing) {
+        progress = existing;
+        if (progress.getAttribute("aria-label") !== spoken) {
+          progress.setAttribute("aria-label", spoken);
+        }
+      } else if (typeof window.metabrowser?.createLoadingProgress === "function") {
+        progress = window.metabrowser.createLoadingProgress("updating", spoken, document);
+        progress.classList.add("source-freshness-progress");
+      } else {
+        progress = document.createElement("span");
+        progress.className = "mb-delayed-loading source-freshness-progress";
+        progress.setAttribute("role", "status");
+        progress.setAttribute("aria-label", spoken);
+        const spinner = document.createElement("span");
+        spinner.className = "spinner spinner-sm";
+        spinner.setAttribute("aria-hidden", "true");
+        progress.append(spinner);
+      }
+      if (model.detail) {
+        progress.dataset.tipText = model.detail;
+      } else {
+        delete progress.dataset.tipText;
+      }
+      children.push(progress);
+    } else if (model.label) {
       // A label's detail is both its tooltip and visually hidden text, so a tooltip
       // is not the only source of a state (docs/design-system.md, "Tooltip Input Modality").
       const label = document.createElement("span");
@@ -1435,7 +1484,29 @@
       failure.textContent = model.error;
       children.push(failure);
     }
-    element.replaceChildren(...children, live);
+    const keepProgress =
+      model.tone === "refreshing" && !model.label
+        ? /** @type {HTMLElement | null} */ (children[0] ?? null)
+        : null;
+    if (keepProgress && keepProgress.parentNode === element) {
+      const wanted = [...children, live];
+      for (const child of Array.from(element.childNodes)) {
+        if (child !== keepProgress && !wanted.includes(/** @type {HTMLElement} */ (child))) {
+          child.remove();
+        }
+      }
+      let cursor = keepProgress.nextSibling;
+      for (let i = 1; i < wanted.length; i += 1) {
+        const node = wanted[i];
+        if (cursor === node) {
+          cursor = cursor.nextSibling;
+        } else {
+          element.insertBefore(node, cursor);
+        }
+      }
+    } else {
+      element.replaceChildren(...children, live);
+    }
     if (refocus) {
       const target = element.querySelector(`.${refocus}`);
       if (target instanceof HTMLElement && !target.hidden) {

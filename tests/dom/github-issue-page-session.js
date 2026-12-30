@@ -227,6 +227,15 @@ class MiniNode {
   getAttribute(name) {
     return this.attrs.has(name) ? this.attrs.get(name) : null;
   }
+  removeAttribute(name) {
+    this.attrs.delete(name);
+    if (name === "hidden") {
+      this.hidden = false;
+    }
+    if (name === "open") {
+      this._open = false;
+    }
+  }
   hasAttribute(name) {
     return this.attrs.has(name);
   }

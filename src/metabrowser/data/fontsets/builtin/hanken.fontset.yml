@@ -1,0 +1,68 @@
+softschema:
+  contract: metabrowser.fonts:Fontset/v1
+
+id: hanken
+label: Hanken
+description: Hanken Grotesk, Charis SIL, and Google Sans Code (two-story g).
+delivery: cached
+
+roles:
+  sans:
+    family: Hanken Grotesk
+    fallback: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif
+    variable_weight: true
+    google_css: "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,200..900;1,300..800&display=swap"
+    subsets: [latin]
+  serif:
+    family: Charis SIL
+    fallback: ui-serif, Georgia, "Times New Roman", serif
+    variable_weight: false
+    size_adjust: "101%"
+    google_css: "https://fonts.googleapis.com/css2?family=Charis+SIL:ital,wght@0,400;0,700;1,400;1,700&display=swap"
+    subsets: [latin]
+  mono:
+    family: Google Sans Code
+    fallback: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace
+    variable_weight: true
+    size_adjust: "94.4%"
+    google_css: "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap"
+    subsets: [latin]
+
+metrics:
+  sans_ex_height: 0.493
+  sans_char_advance: 0.464
+  serif_char_advance: 0.470
+
+sizes:
+  body_px: 14
+  nav_px: 13
+  ui_small_px: 12
+  label_caps_scale: 0.95
+  doc_body_px: 15
+  prose_line_height: 1.56
+  mono_block_px: 12
+  inline_code_scale: 0.92
+  code_block_scale: 0.86
+
+weights:
+  sans_light: 360
+  sans_regular: 400
+  sans_medium: 540
+  sans_bold: 770
+  prose_regular: 400
+  prose_headings: 400
+  prose_bold: 700
+  mono_regular: 380
+  mono_bold: 600
+
+headings:
+  h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h2: { face: prose, size: 1.38, weight: null, style: auto, caps: normal, letter_spacing: "0em" }
+  h3: { face: sans, size: 1.18, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h4: { face: sans, size: 1.08, weight: null, style: italic, caps: normal, letter_spacing: "0em" }
+  h5: { face: prose, size: 1.00, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
+  h6: { face: prose, size: 1.00, weight: null, style: italic, caps: normal, letter_spacing: "0em" }
+
+features:
+  numerals: tabular
+  mono_ligatures: false

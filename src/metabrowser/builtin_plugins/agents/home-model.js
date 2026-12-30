@@ -97,11 +97,19 @@ export function sizeBars(buckets, formatSize) {
 
 /**
  * The indexing phase and status text shared by the home, list, and session views.
- * `complete` is the route's own verdict, which the poll stops on.
+ * `complete` is the route's own verdict, which the poll stops on. While work is still in
+ * flight, `text` carries only measured numeric counts (never bare status prose), and
+ * `ariaLabel` names the wait for assistive technology.
  *
  * @param {Progress} progress
  * @param {(value: number) => string} formatInteger
- * @returns {{phase: "scanning" | "summarizing" | "complete" | "error", text: string}}
+ * @returns {{
+ *   phase: "scanning" | "summarizing" | "complete" | "error",
+ *   text: string,
+ *   ariaLabel?: string,
+ *   done?: number,
+ *   total?: number,
+ * }}
  */
 export function progressView(progress, formatInteger) {
   if (progress.state === "error") {
@@ -117,15 +125,24 @@ export function progressView(progress, formatInteger) {
     };
   }
   if (progress.state === "scanning" && progress.total === 0) {
-    return { phase: "scanning", text: "Looking for sessions…" };
+    return {
+      phase: "scanning",
+      text: "",
+      ariaLabel: "Looking for sessions",
+      done: 0,
+      total: 0,
+    };
   }
   const done = progress.summarized + progress.failed;
   return {
     phase: "summarizing",
     text:
       progress.total > 0
-        ? `Indexing session details… ${formatInteger(done)} of ${formatInteger(progress.total)} checked.`
-        : "Indexing session details…",
+        ? `${formatInteger(done)} of ${formatInteger(progress.total)} checked`
+        : "",
+    ariaLabel: "Indexing session details",
+    done,
+    total: progress.total,
   };
 }
 

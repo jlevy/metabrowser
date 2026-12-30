@@ -744,10 +744,14 @@ Useful helpers include:
   Keep the returned node in the same slot throughout the operation and remove or hide it
   when work ends. See
   [Loading States Are Shapes, Not Sentences](design-system.md#loading-states-are-shapes-not-sentences).
-- `renderIndexProgress(element, message, options?)` paints a measured index count in the
-  Files status style. Use `{ delayed: true }` on a dedicated status slot to give a newly
-  started count the same quiet period.
-  Keep the slot mounted as the count changes and hide it when the operation settles.
+- `renderIndexProgress(element, progress, options?)` paints a measured index count in
+  the Files status style from a typed `MetabrowserIndexProgress` descriptor
+  (`{ label, count?, total?, unit, plural?, verb?, approximate? }`). When neither
+  `count` nor `total` is known yet, it paints only the neutral spinner with `aria-label`
+  set to `progress.label` and zero visible status text.
+  Use `{ delayed: true }` on a dedicated status slot to give a newly started count the
+  same quiet period. Keep the slot mounted as the count changes and hide it when the
+  operation settles.
 - `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
   table. Provide a reader that accepts a document index, typed path, page offset,
   requested depth and abort signal.
