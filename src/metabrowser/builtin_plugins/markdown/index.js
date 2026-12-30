@@ -29,6 +29,13 @@ if (typeof window.addEventListener === "function") {
     }
     clearRenderCache(detail?.path);
   });
+  window.addEventListener("metabrowser:inventory-change", (event) => {
+    const detail = /** @type {CustomEvent<{kind?: string, paths?: string[] | null}>} */ (event)
+      .detail;
+    if (detail?.kind === "snapshot") {
+      clearRenderCache();
+    }
+  });
 }
 // Another plugin's KPress render draws its Mermaid diagrams through this plugin's host, as
 // a pull request's description and comments do: an image for each unless the caller says
