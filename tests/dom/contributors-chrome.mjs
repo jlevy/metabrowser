@@ -932,7 +932,12 @@ try {
 
   let localPagination = null;
   await within("local_load_more", budgets.interact, async () => {
-    await d.evaluate(`document.querySelector(".folder-contributors-load-more")?.click()`);
+    await d.evaluate(`(() => {
+      const pane = document.getElementById("preview-pane");
+      if (pane) {
+        pane.scrollTop = pane.scrollHeight;
+      }
+    })()`);
     assert.ok(
       await d.waitFor(
         `(() => {
@@ -942,7 +947,7 @@ try {
         })()`,
         budgets.interact * 1000,
       ),
-      "clicking Load more did not fetch page 2 from live Layer 1 /api/git/contributors",
+      "scrolling to bottom did not auto-fetch page 2 from live Layer 1 /api/git/contributors",
     );
     await d.frames(2);
     const afterCursorFetched = recordedUrls.some(

@@ -536,9 +536,15 @@ export function mountIssuesPage(container, _ctx, mb) {
   registerIssueObjects(mb);
 
   const doc = container.ownerDocument;
+  const listening = new AbortController();
+  const { signal } = listening;
+  const scrollRoot =
+    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
     entity: "issue",
     mb,
+    signal,
+    scroller: scrollRoot,
     onLoadMore() {
       if (stopped || disposed) {
         return;
@@ -548,10 +554,6 @@ export function mountIssuesPage(container, _ctx, mb) {
   });
   const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
-  const listening = new AbortController();
-  const { signal } = listening;
-  const scrollRoot =
-    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   let stopped = false;
   let disposed = false;
   let issuesDisabled = false;
@@ -831,7 +833,12 @@ export function mountIssuesPage(container, _ctx, mb) {
       filterTabs?.sync(pageQuery.state, effectiveFilterTotals);
     }
 
-    shell.syncLoadMore(model.canLoadMore, model.loadingMore);
+    const readyCanLoadMore = listHandle !== null && model.canLoadMore;
+    shell.syncLoadMore(
+      readyCanLoadMore,
+      model.loadingMore,
+      readyCanLoadMore ? model.readError : null,
+    );
     retellAges();
     if (model.rows.length > 0) {
       queuePagePrefetch(model.rows);
@@ -1237,6 +1244,7 @@ export function mountIssuesPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
+            syncChrome();
           })
           .catch((error) => {
             console.error("Failed to mount /issues object list", error);

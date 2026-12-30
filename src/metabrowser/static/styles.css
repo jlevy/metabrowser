@@ -8311,6 +8311,25 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   display: none;
 }
 
+.mb-infinite-scroll-sentinel {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 1px;
+  padding: 0;
+}
+.mb-infinite-scroll-sentinel[data-state="loading"],
+.mb-infinite-scroll-sentinel[data-state="error"] {
+  padding: 8px 0;
+}
+.mb-infinite-scroll-sentinel[hidden],
+.mb-infinite-scroll-sentinel [hidden] {
+  display: none;
+}
+.mb-infinite-scroll-error {
+  width: 100%;
+}
+
 .mb-delayed-loading {
   visibility: hidden;
   animation: mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards;

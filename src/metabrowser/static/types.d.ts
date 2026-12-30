@@ -2248,6 +2248,42 @@ type MetabrowserScrollAnchor =
   | HTMLElement
   | Readonly<{ element: HTMLElement; resolve?: () => HTMLElement | null }>;
 
+type MetabrowserInfiniteScrollSentinelOptions = Readonly<{
+  /** Scroll container used as the IntersectionObserver root (`null` for viewport, omit to auto-detect). */
+  scroller?: HTMLElement | null;
+  /** Accessible name for the delayed updating spinner while fetching the next page. */
+  label: string;
+  /** Whether another page exists to fetch. */
+  canLoadMore: () => boolean;
+  /** Whether a page fetch is currently in flight. */
+  isLoading: () => boolean;
+  /** Whether the most recent page fetch failed (pauses auto-loading until Retry). */
+  hasError?: () => boolean;
+  /** Optional reader-facing message shown beside the inline Retry button when `hasError()` is true. */
+  errorMessage?: () => string | null | undefined;
+  /** Invoked automatically when scrolled into the lookahead band or refilling a short viewport. */
+  onLoadMore: () => unknown;
+  /** Invoked when clicking Retry after an error (defaults to `onLoadMore`). */
+  onRetry?: () => unknown;
+  /** IntersectionObserver `rootMargin` lookahead (defaults to `"0px 0px 400px 0px"`). */
+  rootMargin?: string;
+  /** AbortSignal that disposes observers and listeners when aborted. */
+  signal?: AbortSignal;
+  /** Document to create DOM elements in (defaults to `host.ownerDocument ?? document`). */
+  doc?: Document;
+}>;
+
+type MetabrowserInfiniteScrollSentinelHandle = Readonly<{
+  /** Update rendered spinner/error/hidden state and re-check short viewports. */
+  sync(): void;
+  /** Re-evaluate intersection or scroll-end lookahead explicitly. */
+  check(): void;
+  /** The sentinel element mounted inside `host`. */
+  readonly element: HTMLDivElement;
+  /** Disconnect observers, remove listeners, and remove the sentinel element. */
+  dispose(): void;
+}>;
+
 type MetabrowserSdk = {
   /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
   highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
@@ -2269,6 +2305,11 @@ type MetabrowserSdk = {
     readAnchor: () => MetabrowserScrollAnchor | null,
     mutate: () => void,
   ): void;
+  /** Mount an automatic scroll-driven pagination sentinel inside *host*. */
+  mountInfiniteScrollSentinel(
+    host: HTMLElement,
+    options: MetabrowserInfiniteScrollSentinelOptions,
+  ): MetabrowserInfiniteScrollSentinelHandle;
   /** Map a duration in milliseconds to its design-system latency class (`latency-*`), or `""`. */
   latencyClass(ms: number | null | undefined): string;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;

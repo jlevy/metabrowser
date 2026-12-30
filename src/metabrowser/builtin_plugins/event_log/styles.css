@@ -385,15 +385,8 @@
   white-space: pre;
 }
 
-.event-log-more {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: var(--nav-metadata-gap);
-  margin: 8px 0 8px calc(var(--event-log-depth, 0) * var(--event-log-indent));
-}
-.event-log-more-label {
-  text-box: var(--text-box-trim);
+.event-log-more-sentinel {
+  margin-left: calc(var(--event-log-depth, 0) * var(--event-log-indent));
 }
 
 /* ── Distribution ───────────────────────────────────────────── */

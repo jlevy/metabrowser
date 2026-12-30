@@ -4719,6 +4719,23 @@ export function createPullsController(deps, options = {}) {
     },
     /** The reader neared the end of the displayed rows. */
     reachedEnd: () => extendDisplay(),
+    /** Retry a failed mid-stream page read on the current filter. */
+    retryWindow() {
+      const list = held();
+      if (disposed || list.envelope === null || list.more || windowRead !== null) {
+        return Promise.resolve();
+      }
+      if (list.error !== null) {
+        list.error = null;
+        if (list.nextAfter !== null && list.rows.length < list.displayLimit) {
+          list.more = true;
+          render();
+          return loadWindow();
+        }
+        render();
+      }
+      return extendDisplay();
+    },
     /**
      * The shared stack snapshot changed (pull-stacks.js, `watchStacks`).
      *

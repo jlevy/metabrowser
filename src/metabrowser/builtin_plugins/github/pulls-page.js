@@ -839,9 +839,15 @@ export function mountPullsPage(container, _ctx, mb) {
   registerPullRequestObjects(mb);
 
   const doc = container.ownerDocument;
+  const listening = new AbortController();
+  const { signal } = listening;
+  const scrollRoot =
+    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
     entity: "pull",
     mb,
+    signal,
+    scroller: scrollRoot,
     onLoadMore() {
       if (stopped || disposed) {
         return;
@@ -852,11 +858,19 @@ export function mountPullsPage(container, _ctx, mb) {
         void currentController()?.reachedEnd();
       }
     },
+    onRetry() {
+      if (stopped || disposed) {
+        return;
+      }
+      if (filteredPulls.snapshot() !== null) {
+        filteredPulls.more();
+      } else {
+        void currentController()?.retryWindow?.();
+      }
+    },
   });
   const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
-  const listening = new AbortController();
-  const { signal } = listening;
   let stopped = false;
   let disposed = false;
   let labelsLoaded = false;
@@ -1303,7 +1317,7 @@ export function mountPullsPage(container, _ctx, mb) {
     { signal },
   );
 
-  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. @param {{cancelSearch?: boolean}} [opts] */
+  /** Sync header counts, filter tabs, toolbar facets, and footer scroll pagination sentinel. @param {{cancelSearch?: boolean}} [opts] */
   function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
@@ -1366,7 +1380,26 @@ export function mountPullsPage(container, _ctx, mb) {
       drawFiltered(filtered);
     }
     const { canLoadMore, loadingMore } = filtered === null ? model : filtered.said;
-    shell.syncLoadMore(canLoadMore, loadingMore);
+    const readyCanLoadMore = listHandle !== null && canLoadMore;
+    const filterTotal =
+      model.filter === "open"
+        ? (model.filterTotals?.open ?? null)
+        : model.filter === "closed"
+          ? (model.filterTotals?.closed ?? null)
+          : (model.filterTotals?.all ?? null);
+    const unfilteredReadFailure =
+      filtered === null &&
+      listHandle !== null &&
+      model.rows.length > 0 &&
+      model.connection?.state === "unavailable" &&
+      (filterTotal === null || model.rows.length < filterTotal);
+    const footError =
+      readyCanLoadMore && filtered !== null
+        ? filtered.shown.failure
+        : unfilteredReadFailure
+          ? model.connection?.summary || "Could not read the next page."
+          : null;
+    shell.syncLoadMore(readyCanLoadMore || unfilteredReadFailure, loadingMore, footError);
     retellAges();
     requestVisibleFacets();
     ensureLabelColors();
@@ -1584,9 +1617,6 @@ export function mountPullsPage(container, _ctx, mb) {
     })
   );
 
-  const scrollRoot =
-    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
-
   const listReady =
     mb.objects && typeof mb.objects.mountList === "function"
       ? mb.objects
@@ -1660,6 +1690,7 @@ export function mountPullsPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
+            syncChrome();
             // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
             // reflect the latest collection snapshot and scroll window before requesting facets.
             unsubListFacets = collectionHandle.subscribe(() => {

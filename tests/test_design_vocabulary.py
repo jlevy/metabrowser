@@ -9,13 +9,16 @@ hover token. A failure here means a surface forked the vocabulary.
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 from typing import get_args
 
 from metabrowser.builtin_plugins.github.pull_readiness import Tone
+from tests.required_tools import require_node
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC = REPO_ROOT / "src" / "metabrowser" / "static"
@@ -3680,6 +3683,140 @@ def test_live_updates_follow_automatically_by_construction() -> None:
     assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
 
 
+_MANUAL_PAGINATION_COPY_RE = re.compile(r"(?i)\b(?:show|load)\s+more\b")
+# The single documented huge-file raw partial-content exception (`.metabrowser-load-more`)
+# and its own partial-file line-anchor and chunk-retry guidance.
+_ALLOWED_PARTIAL_CONTENT_LOAD_MORE = frozenset(
+    {
+        ("src/metabrowser/static/plugin-sdk-views.js", "loadMoreButtonHtml"),
+        ("src/metabrowser/static/plugin-sdk-views.js", "describe"),
+        ("src/metabrowser/static/app.js", "showTextChunkLoadError"),
+    }
+)
+
+
+def _manual_pagination_findings(records: list[dict[str, object]]) -> list[str]:
+    findings: list[str] = []
+    for record in records:
+        if record.get("context") != "text":
+            continue
+        if record.get("kind") not in {"string", "template"}:
+            continue
+        text = str(record.get("text", ""))
+        if not _MANUAL_PAGINATION_COPY_RE.search(text):
+            continue
+        file_path = str(record.get("file", ""))
+        functions = record.get("functions")
+        innermost = str(functions[0]) if isinstance(functions, list) and functions else "<module>"
+        if (file_path, innermost) in _ALLOWED_PARTIAL_CONTENT_LOAD_MORE:
+            continue
+        line = record.get("line", "?")
+        findings.append(f"{file_path}:{line} ({innermost}): {text!r}")
+    return findings
+
+
+def test_no_manual_pagination_buttons_in_lists() -> None:
+    """Paginated lists auto-load via `mountInfiniteScrollSentinel` with zero manual buttons.
+
+    AST-scans every shipped browser script through `tests/dom/reader-message-literals.mjs`
+    and rejects `"Show more"` / `"Load more"` copy outside the single documented huge-file
+    raw partial-content helper (`.metabrowser-load-more` in `static/plugin-sdk-views.js`).
+    """
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "### Automatic Scroll-Driven Pagination" in doc
+    assert "mountInfiniteScrollSentinel" in doc
+    assert ".metabrowser-load-more" in doc
+    assert "test_no_manual_pagination_buttons_in_lists" in doc
+
+    wired_surfaces = (
+        REPO_ROOT / BUILTIN_PLUGINS / "event_log/event-log-views.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "github/github-list-chrome.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "github/issues-panel.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "folder/contributors-view.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "agents/session.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse-view.js",
+        REPO_ROOT / BUILTIN_PLUGINS / "folder/activity-view.js",
+    )
+    for surface in wired_surfaces:
+        source = surface.read_text(encoding="utf-8")
+        assert "mountInfiniteScrollSentinel(" in source, (
+            f"{surface.relative_to(REPO_ROOT)} must wire mountInfiniteScrollSentinel"
+        )
+
+    # Negative probes confirm the gate catches both plain strings and template literals.
+    probe_records: list[dict[str, object]] = [
+        {
+            "file": "src/metabrowser/builtin_plugins/example/list.js",
+            "line": 10,
+            "kind": "template",
+            "text": "Show more (${…} left)",
+            "context": "text",
+            "functions": ["render"],
+        },
+        {
+            "file": "src/metabrowser/builtin_plugins/example/list.js",
+            "line": 11,
+            "kind": "string",
+            "text": "Load more",
+            "context": "text",
+            "functions": ["render"],
+        },
+        {
+            "file": "src/metabrowser/builtin_plugins/example/list.js",
+            "line": 12,
+            "kind": "template",
+            "text": "Load more ${…}",
+            "context": "text",
+            "functions": ["render"],
+        },
+        {
+            "file": "src/metabrowser/builtin_plugins/example/list.js",
+            "line": 13,
+            "kind": "string",
+            "text": '<button type="button">Load more events</button>',
+            "context": "text",
+            "functions": ["render"],
+        },
+        # Allowed non-matching accessible label (`Loading more ...`) and raw partial-file helper.
+        {
+            "file": "src/metabrowser/builtin_plugins/example/list.js",
+            "line": 14,
+            "kind": "string",
+            "text": "Loading more issues",
+            "context": "text",
+            "functions": ["render"],
+        },
+        {
+            "file": "src/metabrowser/static/plugin-sdk-views.js",
+            "line": 2822,
+            "kind": "string",
+            "text": "Load more</button>",
+            "context": "text",
+            "functions": ["loadMoreButtonHtml"],
+        },
+    ]
+    assert len(_manual_pagination_findings(probe_records)) == 4
+
+    browser_js = sorted([*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")])
+    extractor = REPO_ROOT / "tests/dom/reader-message-literals.mjs"
+    result = subprocess.run(
+        [require_node(), str(extractor), *(str(p.relative_to(REPO_ROOT)) for p in browser_js)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
+    records = json.loads(result.stdout)
+    findings = _manual_pagination_findings(records)
+    assert not findings, (
+        "Manual list-pagination buttons are forbidden; use mb.mountInfiniteScrollSentinel "
+        "(see docs/design-system.md): " + "; ".join(findings)
+    )
+
+
 def _srgb(value: str) -> tuple[float, float, float]:
     """Gamma-encoded sRGB channels of an `oklch(L% C H)` color, the space opacity blends in."""
 
@@ -7271,7 +7408,6 @@ _ALLOWED_TEXT_BOX_FLEX_JS_PAIRS = frozenset(
         ("btn", "github-pull-guide-arrow"),
         ("btn", "github-pull-stack-trigger"),
         ("btn", "counterpart-open"),
-        ("btn", "event-log-more"),
         ("section-disclosure-trigger", "github-rail-narrow-summary"),
         ("github-pull-card-head", "github-pull-guide-outline-head"),
         ("github-pull-card-head", "github-pull-guide-card-head"),

@@ -267,6 +267,23 @@ async function createTeller() {
     return el !== undefined && el !== null;
   };
 
+  const triggerScrollMore = (host) => {
+    const sentinel = collectByClass(host, "mb-infinite-scroll-sentinel")[0];
+    if (!sentinel || !visible(sentinel)) {
+      throw new Error("the control to press is not on the page");
+    }
+    if (sentinel.dataset.state === "error") {
+      const retryBtn = collectByClass(sentinel, "btn").find((el) => text(el) === "Retry");
+      press(retryBtn);
+      return;
+    }
+    host.scrollHeight = 1000;
+    host.scrollTop = 10;
+    host.dispatch("scroll");
+    host.scrollTop = 0;
+    host.scrollHeight = 2000;
+  };
+
   /**
    * Everything a story needs of one view: how it is opened, where it says what, and the
    * navigation's Refresh, as the view registers it.
@@ -274,6 +291,8 @@ async function createTeller() {
   const VIEWS = {
     page() {
       const host = doc.createElement("div");
+      host.scrollHeight = 2000;
+      host.scrollTop = 0;
       let refresh = () => {};
       /** @type {MetabrowserCollectionHandle | null} */
       let list = null;
@@ -302,7 +321,7 @@ async function createTeller() {
         dispose: () => view.dispose(),
         choose: (state) =>
           press(collectByClass(host, "tab-btn").find((tab) => tab.dataset.issuesFilter === state)),
-        more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more issues"),
+        more: () => triggerScrollMore(host),
         counts: () => text(collectByClass(host, "view-header-line")[0]),
         tabs: () => {
           const buttons = collectByClass(host, "tab-btn");
@@ -320,6 +339,8 @@ async function createTeller() {
     },
     panel() {
       const host = doc.createElement("div");
+      host.scrollHeight = 2000;
+      host.scrollTop = 0;
       const metadata = doc.createElement("div");
       const operationalStatus = doc.createElement("div");
       let refresh = () => {};
@@ -357,7 +378,7 @@ async function createTeller() {
         show: (on) => view.setShown(on),
         dispose: () => view.dispose(),
         choose: (state) => view.setFilter(state),
-        more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more"),
+        more: () => triggerScrollMore(host),
         counts: () => text(metadata),
         emptyClass: "github-pulls-empty",
         rows: () => collectByClass(host, "github-issue-row-number").map(text),
@@ -415,7 +436,7 @@ async function createTeller() {
       choose: (state) => act(() => view.choose(state)),
       /** Pick *name* in the page's label filter, as a reader does in its toolbar. */
       label: (name) => act(() => page.filterHandlers().onMenuPick("label", name)),
-      more: () => act(() => press(view.more())),
+      more: () => act(() => view.more()),
       retry: () => act(() => press(retryButton())),
       refresh: () => act(() => view.refresh()),
       show: (on) => act(() => view.show(on)),

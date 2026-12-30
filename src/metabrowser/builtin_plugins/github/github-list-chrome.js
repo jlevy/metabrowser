@@ -413,8 +413,8 @@ export function describeListEmptyState(entity, info) {
 
 /**
  * Create the shared wide-row list-page shell used by both `/pulls` and `/issues` so both
- * pages share one DOM structure, class contract, status/advisory placement, and footer
- * Load More control by construction.
+ * pages share one DOM structure, class contract, status/advisory placement, and automatic
+ * scroll-driven pagination sentinel by construction.
  *
  * @param {HTMLElement} container
  * @param {Document} doc
@@ -422,6 +422,9 @@ export function describeListEmptyState(entity, info) {
  *   entity: ListEntity,
  *   mb: MetabrowserPublicSdk,
  *   onLoadMore: () => void,
+ *   onRetry?: () => void,
+ *   scroller?: HTMLElement | null,
+ *   signal?: AbortSignal,
  * }} options
  */
 export function createListPageShell(container, doc, options) {
@@ -450,58 +453,44 @@ export function createListPageShell(container, doc, options) {
   listHost.className = "github-pulls-page-list";
   const footHost = doc.createElement("div");
   footHost.className = "github-pulls-page-foot";
+  footHost.hidden = true;
   bodyHost.append(listHost, footHost);
   root.append(headerHost, toolbarHost, statusHost, advisoryEl, bodyHost);
-
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = `Load more ${plural}`;
-  loadMoreBtn.hidden = true;
-  loadMoreBtn.addEventListener("click", onLoadMore);
-  const loadMoreProgress =
-    typeof mb.createLoadingProgress === "function"
-      ? mb.createLoadingProgress("updating", `Loading more ${plural}`, doc)
-      : null;
-  if (loadMoreProgress) {
-    loadMoreProgress.hidden = true;
-  }
-  footHost.hidden = true;
-  footHost.replaceChildren(...(loadMoreProgress ? [loadMoreBtn, loadMoreProgress] : [loadMoreBtn]));
 
   container.removeAttribute("data-preview-empty");
   container.replaceChildren(root);
 
+  let canLoadMoreState = false;
+  let loadingMoreState = false;
+  let hasErrorState = false;
+  /** @type {string | null} */
+  let errorMessageState = null;
+
+  const sentinel = mb.mountInfiniteScrollSentinel(footHost, {
+    ...(options.scroller !== undefined ? { scroller: options.scroller } : {}),
+    label: `Loading more ${plural}`,
+    canLoadMore: () => canLoadMoreState,
+    isLoading: () => loadingMoreState,
+    hasError: () => hasErrorState,
+    errorMessage: () => errorMessageState,
+    onLoadMore,
+    onRetry: options.onRetry ?? onLoadMore,
+    signal: options.signal,
+    doc,
+  });
+
   /**
    * @param {boolean} canLoadMore
    * @param {boolean} loadingMore
+   * @param {boolean | string | null} [error]
    */
-  function syncLoadMore(canLoadMore, loadingMore) {
-    if (canLoadMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    } else if (loadingMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = true;
-      loadMoreBtn.setAttribute("aria-busy", "true");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = false;
-      }
-    } else {
-      footHost.hidden = true;
-      loadMoreBtn.hidden = true;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    }
+  function syncLoadMore(canLoadMore, loadingMore, error = false) {
+    canLoadMoreState = Boolean(canLoadMore);
+    loadingMoreState = Boolean(loadingMore);
+    hasErrorState = Boolean(error);
+    errorMessageState = typeof error === "string" && error.trim() ? error.trim() : null;
+    footHost.hidden = !(canLoadMoreState || loadingMoreState || hasErrorState);
+    sentinel.sync();
   }
 
   return Object.freeze({
@@ -513,8 +502,11 @@ export function createListPageShell(container, doc, options) {
     bodyHost,
     listHost,
     footHost,
-    loadMoreBtn,
+    sentinel,
     syncLoadMore,
+    dispose() {
+      sentinel.dispose();
+    },
   });
 }
 

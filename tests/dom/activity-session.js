@@ -121,7 +121,7 @@ function createMiniDocument() {
         tabIndex: -1,
         scrollTop: 0,
         clientHeight: 600,
-        scrollHeight: 600,
+        scrollHeight: 2000,
         offsetWidth: 200,
         offsetHeight: 120,
         scrollIntoViewCalls: 0,
@@ -1749,14 +1749,24 @@ async function main() {
         avatar: el.querySelector("img")?.getAttribute("src") ?? null,
       }));
 
-    // Click `Load more` -> appends page 2 row (`Dec 9, 2026`).
+    // Scroll to bottom -> auto-scroll sentinel appends page 2 row (`Dec 9, 2026`).
     const rowsBeforeLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
-    const loadMoreBtn = viewContainer.querySelector(".folder-activity-load-more");
-    assert.ok(loadMoreBtn, "expected Load more button");
-    loadMoreBtn.click();
+    const paginationSentinel = viewContainer.querySelector(
+      ".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel",
+    );
+    assert.ok(
+      paginationSentinel &&
+        !paginationSentinel.hidden &&
+        paginationSentinel.getAttribute("data-state") === "ready",
+      "expected ready infinite-scroll sentinel",
+    );
+    const feedScroller = viewContainer.closest("#preview-pane") ?? viewContainer;
+    feedScroller.scrollTop = 1200;
+    feedScroller.dispatchEvent({ type: "scroll" });
     await new Promise((r) => setTimeout(r, 20));
     await turn();
     const rowsAfterLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
+    feedScroller.scrollTop = 0;
 
     // Shell refresh (`1`) returns `true`, preserves avatar `<img>` identity, and refreshes `"updates"` once.
     const avatarBeforeRefresh = viewContainer.querySelector(".mb-object-item img");
@@ -2626,48 +2636,60 @@ async function main() {
     const scopeLabelAfterRepoMetadata = defaultScopeChipLabel();
     assert.equal(scopeLabelAfterRepoMetadata, "Default branch (trunk)");
 
-    // A5: Start Load more on Handle A, swap to Handle B, start Load more on Handle B,
-    // settle stale Handle A -> Handle B's Load more stays disabled with zero duplicate fetches!
-    const loadMoreBtn = raceContainer.querySelector(".folder-activity-load-more");
-    assert.ok(loadMoreBtn, "expected Load more button on Handle A");
-    loadMoreBtn.click();
+    // A5: Start pagination on Handle A, swap to Handle B, start pagination on Handle B,
+    // settle stale Handle A -> Handle B stays in loading state with zero duplicate fetches!
+    const raceSentinel = raceContainer.querySelector(
+      ".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel",
+    );
+    assert.ok(raceSentinel, "expected infinite-scroll sentinel on Handle A");
+    const scrollRaceEnd = () => {
+      raceContainer.scrollTop = 1200;
+      raceContainer.dispatchEvent({ type: "scroll" });
+    };
+    scrollRaceEnd();
     await turn();
     assert.equal(resolveDefaultPage2.length, 1, "Handle A page 2 should be in flight");
-    assert.equal(loadMoreBtn.disabled, true);
+    assert.equal(raceSentinel.getAttribute("data-state"), "loading");
 
     const allScopeChip = findScopeChip(raceContainer, "all");
     assert.ok(allScopeChip, "expected All branches scope chip");
+    raceContainer.scrollTop = 0;
     allScopeChip.click();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
-    assert.equal(loadMoreBtn.disabled, false, "switching handle must re-enable Load more");
+    assert.equal(
+      raceSentinel.getAttribute("data-state"),
+      "ready",
+      "switching handle must return sentinel to ready state",
+    );
 
-    loadMoreBtn.click();
+    scrollRaceEnd();
     await turn();
     assert.equal(resolveAllPage2.length, 1, "Handle B page 2 should be in flight");
-    assert.equal(loadMoreBtn.disabled, true);
+    assert.equal(raceSentinel.getAttribute("data-state"), "loading");
 
     // Resolve stale Handle A promise while Handle B is still in flight.
     resolveDefaultPage2[0]();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
-    const disabledAfterStaleResolve = loadMoreBtn.disabled;
+    const disabledAfterStaleResolve = raceSentinel.getAttribute("data-state") === "loading";
     assert.equal(
       disabledAfterStaleResolve,
       true,
-      "stale Handle A completion must not re-enable Load more for in-flight Handle B",
+      "stale Handle A completion must not end loading state for in-flight Handle B",
     );
-    // Clicking again while Handle B is still in flight must NOT issue a duplicate page-2 fetch.
-    loadMoreBtn.click();
+    // Scrolling again while Handle B is still in flight must NOT issue a duplicate page-2 fetch.
+    scrollRaceEnd();
     await turn();
     const allPage2FetchesBeforeResolveB = allPage2Fetches;
     assert.equal(allPage2FetchesBeforeResolveB, 1);
 
     // Now finish Handle B's page-2 fetch cleanly.
+    raceContainer.scrollTop = 0;
     resolveAllPage2[0]();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
-    const disabledAfterActiveResolve = loadMoreBtn.disabled;
+    const disabledAfterActiveResolve = raceSentinel.getAttribute("data-state") === "loading";
     const rowsAfterActiveResolve = raceContainer.querySelectorAll(".mb-object-item").length;
     assert.equal(disabledAfterActiveResolve, false);
     assert.equal(rowsAfterActiveResolve, 2);
@@ -3594,12 +3616,15 @@ async function main() {
       () => lmContainer.querySelectorAll(".mb-object-item").length === 3,
       "initial load-more page 1",
     );
-    const lmBtn = lmContainer.querySelector(".folder-activity-load-more");
-    assert.ok(lmBtn, "expected Load more button for stale-cursor recovery");
-    lmBtn.click();
+    const lmSentinel = lmContainer.querySelector(
+      ".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel",
+    );
+    assert.ok(lmSentinel, "expected infinite-scroll sentinel for stale-cursor recovery");
+    lmContainer.scrollTop = 1200;
+    lmContainer.dispatchEvent({ type: "scroll" });
     await waitForCondition(
       () => freshPage2Calls === 1 && lmContainer.querySelectorAll(".mb-object-item").length === 4,
-      "Load more recovers from 409 updates_stale and appends page 2 in one click",
+      "Auto-scroll recovers from 409 updates_stale and appends page 2 cleanly",
     );
     const rowsAfterStaleLoadMore = lmContainer.querySelectorAll(".mb-object-item").length;
     lmHandle.dispose();
@@ -3681,14 +3706,18 @@ async function main() {
       () => supContainer.querySelectorAll(".mb-object-item").length === 3,
       "superseded load-more initial page 1",
     );
-    const supBtn = supContainer.querySelector(".folder-activity-load-more");
-    assert.ok(supBtn, "expected Load more button for supersede check");
-    supBtn.click();
+    const supSentinel = supContainer.querySelector(
+      ".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel",
+    );
+    assert.ok(supSentinel, "expected infinite-scroll sentinel for supersede check");
+    supContainer.scrollTop = 1200;
+    supContainer.dispatchEvent({ type: "scroll" });
     await waitForCondition(
       () => typeof releaseSupersededPage2 === "function",
       "load more in flight",
     );
-    // Bare refresh supersedes the in-flight Load more and lands generation `upd-sup-2` on page 1.
+    // Bare refresh supersedes the in-flight pagination and lands generation `upd-sup-2` on page 1.
+    supContainer.scrollTop = 0;
     const supProj = supStore.projection({
       name: "updates",
       params: { window: "30d", scope: "default" },

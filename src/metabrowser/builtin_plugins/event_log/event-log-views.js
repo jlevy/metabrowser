@@ -1200,6 +1200,79 @@ export function mountEventLogView(container, ctx, mb, view) {
   let drawn = new Map();
 
   /**
+   * Persistent scroll-pagination sentinels per timeline level (`""` for root, or parent span
+   * key for nested child continuations), so repaints keep each sentinel's observer and
+   * `--loading-state-delay` timer intact.
+   *
+   * @type {Map<string, {host: HTMLElement, handle: ReturnType<MetabrowserPublicSdk["mountInfiniteScrollSentinel"]>}>}
+   */
+  const sentinels = new Map();
+
+  const disposeSentinels = () => {
+    for (const entry of sentinels.values()) {
+      entry.handle.dispose();
+      entry.host.remove();
+    }
+    sentinels.clear();
+  };
+
+  /**
+   * @param {string | null} parent
+   * @param {number} depth
+   * @returns {HTMLElement}
+   */
+  const ensureTailSentinel = (parent, depth) => {
+    const key = parent ?? "";
+    const existing = sentinels.get(key);
+    if (existing !== undefined) {
+      existing.host.style.setProperty("--event-log-depth", String(depth));
+      return existing.host;
+    }
+    const host = make("div", "event-log-more-sentinel");
+    host.style.setProperty("--event-log-depth", String(depth));
+    host.setAttribute("data-event-log-parent", key);
+    const scroller =
+      /** @type {HTMLElement | null} */ (
+        container.closest?.(".network-status-body") ??
+          container.closest?.("#preview-pane") ??
+          container.closest?.(".preview-pane")
+      ) ?? undefined;
+    const handle = mb.mountInfiniteScrollSentinel(host, {
+      ...(scroller !== undefined ? { scroller } : {}),
+      label: parent === null ? "Reading more log entries" : "Reading more nested log entries",
+      canLoadMore: () => {
+        const level = timeline.levels.get(key);
+        return Boolean(level?.hasMore);
+      },
+      isLoading: () => {
+        const level = timeline.levels.get(key);
+        return Boolean(level?.loading);
+      },
+      hasError: () => {
+        const level = timeline.levels.get(key);
+        return Boolean(level && level.error !== null);
+      },
+      errorMessage: () => timeline.levels.get(key)?.error ?? "The page could not be read.",
+      onLoadMore: () => loadLevel(parent),
+      onRetry: () => {
+        const level = timeline.levels.get(key);
+        if (level) {
+          if (level.rows.length === 0 && !level.hasMore) {
+            timeline.levels.delete(key);
+          } else {
+            level.error = null;
+          }
+        }
+        return loadLevel(parent);
+      },
+      ...(compact ? { rootMargin: "0px 0px 160px 0px" } : {}),
+      signal: mount.abort.signal,
+    });
+    sentinels.set(key, { host, handle });
+    return host;
+  };
+
+  /**
    * @param {TimelineLine} line
    * @returns {[string, string]} The line's identity and what it looks like.
    */
@@ -1213,10 +1286,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
       ];
     }
-    if (line.kind === "more") {
-      return [`more:${line.parent ?? ""}`, `${line.depth}|${line.remaining}|${line.loading}`];
-    }
-    return [`error:${line.parent ?? ""}`, `${line.depth}|${line.message}`];
+    return [`tail:${line.parent ?? ""}`, `tail:${line.depth}`];
   };
 
   /**
@@ -1234,28 +1304,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         onToggle: toggleTimelineRow,
       });
     }
-    if (line.kind === "more") {
-      const more = make("button", "btn event-log-more", [
-        make("span", "event-log-more-label", [
-          `Show more (${mb.formatInteger(line.remaining)} left)`,
-        ]),
-      ]);
-      more.setAttribute("type", "button");
-      more.style.setProperty("--event-log-depth", String(line.depth));
-      if (line.loading) {
-        more.setAttribute("disabled", "");
-        more.setAttribute("aria-busy", "true");
-        more.append(mb.createLoadingProgress("updating", "Reading more log entries"));
-      }
-      more.addEventListener(
-        "click",
-        () => void loadLevel(line.parent, { keepFocus: hasFocus(more) }),
-      );
-      return more;
-    }
-    const failed = notice(line.message, "error");
-    failed.style.setProperty("--event-log-depth", String(line.depth));
-    return failed;
+    return ensureTailSentinel(line.parent, line.depth);
   };
 
   /** @param {string} [toggledKey] */
@@ -1263,6 +1312,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     const extent = figure(head.extent_ms) ?? 0;
     const lines = flatten(timeline);
     if (lines.length === 0 && wantsPage(timeline, null) === false) {
+      disposeSentinels();
       drawn = new Map();
       parts.body.replaceChildren(
         notice(
@@ -1275,7 +1325,12 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     /** @type {typeof drawn} */
     const now = new Map();
+    /** @type {Set<string>} */
+    const activeTailKeys = new Set();
     for (const line of lines) {
+      if (line.kind !== "row") {
+        activeTailKeys.add(line.parent ?? "");
+      }
       const [identity, signature] = lineIdentity(line);
       const held = drawn.get(identity);
       const reused = held?.signature === signature;
@@ -1308,15 +1363,22 @@ export function mountEventLogView(container, ctx, mb, view) {
       parts.body.insertBefore(node, anchor);
     }
     drawn = now;
+    for (const [key, entry] of [...sentinels.entries()]) {
+      if (!activeTailKeys.has(key)) {
+        entry.handle.dispose();
+        entry.host.remove();
+        sentinels.delete(key);
+      } else {
+        entry.handle.sync();
+      }
+    }
   };
 
   /**
    * Read the next page of a level, and draw it.
    *
    * @param {string | null} parent
-   * @param {{keepFocus?: boolean, through?: number}} [reach] `keepFocus`: the keyboard was on
-   *   the control that asked, which the page replaces, so it goes to the first row the page
-   *   added (or the control's replacement). `through`: the place of a row the level has to
+   * @param {{through?: number}} [reach] `through`: the place of a row the level has to
    *   hold, so the page is as long as that takes, to the server's most.
    */
   const loadLevel = async (parent, reach = {}) => {
@@ -1326,7 +1388,6 @@ export function mountEventLogView(container, ctx, mb, view) {
     const generation = mount.generation;
     const state = timeline;
     const params = pageParams(state, parent, filters, { through: reach.through, maxLimit });
-    const held = state.levels.get(parent ?? "")?.rows.length ?? 0;
     beginPage(state, parent);
     if (head.records !== undefined) {
       paintTimeline();
@@ -1364,18 +1425,6 @@ export function mountEventLogView(container, ctx, mb, view) {
       );
     }
     paintTimeline();
-    if (reach.keepFocus === true) {
-      const added = state.levels.get(parent ?? "")?.rows[held];
-      const next =
-        (added === undefined ? undefined : drawn.get(`row:${added.key}`)?.node) ??
-        drawn.get(`more:${parent ?? ""}`)?.node ??
-        drawn.get(`error:${parent ?? ""}`)?.node;
-      if (added === undefined) {
-        next?.focus();
-      } else {
-        focusHead(next);
-      }
-    }
   };
 
   /** @param {EventRow} row */
@@ -1517,6 +1566,7 @@ export function mountEventLogView(container, ctx, mb, view) {
   /** @returns {Promise<void>} */
   const startTimeline = () => {
     mount.generation += 1;
+    disposeSentinels();
     drawn = new Map();
     loading();
     timeline = createTimeline(order);
@@ -2099,6 +2149,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     shared.reveal = showAsked;
   }
   mount.stop = () => {
+    disposeSentinels();
     stopWatching?.();
     if (shared.reveal === showAsked) {
       shared.reveal = null;

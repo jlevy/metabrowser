@@ -5340,6 +5340,616 @@
     }
   };
 
+  const DEFAULT_INFINITE_SCROLL_ROOT_MARGIN = "0px 0px 400px 0px";
+
+  /**
+   * Parse the bottom pixel lookahead from a CSS `rootMargin` string (1–4 values).
+   *
+   * @param {string} margin
+   * @returns {number}
+   */
+  function parseBottomMarginPx(margin) {
+    const parts = String(margin || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const bottomToken = parts.length >= 3 ? parts[2] : (parts[0] ?? "400px");
+    const parsed = Number.parseFloat(bottomToken);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : 400;
+  }
+
+  /**
+   * @param {Node | null | undefined} ancestor
+   * @param {Node | null | undefined} node
+   * @returns {boolean}
+   */
+  function isNodeAncestor(ancestor, node) {
+    if (!ancestor || !node) {
+      return false;
+    }
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      if (cur === ancestor) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * @param {HTMLElement} node
+   * @returns {boolean}
+   */
+  function isHiddenInTree(node) {
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      const el = /** @type {HTMLElement} */ (cur);
+      if (
+        el.hidden === true ||
+        el.hasAttribute?.("hidden") === true ||
+        el.style?.display === "none" ||
+        el.classList?.contains("preview-file-stage")
+      ) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Find the nearest scrollable ancestor containing *node*, or `null` for the viewport.
+   *
+   * @param {HTMLElement} node
+   * @returns {HTMLElement | null}
+   */
+  function findInfiniteScrollRoot(node) {
+    const view = node.ownerDocument?.defaultView ?? global;
+    const getStyle = typeof view?.getComputedStyle === "function" ? view.getComputedStyle : null;
+    /** @type {Node | null} */
+    let cur = node.parentNode;
+    /** @type {HTMLElement | null} */
+    let measuredFallback = null;
+    /** @type {HTMLElement | null} */
+    let topElement = null;
+    while (
+      cur &&
+      (cur.nodeType === 1 ||
+        typeof (/** @type {HTMLElement} */ (cur).tagName) === "string" ||
+        typeof (/** @type {HTMLElement} */ (cur).localName) === "string")
+    ) {
+      const el = /** @type {HTMLElement} */ (cur);
+      if (
+        el.id === "preview-pane" ||
+        el.classList?.contains("preview-pane") ||
+        el.classList?.contains("network-status-body") ||
+        el.classList?.contains("tree-content")
+      ) {
+        return el;
+      }
+      if (el.localName !== "body" && el.localName !== "html") {
+        if (getStyle) {
+          try {
+            const overflowY = getStyle(el)?.overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              return el;
+            }
+          } catch {
+            // Minimal fake DOM elements may not support getComputedStyle.
+          }
+        } else if (typeof el.scrollHeight === "number" && el.scrollHeight > 0) {
+          measuredFallback = el;
+        }
+        topElement = el;
+      }
+      cur = cur.parentNode;
+    }
+    if (getStyle !== null) {
+      return null;
+    }
+    return measuredFallback ?? topElement;
+  }
+
+  /**
+   * Evaluate whether *scroller* has measured geometry and is within *lookaheadPx* of its
+   * bottom (including short viewports whose rendered rows do not yet overflow *scroller*).
+   *
+   * @param {HTMLElement | null} scroller
+   * @param {number} lookaheadPx
+   * @returns {"near" | "far" | "unknown"}
+   */
+  function checkScrollGeometry(scroller, lookaheadPx) {
+    if (!scroller) {
+      return "unknown";
+    }
+    const clientHeight = scroller.clientHeight;
+    const scrollHeight = scroller.scrollHeight;
+    if (
+      typeof clientHeight !== "number" ||
+      typeof scrollHeight !== "number" ||
+      !Number.isFinite(clientHeight) ||
+      !Number.isFinite(scrollHeight) ||
+      clientHeight <= 0 ||
+      scrollHeight <= 0
+    ) {
+      return "unknown";
+    }
+    const scrollTop =
+      typeof scroller.scrollTop === "number" && Number.isFinite(scroller.scrollTop)
+        ? scroller.scrollTop
+        : 0;
+    return scrollHeight - (scrollTop + clientHeight) <= lookaheadPx ? "near" : "far";
+  }
+
+  /**
+   * Mount an automatic scroll-driven pagination sentinel inside *host*
+   * (docs/design-system.md, "Automatic Scroll-Driven Pagination").
+   *
+   * @type {Window["metabrowser"]["mountInfiniteScrollSentinel"]}
+   */
+  const mountInfiniteScrollSentinel = (host, options) => {
+    const doc = options.doc ?? host.ownerDocument ?? global.document;
+    const rootMargin =
+      typeof options.rootMargin === "string" && options.rootMargin.trim()
+        ? options.rootMargin.trim()
+        : DEFAULT_INFINITE_SCROLL_ROOT_MARGIN;
+    const lookaheadPx = parseBottomMarginPx(rootMargin);
+    const hasCustomError = typeof options.hasError === "function";
+
+    const sentinel = doc.createElement("div");
+    sentinel.className = "mb-infinite-scroll-sentinel";
+    sentinel.setAttribute("data-mb-infinite-sentinel", "");
+    sentinel.setAttribute("data-state", "idle");
+    sentinel.hidden = true;
+
+    const progress = createLoadingProgress("updating", options.label, doc);
+    progress.hidden = true;
+
+    const errorHost = doc.createElement("div");
+    errorHost.className = "mb-infinite-scroll-error";
+    errorHost.hidden = true;
+
+    sentinel.append(progress, errorHost);
+
+    const MAX_CONSECUTIVE_AUTO_REFILLS = 4;
+    let disposed = options.signal?.aborted === true;
+    let intersecting = false;
+    let prevLoading = false;
+    let prevReady = false;
+    let recheckQueued = false;
+    let requestToken = 0;
+    let activeToken = 0;
+    let sawLoadingDuringRequest = false;
+    let pausedForScroll = false;
+    /** @type {number | null} */
+    let pausedHeight = null;
+    let consecutiveAutoRefills = 0;
+    /** @type {string | null} */
+    let internalError = null;
+    /** @type {string | null} */
+    let renderedErrorText = null;
+    /** @type {IntersectionObserver | null} */
+    let observer = null;
+    /** @type {HTMLElement | null | undefined} */
+    let observedRoot;
+    /** @type {HTMLElement | null} */
+    let scrollListenerTarget = null;
+
+    if (!disposed) {
+      host.append(sentinel);
+    }
+
+    /** @returns {HTMLElement | null} */
+    function resolveScroller() {
+      if (options.scroller !== undefined) {
+        return options.scroller;
+      }
+      return findInfiniteScrollRoot(sentinel);
+    }
+
+    /** @returns {number | null} */
+    function measureScrollHeight() {
+      const scroller = resolveScroller();
+      const target = scroller ?? doc.documentElement ?? doc.body ?? null;
+      const height = target?.scrollHeight;
+      return typeof height === "number" && Number.isFinite(height) ? height : null;
+    }
+
+    function resetAutoPause() {
+      pausedForScroll = false;
+      pausedHeight = null;
+      consecutiveAutoRefills = 0;
+    }
+
+    /** @returns {boolean} */
+    function currentHasError() {
+      return (hasCustomError && Boolean(options.hasError?.())) || internalError !== null;
+    }
+
+    /** @returns {string} */
+    function currentErrorText() {
+      const fromOpt = options.errorMessage?.();
+      if (typeof fromOpt === "string" && fromOpt.trim()) {
+        return fromOpt.trim();
+      }
+      if (typeof internalError === "string" && internalError.trim()) {
+        return internalError.trim();
+      }
+      return "Could not read the next page.";
+    }
+
+    function detachScrollListener() {
+      if (scrollListenerTarget !== null) {
+        scrollListenerTarget.removeEventListener?.("scroll", onScrollFallback);
+        scrollListenerTarget = null;
+      }
+    }
+
+    function ensureObserver() {
+      if (disposed) {
+        return;
+      }
+      const view = doc.defaultView ?? global;
+      const IO =
+        typeof view?.IntersectionObserver === "function"
+          ? view.IntersectionObserver
+          : typeof global.IntersectionObserver === "function"
+            ? global.IntersectionObserver
+            : null;
+      const scroller = resolveScroller();
+      const validRoot = scroller !== null && isNodeAncestor(scroller, sentinel) ? scroller : null;
+
+      if (IO !== null) {
+        detachScrollListener();
+        if (observer === null || observedRoot !== validRoot) {
+          observer?.disconnect();
+          observedRoot = validRoot;
+          observer = new IO(
+            (entries) => {
+              if (disposed) {
+                return;
+              }
+              const nextIntersecting = entries.some((entry) => entry.isIntersecting);
+              if (!nextIntersecting) {
+                resetAutoPause();
+              }
+              intersecting = nextIntersecting;
+              if (intersecting) {
+                triggerLoadMore();
+              }
+            },
+            { root: validRoot, rootMargin },
+          );
+          observer.observe(sentinel);
+        }
+        return;
+      }
+
+      if (scrollListenerTarget !== validRoot) {
+        detachScrollListener();
+        if (validRoot !== null && typeof validRoot.addEventListener === "function") {
+          scrollListenerTarget = validRoot;
+          validRoot.addEventListener("scroll", onScrollFallback, { passive: true });
+        }
+      }
+    }
+
+    /**
+     * @param {() => unknown} invoke
+     * @param {boolean} auto
+     * @returns {boolean} True when *invoke* returned a Promise.
+     */
+    function runRequest(invoke, auto) {
+      if (disposed) {
+        return false;
+      }
+      const token = ++requestToken;
+      activeToken = token;
+      internalError = null;
+      sawLoadingDuringRequest = false;
+      const heightBefore = auto ? measureScrollHeight() : null;
+      const hadHeightMetric = heightBefore !== null && heightBefore > 0;
+      if (auto) {
+        consecutiveAutoRefills += 1;
+      }
+      /** @type {unknown} */
+      let result;
+      try {
+        result = invoke();
+      } catch {
+        if (activeToken === token) {
+          activeToken = 0;
+        }
+        internalError = "Could not read the next page.";
+        sync(false);
+        return false;
+      }
+      if (options.isLoading()) {
+        sawLoadingDuringRequest = true;
+      }
+      if (result && typeof (/** @type {Promise<unknown>} */ (result).then) === "function") {
+        void Promise.resolve(result).then(
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (disposed) {
+              return;
+            }
+            if (auto && options.canLoadMore() && !options.isLoading() && !currentHasError()) {
+              const heightAfter = measureScrollHeight();
+              const noHeightGrowth = hadHeightMetric && heightAfter === heightBefore;
+              const noLoadingTransition = !sawLoadingDuringRequest;
+              const hitCap = consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS;
+              if (noHeightGrowth || noLoadingTransition || hitCap) {
+                pausedForScroll = true;
+                pausedHeight = heightAfter;
+                sync(false);
+                return;
+              }
+            }
+            sync(true);
+          },
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (!disposed) {
+              internalError = "Could not read the next page.";
+              sync(false);
+            }
+          },
+        );
+        return true;
+      }
+      if (activeToken === token) {
+        activeToken = 0;
+      }
+      if (
+        auto &&
+        !disposed &&
+        options.canLoadMore() &&
+        !options.isLoading() &&
+        !currentHasError()
+      ) {
+        const heightAfter = measureScrollHeight();
+        if (
+          !sawLoadingDuringRequest ||
+          (hadHeightMetric && heightAfter === heightBefore) ||
+          consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS
+        ) {
+          pausedForScroll = true;
+          pausedHeight = heightAfter;
+        }
+      }
+      return false;
+    }
+
+    function triggerLoadMore() {
+      if (
+        disposed ||
+        pausedForScroll ||
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      runRequest(options.onLoadMore, true);
+    }
+
+    function handleRetry() {
+      if (disposed || activeToken !== 0 || options.isLoading()) {
+        return;
+      }
+      internalError = null;
+      renderedErrorText = null;
+      resetAutoPause();
+      const retryFn = typeof options.onRetry === "function" ? options.onRetry : options.onLoadMore;
+      const isAsync = runRequest(retryFn, false);
+      if (!disposed && !isAsync && !hasCustomError && !options.isLoading()) {
+        sync(false);
+      }
+    }
+
+    function onScrollFallback() {
+      if (disposed || isHiddenInTree(sentinel)) {
+        return;
+      }
+      resetAutoPause();
+      const scroller = resolveScroller();
+      if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+        triggerLoadMore();
+      }
+    }
+
+    function queueRecheck() {
+      if (disposed || recheckQueued || pausedForScroll) {
+        return;
+      }
+      recheckQueued = true;
+      void Promise.resolve().then(() => {
+        recheckQueued = false;
+        if (
+          disposed ||
+          pausedForScroll ||
+          activeToken !== 0 ||
+          !options.canLoadMore() ||
+          options.isLoading() ||
+          currentHasError() ||
+          isHiddenInTree(sentinel)
+        ) {
+          return;
+        }
+        if (observer !== null) {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+          return;
+        }
+        const scroller = resolveScroller();
+        if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+          triggerLoadMore();
+        }
+      });
+    }
+
+    /** @param {boolean} [allowRecheck] */
+    function sync(allowRecheck = true) {
+      if (disposed) {
+        return;
+      }
+      ensureObserver();
+      const canMore = Boolean(options.canLoadMore());
+      const loading = Boolean(options.isLoading());
+      if (loading) {
+        internalError = null;
+        if (activeToken !== 0) {
+          sawLoadingDuringRequest = true;
+        }
+      }
+      const errored = currentHasError();
+
+      if (!canMore) {
+        resetAutoPause();
+      } else if (pausedForScroll && pausedHeight !== null) {
+        const currentHeight = measureScrollHeight();
+        if (currentHeight !== null && currentHeight !== pausedHeight) {
+          resetAutoPause();
+        }
+      }
+
+      if (prevLoading && !loading) {
+        activeToken = 0;
+      }
+
+      if (errored) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "error");
+        progress.hidden = true;
+        const msg = currentErrorText();
+        if (renderedErrorText !== msg || errorHost.hidden) {
+          renderedErrorText = msg;
+          errorHost.replaceChildren(
+            renderInlineNotice({
+              severity: "error",
+              text: msg,
+              actionLabel: "Retry",
+              onAction: handleRetry,
+              doc,
+            }),
+          );
+          errorHost.hidden = false;
+        }
+      } else if (loading) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "loading");
+        progress.hidden = false;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else if (canMore) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "ready");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else {
+        sentinel.hidden = true;
+        sentinel.setAttribute("data-state", "idle");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      }
+
+      const nowReady = canMore && !loading && !errored;
+      const becameReady = nowReady && (prevLoading || !prevReady);
+      prevLoading = loading;
+      prevReady = nowReady;
+
+      if (allowRecheck && nowReady && !pausedForScroll && (becameReady || intersecting)) {
+        queueRecheck();
+      }
+    }
+
+    function check() {
+      if (disposed) {
+        return;
+      }
+      resetAutoPause();
+      ensureObserver();
+      if (
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      const scroller = resolveScroller();
+      const geometry = checkScrollGeometry(scroller, lookaheadPx);
+      if (geometry === "near") {
+        triggerLoadMore();
+        return;
+      }
+      if (geometry === "far") {
+        return;
+      }
+      if (observer !== null) {
+        if (intersecting) {
+          triggerLoadMore();
+        } else {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+        }
+        return;
+      }
+      triggerLoadMore();
+    }
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      activeToken = 0;
+      intersecting = false;
+      observer?.disconnect();
+      observer = null;
+      observedRoot = undefined;
+      detachScrollListener();
+      options.signal?.removeEventListener("abort", dispose);
+      sentinel.remove();
+    }
+
+    if (!disposed) {
+      options.signal?.addEventListener("abort", dispose, { once: true });
+      sync();
+    }
+
+    return Object.freeze({
+      sync,
+      check,
+      element: sentinel,
+      dispose,
+    });
+  };
+
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
@@ -12942,6 +13552,7 @@
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,
+    mountInfiniteScrollSentinel,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,

@@ -6400,6 +6400,57 @@ Verification is split between static checks and executable behavioral tests:
   validators, reversion cleanup across both PR and stack adapters, and strict pause
   isolation in the live table scheduler.
 
+### Automatic Scroll-Driven Pagination
+
+**Every scrollable list, timeline, feed, and dropdown paginates automatically as the
+reader scrolls toward the end.** Never gate additional list pages behind manual “Show
+more” or “Load more” buttons.
+Surfaces mount the shared SDK primitive
+**`window.metabrowser.mountInfiniteScrollSentinel(host, options)`**
+(`static/plugin-sdk-views.js`), which owns the observer, lookahead, refill, chrome, and
+cleanup in one place:
+
+- **Lookahead observation and refill:** mounts a lightweight sentinel element observed
+  by an `IntersectionObserver` rooted at the surface’s scroll container (using
+  `DEFAULT_INFINITE_SCROLL_ROOT_MARGIN` in `static/plugin-sdk-views.js` for full panes
+  and a shorter `rootMargin` for compact popovers such as the Cloud Status Network
+  Events dropdown). When the sentinel enters the lookahead band—or after an append when
+  rendered rows still do not overflow the scroll container—the helper fetches the next
+  page automatically.
+- **Loading and failure chrome:** keeps a single persistent
+  `createLoadingProgress("updating", label)` delayed neutral spinner while a page is in
+  flight, renders an inline error notice with an explicit `Retry` button when a page
+  read fails (pausing automatic fetching until retried), and stays hidden once no more
+  pages remain.
+- **Disposal:** disconnects observers and removes fallback listeners on `dispose()` or
+  when the caller’s `AbortSignal` aborts.
+
+Explicit buttons are permitted for exactly two named exceptions:
+
+1. **Bounded raw-file partial-content chunks:** the shared `.metabrowser-load-more`
+   control constructed by `loadMoreButtonHtml` in `static/plugin-sdk-views.js` (and its
+   accompanying line-anchor and chunk-error notices), which intentionally caps unbounded
+   byte decoding for huge raw files
+   ([Continuing Partial Content](#continuing-partial-content)).
+2. **Error recovery and collapsed section previews:** an inline `Retry` button after a
+   failed page fetch, and a deliberate section-expansion toggle (such as Pulse’s
+   collapsed Releases `Show all` preview) that switches into automatic scroll pagination
+   once expanded.
+
+Verification combines static enforcement with executable behavioral tests:
+
+- `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`
+  AST-scans shipped browser scripts (`tests/dom/reader-message-literals.mjs`) to reject
+  manual “Show more” or “Load more” copy outside the single documented partial-content
+  exception, and verifies that paginated list surfaces wire
+  `mountInfiniteScrollSentinel`.
+- Executable DOM suites (`tests/dom/browser-primitives-behavior.js`,
+  `tests/dom/event-log-view-session.js`, `tests/dom/health-status-session.js`,
+  `tests/dom/github-pulls-page-session.js`, `tests/dom/github-issues-page-session.js`,
+  `tests/dom/contributors-session.js`, `tests/dom/pulse-session.js`, and
+  `tests/dom/activity-session.js`) exercise lookahead triggering, short-viewport refill,
+  error `Retry` pause, and disposal.
+
 ### Live Row Arrivals
 
 Files and Pulls use the SDK’s `highlightChange(element, {signal})` for live arrivals and

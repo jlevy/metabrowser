@@ -653,14 +653,17 @@ async function main() {
     await settle();
     const advisory = collectByClass(container, "github-pulls-advisory")[0];
     const advisoryVisible = advisory ? !advisory.hidden : false;
-    const loadMoreBtn = collectByClass(container, "github-pulls-load-more")[0];
-    const loadMoreVisibleBefore = loadMoreBtn ? !loadMoreBtn.hidden : false;
-    loadMoreBtn?.dispatch("click");
+    const sentinel = collectByClass(container, "mb-infinite-scroll-sentinel")[0];
+    const loadMoreVisibleBefore =
+      sentinel !== undefined && !sentinel.hidden && sentinel.dataset.state === "ready";
+    container.scrollHeight = 2000;
+    container.scrollTop = 1200;
+    container.dispatch("scroll");
     await settle();
     const closedAfterLoadMore = collectByClass(container, "github-issue-wide-number").map(
       (el) => el.textContent,
     );
-    const loadMoreHiddenAfter = loadMoreBtn ? loadMoreBtn.hidden : false;
+    const loadMoreHiddenAfter = sentinel ? sentinel.hidden : false;
 
     // Live density toggle -> updates page dataset and repaints rows without refetching.
     const fetchesBeforeDensity = seenUrls.length;
@@ -789,9 +792,10 @@ async function main() {
     const moved = handle.move(1);
     const activated = handle.activateRow();
 
-    // Load more -> receives HTTP 409 catalog_stale -> reloads window cleanly.
-    const loadMorePanelBtn = collectByClass(panelHost, "github-pulls-load-more")[0];
-    loadMorePanelBtn?.dispatch("click");
+    // Scroll to end -> receives HTTP 409 catalog_stale -> reloads window cleanly.
+    panelHost.scrollHeight = 2000;
+    panelHost.scrollTop = 1200;
+    panelHost.dispatch("scroll");
     await settle();
     const requestsAfterStaleReload = requests;
 
