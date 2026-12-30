@@ -21,6 +21,7 @@ _DOM_DIR = Path(__file__).resolve().parent / "dom"
 GIT_GRAPH_TEST_JS = _DOM_DIR / "git-graph-behavior.js"
 GIT_HISTORY_WINDOW_TEST_JS = _DOM_DIR / "git-history-window-behavior.js"
 GIT_PANEL_TEST_JS = _DOM_DIR / "git-panel-behavior.js"
+GIT_SURFACE_RETENTION_TEST_JS = _DOM_DIR / "git-surface-retention-session.js"
 
 
 def _run_node_suite(script: Path) -> None:
@@ -48,6 +49,10 @@ def test_git_history_window_assertions_pass() -> None:
 
 def test_git_panel_behavior_assertions_pass() -> None:
     _run_node_suite(GIT_PANEL_TEST_JS)
+
+
+def test_git_surface_retention_session_passes() -> None:
+    _run_node_suite(GIT_SURFACE_RETENTION_TEST_JS)
 
 
 def test_every_vertex_is_a_solid_dot() -> None:

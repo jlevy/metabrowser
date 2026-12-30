@@ -4570,7 +4570,10 @@ function getSurfaceStore() {
   surfaceStore ??= rt.shell({
     pane: document.getElementById("preview-pane"),
     previewPane,
-    onActivated: (e) => window.MetabrowserPageLabels?.surfaceActivated?.(e.host),
+    onActivated: (e) => {
+      disposeRetainedPullPage();
+      window.MetabrowserPageLabels?.surfaceActivated?.(e.host);
+    },
     onSyncPane: () => shellKeymap?.syncPane(),
   });
   if (typeof ensureSavedGitHubDataSubscription === "function") {
@@ -6686,7 +6689,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 },
                 onCanonicalizePath: (p, isFolder) =>
                   navigationController.canonicalizePath(p, isFolder),
-                onFinishRetainedPullPage: () => disposeRetainedPullPage(),
                 showTab: (tabId) => showPreviewTab(path, tabId),
                 onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
               }),

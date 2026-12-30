@@ -973,6 +973,10 @@ type DisposableHandle = {
   dispose?: () => void;
   /** Stop progressive work while retaining inert DOM through a pending handoff. */
   cancelPending?: () => void;
+  /** Pause observers, scroll listeners, and progressive work while retained off-screen. */
+  suspend?: () => void;
+  /** Restore observers, scroll listeners, layout fit, and progressive work on resume. */
+  resume?: () => void;
   /** Initial useful content is ready; later progressive work stays outside this boundary. */
   ready?: Promise<void>;
 };
@@ -6277,6 +6281,15 @@ declare global {
   type MetabrowserGitCommitSummary =
     | { subject: string; author: string | null; committedAt: number | null; missing: false }
     | { subject: null; author: null; committedAt: null; missing: true };
+
+  /** Handle returned by `mountCommitDiff` (`diff-view.js` / `mountTypeFiltered`). */
+  type MetabrowserDiffViewHandle = {
+    cancelPending?: () => void;
+    suspend?: () => void;
+    resume?: () => void;
+    scrollToFile?: (path: string) => unknown;
+    dispose?: () => void;
+  };
 
   type MetabrowserGitPanelRuntime = {
     init(): Promise<void>;

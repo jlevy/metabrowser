@@ -392,7 +392,15 @@
       });
     }
     void askSource();
-    plan.provide("git", () => window.MetabrowserGitPanel?.refresh());
+    plan.provide("git", () => {
+      if (window.MetabrowserGitPanel) {
+        return window.MetabrowserGitPanel.refresh();
+      }
+      if (window.METABROWSER_SOURCE_KIND !== "git_revision") {
+        window.MetabrowserSurfaceStore?.shell?.()?.evict((entry) => entry.tab === "git");
+      }
+      return undefined;
+    });
     // The chooser mounts after the first tree, so its parts ask for it at each press.
     const chooser = () => window.MetabrowserSourceRefSelector?.mounted() ?? null;
     if (document.getElementById("source-ref-selector") !== null) {

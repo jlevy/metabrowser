@@ -300,6 +300,7 @@ export function mountSummaryTree(host) {
   let rowHeight = 0;
   let open = false;
   let disposed = false;
+  let suspended = false;
   let drawnVersion = -1;
 
   function heightOfRow() {
@@ -467,7 +468,7 @@ export function mountSummaryTree(host) {
 
   /** Draw the rows in the window's view, and the anchor's, in order; leave the rest out. */
   function paintWindow() {
-    if (disposed || !open) {
+    if (disposed || suspended || !open) {
       return;
     }
     const rows = model.rows();
@@ -598,6 +599,9 @@ export function mountSummaryTree(host) {
   /** @type {number | null} */
   let frame = null;
   const onScroll = () => {
+    if (disposed || suspended) {
+      return;
+    }
     if (frame === null) {
       frame = window.requestAnimationFrame(() => {
         frame = null;
@@ -620,10 +624,24 @@ export function mountSummaryTree(host) {
     cachedClippers = null;
     onScroll();
   };
-  document.addEventListener("scroll", onPageScroll, { capture: true, passive: true, signal });
-  window.addEventListener("resize", onResize, { passive: true, signal });
   const sized = typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null;
-  sized?.observe(body);
+  /** @type {AbortController | null} */
+  let scrollListening = null;
+  function attachScrollListeners() {
+    if (disposed || scrollListening !== null) {
+      return;
+    }
+    scrollListening = new AbortController();
+    const scrollSignal = scrollListening.signal;
+    document.addEventListener("scroll", onPageScroll, {
+      capture: true,
+      passive: true,
+      signal: scrollSignal,
+    });
+    window.addEventListener("resize", onResize, { passive: true, signal: scrollSignal });
+    sized?.observe(body);
+  }
+  attachScrollListeners();
 
   return Object.freeze({
     body,
@@ -650,12 +668,40 @@ export function mountSummaryTree(host) {
     /** The rows drawn, for a check that the window holds. */
     drawnRows: () => drawn.size,
     drawnVersion: () => drawnVersion,
-    dispose() {
-      disposed = true;
-      listening.abort();
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      scrollListening?.abort();
+      scrollListening = null;
       sized?.disconnect();
       if (frame !== null) {
         window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      cachedClippers = null;
+      attachScrollListeners();
+      if (open) {
+        paintWindow();
+      }
+    },
+    dispose() {
+      disposed = true;
+      suspended = false;
+      listening.abort();
+      scrollListening?.abort();
+      scrollListening = null;
+      sized?.disconnect();
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
       }
       drawn.clear();
       cachedClippers = null;

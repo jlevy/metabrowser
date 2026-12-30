@@ -173,7 +173,7 @@ const UNREADABLE = {
  *   diagramRoots: Set<HTMLElement>, diagrams: Map<HTMLElement, {dispose(): void}>,
  *   drawn: View | null, top: Region | null,
  *   foldViews: Map<number, FoldView>, openFolds: Set<number>,
- *   folding: Map<string, Promise<void>>, asking: Set<AbortController>, upgrading: boolean,
+ *   folding: Map<string, {promise: Promise<void>, signal: AbortSignal}>, asking: Set<AbortController>, upgrading: boolean,
  *   fetching: number,
  *   removed: HTMLElement[], gone: boolean, emptied: boolean,
  *   state: "idle" | "ready" | "unavailable", reason: string,
@@ -1284,8 +1284,10 @@ export function createMarkdownViews(deps) {
   const opens = deps.opens ?? "concise";
   let shown = deps.show ?? "diff";
   let explicitFull = false;
-  /** @type {FileView | null} */
+  /** @type {{file: FileView, controller: AbortController} | null} */
   let upgradingFile = null;
+  /** @type {Set<FileView>} */
+  const reconcileOnResume = new Set();
   /** @type {WeakMap<HTMLElement, HTMLElement>} */
   const deletionNotices = new WeakMap();
   const later = deps.later ?? ((callback, ms) => setTimeout(callback, ms));
@@ -1319,6 +1321,7 @@ export function createMarkdownViews(deps) {
   /** @type {Promise<TreeHelpers | undefined> | undefined} */
   let structuredReady;
   let disposed = false;
+  let suspended = false;
   let observed = false;
   let reported = false;
   /** @type {unknown} */
@@ -1429,6 +1432,53 @@ export function createMarkdownViews(deps) {
     syncDiagrams(file);
   }
 
+  /**
+   * Notify the shell's preview surface store after async rendered Markdown/structured/diagram
+   * DOM growth inside a `.preview-surface-host`, marking cached weight dirty and upgrading
+   * `preferDetached` whenever document-global IDs or Mermaid diagrams appear.
+   *
+   * @param {Element} node
+   * @param {boolean} [forcePreferDetached]
+   */
+  function notifySurfaceGrowth(node, forcePreferDetached = false) {
+    const store =
+      typeof window === "undefined" ? undefined : window.MetabrowserSurfaceStore?.shell?.();
+    if (!store || typeof store.updateEntryMeta !== "function") {
+      return;
+    }
+    const host = /** @type {HTMLElement | null} */ (
+      typeof node.closest === "function" ? node.closest(".preview-surface-host") : null
+    );
+    if (!host) {
+      return;
+    }
+    let preferDetached = forcePreferDetached;
+    if (!preferDetached && typeof node.querySelector === "function") {
+      try {
+        preferDetached =
+          node.querySelector(".diff-markdown [id], svg [id], .mermaid") !== null ||
+          (node.matches?.(".diff-markdown") === true && node.querySelector("[id]") !== null);
+      } catch {
+        // Minimal DOM test doubles may not support compound selectors.
+      }
+      if (!preferDetached) {
+        if (node.querySelector(".mermaid") !== null) {
+          preferDetached = true;
+        } else if (node.matches?.(".diff-markdown") && node.querySelector("[id]") !== null) {
+          preferDetached = true;
+        } else if (typeof node.querySelectorAll === "function") {
+          for (const svg of node.querySelectorAll("svg")) {
+            if (svg.querySelector("[id]") !== null) {
+              preferDetached = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    store.updateEntryMeta(host, preferDetached ? { preferDetached: true } : {});
+  }
+
   // The mounted diagram blocks are the only roots scanned. Their content stays in
   // the existing chunk owner; hidden sides, closed folds, and Source release frames
   // and theme subscriptions without losing the complete source for a later mount.
@@ -1455,6 +1505,7 @@ export function createMarkdownViews(deps) {
         file.diagrams.delete(root);
       } else if (mounted === undefined) {
         file.diagrams.set(root, draw(root));
+        notifySurfaceGrowth(file.rendered, true);
       }
     }
   }
@@ -1590,7 +1641,7 @@ export function createMarkdownViews(deps) {
   }
 
   function pump() {
-    if (disposed || !observed) {
+    if (disposed || suspended || !observed) {
       return;
     }
     if (active !== null || upgradingFile !== null) {
@@ -1620,8 +1671,9 @@ export function createMarkdownViews(deps) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    active = { file, controller };
-    void load(file, signal);
+    const ticket = { file, controller };
+    active = ticket;
+    void load(file, signal, ticket);
   }
 
   /** @param {FileView} file */
@@ -1632,6 +1684,9 @@ export function createMarkdownViews(deps) {
 
   // Wake for the earliest refused file still waiting near the viewport.
   function scheduleRetry() {
+    if (disposed || suspended) {
+      return;
+    }
     const waiting = Array.from(nearby).filter(
       (file) =>
         file.expanded && isRendered(file.mode) && file.state === "idle" && file.retryAt > now(),
@@ -1671,13 +1726,13 @@ export function createMarkdownViews(deps) {
    * refusal while the server's one slot is busy is asked again, as the queue's are.
    * @param {FileView} file
    * @param {RenderedAsk} ask
+   * @param {AbortController} [controller]
    * @returns {Promise<unknown>}
    */
-  async function askMore(file, ask) {
-    const controller = new AbortController();
+  async function askMore(file, ask, controller = new AbortController()) {
     const { signal } = controller;
     file.asking.add(controller);
-    file.fetching += 1;
+    file.fetching = file.asking.size;
     drawProgress(file);
     try {
       for (let tries = 0; ; tries += 1) {
@@ -1688,11 +1743,12 @@ export function createMarkdownViews(deps) {
             /** @type {{status?: unknown}} */ (error)?.status !== 429 ||
             tries >= MORE_TRIES ||
             signal.aborted ||
-            disposed
+            disposed ||
+            suspended
           ) {
             throw error;
           }
-          // The wait ends early when `dispose` cancels the request, which then asks no more.
+          // The wait ends early when `dispose` or `suspend` cancels the request, which then asks no more.
           await new Promise((resolve) => {
             const stop = () => {
               cancel(handle);
@@ -1707,29 +1763,30 @@ export function createMarkdownViews(deps) {
             );
             signal.addEventListener("abort", stop, { once: true });
           });
-          if (signal.aborted || disposed) {
+          if (signal.aborted || disposed || suspended) {
             throw error;
           }
         }
       }
     } finally {
-      file.asking.delete(controller);
-      file.fetching -= 1;
-      if (!disposed) {
+      if (file.asking.delete(controller)) {
+        file.fetching = file.asking.size;
+      }
+      if (!disposed && !suspended) {
         drawProgress(file);
       }
     }
   }
 
-  /** @param {FileView} file @param {AbortSignal} signal */
-  async function load(file, signal) {
+  /** @param {FileView} file @param {AbortSignal} signal @param {{file: FileView, controller: AbortController}} ticket */
+  async function load(file, signal, ticket) {
     let settled = false;
     try {
       file.pending = true;
       deps.mutate(() => drawProgress(file));
       if (file.format !== "markdown") {
         const projection = await deps.load(file.id, signal);
-        if (signal.aborted || disposed) {
+        if (signal.aborted || disposed || suspended) {
           return;
         }
         if (!isStructuredProjection(projection)) {
@@ -1741,7 +1798,7 @@ export function createMarkdownViews(deps) {
           structuredReady = undefined;
           throw new Error("The structured tree renderer is unavailable.");
         }
-        if (signal.aborted || disposed) {
+        if (signal.aborted || disposed || suspended) {
           return;
         }
         settled = true;
@@ -1760,6 +1817,7 @@ export function createMarkdownViews(deps) {
           file.pending = false;
           file.retries = 0;
           draw(file);
+          notifySurfaceGrowth(file.rendered);
         });
         checkFirstScreen();
         return;
@@ -1769,7 +1827,7 @@ export function createMarkdownViews(deps) {
           ? "prefer-full"
           : coverage(file);
       const projection = await deps.load(file.id, signal, { view });
-      if (signal.aborted || disposed) {
+      if (signal.aborted || disposed || suspended) {
         return;
       }
       const ready = projectionModel(projection);
@@ -1800,7 +1858,7 @@ export function createMarkdownViews(deps) {
           });
         await stylesReady;
       }
-      if (signal.aborted || disposed) {
+      if (signal.aborted || disposed || suspended) {
         return;
       }
       const scratch = document.implementation.createHTMLDocument("");
@@ -1828,7 +1886,7 @@ export function createMarkdownViews(deps) {
       });
       checkFirstScreen();
     } catch (error) {
-      if (!signal.aborted && !disposed) {
+      if (!signal.aborted && !disposed && !suspended) {
         if (/** @type {{status?: unknown}} */ (error)?.status === 429) {
           retryLater(file);
         } else {
@@ -1837,11 +1895,13 @@ export function createMarkdownViews(deps) {
         }
       }
     } finally {
-      if (!settled && !disposed) {
+      if (!settled && !disposed && !suspended && active === ticket) {
         file.pending = false;
         deps.mutate(() => drawProgress(file));
       }
-      active = null;
+      if (active === ticket) {
+        active = null;
+      }
       pump();
     }
   }
@@ -1884,11 +1944,17 @@ export function createMarkdownViews(deps) {
     if (file.upgrading) {
       return;
     }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ticket = { file, controller };
     file.upgrading = true;
-    upgradingFile = file;
+    upgradingFile = ticket;
     deps.mutate(() => draw(file));
-    askMore(file, { view: "full" })
+    askMore(file, { view: "full" }, controller)
       .then((answer) => {
+        if (disposed) {
+          return;
+        }
         const full = projectionModel(answer);
         const model = file.model;
         if (
@@ -1897,12 +1963,18 @@ export function createMarkdownViews(deps) {
           model === null ||
           full.model.blocks.length !== model.blocks.length
         ) {
+          if (signal.aborted || suspended) {
+            return;
+          }
           throw new Error("The server answered Full with another document.");
         }
         model.blocks = full.model.blocks;
+        if (suspended) {
+          reconcileOnResume.add(file);
+        }
       })
       .catch((error) => {
-        if (disposed) {
+        if (disposed || signal.aborted || suspended) {
           return;
         }
         console.warn("metabrowser diff: Full did not load", error);
@@ -1910,9 +1982,11 @@ export function createMarkdownViews(deps) {
         file.expandedContext = false;
       })
       .finally(() => {
-        file.upgrading = false;
-        upgradingFile = null;
-        if (!disposed) {
+        if (upgradingFile === ticket) {
+          upgradingFile = null;
+          file.upgrading = false;
+        }
+        if (!disposed && !suspended) {
           deps.mutate(() => {
             drawControl(file);
             refresh(file);
@@ -1978,6 +2052,7 @@ export function createMarkdownViews(deps) {
     file.rendered.replaceChildren(content);
     applyShow(file);
     observeSpacers(file);
+    notifySurfaceGrowth(file.rendered, file.diagramRoots.size > 0);
   }
 
   /** @param {FileView} file */
@@ -2088,6 +2163,7 @@ export function createMarkdownViews(deps) {
       applyShow(region.file);
     }
     syncDiagrams(region.file);
+    notifySurfaceGrowth(region.file.rendered, region.file.diagramRoots.size > 0);
   }
 
   // Draw a run's chunks up to the one that holds block *index*, so the rows above it are
@@ -2182,24 +2258,38 @@ export function createMarkdownViews(deps) {
       fillFold(file, view);
       return;
     }
+    loadFold(file, view);
+  }
+
+  /** @param {FileView} file @param {FoldView} view */
+  function loadFold(file, view) {
+    const { fold, expander } = view;
     // The file's progress mark shows while the blocks are asked for (`askMore`).
     expander.control.setAttribute("aria-busy", "true");
-    askFold(file, fold).then(
+    const { promise, signal } = askFold(file, fold);
+    promise.then(
       () => {
+        if (disposed || suspended || signal.aborted) {
+          if (suspended && !disposed) {
+            reconcileOnResume.add(file);
+          }
+          return;
+        }
         expander.control.removeAttribute("aria-busy");
-        if (!disposed && expander.expanded() && file.foldViews.get(fold.at) === view) {
+        if (expander.expanded() && file.foldViews.get(fold.at) === view) {
           deps.mutate(() => fillFold(file, view));
         }
       },
       (error) => {
+        if (disposed || suspended || signal.aborted) {
+          return;
+        }
         expander.control.removeAttribute("aria-busy");
-        if (!disposed) {
-          console.warn("metabrowser diff: a fold's blocks did not load", error);
-          // Closed again, its bar says why, unless the reader closed it meanwhile.
-          if (expander.expanded()) {
-            view.status.failed = true;
-            expander.set(false);
-          }
+        console.warn("metabrowser diff: a fold's blocks did not load", error);
+        // Closed again, its bar says why, unless the reader closed it meanwhile.
+        if (expander.expanded()) {
+          view.status.failed = true;
+          expander.set(false);
         }
       },
     );
@@ -2220,29 +2310,51 @@ export function createMarkdownViews(deps) {
     view.expander.group.classList.toggle("diff-disclosure-instant", view.region.chunks.length > 1);
     observeSpacers(file);
     syncDiagrams(file);
+    notifySurfaceGrowth(file.rendered, file.diagramRoots.size > 0);
   }
 
   /**
    * A withheld fold's blocks, asked for once however many wait for them.
    * @param {FileView} file
    * @param {Fold} fold
-   * @returns {Promise<void>}
+   * @returns {{promise: Promise<void>, signal: AbortSignal}}
    */
   function askFold(file, fold) {
     const key = `${fold.at}-${fold.at + fold.count}`;
     let asked = file.folding.get(key);
     if (asked === undefined) {
-      asked = askMore(file, { blocks: key })
+      const controller = new AbortController();
+      const { signal } = controller;
+      /** @type {{promise: Promise<void>, signal: AbortSignal}} */
+      const entry = {
+        signal,
+        promise: Promise.resolve(),
+      };
+      entry.promise = askMore(file, { blocks: key }, controller)
         .then((answer) => {
+          if (disposed) {
+            return;
+          }
           const blocks = foldBlocks(answer, fold);
           if (blocks === null || file.model === null) {
+            if (signal.aborted || suspended) {
+              return;
+            }
             throw new Error("The server answered a fold with other blocks.");
           }
           for (const [offset, block] of blocks.entries()) {
             file.model.blocks[fold.at + offset] = block;
           }
+          if (suspended) {
+            reconcileOnResume.add(file);
+          }
         })
-        .finally(() => file.folding.delete(key));
+        .finally(() => {
+          if (file.folding.get(key) === entry) {
+            file.folding.delete(key);
+          }
+        });
+      asked = entry;
       file.folding.set(key, asked);
     }
     return asked;
@@ -2287,15 +2399,23 @@ export function createMarkdownViews(deps) {
       return null;
     }
     view.expander.set(true);
-    return askFold(file, fold).then(
-      () =>
-        new Promise((resolve) => {
+    return askFold(file, fold).promise.then(
+      () => {
+        if (disposed || suspended) {
+          return null;
+        }
+        return new Promise((resolve) => {
           // After the fold's own fill, which its toggle asked for first.
           queueMicrotask(() => {
+            if (disposed || suspended) {
+              resolve(null);
+              return;
+            }
             inside();
             resolve(elementWithId(file.rendered, id));
           });
-        }),
+        });
+      },
       () => null,
     );
   }
@@ -2319,7 +2439,12 @@ export function createMarkdownViews(deps) {
 
   /** @param {FileView} file @param {Mode} mode */
   function select(file, mode) {
-    if (disposed || file.mode === mode || (isRendered(mode) && file.state === "unavailable")) {
+    if (
+      disposed ||
+      suspended ||
+      file.mode === mode ||
+      (isRendered(mode) && file.state === "unavailable")
+    ) {
       return;
     }
     deps.mutate(() => {
@@ -2340,7 +2465,7 @@ export function createMarkdownViews(deps) {
   // Printing draws every chunk not yet drawn, so the page prints whole, holding the
   // reader's place as the chunks above it take their own heights.
   function mountAll() {
-    if (disposed || spacers.size === 0) {
+    if (disposed || suspended || spacers.size === 0) {
       return;
     }
     deps.mutate(() => {
@@ -2375,6 +2500,98 @@ export function createMarkdownViews(deps) {
       if (view.region !== null && at <= index && index < at + count) {
         holding(view.region);
       }
+    }
+  }
+
+  /** @param {Element | null} root */
+  function attachObservers(root) {
+    observer?.disconnect();
+    chunkObserver?.disconnect();
+    unprint?.();
+    unprint = undefined;
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (disposed || suspended) {
+          return;
+        }
+        /** @type {FileView[]} */
+        const away = [];
+        for (const entry of entries) {
+          const file = files.get(/** @type {HTMLElement} */ (entry.target));
+          if (file !== undefined) {
+            if (entry.isIntersecting) {
+              nearby.add(file);
+            } else {
+              nearby.delete(file);
+              if (file.holding) {
+                away.push(file);
+              }
+            }
+          }
+        }
+        // Only the files near the first screen wait; the rest draw Source now.
+        if (!reported) {
+          reported = true;
+          for (const file of files.values()) {
+            if (file.holding && !nearby.has(file) && !away.includes(file)) {
+              away.push(file);
+            }
+          }
+        }
+        if (away.length > 0) {
+          deps.mutate(() => {
+            for (const file of away) {
+              file.holding = false;
+              draw(file);
+            }
+          });
+        }
+        pump();
+        checkFirstScreen();
+      },
+      { root, rootMargin: `0px 0px ${LOOKAHEAD} 0px` },
+    );
+    for (const section of files.keys()) {
+      observer.observe(section);
+    }
+    // A chunk is drawn as the reader comes within LOOKAHEAD of it, from above or below,
+    // as a link or a find can put them past it.
+    chunkObserver = new IntersectionObserver(
+      (entries) => {
+        if (disposed || suspended) {
+          return;
+        }
+        /** @type {{region: Region, chunk: Chunk}[]} */
+        const near = [];
+        for (const entry of entries) {
+          const found = entry.isIntersecting
+            ? spacers.get(/** @type {HTMLElement} */ (entry.target))
+            : undefined;
+          if (found !== undefined) {
+            near.push(found);
+          }
+        }
+        if (near.length > 0) {
+          // One hold of the reader's place for every chunk drawn at once.
+          deps.mutate(() => {
+            for (const { region, chunk } of near) {
+              mountChunk(region, chunk);
+            }
+          });
+        }
+      },
+      { root, rootMargin: `${LOOKAHEAD} 0px ${LOOKAHEAD} 0px` },
+    );
+    for (const spacer of spacers.keys()) {
+      chunkObserver.observe(spacer);
+    }
+    const view =
+      /** @type {{addEventListener?: Window["addEventListener"], removeEventListener?: Window["removeEventListener"]} | undefined} */ (
+        globalThis.window
+      );
+    if (typeof view?.addEventListener === "function") {
+      view.addEventListener("beforeprint", mountAll);
+      unprint = () => view.removeEventListener?.("beforeprint", mountAll);
     }
   }
 
@@ -2543,90 +2760,108 @@ export function createMarkdownViews(deps) {
       }
       holdTimer = later(release, deps.holdMs ?? LOADING_DELAY_MS);
       waitUntil = now() + (deps.waitMs ?? RENDERED_WAIT_MS);
-      observer = new IntersectionObserver(
-        (entries) => {
-          if (disposed) {
-            return;
+      attachObservers(root);
+    },
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      settleFirstScreen();
+      observer?.disconnect();
+      observer = null;
+      chunkObserver?.disconnect();
+      chunkObserver = null;
+      unprint?.();
+      unprint = undefined;
+      for (const handle of [holdTimer, retryTimer, waitTimer]) {
+        if (handle !== undefined) {
+          cancel(handle);
+        }
+      }
+      holdTimer = undefined;
+      retryTimer = undefined;
+      waitTimer = undefined;
+      if (active !== null) {
+        const { file, controller } = active;
+        active = null;
+        controller.abort();
+        file.pending = false;
+        file.progress.classList.remove("mb-delayed-loading");
+        file.progressLabel.textContent = "";
+      }
+      if (upgradingFile !== null) {
+        const { file } = upgradingFile;
+        upgradingFile = null;
+        file.upgrading = false;
+        reconcileOnResume.add(file);
+      }
+      for (const file of files.values()) {
+        if (file.asking.size > 0) {
+          reconcileOnResume.add(file);
+          for (const controller of file.asking) {
+            controller.abort();
           }
-          /** @type {FileView[]} */
-          const away = [];
-          for (const entry of entries) {
-            const file = files.get(/** @type {HTMLElement} */ (entry.target));
-            if (file !== undefined) {
-              if (entry.isIntersecting) {
-                nearby.add(file);
+          file.asking.clear();
+          file.fetching = 0;
+        }
+        file.folding.clear();
+        file.progress.classList.remove("mb-delayed-loading");
+        file.progressLabel.textContent = "";
+        for (const view of file.foldViews.values()) {
+          if (view.expander.control.getAttribute("aria-busy") === "true") {
+            view.expander.control.removeAttribute("aria-busy");
+            reconcileOnResume.add(file);
+          }
+        }
+      }
+      nearby.clear();
+    },
+    /** @param {Element | null} nextRoot */
+    resume(nextRoot) {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      if (!observed || files.size === 0) {
+        return;
+      }
+      attachObservers(nextRoot);
+      if (reconcileOnResume.size > 0) {
+        const toReconcile = [...reconcileOnResume];
+        reconcileOnResume.clear();
+        deps.mutate(() => {
+          for (const file of toReconcile) {
+            if (file.state !== "ready") {
+              continue;
+            }
+            drawControl(file);
+            refresh(file);
+            draw(file);
+            const model = file.model;
+            if (model === null) {
+              continue;
+            }
+            for (const view of file.foldViews.values()) {
+              if (!view.expander.expanded() || view.region !== null) {
+                continue;
+              }
+              const { fold } = view;
+              if (holds(model, fold.at, fold.at + fold.count)) {
+                fillFold(file, view);
               } else {
-                nearby.delete(file);
-                if (file.holding) {
-                  away.push(file);
-                }
+                loadFold(file, view);
               }
             }
           }
-          // Only the files near the first screen wait; the rest draw Source now.
-          if (!reported) {
-            reported = true;
-            for (const file of files.values()) {
-              if (file.holding && !nearby.has(file) && !away.includes(file)) {
-                away.push(file);
-              }
-            }
-          }
-          if (away.length > 0) {
-            deps.mutate(() => {
-              for (const file of away) {
-                file.holding = false;
-                draw(file);
-              }
-            });
-          }
-          pump();
-          checkFirstScreen();
-        },
-        { root, rootMargin: `0px 0px ${LOOKAHEAD} 0px` },
-      );
-      for (const section of files.keys()) {
-        observer.observe(section);
+        });
       }
-      // A chunk is drawn as the reader comes within LOOKAHEAD of it, from above or below,
-      // as a link or a find can put them past it.
-      chunkObserver = new IntersectionObserver(
-        (entries) => {
-          if (disposed) {
-            return;
-          }
-          /** @type {{region: Region, chunk: Chunk}[]} */
-          const near = [];
-          for (const entry of entries) {
-            const found = entry.isIntersecting
-              ? spacers.get(/** @type {HTMLElement} */ (entry.target))
-              : undefined;
-            if (found !== undefined) {
-              near.push(found);
-            }
-          }
-          if (near.length > 0) {
-            // One hold of the reader's place for every chunk drawn at once.
-            deps.mutate(() => {
-              for (const { region, chunk } of near) {
-                mountChunk(region, chunk);
-              }
-            });
-          }
-        },
-        { root, rootMargin: `${LOOKAHEAD} 0px ${LOOKAHEAD} 0px` },
-      );
-      for (const spacer of spacers.keys()) {
-        chunkObserver.observe(spacer);
+      if (Array.from(files.values()).some((file) => file.holding && file.state === "idle")) {
+        const waitMs = deps.waitMs ?? RENDERED_WAIT_MS;
+        waitUntil = now() + waitMs;
+        waitTimer = later(endWaits, waitMs);
       }
-      const view =
-        /** @type {{addEventListener?: Window["addEventListener"], removeEventListener?: Window["removeEventListener"]} | undefined} */ (
-          globalThis.window
-        );
-      if (typeof view?.addEventListener === "function") {
-        view.addEventListener("beforeprint", mountAll);
-        unprint = () => view.removeEventListener?.("beforeprint", mountAll);
-      }
+      pump();
     },
     firstScreen,
     /**
@@ -2691,20 +2926,27 @@ export function createMarkdownViews(deps) {
     },
     dispose() {
       disposed = true;
+      suspended = false;
       settleFirstScreen();
       observer?.disconnect();
+      observer = null;
       chunkObserver?.disconnect();
+      chunkObserver = null;
       unprint?.();
       unprint = undefined;
       active?.controller.abort();
       if (active !== null) {
         active.file.progress.classList.remove("mb-delayed-loading");
+        active = null;
       }
       for (const handle of [holdTimer, retryTimer, waitTimer]) {
         if (handle !== undefined) {
           cancel(handle);
         }
       }
+      holdTimer = undefined;
+      retryTimer = undefined;
+      waitTimer = undefined;
       for (const unbind of unbinds.splice(0)) {
         unbind();
       }
@@ -2719,6 +2961,8 @@ export function createMarkdownViews(deps) {
         disposeFileLinks(file);
       }
       spacers.clear();
+      reconcileOnResume.clear();
+      upgradingFile = null;
       files.clear();
       nearby.clear();
     },

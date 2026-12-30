@@ -853,9 +853,32 @@ function mountTypeFiltered(container, whole, revision, options, ctx, module, kep
   });
   control.attachKey();
   const { facade } = filter;
+  let disposed = false;
+  let suspended = false;
   return {
     ...facade,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      facade.suspend?.();
+      control.detachKey();
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      facade.resume?.();
+      control.attachKey();
+    },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      suspended = false;
       facade.dispose();
       control.dispose();
     },
@@ -1117,35 +1140,58 @@ const diffView = {
    * to report when it asks again.
    *
    * @param {Comparison | {revision: string}} [target]
-   * @returns {void}
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<unknown>}
    */
-  preloadChanges: (target) => {
+  preloadChanges: (target, signal) => {
     const isComparison = target !== undefined && "left" in target;
     const comparison = isComparison ? target : undefined;
     const revision = isComparison ? undefined : target?.revision;
     const key = isComparison ? comparisonKey(target) : (revision ?? "");
     void changedFilesTree();
     void viewFileOpener(comparison, revision).catch(() => {});
+    void import("./diff-summary.js").catch(() => {});
+    void import("./diff-markdown.js").catch(() => {});
     if (key) {
       void typeFilterModule(key, undefined)?.catch(() => {});
+      if (
+        !isComparison &&
+        typeof revision === "string" &&
+        revision &&
+        !signal?.aborted &&
+        typeof mb.filterControls?.typeMenu === "object"
+      ) {
+        return fetchComparison(key, signal === undefined ? undefined : { signal }, undefined, {
+          view: "types",
+        }).catch(() => {});
+      }
     }
+    return Promise.resolve();
   },
   /**
-   * A comparison's File type counts, the route's `view=types` answer at the address
-   * `prefetch` asks, for a page that decides what to offer by them: a pull request's page
-   * shows its Docs tab only where the comparison changes a document.
+   * A comparison's or commit revision's File type counts, the route's `view=types` answer
+   * at the address `prefetch` asks, for a page that decides what to offer by them: a pull
+   * request's page shows its Docs tab only where the comparison changes a document, and the
+   * Commits panel can prefetch or cancel it on preemption.
    *
-   * @param {Comparison} comparison
+   * @param {Comparison | {revision: string}} comparison
    * @param {AbortSignal} [signal]
    * @returns {Promise<unknown>}
    */
   typeCounts: (comparison, signal) =>
-    fetchComparison(
-      comparisonKey(comparison),
-      signal === undefined ? undefined : { signal },
-      undefined,
-      { view: "types" },
-    ),
+    "left" in comparison
+      ? fetchComparison(
+          comparisonKey(comparison),
+          signal === undefined ? undefined : { signal },
+          undefined,
+          { view: "types" },
+        )
+      : fetchComparison(
+          comparison.revision,
+          signal === undefined ? undefined : { signal },
+          undefined,
+          { view: "types" },
+        ),
   /**
    * The first screen's Markdown projections of a comparison a page shows, asked for while
    * the reader is still on another tab, for the comparison *raw* is the answer to. Nothing
@@ -1174,7 +1220,7 @@ const diffView = {
    *
    * @param {HTMLElement} slot
    * @param {{raw: unknown, openFile: (path: string) => void}} ctx
-   * @returns {Promise<{dispose: () => void} | null>}
+   * @returns {Promise<{suspend: () => void, resume: () => void, dispose: () => void} | null>}
    */
   summary: async (slot, ctx) => {
     const result = validateManifest(ctx.raw);
