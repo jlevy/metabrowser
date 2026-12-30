@@ -227,6 +227,12 @@ nonisolated enum ContractGolden {
         #expect(listed.plugins.first { $0.name == "agents" }?.requires == ["structured"])
         #expect(listed.plugins.first { $0.name == "sqlite" }?.requires == ["table"])
         #expect(listed.plugins.first { $0.name == "fsqlite" }?.requires == ["sqlite", "table"])
+        let codePlugin = try #require(listed.plugins.first { $0.name == "code-analysis" })
+        #expect(!codePlugin.isEnabled)
+        #expect(codePlugin.availabilitySummary == ContractGolden.text)
+        #expect(codePlugin.remedy == PluginInventory.Remedy(
+            text: ContractGolden.text, command: ContractGolden.text, url: ContractGolden.text))
+        #expect(listed.disabledCount == 1)
         #expect(listed.errors.isEmpty)
         #expect(listed.builtinPluginsDirectory == URL(
             filePath: "/selected/metabrowser/builtin_plugins", directoryHint: .isDirectory))
@@ -533,7 +539,7 @@ nonisolated enum ContractGolden {
                 runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
                 tools: ToolPaths()),
             inherited: [:], appBundle: bundle)
-        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "github"]
+        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "fdu", "github"]
 
         let clean = try block("doctor/clean")
         #expect(clean.words == spec.arguments)
@@ -553,6 +559,9 @@ nonisolated enum ContractGolden {
         }
         #expect(offlineReport.ok && offlineReport.hasChecks)
         #expect(offlineReport.rows.map(\.id) == ids)
+        let fduRow = try #require(offlineReport.rows.first { $0.id == "fdu" })
+        #expect(fduRow.state == .info)
+        #expect(fduRow.remedy == DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text))
         #expect(offlineReport.rows.last?.state == .info)
         #expect(offlineReport.attentionRows.isEmpty)
 
@@ -565,7 +574,7 @@ nonisolated enum ContractGolden {
         }
         #expect(!found.ok && found.hasChecks)
         #expect(found.rows.map(\.id) == ids)
-        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .ok, .warning])
+        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .ok, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == DoctorReport.Remedy(

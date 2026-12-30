@@ -123,9 +123,10 @@ FIXUPS: list[tuple[str, str]] = [
         r"\1[STORE_KEY]\2",
     ),
     (r"/\S*/builtin_plugins", "[BUILTIN]"),
-    # The stand-in gh the GitHub status goldens put first on PATH, by its absolute
-    # checkout path; quoted in a JSON envelope too, so not \S*.
+    # The stand-in gh and fdu the status goldens put first on PATH, by their absolute
+    # checkout paths; quoted in a JSON envelope too, so not \S*.
     (r'/[^\s"]*/tests/fixtures/github-status/gh', "[FAKE_GH]"),
+    (r'/[^\s"]*/tests/fixtures/fdu-status/fdu', "[FAKE_FDU]"),
     # The trailing group is the build annotation a checkout adds; see
     # metabrowser.build_version. It varies per commit, so it elides with the
     # version rather than beside it.

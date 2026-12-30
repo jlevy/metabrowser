@@ -158,7 +158,7 @@ requires = ["opt-provider"]
     assert "opt-provider" not in {p.name for p in result.plugins}
     assert "opt-consumer" not in {p.name for p in result.plugins}
     disabled_by_name = {d.plugin.name: d.availability for d in result.disabled}
-    assert set(disabled_by_name) == {"opt-provider", "opt-consumer"}
+    assert {"opt-provider", "opt-consumer"} <= set(disabled_by_name)
     assert disabled_by_name["opt-provider"].doctor_state == "info"
     assert "requires 'opt-provider', which is disabled" in disabled_by_name["opt-consumer"].summary
     assert "metabrowser_test_never_imported_when_disabled" not in sys.modules
@@ -205,7 +205,10 @@ requires = ["opt-provider"]
     plugins_chk = doc["checks"][0]
     assert plugins_chk["id"] == "plugins"
     assert plugins_chk["state"] == "ok"
-    assert any(d["name"] == "disabled" and d["value"] == "2" for d in plugins_chk["details"])
+    assert any(
+        d["name"] == "disabled" and d["value"] == str(len(result.disabled))
+        for d in plugins_chk["details"]
+    )
     opt_checks = [c for c in doc["checks"] if c["id"] == "opt_cli"]
     assert len(opt_checks) == 1
     assert opt_checks[0]["state"] == "info"
@@ -241,7 +244,7 @@ availability = "{avail_mod.__name__}:check_ok"
 
     result = discover_plugins()
     assert result.errors == []
-    assert result.disabled == []
+    assert "opt-enabled" not in {d.plugin.name for d in result.disabled}
     loaded = next(p for p in result.plugins if p.name == "opt-enabled")
     assert loaded.availability is not None
     assert loaded.availability.enabled is True

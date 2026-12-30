@@ -38,6 +38,7 @@ work.
 | `E` | Errors | An event log is shown |
 | `D` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
 | `O` | Overview | A folder is shown |
+| `E` | Code | A local folder is shown when `fdu` is installed |
 | `L` | Pulse | A Git repository’s root is shown |
 | `Y` | Activity | A Git repository’s root is shown |
 | `C` | Contributors | A Git repository’s root is shown |

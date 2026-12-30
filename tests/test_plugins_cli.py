@@ -30,11 +30,15 @@ _cli: Any = create_cli()
 # `--doctor` ends with the GitHub status check, which runs gh; this fake answers it as a
 # signed-in account, so no doctor run here reaches conftest's failing stand-in.
 _STATUS_GH = Path(__file__).parent / "fixtures" / "github-status"
+_STATUS_FDU = Path(__file__).parent / "fixtures" / "fdu-status"
 
 
 @pytest.fixture(autouse=True)
 def _fake_status_gh(monkeypatch: pytest.MonkeyPatch) -> None:  # pyright: ignore[reportUnusedFunction]
-    monkeypatch.setenv("PATH", f"{_STATUS_GH}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv(
+        "PATH",
+        f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",
+    )
 
 
 def test_plugins_list_table_includes_builtin_plugins() -> None:

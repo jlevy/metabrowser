@@ -95,10 +95,11 @@ WHEEL_SMOKE_SCRIPT = dedent(
 
     registry = load_file_type_registry()
     plugins = discover_plugins()
-    names = {plugin.name for plugin in plugins.plugins}
+    names = {plugin.name for plugin, _ in plugins.all_plugins()}
     required = {
         "agents",
         "binary",
+        "code-analysis",
         "delimited",
         "diff",
         "event-log",
@@ -138,6 +139,8 @@ WHEEL_SMOKE_SCRIPT = dedent(
         "static/tree-keyboard-navigation.js",
         "static/view-composition.js",
         "static/view-header.js",
+        "builtin_plugins/code_analysis/manifest.toml",
+        "builtin_plugins/code_analysis/index.js",
         "builtin_plugins/folder/overview.js",
         "builtin_plugins/fsqlite/reader.py",
         "builtin_plugins/diff/diff-view.js",
