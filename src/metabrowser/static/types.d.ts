@@ -4411,12 +4411,10 @@ declare global {
     standingHtml?: string;
     /** Whether to emit the reserved `.view-header-standing` row slot. */
     hasStanding?: boolean;
-    /** Optional repository description line shown directly below `.view-header-standing`. */
-    descriptionText?: string;
+    /** Optional repository description + topic tags markup shown directly below `.view-header-standing`. */
+    descriptionHtml?: string;
     /** Whether `.view-header-description` starts hidden until standing resolves. */
     descriptionHidden?: boolean;
-    /** Optional full-text tooltip for long repository descriptions. */
-    descriptionTip?: string | null;
     /** Optional repository homepage link markup shown directly below `.view-header-description`. */
     homepageHtml?: string;
     /** Whether `.view-header-homepage` starts hidden until standing resolves with a URL. */
@@ -4449,6 +4447,7 @@ declare global {
       tooltip: string | null;
     }> | null;
     description: string | null;
+    topics: readonly string[];
     homepage: Readonly<{ url: string; label: string }> | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
@@ -6884,6 +6883,7 @@ declare global {
       ): MetabrowserViewHeaderFrameHandle;
       isGithubRepoRoot(repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"]): boolean;
       formatCompactCount(value: number, formatInteger?: (n: number) => string): string;
+      readonly VIEW_HEADER_MAX_TOPICS: number;
       describeRepoStanding(
         snapshot: unknown,
         repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
@@ -6904,6 +6904,10 @@ declare global {
           ) => string;
           countPartsHtml?: (parts: MetabrowserCountParts) => string;
         },
+      ): string;
+      renderRepoDescriptionHtml(
+        description: MetabrowserRepoStandingDescription,
+        helpers?: { formatInteger?: (n: number) => string },
       ): string;
     }>;
     /** Object store factory exposed by static/plugin-sdk-views.js. */

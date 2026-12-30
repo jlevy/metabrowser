@@ -4,8 +4,7 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Implemented (beads `mb-g06n`, `mb-zyh8`; tentative open-question defaults
-tracked in `mb-mfu6`).
+**Status:** Done (beads `mb-g06n`, `mb-zyh8`, and `mb-mfu6` closed)
 
 ## Overview
 
@@ -657,9 +656,9 @@ default):
 
 ## References
 
-- [GitHub Issues Browsing and Pull Request Parity](../done/plan-2026-12-24-github-issues-and-pr-parity.md)
-- [GitHub Pulls Tab for Mirrors and Local Checkouts](../done/plan-2026-10-01-github-pulls-tab.md)
-- [Navigation History Stack Stabilization and macOS Native Polish](../done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md)
+- [GitHub Issues Browsing and Pull Request Parity](plan-2026-12-24-github-issues-and-pr-parity.md)
+- [GitHub Pulls Tab for Mirrors and Local Checkouts](plan-2026-10-01-github-pulls-tab.md)
+- [Navigation History Stack Stabilization and macOS Native Polish](plan-2026-12-24-navigation-history-stack-and-macos-polish.md)
 - [GitHub Plugin Interface](../../architecture/arch-plugin-github-interface.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)

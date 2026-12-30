@@ -105,20 +105,6 @@ Implementation, review, and measurement work currently tracked.
   five performance-loop phases eliminating duplicate Markdown uploads, Commits tab
   waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page
   scroll-jank defects, and `WKWebView` reveal and prewarm delays
-- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
-  approved plan (`mb-o1k5`, decisions `D1`–`D10` resolved) starting with Phase 0
-  prerequisites (0A: eliminating inline status text such as `"Refreshing…"` with an
-  AST-backed `test_loading_states.py` gate; 0B: unifying Issue and Pull Request
-  presentation, avatar-only compact nav rows, semantic review verdicts, and comment
-  icon/tally cues across nav, overview, detail headers, and events; 0C: replacing manual
-  `"Show more"` / `"Load more"` pagination buttons—including the Network Events
-  dropdown, `/pulls`, `/issues`, Issues sidebar, Contributors, and Agent sessions—with a
-  shared `mb.mountInfiniteScrollSentinel` primitive, static gate, merged PR check glyph,
-  and top-level Principles 7–10 in `docs/design-system.md`), followed by upgrading
-  `/api/updates`, the root `Activity` (`Y`) tab, and Overview’s `Recent Activity` panel
-  with a verb-first event taxonomy, deterministic higher-level event subsumption with
-  pre-collapsed `Associated events` disclosures, virtualized infinite scrolling with
-  snapshot-anchored multi-span cursors, and milestone-focused Overview highlights
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
@@ -137,17 +123,6 @@ Implementation, review, and measurement work currently tracked.
   inline and block optical x-height scaling via `font-size-adjust` across any monospace
   face, and keeping the `Clean` monospace face decision (`mb-yw7h` Q5) decoupled for
   evaluation in the Design System Playground
-- [Optical vertical alignment and View on GitHub button polish](specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
-  draft plan under `mb-fs7w` establishing one Chrome-measured optical centerline
-  contract (`icon ink == text x-height == container midpoint`) across headers, buttons,
-  chips, tabs, badges, menus, and outside-button inline icons, raising
-  `.counterpart-open` to full primary ink (`--text`), centering nine off-center SVG
-  `viewBox` origins, and fixing `issue-page.js` header placement
-- [Pulls and Issues overview page navigation and parity](specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md):
-  draft plan (`mb-g06n`) for symmetric `/pulls` and `/issues` overview landing,
-  active-tab return from detail pages, shared `.view-header-eyebrow` breadcrumbs and `U`
-  parent navigation, sidebar and overview filter synchronization, Issues sidebar reveal
-  parity, and macOS history label alignment
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
@@ -258,6 +233,32 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/done/plan-2026-12-29-events-model-and-activity-feed.md):
+  merged across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), shipping Design System
+  Principles 1–10, the zero-debt AST loading-state gate (`test_loading_states.py`),
+  unified Issue and Pull Request presentation (`entity-presentation.js` and
+  `renderCommentTally`), shared `mb.mountInfiniteScrollSentinel` automatic scroll-driven
+  pagination, the canonical event verb table (`updates/verbs.py`) with zero-cost GitHub
+  signal enrichment and deterministic R1–R6 subsumption, virtualized infinite-scrolling
+  Activity with pre-collapsed `Associated events` disclosures and `anchored_now`
+  multi-span pagination, and Tier-1 milestone Overview highlights, followed by
+  cross-surface polish in #1303, #1308, and #1309. Next-phase inline tally formatting
+  harmonization stays tracked separately in `mb-un65`.
+
+- [Optical vertical alignment and View on GitHub button polish](specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
+  merged (`mb-fs7w`, `mb-pkkb`, and `mb-ykf7` closed), establishing one Chrome-measured
+  optical centerline contract (`icon ink == text x-height == container midpoint`) across
+  headers, buttons, chips, tabs, badges, menus, and outside-button inline icons, raising
+  `.counterpart-open` to primary ink (`--text`), centering off-center SVG `viewBox`
+  origins, and aligning `issue-page.js` headers.
+
+- [Pulls and Issues overview page navigation and parity](specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md):
+  merged (`mb-g06n`, `mb-zyh8`, and `mb-mfu6` closed), delivering symmetric `/pulls` and
+  `/issues` overview landing, active-tab return from detail pages, shared
+  `.view-header-eyebrow` breadcrumbs and `U` parent navigation, sidebar and overview
+  filter synchronization, Issues sidebar reveal parity, and macOS history label
+  alignment.
 
 - [Online performance and offline graceful handling](specs/done/plan-2026-12-25-online-offline-graceful-handling.md):
   merged across seven pull requests (#1232, #1238, #1240–#1244; `mb-wh0i` closed),

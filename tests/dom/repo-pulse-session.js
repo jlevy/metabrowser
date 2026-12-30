@@ -2943,10 +2943,14 @@ async function main() {
     const treemapStandingEl = doc.createElement("div");
     treemapStandingEl.className = "view-header-standing page-header-line";
     treemapStandingEl.setAttribute("data-repo-standing", "");
+    const treemapDescEl = doc.createElement("div");
+    treemapDescEl.className = "view-header-description";
+    treemapDescEl.setAttribute("data-repo-description", "");
+    treemapDescEl.hidden = true;
     const treemapViewEl = doc.createElement("div");
     treemapViewEl.setAttribute("data-plugin-view", "treemap");
     treemapViewEl.setAttribute("data-active-view", "true");
-    hostEl.append(treemapStandingEl, treemapViewEl);
+    hostEl.append(treemapStandingEl, treemapDescEl, treemapViewEl);
     const treemapStandingHandle = storeApi.mountRepoStanding(treemapStandingEl, {
       store: a6Store,
       repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
@@ -3001,8 +3005,12 @@ async function main() {
     await turn();
     await turn();
 
-    const topicChips = a5PanelEl.querySelectorAll(".repo-pulse-topic");
-    const moreChip = a5PanelEl.querySelector(".repo-pulse-topic-more");
+    const topicChips = treemapDescEl.querySelectorAll(".view-header-topic");
+    const moreChip = treemapDescEl.querySelector(".view-header-topic-more");
+    assert(
+      a5PanelEl.querySelectorAll(".repo-pulse-topic, .view-header-topic").length === 0,
+      "Pulse right rail must not render repository topic chips above Releases",
+    );
     const subheadings = a5PanelEl.querySelectorAll(".repo-pulse-col-heading");
     const contributorsHeadingHasTally = (subheadings[0]?.innerHTML ?? "").includes("heading-tally");
     const activityHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
@@ -3471,14 +3479,16 @@ async function main() {
       await turn();
       record();
       const notice = panelEl.querySelector(".repo-pulse-notice");
+      const descTextEl = descEl.querySelector(".view-header-description-text");
       const afterPostAnswered = {
         work: mb.refreshWork(probe).state,
         standingMode: standingEl.getAttribute("data-standing-mode"),
         noticeText: notice?.textContent ?? null,
         noticeButton: notice?.querySelector("button")?.textContent ?? null,
         descriptionHidden: descEl.hidden,
-        descriptionText: descEl.textContent,
-        descriptionTip: descEl.getAttribute("data-tip-text"),
+        descriptionText: descTextEl ? descTextEl.textContent : descEl.textContent,
+        descriptionTip:
+          descTextEl?.getAttribute("data-tip-text") ?? descEl.getAttribute("data-tip-text"),
       };
       const seenAfter = seen.splice(0);
       unsubscribe();

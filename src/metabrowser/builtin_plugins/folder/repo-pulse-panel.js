@@ -2,8 +2,8 @@
 // two distinct sibling `mb.folderOverview` summary panels rendered above `File Overview`
 // and `README`:
 // 1. `repo.pulse` (`Pulse Overview`, `data-section="pulse-overview"`) — abbreviated
-//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail (topics,
-//    releases, community files; description and homepage live in the root view header),
+//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail (releases and
+//    community files; description, topic tags, and homepage live in the root view header),
 //    recent releases with ages, community files), shared KPI strip, compact stacked
 //    per-commit or bucketed commit timeline, and concise Top Contributors and Branches
 //    summary.
@@ -56,9 +56,6 @@ export const OVERVIEW_TOP_CONTRIBUTORS = OVERVIEW_PREVIEW_LIMIT;
 export const OVERVIEW_RECENT_ITEMS = OVERVIEW_PREVIEW_LIMIT;
 export const OVERVIEW_ACTIVE_BRANCHES = OVERVIEW_PREVIEW_LIMIT;
 export const OVERVIEW_RECENT_RELEASES = OVERVIEW_PREVIEW_LIMIT;
-// Cap topic chips painted in the compact 15 rem Overview rail so up to 20 repository topics
-// stay concise and never push the rail taller than a typical Repository Pulse body.
-export const OVERVIEW_RAIL_MAX_TOPICS = 6;
 // Mirrors FIRST_ROLLUP_WAIT_MS in file-overview-panel.js: fast cached pulse answers paint on
 // frame 0 without growing the panel after commit; slower indexing paints the loading skeleton.
 export const FIRST_PULSE_WAIT_MS = 100;
@@ -1314,9 +1311,7 @@ export function describeRepoPulse(
         ? Math.max(0, Math.trunc(standing.releases_total))
         : null;
   const communityFiles = detectCommunityFiles(options.rootFiles);
-  const hasRail = Boolean(
-    topics.length > 0 || recentReleases.length > 0 || communityFiles.length > 0,
-  );
+  const hasRail = Boolean(recentReleases.length > 0 || communityFiles.length > 0);
   const about = Object.freeze({
     description,
     homepage,
@@ -2432,7 +2427,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
    */
   function paintRail(about) {
     const railSig = JSON.stringify({
-      topics: about.topics,
       releasesTotal: about.releasesTotal,
       recentReleases: about.recentReleases,
       communityFiles: about.communityFiles,
@@ -2449,26 +2443,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
     /** @type {Node[]} */
     const railNodes = [];
-    if (about.topics.length > 0) {
-      const section = doc.createElement("div");
-      section.className = "repo-pulse-rail-group repo-pulse-topics";
-      const visibleTopics = about.topics.slice(0, OVERVIEW_RAIL_MAX_TOPICS);
-      const hiddenTopics = about.topics.slice(OVERVIEW_RAIL_MAX_TOPICS);
-      for (const topic of visibleTopics) {
-        const chip = doc.createElement("span");
-        chip.className = "repo-pulse-topic";
-        chip.textContent = topic;
-        section.append(chip);
-      }
-      if (hiddenTopics.length > 0) {
-        const moreChip = doc.createElement("span");
-        moreChip.className = "repo-pulse-topic repo-pulse-topic-more";
-        moreChip.textContent = `+${mb.formatInteger(hiddenTopics.length)} more`;
-        moreChip.setAttribute("data-tip-text", hiddenTopics.join(", "));
-        section.append(moreChip);
-      }
-      railNodes.push(section);
-    }
     if (about.recentReleases.length > 0) {
       /** @param {Event} event */
       const openPulseReleases = (event) => {

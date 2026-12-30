@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved (all decisions `D1`–`D10` resolved; epic `mb-o1k5`)
+**Status:** Done (Phases 0A–0C and 1–3 merged in #1296–#1299 and #1304–#1306, plus
+follow-up UI consistency fixes in #1303, #1308, and #1309; epic `mb-o1k5` closed;
+next-phase tally formatting harmonization tracked separately in `mb-un65`)
 
 ## Overview
 
@@ -1283,9 +1285,9 @@ All ten design decisions across Phase 0 and Phases 1–3 were reviewed and resol
 
 ## References
 
-- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](../done/plan-2026-12-14-repository-pulse-and-overview.md)
-- [GitHub issues browsing and pull request parity](../done/plan-2026-12-24-github-issues-and-pr-parity.md)
-- [Badge, chip, and icon system rigor](../done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
+- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](plan-2026-12-14-repository-pulse-and-overview.md)
+- [GitHub issues browsing and pull request parity](plan-2026-12-24-github-issues-and-pr-parity.md)
+- [Badge, chip, and icon system rigor](plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
 - [Pulls and Issues overview page navigation and parity](plan-2026-12-28-pulls-and-issues-overview-pages.md)
 - [Optical vertical alignment and View on GitHub button polish](plan-2026-12-28-optical-vertical-alignment-and-github-button.md)
 - [Object data model, store, and views](../../architecture/arch-object-model.md)

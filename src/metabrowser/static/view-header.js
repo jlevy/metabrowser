@@ -148,7 +148,7 @@
         ? `<div class="view-header-standing page-header-line" data-repo-standing>${parts.standingHtml ?? ""}</div>`
         : "";
       const description = parts.hasStanding
-        ? `<p class="view-header-description" data-repo-description${parts.descriptionHidden === false ? "" : " hidden"}${parts.descriptionTip ? ` data-tip-text="${esc(parts.descriptionTip)}"` : ""}>${esc(parts.descriptionText ?? "")}</p>`
+        ? `<div class="view-header-description" data-repo-description${parts.descriptionHidden === false ? "" : " hidden"}>${parts.descriptionHtml ?? ""}</div>`
         : "";
       const homepage = parts.hasStanding
         ? `<div class="view-header-homepage" data-repo-homepage${parts.homepageHidden === false ? "" : " hidden"}>${parts.homepageHtml ?? ""}</div>`
@@ -204,10 +204,8 @@
       const dir = data.dir && typeof data.dir === "object" ? data.dir : null;
       const hasStanding = path === "" && isGithubRepoRoot(window.METABROWSER_REPOSITORY_CONTEXT);
       let standingHtml = "";
-      let descriptionText = "";
+      let descriptionHtml = "";
       let descriptionHidden = true;
-      /** @type {string | null} */
-      let descriptionTip = null;
       let homepageHtml = "";
       let homepageHidden = true;
       if (hasStanding) {
@@ -221,10 +219,11 @@
             ageLabelHtml: window.metabrowser?.ageLabelHtml,
             countPartsHtml: window.MetabrowserFormatters?.countPartsHtml,
           });
-          if (desc.mode === "ready" && desc.description) {
-            descriptionText = desc.description;
+          if (desc.mode === "ready" && (desc.description || desc.topics.length > 0)) {
+            descriptionHtml = renderRepoDescriptionHtml(desc, {
+              formatInteger: window.metabrowser?.formatInteger,
+            });
             descriptionHidden = false;
-            descriptionTip = desc.description;
           }
           if (desc.mode === "ready" && desc.homepage) {
             homepageHtml = renderRepoHomepageHtml(desc, {
@@ -243,9 +242,8 @@
         line: `<span class="folder-header-summary">${dir ? folderHeaderSummaryHtml(dir) : ""}</span>`,
         hasStanding,
         standingHtml,
-        descriptionText,
+        descriptionHtml,
         descriptionHidden,
-        descriptionTip,
         homepageHtml,
         homepageHidden,
       });
@@ -514,6 +512,11 @@
     }
   }
 
+  // Cap visible topic tags beside the repository description in `.view-header-description`
+  // so repositories with up to 20 GitHub topics never crowd out the header; overflow topics
+  // fold into a `+{N} more` chip with the full list in its tooltip (`mb-duym`).
+  const VIEW_HEADER_MAX_TOPICS = 6;
+
   /**
    * Default integer grouping when `mb.formatInteger` is not supplied (browserless tests).
    *
@@ -607,6 +610,7 @@
         counters: Object.freeze([]),
         license: null,
         description: null,
+        topics: Object.freeze([]),
         homepage: null,
       });
     }
@@ -622,6 +626,7 @@
           counters: Object.freeze([]),
           license: null,
           description: null,
+          topics: Object.freeze([]),
           homepage: null,
         });
       }
@@ -635,6 +640,7 @@
         counters: Object.freeze([]),
         license: null,
         description: null,
+        topics: Object.freeze([]),
         homepage: null,
       });
     }
@@ -730,6 +736,14 @@
       typeof standing.description === "string" && standing.description.trim()
         ? standing.description.trim()
         : null;
+    const topics = Array.isArray(standing.topics)
+      ? Object.freeze(
+          standing.topics
+            .filter((t) => typeof t === "string" && t.trim().length > 0)
+            .map((t) => t.trim())
+            .slice(0, 20),
+        )
+      : Object.freeze([]);
     const homepageUrl = safeHttpUrl(standing.homepage_url);
     const homepage = homepageUrl
       ? Object.freeze({ url: homepageUrl, label: formatHomepageLabel(homepageUrl) })
@@ -743,8 +757,46 @@
       counters: Object.freeze(counters),
       license,
       description,
+      topics,
       homepage,
     });
+  }
+
+  /**
+   * Render the repository description and any GitHub topic tags beside it for synchronous
+   * frame-0 paint when `mb.objects` already holds cached standing (`mb-jwe0`, `mb-duym`).
+   *
+   * @param {MetabrowserRepoStandingDescription} desc
+   * @param {{ formatInteger?: (n: number) => string }} [helpers]
+   * @returns {string}
+   */
+  function renderRepoDescriptionHtml(desc, helpers = {}) {
+    if (desc.mode !== "ready" || (!desc.description && desc.topics.length === 0)) {
+      return "";
+    }
+    const fmt =
+      helpers.formatInteger ?? window.MetabrowserFormatters?.formatInteger ?? fallbackFormatInteger;
+    /** @type {string[]} */
+    const chunks = [];
+    if (desc.description) {
+      chunks.push(
+        `<span class="view-header-description-text" data-tip-text="${escapeHtml(desc.description)}">${escapeHtml(desc.description)}</span>`,
+      );
+    }
+    if (desc.topics.length > 0) {
+      const visible = desc.topics.slice(0, VIEW_HEADER_MAX_TOPICS);
+      const hidden = desc.topics.slice(VIEW_HEADER_MAX_TOPICS);
+      const chips = visible.map(
+        (topic) => `<span class="view-header-topic">${escapeHtml(topic)}</span>`,
+      );
+      if (hidden.length > 0) {
+        chips.push(
+          `<span class="view-header-topic view-header-topic-more" data-tip-text="${escapeHtml(hidden.join(", "))}">+${escapeHtml(fmt(hidden.length))} more</span>`,
+        );
+      }
+      chunks.push(`<span class="view-header-topics">${chips.join("")}</span>`);
+    }
+    return chunks.join("");
   }
 
   /**
@@ -1036,7 +1088,9 @@
     mountFrame,
     isGithubRepoRoot,
     formatCompactCount,
+    VIEW_HEADER_MAX_TOPICS,
     describeRepoStanding,
     renderRepoStandingHtml,
+    renderRepoDescriptionHtml,
   });
 })();

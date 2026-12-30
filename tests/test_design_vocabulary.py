@@ -1076,7 +1076,6 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     assert standard["font-size"] == "var(--nav-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
-    pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
     for static_tag in (
         shell[".source-ref-selector-badge"],
         github[".github-pull-required"],
@@ -1103,7 +1102,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         gh_label_compact["line-height"]
         == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
     )
-    assert pulse[".repo-pulse-topic"]["border-radius"] == "var(--radius-chrome)"
+    assert shell[".view-header-topic"]["border-radius"] == "var(--radius-chrome)"
     table_ref = table[".table-ref"]
     assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
     assert table_ref["border"] == "var(--chip-border) solid var(--border)"
@@ -1781,7 +1780,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ): "the stand-in for a badge: an image the page does not load",
     ("styles.css", ".tree-container-badge"): "a tree row's leading letter, its slot's glyph",
     ("agents/agent-log.css", ".log-event-kind"): "a badge",
-    ("folder/pulse.css", ".repo-pulse-topic"): "a topic tag",
+    ("styles.css", ".view-header-topic"): "a topic tag",
     ("github/styles.css", ".github-pull-labels"): "a unified row of status badges and label chips",
     ("github/styles.css", ".github-pull-label"): "a label chip",
     ("github/styles.css", ".github-pull-required"): "a compact tag",

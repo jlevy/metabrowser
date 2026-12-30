@@ -4,8 +4,7 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Implemented (beads `mb-fs7w`, `mb-pkkb`; tentative open-question defaults
-tracked in `mb-ykf7`)
+**Status:** Done (beads `mb-fs7w`, `mb-pkkb`, and `mb-ykf7` closed)
 
 ## Overview
 
@@ -83,7 +82,7 @@ misalignment cannot silently return.
 - Changing control box heights (`--compact-chip-height`, `--badge-height`,
   `--chip-height`, `--ui-row-height`, `--section-bar-height`,
   `--pane-header-row-height`) or semantic corner-radius policy established in
-  [Badge, chip, and icon system rigor](../done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md).
+  [Badge, chip, and icon system rigor](plan-2026-12-24-badge-chip-and-icon-system-rigor.md).
 - Changing server API routes, CLI output schemas, or persisted cache formats.
 - Modifying native Swift/AppKit views in `apps/macos/` (macOS
   `apps/macos/Sources/ShellCore/Folders/RootMark.swift` embeds its own Swift copy of
@@ -814,7 +813,7 @@ Write a concise user-visible changelog fragment in `changelog.d/` covering the i
 
 - [Design System](../../../design-system.md)
 - [Icon Catalog](../../../design-system-icons.md)
-- [Badge, chip, and icon system rigor](../done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
+- [Badge, chip, and icon system rigor](plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
 - [Browser Shell Architecture](../../architecture/arch-browser-shell.md)
 - [Git History Interface Architecture](../../architecture/arch-interface-git-history.md)
 - [GitHub Plugin Interface Architecture](../../architecture/arch-plugin-github-interface.md)
