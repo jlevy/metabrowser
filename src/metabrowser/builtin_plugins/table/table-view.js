@@ -336,6 +336,16 @@ export function mountTable(container, ctx, host = {}) {
   let windowed = false;
   let rowHeight = /** @type {number} */ (ROW_HEIGHT_ESTIMATE_PX[1]);
   let rowHeightMeasured = false;
+  /** Cached `thead` height in pixels; invalidated on header, layout, or metric changes. @type {number | null} */
+  let theadHeight = null;
+  /**
+   * Persistent spacer rows bracketing the drawn window; mutated in place rather than
+   * recreated on every scroll frame.
+   * @type {{tr: HTMLTableRowElement, td: HTMLTableCellElement, height: number, span: number} | null}
+   */
+  let beforeSpacer = null;
+  /** @type {{tr: HTMLTableRowElement, td: HTMLTableCellElement, height: number, span: number} | null} */
+  let afterSpacer = null;
   /** @type {{visible: string[], hidden: string[], pinned: boolean}} */
   let fit = { visible: [], hidden: [], pinned: false };
   /** @type {{start: number, end: number}} */
@@ -1475,7 +1485,8 @@ export function mountTable(container, ctx, host = {}) {
       thead.replaceChildren();
       colgroup.replaceChildren();
       tbody.replaceChildren();
-      rowElements.clear();
+      theadHeight = null;
+      resetWindowState();
       table.hidden = true;
       fitNote.hidden = true;
       exportButton.setAttribute("disabled", "disabled");
@@ -1617,10 +1628,11 @@ export function mountTable(container, ctx, host = {}) {
     } else {
       table.removeAttribute("aria-colcount");
     }
+    theadHeight = null;
     if (changed || force) {
       drawHeader();
       if (windowed && !printing) {
-        drawn = { start: 0, end: 0 };
+        resetWindowState();
         drawWindow(true);
       } else {
         drawAllRows();
@@ -1699,6 +1711,7 @@ export function mountTable(container, ctx, host = {}) {
     if (disposed) {
       return;
     }
+    theadHeight = null;
     if (suspended) {
       chPx = null;
       rowHeightMeasured = false;
@@ -1725,6 +1738,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const previous = chPx;
     chPx = null;
+    theadHeight = null;
     if (suspended) {
       rowHeightMeasured = false;
       layoutDirtyWhileSuspended = true;
@@ -1828,6 +1842,7 @@ export function mountTable(container, ctx, host = {}) {
     table.style.setProperty("width", `${px}px`);
     const row = el("tr", windowed ? { "aria-rowindex": "1" } : {}, ...heads);
     thead.replaceChildren(row);
+    theadHeight = null;
   }
 
   /**
@@ -1884,9 +1899,34 @@ export function mountTable(container, ctx, host = {}) {
     return th;
   }
 
+  /**
+   * Read the sticky header height once after header or metric changes so scroll frames
+   * and row reveals avoid forcing layout with `getBoundingClientRect()` on every frame.
+   *
+   * @returns {number}
+   */
+  function measuredTheadHeight() {
+    if (theadHeight !== null) {
+      return theadHeight;
+    }
+    const measured = thead.getBoundingClientRect?.().height ?? 0;
+    if (measured > 0) {
+      theadHeight = measured;
+    }
+    return measured;
+  }
+
+  /** Clear tracked windowed row elements, range bounds, and persistent spacer nodes. */
+  function resetWindowState() {
+    rowElements.clear();
+    drawn = { start: 0, end: 0 };
+    beforeSpacer = null;
+    afterSpacer = null;
+  }
+
   /** Draw every row held, or for print, the first PRINT_MAX_ROWS of them. */
   function drawAllRows() {
-    rowElements.clear();
+    resetWindowState();
     const end = printing ? Math.min(rows.length, PRINT_MAX_ROWS) : rows.length;
     const drawnRows = [];
     for (let index = 0; index < end; index++) {
@@ -1910,8 +1950,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const range = windowRange({
       scrollTop: scroller.scrollTop,
-      viewport:
-        (scroller.clientHeight || rowHeight * 20) - (thead.getBoundingClientRect?.().height ?? 0),
+      viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
       rowHeight,
       overscan: ROWS_OVERSCAN,
       total: rows.length,
@@ -1922,21 +1961,63 @@ export function mountTable(container, ctx, host = {}) {
     }
     // The keyboard in the grid, on a row this draw replaces; not in a menu or the toolbar.
     const hadFocus = scroller.contains(doc.activeElement);
-    drawn = range;
-    rowElements.clear();
+    const previousStart = drawn.start;
+    const previousEnd = drawn.end;
     const span = fit.visible.length + (positional() ? 1 : 0) + Number(!!ctx.rowAction);
-    const before = spacer(range.start * rowHeight, span);
-    const after = spacer((rows.length - range.end) * rowHeight, span);
-    const drawnRows = [];
-    for (let index = range.start; index < range.end; index++) {
-      drawnRows.push(rowElement(rows[index], index));
+    const beforeHeight = range.start * rowHeight;
+    const afterHeight = (rows.length - range.end) * rowHeight;
+    const overlapStart = Math.max(previousStart, range.start);
+    const overlapEnd = Math.min(previousEnd, range.end);
+    const canRetainOverlap =
+      !force &&
+      beforeSpacer !== null &&
+      afterSpacer !== null &&
+      beforeSpacer.tr.parentNode === tbody &&
+      afterSpacer.tr.parentNode === tbody &&
+      overlapStart < overlapEnd &&
+      rowElements.size === previousEnd - previousStart;
+
+    drawn = range;
+    if (canRetainOverlap && beforeSpacer !== null && afterSpacer !== null) {
+      updateSpacer(beforeSpacer, beforeHeight, span);
+      updateSpacer(afterSpacer, afterHeight, span);
+      for (let index = previousStart; index < overlapStart; index++) {
+        rowElements.get(index)?.remove();
+        rowElements.delete(index);
+      }
+      for (let index = overlapEnd; index < previousEnd; index++) {
+        rowElements.get(index)?.remove();
+        rowElements.delete(index);
+      }
+      const firstKept = rowElements.get(overlapStart) ?? afterSpacer.tr;
+      for (let index = range.start; index < overlapStart; index++) {
+        tbody.insertBefore(rowElement(rows[index], index), firstKept);
+      }
+      for (let index = overlapEnd; index < range.end; index++) {
+        tbody.insertBefore(rowElement(rows[index], index), afterSpacer.tr);
+      }
+    } else {
+      rowElements.clear();
+      if (force || beforeSpacer === null || afterSpacer === null) {
+        beforeSpacer = createSpacer(beforeHeight, span);
+        afterSpacer = createSpacer(afterHeight, span);
+      } else {
+        updateSpacer(beforeSpacer, beforeHeight, span);
+        updateSpacer(afterSpacer, afterHeight, span);
+      }
+      const drawnRows = [];
+      for (let index = range.start; index < range.end; index++) {
+        drawnRows.push(rowElement(rows[index], index));
+      }
+      tbody.replaceChildren(beforeSpacer.tr, ...drawnRows, afterSpacer.tr);
     }
-    tbody.replaceChildren(before, ...drawnRows, after);
     syncFocusable();
     if (hadFocus) {
       const target = focusElement();
       if (target) {
-        target.focus({ preventScroll: true });
+        if (doc.activeElement !== target) {
+          target.focus({ preventScroll: true });
+        }
       } else {
         // The focused row scrolled out of the window: keep the keyboard in the grid, and
         // the next key brings the row back.
@@ -1979,13 +2060,36 @@ export function mountTable(container, ctx, host = {}) {
   /**
    * @param {number} height
    * @param {number} span
+   * @returns {{tr: HTMLTableRowElement, td: HTMLTableCellElement, height: number, span: number}}
    */
-  function spacer(height, span) {
-    return el(
-      "tr",
-      { class: "table-spacer", "aria-hidden": "true", role: "presentation" },
-      el("td", { colspan: String(Math.max(1, span)), style: `height: ${Math.max(0, height)}px` }),
+  function createSpacer(height, span) {
+    const safeHeight = Math.max(0, height);
+    const safeSpan = Math.max(1, span);
+    const td = /** @type {HTMLTableCellElement} */ (
+      el("td", { colspan: String(safeSpan), style: `height: ${safeHeight}px` })
     );
+    const tr = /** @type {HTMLTableRowElement} */ (
+      el("tr", { class: "table-spacer", "aria-hidden": "true", role: "presentation" }, td)
+    );
+    return { tr, td, height: safeHeight, span: safeSpan };
+  }
+
+  /**
+   * @param {{tr: HTMLTableRowElement, td: HTMLTableCellElement, height: number, span: number}} current
+   * @param {number} height
+   * @param {number} span
+   */
+  function updateSpacer(current, height, span) {
+    const safeHeight = Math.max(0, height);
+    const safeSpan = Math.max(1, span);
+    if (current.span !== safeSpan) {
+      current.span = safeSpan;
+      current.td.setAttribute("colspan", String(safeSpan));
+    }
+    if (current.height !== safeHeight) {
+      current.height = safeHeight;
+      current.td.setAttribute("style", `height: ${safeHeight}px`);
+    }
   }
 
   /**
@@ -2336,7 +2440,8 @@ export function mountTable(container, ctx, host = {}) {
     rows = [];
     tbody.replaceChildren();
     thead.replaceChildren();
-    rowElements.clear();
+    theadHeight = null;
+    resetWindowState();
     table.hidden = true;
     exportButton.setAttribute("disabled", "disabled");
     status.textContent = "";
@@ -2586,7 +2691,7 @@ export function mountTable(container, ctx, host = {}) {
    * @param {number} index
    */
   function revealRow(index) {
-    const head = thead.getBoundingClientRect?.().height ?? 0;
+    const head = measuredTheadHeight();
     const top = index * rowHeight;
     const view = Math.max(rowHeight, (scroller.clientHeight || rowHeight * 20) - head);
     const scrollTop = scroller.scrollTop;
@@ -4313,7 +4418,8 @@ export function mountTable(container, ctx, host = {}) {
     if (printing) {
       printing = false;
       printNote.textContent = "";
-      drawn = { start: 0, end: 0 };
+      theadHeight = null;
+      resetWindowState();
       drawWindow(true);
     }
   }
@@ -4518,6 +4624,7 @@ export function mountTable(container, ctx, host = {}) {
       win.addEventListener("visibilitychange", onVisibilityChange);
       if (page && rows.length) {
         if (needsLayout) {
+          theadHeight = null;
           if (metricsDirty) {
             chPx = null;
             rowHeightMeasured = false;
@@ -4606,7 +4713,8 @@ export function mountTable(container, ctx, host = {}) {
       win.removeEventListener("pagehide", onPageHide);
       win.removeEventListener("visibilitychange", onVisibilityChange);
       releaseRecord();
-      rowElements.clear();
+      theadHeight = null;
+      resetWindowState();
     },
   };
 
