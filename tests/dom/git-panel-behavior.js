@@ -7983,6 +7983,167 @@ async function run() {
     internals.teardown();
   }
 
+  // ── B5: Page swimlanes cached across scroll ticks & .git-graph-more preserved ──
+  {
+    const pageCommits = Array.from({ length: 40 }, (_, i) => {
+      const id = i.toString(16).padStart(40, "a");
+      const parent = i + 1 < 40 ? [(i + 1).toString(16).padStart(40, "a")] : [];
+      return commit(id, parent, `commit ${i}`);
+    });
+    const nextState = internals.emptyState();
+    nextState.headRevision = pageCommits[0].id;
+    internals.setStateForTests(nextState);
+    internals.appendPage(pageCommits, "page:1", {
+      is_repo: true,
+      page: 0,
+      commits: pageCommits,
+      cursor: "page:1",
+      has_more: true,
+      page_cursor: "b5:0",
+      previous_cursor: null,
+      scope: "all",
+      scope_refs: [],
+      scope_fingerprint: "b5-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: pageCommits[0].id,
+        scope_fingerprint: "b5-fp",
+      },
+    });
+    let swimlaneCalls = 0;
+    const realGraph = sandbox.MetabrowserGitGraph;
+    sandbox.MetabrowserGitGraph = Object.freeze({
+      ...realGraph,
+      computeSwimlanes: (...args) => {
+        swimlaneCalls += 1;
+        return realGraph.computeSwimlanes(...args);
+      },
+    });
+    try {
+      const tabGit = document.getElementById("tab-git");
+      const origClientHeight = tabGit.clientHeight;
+      tabGit.clientHeight = 200;
+      nextState.loading = true;
+      nextState.loadingPage = nextState.nextPageNumber;
+      internals.renderPanel();
+      const list = tabGit.querySelector(".git-graph-list");
+      const moreBefore = list?.querySelector(".git-graph-more");
+      for (let scroll = 80; scroll <= 400; scroll += 80) {
+        tabGit.scrollTop = scroll;
+        internals.renderVirtualRows();
+      }
+      const moreAfter = list?.querySelector(".git-graph-more");
+      assertEqual(
+        "B5: scrolling through a cached page computes swimlanes once and keeps .git-graph-more node",
+        { swimlaneCalls, sameMoreNode: Boolean(moreBefore && moreBefore === moreAfter) },
+        { swimlaneCalls: 1, sameMoreNode: true },
+      );
+      tabGit.clientHeight = origClientHeight;
+    } finally {
+      sandbox.MetabrowserGitGraph = realGraph;
+      internals.teardown();
+    }
+  }
+
+  // ── A7: appendPage bumps refColorsVersion when later page changes compacted ref labels ──
+  {
+    const refA = "feature/alpha/shared";
+    const refB = "feature/beta/shared";
+    const prevCompact = sandbox.metabrowser.compactRefLabels;
+    // Simulate disambiguating compaction: alone -> "shared", with colliding tail -> "<parent>/shared".
+    sandbox.metabrowser.compactRefLabels = (labels) => {
+      const list = Array.from(labels);
+      const out = new Map();
+      const tailCounts = new Map();
+      for (const name of list) {
+        const tail = name.split("/").at(-1);
+        tailCounts.set(tail, (tailCounts.get(tail) ?? 0) + 1);
+      }
+      for (const name of list) {
+        const parts = name.split("/");
+        const tail = parts.at(-1);
+        out.set(name, (tailCounts.get(tail) ?? 0) > 1 ? parts.slice(-2).join("/") : tail);
+      }
+      return out;
+    };
+    try {
+      const c1 = commit(SHA_A, [SHA_B], "first", [
+        { id: `refs/heads/${refA}`, name: refA, kind: "branch", is_head: true },
+      ]);
+      const c2 = commit(SHA_B, [], "second", [
+        { id: `refs/heads/${refB}`, name: refB, kind: "branch", is_head: false },
+      ]);
+      const nextState = internals.emptyState();
+      nextState.headRevision = SHA_A;
+      internals.setStateForTests(nextState);
+      internals.appendPage([c1], "p1", {
+        is_repo: true,
+        page: 0,
+        commits: [c1],
+        cursor: "p1",
+        has_more: true,
+        page_cursor: "a7:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a7-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_A,
+          scope_fingerprint: "a7-fp",
+        },
+      });
+      internals.renderPanel();
+      const tabGit = document.getElementById("tab-git");
+      const refsHtmlBefore =
+        tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_A}"] .git-graph-refs`)
+          ?.innerHTML ?? "";
+      internals.appendPage([c2], null, {
+        is_repo: true,
+        page: 1,
+        commits: [c2],
+        cursor: null,
+        has_more: false,
+        page_cursor: "a7:1",
+        previous_cursor: "a7:0",
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a7-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [{ id: SHA_B, color: "var(--git-ref-head)" }],
+          color_index: 0,
+          head_revision: SHA_A,
+          scope_fingerprint: "a7-fp",
+        },
+      });
+      internals.renderPanel();
+      const refsHtmlAfter =
+        tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_A}"] .git-graph-refs`)
+          ?.innerHTML ?? "";
+      assertEqual(
+        "A7: recycled row refreshes compacted ref badge when later page introduces disambiguating ref",
+        {
+          changed: refsHtmlBefore !== refsHtmlAfter,
+          beforeHasShort: refsHtmlBefore.includes(">shared<"),
+          afterHasDisambiguated: refsHtmlAfter.includes(">alpha/shared<"),
+        },
+        { changed: true, beforeHasShort: true, afterHasDisambiguated: true },
+      );
+    } finally {
+      if (prevCompact === undefined) {
+        delete sandbox.metabrowser.compactRefLabels;
+      } else {
+        sandbox.metabrowser.compactRefLabels = prevCompact;
+      }
+      internals.teardown();
+    }
+  }
+
   if (failures.length > 0) {
     console.error(`FAILURES (${failures.length}):`);
     for (const failure of failures) {

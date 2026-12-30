@@ -472,15 +472,102 @@ async function flush() {
   await mount4.ready;
   mount4.dispose();
 
+  // Different sourceKind/trust mode misses cache (use prefetchRender so inert DOM isn't needed).
   sourceKindValue = "git_revision";
-  const c5 = doc.createElement("div");
-  const mount5 = renderedMod.mountRenderedMarkdown(c5, ctx1Edited, mb);
+  const pRev = renderedMod.prefetchMarkdownRender(ctx1Edited, mb);
   await flush();
   check("different sourceKind misses cache", fetchCalls.length === 4, String(fetchCalls.length));
-  pendingFetches[3].resolve({ html: "<article>v2</article>", diagnostics: [] });
-  await mount5.ready;
-  mount5.dispose();
+  pendingFetches[3].resolve({ html: "<article>v2</article>", inert: true, diagnostics: [] });
+  await pRev;
   sourceKindValue = "filesystem";
+
+  // C3: repository.revision, METABROWSER_TREE_SOURCE, METABROWSER_SOURCE_PIN, and trust mode isolate keys.
+  let activeContentCap = true;
+  const mbTrust = {
+    escapeHtml: String,
+    errors: { isAbortError: (error) => error?.name === "AbortError" },
+    sourceKind: () => "filesystem",
+    capabilities: () => ({ activeContent: activeContentCap, mutations: true }),
+    repository: { revision: "1".repeat(40) },
+    loadKpressAssets: async () => {},
+    fetchKpressRender: async () => {
+      trustFetches += 1;
+      return { html: "<article>v1</article>", inert: !activeContentCap, diagnostics: [] };
+    },
+    kpressInitToc: () => () => {},
+  };
+  let trustFetches = 0;
+  const trustCtx = { path: "docs/trust.md", raw: { content: "# T", mtime_hash: "th1", size: 3 } };
+  await renderedMod.prefetchMarkdownRender(trustCtx, mbTrust);
+  check("initial trust render fetched once", trustFetches === 1);
+  await renderedMod.prefetchMarkdownRender(trustCtx, mbTrust);
+  check("same trust & revision hits cache", trustFetches === 1);
+  mbTrust.repository = { revision: "2".repeat(40) };
+  await renderedMod.prefetchMarkdownRender(trustCtx, mbTrust);
+  check("repository.revision change misses cache", trustFetches === 2);
+  globalThis.METABROWSER_TREE_SOURCE = { href: "/tree/b", oid: "b".repeat(40) };
+  await renderedMod.prefetchMarkdownRender(trustCtx, mbTrust);
+  check("METABROWSER_TREE_SOURCE change misses cache", trustFetches === 3);
+  delete globalThis.METABROWSER_TREE_SOURCE;
+  activeContentCap = false;
+  await renderedMod.prefetchMarkdownRender(trustCtx, mbTrust);
+  check("activeContent=false trust transition misses cache", trustFetches === 4);
+
+  // A3: embedded image edit invalidates cached markdown whose raw_versions references it,
+  // and clearMarkdownRenderCache removes matching inFlight entries.
+  const imgFetches = [];
+  const imgPending = [];
+  const mbImg = {
+    escapeHtml: String,
+    errors: { isAbortError: (error) => error?.name === "AbortError" },
+    sourceKind: () => "filesystem",
+    loadKpressAssets: async () => {},
+    fetchKpressRender: (ctx) => {
+      imgFetches.push(ctx.path);
+      return new Promise((resolve) => {
+        imgPending.push(resolve);
+      });
+    },
+    kpressInitToc: () => () => {},
+  };
+  const imgCtx = {
+    path: "docs/img.md",
+    raw: { content: "![p](pic.png)", mtime_hash: "im1", size: 12 },
+  };
+  const otherCtx = {
+    path: "notes/other.md",
+    raw: { content: "# Other", mtime_hash: "ot1", size: 7 },
+  };
+  const pImg1 = renderedMod.prefetchMarkdownRender(imgCtx, mbImg);
+  const pOther = renderedMod.prefetchMarkdownRender(otherCtx, mbImg);
+  await flush();
+  imgPending[0]({
+    html: "<article>v1</article>",
+    raw_versions: { "docs/pic.png": "v1" },
+    diagnostics: [],
+  });
+  imgPending[1]({ html: "<article>v1</article>", raw_versions: {}, diagnostics: [] });
+  await Promise.all([pImg1, pOther]);
+  check("both img and other cached", imgFetches.length === 2);
+  // FS change on embedded image evicts docs/img.md but keeps notes/other.md cached.
+  renderedMod.clearMarkdownRenderCache(mbImg, ["docs/pic.png"]);
+  const pOtherHit = renderedMod.prefetchMarkdownRender(otherCtx, mbImg);
+  await pOtherHit;
+  check("unrelated doc stays cached after embedded image change", imgFetches.length === 2);
+  const pImg2 = renderedMod.prefetchMarkdownRender(imgCtx, mbImg);
+  await flush();
+  check("doc referencing changed raw_versions path misses cache", imgFetches.length === 3);
+  // Clearing while in-flight must delete from inFlight so next caller starts a fresh request!
+  renderedMod.clearMarkdownRenderCache(mbImg, "docs/img.md");
+  const pImg3 = renderedMod.prefetchMarkdownRender(imgCtx, mbImg);
+  await flush();
+  check(
+    "post-clear mount does not coalesce onto stale pre-clear inFlight",
+    imgFetches.length === 4,
+  );
+  imgPending[2]({ html: "<article>stale</article>", raw_versions: {}, diagnostics: [] });
+  imgPending[3]({ html: "<article>fresh</article>", raw_versions: {}, diagnostics: [] });
+  await Promise.all([pImg2, pImg3]);
 
   // Clearing cache for one path invalidates only that path.
   renderedMod.clearMarkdownRenderCache(mb, "docs/guide.md");

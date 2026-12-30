@@ -369,7 +369,14 @@ async function testInertTocScrollEfficiency() {
     headings.push(h);
     tocEntries.push({ level: 2, title: `Section ${i}`, href: `#${id}` });
   }
-  const built = buildInertToc(doc, tocEntries);
+  const prevWindow = global.window;
+  global.window = { MetabrowserIcons: {} };
+  let built;
+  try {
+    built = buildInertToc(doc, tocEntries);
+  } finally {
+    global.window = prevWindow;
+  }
   assert.ok(built);
   article.append(...built);
 
@@ -423,11 +430,31 @@ async function testInertTocScrollEfficiency() {
   );
   assert.equal(unchangedMutations, 0, "unchanged active heading mutates zero TOC links");
 
-  // 4. Crossing to section 5 touches ONLY link 0 (clear) and link 5 (set).
+  // 4. Crossing to section 5 touches ONLY link 0 (clear) and link 5 (set),
+  // AND B7: reads layout (getBoundingClientRect) BEFORE mutating toggle.classList.
   resetSpies();
+  const toggle = article.querySelector(".kpress-toc-toggle");
+  assert.ok(toggle, "inert TOC toggle element exists");
+  const order = [];
+  const origToggle = toggle.classList.toggle.bind(toggle.classList);
+  toggle.classList.toggle = (name, force) => {
+    order.push(`write:${name}`);
+    return origToggle(name, force);
+  };
+  const origH0Rect = headings[0].getBoundingClientRect.bind(headings[0]);
+  headings[0].getBoundingClientRect = () => {
+    order.push("read:heading");
+    return origH0Rect();
+  };
   viewport.scrollTop = 5100;
   viewport.dispatch("scroll");
   flush();
+  const firstWriteIdx = order.indexOf("write:show-toggle");
+  const lastReadIdx = order.lastIndexOf("read:heading");
+  assert.ok(
+    firstWriteIdx > lastReadIdx,
+    `B7: expected all heading layout reads before toggle class write, got ${JSON.stringify(order)}`,
+  );
   assert.equal(viewport.rectCalls, 1, "section-change update reads viewport rect once");
   assert.equal(links[0].classList.contains("active"), false);
   assert.equal(links[0].getAttribute("data-active"), null);
@@ -453,9 +480,58 @@ async function testInertTocScrollEfficiency() {
 }
 
 async function testPullPageBinarySearchKeepPlace() {
-  const { placeAt, placeAtBlocks, scrollTopOf, scrollTopOfBlocks } = await import(
-    pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  const { mutationsAffectPlaceBlocks, placeAt, placeAtBlocks, scrollTopOf, scrollTopOfBlocks } =
+    await import(
+      pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
+    );
+
+  // B6: mutations inside .diff-file-body never invalidate PLACE_BLOCKS cache,
+  // while adding/removing .diff-file or toggling hidden on a block does.
+  const prevElement = global.Element;
+  class MockElement {
+    constructor(cls, inDiffBody = false) {
+      this.cls = cls;
+      this.inDiffBody = inDiffBody;
+    }
+    closest(sel) {
+      return sel === ".diff-file-body" && this.inDiffBody ? this : null;
+    }
+    matches(sel) {
+      return sel.includes(this.cls);
+    }
+    querySelector() {
+      return null;
+    }
+  }
+  global.Element = MockElement;
+  try {
+    const insideDiff = new MockElement(".diff-line", true);
+    assert.equal(
+      mutationsAffectPlaceBlocks([
+        { type: "childList", target: insideDiff, addedNodes: [insideDiff], removedNodes: [] },
+      ]),
+      false,
+      "diff-file-body hydration must not invalidate cached PLACE_BLOCKS",
+    );
+    const diffCard = new MockElement(".diff-file", false);
+    const container = new MockElement(".github-pull-body", false);
+    assert.equal(
+      mutationsAffectPlaceBlocks([
+        { type: "childList", target: container, addedNodes: [diffCard], removedNodes: [] },
+      ]),
+      true,
+      "adding a .diff-file must invalidate cached PLACE_BLOCKS",
+    );
+    assert.equal(
+      mutationsAffectPlaceBlocks([
+        { type: "attributes", target: diffCard, addedNodes: [], removedNodes: [] },
+      ]),
+      true,
+      "toggling hidden on a .diff-file must invalidate cached visible indices",
+    );
+  } finally {
+    global.Element = prevElement;
+  }
 
   // Empty list.
   assert.deepEqual(

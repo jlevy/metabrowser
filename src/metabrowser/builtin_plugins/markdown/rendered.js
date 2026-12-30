@@ -47,27 +47,79 @@ function renderCacheFor(mb) {
   return state;
 }
 
+/** @param {string} target @param {Set<string>} changed */
+function pathMatchesChanged(target, changed) {
+  let ancestor = target;
+  while (true) {
+    if (changed.has(ancestor)) {
+      return true;
+    }
+    if (!ancestor) {
+      return false;
+    }
+    ancestor = ancestor.includes("/") ? ancestor.slice(0, ancestor.lastIndexOf("/")) : "";
+  }
+}
+
+/** @param {RenderCacheEntry} entry @param {Set<string>} changed */
+function renderEntryAffectedBy(entry, changed) {
+  if (pathMatchesChanged(entry.path, changed)) {
+    return true;
+  }
+  const rawVersions = entry.value.rendered.raw_versions;
+  if (rawVersions && typeof rawVersions === "object") {
+    for (const embeddedPath of Object.keys(rawVersions)) {
+      if (pathMatchesChanged(embeddedPath, changed)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Clear cached KPress render payloads for *mb*, for one *path* or all paths.
+ * Clear cached KPress render payloads for *mb*, for one *path*, a list of *paths*, or all paths.
  *
  * @param {MetabrowserPublicSdk} mb
- * @param {string} [path]
+ * @param {string | readonly string[]} [pathOrPaths]
  */
-export function clearMarkdownRenderCache(mb, path) {
+export function clearMarkdownRenderCache(mb, pathOrPaths) {
   const state = renderCaches.get(mb);
   if (!state) {
     return;
   }
-  if (path) {
+  if (Array.isArray(pathOrPaths)) {
+    const changed = new Set(pathOrPaths.filter((p) => typeof p === "string"));
+    if (changed.size === 0) {
+      return;
+    }
     for (const [key, entry] of state.entries) {
-      if (entry.path === path) {
+      if (renderEntryAffectedBy(entry, changed)) {
         state.entries.delete(key);
         state.totalBytes -= entry.bytes;
       }
     }
-    for (const entry of state.inFlight.values()) {
-      if (entry.path === path) {
+    // In-flight renders do not yet have their extracted `raw_versions`, so retire
+    // in-flight entries on any filesystem change so post-change mounts never join
+    // a pre-change request that could carry stale embedded image versions.
+    for (const [key, entry] of state.inFlight) {
+      entry.generation = -1;
+      state.inFlight.delete(key);
+    }
+    return;
+  }
+  if (typeof pathOrPaths === "string" && pathOrPaths) {
+    const changed = new Set([pathOrPaths]);
+    for (const [key, entry] of state.entries) {
+      if (renderEntryAffectedBy(entry, changed)) {
+        state.entries.delete(key);
+        state.totalBytes -= entry.bytes;
+      }
+    }
+    for (const [key, entry] of state.inFlight) {
+      if (entry.path === pathOrPaths) {
         entry.generation = -1;
+        state.inFlight.delete(key);
       }
     }
     return;
@@ -75,6 +127,10 @@ export function clearMarkdownRenderCache(mb, path) {
   state.entries.clear();
   state.totalBytes = 0;
   state.generation += 1;
+  for (const entry of state.inFlight.values()) {
+    entry.generation = -1;
+  }
+  state.inFlight.clear();
 }
 
 /**
@@ -118,6 +174,28 @@ function wrapSourceKey(wrapSource) {
   return `wrap:${id}`;
 }
 
+/**
+ * Whether the active SDK/page trust mode requires inert rendering.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function requiresInertRender(mb) {
+  if (typeof mb?.sourceKind === "function" && mb.sourceKind() === "git_revision") {
+    return true;
+  }
+  if (typeof mb?.capabilities === "function") {
+    const caps = mb.capabilities();
+    if (caps && typeof caps.activeContent === "boolean") {
+      return !caps.activeContent;
+    }
+  }
+  const globals =
+    /** @type {{METABROWSER_SETTINGS?: {CAPABILITIES?: {active_content?: boolean}}}} */ (
+      globalThis
+    );
+  return globals.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === false;
+}
+
 /** @param {Record<string, unknown>} raw @param {MetabrowserPublicSdk} mb */
 function sourcePinKey(raw, mb) {
   const kind = typeof mb.sourceKind === "function" ? mb.sourceKind() : "";
@@ -126,13 +204,23 @@ function sourcePinKey(raw, mb) {
     mb.repository && typeof mb.repository === "object"
       ? /** @type {Record<string, unknown>} */ (mb.repository)
       : null;
-  const ref =
-    repo && typeof repo.commit === "string"
-      ? repo.commit
-      : repo && typeof repo.ref === "string"
-        ? repo.ref
+  const repoRevision = repo && typeof repo.revision === "string" ? repo.revision : "";
+  const globals =
+    /** @type {{METABROWSER_TREE_SOURCE?: {href?: unknown, oid?: unknown}, METABROWSER_SOURCE_PIN?: unknown}} */ (
+      globalThis
+    );
+  const treeSource = globals.METABROWSER_TREE_SOURCE;
+  const treeHref = typeof treeSource?.href === "string" ? treeSource.href : "";
+  const treeOid = typeof treeSource?.oid === "string" ? treeSource.oid : "";
+  const sourcePin = globals.METABROWSER_SOURCE_PIN;
+  const pinToken =
+    typeof sourcePin === "string"
+      ? sourcePin
+      : sourcePin && typeof sourcePin === "object"
+        ? JSON.stringify(sourcePin)
         : "";
-  return `${kind}:${subject}:${ref}`;
+  const trustMode = requiresInertRender(mb) ? "inert" : "trusted";
+  return `${kind}:${trustMode}:${subject}:${repoRevision}:${treeHref}:${treeOid}:${pinToken}`;
 }
 
 /** @param {Record<string, unknown>} raw */
@@ -396,7 +484,9 @@ async function resolveRenderPayload(ctx, mb, options, request) {
   }
   const cache = request.cache ?? renderCacheFor(mb);
   const cached = getCachedRender(cache, cacheKey);
-  if (cached) {
+  const cachedIsInert =
+    cached !== null && /** @type {{inert?: unknown}} */ (cached.rendered).inert === true;
+  if (cached && (!requiresInertRender(mb) || cachedIsInert)) {
     if (
       request.ensureAssets !== false &&
       cached.rendered.assets &&
@@ -412,6 +502,14 @@ async function resolveRenderPayload(ctx, mb, options, request) {
       }
     }
     return cached;
+  }
+  if (cached) {
+    // Fail closed: evict any non-inert entry when the active trust mode requires inert rendering.
+    const evicted = cache.entries.get(cacheKey);
+    if (evicted) {
+      cache.entries.delete(cacheKey);
+      cache.totalBytes -= evicted.bytes;
+    }
   }
   let entry = cache.inFlight.get(cacheKey);
   if (!entry) {

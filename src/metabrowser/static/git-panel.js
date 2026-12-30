@@ -270,6 +270,8 @@
   let rowDataVersion = 0;
   let mountedDataVersion = -1;
   let refColorsVersion = 0;
+  /** @type {WeakMap<MetabrowserGitHistoryPage, {refColorsVersion: number, rows: MetabrowserGitGraphRow[]}>} */
+  const pageSwimlaneCache = new WeakMap();
   /** @type {ReturnType<typeof setTimeout> | null} */
   let hoverTimer = null;
   /** @type {string | null} */
@@ -1360,7 +1362,19 @@
       }
     }
     if (addedRefName) {
+      const prevCompactLabels = compactNavRefCache?.labels ?? null;
       compactNavRefCache = null;
+      if (prevCompactLabels !== null) {
+        const nextCompactLabels = compactNavRefLabels();
+        if (
+          nextCompactLabels === null ||
+          Array.from(prevCompactLabels.entries()).some(
+            ([name, label]) => nextCompactLabels.get(name) !== label,
+          )
+        ) {
+          refColorsVersion += 1;
+        }
+      }
     }
     adoptRowRefs(commits);
     if (!refreshing && !recoveringSession) {
@@ -3026,13 +3040,14 @@
     }
 
     // Preserve scrollTop across DOM updates: WebKit can clamp the outer scroller to 0
-    // when replacing or removing children momentarily shrinks the only child of #tab-git.
+    // when replacing or recycling children momentarily shrinks the only child of #tab-git.
+    // Prefer the virtual window's precomputed height on incremental updates to avoid
+    // forcing a synchronous `list.scrollHeight` read before DOM mutation.
     const preservedScrollTop = scroller.scrollTop;
     const prevMinHeight = list.style.minHeight;
-    const holdHeight = Math.max(
-      list.scrollHeight || 0,
-      range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx,
-    );
+    const knownHeight = range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx;
+    const holdHeight =
+      partsValid && knownHeight > 0 ? knownHeight : Math.max(list.scrollHeight || 0, knownHeight);
     if (holdHeight > 0) {
       list.style.minHeight = `${holdHeight}px`;
     }
@@ -3112,18 +3127,23 @@
         }
       }
       if (minMissing <= maxMissing) {
-        const result = graphModule().computeSwimlanes(page.commits, {
-          priorSwimlanes: page.checkpoint.priorSwimlanes,
-          colorIndex: page.checkpoint.colorIndex,
-          headRevision: page.checkpoint.headRevision,
-          refColors,
-          rowStart: minMissing,
-          rowEnd: maxMissing + 1,
-        });
-        for (let index = 0; index < result.rows.length; index += 1) {
-          const row = result.rows[index];
+        let cachedPageRows = pageSwimlaneCache.get(page);
+        if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
+          cachedPageRows = {
+            refColorsVersion,
+            rows: graphModule().computeSwimlanes(page.commits, {
+              priorSwimlanes: page.checkpoint.priorSwimlanes,
+              colorIndex: page.checkpoint.colorIndex,
+              headRevision: page.checkpoint.headRevision,
+              refColors,
+            }).rows,
+          };
+          pageSwimlaneCache.set(page, cachedPageRows);
+        }
+        for (let local = minMissing; local <= maxMissing; local += 1) {
+          const row = cachedPageRows.rows[local];
           if (row) {
-            freshRowsByOrdinal.set(page.startOrdinal + minMissing + index, row);
+            freshRowsByOrdinal.set(page.startOrdinal + local, row);
           }
         }
       }
@@ -3601,21 +3621,40 @@
     if (!(list instanceof HTMLElement)) {
       return;
     }
+    const desiredKind =
+      state.loading && state.loadingPage === state.nextPageNumber
+        ? "loading"
+        : state.failed && state.failedPage === state.nextPageNumber
+          ? "failed"
+          : "none";
+    const lastChild = list.lastElementChild;
+    if (
+      lastChild instanceof HTMLElement &&
+      lastChild.classList.contains("git-graph-more") &&
+      lastChild.dataset.trailingKind === desiredKind
+    ) {
+      return;
+    }
+    if (desiredKind === "none" && !list.querySelector(".git-graph-more")) {
+      return;
+    }
     for (const child of Array.from(list.children)) {
       if (child.classList.contains("git-graph-more")) {
         child.remove();
       }
     }
     let trailing = null;
-    if (state.loading && state.loadingPage === state.nextPageNumber) {
+    if (desiredKind === "loading") {
       trailing = document.createElement("div");
       trailing.className =
         "git-graph-more git-history-skeleton git-history-skeleton-more mb-delayed-loading";
+      trailing.dataset.trailingKind = "loading";
       trailing.style.setProperty("--git-skeleton-row-height", `${graphModule().SWIMLANE_HEIGHT}px`);
       trailing.style.height = `${graphModule().SWIMLANE_HEIGHT * 2}px`;
       trailing.setAttribute("aria-label", "Loading more history");
-    } else if (state.failed && state.failedPage === state.nextPageNumber) {
+    } else if (desiredKind === "failed") {
       trailing = failedPageNotice();
+      trailing.dataset.trailingKind = "failed";
     }
     if (trailing) {
       list.appendChild(trailing);

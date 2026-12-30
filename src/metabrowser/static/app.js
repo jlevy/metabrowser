@@ -3698,13 +3698,14 @@ async function settleHoverPrefetchForSelection(path) {
     abortHoverPrefetch();
     return;
   }
-  // Keep any in-flight hover render warm for this selection to coalesce onto.
-  hoverPrefetchController = null;
   if (hoverPrefetchPromise) {
     await hoverPrefetchPromise;
-    return;
   }
-  hoverPrefetchPath = "";
+  // Keep any in-flight hover render warm for this selection to coalesce onto.
+  if (hoverPrefetchPath === path) {
+    hoverPrefetchPath = "";
+    hoverPrefetchController = null;
+  }
 }
 
 function shouldPrefetchFile(item) {
@@ -3734,9 +3735,10 @@ function abortHoverPrefetch() {
   }
 }
 
-function warmMarkdownHoverRender(path, data, signal) {
+function warmMarkdownHoverRender(path, data, controller) {
+  const signal = controller?.signal;
   if (data?.kind !== "markdown" || signal?.aborted || !window.metabrowser?.plugins?.load) {
-    return;
+    return false;
   }
   void window.metabrowser
     .ensureKindAssets("markdown")
@@ -3748,7 +3750,14 @@ function warmMarkdownHoverRender(path, data, signal) {
         )?.prefetchRender;
       return signal?.aborted ? null : warm?.({ path, raw: data }, { signal });
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      if (hoverPrefetchController === controller) {
+        hoverPrefetchPath = "";
+        hoverPrefetchController = null;
+      }
+    });
+  return true;
 }
 
 function startHoverPrefetch(path) {
@@ -3758,9 +3767,13 @@ function startHoverPrefetch(path) {
   var cached = fileCache.get(path);
   if (cached) {
     if (cached.kind === "markdown" && !fileNeedsRevalidate.has(path)) {
-      hoverPrefetchController =
-        typeof AbortController !== "undefined" ? new AbortController() : null;
-      warmMarkdownHoverRender(path, cached, hoverPrefetchController?.signal);
+      hoverPrefetchPath = path;
+      var warmController = typeof AbortController !== "undefined" ? new AbortController() : null;
+      hoverPrefetchController = warmController;
+      if (!warmMarkdownHoverRender(path, cached, warmController)) {
+        hoverPrefetchPath = "";
+        hoverPrefetchController = null;
+      }
     }
     return;
   }
@@ -3769,8 +3782,10 @@ function startHoverPrefetch(path) {
   }
 
   hoverPrefetchInFlight += 1;
+  hoverPrefetchPath = path;
   var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   hoverPrefetchController = controller;
+  var warming = false;
   var options = controller ? { signal: controller.signal } : {};
   const request = fetch(`/api/file?path=${encodeURIComponent(path)}`, options)
     .then((resp) => {
@@ -3792,15 +3807,18 @@ function startHoverPrefetch(path) {
         }
       }
       if (result?.data) {
-        warmMarkdownHoverRender(path, result.data, controller?.signal);
+        warming = warmMarkdownHoverRender(path, result.data, controller);
       }
     })
     .catch(() => {})
     .finally(() => {
       hoverPrefetchInFlight -= 1;
-      if (hoverPrefetchPath === path && hoverPrefetchPromise === request) {
-        hoverPrefetchPath = "";
+      if (hoverPrefetchPromise === request) {
         hoverPrefetchPromise = null;
+      }
+      if (!warming && hoverPrefetchController === controller) {
+        hoverPrefetchPath = "";
+        hoverPrefetchController = null;
       }
     });
   hoverPrefetchPromise = request;
@@ -7882,6 +7900,13 @@ function invalidateFilePreviews(ops) {
       }
       ancestor = ancestor.includes("/") ? ancestor.slice(0, ancestor.lastIndexOf("/")) : "";
     }
+  }
+  if (changed.size > 0 && typeof CustomEvent === "function") {
+    window.dispatchEvent(
+      new CustomEvent("metabrowser:file-cache-cleared", {
+        detail: { paths: Array.from(changed) },
+      }),
+    );
   }
 }
 

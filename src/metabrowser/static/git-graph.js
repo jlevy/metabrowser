@@ -161,6 +161,7 @@
    * @param {Map<string, string>} [options.refColors]
    * @param {number} [options.rowStart] First row model to retain after walking topology.
    * @param {number} [options.rowEnd] Exclusive row-model bound. Omit both for every row.
+   * @param {boolean} [options.stopAtRowEnd] Stop once `rowEnd` is reached (omits full trailing lanes).
    * @returns {MetabrowserGitSwimlaneResult}
    */
   function computeSwimlanes(commits, options = {}) {
@@ -171,10 +172,11 @@
     const rows = [];
     const rowStart = Math.max(0, Math.min(commits.length, options.rowStart ?? 0));
     const rowEnd = Math.max(rowStart, Math.min(commits.length, options.rowEnd ?? commits.length));
+    const stopIndex = options.stopAtRowEnd === true ? rowEnd : commits.length;
     let colorIndex = typeof options.colorIndex === "number" ? options.colorIndex : -1;
     let previousOutput = cloneLanes(options.priorSwimlanes ?? []);
 
-    for (let commitIndex = 0; commitIndex < commits.length; commitIndex += 1) {
+    for (let commitIndex = 0; commitIndex < stopIndex; commitIndex += 1) {
       const commit = commits[commitIndex];
       if (!commit) {
         continue;

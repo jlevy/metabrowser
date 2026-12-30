@@ -304,7 +304,15 @@ export function attachObsidianHeadingAnchors(root) {
  * @returns {Promise<{enhanced: T | null, inert: typeof import("./inert-render.js") | null}>}
  */
 export async function placeRendered(target, rendered, mb, enhance = null, prepare = null) {
-  if (rendered.inert !== true) {
+  const globals =
+    /** @type {{METABROWSER_SETTINGS?: {CAPABILITIES?: {active_content?: boolean}}}} */ (
+      globalThis
+    );
+  const mustBeInert =
+    rendered.inert === true ||
+    (typeof mb?.capabilities === "function" && mb.capabilities()?.activeContent === false) ||
+    globals.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === false;
+  if (!mustBeInert) {
     const template = target.ownerDocument.createElement("template");
     template.innerHTML = rendered.html;
     loadHeldOutsideImagesEagerly(template.content);

@@ -22,8 +22,12 @@ const renderSource = (container, ctx) => renderMarkdownSource(container, ctx, mb
 
 if (typeof window.addEventListener === "function") {
   window.addEventListener("metabrowser:file-cache-cleared", (event) => {
-    const path = /** @type {CustomEvent<{path?: string}>} */ (event).detail?.path;
-    clearRenderCache(path);
+    const detail = /** @type {CustomEvent<{path?: string, paths?: string[]}>} */ (event).detail;
+    if (Array.isArray(detail?.paths)) {
+      clearRenderCache(detail.paths);
+      return;
+    }
+    clearRenderCache(detail?.path);
   });
 }
 // Another plugin's KPress render draws its Mermaid diagrams through this plugin's host, as

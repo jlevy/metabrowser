@@ -244,6 +244,21 @@ async function flush() {
     { filename: "hover-render.js" },
   );
 
+  // Keep prefetchRender pending so we exercise the real hover-to-click window:
+  // /api/file has already resolved while GET /api/kpress/render is still in flight.
+  const pendingPrefetches = [];
+  hoverSandbox.window.metabrowser.plugins.load = async (name) => {
+    pluginLoadCalls.push(name);
+    return {
+      prefetchRender: (ctx, opts) => {
+        prefetchRenderCalls.push({ ctx, signal: opts.signal });
+        return new Promise((resolve) => {
+          pendingPrefetches.push(resolve);
+        });
+      },
+    };
+  };
+
   // Uncached markdown file: fetches /api/file, caches it, warms assets + prefetchRender.
   hoverSandbox.hoverPrefetchPath = "docs/readme.md";
   hoverSandbox.startHoverPrefetch("docs/readme.md");
@@ -259,18 +274,23 @@ async function flush() {
       prefetchRenderCalls[0].ctx.path === "docs/readme.md",
     JSON.stringify({ kindAssetCalls, pluginLoadCalls, count: prefetchRenderCalls.length }),
   );
+  check(
+    "hoverPrefetchPath remains armed after /api/file while prefetchRender is in flight",
+    hoverSandbox.hoverPrefetchPath === "docs/readme.md",
+    JSON.stringify({ hoverPrefetchPath: hoverSandbox.hoverPrefetchPath }),
+  );
 
-  // Selecting the hovered file keeps its signal unaborted for coalescing.
-  hoverSandbox.hoverPrefetchPath = "docs/readme.md";
+  // Selecting the hovered file (WITHOUT manually resetting hoverPrefetchPath!) keeps its signal unaborted.
   const signalBeforeSelect = prefetchRenderCalls[0].signal;
   await hoverSandbox.settleHoverPrefetchForSelection("docs/readme.md");
   check(
-    "selecting hovered file does not abort its warm render signal",
+    "selecting hovered file after /api/file settles does not abort its in-flight warm render",
     signalBeforeSelect.aborted === false,
   );
+  pendingPrefetches.shift()?.();
+  await flush();
 
   // Already-cached markdown file: skips /api/file and directly warms prefetchRender.
-  hoverSandbox.hoverPrefetchPath = "docs/readme.md";
   hoverSandbox.startHoverPrefetch("docs/readme.md");
   await flush();
   check(
@@ -283,6 +303,37 @@ async function flush() {
   const secondSignal = prefetchRenderCalls[1].signal;
   hoverSandbox.abortHoverPrefetch();
   check("abortHoverPrefetch aborts warm render signal", secondSignal.aborted === true);
+  pendingPrefetches.shift()?.();
+  await flush();
+
+  // Clicking a hovered file while /api/file is in flight, then clicking a DIFFERENT file
+  // before /api/file resolves, must abort the first fetch so no orphaned warm render runs.
+  hoverSandbox.fileCache.delete("docs/readme.md");
+  let resolveSlowFetch;
+  const origFetch = hoverSandbox.fetch;
+  hoverSandbox.fetch = (url, opts) =>
+    new Promise((resolve) => {
+      fetchedUrls.push(url);
+      resolveSlowFetch = () =>
+        resolve(
+          opts?.signal?.aborted
+            ? { ok: false, json: async () => null }
+            : { ok: true, json: async () => apiResponses.get("docs/readme.md") },
+        );
+    });
+  hoverSandbox.startHoverPrefetch("docs/readme.md");
+  const settleFirst = hoverSandbox.settleHoverPrefetchForSelection("docs/readme.md");
+  await hoverSandbox.settleHoverPrefetchForSelection("src/main.py");
+  resolveSlowFetch();
+  await settleFirst;
+  await flush();
+  check(
+    "switching selection mid-/api/file aborts orphaned warm render",
+    prefetchRenderCalls.length === 2,
+    String(prefetchRenderCalls.length),
+  );
+  hoverSandbox.fetch = origFetch;
+  hoverSandbox.fileCache.set("docs/readme.md", apiResponses.get("docs/readme.md"));
 
   // Cached markdown file needing revalidation is NOT warmed with stale envelope.
   hoverSandbox.fileNeedsRevalidate.add("docs/readme.md");
@@ -300,7 +351,7 @@ async function flush() {
   await flush();
   check(
     "non-markdown hover fetches /api/file without loading markdown plugin",
-    fetchedUrls.length === 2 && kindAssetCalls.length === 2 && prefetchRenderCalls.length === 2,
+    fetchedUrls.length === 3 && kindAssetCalls.length === 2 && prefetchRenderCalls.length === 2,
   );
 
   if (failures.length) {

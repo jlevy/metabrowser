@@ -250,19 +250,17 @@ export function wireInertToc(article, options = {}) {
   const scrollTop = () => (viewport ? viewport.scrollTop : windowTarget.scrollY);
   const update = () => {
     const viewportRect = viewport ? viewport.getBoundingClientRect() : null;
-    toggle.classList.toggle(
-      "show-toggle",
-      tocToggleVisible(mounted, {
-        scrollTop: scrollTop(),
-        top: viewportRect ? viewportRect.top : 0,
-      }),
-    );
+    const toggleVisible = tocToggleVisible(mounted, {
+      scrollTop: scrollTop(),
+      top: viewportRect ? viewportRect.top : 0,
+    });
     const line =
       viewport && viewportRect
         ? viewportRect.top + (viewportRect.height || viewport.clientHeight) * READING_LINE
         : windowTarget.innerHeight * READING_LINE;
     const selected = targetAtReadingLine(targetElements, line);
     const current = targets.find(({ target }) => target === selected);
+    toggle.classList.toggle("show-toggle", toggleVisible);
     setActive((current ?? targets[0])?.link);
   };
 

@@ -9194,7 +9194,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-history-summary .tally-pending.mb-delayed-loading {
   animation:
     mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards,
-    tally-pending-pulse 1.6s ease-in-out infinite;
+    tally-pending-pulse 1.6s ease-in-out var(--loading-state-delay) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

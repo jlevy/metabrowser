@@ -11629,6 +11629,38 @@ export function mountPullPage(container, ctx, mb) {
 }
 
 /**
+ * Whether a batch of DOM mutations could add, remove, or hide/show a `PLACE_BLOCKS` container.
+ * Diff hydration mutates inside `.diff-file-body`, which never changes the block list.
+ *
+ * @param {readonly MutationRecord[]} records
+ */
+export function mutationsAffectPlaceBlocks(records) {
+  for (const record of records) {
+    const target = record.target;
+    if (target instanceof Element && target.closest?.(".diff-file-body") !== null) {
+      continue;
+    }
+    if (record.type === "attributes") {
+      if (target instanceof Element && target.matches?.(PLACE_BLOCKS)) {
+        return true;
+      }
+      continue;
+    }
+    for (const list of [record.addedNodes, record.removedNodes]) {
+      for (const node of list) {
+        if (
+          node instanceof Element &&
+          (node.matches?.(PLACE_BLOCKS) || node.querySelector?.(PLACE_BLOCKS) !== null)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Wire a scroll keeper to the pane, its page, and the history entry. Browser only.
  *
  * @param {HTMLElement} pane
@@ -11642,26 +11674,62 @@ export function mountPullPage(container, ctx, mb) {
 export function keepPlace(pane, body, owns, files) {
   /** @type {Element[] | null} */
   let cachedBlocks = null;
+  /** @type {number[] | null} */
+  let cachedVisibleIndices = null;
+  const invalidate = () => {
+    cachedBlocks = null;
+    cachedVisibleIndices = null;
+  };
   const mutations =
     typeof MutationObserver === "function"
-      ? new MutationObserver(() => {
-          cachedBlocks = null;
+      ? new MutationObserver((records) => {
+          if (mutationsAffectPlaceBlocks(records)) {
+            invalidate();
+          }
         })
       : null;
-  mutations?.observe(body, { childList: true, subtree: true });
+  mutations?.observe(body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden"],
+  });
   const blocks = () => {
     if (mutations === null) {
       return Array.from(body.querySelectorAll(PLACE_BLOCKS));
     }
     // Drain queued records synchronously so a measurement in the same turn as a DOM
     // replacement never reads the detached block list.
-    if (mutations.takeRecords().length > 0) {
-      cachedBlocks = null;
+    const pending = mutations.takeRecords();
+    if (pending.length > 0 && mutationsAffectPlaceBlocks(pending)) {
+      invalidate();
     }
     if (cachedBlocks === null) {
       cachedBlocks = Array.from(body.querySelectorAll(PLACE_BLOCKS));
+      cachedVisibleIndices = null;
     }
     return cachedBlocks;
+  };
+  /** @param {Element[]} of */
+  const visibleIndices = (of) => {
+    if (mutations === null) {
+      const indices = [];
+      for (let i = 0; i < of.length; i += 1) {
+        if (!(/** @type {HTMLElement} */ (of[i]).hidden)) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    }
+    if (cachedVisibleIndices === null) {
+      cachedVisibleIndices = [];
+      for (let i = 0; i < of.length; i += 1) {
+        if (!(/** @type {HTMLElement} */ (of[i]).hidden)) {
+          cachedVisibleIndices.push(i);
+        }
+      }
+    }
+    return cachedVisibleIndices;
   };
   /** @returns {PanePlace} */
   const measure = () => {
@@ -11670,15 +11738,21 @@ export function keepPlace(pane, body, owns, files) {
     if (of.length === 0) {
       return { block: -1, offset: 0, top: Math.round(scrollTop) };
     }
+    const visible = visibleIndices(of);
+    if (visible.length === 0) {
+      return { block: -1, offset: 0, top: Math.round(scrollTop) };
+    }
     const viewTop = pane.getBoundingClientRect().top;
     const at = placeAtBlocks(
-      of.length,
-      (index) => of[index].getBoundingClientRect(),
+      visible.length,
+      (visiblePos) => of[visible[visiblePos]].getBoundingClientRect(),
       viewTop,
       scrollTop,
     );
-    const file = at.block < 0 ? null : files.pathOf(of[at.block]);
-    return file === null ? at : { ...at, file };
+    const blockIndex = at.block < 0 ? -1 : visible[at.block];
+    const resolved = blockIndex === at.block ? at : { ...at, block: blockIndex };
+    const file = blockIndex < 0 ? null : files.pathOf(of[blockIndex]);
+    return file === null ? resolved : { ...resolved, file };
   };
   const keeper = createScrollKeeper({
     read: () => window.history?.state?.[PLACE_KEY],
