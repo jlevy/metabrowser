@@ -10705,6 +10705,11 @@ export function mountPullPage(container, ctx, mb) {
     } else if (!wasSuspended) {
       slot.handle?.suspend?.();
     }
+    for (const [element, entry] of textDiagrams) {
+      if (hostContains(slot.host, element)) {
+        entry.suspend();
+      }
+    }
   }
 
   /**
@@ -12244,9 +12249,24 @@ export function mountPullPage(container, ctx, mb) {
       askDocs(shown);
       wantComparison(shown);
     }
+    if (resumeCtx?.themeEpochChanged === true) {
+      for (const slot of subTabSlots.values()) {
+        if (slot.mounted) {
+          slot.themeDirty = true;
+        }
+      }
+    }
     const currentSlot = activeSubTabSlot();
+    const rawResumeRoute = /** @type {{tab?: string} | null | undefined} */ (resumeCtx?.route);
+    const explicitTargetTab =
+      typeof rawResumeRoute?.tab === "string" && rawResumeRoute.tab !== ""
+        ? rawResumeRoute.tab
+        : null;
+    const switchingToOtherTab =
+      explicitTargetTab !== null && currentSlot !== null && explicitTargetTab !== currentSlot.id;
     if (
       currentSlot !== null &&
+      !switchingToOtherTab &&
       shown !== null &&
       shown.pull !== null &&
       currentSlot.host.getAttribute("data-subtab-state") !== "active"
@@ -12260,26 +12280,10 @@ export function mountPullPage(container, ctx, mb) {
       }
     }
     applyResumeRoute(resumeCtx);
-    if (resumeCtx?.themeEpochChanged === true) {
-      const visibleSlot = activeSubTabSlot();
-      for (const slot of subTabSlots.values()) {
-        if (!slot.mounted) {
-          continue;
-        }
-        if (slot === visibleSlot) {
-          slot.themeDirty = false;
-          refreshSubTabTheme(slot);
-        } else {
-          slot.themeDirty = true;
-        }
-      }
-    } else {
-      const visibleSlot = activeSubTabSlot();
-      for (const [element, entry] of textDiagrams) {
-        if (visibleSlot === null || hostContains(visibleSlot.host, element)) {
-          entry.resume();
-        }
-      }
+    const visibleSlot = activeSubTabSlot();
+    if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+      visibleSlot.themeDirty = false;
+      refreshSubTabTheme(visibleSlot);
     }
     controller.resume({ pollIfStale: true });
     followTimeline();

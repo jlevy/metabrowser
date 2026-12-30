@@ -4811,8 +4811,26 @@ export function mountStackPage(container, ctx, mb) {
     retellAges(mb, header);
     paintHeader();
     paintTabs();
+    if (resumeCtx?.themeEpochChanged === true) {
+      for (const slot of slots.values()) {
+        if (slot.mounted) {
+          slot.themeDirty = true;
+        }
+      }
+    }
     const current = activeSlot();
-    if (current !== null && current.host.getAttribute("data-subtab-state") !== "active") {
+    const rawResumeRoute = /** @type {{tab?: string} | null | undefined} */ (resumeCtx?.route);
+    const explicitTargetTab =
+      typeof rawResumeRoute?.tab === "string" && rawResumeRoute.tab !== ""
+        ? rawResumeRoute.tab
+        : null;
+    const switchingToOtherTab =
+      explicitTargetTab !== null && current !== null && explicitTargetTab !== current.id;
+    if (
+      current !== null &&
+      !switchingToOtherTab &&
+      current.host.getAttribute("data-subtab-state") !== "active"
+    ) {
       setSubTabHostState(current.host, "active");
       scrollPlace?.invalidate?.();
       if (current.dirty || !current.mounted || current.comparisonKey !== shown.drawn?.key) {
@@ -4824,19 +4842,10 @@ export function mountStackPage(container, ctx, mb) {
       void paintBody();
     }
     applyResumeRoute(resumeCtx);
-    if (resumeCtx?.themeEpochChanged === true) {
-      const visibleSlot = activeSlot();
-      for (const slot of slots.values()) {
-        if (!slot.mounted) {
-          continue;
-        }
-        if (slot === visibleSlot) {
-          slot.themeDirty = false;
-          refreshSlotTheme(slot);
-        } else {
-          slot.themeDirty = true;
-        }
-      }
+    const visibleSlot = activeSlot();
+    if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+      visibleSlot.themeDirty = false;
+      refreshSlotTheme(visibleSlot);
     }
     controller.resume({ pollIfStale: true });
   }
