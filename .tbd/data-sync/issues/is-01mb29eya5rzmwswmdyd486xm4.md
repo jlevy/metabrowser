@@ -3,9 +3,9 @@ type: is
 id: is-01mb29eya5rzmwswmdyd486xm4
 title: "Address PR #1302 reviews A, B, C: phase 1 triage transitions and scrolling"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-e12b29f8@spud10.local
 labels: []
@@ -28,7 +28,12 @@ child_order_hints:
   - is-01mb29f65vy5hhvr35fsfr4s9r
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-30T01:36:31.044Z
-updated_at: 2026-12-30T01:36:39.098Z
+updated_at: 2026-12-30T02:21:06.537Z
 started_at: 2026-12-30T01:36:31.897Z
+closed_at: 2026-12-30T02:21:06.537Z
+close_reason: "All 23 findings across PR #1302 reviews A, B, and C fixed, verified by CI (25/25 green at 5a47466f5f3bb94059689fd49b74c666ed9d1efa), and disposition replies posted."
+resolution: null
+duplicate_of: null
 ---
