@@ -1,0 +1,54 @@
+softschema:
+  contract: metabrowser.fonts:Fontset/v1
+
+id: kpress
+label: KPress
+description: Source Sans 3, PT Serif, and platform monospace (KPress default).
+delivery: cached
+
+roles:
+  sans:
+    family: Source Sans 3
+    fallback: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif
+    variable_weight: true
+    google_css: "https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,200..900;1,200..900&display=swap"
+    subsets: [latin]
+  serif:
+    family: PT Serif
+    fallback: ui-serif, "New York", Georgia, "Times New Roman", serif
+    variable_weight: false
+    google_css: "https://fonts.googleapis.com/css2?family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap"
+    subsets: [latin]
+  mono:
+    family: SF Mono
+    fallback: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace
+    variable_weight: false
+
+metrics:
+  sans_ex_height: 0.486
+  sans_char_advance: 0.430
+  serif_char_advance: 0.459
+
+sizes:
+  body_px: 14
+  nav_px: 13
+  ui_small_px: 12
+  doc_body_px: 15
+  mono_block_px: 12
+  inline_code_scale: 0.92
+  code_block_scale: 0.86
+
+weights:
+  sans_light: 410
+  sans_regular: 400
+  sans_medium: 500
+  sans_bold: 700
+  prose_regular: 400
+  prose_headings: 400
+  prose_bold: 650
+  mono_regular: 400
+  mono_bold: 600
+
+features:
+  numerals: tabular
+  mono_ligatures: false

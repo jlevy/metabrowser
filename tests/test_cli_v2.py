@@ -87,6 +87,7 @@ def test_root_help_is_grouped_unboxed_and_compact() -> None:
         "diff",
         "config",
         "cache",
+        "font",
         "recent",
         "plugins",
         "logs",
@@ -111,6 +112,7 @@ def test_bare_root_and_bare_resource_groups_print_concise_help_exit_0() -> None:
     for group, expected_sub in (
         ("config", "show"),
         ("cache", "clean"),
+        ("font", "pull"),
         ("recent", "forget"),
         ("plugins", "show"),
         ("logs", "path"),

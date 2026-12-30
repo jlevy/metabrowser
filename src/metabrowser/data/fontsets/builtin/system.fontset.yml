@@ -1,0 +1,50 @@
+softschema:
+  contract: metabrowser.fonts:Fontset/v1
+
+id: system
+label: System
+description: Platform-native system sans, serif, and monospace stacks (zero network).
+delivery: system
+
+roles:
+  sans:
+    family: -apple-system
+    fallback: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif
+    variable_weight: true
+  serif:
+    family: ui-serif
+    fallback: ui-serif, "New York", Georgia, "Times New Roman", serif
+    variable_weight: false
+  mono:
+    family: ui-monospace
+    fallback: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace
+    variable_weight: false
+
+metrics:
+  sans_ex_height: 0.526
+  sans_char_advance: 0.440
+  serif_char_advance: 0.459
+
+sizes:
+  body_px: 14
+  nav_px: 13
+  ui_small_px: 12
+  doc_body_px: 15
+  mono_block_px: 12
+  inline_code_scale: 0.92
+  code_block_scale: 0.86
+
+weights:
+  sans_light: 400
+  sans_regular: 400
+  sans_medium: 500
+  sans_bold: 700
+  prose_regular: 400
+  prose_headings: 400
+  prose_bold: 650
+  mono_regular: 400
+  mono_bold: 600
+
+features:
+  numerals: tabular
+  mono_ligatures: false

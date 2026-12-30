@@ -26,6 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
+``fonts``      Curated cached fontsets (``kpress``, ``public``, ``hanken``, ``hyperlegible``, ``noto``, ``plex``)   warning
+               fontset YAML under ``fonts/installed/``; browsing falls back to
+               system fonts when uncached or offline
 ``event_log``  This environment's event-log policy, saved storage, and what a    warning
                server leaves out; an environment that turns it off, or a state
                directory that cannot hold it, is a warning
@@ -992,6 +995,132 @@ def cache_check(*, app_path: str | None = None) -> Check:
     )
 
 
+def _font_size_text(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def fonts_check() -> Check:
+    """Curated fontset cache health (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`) and edited YAML validity.
+
+    Worst state is ``warning``: offline or uncached setups never fail ``metab doctor``,
+    because Metabrowser falls back cleanly to platform system fonts until ``metab font
+    pull --all`` runs. Never opens a network connection.
+    """
+
+    from metabrowser.fonts import FontsetRegistry, font_cache_root
+    from metabrowser.home import StorageDirectoryError, application_cache
+
+    heading = "Fonts"
+    try:
+        cache_dir = application_cache()
+    except StorageDirectoryError as exc:
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"the cache directory, which holds local fonts, does not resolve: {exc}",
+        )
+
+    fonts_root = font_cache_root(cache_dir)
+    registry = FontsetRegistry(cache_root=cache_dir)
+    entries = registry.list_entries()
+    details: list[tuple[str, str]] = [("directory", _shown(fonts_root))]
+    for entry in entries:
+        if entry.status == "system":
+            details.append((entry.id, "system (zero network)"))
+        elif entry.status == "cached":
+            suffix = ", edited" if entry.edited else ""
+            details.append((entry.id, f"cached ({_font_size_text(entry.cached_bytes)}{suffix})"))
+        elif entry.status == "stale":
+            details.append((entry.id, "stale (font URLs changed since last pull)"))
+        elif entry.status == "invalid":
+            reason = entry.errors[0] if entry.errors else "validation failed"
+            details.append((entry.id, f"invalid: {reason}"))
+        else:
+            details.append((entry.id, "not cached"))
+
+    invalid = [entry for entry in entries if entry.status == "invalid"]
+    if invalid:
+        names = ", ".join(entry.id for entry in invalid)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"{len(invalid)} edited fontset(s) have validation errors ({names}); "
+            "using built-in fallback until fixed or reset",
+            tuple(details),
+            Remedy(
+                "Validate the edited YAML or reset to built-in defaults:",
+                command=f"metab font validate {invalid[0].id}",
+            ),
+        )
+
+    stale = [entry for entry in entries if entry.status == "stale"]
+    if stale:
+        names = ", ".join(entry.id for entry in stale)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"fontset cache is stale after URL edits ({names}); re-pull to refresh blobs",
+            tuple(details),
+            Remedy(
+                "Refresh cached font blobs for edited fontsets:",
+                command="metab font pull --all",
+            ),
+        )
+
+    missing_custom = [
+        entry for entry in entries if not entry.builtin and entry.status == "not_cached"
+    ]
+    if missing_custom:
+        names = ", ".join(entry.id for entry in missing_custom)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"custom fontset(s) are not yet cached locally ({names})",
+            tuple(details),
+            Remedy(
+                "Download fontsets into the local cache:",
+                command="metab font pull --all",
+            ),
+        )
+
+    cached_builtins = [entry.id for entry in entries if entry.builtin and entry.status == "cached"]
+    uncached_builtins = [
+        entry.id for entry in entries if entry.builtin and entry.status == "not_cached"
+    ]
+    if not uncached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"curated fontsets are cached locally ({', '.join(cached_builtins)})",
+            tuple(details),
+        )
+    if cached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"cached locally: {', '.join(cached_builtins)}; "
+            f"pull {', '.join(uncached_builtins)} any time with metab font pull --all",
+            tuple(details),
+        )
+    return Check(
+        "fonts",
+        heading,
+        "ok",
+        "no cached fontsets yet; run metab font pull --all to cache curated fontsets locally",
+        tuple(details),
+    )
+
+
 def event_log_check() -> Check:
     """The event log: what this environment's policy allows and what saved storage exists.
 
@@ -1173,6 +1302,7 @@ def doctor_checks(
         git_check(),
         config,
         cache_check(app_path=app_path),
+        fonts_check(),
         event_log_check(),
     )
 
@@ -1192,6 +1322,7 @@ __all__ = [
     "declares_this_project",
     "doctor_checks",
     "event_log_check",
+    "fonts_check",
     "meets_release",
     "metab_check",
     "metab_install",
