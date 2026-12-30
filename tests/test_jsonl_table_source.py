@@ -1,0 +1,852 @@
+"""The generic JSONL / NDJSON table source through ``/api/plugin/table/*`` and ``/api/file``.
+
+Covers ``.jsonl``, ``.ndjson``, compressed ``.jsonl.gz`` / ``.ndjson.gz``, Git pins,
+type inference (including homogeneous scalar lists), sorting, filtering, search,
+malformed and non-object lines, bounds, cache invalidation, and non-hijacking of
+``agent-log`` and ``event-log`` files.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+import os
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from metabrowser import server
+from metabrowser.builtin_plugins.unknown_jsonl import source as jsonl_source
+from metabrowser.git.tree_source import GitPath
+from metabrowser.plugin_loader.manifest import PLUGIN_SDK_VERSION, PluginManifest
+from metabrowser.plugin_loader.static_assets import build_plugin_routes
+from metabrowser.table_source import (
+    TABLE_CARD_MAX_FIELDS,
+    TABLE_CELL_PREVIEW_CHARS,
+    TABLE_TOKEN_MAX_CHARS,
+    Budget,
+)
+from tests.git_pin_harness import fast_import_store, pinned_client
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+AGENT_FIXTURES = Path(__file__).parent / "fixtures" / "agent-logs"
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    server._set_root_dir(tmp_path)
+    jsonl_source.JSONL_CACHE.clear()
+    table = [plugin for plugin in server._LOADED_PLUGINS if plugin.name == "table"]
+    with TestClient(Starlette(routes=build_plugin_routes(table))) as test_client:
+        yield test_client
+    jsonl_source.JSONL_CACHE.clear()
+
+
+Param = str | list[str]
+
+
+def _get(client: TestClient, route: str, path: str, **params: Param) -> tuple[int, dict[str, Any]]:
+    response = client.get(f"/api/plugin/table/{route}", params={"path": path, **params})
+    return response.status_code, response.json()
+
+
+def _ok(client: TestClient, route: str, path: str, **params: Param) -> dict[str, Any]:
+    status, body = _get(client, route, path, **params)
+    assert status == 200, body
+    return body
+
+
+def _rows(client: TestClient, path: str, **params: Param) -> dict[str, Any]:
+    return _ok(client, "rows", path, **params)
+
+
+def _cells(body: dict[str, Any]) -> list[dict[str, Any]]:
+    return [row["cells"] for row in body["rows"]]
+
+
+def _keys(body: dict[str, Any]) -> list[str]:
+    return [row["key"] for row in body["rows"]]
+
+
+def _api_file(path: str) -> dict[str, Any]:
+    class _Query:
+        def __init__(self, params: dict[str, str]) -> None:
+            self._params = params
+
+        def get(self, key: str, default: str = "") -> str:
+            return self._params.get(key, default)
+
+    request = Mock(spec=["query_params", "headers"])
+    request.query_params = _Query({"path": path})
+    request.headers = {}
+    response = asyncio.run(server.api_file(request))
+    return json.loads(bytes(response.body))
+
+
+# ── Manifest & classification parity (.jsonl / .ndjson / .gz) ──
+
+
+def test_manifest_allows_core_unknown_jsonl_table_source_without_offer() -> None:
+    manifest = PluginManifest.model_validate(
+        {
+            "plugin": {
+                "name": "custom-jsonl",
+                "sdk_version": PLUGIN_SDK_VERSION,
+                "requires": ["table"],
+            },
+            "table_source": [{"kind": "unknown-jsonl", "adapter": "m:a"}],
+        }
+    )
+    assert manifest.validate_consistency() == []
+
+    with_offer = PluginManifest.model_validate(
+        {
+            "plugin": {
+                "name": "custom-jsonl",
+                "sdk_version": PLUGIN_SDK_VERSION,
+                "requires": ["table"],
+            },
+            "table_source": [{"kind": "unknown-jsonl", "adapter": "m:a", "offer": "m:o"}],
+        }
+    )
+    assert any("only a folder table source" in p for p in with_offer.validate_consistency())
+
+
+@pytest.mark.parametrize("name", ["sample.jsonl", "sample.ndjson"])
+def test_jsonl_and_ndjson_expose_log_table_and_raw_views(tmp_path: Path, name: str) -> None:
+    server._set_root_dir(tmp_path)
+    (tmp_path / name).write_text('{"id": 1, "msg": "ok"}\n', encoding="utf-8")
+    result = _api_file(name)
+    assert result["type"] == "jsonl"
+    assert result["kind"] == "unknown-jsonl"
+    assert [(v["id"], v.get("key"), bool(v.get("default"))) for v in result["views"]] == [
+        ("log", "v", True),
+        ("table", "a", False),
+        ("raw", "s", False),
+    ]
+    table_view = next(v for v in result["views"] if v["id"] == "table")
+    assert table_view["container_class"] == "content-body table-view-host"
+    assert table_view["printable"] is True
+    assert table_view["print_profile"] == "table"
+    assert table_view["render_runtime"] == "client"
+
+
+@pytest.mark.parametrize("name", ["data.jsonl", "data.ndjson", "data.jsonl.gz", "data.ndjson.gz"])
+def test_jsonl_ndjson_and_gzipped_streams_open_as_single_keyless_table(
+    client: TestClient, tmp_path: Path, name: str
+) -> None:
+    payload = b'{"name":"Ada","score":10}\n{"name":"Bob","score":20}\n'
+    target = tmp_path / name
+    target.write_bytes(gzip.compress(payload) if name.endswith(".gz") else payload)
+
+    tables = _ok(client, "tables", name)
+    assert tables["tables"] == [
+        {
+            "id": "",
+            "label": name,
+            "group": "tables",
+            "keyed": False,
+            "estimate": None,
+            "path": name,
+        }
+    ]
+    rows = _rows(client, name)
+    assert _keys(rows) == ["@1", "@2"]
+    assert _cells(rows) == [{"name": "Ada", "score": 10}, {"name": "Bob", "score": 20}]
+
+
+def test_agent_log_and_event_log_files_are_not_hijacked(client: TestClient, tmp_path: Path) -> None:
+    claude = tmp_path / "claude-session.jsonl"
+    claude.write_text((AGENT_FIXTURES / "claude-transcript.jsonl").read_text(encoding="utf-8"))
+    codex = tmp_path / "codex-rollout.jsonl"
+    codex.write_text((AGENT_FIXTURES / "codex-rollout.jsonl").read_text(encoding="utf-8"))
+    event_log = tmp_path / "events-20260101T000000Z-p123-001.jsonl"
+    event_log.write_text(
+        '{"ts":"2026-01-01T00:00:00Z","kind":"http.request","duration_ms":12}\n',
+        encoding="utf-8",
+    )
+
+    assert _api_file("claude-session.jsonl")["kind"] == "agent-log"
+    assert _api_file("codex-rollout.jsonl")["kind"] == "agent-log"
+    assert _api_file("events-20260101T000000Z-p123-001.jsonl")["kind"] == "event-log"
+
+    for filename, expected_kind in (
+        ("claude-session.jsonl", "agent-log"),
+        ("codex-rollout.jsonl", "agent-log"),
+        ("events-20260101T000000Z-p123-001.jsonl", "event-log"),
+    ):
+        status, body = _get(client, "schema", filename)
+        assert (status, body["code"], body["kind"]) == (404, "not_a_table_source", expected_kind)
+
+
+# ── Type inference, scalar lists, special values ──────────────
+
+
+def test_type_inference_covers_scalars_dates_lists_json_and_unknown(
+    client: TestClient, tmp_path: Path
+) -> None:
+    lines = [
+        {
+            "i": 1,
+            "r": 1,
+            "b": True,
+            "d": "2024-01-02",
+            "dt": "2024-01-02T09:00:00Z",
+            "s": "hello",
+            "tags": ["math", "engines"],
+            "nums": [1, 2, 3],
+            "mixed_list": ["a", 1],
+            "nested_list": [{"k": 1}],
+            "empty_list": [],
+            "meta": {"born": 1815},
+            "mixed": 42,
+            "only_null": None,
+        },
+        {
+            "i": 2,
+            "r": 2.5,
+            "b": False,
+            "d": "2024-02-03",
+            "dt": "2024-02-03 10:30:00",
+            "s": "world",
+            "tags": ["code"],
+            "nums": [4, None],
+            "mixed_list": [2],
+            "nested_list": [],
+            "empty_list": [],
+            "meta": None,
+            "mixed": "forty-two",
+            "only_null": None,
+        },
+    ]
+    (tmp_path / "types.jsonl").write_text(
+        "\n".join(json.dumps(item) for item in lines) + "\n", encoding="utf-8"
+    )
+    schema = _ok(client, "schema", "types.jsonl")
+    by_name = {f["name"]: f for f in schema["fields"]}
+
+    assert (by_name["i"]["type"], by_name["i"]["numeric"], by_name["i"]["sortable"]) == (
+        "integer",
+        True,
+        True,
+    )
+    assert (by_name["r"]["type"], by_name["r"]["numeric"], by_name["r"]["sortable"]) == (
+        "real",
+        True,
+        True,
+    )
+    assert (by_name["b"]["type"], by_name["b"]["numeric"], by_name["b"]["sortable"]) == (
+        "boolean",
+        False,
+        True,
+    )
+    assert by_name["d"]["type"] == "date" and by_name["d"]["sort_note"] is not None
+    assert by_name["dt"]["type"] == "datetime" and by_name["dt"]["sort_note"] is not None
+    assert by_name["s"]["type"] == "text"
+    # Homogeneous scalar lists infer list=True with element type, filterable, unsortable, non-numeric.
+    assert (
+        by_name["tags"]["type"],
+        by_name["tags"]["list"],
+        by_name["tags"]["sortable"],
+        by_name["tags"]["filterable"],
+        by_name["tags"]["numeric"],
+    ) == ("text", True, False, True, False)
+    assert (
+        by_name["nums"]["type"],
+        by_name["nums"]["list"],
+        by_name["nums"]["sortable"],
+        by_name["nums"]["filterable"],
+        by_name["nums"]["numeric"],
+    ) == ("integer", True, False, True, False)
+    # Heterogeneous, nested-object, and empty-only lists remain json.
+    assert (by_name["mixed_list"]["type"], by_name["mixed_list"]["list"]) == ("json", False)
+    assert (by_name["nested_list"]["type"], by_name["nested_list"]["list"]) == ("json", False)
+    assert (by_name["empty_list"]["type"], by_name["empty_list"]["list"]) == ("json", False)
+    assert (by_name["meta"]["type"], by_name["meta"]["sortable"]) == ("json", False)
+    assert (by_name["mixed"]["type"], by_name["mixed"]["sortable"]) == ("unknown", True)
+    assert by_name["only_null"]["type"] == "text"
+
+    rows = _rows(client, "types.jsonl")
+    first = rows["rows"][0]["cells"]
+    assert first["tags"] == ["math", "engines"]
+    assert first["nums"] == [1, 2, 3]
+    assert first["meta"] == {"json": {"born": 1815}}
+    assert first["mixed_list"] == {"json": ["a", 1]}
+
+
+def test_bom_blank_lines_empty_file_and_duplicate_or_empty_keys(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "empty.jsonl").write_text("   \n\n", encoding="utf-8")
+    empty = _rows(client, "empty.jsonl")
+    assert (empty["columns"], empty["rows"], empty["count"], empty["complete"]) == (
+        [],
+        [],
+        0,
+        True,
+    )
+
+    (tmp_path / "bom.ndjson").write_bytes(
+        b'\xef\xbb\xbf\n{"": "first", "field_1": "clash"}\n\n{"": "second"}\n'
+    )
+    body = _rows(client, "bom.ndjson")
+    assert body["columns"] == ["field_1", "field_1_2"]
+    assert _cells(body) == [
+        {"field_1": "first", "field_1_2": "clash"},
+        {"field_1": "second"},
+    ]
+
+
+def test_contradictions_past_sample_big_ints_infinities_nan_and_surrogates(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jsonl_source, "JSONL_TYPE_SAMPLE_ROWS", 2)
+    raw = "\n".join(
+        [
+            '{"n": 1, "r": 1.5, "tags": ["a"], "s": "ok"}',
+            '{"n": 2, "r": 2.5, "tags": ["b"], "s": "ok2"}',
+            '{"n": "oops", "r": NaN, "tags": [1, 2], "s": "\\uD800bad"}',
+            '{"n": 99999999999999999999, "r": Infinity, "tags": "notalist", "s": "fin"}',
+            '{"n": 3, "r": -Infinity, "tags": [], "s": "neg"}',
+        ]
+    )
+    (tmp_path / "edge.jsonl").write_text(raw + "\n", encoding="utf-8")
+
+    rows = _rows(client, "edge.jsonl")
+    assert _cells(rows)[2] == {
+        "n": {"value": "oops", "stored": "text"},
+        "r": {"real": "nan"},
+        "tags": {"value": {"json": [1, 2]}, "stored": "json"},
+        "s": {"text": "\ufffdbad", "invalid_utf8": True},
+    }
+    assert _cells(rows)[3] == {
+        "n": {"int": "99999999999999999999"},
+        "r": {"real": "inf"},
+        "tags": {"value": "notalist", "stored": "text"},
+        "s": "fin",
+    }
+    # NaN is treated as null for null/contains/search/sort, while +/-Infinity sort at extremes.
+    assert _keys(_rows(client, "edge.jsonl", **{"f.r": "null"})) == ["@3"]
+    assert _keys(_rows(client, "edge.jsonl", **{"f.r": "contains:"})) == ["@1", "@2", "@4", "@5"]
+    assert _keys(_rows(client, "edge.jsonl", q="NaN")) == []
+    assert _keys(_rows(client, "edge.jsonl", sort="r")) == ["@3", "@5", "@1", "@2", "@4"]
+
+
+# ── Sorting, cursor paging, filtering, search, records, cards ─
+
+
+def test_sort_cursor_paging_filters_and_search(client: TestClient, tmp_path: Path) -> None:
+    records = [
+        {"name": "Ada", "age": 36, "score": 1.5, "tags": ["math", "engines"], "meta": {"k": "m1"}},
+        {"name": "Bob", "age": None, "score": 2.25, "tags": [], "meta": {"k": "m2"}},
+        {"name": "Cy", "age": 29, "score": 3.0, "tags": ["ops"], "meta": {"k": "m3"}},
+        {"name": "Dee", "age": 36, "score": 0.5},
+    ]
+    (tmp_path / "people.ndjson").write_text(
+        "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8"
+    )
+
+    # Nulls first ascending, last descending, positional tie-breaking.
+    assert _keys(_rows(client, "people.ndjson", sort="age")) == ["@2", "@3", "@1", "@4"]
+    assert _keys(_rows(client, "people.ndjson", sort="age", order="desc")) == [
+        "@4",
+        "@1",
+        "@3",
+        "@2",
+    ]
+
+    # Cursor paging across every row without gaps or duplicates.
+    for sort in (None, "age", "name"):
+        for order in ("asc", "desc"):
+            params: dict[str, Param] = {"order": order, **({"sort": sort} if sort else {})}
+            expected = _keys(_rows(client, "people.ndjson", **params))
+            seen: list[str] = []
+            after: str | None = None
+            while True:
+                page = _rows(
+                    client,
+                    "people.ndjson",
+                    limit="2",
+                    **params,
+                    **({"after": after} if after else {}),
+                )
+                seen.extend(_keys(page))
+                after = page["next_after"]
+                if after is None:
+                    break
+            assert seen == expected
+
+    # Filters: typed comparisons, NULL exclusion on contains:, scalar list contains:, bad sort.
+    assert _keys(_rows(client, "people.ndjson", **{"f.age": "ge:36"})) == ["@1", "@4"]
+    assert _keys(_rows(client, "people.ndjson", **{"f.age": "null"})) == ["@2"]
+    assert _keys(_rows(client, "people.ndjson", **{"f.age": "contains:"})) == ["@1", "@3", "@4"]
+    assert _keys(_rows(client, "people.ndjson", **{"f.tags": "contains:engines"})) == ["@1"]
+    # Empty contains on list includes present [] and excludes absent row @4.
+    assert _keys(_rows(client, "people.ndjson", **{"f.tags": "contains:"})) == ["@1", "@2", "@3"]
+    assert _keys(_rows(client, "people.ndjson", **{"f.meta": "contains:m2"})) == ["@2"]
+
+    status, bad_sort = _get(client, "rows", "people.ndjson", sort="tags")
+    assert (status, bad_sort["code"]) == (400, "bad_query")
+    status, bad_filter = _get(client, "rows", "people.ndjson", **{"f.age": "gt:notanint"})
+    assert (status, bad_filter["code"]) == (400, "bad_query")
+
+    # Multi-type q search includes scalar list fields and excludes json fields.
+    found = _rows(client, "people.ndjson", q="ENGINES")
+    assert _keys(found) == ["@1"]
+    assert found["searched"] == ["name", "age", "score", "tags"]
+    assert _keys(_rows(client, "people.ndjson", q="2.25")) == ["@2"]
+    assert _keys(_rows(client, "people.ndjson", q="m2")) == []
+
+
+def test_long_preview_record_card_and_positional_cursor(client: TestClient, tmp_path: Path) -> None:
+    long_text = "x" * (TABLE_CELL_PREVIEW_CHARS + 25)
+    long_sort = "z" * TABLE_TOKEN_MAX_CHARS
+    fields = {f"c{n}": f"v{n}" for n in range(TABLE_CARD_MAX_FIELDS + 4)}
+    fields["c0"] = long_sort + "a"
+    fields["big"] = long_text
+    row2 = {**fields, "c0": long_sort + "b", "big": "short"}
+    (tmp_path / "wide.jsonl").write_text(
+        json.dumps(fields) + "\n" + json.dumps(row2) + "\n", encoding="utf-8"
+    )
+
+    page = _rows(client, "wide.jsonl", sort="c0", limit="1")
+    assert page["rows"][0]["cells"]["big"] == {
+        "text": "x" * TABLE_CELL_PREVIEW_CHARS,
+        "length": len(long_text),
+    }
+    assert page["next_after"] == f"@1.{page['generation']}"
+    page2 = _rows(client, "wide.jsonl", sort="c0", limit="1", after=page["next_after"])
+    assert _keys(page2) == ["@2"]
+
+    record = _ok(client, "record", "wide.jsonl", key="@1", generation=page["generation"])
+    assert record["positional"] is True
+    assert record["generation_moved"] is False
+    assert record["cells"]["big"] == long_text
+    assert "diagnostics" not in record
+
+    card = _ok(client, "card", "wide.jsonl", key="@2")
+    assert len(card["cells"]) == TABLE_CARD_MAX_FIELDS
+
+
+# ── Malformed and non-object lines ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("content", "detail_hint"),
+    [
+        ("not json at all\nstill broken\n", "invalid JSON"),
+        ("1\n2\n3\n", "a number"),
+        ('["a", "b"]\n[1, 2]\n', "a list"),
+        ('"just a string"\nnull\ntrue\n', "text"),
+    ],
+)
+def test_file_with_no_json_objects_is_refused_and_cached(
+    client: TestClient, tmp_path: Path, content: str, detail_hint: str
+) -> None:
+    (tmp_path / "bad.jsonl").write_text(content, encoding="utf-8")
+    status, body = _get(client, "schema", "bad.jsonl")
+    assert status == 422
+    assert body["code"] == "source_unreadable"
+    assert body["error"] == "This JSONL file does not hold JSON objects to show as a table."
+    assert detail_hint in body["detail"]
+    # Refusal is cached per generation.
+    cached_keys = jsonl_source.JSONL_CACHE.keys()
+    assert "bad.jsonl" in cached_keys
+    status2, body2 = _get(client, "rows", "bad.jsonl")
+    assert (status2, body2["code"], body2["error"]) == (status, body["code"], body["error"])
+
+
+def test_mixed_valid_and_bad_lines_are_preserved_honestly(
+    client: TestClient, tmp_path: Path
+) -> None:
+    # Clean file has zero synthetic diagnostic columns.
+    (tmp_path / "clean.jsonl").write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
+    assert _rows(client, "clean.jsonl")["columns"] == ["a"]
+
+    # Mixed file preserves every non-blank line at its exact position with diagnostics.
+    mixed_bytes = (
+        b'{"name": "Ada", "n": 1}\n'
+        b"{broken json\n"
+        b"[1, 2, 3]\n"
+        b'{"name": "Bob", "n": 2}\n'
+        b'{"name": "\xff"}\n'
+    )
+    (tmp_path / "mixed.jsonl").write_bytes(mixed_bytes)
+    body = _rows(client, "mixed.jsonl")
+    assert body["columns"] == ["name", "n", "$parse_error", "$raw"]
+    assert _keys(body) == ["@1", "@2", "@3", "@4", "@5"]
+    cells = _cells(body)
+    assert cells[0] == {"name": "Ada", "n": 1}
+    assert cells[3] == {"name": "Bob", "n": 2}
+    assert set(cells[1]) == {"$parse_error", "$raw"}
+    assert "invalid JSON" in cells[1]["$parse_error"]
+    assert cells[1]["$raw"] == "{broken json"
+    assert set(cells[2]) == {"$parse_error", "$raw"}
+    assert "got a list" in cells[2]["$parse_error"]
+    assert cells[2]["$raw"] == "[1, 2, 3]"
+    assert set(cells[4]) == {"$parse_error", "$raw"}
+    assert "invalid UTF-8" in cells[4]["$parse_error"]
+
+    # Users can filter straight to broken lines.
+    broken = _rows(client, "mixed.jsonl", **{"f.$parse_error": "notnull"})
+    assert _keys(broken) == ["@2", "@3", "@5"]
+
+    # Record view attaches row diagnostics for bad lines and omits them for clean lines.
+    rec_ok = _ok(client, "record", "mixed.jsonl", key="@1")
+    assert "diagnostics" not in rec_ok
+    rec_bad = _ok(client, "record", "mixed.jsonl", key="@2")
+    assert len(rec_bad["diagnostics"]) == 1
+    assert rec_bad["diagnostics"][0].startswith("Line 2: invalid JSON")
+    assert rec_bad["cells"]["$raw"] == "{broken json"
+
+    # Card on a bad line carries a readable diagnostic label instead of None.
+    card_bad = _ok(client, "card", "mixed.jsonl", key="@3")
+    assert isinstance(card_bad["label"], str) and "Line 3:" in card_bad["label"]
+
+
+def test_synthetic_diagnostic_columns_avoid_name_collisions(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "collide.jsonl").write_text(
+        '{"$parse_error": "user-val", "$raw": "user-raw"}\nnot-json\n',
+        encoding="utf-8",
+    )
+    body = _rows(client, "collide.jsonl")
+    assert body["columns"] == ["$parse_error", "$raw", "$parse_error_2", "$raw_2"]
+    assert _cells(body)[0] == {"$parse_error": "user-val", "$raw": "user-raw"}
+    assert set(_cells(body)[1]) == {"$parse_error_2", "$raw_2"}
+
+
+# ── Truncation caps, cache invalidation, budgets ──────────────
+
+
+def test_byte_cap_drops_incomplete_trailing_line_and_marks_truncated(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = '{"n":1}\n{"n":2}\n{"n":3}\n{"n":4}\n'
+    # Cut mid-way through the 3rd line.
+    monkeypatch.setattr(jsonl_source, "JSONL_PARSE_MAX_BYTES", 20)
+    (tmp_path / "cut.jsonl").write_text(content, encoding="utf-8")
+    body = _rows(client, "cut.jsonl")
+    assert _cells(body) == [{"n": 1}, {"n": 2}]
+    assert (body["complete"], body["truncated"], body["reason"]) == (
+        False,
+        True,
+        "source_truncated",
+    )
+    assert (body["count"], body["count_complete"]) == (2, False)
+
+    # Cut cleanly right on a newline boundary after line 2: keeps line 2, still marks truncated.
+    monkeypatch.setattr(jsonl_source, "JSONL_PARSE_MAX_BYTES", 16)
+    (tmp_path / "exact.jsonl").write_text(content, encoding="utf-8")
+    exact = _rows(client, "exact.jsonl")
+    assert _cells(exact) == [{"n": 1}, {"n": 2}]
+    assert (exact["complete"], exact["truncated"], exact["count_complete"]) == (False, True, False)
+
+    # First line alone exceeds the byte cap: refuses honestly.
+    monkeypatch.setattr(jsonl_source, "JSONL_PARSE_MAX_BYTES", 10)
+    (tmp_path / "huge_line.jsonl").write_text('{"long":"' + "a" * 50 + '"}\n', encoding="utf-8")
+    status, err = _get(client, "schema", "huge_line.jsonl")
+    assert status == 422 and err["code"] == "source_unreadable"
+
+
+@pytest.mark.parametrize(
+    ("bound", "value", "expected_rows"),
+    [
+        ("JSONL_MAX_ROWS", 3, 3),
+        ("JSONL_MAX_CELLS", 6, 3),
+    ],
+)
+def test_row_and_cell_caps_truncate_cleanly(
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bound: str,
+    value: int,
+    expected_rows: int,
+) -> None:
+    monkeypatch.setattr(jsonl_source, bound, value)
+    (tmp_path / "caps.jsonl").write_text(
+        "\n".join(json.dumps({"a": n, "b": n * 10}) for n in range(1, 7)) + "\n",
+        encoding="utf-8",
+    )
+    body = _rows(client, "caps.jsonl")
+    assert len(body["rows"]) == expected_rows
+    assert (body["complete"], body["truncated"], body["reason"], body["count_complete"]) == (
+        False,
+        True,
+        "source_truncated",
+        False,
+    )
+
+
+def test_field_cap_truncates_schema_while_keeping_exact_row_count(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jsonl_source, "JSONL_MAX_FIELDS", 3)
+    (tmp_path / "wide.jsonl").write_text(
+        '{"a":1,"b":2,"c":3,"d":4}\n{"a":5,"b":6,"e":7}\n', encoding="utf-8"
+    )
+    body = _rows(client, "wide.jsonl")
+    assert body["columns"] == ["a", "b", "c"]
+    assert (body["complete"], body["truncated"], body["reason"]) == (
+        False,
+        True,
+        "source_truncated",
+    )
+    assert (body["count"], body["count_complete"]) == (2, True)
+
+
+def test_cache_eviction_generation_refresh_and_root_switch_clearing(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jsonl_source, "JSONL_CACHE_MAX_ENTRIES", 2)
+    for i in range(4):
+        (tmp_path / f"f{i}.jsonl").write_text(f'{{"n": {i}}}\n', encoding="utf-8")
+        _rows(client, f"f{i}.jsonl")
+    cached_keys = jsonl_source.JSONL_CACHE.keys()
+    assert len(cached_keys) == 2
+    assert "f0.jsonl" not in cached_keys
+
+    # Modifying a file advances its generation and re-parses.
+    target = tmp_path / "f3.jsonl"
+    before = _ok(client, "record", "f3.jsonl", key="@1")
+    target.write_text('{"n": 999}\n', encoding="utf-8")
+    stamp = time.time() + 5
+    os.utime(target, (stamp, stamp))
+    after = _ok(client, "record", "f3.jsonl", key="@1", generation=before["generation"])
+    assert (after["generation_moved"], after["cells"]) == (True, {"n": 999})
+
+    # Root switch clears the cache.
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert jsonl_source.JSONL_CACHE.keys() == []
+
+
+def test_exhausted_budget_returns_partial_scan_and_refuses_unbuilt_sort(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = 3 * jsonl_source.JSONL_BUDGET_CHECK_ROWS
+    (tmp_path / "nums.jsonl").write_text(
+        "\n".join(json.dumps({"n": i}) for i in range(rows)) + "\n", encoding="utf-8"
+    )
+    _rows(client, "nums.jsonl")  # prime cache before spending budget
+
+    def spent(cls: type[Budget], seconds: float = 0.0) -> Budget:
+        return Budget(0)
+
+    monkeypatch.setattr(Budget, "start", classmethod(spent))
+    partial = _rows(client, "nums.jsonl", **{"f.n": "ge:0"}, limit="3")
+    assert (partial["complete"], partial["reason"], partial["examined"]) == (
+        False,
+        "budget",
+        jsonl_source.JSONL_BUDGET_CHECK_ROWS,
+    )
+    sort_refused = _rows(client, "nums.jsonl", sort="n", limit="3")
+    assert (sort_refused["rows"], sort_refused["reason"], sort_refused["sort_refused"]) == (
+        [],
+        "sort_budget",
+        "n",
+    )
+
+
+# ── Git pin support ───────────────────────────────────────────
+
+
+def test_git_pin_serves_jsonl_and_ndjson_without_hijacking_agent_logs(tmp_path: Path) -> None:
+    claude_bytes = (AGENT_FIXTURES / "claude-transcript.jsonl").read_bytes()
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b"events.jsonl": b'{"id":2,"name":"Bob"}\n{"id":1,"name":"Ada"}\n',
+            b"metrics.ndjson": b'{"host":"a","ms":12.5}\n{"host":"b","ms":4.0}\n',
+            b"claude.jsonl": claude_bytes,
+        },
+        symlinks={b"alias.ndjson": b"metrics.ndjson", b"escape.jsonl": b"../outside.jsonl"},
+    )
+
+    def wire(name: str) -> str:
+        return GitPath.from_segments(name.encode()).to_wire()
+
+    async def run() -> dict[str, tuple[int, dict[str, Any]]]:
+        jsonl_source.JSONL_CACHE.clear()
+        out: dict[str, tuple[int, dict[str, Any]]] = {}
+        async with pinned_client(store, commit) as (pin_client, _subject):
+            for key, url, params in (
+                (
+                    "jsonl_rows",
+                    "/api/plugin/table/rows",
+                    {"path": wire("events.jsonl"), "sort": "id"},
+                ),
+                (
+                    "ndjson_rows",
+                    "/api/plugin/table/rows",
+                    {"path": wire("metrics.ndjson"), "sort": "ms"},
+                ),
+                ("ndjson_file", "/api/file", {"path": wire("metrics.ndjson")}),
+                ("alias_rows", "/api/plugin/table/rows", {"path": wire("alias.ndjson")}),
+                ("escape", "/api/plugin/table/schema", {"path": wire("escape.jsonl")}),
+                ("claude_table", "/api/plugin/table/schema", {"path": wire("claude.jsonl")}),
+                ("claude_file", "/api/file", {"path": wire("claude.jsonl")}),
+            ):
+                resp = await pin_client.get(url, params=params)
+                out[key] = (resp.status_code, resp.json())
+        jsonl_source.JSONL_CACHE.clear()
+        return out
+
+    answers = asyncio.run(run())
+    assert answers["jsonl_rows"][0] == 200
+    assert _keys(answers["jsonl_rows"][1]) == ["@2", "@1"]
+    assert len(answers["jsonl_rows"][1]["generation"]) == 40
+
+    assert answers["ndjson_rows"][0] == 200
+    assert _cells(answers["ndjson_rows"][1]) == [
+        {"host": "b", "ms": 4.0},
+        {"host": "a", "ms": 12.5},
+    ]
+
+    assert answers["ndjson_file"][0] == 200
+    assert answers["ndjson_file"][1]["type"] == "jsonl"
+    assert answers["ndjson_file"][1]["kind"] == "unknown-jsonl"
+    assert [v["id"] for v in answers["ndjson_file"][1]["views"]] == ["log", "table", "raw"]
+
+    assert answers["alias_rows"][0] == 200
+    assert len(answers["alias_rows"][1]["rows"]) == 2
+    assert (answers["escape"][0], answers["escape"][1]["code"]) == (404, "not_found")
+
+    # Agent logs on a pin keep kind=agent-log and are refused by the table routes.
+    assert answers["claude_file"][1]["kind"] == "agent-log"
+    assert (
+        answers["claude_table"][0],
+        answers["claude_table"][1]["code"],
+        answers["claude_table"][1]["kind"],
+    ) == (
+        404,
+        "not_a_table_source",
+        "agent-log",
+    )
+
+
+# ── Browser plugin lazy table view lifecycle ──────────────────
+
+
+def test_unknown_jsonl_browser_table_view_loads_lazily_and_handles_lifecycle() -> None:
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+(async () => {
+  const registry = new Map();
+  const events = [];
+  let resolveTable;
+  const tableReady = new Promise((resolve) => { resolveTable = resolve; });
+  let treeLoads = 0;
+
+  const mb = {
+    registerView(kind, view, spec) {
+      registry.set(`${kind}/${view}`, spec);
+    },
+    plugins: {
+      load(name) {
+        events.push(["load", name]);
+        assert.equal(name, "table");
+        return tableReady;
+      },
+    },
+    loadStructuredTree() {
+      treeLoads += 1;
+      return Promise.resolve({
+        renderInlineTree(mount, value) {
+          events.push(["inlineTree", value]);
+          return { dispose() { events.push(["disposeTree"]); } };
+        },
+      });
+    },
+  };
+
+  const source = fs.readFileSync(
+    path.join(process.argv[1], "src/metabrowser/builtin_plugins/unknown_jsonl/index.js"),
+    "utf8",
+  );
+  vm.runInNewContext(source, { window: { metabrowser: mb }, console });
+
+  // Zero eager loading on plugin registration.
+  assert.deepEqual(events, []);
+  const table = registry.get("unknown-jsonl/table");
+  assert.ok(table, "table view must register");
+
+  // Disposed while plugins.load("table") is in flight: must not mount late.
+  const cancelledContainer = {};
+  const cancelled = table.render(cancelledContainer, { path: "a.jsonl" });
+  table.dispose(cancelledContainer);
+
+  let capturedOpts = null;
+  resolveTable({
+    mountTable(container, opts) {
+      events.push(["mountTable", container, opts.path]);
+      capturedOpts = opts;
+      return {
+        ready: Promise.resolve(),
+        suspend() { events.push(["suspend"]); },
+        resume() { events.push(["resume"]); },
+        dispose() { events.push(["disposeHandle"]); },
+      };
+    },
+  });
+  await cancelled;
+  assert.deepEqual(events, [["load", "table"]]);
+
+  // Normal mount returns handle with suspend/resume/dispose and lazy renderJson.
+  const liveContainer = {};
+  const handle = await table.render(liveContainer, { path: "metrics.ndjson" });
+  assert.ok(handle && typeof handle.suspend === "function" && typeof handle.resume === "function");
+  assert.equal(treeLoads, 0, "structured tree must not load until a JSON cell renders");
+
+  const host = {
+    isConnected: true,
+    ownerDocument: { createElement: () => ({ className: "" }) },
+    replaceChildren() {},
+  };
+  const jsonHandle = capturedOpts.renderJson(host, { nested: true });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(treeLoads, 1);
+  jsonHandle.dispose();
+  handle.suspend();
+  handle.resume();
+  handle.dispose();
+  table.dispose(liveContainer);
+
+  assert.deepEqual(events, [
+    ["load", "table"],
+    ["mountTable", liveContainer, "metrics.ndjson"],
+    ["inlineTree", { nested: true }],
+    ["disposeTree"],
+    ["suspend"],
+    ["resume"],
+    ["disposeHandle"],
+  ]);
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
+"""
+    proc = subprocess.run(
+        ["node", "-e", script, str(REPO_ROOT)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr + proc.stdout

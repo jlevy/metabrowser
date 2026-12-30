@@ -136,6 +136,9 @@ def syntax_language_for_path(path_or_name: str, ext: str = "") -> str:
     )
 
 
+# Logical extensions whose files are line-delimited JSON streams (JSONL / NDJSON).
+JSONL_EXTS: Final[frozenset[str]] = frozenset({".jsonl", ".ndjson"})
+
 # Extensions the browser opens as text in the detail pane regardless of size.
 # Files outside this set still render as text when bounded content sniffing
 # identifies them as text.

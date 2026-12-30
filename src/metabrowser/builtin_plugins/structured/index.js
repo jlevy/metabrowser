@@ -157,6 +157,11 @@ export function renderRecordValue(host, value) {
   return renderInlineTree(mount, value, { virtualize: false });
 }
 
+/** @param {string} value */
+function normalizePath(value) {
+  return value.replace(/^\/+|\/+$/g, "");
+}
+
 mb.registerView("structured", "table", {
   /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} ctx */
   async render(container, ctx) {
@@ -170,39 +175,164 @@ mb.registerView("structured", "table", {
       revision = undefined;
       reader = undefined;
     };
-    return mb.mountStructuredNodeTable(
-      container,
-      async (...args) => (await pages()).table(...args),
-      {
-        initialExpansion: "standalone",
-        openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
-        copyRow: async (...args) => (await pages()).copyRow(...args),
-        loadMore: async (...args) => (await pages()).loadMore(...args),
-        async mountRecords(host, createRowCopy) {
-          table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
-          const { mountTable } = await table;
-          return mountTable(host, {
-            path,
-            renderJson: renderRecordValue,
-            onGenerationChange: resetReader,
-            rowAction: createRowCopy
-              ? {
-                  label: "Copy record",
-                  render(_key, position) {
-                    return position === null
-                      ? null
-                      : createRowCopy(`Copy record ${position}`, {
-                          document: 0,
-                          path: [position - 1],
-                          offset: 0,
-                        });
-                  },
-                }
+
+    /** @returns {string | null} */
+    function selectedTable() {
+      const current = mb.navigation?.current?.();
+      if (!current || normalizePath(current.path) !== normalizePath(path)) {
+        return null;
+      }
+      const value = new URLSearchParams(current.query ?? "").get("table");
+      return value ? value : null;
+    }
+
+    /** @param {string} pointer */
+    function tableAddress(pointer) {
+      return { path, query: new URLSearchParams({ table: pointer }).toString() };
+    }
+
+    /** @param {{path: string, query?: string}} target */
+    function openTarget(target) {
+      void mb.navigation
+        .open(target.query ? { path: target.path, query: target.query } : { path: target.path }, {
+          viewId: "table",
+        })
+        .then(() => sync())
+        .catch((err) => {
+          console.warn("structured table navigation failed", err);
+        });
+    }
+
+    /** @type {{ready?: Promise<void>, dispose: () => void, suspend?: () => void, resume?: () => void} | null} */
+    let active = null;
+    /** @type {string | null | undefined} */
+    let currentTable;
+    let mountSeq = 0;
+    let suspended = false;
+    let disposed = false;
+
+    async function sync() {
+      if (disposed || suspended) {
+        return;
+      }
+      const pointer = selectedTable();
+      if (active && pointer === currentTable) {
+        return;
+      }
+      const seq = ++mountSeq;
+      if (pointer !== null) {
+        table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
+        const { mountTable } = await table;
+        if (disposed || suspended || seq !== mountSeq) {
+          return;
+        }
+        active?.dispose();
+        const host = container.ownerDocument.createElement("div");
+        host.className = "table-view-mount";
+        container.replaceChildren(host);
+        currentTable = pointer;
+        active = mountTable(host, {
+          path,
+          table: pointer,
+          catalogAddress: { path },
+          openCollectionAddress: openTarget,
+          renderJson: renderRecordValue,
+          onGenerationChange: resetReader,
+        });
+        await active.ready;
+        return;
+      }
+
+      const mounted = await mb.mountStructuredNodeTable(
+        container,
+        async (...args) => (await pages()).table(...args),
+        {
+          initialExpansion: "standalone",
+          openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
+          copyRow: async (...args) => (await pages()).copyRow(...args),
+          loadMore: async (...args) => (await pages()).loadMore(...args),
+          openRecordTable(pointer) {
+            openTarget(tableAddress(pointer));
+          },
+          recordTableHref:
+            typeof mb.navigation?.href === "function"
+              ? (pointer) => mb.navigation.href(tableAddress(pointer))
               : undefined,
-          });
+          async mountRecords(host, createRowCopy) {
+            table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
+            const { mountTable } = await table;
+            return mountTable(host, {
+              path,
+              renderJson: renderRecordValue,
+              onGenerationChange: resetReader,
+              rowAction: createRowCopy
+                ? {
+                    label: "Copy record",
+                    render(_key, position) {
+                      return position === null
+                        ? null
+                        : createRowCopy(`Copy record ${position}`, {
+                            document: 0,
+                            path: [position - 1],
+                            offset: 0,
+                          });
+                    },
+                  }
+                : undefined,
+            });
+          },
         },
+      );
+      if (disposed || suspended || seq !== mountSeq) {
+        mounted.dispose();
+        return;
+      }
+      active?.dispose();
+      currentTable = null;
+      active = mounted;
+      await mounted.ready;
+    }
+
+    const onPopState = () => {
+      if (!disposed && !suspended) {
+        void sync();
+      }
+    };
+    window.addEventListener?.("popstate", onPopState);
+    const initialReady = sync();
+    await initialReady;
+    return {
+      ready: initialReady,
+      suspend() {
+        if (suspended || disposed) {
+          return;
+        }
+        suspended = true;
+        mountSeq += 1;
+        window.removeEventListener?.("popstate", onPopState);
+        active?.suspend?.();
       },
-    );
+      resume() {
+        if (!suspended || disposed) {
+          return;
+        }
+        suspended = false;
+        window.addEventListener?.("popstate", onPopState);
+        active?.resume?.();
+        void sync();
+      },
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        suspended = false;
+        mountSeq += 1;
+        window.removeEventListener?.("popstate", onPopState);
+        active?.dispose();
+        active = null;
+      },
+    };
   },
 });
 

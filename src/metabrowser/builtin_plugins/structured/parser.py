@@ -20,12 +20,14 @@ import os
 import re
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 from cachetools import LRUCache
 
+from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
+from metabrowser.frontmatter_yaml import YAML_MAX_DEPTH, json_safe_scalar
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.source import SubjectNotOpenError, get_source_session
 from metabrowser.structured_text import collapse_yaml_documents, decode_text
@@ -43,6 +45,24 @@ STRUCTURED_PARSE_MAX_BYTES = int(os.environ.get("STRUCTURED_PARSE_MAX_BYTES", st
 # composed, measured and constructed in 1.48 s on 2026-11-28 (Python 3.14).
 # The legacy grid reads the whole list to sort it; this bounds that initial parse.
 STRUCTURED_NATIVE_YAML_MAX_NODES = 65_536
+# Maximum container nesting depth for parsed JSON/JSONC/YAML trees. Matches
+# frontmatter_yaml.YAML_MAX_DEPTH and structured_nodes.py so deeply nested
+# inputs fail cleanly without exhausting Python's call stack.
+STRUCTURED_MAX_DEPTH: Final = YAML_MAX_DEPTH
+# Maximum node count for parsed JSON/JSONC trees. Accommodates record lists up
+# to RECORDS_MAX_ROWS (500k) + RECORDS_MAX_CELLS (2M) under the 8 MiB byte cap
+# while refusing ultra-dense scalar arrays (up to ~4M nodes in 8 MiB).
+STRUCTURED_JSON_MAX_NODES: Final = 2_500_000
+
+
+class StructuredDepthError(ValueError):
+    """Raised when a structured document nests past STRUCTURED_MAX_DEPTH."""
+
+
+class StructuredBudgetError(ValueError):
+    """Raised when a structured document exceeds a node or JSONC input budget."""
+
+
 # Cache entries are bounded by both count and estimated retained heap. Measured
 # 2026-12-30 with tracemalloc on parse_structured_bytes: a 1,000-row (64 KiB, 5,001
 # nodes) JSON list retained 267 KiB unserialized / 525 KiB serialized (estimated 833 /
@@ -78,38 +98,118 @@ class StructuredPayload:
     # False for a parse made without `pretty_yaml` (`serialize=False`), which
     # `serialize_structured_payload` writes when the Tree view first asks for it.
     serialized: bool = True
+    # True when parsing was refused specifically for exceeding nesting depth.
+    depth_exceeded: bool = False
 
 
-def _count_nodes_and_depth(value: Any, depth: int = 0) -> tuple[int, int]:
-    """Walk the parsed tree once. Returns (node_count, max_depth).
+def _count_nodes_and_depth(
+    value: Any,
+    depth: int = 0,
+    *,
+    max_depth: int | None = None,
+    max_nodes: int | None = None,
+) -> tuple[int, int]:
+    """Walk the parsed tree iteratively. Returns (node_count, max_depth).
 
-    Node count = every container (dict, list) plus every leaf value.
+    Node count = every container (mapping, sequence, set) plus every leaf value.
     Depth = deepest nesting level reached (0 for a single primitive).
+    When *max_depth* or *max_nodes* is provided, raises
+    :class:`StructuredDepthError` or :class:`StructuredBudgetError` as soon as
+    the limit is exceeded.
     """
-    if isinstance(value, dict):
-        if not value:
-            return 1, depth
-        total = 1
-        max_d = depth
-        for v in value.values():
-            n, d = _count_nodes_and_depth(v, depth + 1)
-            total += n
-            if d > max_d:
-                max_d = d
-        return total, max_d
-    if isinstance(value, list):
-        if not value:
-            return 1, depth
-        total = 1
-        max_d = depth
-        for v in value:
-            n, d = _count_nodes_and_depth(v, depth + 1)
-            total += n
-            if d > max_d:
-                max_d = d
-        return total, max_d
-    # Leaf: primitive value.
-    return 1, depth
+    total = 0
+    deepest = depth
+    stack: list[tuple[Any, int]] = [(value, depth)]
+    while stack:
+        current, level = stack.pop()
+        total += 1
+        if level > deepest:
+            deepest = level
+        if max_depth is not None and level > max_depth:
+            raise StructuredDepthError(f"Document nests past {max_depth} levels")
+        if max_nodes is not None and total > max_nodes:
+            raise StructuredBudgetError(f"Document holds more than {max_nodes:,} values")
+        if isinstance(current, Mapping):
+            next_level = level + 1
+            for child in current.values():
+                stack.append((child, next_level))
+        elif isinstance(current, (list, tuple, set, frozenset)):
+            next_level = level + 1
+            for child in current:
+                stack.append((child, next_level))
+    return total, deepest
+
+
+_CONTAINERS = (Mapping, list, tuple, set, frozenset)
+
+
+def _json_safe_key(key: Any) -> str:
+    """Coerce any YAML/JSON mapping key into a valid UTF-8 JSON object key."""
+    if isinstance(key, str):
+        return str(json_safe_scalar(key))
+    if isinstance(key, _CONTAINERS):
+        return json.dumps(json_safe_tree(key), ensure_ascii=False, sort_keys=True)
+    coerced = json_safe_scalar(key)
+    return coerced if isinstance(coerced, str) else json.dumps(coerced)
+
+
+def json_safe_tree(value: Any) -> Any:
+    """Iteratively coerce a parsed Python value into a strictly JSON-safe tree.
+
+    Dates, datetimes, times, binary bytes, sets, non-finite floats, huge
+    integers, lone surrogates, and non-string mapping keys are converted using
+    :func:`~metabrowser.frontmatter_yaml.json_safe_scalar` so Starlette's
+    strict JSON encoder never fails with 500 while cached ``StructuredPayload``
+    objects retain native Python types for ``RecordListSource``.
+    """
+    if not isinstance(value, _CONTAINERS):
+        return json_safe_scalar(value)
+
+    root_holder: list[Any] = [None]
+    sets_to_sort: list[list[Any]] = []
+    # Stack entries: (source_container, target_container, target_slot)
+    stack: list[tuple[Any, Any, Any]] = [(value, root_holder, 0)]
+    while stack:
+        current, parent, slot = stack.pop()
+        if isinstance(current, Mapping):
+            out_map: dict[str, Any] = {}
+            parent[slot] = out_map
+            items = list(current.items())
+            pending_map: list[tuple[Any, str]] = []
+            for raw_key, raw_val in items:
+                safe_key = _json_safe_key(raw_key)
+                if isinstance(raw_val, _CONTAINERS):
+                    out_map[safe_key] = None
+                    pending_map.append((raw_val, safe_key))
+                else:
+                    out_map[safe_key] = json_safe_scalar(raw_val)
+            for child_val, safe_key in reversed(pending_map):
+                stack.append((child_val, out_map, safe_key))
+        elif isinstance(current, (set, frozenset)):
+            members = list(current)
+            out_set: list[Any] = [None] * len(members)
+            parent[slot] = out_set
+            sets_to_sort.append(out_set)
+            for idx in range(len(members) - 1, -1, -1):
+                member = members[idx]
+                if isinstance(member, _CONTAINERS):
+                    stack.append((member, out_set, idx))
+                else:
+                    out_set[idx] = json_safe_scalar(member)
+        else:
+            seq = list(current)
+            out_list: list[Any] = [None] * len(seq)
+            parent[slot] = out_list
+            for idx in range(len(seq) - 1, -1, -1):
+                item = seq[idx]
+                if isinstance(item, _CONTAINERS):
+                    stack.append((item, out_list, idx))
+                else:
+                    out_list[idx] = json_safe_scalar(item)
+
+    for unsorted in reversed(sets_to_sort):
+        unsorted.sort(key=lambda member: json.dumps(member, sort_keys=True, ensure_ascii=False))
+    return root_holder[0]
 
 
 def _serialize_to_yaml(value: Any) -> str:
@@ -155,8 +255,8 @@ def _serialize_to_yaml(value: Any) -> str:
     return re.sub(r"\n{3,}", "\n\n", text)
 
 
-def _parse_text(text: str, ext: str) -> Any:
-    """Parse JSON or YAML text into a JSON-safe Python value.
+def _parse_text(text: str, ext: str, *, source_bytes: int | None = None) -> Any:
+    """Parse JSON or YAML text into a Python value.
 
     Raises whatever the underlying parser raises on malformed input.
     The caller turns that into a ``parse_error`` field rather than a
@@ -165,15 +265,26 @@ def _parse_text(text: str, ext: str) -> Any:
     if ext == ".json":
         try:
             return json.loads(text)
-        except json.JSONDecodeError:
+        except RecursionError as exc:
+            raise StructuredDepthError(f"JSON nests past {STRUCTURED_MAX_DEPTH} levels") from exc
+        except json.JSONDecodeError as exc:
             # JSONC dialect (tsconfig.json, .vscode/*.json, ...): comments
             # and trailing commas. Strict ``json`` stays the fast path for
-            # normal JSON of any size; only files that fail it fall through
-            # to ``json5``, and those are tiny config files, so json5's
-            # pure-Python speed never touches the hot path.
+            # normal JSON of any size; only small files that fail it fall
+            # through to pure-Python ``json5``, bounded by JSONC_MAX_BYTES.
+            byte_len = len(text.encode("utf-8")) if source_bytes is None else source_bytes
+            if byte_len > JSONC_MAX_BYTES:
+                raise StructuredBudgetError(
+                    f"JSONC input exceeds {JSONC_MAX_BYTES:,} byte limit: {exc.msg}"
+                ) from exc
             import json5  # type: ignore[import-not-found]
 
-            return json5.loads(text)
+            try:
+                return json5.loads(text)
+            except RecursionError as exc2:
+                raise StructuredDepthError(
+                    f"JSONC nests past {STRUCTURED_MAX_DEPTH} levels"
+                ) from exc2
     from metabrowser.frontmatter_yaml import (
         FRONTMATTER_MAX_EXPANDED_SIZE,
         load_bounded_native_yaml_documents,
@@ -324,20 +435,27 @@ def truncated_payload() -> StructuredPayload:
 def _pretty_yaml(parsed: Any, label: str) -> str:
     try:
         return _serialize_to_yaml(parsed)
-    except Exception as exc:
-        # Parsing succeeded but serialization failed — uncommon (the
-        # output is just structured data the YAML serializer should
-        # handle), so log loudly and ship the parsed tree with an
-        # empty pretty_yaml. The client still gets the tree view.
-        LOG.warning("structured: failed to serialize %s to YAML: %s", label, exc, exc_info=True)
-        return ""
+    except Exception:
+        try:
+            return _serialize_to_yaml(json_safe_tree(parsed))
+        except Exception as exc:
+            # Parsing succeeded but serialization failed — uncommon (the
+            # output is just structured data the YAML serializer should
+            # handle), so log loudly and ship the parsed tree with an
+            # empty pretty_yaml. The client still gets the tree view.
+            LOG.warning("structured: failed to serialize %s to YAML: %s", label, exc, exc_info=True)
+            return ""
 
 
 def _payload_from_parsed(
     parsed: Any, *, label: str, source_bytes: int, serialize: bool
 ) -> StructuredPayload:
+    node_count, max_depth = _count_nodes_and_depth(
+        parsed,
+        max_depth=STRUCTURED_MAX_DEPTH,
+        max_nodes=STRUCTURED_JSON_MAX_NODES,
+    )
     pretty_yaml = _pretty_yaml(parsed, label) if serialize else ""
-    node_count, max_depth = _count_nodes_and_depth(parsed)
     return StructuredPayload(
         parsed=parsed,
         pretty_yaml=pretty_yaml,
@@ -370,6 +488,7 @@ def error_payload(exc: Exception) -> StructuredPayload:
         max_depth=0,
         parse_error=f"{type(exc).__name__}: {exc}",
         truncated=False,
+        depth_exceeded=isinstance(exc, (StructuredDepthError, RecursionError)),
     )
 
 
@@ -388,7 +507,9 @@ def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = True) -> 
     if len(data) > STRUCTURED_PARSE_MAX_BYTES:
         return truncated_payload()
     try:
-        parsed = _parse_text(decode_text(data), ext)
+        parsed = _parse_text(decode_text(data), ext, source_bytes=len(data))
+        return _payload_from_parsed(
+            parsed, label="bytes", source_bytes=len(data), serialize=serialize
+        )
     except Exception as exc:
         return error_payload(exc)
-    return _payload_from_parsed(parsed, label="bytes", source_bytes=len(data), serialize=serialize)

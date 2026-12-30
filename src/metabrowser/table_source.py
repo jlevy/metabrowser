@@ -886,7 +886,12 @@ def field_wire(item: TableField) -> dict[str, Any]:
 
 
 def tables_wire(
-    path: str, generation: str, tables: Sequence[TableInfo], *, folder: bool = False
+    path: str,
+    generation: str,
+    tables: Sequence[TableInfo],
+    *,
+    folder: bool = False,
+    query_addressed: bool = False,
 ) -> dict[str, Any]:
     return {
         "type": "table_list",
@@ -899,7 +904,7 @@ def tables_wire(
                 "group": info.group,
                 "keyed": info.keyed,
                 "estimate": info.estimate,
-                "path": path if folder else table_address(path, info.id),
+                "path": path if (folder or query_addressed) else table_address(path, info.id),
             }
             for info in tables
         ],
@@ -1095,12 +1100,15 @@ class OpenedTableSource:
     source: TableSource
     table: str
     folder: bool = False
+    query_addressed: bool = False
 
     @property
     def address(self) -> str:
         """The address the path named: the table's own (:func:`table_address`)."""
 
-        return self.identity if self.folder else table_address(self.identity, self.table)
+        if self.folder or self.query_addressed:
+            return self.identity
+        return table_address(self.identity, self.table)
 
 
 def _open_folder_table_source(
@@ -1179,9 +1187,8 @@ async def open_table_source(
         )
         if folder is not None:
             return folder
-    if selected_table is not None or wait:
-        param = "table" if selected_table is not None else "wait"
-        raise TableQueryError(f"{param} is only accepted for a folder table source", param=param)
+    if wait:
+        raise TableQueryError("wait is only accepted for a folder table source", param="wait")
     table = ""
     ref = await resolve_content(path)
     if ref is None:
@@ -1196,6 +1203,13 @@ async def open_table_source(
         raise TablePathNotFoundError("Not found")
     if declaration is None:
         raise NoTableSourceError(f"files of kind {kind!r} are not tables", kind=kind)
+    is_container = declaration.kind in _REGISTRY.container_kinds
+    if selected_table is not None:
+        if is_container:
+            raise TableQueryError(
+                "table is addressed in the path for this container source", param="table"
+            )
+        table = selected_table
     adapter = load_adapter(declaration)
     handle = TableHandle(
         ref=ref,
@@ -1205,7 +1219,11 @@ async def open_table_source(
         loop=asyncio.get_running_loop(),
     )
     return OpenedTableSource(
-        identity=ref.identity, kind=kind or "", source=adapter(handle), table=table
+        identity=ref.identity,
+        kind=kind or "",
+        source=adapter(handle),
+        table=table,
+        query_addressed=not is_container,
     )
 
 

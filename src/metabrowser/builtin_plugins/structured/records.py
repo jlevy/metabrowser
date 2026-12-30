@@ -158,6 +158,11 @@ RECORDS_TYPE_SAMPLE_ROWS = 1000
 RECORDS_CACHE_MAX_ENTRIES = 8
 RECORDS_CACHE_MAX_BYTES = 256 * 1024 * 1024
 
+# Bounds on discovering envelope-wrapped record lists under a top-level mapping.
+WRAPPED_TABLE_MAX_DEPTH = 2
+WRAPPED_TABLE_MAX_TABLES = 64
+WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
+
 # What a parse holds, as an upper fit over the bench's shapes: `tracemalloc` measured
 # from 3.0 to 19.3 bytes a byte of JSON and 40 to 110 bytes a node (a mapping, a list,
 # or a value), and this estimate came to 1.1 to 3.4 times what it measured, never less.
@@ -555,6 +560,7 @@ class _Records:
     rows_cut: bool
     fields_cut: bool
     parsed_bytes: int
+    table: str = ""
     sort_indexes: dict[str, array[int]] = field(default_factory=dict[str, array[int]])
     lock: threading.Lock = field(default_factory=threading.Lock)
     _schema: TableSchema | None = None
@@ -824,7 +830,100 @@ def _describe(value: Any) -> str:
     return _TOP_LEVEL.get(_value_type(value) or "", "a value")
 
 
-def build_records(payload: StructuredPayload, generation: str) -> _Records:
+def encode_json_pointer(segments: Sequence[str]) -> str:
+    """Encode *segments* as an RFC 6901 JSON Pointer (``~`` -> ``~0``, ``/`` -> ``~1``)."""
+    return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
+
+
+def decode_json_pointer(pointer: str) -> tuple[str, ...] | None:
+    """Decode a non-empty RFC 6901 JSON Pointer into path segments, or None if invalid."""
+    if not pointer or not pointer.startswith("/"):
+        return None
+    parts = pointer[1:].split("/")
+    out: list[str] = []
+    for part in parts:
+        idx = 0
+        chars: list[str] = []
+        while idx < len(part):
+            if part[idx] == "~":
+                if idx + 1 >= len(part) or part[idx + 1] not in ("0", "1"):
+                    return None
+                chars.append("~" if part[idx + 1] == "0" else "/")
+                idx += 2
+            else:
+                chars.append(part[idx])
+                idx += 1
+        out.append("".join(chars))
+    return tuple(out)
+
+
+@dataclass(frozen=True, slots=True)
+class _WrappedTable:
+    pointer: str
+    label: str
+    rows: list[Any]
+
+
+def _is_wrapped_list(value: Any) -> bool:
+    """Whether *value* is a non-empty list whose items are all non-empty mappings."""
+    if not isinstance(value, list) or not value:
+        return False
+    items: list[Any] = value  # pyright: ignore[reportUnknownVariableType]
+    return all(isinstance(item, Mapping) and len(item) >= 1 for item in items)  # pyright: ignore[reportUnknownArgumentType]
+
+
+def _wrapped_label(segments: Sequence[str]) -> str:
+    return " / ".join(_valid_text(seg) if seg else '""' for seg in segments)
+
+
+def discover_wrapped_tables(root: Mapping[Any, Any]) -> tuple[_WrappedTable, ...]:
+    """Discover homogeneous non-empty arrays of mappings nested 1-2 levels under *root*."""
+    found: list[_WrappedTable] = []
+    scanned = 0
+    for key1, child1 in root.items():
+        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+            break
+        scanned += 1
+        if not isinstance(key1, str):
+            continue
+        if _is_wrapped_list(child1):
+            found.append(
+                _WrappedTable(
+                    pointer=encode_json_pointer((key1,)),
+                    label=_wrapped_label((key1,)),
+                    rows=child1,
+                )
+            )
+            continue
+        if isinstance(child1, Mapping):
+            nested: Mapping[Any, Any] = child1  # pyright: ignore[reportUnknownVariableType]
+            for key2, child2 in nested.items():
+                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                    break
+                scanned += 1
+                if not isinstance(key2, str):
+                    continue
+                if _is_wrapped_list(child2):
+                    found.append(
+                        _WrappedTable(
+                            pointer=encode_json_pointer((key1, key2)),
+                            label=_wrapped_label((key1, key2)),
+                            rows=child2,
+                        )
+                    )
+    return tuple(found)
+
+
+def _resolve_wrapped_list(root: Mapping[Any, Any], pointer: str) -> list[Any] | None:
+    if decode_json_pointer(pointer) is None:
+        return None
+    for entry in discover_wrapped_tables(root):
+        if entry.pointer == pointer:
+            return entry.rows
+    return None
+
+
+def build_records(payload: StructuredPayload, generation: str, *, table: str = "") -> _Records:
     """The table a parse holds, or a refusal saying why it holds none."""
 
     if payload.truncated:
@@ -834,12 +933,28 @@ def build_records(payload: StructuredPayload, generation: str) -> _Records:
             f"{STRUCTURED_PARSE_MAX_BYTES / 2**20:g} MiB of structured data read at once, "
             "so its records are not read.",
         )
+    if payload.depth_exceeded:
+        raise SourceUnreadableError(
+            _TOO_DEEP,
+            **({"detail": payload.parse_error} if payload.parse_error else {}),
+        )
     if payload.parse_error is not None:
         raise SourceUnreadableError("This file could not be parsed.", detail=payload.parse_error)
     parsed = payload.parsed
-    if not isinstance(parsed, list):
-        raise _not_records(f"its top level is {_describe(parsed)}, not a list")
-    items: list[Any] = parsed  # pyright: ignore[reportUnknownVariableType]
+    if table:
+        if not isinstance(parsed, Mapping):
+            raise TableNotFoundError(
+                f"a record list is one table and has no table {table!r}", table=table
+            )
+        mapping_root: Mapping[Any, Any] = parsed  # pyright: ignore[reportUnknownVariableType]
+        wrapped = _resolve_wrapped_list(mapping_root, table)
+        if wrapped is None:
+            raise TableNotFoundError(f"no wrapped record table {table!r}", table=table)
+        items: list[Any] = wrapped
+    else:
+        if not isinstance(parsed, list):
+            raise _not_records(f"its top level is {_describe(parsed)}, not a list")
+        items = parsed  # pyright: ignore[reportUnknownVariableType]
     rows: list[Mapping[Hashable, Any]] = []
     keys: dict[Hashable, None] = {}
     cells = 0
@@ -882,6 +997,7 @@ def build_records(payload: StructuredPayload, generation: str) -> _Records:
         # took at least one of the file's bytes.
         parsed_bytes=payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
         + min(payload.node_count, payload.source_bytes) * _HELD_BYTES_PER_NODE,
+        table=table,
     )
 
 
@@ -906,7 +1022,7 @@ def _schema(records: _Records) -> TableSchema:
             )
         )
     return TableSchema(
-        table="",
+        table=records.table,
         fields=tuple(fields),
         key=(),
         default_columns=tuple(column.name for column in records.columns),
@@ -973,7 +1089,7 @@ class RecordListSource:
             raise RuntimeError("RecordListSource reads block; call them off the event loop")
         return asyncio.run_coroutine_threadsafe(load(), self._handle.loop).result()
 
-    def _build(self, generation: str) -> _Records | _Refusal:
+    def _build(self, generation: str, table: str) -> _Records | _Refusal:
         """The table of the file's parse, or the refusal that is its answer for this
         generation. A file that cannot be read now is not an answer to remember."""
 
@@ -982,7 +1098,7 @@ class RecordListSource:
         except RecursionError:
             return _Refusal(generation=generation, reason=_TOO_DEEP)
         try:
-            return build_records(payload, generation)
+            return build_records(payload, generation, table=table)
         except SourceUnreadableError as exc:
             detail = exc.details.get("detail")
             return _Refusal(
@@ -991,10 +1107,12 @@ class RecordListSource:
                 detail=detail if isinstance(detail, str) else "",
             )
 
-    def _records(self) -> _Records:
+    def _records(self, table: str) -> _Records:
         generation = self.generation()
         found = RECORDS_CACHE.load(
-            self._handle.ref.identity, generation, lambda: self._build(generation)
+            (self._handle.ref.identity, table),
+            generation,
+            lambda: self._build(generation, table),
         )
         if isinstance(found, _Refusal):
             raise SourceUnreadableError(
@@ -1002,23 +1120,38 @@ class RecordListSource:
             )
         return found
 
-    @staticmethod
-    def _require_table(table: str) -> None:
-        if table:
-            raise TableNotFoundError(
-                f"a record list is one table and has no table {table!r}", table=table
-            )
-
     def tables(self) -> Sequence[TableInfo]:
-        return (TableInfo(id="", label=self._handle.name, group="tables", keyed=False),)
+        default = (TableInfo(id="", label=self._handle.name, group="tables", keyed=False),)
+        try:
+            payload = self._payload()
+        except (RecursionError, SourceUnreadableError):
+            return default
+        if (
+            payload.truncated
+            or payload.parse_error is not None
+            or not isinstance(payload.parsed, Mapping)
+        ):
+            return default
+        mapping_root: Mapping[Any, Any] = payload.parsed  # pyright: ignore[reportUnknownVariableType]
+        wrapped = discover_wrapped_tables(mapping_root)
+        if not wrapped:
+            return default
+        return tuple(
+            TableInfo(
+                id=entry.pointer,
+                label=entry.label,
+                group="tables",
+                keyed=False,
+                estimate=len(entry.rows),
+            )
+            for entry in wrapped
+        )
 
     def schema(self, table: str) -> TableSchema:
-        self._require_table(table)
-        return self._records().schema()
+        return self._records(table).schema()
 
     def rows(self, table: str, query: TableQuery, budget: Budget) -> TablePage:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         indexes = len(records.sort_indexes)
         page = memory.page(records, query, budget)
         if len(records.sort_indexes) != indexes:
@@ -1026,8 +1159,7 @@ class RecordListSource:
         return page
 
     def record(self, table: str, key: str, budget: Budget) -> TableRecord:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         index = memory.row_index(records, key)
         return TableRecord(
             key=key,
@@ -1039,8 +1171,7 @@ class RecordListSource:
         )
 
     def card(self, table: str, key: str, budget: Budget) -> TableCard:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         index = memory.row_index(records, key)
         names = records.schema().default_columns[: TABLE_CARD_MAX_FIELDS + 1]
         cells = records.cells(index, names, max_chars=TABLE_CELL_PREVIEW_CHARS)
@@ -1062,7 +1193,13 @@ __all__ = [
     "RECORDS_MAX_FIELDS",
     "RECORDS_MAX_ROWS",
     "RECORDS_TYPE_SAMPLE_ROWS",
+    "WRAPPED_TABLE_MAX_DEPTH",
+    "WRAPPED_TABLE_MAX_SCAN_KEYS",
+    "WRAPPED_TABLE_MAX_TABLES",
     "RecordListSource",
     "adapter",
     "build_records",
+    "decode_json_pointer",
+    "discover_wrapped_tables",
+    "encode_json_pointer",
 ]

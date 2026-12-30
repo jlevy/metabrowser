@@ -89,7 +89,11 @@ async def tables_handler(request: Request) -> JSONResponse:
     def answer(opened: OpenedTableSource, _budget: Budget) -> dict[str, Any]:
         generation = opened.source.generation()
         return tables_wire(
-            opened.identity, generation, opened.source.tables(), folder=opened.folder
+            opened.identity,
+            generation,
+            opened.source.tables(),
+            folder=opened.folder,
+            query_addressed=opened.query_addressed,
         )
 
     return await _answer(request, answer)

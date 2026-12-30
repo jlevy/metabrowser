@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any, Final
 from starlette.datastructures import QueryParams
 from starlette.responses import JSONResponse, Response
 
+from metabrowser.builtin_plugins.structured import parser as _structured_parser
 from metabrowser.builtin_plugins.structured.offer import offers_table
 from metabrowser.builtin_plugins.structured.parser import STRUCTURED_PARSE_MAX_BYTES
 from metabrowser.frontmatter_yaml import FRONTMATTER_MAX_BYTES, YAML_MAX_DEPTH
+from metabrowser.gz_io import COMPRESSED_SUFFIXES
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.plugin_api import (
@@ -34,9 +36,26 @@ from metabrowser.structured_nodes import (
     parse_structured,
     slice_structured,
 )
+from metabrowser.structured_text import collapse_yaml_documents
 
 if TYPE_CHECKING:
     from starlette.requests import Request
+
+_INITIAL_PARSE_MAX_BYTES: Final = STRUCTURED_PARSE_MAX_BYTES
+
+
+def _parse_max_bytes() -> int:
+    if STRUCTURED_PARSE_MAX_BYTES != _INITIAL_PARSE_MAX_BYTES:
+        return STRUCTURED_PARSE_MAX_BYTES
+    return _structured_parser.STRUCTURED_PARSE_MAX_BYTES
+
+
+def _is_uncompressed_oversized(ref: ContentRef, parse_limit: int) -> bool:
+    if ref.stored_size is None or ref.stored_size <= parse_limit:
+        return False
+    lowered = ref.identity.lower()
+    return not any(lowered.endswith(suffix) for suffix in COMPRESSED_SUFFIXES)
+
 
 _MARKDOWN_METADATA_FENCE = re.compile(rb"^---[^\S\r\n]*(?:\r\n|\n|\r)")
 
@@ -150,6 +169,7 @@ def _slice_parsed_document(
     selection: _Selection,
     *,
     presentation: Format | None = None,
+    allow_record_tables: bool = True,
 ) -> dict[str, Any]:
     """Project one addressed node page from an already-parsed ``ParsedStructured``."""
     return slice_structured(
@@ -162,6 +182,7 @@ def _slice_parsed_document(
         copy_row=selection.copy_row,
         tree=selection.tree,
         presentation=presentation,
+        allow_record_tables=allow_record_tables,
     )
 
 
@@ -180,6 +201,7 @@ def _excerpt_from_parsed(
         parsed,
         selection,
         presentation=(grammar or format) if selection.values else None,
+        allow_record_tables=False,
     )
     response["record_table"] = False
     response["excerpt"] = {"start_byte": start, "end_byte": start + len(excerpt)}
@@ -311,10 +333,11 @@ def _build_standalone_cache_entry(
     expanded: bool,
     keep_source: bool,
     need_parse: bool,
+    allow_table_offer: bool = True,
 ) -> _CachedStandalone:
     from metabrowser.structured_nodes import projection_byte_limit
 
-    table_offered = offers_table(data, ext) if has_more else False
+    table_offered = offers_table(data, ext) if (has_more and allow_table_offer) else False
     parsed: ParsedStructured | None = None
     fallback_grid = False
     if need_parse or not has_more or (format == "yaml" and not table_offered):
@@ -420,9 +443,7 @@ def _fallback_grid(data: bytes, ext: str, error_byte: int) -> bool:
                 max_nodes=STRUCTURED_YAML_MAX_NODES,
                 typed=True,
             )
-            if len(docs) != 1:
-                return False
-            value = docs[0]
+            value = collapse_yaml_documents(docs)
         return (
             type(value) is list
             and bool(value)
@@ -476,10 +497,12 @@ async def read_projection(
 
     frontmatter = ref.logical_ext == ".md"
     format: Format = "json" if ref.logical_ext == ".json" else "yaml"
+    parse_limit = _parse_max_bytes()
+    allow_table_offer = not _is_uncompressed_oversized(ref, parse_limit)
     max_bytes = (
         FRONTMATTER_MAX_BYTES
         if frontmatter
-        else min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit(format, expanded_yaml=expanded))
+        else min(parse_limit, projection_byte_limit(format, expanded_yaml=expanded))
     )
     if fence_line is not None:
         from metabrowser.markdown_limits import MARKDOWN_DIFF_MAX_BYTES
@@ -508,6 +531,7 @@ async def read_projection(
                 "" if fence_line is None else str(fence_line),
                 "1" if show_source else "0",
                 str(max_bytes),
+                str(parse_limit),
             )
         )
     )
@@ -553,6 +577,7 @@ async def read_projection(
             ref.fingerprint,
             expanded,
             max_bytes,
+            allow_table_offer,
             keep_source,
             reader_id,
         )
@@ -678,15 +703,17 @@ async def read_projection(
             expanded=expanded,
             keep_source=want_source,
             need_parse=bool(selection.path) and format == "yaml",
+            allow_table_offer=allow_table_offer,
         )
         _store_cached(standalone)
     elif ref.lease is not None:
         ref.lease.require_held()
 
     # Beyond the exact-range parser's budget, keep the existing record grid when
-    # its bounded prefix offer found a record list.
+    # its bounded prefix offer found a record list and the full file fits the
+    # record-list parser's byte bound.
     if standalone.has_more:
-        record_table = (not selection.path) and standalone.offers_table
+        record_table = (not selection.path) and standalone.offers_table and allow_table_offer
         if record_table or format != "yaml":
             return JSONResponse(
                 {**address, "status": "too_large", "record_table": record_table},
@@ -704,8 +731,7 @@ async def read_projection(
         if (
             standalone.has_more
             and not expanded
-            and max_bytes
-            < min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit("yaml", expanded_yaml=True))
+            and max_bytes < min(parse_limit, projection_byte_limit("yaml", expanded_yaml=True))
         ):
             projection["can_load_more"] = True
     if (
