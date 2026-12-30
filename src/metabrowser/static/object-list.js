@@ -1582,6 +1582,8 @@ export function mountList(container, options) {
     let scrollDeltaAboveViewport = 0;
     let changed = false;
     const targetKeys = keys ?? mountedRows.keys();
+    /** @type {Array<{key: string, nextHeight: number, prevOffset: number | null, prevHeight: number}>} */
+    const measurements = [];
     for (const key of targetKeys) {
       const record = mountedRows.get(key);
       if (!record?.item.isConnected) {
@@ -1591,8 +1593,14 @@ export function mountList(container, options) {
       if (!(nextHeight > 0)) {
         continue;
       }
-      const prevOffset = virtualWindow.offset(key);
-      const prevHeight = virtualWindow.heightOf(key);
+      measurements.push({
+        key,
+        nextHeight,
+        prevOffset: virtualWindow.offset(key),
+        prevHeight: virtualWindow.heightOf(key),
+      });
+    }
+    for (const { key, nextHeight, prevOffset, prevHeight } of measurements) {
       if (virtualWindow.measure(key, nextHeight)) {
         changed = true;
         if (

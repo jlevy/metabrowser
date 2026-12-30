@@ -10361,6 +10361,9 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   color: var(--muted);
   cursor: pointer;
 }
+.mb-object-disclosure[hidden] {
+  display: none;
+}
 .mb-object-disclosure:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);

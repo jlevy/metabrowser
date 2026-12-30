@@ -464,7 +464,8 @@ try {
   );
   assert.ok(commentsFilteredCount >= 1);
 
-  // Commits chip auto-ungroups (`grouped=0`).
+  // Commits chip auto-ungroups on the server via Tier-2 `kinds` without sending `grouped=0`
+  // so grouped chip counts (`All`, `Pull Requests`, conditional `Stacks`) stay intact.
   const beforeCommitsReqIdx = recordedUrls.length;
   await d.evaluate(
     `document.querySelector('.folder-activity-kind-chip[data-chip-value="commits"]').click()`,
@@ -475,8 +476,14 @@ try {
   );
   const commitsAutoUngrouped = recordedUrls
     .slice(beforeCommitsReqIdx)
-    .some((u) => u.includes("/api/updates") && u.includes("grouped=0"));
-  assert.equal(commitsAutoUngrouped, true, "Commits chip must auto-ungroup with grouped=0");
+    .some(
+      (u) => u.includes("/api/updates") && u.includes("kinds=commit") && !u.includes("grouped=0"),
+    );
+  assert.equal(
+    commitsAutoUngrouped,
+    true,
+    "Commits chip must request Tier-2 kinds without grouped=0 so grouped chip tallies stay intact",
+  );
 
   // Return to All and toggle Raw (`grouped=0`), then toggle Raw back off.
   await d.evaluate(

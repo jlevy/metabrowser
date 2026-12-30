@@ -4023,7 +4023,7 @@ async function main() {
       actor: { name: "Alice Octocat", login: "OctoAlice" },
       detail: {
         tag_name: "v2.0.0",
-        short_id: "1111111",
+        oid: COMMIT_1,
         parent_event: {
           type: "event",
           id: "ev-rel-v2",
@@ -4088,7 +4088,7 @@ async function main() {
               generation: "p2-gen-commits",
               grouped: false,
               next_after: null,
-              counts_by_kind: p2CountsRaw,
+              counts_by_kind: p2CountsGrouped,
               raw_counts_by_kind: p2CountsRaw,
               rows: [rawCommitWithProvenance, olderCommitRow],
             }),
@@ -4315,7 +4315,8 @@ async function main() {
       "stale banner cleared after Refresh click",
     );
 
-    // 9e. Auto-ungroup on `Commits` chip (`grouped=0` + `"via #42"` provenance link click -> `/pull/42`).
+    // 9e. Auto-ungroup on `Commits` chip (Tier-2 `kinds` without `grouped=0` so grouped counts
+    // stay intact, + `"via #42"` provenance link click -> `/pull/42`).
     const commitsChip = p2Container
       .querySelectorAll(".folder-activity-kind-chip")
       .find((el) => el.getAttribute("data-chip-value") === "commits");
@@ -4325,7 +4326,7 @@ async function main() {
       "auto-ungrouped commits with provenance",
     );
     const commitsAutoUngroupedUrl = p2Requests.some(
-      (r) => r.includes("kinds=commit") && r.includes("grouped=0"),
+      (r) => r.includes("kinds=commit") && !r.includes("grouped=0"),
     );
     const commitsProvenanceEl = p2Container.querySelector(".folder-activity-provenance");
     const commitsProvenanceLabel = commitsProvenanceEl?.textContent.trim() ?? null;

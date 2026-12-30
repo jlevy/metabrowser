@@ -1204,12 +1204,13 @@ export function describeFeedRow(object, options = {}) {
     }
 
     if (!commitSha) {
-      if (typeof detail.merge_commit_short === "string" && detail.merge_commit_short.trim()) {
-        commitSha = detail.merge_commit_short.trim();
-      } else if (typeof mergeCommitObj?.id === "string" && mergeCommitObj.id.trim()) {
+      if (typeof mergeCommitObj?.id === "string" && mergeCommitObj.id.trim()) {
         commitSha = fmtCommit(mergeCommitObj.id.trim());
-      } else if (typeof detail.short_id === "string" && detail.short_id.trim()) {
-        commitSha = detail.short_id.trim();
+      } else if (
+        typeof detail.merge_commit_short === "string" &&
+        detail.merge_commit_short.trim()
+      ) {
+        commitSha = detail.merge_commit_short.trim();
       } else if (typeof detail.oid === "string" && detail.oid.trim()) {
         commitSha = fmtCommit(detail.oid.trim());
       } else if (typeof detail.sha === "string" && detail.sha.trim()) {
@@ -1378,9 +1379,9 @@ export function describeEndOfWindow(win) {
 export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiState, options = {}) {
   const isGithub = options.isGithub === true;
   const pinStale = options.pinStale === true;
-  const rawMode = uiState.rawMode === true;
-  const grouped = effectiveActivityGrouped(uiState.kindGroup, rawMode);
   const showRawToggle = uiState.kindGroup === "all";
+  const rawMode = showRawToggle && uiState.rawMode === true;
+  const grouped = effectiveActivityGrouped(uiState.kindGroup, rawMode);
   const endOfWindow = describeEndOfWindow(uiState.window);
 
   const updates =

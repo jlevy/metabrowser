@@ -23,7 +23,6 @@ import {
   ACTIVITY_WINDOWS,
   describeActivityView,
   describeFeedRow,
-  effectiveActivityGrouped,
   findActivityKindGroup,
   formatActivityFragment,
   formatLocalDaySection,
@@ -1249,6 +1248,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             return;
           }
           activeKindGroup = nextKind;
+          if (nextKind !== "all") {
+            activeRawMode = false;
+          }
           acquireUpdates();
           repaint();
         },
@@ -1426,6 +1428,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let feedListHandle = null;
   /** @type {Set<() => void>} */
   const activeChildDisposers = new Set();
+  /** @type {Map<string, readonly MetabrowserObjectRecord[]>} */
+  const associatedRowsCache = new Map();
+  /** @type {Set<string>} */
+  const expandedSubGroupKeys = new Set();
 
   /**
    * Render pre-collapsed `Associated events (N)` for an `EventRow` (synchronously when
@@ -1469,10 +1475,22 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         : inlineRows.length;
     const isTruncated = rowObj.associated_truncated === true || totalCount > inlineRows.length;
 
+    const snapForKey = lastRenderedUpdatesSnap ?? updatesHandle?.get();
+    const generationKey =
+      snapForKey &&
+      typeof snapForKey === "object" &&
+      typeof (/** @type {Record<string, unknown>} */ (snapForKey).generation) === "string"
+        ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (snapForKey).generation)
+        : "";
+    const cacheKey = `${generationKey}\0${object.id}`;
+
     let closed = false;
-    let subGroupExpanded = false;
+    let subGroupExpanded = expandedSubGroupKeys.has(cacheKey);
     /** @type {readonly MetabrowserObjectRecord[] | null} */
-    let loadedRows = !isTruncated && inlineRows.length > 0 ? inlineRows : null;
+    let loadedRows =
+      !isTruncated && inlineRows.length > 0
+        ? inlineRows
+        : (associatedRowsCache.get(cacheKey) ?? null);
     /** @type {AbortController | null} */
     let activeController = null;
     /** @type {() => void} */
@@ -1495,6 +1513,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         subGroupExpanded,
         onSubGroupToggle(nextExpanded) {
           subGroupExpanded = nextExpanded;
+          if (nextExpanded) {
+            expandedSubGroupKeys.add(cacheKey);
+          } else {
+            expandedSubGroupKeys.delete(cacheKey);
+          }
           remeasure();
         },
       });
@@ -1549,10 +1572,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             )
           : null;
 
+      // Omit `window` so `/api/updates/item` narrows around the item's embedded timestamp and
+      // still resolves items older than `UPDATES_COMMITS_CAP`.
       const params = new URLSearchParams({
         type: "event",
         id: object.id,
-        window: activeWindow,
         scope: activeScope,
         grouped: "1",
       });
@@ -1587,6 +1611,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
               )
             : inlineRows;
           loadedRows = fetched;
+          associatedRowsCache.set(cacheKey, fetched);
           paintAssociated();
           bindContributors();
         })
@@ -1628,15 +1653,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
    * @returns {() => void}
    */
   function renderClumpedUpdateChildren(host, object, remeasure) {
-    const controller = new AbortController();
+    /** @type {AbortController | null} */
+    let activeController = null;
     let closed = false;
     /** @type {readonly unknown[] | null} */
     let loadedSummaries = null;
     /** @type {() => void} */
     let unsubContributors = () => {};
-    const loading = mb.createLoadingProgress("missing", "Loading activity details", doc);
-    host.replaceChildren(loading);
-    remeasure();
 
     const rowObj = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
     const paintMembers = () => {
@@ -1664,69 +1687,107 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       }
       closed = true;
       activeChildDisposers.delete(cleanup);
-      controller.abort();
+      activeController?.abort();
+      activeController = null;
       unsubContributors();
       unsubContributors = () => {};
     };
     activeChildDisposers.add(cleanup);
 
-    const params = new URLSearchParams({
-      type: "update",
-      id: object.id,
-      window: activeWindow,
-      scope: activeScope,
-    });
-    const route = `/api/updates/item?${params.toString()}`;
+    const fetchMembers = () => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      const loading = mb.createLoadingProgress("missing", "Loading activity details", doc);
+      host.replaceChildren(loading);
+      remeasure();
 
-    void fetchImpl(route, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        return response.json();
-      })
-      .then((payload) => {
-        if (closed || controller.signal.aborted || disposed) {
-          return;
-        }
-        const rec =
-          payload && typeof payload === "object"
-            ? /** @type {Record<string, unknown>} */ (payload)
-            : null;
-        const summaries = Array.isArray(rec?.member_summaries) ? rec.member_summaries : [];
-        if (summaries.length === 0) {
-          const empty = doc.createElement("p");
-          empty.className = "folder-activity-child-empty";
-          empty.textContent = "No member details available.";
-          host.replaceChildren(empty);
-          remeasure();
-          return;
-        }
-        loadedSummaries = summaries;
-        paintMembers();
-        if (githubContributorsHandle) {
-          unsubContributors();
-          unsubContributors = githubContributorsHandle.subscribe(() => {
-            paintMembers();
-          });
-        }
-      })
-      .catch(() => {
-        if (closed || controller.signal.aborted || disposed) {
-          return;
-        }
-        const errEl = doc.createElement("p");
-        errEl.className = "folder-activity-child-empty";
-        errEl.textContent = "Could not load group details.";
-        host.replaceChildren(errEl);
-        remeasure();
+      const snap = lastRenderedUpdatesSnap ?? updatesHandle?.get();
+      const anchoredNow =
+        snap &&
+        typeof snap === "object" &&
+        typeof (/** @type {Record<string, unknown>} */ (snap).anchored_now) === "number"
+          ? Math.trunc(
+              /** @type {number} */ (/** @type {Record<string, unknown>} */ (snap).anchored_now),
+            )
+          : null;
+
+      // Omit `window` so `/api/updates/item` narrows around the update bucket and resolves
+      // groups older than `UPDATES_COMMITS_CAP`.
+      const params = new URLSearchParams({
+        type: "update",
+        id: object.id,
+        scope: activeScope,
       });
+      if (anchoredNow !== null) {
+        params.set("now", String(anchoredNow));
+      }
+      const route = `/api/updates/item?${params.toString()}`;
 
+      void fetchImpl(route, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          return response.json();
+        })
+        .then((payload) => {
+          if (closed || controller.signal.aborted || disposed) {
+            return;
+          }
+          const rec =
+            payload && typeof payload === "object"
+              ? /** @type {Record<string, unknown>} */ (payload)
+              : null;
+          const summaries = Array.isArray(rec?.member_summaries) ? rec.member_summaries : [];
+          if (summaries.length === 0) {
+            const empty = doc.createElement("p");
+            empty.className = "folder-activity-child-empty";
+            empty.textContent = "No member details available.";
+            host.replaceChildren(empty);
+            remeasure();
+            return;
+          }
+          loadedSummaries = summaries;
+          paintMembers();
+          if (githubContributorsHandle) {
+            unsubContributors();
+            unsubContributors = githubContributorsHandle.subscribe(() => {
+              paintMembers();
+            });
+          }
+        })
+        .catch(() => {
+          if (closed || controller.signal.aborted || disposed) {
+            return;
+          }
+          const box = doc.createElement("div");
+          box.className = "notice folder-activity-child-error";
+          box.setAttribute("data-severity", "error");
+          box.setAttribute("role", "alert");
+          const msg = doc.createElement("span");
+          msg.textContent = "Could not load group details.";
+          const retryBtn = doc.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "btn";
+          retryBtn.textContent = "Retry";
+          retryBtn.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            fetchMembers();
+          });
+          box.append(msg, retryBtn);
+          host.replaceChildren(box);
+          remeasure();
+        });
+    };
+
+    fetchMembers();
     return cleanup;
   }
 
@@ -1734,8 +1795,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   function activateFeedRow(object) {
     const rec = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
     const kind = typeof rec.kind === "string" ? rec.kind : null;
+    const desc = describeFeedRow(object, { repository: mb.repository });
     const rawHref = typeof object.href === "string" ? object.href : "";
-    navigateActivityHref(mb, rawHref, { kind });
+    navigateActivityHref(mb, desc.href || rawHref, { kind });
   }
 
   const mountListPromise =
@@ -1851,7 +1913,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (group.kinds.length > 0) {
       params.kinds = group.kinds.join(",");
     }
-    if (!effectiveActivityGrouped(activeKindGroup, activeRawMode)) {
+    // Only send `grouped=0` for explicit `Raw` mode under `All`. Lower-level chips (`Commits`,
+    // `Branches and Tags`) let the server auto-lift subsumption on Tier 2/3 `kinds` while
+    // preserving grouped `counts_by_kind` so `All`, `Pull Requests`, and conditional `Stacks`
+    // chip tallies stay stable.
+    if (activeKindGroup === "all" && activeRawMode) {
       params.grouped = "0";
     }
     if (actorFilter) {
@@ -1864,6 +1930,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (updatesHandle && nextKey === updatesKey) {
       return;
     }
+    associatedRowsCache.clear();
+    expandedSubGroupKeys.clear();
     loadingMore = false;
     loadMoreError = null;
     loadedPageCount = 1;
@@ -2592,6 +2660,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       cleanupChild();
     }
     activeChildDisposers.clear();
+    associatedRowsCache.clear();
+    expandedSubGroupKeys.clear();
     feedListHandle?.dispose();
     feedListHandle = null;
     feedCollectionListeners.clear();
