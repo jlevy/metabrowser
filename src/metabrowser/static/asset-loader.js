@@ -173,19 +173,28 @@
     if (!Array.isArray(entries) || entries.length === 0) {
       return Promise.reject(new Error(`Unknown asset bundle: ${name}`));
     }
-    const pending = entries
+    /** @type {Array<Array<AssetEntry>>} */
+    const waves = [];
+    for (const entry of entries) {
+      const prev = waves[waves.length - 1];
+      if (prev && prev[0].requires === entry.requires) {
+        prev.push(entry);
+      } else {
+        waves.push([entry]);
+      }
+    }
+    const pending = waves
       .reduce(
-        (chain, entry) =>
+        (chain, wave) =>
           chain.then(() => {
-            // A gated script whose dependency never appeared is skipped, not
-            // failed: the bundle's core still works without its plugins.
+            const requires = wave[0].requires;
             const globals = /** @type {Record<string, unknown>} */ (
               /** @type {unknown} */ (global)
             );
-            if (entry.requires && !globals[entry.requires]) {
+            if (requires && !globals[requires]) {
               return undefined;
             }
-            return ensureScript(entry);
+            return Promise.all(wave.map((entry) => ensureScript(entry))).then(() => undefined);
           }),
         /** @type {Promise<void>} */ (Promise.resolve()),
       )

@@ -129,3 +129,18 @@ def test_a_module_bundle_is_imported_once_and_a_failed_import_is_retried() -> No
     assert payload["moduleScriptBundle"] == "Unknown module bundle: chart"
     assert payload["moduleUnknownAppends"] == 0
     assert payload["moduleUnknownLoaded"] is False
+
+
+def test_wave_batched_parallel_script_loading_respects_requires_boundaries() -> None:
+    payload = _run_shim()
+
+    # Ungated multi-entry bundles append every script in one parallel wave
+    # before the first script finishes loading.
+    assert payload["parallelUngatedAppendsWhileHeld"] == ["a.js", "b.js", "c.js"]
+
+    # Gated waves wait for the entire preceding wave to settle, then launch
+    # all entries sharing the same `requires` global in parallel.
+    assert payload["mixedWave0WhileHeld"] == ["core.js", "helper.js"]
+    assert payload["mixedWave0HalfSettled"] == ["core.js", "helper.js"]
+    assert payload["mixedWave1WhileHeld"] == ["core.js", "helper.js", "p1.js", "p2.js"]
+    assert payload["mixedLoaded"] is True

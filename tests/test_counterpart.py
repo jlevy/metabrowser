@@ -563,12 +563,21 @@ def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     assert mount["a page with a space and a hash"]["asked"] == [
         "/api/counterpart?page=%2Fview%2Fa%20b%23c.md"
     ]
-    # A page answered before comes with its header (review A4 on #595), and is asked again.
+    # A page answered before at the same revision serves from cache with zero fetches.
     redrawn = mount["a new slot for a page answered before"]
     assert redrawn["drawnBeforeTheAnswer"] == redrawn["slot"] and redrawn["sameButton"]
-    assert len(redrawn["asked"]) == 1
+    assert redrawn["asked"] == []
+    # A revision change or explicit cache invalidation draws stale-while-revalidate and updates.
     changed = mount["a page whose answer changed since"]
     assert changed["drawnBeforeTheAnswer"] != changed["slot"]
+    assert len(changed["asked"]) == 1
+    invalidated = mount["after invalidateCounterpartCache()"]
+    assert invalidated["drawnBeforeTheAnswer"] == changed["slot"]
+    assert invalidated["slot"] != changed["slot"]
+    assert len(invalidated["asked"]) == 1
+    revalidated_null = mount["revalidating a cached null working-tree view path"]
+    assert len(revalidated_null["asked"]) == 1
+    assert revalidated_null["slot"].endswith("/notes.txt")
     # A page asked for as it starts loading is asked once, and its answer, once in hand,
     # comes with the header.
     came = mount["a page whose answer came before its header"]
@@ -593,3 +602,126 @@ def test_issues_list_counterpart_maps_to_github_issues() -> None:
     assert host is not None
     provider, clone_url = host
     assert provider.issues_url(clone_url) == f"{CANONICAL}/issues"
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+def test_counterpart_server_cache_invalidation_and_mutable_worktree_bypass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser import counterpart as counterpart_mod
+
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    server._set_root_dir(checkout)
+
+    git_calls = 0
+    real_run_git_at = counterpart_mod.run_git_at
+
+    async def counting_run_git_at(*args: object, **kwargs: object) -> bytes:
+        nonlocal git_calls
+        git_calls += 1
+        return await real_run_git_at(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(counterpart_mod, "run_git_at", counting_run_git_at)
+
+    with TestClient(server.app) as client:
+        # 1. Positive counterpart hit skips Git subprocesses on repeat.
+        first = client.get("/api/counterpart", params={"page": "/view/README.md"})
+        assert first.status_code == 200
+        assert first.json()["counterpart"]["url"] == f"{CANONICAL}/blob/topic/README.md"
+        calls_after_first = git_calls
+        assert calls_after_first > 0
+
+        second = client.get("/api/counterpart", params={"page": "/view/README.md"})
+        assert second.status_code == 200
+        assert second.json() == first.json()
+        assert git_calls == calls_after_first, "cache hit must skip Git subprocesses"
+
+        # 2. Updating refs/remotes/origin/* invalidates via ref_state().
+        new_file = checkout / "NEW_PUSHED.md"
+        new_file.write_text("# New\n", encoding="utf-8")
+        git(checkout, "add", "NEW_PUSHED.md")
+        git(checkout, "commit", "-m", "add new file locally")
+        unpushed = client.get("/api/counterpart", params={"page": "/view/NEW_PUSHED.md"})
+        assert unpushed.status_code == 200
+        assert unpushed.json()["reason"] == "not_on_origin"
+
+        local_head = git(checkout, "rev-parse", "HEAD")
+        git(checkout, "update-ref", "refs/remotes/origin/topic", local_head)
+        pushed = client.get("/api/counterpart", params={"page": "/view/NEW_PUSHED.md"})
+        assert pushed.status_code == 200
+        assert pushed.json()["counterpart"]["url"] == f"{CANONICAL}/blob/topic/NEW_PUSHED.md"
+
+        # 3. Mutable working-tree negative answers (missing -> untracked -> uncommitted)
+        #    are never stale-cached when HEAD/refs do not move.
+        draft = checkout / "DRAFT.md"
+        missing_ans = client.get("/api/counterpart", params={"page": "/view/DRAFT.md"})
+        assert missing_ans.json()["reason"] == "missing"
+
+        draft.write_text("draft\n", encoding="utf-8")
+        untracked_ans = client.get("/api/counterpart", params={"page": "/view/DRAFT.md"})
+        assert untracked_ans.json()["reason"] == "untracked"
+
+        git(checkout, "add", "DRAFT.md")
+        staged_ans = client.get("/api/counterpart", params={"page": "/view/DRAFT.md"})
+        assert staged_ans.json()["reason"] == "uncommitted"
+
+        # 4. Root swap clears the server cache via register_root_callback.
+        assert len(counterpart_mod._COUNTERPART_CACHE) > 0
+        other_root = tmp_path / "other"
+        other_root.mkdir()
+        server._set_root_dir(other_root)
+        assert len(counterpart_mod._COUNTERPART_CACHE) == 0
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+def test_counterpart_single_flight_coalesces_and_shields_from_caller_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser import counterpart as counterpart_mod
+
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    server._set_root_dir(checkout)
+
+    resolve_calls = 0
+    real_resolve = counterpart_mod._resolve_counterpart
+
+    async def exercise() -> None:
+        nonlocal resolve_calls
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def gated_resolve(
+            *args: object, **kwargs: object
+        ) -> counterpart_mod.CounterpartAnswer:
+            nonlocal resolve_calls
+            resolve_calls += 1
+            entered.set()
+            await release.wait()
+            return await real_resolve(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(counterpart_mod, "_resolve_counterpart", gated_resolve)
+
+        t1 = asyncio.create_task(counterpart_mod.page_counterpart("/view/README.md", None))
+        await entered.wait()
+        t2 = asyncio.create_task(counterpart_mod.page_counterpart("/view/README.md", None))
+        await asyncio.sleep(0)
+        assert resolve_calls == 1, "concurrent callers must share one single-flight task"
+
+        # Cancelling the first caller must NOT abort the shared flight for the second caller.
+        t1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t1
+        release.set()
+        answer = await t2
+        assert answer["counterpart"] is not None
+        assert answer["counterpart"]["url"] == f"{CANONICAL}/blob/topic/README.md"
+        assert resolve_calls == 1
+        assert len(counterpart_mod._COUNTERPART_INFLIGHT) == 0
+
+    asyncio.run(exercise())

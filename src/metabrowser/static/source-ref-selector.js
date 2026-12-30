@@ -2641,6 +2641,111 @@
     return "";
   }
 
+  /** @typedef {"branch" | "tag"} CachedRefKind */
+  /** @type {Map<CachedRefKind, { refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string }>} */
+  const cachedRefsByKind = new Map();
+  /** @type {Map<CachedRefKind, Promise<MetabrowserSourceRefListing | null>>} */
+  const inflightRefsByKind = new Map();
+
+  /** @returns {string} */
+  function currentRefsRevision() {
+    const ctx = window.METABROWSER_REPOSITORY_CONTEXT;
+    const pin = window.METABROWSER_SOURCE_PIN;
+    return `${pin?.pin ?? ""}\0${ctx?.revision ?? ""}\0${ctx?.branch ?? ""}`;
+  }
+
+  function invalidateCachedRefs() {
+    cachedRefsByKind.clear();
+    inflightRefsByKind.clear();
+  }
+
+  /**
+   * @param {string} kind
+   * @param {MetabrowserSourceRefListing} body
+   * @param {string} [revision]
+   */
+  function storeCachedRefs(kind, body, revision = currentRefsRevision()) {
+    if ((kind !== "branch" && kind !== "tag") || !isListing(body)) {
+      return;
+    }
+    if (revision !== currentRefsRevision()) {
+      return;
+    }
+    cachedRefsByKind.set(kind, {
+      refs: Array.isArray(body.refs) ? body.refs : [],
+      body,
+      revision,
+    });
+  }
+
+  /**
+   * Read warm cached refs for `"branch"` or `"tag"` at the current repository revision,
+   * or `null` on miss/staleness.
+   *
+   * @param {string} kind
+   * @returns {{ refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string } | null}
+   */
+  function readCachedRefs(kind) {
+    if (kind !== "branch" && kind !== "tag") {
+      return null;
+    }
+    const entry = cachedRefsByKind.get(kind);
+    if (!entry || entry.revision !== currentRefsRevision()) {
+      if (entry) {
+        cachedRefsByKind.delete(kind);
+      }
+      return null;
+    }
+    return entry;
+  }
+
+  /**
+   * Prefetch `"branch"` and/or `"tag"` listings into the bounded per-kind ref cache so
+   * both the ref selector and Pulse view reuse the same warm responses.
+   *
+   * @param {ReadonlyArray<CachedRefKind>} [kinds]
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<void>}
+   */
+  async function prefetchRefs(kinds = ["branch", "tag"], signal) {
+    const rev = currentRefsRevision();
+    for (const kind of kinds) {
+      if (signal?.aborted) {
+        return;
+      }
+      if (kind !== "branch" && kind !== "tag") {
+        continue;
+      }
+      if (readCachedRefs(kind)) {
+        continue;
+      }
+      let pending = inflightRefsByKind.get(kind);
+      if (!pending) {
+        const params = new URLSearchParams({ kind });
+        pending = fetch(`${REFS_ROUTE}?${params}`, { signal })
+          .then(async (response) => {
+            if (!response.ok) {
+              return null;
+            }
+            const body = await response.json();
+            if (!isListing(body)) {
+              return null;
+            }
+            storeCachedRefs(kind, body, rev);
+            return body;
+          })
+          .catch(() => null)
+          .finally(() => {
+            if (inflightRefsByKind.get(kind) === pending) {
+              inflightRefsByKind.delete(kind);
+            }
+          });
+        inflightRefsByKind.set(kind, pending);
+      }
+      await pending;
+    }
+  }
+
   /**
    * Start the selector on this page with the browser's fetch, timers, focus, and paint.
    *
@@ -2681,6 +2786,18 @@
             } catch {
               parsed = null;
             }
+            if (
+              method === "GET" &&
+              response.status === 200 &&
+              route.startsWith(`${REFS_ROUTE}?`) &&
+              isListing(parsed)
+            ) {
+              const queryParams = new URLSearchParams(route.slice(REFS_ROUTE.length + 1));
+              const reqKind = queryParams.get("kind");
+              if (!queryParams.has("q") && (reqKind === "branch" || reqKind === "tag")) {
+                storeCachedRefs(reqKind, parsed);
+              }
+            }
             return { status: response.status, etag: null, body: parsed };
           };
           const deadline = window.MetabrowserRequestErrors?.withRequestDeadline;
@@ -2710,6 +2827,10 @@
           observedHeadAt = Date.now();
           element.dataset.sourceObservedAt = new Date(observedHeadAt).toISOString();
           window.MetabrowserRefreshPlan?.plan()?.updateTooltip?.();
+          if (moved) {
+            invalidateCachedRefs();
+            /** @type {any} */ (window.metabrowser)?.invalidateCounterpartCache?.();
+          }
           if (moved && !filesCovered) {
             void window.MetabrowserShell?.rereadFiles();
           }
@@ -2803,6 +2924,7 @@
     window.addEventListener(
       "metabrowser:pin-changed",
       (event) => {
+        invalidateCachedRefs();
         const detail = /** @type {CustomEvent<{pin?: unknown}>} */ (event).detail;
         mounted.servedChanged(typeof detail?.pin === "string" ? detail.pin : "");
       },
@@ -2960,6 +3082,23 @@
       },
       { signal },
     );
+    /** @type {(() => void) | null} */
+    let cancelRefsWarmup = null;
+    const mbSdk = /** @type {any} */ (window.metabrowser);
+    if (typeof mbSdk?.warmup?.registerWarmup === "function") {
+      cancelRefsWarmup = mbSdk.warmup.registerWarmup(
+        "T1",
+        "chrome:source-refs",
+        (/** @type {{ signal: AbortSignal }} */ { signal: warmSignal }) =>
+          prefetchRefs(["branch", "tag"], warmSignal),
+        { priority: 5 },
+      );
+    } else if (typeof mbSdk?.whenIdle === "function") {
+      cancelRefsWarmup = mbSdk.whenIdle(() => void prefetchRefs(["branch", "tag"]), {
+        timeout: 2000,
+      });
+    }
+
     const handle = Object.freeze({
       ...mounted,
       // The control a key's badge marks, and what the key does: the button's path,
@@ -2977,6 +3116,7 @@
       },
       /** @param {{filesCovered?: boolean}} [options] */
       async reread(options) {
+        invalidateCachedRefs();
         if (parts.panel.hidden && element.dataset.sourceMode === "working-tree") {
           await mounted.headChanged(options?.filesCovered);
         } else {
@@ -2994,6 +3134,8 @@
         back.focus({ preventScroll: true });
       },
       dispose() {
+        cancelRefsWarmup?.();
+        cancelRefsWarmup = null;
         window.MetabrowserTooltip?.hide(parts.root);
         parts.disposed = true;
         dismissal.dispose();
@@ -3014,21 +3156,25 @@
     return handle;
   }
 
-  window.MetabrowserSourceRefSelector = Object.freeze({
-    FILTER_DELAY_MS,
-    ROWS_OVERSCAN,
-    createSelector,
-    describe,
-    mount,
-    mounted: () => mountedSelector,
-    anchoredScroll,
-    moveRow,
-    openKind,
-    PULLS_POLL_MS,
-    rowOffsets,
-    rowWindow,
-    sameListing,
-    sameRefLines,
-    shownLabel,
-  });
+  window.MetabrowserSourceRefSelector = /** @type {any} */ (
+    Object.freeze({
+      FILTER_DELAY_MS,
+      ROWS_OVERSCAN,
+      createSelector,
+      describe,
+      mount,
+      mounted: () => mountedSelector,
+      readCachedRefs,
+      prefetchRefs,
+      anchoredScroll,
+      moveRow,
+      openKind,
+      PULLS_POLL_MS,
+      rowOffsets,
+      rowWindow,
+      sameListing,
+      sameRefLines,
+      shownLabel,
+    })
+  );
 })();

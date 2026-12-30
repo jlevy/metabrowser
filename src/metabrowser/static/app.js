@@ -17,9 +17,12 @@ const TREE_PAGE_SIZE = 200;
 const TREE_AUTO_EXPAND_FALLBACK_ROWS =
   window.METABROWSER_SETTINGS?.TREE_AUTO_EXPAND_FALLBACK_ROWS || 24;
 const TREE_AUTO_EXPAND_ROW_HEIGHT_PROPERTY = "--tree-auto-expand-row-height";
-const FILE_PREFETCH_HOVER_DELAY_MS = 250;
+const FILE_PREFETCH_HOVER_DELAY_MS =
+  /** @type {any} */ (window.METABROWSER_SETTINGS)?.FILE_PREFETCH_HOVER_DELAY_MS ?? 60;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
+var treeExpandedDirty = false;
+var firstViewSettled = false;
 // Chunking comes from settings.py so the two planes cannot drift; see
 // docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
@@ -1092,6 +1095,9 @@ async function loadTree(options = {}) {
       if (!data.summary) {
         scheduleRootSummaryRefresh();
       }
+      if (typeof firstViewSettled !== "undefined" && firstViewSettled) {
+        scheduleTopRootFilesWarmup();
+      }
     });
   } finally {
     _rootTreeRequestsInFlight -= 1;
@@ -1831,6 +1837,9 @@ function homeTreeExpansion(asHome, firstPaintInlinesTree) {
 function renderFilesFromTree(asHome = false) {
   if (!_lastTreeRender) {
     return false;
+  }
+  if (typeof treeExpandedDirty !== "undefined") {
+    treeExpandedDirty = false;
   }
   var snapshot = _lastTreeRender;
   treeKeyboard?.prepareForMutation();
@@ -3553,22 +3562,7 @@ function hasCleanRetainedFile(path) {
 async function settleHoverPrefetchForSelection(path) {
   clearTimeout(hoverPrefetchTimer);
   hoverPrefetchTimer = null;
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const e =
-    rt && path && !activeFiles.has(path) && !fileNeedsRevalidate.has(path)
-      ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path))
-      : null;
-  const clean = Boolean(
-    rt &&
-      e &&
-      !e.validator?.revalidateFile &&
-      !e.validator?.rerenderRequired &&
-      e.validator.sourceScope === rt.fileSurfaceScope() &&
-      e.validator.trustMode === rt.currentTrustMode() &&
-      (fileCache.has(path)
-        ? e.validator.etag === (fileETags.get(path) ?? null)
-        : e.kind === "folder"),
-  );
+  const clean = typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path);
   if (clean || hoverPrefetchPath !== path) {
     abortHoverPrefetch();
     return;
@@ -3585,18 +3579,11 @@ async function settleHoverPrefetchForSelection(path) {
 
 function shouldPrefetchFile(item) {
   var path = item.dataset.path;
-  if (!path || fileCache.has(path) || activeFiles.has(path)) {
-    return false;
-  }
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const retained = rt?.shell?.()?.acquire?.(rt.fileSurfaceKey(path));
   if (
-    rt &&
-    retained &&
-    !retained.validator?.revalidateFile &&
-    !retained.validator?.rerenderRequired &&
-    retained.validator.sourceScope === rt.fileSurfaceScope() &&
-    retained.validator.trustMode === rt.currentTrustMode()
+    !path ||
+    fileCache.has(path) ||
+    activeFiles.has(path) ||
+    (typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path))
   ) {
     return false;
   }
@@ -3647,21 +3634,33 @@ function warmMarkdownHoverRender(path, data, controller) {
   return true;
 }
 
+function scheduleTopRootFilesWarmup() {
+  /** @type {any} */ (window.MetabrowserMainTabs)?.scheduleTopRootFilesWarmup?.({
+    currentPath: () => currentPath,
+    isActive: (path) => activeFiles.has(path),
+    isCached: (path) => fileCache.has(path),
+    hasCleanRetained: hasCleanRetainedFile,
+    shouldPrefetch: shouldPrefetchFile,
+    extOf: (item, path) =>
+      (item.dataset.logicalExt || item.dataset.ext || getExt(path)).toLowerCase(),
+    cacheFile: (path, data, etag) => {
+      if (!fileCache.has(path)) {
+        cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
+        if (etag) {
+          fileETags.set(path, etag);
+          boundMapSize(fileETags, ETAG_REVALIDATE_MAX);
+        }
+      }
+    },
+  });
+}
+
 function startHoverPrefetch(path) {
-  if (!path || activeFiles.has(path) || path === currentPath) {
-    return;
-  }
-  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
-  const e =
-    rt && !fileNeedsRevalidate.has(path) ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path)) : null;
   if (
-    rt &&
-    e &&
-    !e.validator?.revalidateFile &&
-    !e.validator?.rerenderRequired &&
-    e.validator.sourceScope === rt.fileSurfaceScope() &&
-    e.validator.trustMode === rt.currentTrustMode() &&
-    (fileCache.has(path) ? e.validator.etag === (fileETags.get(path) ?? null) : e.kind === "folder")
+    !path ||
+    activeFiles.has(path) ||
+    path === currentPath ||
+    (typeof hasCleanRetainedFile === "function" && hasCleanRetainedFile(path))
   ) {
     return;
   }
@@ -3725,6 +3724,15 @@ function startHoverPrefetch(path) {
   hoverPrefetchPromise = request;
 }
 
+function prefetchFileCounterpart(path) {
+  if (path && window.METABROWSER_REPOSITORY_CONTEXT) {
+    const hrefForPath = window.MetabrowserNavigationRoute?.href?.({ path });
+    if (hrefForPath) {
+      void window.metabrowser?.prefetchCounterpart?.(hrefForPath);
+    }
+  }
+}
+
 treePane.addEventListener(
   "mouseenter",
   (e) => {
@@ -3752,7 +3760,39 @@ treePane.addEventListener(
     hoverPrefetchPath = path;
     hoverPrefetchTimer = setTimeout(() => {
       startHoverPrefetch(hoverPrefetchPath);
+      prefetchFileCounterpart(hoverPrefetchPath);
     }, FILE_PREFETCH_HOVER_DELAY_MS);
+  },
+  true,
+);
+
+treePane.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (/** @type {PointerEvent} */ (e).button !== 0) {
+      return;
+    }
+    var item = /** @type {HTMLElement | null} */ (
+      eventTargetElement(e)?.closest(".tree-item.tree-file")
+    );
+    var path = item?.dataset.path;
+    if (!item || !path || path === currentPath || activeFiles.has(path)) {
+      return;
+    }
+    clearTimeout(hoverPrefetchTimer);
+    hoverPrefetchTimer = null;
+    /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("file-pointerdown");
+    if (!hasCleanRetainedFile(path)) {
+      var cached = fileCache.get(path);
+      if (
+        cached
+          ? cached.kind === "markdown" && !fileNeedsRevalidate.has(path)
+          : shouldPrefetchFile(item)
+      ) {
+        startHoverPrefetch(path);
+      }
+    }
+    prefetchFileCounterpart(path);
   },
   true,
 );
@@ -3802,6 +3842,9 @@ function setFolderExpanded(row, expanded, options) {
     !children?.classList.contains("tree-children")
   ) {
     return;
+  }
+  if (typeof treeExpandedDirty !== "undefined") {
+    treeExpandedDirty = true;
   }
   window.MetabrowserTreeExpansion.setFolderExpanded(row, children, expanded, !!options.instant);
   row.setAttribute("aria-expanded", String(expanded));
@@ -4664,13 +4707,46 @@ function mountUnmanagedPreviewHost(preview, content, reason = "handoff") {
   return host;
 }
 
-function clearSurfacePins() {
+/** @param {{ preserveCleanRoot?: boolean }} [options] */
+function clearSurfacePins(options) {
   const store = getSurfaceStore();
   if (store) {
-    store.clearHomePins();
+    /** @type {any} */ (store).clearHomePins(options);
   } else {
     window.MetabrowserViewComposition?.disposePendingSurface?.();
   }
+}
+
+function cleanRetainedRootSurface() {
+  const entry = getSurfaceStore()?.acquireValidFile("") ?? null;
+  return entry &&
+    !entry.validator.revalidateFile &&
+    !entry.validator.rerenderRequired &&
+    !fileNeedsRevalidate.has("")
+    ? entry
+    : null;
+}
+
+function isFilesTreeCleanHome() {
+  if (
+    filterOpenMenu !== null ||
+    filterDrawerOpen ||
+    treeExpandedDirty ||
+    !filterState ||
+    filesPanelUsesRecentSource() ||
+    filesPanelUsesGroupedSource()
+  ) {
+    return false;
+  }
+  var current = filterState.get();
+  var defaults = filterState.DEFAULTS;
+  return (
+    Object.keys(defaults).every(
+      (key) => JSON.stringify(current[key]) === JSON.stringify(defaults[key]),
+    ) &&
+    document.getElementById("tab-files")?.querySelector(".tree-item") !== null &&
+    cleanRetainedRootSurface() !== null
+  );
 }
 
 function cancelPendingFilePreviewStage() {
@@ -4821,6 +4897,7 @@ function beginPreviewNavigation(claim) {
 function endPreviewNavigation(claim) {
   if (isPreviewClaimCurrent(claim)) {
     shellKeymap?.syncPane();
+    /** @type {any} */ (window.metabrowser)?.warmup?.resumeWhenIdle?.();
   }
   const preview = document.getElementById("preview-pane");
   if (!preview || preview.getAttribute("data-preview-pending-claim") !== String(claim)) {
@@ -4854,28 +4931,32 @@ function suspendMainTabPreview() {
 function attachMainTabs() {
   getSurfaceStore();
   mainTabs ??=
-    window.MetabrowserMainTabs?.create({
-      cancelPreview: suspendMainTabPreview,
-      suspendPreview: suspendMainTabPreview,
-      clearSurfacePins,
-      filesShown: resumeRootSummaryRefresh,
-      filesHidden: closeFilterMenu,
-      flushPage: () => {
-        pullPageHost?.page()?.flush?.();
-        if (typeof issuePageHost !== "undefined") {
-          issuePageHost?.page()?.flush?.();
-        }
-      },
-      // Read when called: the tree controller is created after the main tabs.
-      focusFilesRow: () => treeKeyboard?.focusCurrent() ?? false,
-      isGitHistoryLanding,
-      isPullAddress,
-      openHome: openHomeRoot,
-      resetFiles: resetFilesTab,
-      restore: () => navigationController.restore(),
-      revealFile: (how) => revealFileRow(addressedFilePath(), how),
-      scrollShadow: () => navScrollShadowUpdate?.(),
-    }) ?? null;
+    window.MetabrowserMainTabs?.create(
+      /** @type {any} */ ({
+        cancelPreview: suspendMainTabPreview,
+        suspendPreview: suspendMainTabPreview,
+        clearSurfacePins,
+        isCleanHome: () =>
+          typeof isFilesTreeCleanHome === "function" ? isFilesTreeCleanHome() : false,
+        filesShown: resumeRootSummaryRefresh,
+        filesHidden: closeFilterMenu,
+        flushPage: () => {
+          pullPageHost?.page()?.flush?.();
+          if (typeof issuePageHost !== "undefined") {
+            issuePageHost?.page()?.flush?.();
+          }
+        },
+        // Read when called: the tree controller is created after the main tabs.
+        focusFilesRow: () => treeKeyboard?.focusCurrent() ?? false,
+        isGitHistoryLanding,
+        isPullAddress,
+        openHome: openHomeRoot,
+        resetFiles: resetFilesTab,
+        restore: () => navigationController.restore(),
+        revealFile: (how) => revealFileRow(addressedFilePath(), how),
+        scrollShadow: () => navScrollShadowUpdate?.(),
+      }),
+    ) ?? null;
   return mainTabs;
 }
 
@@ -4931,12 +5012,14 @@ function goHome() {
     queryHtml(".nav-tab-bar")?.querySelector(".tab-btn.active") ?? null
   );
   if ((front?.dataset.tab ?? "files") === "files") {
+    /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("nav.home");
+    const preserveCleanRoot = typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome();
     resetFilesTab();
     const scroller = document.getElementById("tree-content");
     if (scroller) {
       scroller.scrollTop = 0;
     }
-    void openHomeRoot().catch(console.error);
+    void openHomeRoot({ preserveCleanRoot }).catch(console.error);
     return;
   }
   const intent = ++mainTabIntent;
@@ -4950,28 +5033,34 @@ function goHome() {
     .catch(console.error);
 }
 
-/**
- * The served root, drawn again at its default view, as a fresh load draws it. What the
- * pane shows is released first, as a tab switch releases it, so the root already shown is
- * drawn again from the file cache rather than kept at the view tab and the place the
- * reader left it at; the old view stays on screen until the root's replaces it.
- *
- * @returns {Promise<unknown>}
- */
-function openHomeRoot() {
-  clearSurfacePins();
+/** @param {{ preserveCleanRoot?: boolean }} [options] @returns {Promise<unknown>} */
+function openHomeRoot(options = {}) {
+  const preserveCleanRoot =
+    options?.preserveCleanRoot ??
+    (typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome());
+  const retainedRoot =
+    preserveCleanRoot && typeof cleanRetainedRootSurface === "function"
+      ? cleanRetainedRootSurface()
+      : null;
+  clearSurfacePins({ preserveCleanRoot: retainedRoot !== null });
+  if (retainedRoot) {
+    retainedRoot.scrollTop = 0;
+    const preview = document.getElementById("preview-pane");
+    if (preview) {
+      preview.scrollTop = 0;
+    }
+    const defaultViewId =
+      retainedRoot.host
+        ?.querySelector?.(":scope > .tab-bar > .tab-btn[data-tab]")
+        ?.getAttribute("data-tab") || "overview";
+    suspendMainTabPreview();
+    return navigateToPath("", defaultViewId);
+  }
   suspendMainTabPreview();
   return navigateToPath("");
 }
 
-/**
- * The Files tab as a page that has just loaded draws it: every filter and Group by at its
- * default, the filter drawer closed with no menu open, and the tree drawn again from the
- * server's answer with the folders a first paint opens and no other. A change of filter
- * draws the tree that way already (onFilterStateChange), so a reset that changes one
- * leaves the drawing to it, and one that changes none asks for the tree itself. The
- * subtree cache stays, so a folder the reader opens again opens at once.
- */
+/** Reset the Files tab to its clean default state, skipping a reload when already clean. */
 function resetFilesTab() {
   var barChanged = filterOpenMenu !== null || filterDrawerOpen;
   filterOpenMenu = null;
@@ -4993,6 +5082,13 @@ function resetFilesTab() {
   }
   if (barChanged) {
     renderNavFilterBar();
+  }
+  if (!barChanged && typeof isFilesTreeCleanHome === "function" && isFilesTreeCleanHome()) {
+    const scroller = document.getElementById("tree-content");
+    if (scroller) {
+      scroller.scrollTop = 0;
+    }
+    return;
   }
   void loadTree({ asHome: true });
 }
@@ -6620,6 +6716,7 @@ function beginViewCompositionLoad() {
 
 /** @returns {Promise<QuickFileOpenOutcome>} */
 async function selectFile(path, preferredViewId, refreshMounted = false) {
+  /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("selectFile");
   // Folder routes carry a trailing slash and the served root is the empty
   // path, so the route says whether this selection is a folder before its
   // envelope arrives. The placeholder names what is loading.
@@ -6653,18 +6750,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             status: "error",
           };
         }
-        var retainedPreview = beginPreviewNavigation(previewClaim);
-        // The page's View on GitHub link is asked for while its file loads, so it can come
-        // with the header (plugin-sdk-views.js, prefetchCounterpart). Only a page whose
-        // repository is on github.com draws the button (view-header.js).
-        if (window.METABROWSER_REPOSITORY_CONTEXT) {
-          window.metabrowser?.prefetchCounterpart?.(location.pathname);
-        }
-        await settleHoverPrefetchForSelection(path);
-        if (currentPath !== path || !isPreviewClaimCurrent(previewClaim)) {
-          return { status: "cancelled" };
-        }
-
         const store = getSurfaceStore();
         const retainedEntry = store?.acquireValidFile(path) ?? null;
         const cached = fileCache.get(path);
@@ -6706,13 +6791,24 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
               }),
           );
+        if (window.METABROWSER_REPOSITORY_CONTEXT) {
+          window.metabrowser?.prefetchCounterpart?.(location.pathname);
+        }
         if (retainedEntry && tryResumeRetained("clean")) {
+          if (typeof abortHoverPrefetch === "function") {
+            abortHoverPrefetch();
+          }
           return openedFileOutcome(
             path,
             cached ?? { kind: retainedEntry.kind },
             preview,
             previewClaim,
           );
+        }
+        var retainedPreview = beginPreviewNavigation(previewClaim);
+        await settleHoverPrefetchForSelection(path);
+        if (currentPath !== path || !isPreviewClaimCurrent(previewClaim)) {
+          return { status: "cancelled" };
         }
 
         // Every file envelope uses the universal compositor. Begin that
@@ -7370,7 +7466,13 @@ function showPreviewTab(path, tabId) {
  * @param {string} tabId
  */
 function selectPreviewTab(bar, tabId) {
-  return window.MetabrowserViewComposition.selectTab(bar, tabId);
+  const warmup = /** @type {any} */ (window.metabrowser)?.warmup;
+  warmup?.pauseForNavigation?.("selectPreviewTab");
+  try {
+    return window.MetabrowserViewComposition.selectTab(bar, tabId);
+  } finally {
+    warmup?.resumeWhenIdle?.();
+  }
 }
 
 // ── Pane resizing (deferred to nav-collapse.js in shell-tools) ──
@@ -7592,6 +7694,7 @@ function observeFileAges(ages, undated) {
 // Cached files stay intact and are marked for revalidation (skipped on unchanged pinned Git
 // commits, where file contents are immutable while folder views still refresh via handle.refresh).
 function rereadFiles() {
+  /** @type {any} */ (window.metabrowser)?.invalidateCounterpartCache?.();
   subtreeCache.clear();
   if (!isGitRevisionSource()) {
     for (const path of fileCache.keys()) {
@@ -10234,6 +10337,15 @@ async function initDeferredShellTools() {
   await window.MetabrowserGitPanel?.init();
   await mainTabs?.finishGitDiscovery();
   document.documentElement.dataset.shellToolsReady = "true";
+  /** @type {any} */ (window.MetabrowserMainTabs)?.scheduleChromeWarmups?.({
+    assets,
+    isPullRoute: window.location.pathname.startsWith(PULL_ROUTE_PREFIX),
+    firstViewSettled,
+    releaseCatalog: () => quickFileCatalogFeed?.release(),
+  });
+  if (firstViewSettled) {
+    scheduleTopRootFilesWarmup();
+  }
 }
 
 /**
@@ -10420,8 +10532,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     console.error("Could not initialize browser navigation", error);
     settleUnclaimedPreview();
   });
-  // For metabrowser.whenIdle.
-  started.finally(() => window.dispatchEvent(new Event("metabrowser:first-view-settled")));
+  // For metabrowser.whenIdle and tiered T2 root-file warmup.
+  started.finally(() => {
+    firstViewSettled = true;
+    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
+    scheduleTopRootFilesWarmup();
+  });
   // These application-lifetime controls are not prerequisites for a usable
   // tree. Start their ordered on-demand bundle only after the first tree
   // request settles, so eleven unrelated scripts cannot delay the inline row,

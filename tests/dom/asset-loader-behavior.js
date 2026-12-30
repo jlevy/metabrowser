@@ -408,6 +408,51 @@ async function main() {
     results.moduleUnknownLoaded = sandbox.MetabrowserAssets.assetLoaded("absent");
   }
 
+  // 14. Contiguous entries with the same `requires` gate load in one parallel
+  //     wave (`async = false` preserves DOM execution order) while a subsequent
+  //     gated wave waits for every script in the preceding wave to settle.
+  {
+    appended.length = 0;
+    held.clear();
+    const sandbox = makeSandbox(
+      {
+        shell: [{ src: "a.js" }, { src: "b.js" }, { src: "c.js" }],
+        mixed: [
+          { src: "core.js" },
+          { src: "helper.js" },
+          { src: "p1.js", requires: "Core" },
+          { src: "p2.js", requires: "Core" },
+        ],
+      },
+      {
+        hold: ["a.js", "b.js", "c.js", "core.js", "helper.js", "p1.js", "p2.js"],
+        installs: { "core.js": "Core" },
+      },
+    );
+    const shellDone = sandbox.MetabrowserAssets.ensureAsset("shell");
+    await flush();
+    results.parallelUngatedAppendsWhileHeld = appended.slice();
+    for (const src of ["a.js", "b.js", "c.js"]) {
+      held.get(src)();
+    }
+    await shellDone;
+
+    appended.length = 0;
+    const mixedDone = sandbox.MetabrowserAssets.ensureAsset("mixed");
+    await flush();
+    results.mixedWave0WhileHeld = appended.slice();
+    held.get("core.js")();
+    await flush();
+    results.mixedWave0HalfSettled = appended.slice();
+    held.get("helper.js")();
+    await flush();
+    results.mixedWave1WhileHeld = appended.slice();
+    held.get("p1.js")();
+    held.get("p2.js")();
+    await mixedDone;
+    results.mixedLoaded = sandbox.MetabrowserAssets.assetLoaded("mixed");
+  }
+
   process.stdout.write(`${JSON.stringify(results)}\n`);
 }
 

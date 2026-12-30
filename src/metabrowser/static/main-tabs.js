@@ -444,6 +444,7 @@
      * @param {{fromClick?: boolean}} [options]
      */
     function openMainTab(panelId, options = {}) {
+      /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.(`tab:${panelId}`);
       // A press on another tab replaces a pending Commits press.
       if (panelId !== "git") {
         gitOpenPending = false;
@@ -726,8 +727,11 @@
      * @returns {Promise<unknown>}
      */
     function goHome() {
+      /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("nav.home");
       deps.flushPage();
-      deps.clearSurfacePins?.();
+      const homeDeps = /** @type {any} */ (deps);
+      const preserveCleanRoot = homeDeps.isCleanHome?.() === true;
+      homeDeps.clearSurfacePins?.({ preserveCleanRoot });
       gitOpenPending = false;
       mainTabDestinations.clear();
       navPanelScroll.clear();
@@ -740,7 +744,7 @@
       if (scroller) {
         scroller.scrollTop = 0;
       }
-      return deps.openHome();
+      return homeDeps.openHome({ preserveCleanRoot });
     }
 
     /**
@@ -863,12 +867,230 @@
     return shellController?.openRoute(href) ?? false;
   }
 
-  window.MetabrowserMainTabs = Object.freeze({
-    create,
-    openRoute: openShellRoute,
-    REVEAL_ROUTES,
-    landingRoute: landingRouteFor,
-    revealPlan,
-    tabAtAddress,
-  });
+  /**
+   * Register background warmup work with the unified tiered coordinator when present,
+   * falling back to `mb.whenIdle` in standalone harnesses without `warmup-scheduler.js`.
+   *
+   * @param {"T1" | "T2" | "T3"} tier
+   * @param {string} id
+   * @param {(ctx: { signal: AbortSignal, generation: number }) => unknown} fn
+   * @param {{ priority?: number, scope?: string, timeoutMs?: number }} [options]
+   * @returns {() => void}
+   */
+  function registerWarmup(tier, id, fn, options) {
+    const warmup = /** @type {any} */ (window.metabrowser)?.warmup;
+    if (typeof warmup?.registerWarmup === "function") {
+      return warmup.registerWarmup(tier, id, fn, options);
+    }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const cancelIdle = window.metabrowser?.whenIdle?.(
+      () => {
+        if (controller?.signal.aborted) {
+          return;
+        }
+        void Promise.resolve(
+          fn({
+            signal: controller?.signal ?? /** @type {AbortSignal} */ ({ aborted: false }),
+            generation: 0,
+          }),
+        ).catch(() => {});
+      },
+      { timeout: options?.timeoutMs ?? (tier === "T1" ? 2000 : 3000) },
+    );
+    return () => {
+      controller?.abort();
+      cancelIdle?.();
+    };
+  }
+
+  /**
+   * Register T1 shell chrome preloads after `shell-tools` resolves (0 eager startup bytes).
+   *
+   * @param {{
+   *   assets: NonNullable<Window["MetabrowserAssets"]>,
+   *   isPullRoute: boolean,
+   *   firstViewSettled: boolean,
+   *   releaseCatalog: () => void,
+   * }} opts
+   */
+  function scheduleChromeWarmups(opts) {
+    const { assets } = opts;
+    registerWarmup(
+      "T1",
+      "chrome:highlight",
+      async () => {
+        if (/** @type {any} */ (window).METABROWSER_OPTIONAL_ASSETS_SETTLED) {
+          return;
+        }
+        if (/** @type {any} */ (window).METABROWSER_ASSET_BUNDLES?.highlight) {
+          await assets.ensureAsset("highlight").catch(() => {});
+          return;
+        }
+        await assets.ensureAsset("mustache").catch(() => {});
+      },
+      { priority: 30 },
+    );
+    registerWarmup(
+      "T1",
+      "chrome:settings-menu",
+      () => assets.ensureAsset("settings-menu").catch(() => {}),
+      { priority: 25 },
+    );
+    registerWarmup(
+      "T1",
+      "chrome:inert-and-links",
+      () =>
+        Promise.all([
+          assets.ensureAsset("inert-html").catch(() => {}),
+          assets.ensureAsset("repository-links").catch(() => {}),
+        ]),
+      { priority: 20 },
+    );
+    if (opts.isPullRoute) {
+      const scheduleCatalogRelease = () => {
+        registerWarmup("T1", "chrome:catalog-release", opts.releaseCatalog, { priority: 15 });
+      };
+      if (opts.firstViewSettled) {
+        scheduleCatalogRelease();
+      } else {
+        window.addEventListener("metabrowser:first-view-settled", scheduleCatalogRelease, {
+          once: true,
+        });
+      }
+    }
+  }
+
+  /**
+   * Register T2 idle warmup for the top 5 visible root files in `#tab-files`
+   * (0 eager startup bytes).
+   *
+   * @param {{
+   *   currentPath: () => string | null,
+   *   isActive: (path: string) => boolean,
+   *   isCached: (path: string) => boolean,
+   *   hasCleanRetained: (path: string) => boolean,
+   *   shouldPrefetch: (item: HTMLElement) => boolean,
+   *   extOf: (item: HTMLElement, path: string) => string,
+   *   cacheFile: (path: string, data: unknown, etag: string | null) => void,
+   * }} opts
+   */
+  function scheduleTopRootFilesWarmup(opts) {
+    /** @param {string} path @param {any} data @param {AbortSignal} signal */
+    async function warmMarkdown(path, data, signal) {
+      if (data?.kind !== "markdown" || signal.aborted || !window.metabrowser?.plugins?.load) {
+        return;
+      }
+      try {
+        await window.metabrowser.ensureKindAssets("markdown");
+        if (signal.aborted) {
+          return;
+        }
+        const plugin = /** @type {any} */ (await window.metabrowser.plugins.load("markdown"));
+        if (!signal.aborted) {
+          await plugin?.prefetchRender?.({ path, raw: data }, { signal });
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+    registerWarmup(
+      "T2",
+      "files:top-root-rows",
+      async ({ signal }) => {
+        const filesPanel = document.getElementById("tab-files");
+        if (!filesPanel || signal.aborted) {
+          return;
+        }
+        const rows = /** @type {NodeListOf<HTMLElement>} */ (
+          filesPanel.querySelectorAll(".tree-item.tree-file")
+        );
+        /** @type {HTMLElement[]} */
+        const candidates = [];
+        /** @type {Set<string>} */
+        const kindsToWarm = new Set();
+        for (const item of rows) {
+          if (candidates.length >= 5) {
+            break;
+          }
+          const path = item.dataset.path;
+          if (!path || path === opts.currentPath() || opts.isActive(path)) {
+            continue;
+          }
+          if (!opts.shouldPrefetch(item)) {
+            continue;
+          }
+          candidates.push(item);
+          const ext = opts.extOf(item, path);
+          if (ext === ".md" || ext === ".markdown" || ext === ".mdx") {
+            kindsToWarm.add("markdown");
+          } else if (ext === ".json" || ext === ".yaml" || ext === ".yml" || ext === ".toml") {
+            kindsToWarm.add("structured");
+          }
+        }
+        for (const kind of kindsToWarm) {
+          if (signal.aborted) {
+            return;
+          }
+          try {
+            await window.metabrowser?.ensureKindAssets?.(kind);
+          } catch {
+            /* best effort */
+          }
+        }
+        for (const item of candidates) {
+          if (signal.aborted) {
+            return;
+          }
+          const path = item.dataset.path;
+          if (
+            !path ||
+            path === opts.currentPath() ||
+            opts.isCached(path) ||
+            opts.hasCleanRetained(path)
+          ) {
+            continue;
+          }
+          try {
+            const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { signal });
+            if (!resp.ok || signal.aborted) {
+              continue;
+            }
+            const etag = resp.headers?.get("etag") ?? null;
+            const data = await resp.json();
+            if (signal.aborted || !data) {
+              continue;
+            }
+            opts.cacheFile(path, data, etag);
+            if (data.kind === "markdown" && !signal.aborted) {
+              await warmMarkdown(path, data, signal);
+            }
+            if (window.METABROWSER_REPOSITORY_CONTEXT && !signal.aborted) {
+              const hrefForPath = window.MetabrowserNavigationRoute?.href?.({ path });
+              if (hrefForPath) {
+                void window.metabrowser?.prefetchCounterpart?.(hrefForPath);
+              }
+            }
+          } catch {
+            if (signal.aborted) {
+              return;
+            }
+          }
+        }
+      },
+      { scope: "files:root", priority: 10 },
+    );
+  }
+
+  window.MetabrowserMainTabs = /** @type {any} */ (
+    Object.freeze({
+      create,
+      openRoute: openShellRoute,
+      REVEAL_ROUTES,
+      landingRoute: landingRouteFor,
+      revealPlan,
+      tabAtAddress,
+      scheduleChromeWarmups,
+      scheduleTopRootFilesWarmup,
+    })
+  );
 })();

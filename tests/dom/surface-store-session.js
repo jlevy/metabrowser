@@ -627,6 +627,56 @@ function testTwoTierBudgetsPinsAndTreemapZeroCanvas() {
   store.clearPins();
   assert.deepEqual({ ...store.stats().pinnedKeys }, {});
 
+  // clearHomePins({ preserveCleanRoot: true }) clears tab pins while preserving clean
+  // root/list surfaces; dirty entries and default clearHomePins() still evict/dirty them.
+  {
+    const { pane: hPane, SurfaceStore: HStore, NavigationRoute: HNav } = createHarness();
+    const hPreview = HNav.createPreviewPaneLifecycle();
+    const hStore = HStore.create({ pane: hPane, previewPane: hPreview });
+    const cRoot = hPreview.claim("file", { folder: true, path: "" });
+    const sRoot = hStore.stage({
+      key: HStore.fileSurfaceKey(""),
+      tab: "files",
+      kind: "folder",
+      claim: cRoot,
+    });
+    const rootEntry = hStore.commit(sRoot, {
+      validator: { sourceScope: HStore.fileSurfaceScope(), trustMode: HStore.currentTrustMode() },
+    });
+    const cPulls = hPreview.claim("pull-request");
+    const sPulls = hStore.stage({
+      key: "pulls:list",
+      tab: "pulls",
+      kind: "pull-request-list",
+      claim: cPulls,
+    });
+    const pullsEntry = hStore.commit(sPulls, {});
+    const cIssues = hPreview.claim("issue");
+    const sIssues = hStore.stage({
+      key: "issues:list",
+      tab: "issues",
+      kind: "issue-list",
+      claim: cIssues,
+    });
+    const issuesEntry = hStore.commit(sIssues, {});
+    // Mark issues:list dirty while root and pulls:list stay clean.
+    issuesEntry.validator.revalidateFile = true;
+
+    hStore.clearHomePins({ preserveCleanRoot: true });
+    assert.deepEqual({ ...hStore.stats().pinnedKeys }, {});
+    assert.equal(hStore.acquire(HStore.fileSurfaceKey("")), rootEntry);
+    assert.equal(rootEntry.validator.revalidateFile, false);
+    assert.equal(rootEntry.validator.rerenderRequired, false);
+    assert.equal(hStore.acquire("pulls:list"), pullsEntry);
+    assert.equal(issuesEntry.validator.rerenderRequired, true);
+
+    // Without preserveCleanRoot, root and pulls:list are evicted as before.
+    hStore.clearHomePins();
+    assert.equal(hStore.acquire(HStore.fileSurfaceKey("")), null);
+    assert.equal(hStore.acquire("pulls:list"), null);
+    assertInvariants(hPane, hStore);
+  }
+
   return { ok: true, evictedKeys, stats: store.stats() };
 }
 
