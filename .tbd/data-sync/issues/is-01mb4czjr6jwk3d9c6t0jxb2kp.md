@@ -3,9 +3,9 @@ type: is
 id: is-01mb4czjr6jwk3d9c6t0jxb2kp
 title: "Address PR #1332 reviews A, B, C: standalone Table hardening"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 26
+version: 27
 spec_path: docs/project/specs/active/plan-2026-12-30-table-and-softschema-overhaul.md
 delegate: antigravity-94432f89@spud10.local
 labels: []
@@ -38,8 +38,13 @@ child_order_hints:
   - is-01mb4d0c20wn1ww5zqdnqtap1k
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-30T21:16:30.853Z
-updated_at: 2026-12-30T21:16:56.767Z
+updated_at: 2026-12-30T22:10:31.916Z
 started_at: 2026-12-30T21:16:32.198Z
+closed_at: 2026-12-30T22:10:31.916Z
+close_reason: "Addressed all 24 findings from Reviews A, B, and C on PR #1332 in d2d65bc; CI green and marked disposition replies posted"
+resolution: null
+duplicate_of: null
 ---
 Addressing formal Reviews A (https://github.com/jlevy/metabrowser/pull/1332#pullrequestreview-6566042799), B (https://github.com/jlevy/metabrowser/pull/1332#pullrequestreview-6566285139), and C (https://github.com/jlevy/metabrowser/pull/1332#pullrequestreview-6566539493) on PR #1332.
