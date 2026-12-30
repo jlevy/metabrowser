@@ -858,7 +858,7 @@ status: 200
       "type": "update",
       "id": "pull-request/42@2026-09-16T17:00:00Z",
       "href": "/pull/42",
-      "title": "Comments on #42: Add activity dashboard",
+      "title": "Add activity dashboard",
       "updated_at": "2026-09-16T17:00:00Z",
       "actor": {
         "name": "maintainer",
@@ -891,7 +891,7 @@ status: 200
       "type": "update",
       "id": "ref/refs/heads/feat/activity@2026-09-16T16:30:00Z",
       "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
-      "title": "Pushes to feat/activity",
+      "title": "feat/activity",
       "updated_at": "2026-09-16T16:30:00Z",
       "actor": {
         "name": "maintainer",
@@ -918,7 +918,11 @@ status: 200
           "parent": null
         }
       ],
-      "members_truncated": false
+      "members_truncated": false,
+      "detail": {
+        "pull_number": 42,
+        "pull_title": "Add activity dashboard"
+      }
     },
     {
       "type": "event",
@@ -939,38 +943,48 @@ status: 200
         "id": "RE_kwDOdemo0002",
         "parent": null
       },
+      "tier": 1,
+      "verb": "published release",
       "detail": {
         "release_id": "RE_kwDOdemo0002",
         "tag_name": "v1.2.0",
         "is_prerelease": false,
         "has_notes": true,
         "url": "https://github.com/octo/demo/releases/tag/v1.2.0"
-      }
-    },
-    {
-      "type": "event",
-      "id": "ref/refs/tags/v1.2.0/tag-created@2026-09-16T15:00:00Z",
-      "href": "/view/",
-      "title": "Tag v1.2.0",
-      "updated_at": "2026-09-16T15:00:00Z",
-      "actor": {
-        "name": "maintainer",
-        "login": "maintainer",
-        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
-        "is_bot": false,
-        "contributor_id": "gh:maintainer"
       },
-      "kind": "tag-created",
-      "subject": {
-        "type": "ref",
-        "id": "refs/tags/v1.2.0",
-        "parent": null
-      },
-      "detail": {
-        "ref": "refs/tags/v1.2.0",
-        "tag_name": "v1.2.0",
-        "event_id": "ev-9101"
-      }
+      "associated_count": 1,
+      "associated": [
+        {
+          "type": "event",
+          "id": "ref/refs/tags/v1.2.0/tag-created@2026-09-16T15:00:00Z",
+          "href": "/view/",
+          "title": "v1.2.0",
+          "updated_at": "2026-09-16T15:00:00Z",
+          "actor": {
+            "name": "maintainer",
+            "login": "maintainer",
+            "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+            "is_bot": false,
+            "contributor_id": "gh:maintainer"
+          },
+          "kind": "tag-created",
+          "subject": {
+            "type": "ref",
+            "id": "refs/tags/v1.2.0",
+            "parent": null
+          },
+          "tier": 2,
+          "verb": "tagged",
+          "detail": {
+            "ref": "refs/tags/v1.2.0",
+            "tag_name": "v1.2.0",
+            "event_id": "ev-9101"
+          },
+          "associated_count": 0,
+          "associated_truncated": false
+        }
+      ],
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -991,11 +1005,15 @@ status: 200
         "id": "101",
         "parent": null
       },
+      "tier": 1,
+      "verb": "opened issue",
       "detail": {
         "number": 101,
         "action": "opened",
         "url": "https://github.com/octo/demo/issues/101"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -1016,42 +1034,52 @@ status: 200
         "id": "41",
         "parent": null
       },
+      "tier": 1,
+      "verb": "merged",
       "detail": {
         "number": 41,
         "base_ref": "main",
         "head_ref": "feat/search",
+        "comments_count": 0,
         "merge_commit": {
           "type": "commit",
           "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c"
         },
         "merge_commit_short": "b34ca8d"
-      }
-    },
-    {
-      "type": "event",
-      "id": "ref/refs/heads/feat/activity/branch-created@2026-09-15T10:00:00Z",
-      "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
-      "title": "Created branch feat/activity",
-      "updated_at": "2026-09-15T10:00:00Z",
-      "actor": {
-        "name": "octocat",
-        "login": "octocat",
-        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
-        "is_bot": false,
-        "contributor_id": "gh:octocat"
       },
-      "kind": "branch-created",
-      "subject": {
-        "type": "ref",
-        "id": "refs/heads/feat/activity",
-        "parent": null
-      },
-      "detail": {
-        "ref": "refs/heads/feat/activity",
-        "branch": "feat/activity",
-        "after": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
-        "activity_id": 8101
-      }
+      "associated_count": 1,
+      "associated": [
+        {
+          "type": "event",
+          "id": "commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c/commit@2026-09-16T12:00:00Z",
+          "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+          "title": "Add search index (#41)",
+          "updated_at": "2026-09-16T12:00:00Z",
+          "actor": {
+            "name": "The Octocat",
+            "login": "octocat",
+            "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+            "is_bot": false,
+            "contributor_id": "gh:octocat"
+          },
+          "kind": "commit",
+          "subject": {
+            "type": "commit",
+            "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+            "parent": null
+          },
+          "tier": 2,
+          "verb": "committed",
+          "detail": {
+            "short_id": "b34ca8d",
+            "authored_at": "2026-09-16T12:00:00Z",
+            "is_merge": false
+          },
+          "associated_count": 0,
+          "associated_truncated": false
+        }
+      ],
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -1072,12 +1100,49 @@ status: 200
         "id": "42",
         "parent": null
       },
+      "tier": 1,
+      "verb": "opened",
       "detail": {
         "number": 42,
         "base_ref": "main",
         "head_ref": "feat/activity",
-        "draft": false
-      }
+        "draft": false,
+        "comments_count": 0
+      },
+      "associated_count": 1,
+      "associated": [
+        {
+          "type": "event",
+          "id": "ref/refs/heads/feat/activity/branch-created@2026-09-15T10:00:00Z",
+          "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+          "title": "feat/activity",
+          "updated_at": "2026-09-15T10:00:00Z",
+          "actor": {
+            "name": "octocat",
+            "login": "octocat",
+            "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+            "is_bot": false,
+            "contributor_id": "gh:octocat"
+          },
+          "kind": "branch-created",
+          "subject": {
+            "type": "ref",
+            "id": "refs/heads/feat/activity",
+            "parent": null
+          },
+          "tier": 3,
+          "verb": "created branch",
+          "detail": {
+            "ref": "refs/heads/feat/activity",
+            "branch": "feat/activity",
+            "after": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+            "activity_id": 8101
+          },
+          "associated_count": 0,
+          "associated_truncated": false
+        }
+      ],
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -1098,12 +1163,17 @@ status: 200
         "id": "41",
         "parent": null
       },
+      "tier": 1,
+      "verb": "opened",
       "detail": {
         "number": 41,
         "base_ref": "main",
         "head_ref": "feat/search",
-        "draft": false
-      }
+        "draft": false,
+        "comments_count": 0
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -1124,11 +1194,15 @@ status: 200
         "id": "7e3456697e3357876af173958d5c85f140aef1e2",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "7e34566",
         "authored_at": "2026-09-14T10:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -1149,22 +1223,606 @@ status: 200
         "id": "RE_kwDOdemo0001",
         "parent": null
       },
+      "tier": 1,
+      "verb": "published release",
       "detail": {
         "release_id": "RE_kwDOdemo0001",
         "tag_name": "v1.1.0",
         "is_prerelease": false,
         "has_notes": true,
         "url": "https://github.com/octo/demo/releases/tag/v1.1.0"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": false,
   "truncated": false,
-  "generation": "74b840927985a2b0",
+  "generation": "bbe35fec41616357",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1789689600,
+  "sources": [
+    {
+      "id": "commits",
+      "state": "ready",
+      "covers_since": null,
+      "reason": null
+    },
+    {
+      "id": "refs",
+      "state": "ready",
+      "covers_since": null,
+      "reason": null
+    },
+    {
+      "id": "pull-requests",
+      "state": "ready",
+      "covers_since": null,
+      "reason": null
+    },
+    {
+      "id": "issues",
+      "state": "pending",
+      "covers_since": null,
+      "reason": "not_cached"
+    },
+    {
+      "id": "github-activity",
+      "state": "ready",
+      "covers_since": "2026-09-16T12:00:00Z",
+      "reason": null
+    }
+  ],
+  "counts_by_kind": {
+    "comment": 1,
+    "commit": 1,
+    "issue-opened": 1,
+    "merged": 1,
+    "opened": 2,
+    "push": 1,
+    "release": 2
+  },
+  "raw_counts_by_kind": {
+    "branch-created": 1,
+    "comment": 1,
+    "commit": 2,
+    "issue-opened": 1,
+    "merged": 1,
+    "opened": 2,
+    "push": 1,
+    "release": 2,
+    "tag-created": 1
+  },
+  "bucket": null
+}
+? 0
+```
+
+```console
+$ metab api '/api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600' -C checkout --cache-dir home --config-dir config
+api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600
+status: 200
+{
+  "is_repo": true,
+  "generation": "1d7b73f81ecaaaa0",
+  "item": {
+    "type": "event",
+    "id": "pull-request/41/merged@2026-09-16T12:00:00Z",
+    "href": "/pull/41",
+    "title": "Add search index",
+    "updated_at": "2026-09-16T12:00:00Z",
+    "actor": {
+      "name": "The Octocat",
+      "login": "octocat",
+      "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+      "is_bot": false,
+      "contributor_id": "gh:octocat"
+    },
+    "kind": "merged",
+    "subject": {
+      "type": "pull-request",
+      "id": "41",
+      "parent": null
+    },
+    "tier": 1,
+    "verb": "merged",
+    "detail": {
+      "number": 41,
+      "base_ref": "main",
+      "head_ref": "feat/search",
+      "comments_count": 0,
+      "merge_commit": {
+        "type": "commit",
+        "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c"
+      },
+      "merge_commit_short": "b34ca8d"
+    },
+    "associated_count": 1,
+    "associated": [
+      {
+        "type": "event",
+        "id": "commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c/commit@2026-09-16T12:00:00Z",
+        "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+        "title": "Add search index (#41)",
+        "updated_at": "2026-09-16T12:00:00Z",
+        "actor": {
+          "name": "The Octocat",
+          "login": "octocat",
+          "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+          "is_bot": false,
+          "contributor_id": "gh:octocat"
+        },
+        "kind": "commit",
+        "subject": {
+          "type": "commit",
+          "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+          "parent": null
+        },
+        "tier": 2,
+        "verb": "committed",
+        "detail": {
+          "short_id": "b34ca8d",
+          "authored_at": "2026-09-16T12:00:00Z",
+          "is_merge": false
+        },
+        "associated_count": 0,
+        "associated_truncated": false
+      }
+    ],
+    "associated_truncated": false
+  },
+  "member_summaries": [],
+  "associated_events": [
+    {
+      "type": "event",
+      "id": "commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c/commit@2026-09-16T12:00:00Z",
+      "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+      "title": "Add search index (#41)",
+      "updated_at": "2026-09-16T12:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "commit",
+      "subject": {
+        "type": "commit",
+        "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+        "parent": null
+      },
+      "tier": 2,
+      "verb": "committed",
+      "detail": {
+        "short_id": "b34ca8d",
+        "authored_at": "2026-09-16T12:00:00Z",
+        "is_merge": false
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    }
+  ]
+}
+? 0
+```
+
+```console
+$ metab api '/api/updates?window=30d&scope=default&grouped=0&sync=1&now=1789689600' -C checkout --cache-dir home --config-dir config
+api: /api/updates?window=30d&scope=default&grouped=0&sync=1&now=1789689600
+status: 200
+{
+  "rows": [
+    {
+      "type": "update",
+      "id": "pull-request/42@2026-09-16T17:00:00Z",
+      "href": "/pull/42",
+      "title": "Add activity dashboard",
+      "updated_at": "2026-09-16T17:00:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "subject": {
+        "type": "pull-request",
+        "id": "42",
+        "parent": null
+      },
+      "since": "2026-09-16T17:00:00Z",
+      "until": "2026-09-16T17:00:00Z",
+      "open": false,
+      "counts": {
+        "comments": 1
+      },
+      "members": [
+        {
+          "type": "event",
+          "id": "comment/7001",
+          "parent": null
+        }
+      ],
+      "members_truncated": false
+    },
+    {
+      "type": "update",
+      "id": "ref/refs/heads/feat/activity@2026-09-16T16:30:00Z",
+      "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+      "title": "feat/activity",
+      "updated_at": "2026-09-16T16:30:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "subject": {
+        "type": "ref",
+        "id": "refs/heads/feat/activity",
+        "parent": null
+      },
+      "since": "2026-09-16T16:30:00Z",
+      "until": "2026-09-16T16:30:00Z",
+      "open": false,
+      "counts": {
+        "pushes": 1
+      },
+      "members": [
+        {
+          "type": "commit",
+          "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+          "parent": null
+        }
+      ],
+      "members_truncated": false,
+      "detail": {
+        "pull_number": 42,
+        "pull_title": "Add activity dashboard"
+      }
+    },
+    {
+      "type": "event",
+      "id": "release/RE_kwDOdemo0002/release@2026-09-16T15:00:00Z",
+      "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+      "title": "Demo 1.2.0",
+      "updated_at": "2026-09-16T15:00:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "kind": "release",
+      "subject": {
+        "type": "release",
+        "id": "RE_kwDOdemo0002",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "published release",
+      "detail": {
+        "release_id": "RE_kwDOdemo0002",
+        "tag_name": "v1.2.0",
+        "is_prerelease": false,
+        "has_notes": true,
+        "url": "https://github.com/octo/demo/releases/tag/v1.2.0"
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "ref/refs/tags/v1.2.0/tag-created@2026-09-16T15:00:00Z",
+      "href": "/view/",
+      "title": "v1.2.0",
+      "updated_at": "2026-09-16T15:00:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "kind": "tag-created",
+      "subject": {
+        "type": "ref",
+        "id": "refs/tags/v1.2.0",
+        "parent": null
+      },
+      "tier": 2,
+      "verb": "tagged",
+      "detail": {
+        "ref": "refs/tags/v1.2.0",
+        "tag_name": "v1.2.0",
+        "event_id": "ev-9101",
+        "parent_event": {
+          "type": "event",
+          "id": "release/RE_kwDOdemo0002/release@2026-09-16T15:00:00Z",
+          "kind": "release",
+          "title": "Demo 1.2.0",
+          "href": "https://github.com/octo/demo/releases/tag/v1.2.0"
+        }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "issue/101/issue-opened@2026-09-16T14:00:00Z",
+      "href": "/issue/101",
+      "title": "Investigate cache latency",
+      "updated_at": "2026-09-16T14:00:00Z",
+      "actor": {
+        "name": "octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "issue-opened",
+      "subject": {
+        "type": "issue",
+        "id": "101",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "opened issue",
+      "detail": {
+        "number": 101,
+        "action": "opened",
+        "url": "https://github.com/octo/demo/issues/101"
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "pull-request/41/merged@2026-09-16T12:00:00Z",
+      "href": "/pull/41",
+      "title": "Add search index",
+      "updated_at": "2026-09-16T12:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "merged",
+      "subject": {
+        "type": "pull-request",
+        "id": "41",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "merged",
+      "detail": {
+        "number": 41,
+        "base_ref": "main",
+        "head_ref": "feat/search",
+        "comments_count": 0,
+        "merge_commit": {
+          "type": "commit",
+          "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c"
+        },
+        "merge_commit_short": "b34ca8d"
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c/commit@2026-09-16T12:00:00Z",
+      "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+      "title": "Add search index (#41)",
+      "updated_at": "2026-09-16T12:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "commit",
+      "subject": {
+        "type": "commit",
+        "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+        "parent": null
+      },
+      "tier": 2,
+      "verb": "committed",
+      "detail": {
+        "short_id": "b34ca8d",
+        "authored_at": "2026-09-16T12:00:00Z",
+        "is_merge": false,
+        "parent_event": {
+          "type": "event",
+          "id": "pull-request/41/merged@2026-09-16T12:00:00Z",
+          "kind": "merged",
+          "title": "Add search index",
+          "href": "/pull/41"
+        }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "ref/refs/heads/feat/activity/branch-created@2026-09-15T10:00:00Z",
+      "href": "/commit/b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+      "title": "feat/activity",
+      "updated_at": "2026-09-15T10:00:00Z",
+      "actor": {
+        "name": "octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "branch-created",
+      "subject": {
+        "type": "ref",
+        "id": "refs/heads/feat/activity",
+        "parent": null
+      },
+      "tier": 3,
+      "verb": "created branch",
+      "detail": {
+        "ref": "refs/heads/feat/activity",
+        "branch": "feat/activity",
+        "after": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+        "activity_id": 8101,
+        "parent_event": {
+          "type": "event",
+          "id": "pull-request/42/opened@2026-09-15T10:00:00Z",
+          "kind": "opened",
+          "title": "Add activity dashboard",
+          "href": "/pull/42"
+        }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "pull-request/42/opened@2026-09-15T10:00:00Z",
+      "href": "/pull/42",
+      "title": "Add activity dashboard",
+      "updated_at": "2026-09-15T10:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "opened",
+      "subject": {
+        "type": "pull-request",
+        "id": "42",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "opened",
+      "detail": {
+        "number": 42,
+        "base_ref": "main",
+        "head_ref": "feat/activity",
+        "draft": false,
+        "comments_count": 0
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "pull-request/41/opened@2026-09-15T08:00:00Z",
+      "href": "/pull/41",
+      "title": "Add search index",
+      "updated_at": "2026-09-15T08:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "opened",
+      "subject": {
+        "type": "pull-request",
+        "id": "41",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "opened",
+      "detail": {
+        "number": 41,
+        "base_ref": "main",
+        "head_ref": "feat/search",
+        "draft": false,
+        "comments_count": 0
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "commit/7e3456697e3357876af173958d5c85f140aef1e2/commit@2026-09-14T10:00:00Z",
+      "href": "/commit/7e3456697e3357876af173958d5c85f140aef1e2",
+      "title": "Initial import",
+      "updated_at": "2026-09-14T10:00:00Z",
+      "actor": {
+        "name": "The Octocat",
+        "login": "octocat",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:octocat"
+      },
+      "kind": "commit",
+      "subject": {
+        "type": "commit",
+        "id": "7e3456697e3357876af173958d5c85f140aef1e2",
+        "parent": null
+      },
+      "tier": 2,
+      "verb": "committed",
+      "detail": {
+        "short_id": "7e34566",
+        "authored_at": "2026-09-14T10:00:00Z",
+        "is_merge": false
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    },
+    {
+      "type": "event",
+      "id": "release/RE_kwDOdemo0001/release@2026-08-20T10:30:00Z",
+      "href": "https://github.com/octo/demo/releases/tag/v1.1.0",
+      "title": "Demo 1.1.0",
+      "updated_at": "2026-08-20T10:30:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "kind": "release",
+      "subject": {
+        "type": "release",
+        "id": "RE_kwDOdemo0001",
+        "parent": null
+      },
+      "tier": 1,
+      "verb": "published release",
+      "detail": {
+        "release_id": "RE_kwDOdemo0001",
+        "tag_name": "v1.1.0",
+        "is_prerelease": false,
+        "has_notes": true,
+        "url": "https://github.com/octo/demo/releases/tag/v1.1.0"
+      },
+      "associated_count": 0,
+      "associated_truncated": false
+    }
+  ],
+  "next_after": null,
+  "complete": false,
+  "truncated": false,
+  "generation": "038e0434387f6dee",
+  "is_repo": true,
+  "window": "30d",
+  "scope": "default",
+  "grouped": false,
+  "anchored_now": 1789689600,
   "sources": [
     {
       "id": "commits",
@@ -1200,7 +1858,18 @@ status: 200
   "counts_by_kind": {
     "branch-created": 1,
     "comment": 1,
-    "commit": 1,
+    "commit": 2,
+    "issue-opened": 1,
+    "merged": 1,
+    "opened": 2,
+    "push": 1,
+    "release": 2,
+    "tag-created": 1
+  },
+  "raw_counts_by_kind": {
+    "branch-created": 1,
+    "comment": 1,
+    "commit": 2,
     "issue-opened": 1,
     "merged": 1,
     "opened": 2,
@@ -1209,48 +1878,6 @@ status: 200
     "tag-created": 1
   },
   "bucket": null
-}
-? 0
-```
-
-```console
-$ metab api '/api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600' -C checkout --cache-dir home --config-dir config
-api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600
-status: 200
-{
-  "is_repo": true,
-  "generation": "9e7676b95fdb77bf",
-  "item": {
-    "type": "event",
-    "id": "pull-request/41/merged@2026-09-16T12:00:00Z",
-    "href": "/pull/41",
-    "title": "Add search index",
-    "updated_at": "2026-09-16T12:00:00Z",
-    "actor": {
-      "name": "The Octocat",
-      "login": "octocat",
-      "avatar_url": "https://avatars.githubusercontent.com/u/583231?s=40",
-      "is_bot": false,
-      "contributor_id": "gh:octocat"
-    },
-    "kind": "merged",
-    "subject": {
-      "type": "pull-request",
-      "id": "41",
-      "parent": null
-    },
-    "detail": {
-      "number": 41,
-      "base_ref": "main",
-      "head_ref": "feat/search",
-      "merge_commit": {
-        "type": "commit",
-        "id": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c"
-      },
-      "merge_commit_short": "b34ca8d"
-    }
-  },
-  "member_summaries": []
 }
 ? 0
 ```

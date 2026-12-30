@@ -1,18 +1,18 @@
-"""Pure, clock-parameterized UTC-span clumping, squash-merge pairing, and cursor codec.
+"""Pure, clock-parameterized UTC-span clumping, subsumption wiring, and ``v2`` cursor codec.
 
 Nothing in this module reads wall-clock time, spawns subprocesses, or touches storage.
 Three invariants follow directly from fixed UTC-aligned spans (``epoch // span_s * span_s``):
 
 * **Local:** Clumping never crosses a ``k * span_s`` UTC boundary, so pagination and
-  future multi-span streaming resume cleanly at span edges with zero server sessions.
+  multi-span Git history continuation resume cleanly at span edges with zero server sessions.
 * **Append-only:** While an update remains ``open`` within ``gap_s`` and the same UTC
   span, arriving changes keep the run's oldest timestamp ``since`` and therefore its
   stable ``id = "<subject.type>/<subject.id>@<since>"``.
 * **Capped:** Every clumped update satisfies ``until - since < span_s`` strictly.
 
 All composed rows sort by ``(updated_at, type, id)`` descending — a strict total order —
-so opaque generation-pinned keyset cursors guarantee exact page-cut invariance at every
-row.
+so opaque generation-pinned ``v2`` keyset cursors guarantee exact page-cut invariance at
+every row and across multi-span boundaries.
 """
 
 from __future__ import annotations
@@ -23,10 +23,9 @@ import hashlib
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from metabrowser.commit_ids import short_commit
 from metabrowser.objects.common import (
     Actor,
     ChangeTotals,
@@ -35,24 +34,28 @@ from metabrowser.objects.common import (
     format_utc_timestamp,
     parse_utc_timestamp,
 )
-from metabrowser.settings import UPDATES_MAX_MEMBERS, UPDATES_SPAN_S
+from metabrowser.settings import (
+    UPDATES_INLINE_ASSOCIATED_MAX,
+    UPDATES_MAX_MEMBERS,
+    UPDATES_SPAN_S,
+)
 from metabrowser.updates.models import EventRow, UpdateRow
-from metabrowser.updates.registry import UpdateChange
-
-# Maximum absolute timestamp skew (seconds) for Tier 1 /activity pr_merge matching
-# and Tier 2 default-branch squash-merge subject matching.
-SQUASH_PAIR_WINDOW_S: Final[int] = 120
+from metabrowser.updates.registry import PullContext, UpdateChange
+from metabrowser.updates.subsumption import (
+    SQUASH_PAIR_WINDOW_S,
+    apply_subsumption,
+)
 
 # Maximum encoded characters for a generation-pinned keyset cursor.
 CURSOR_MAX_CHARS: Final[int] = 512
 
 # Upper bound on retained per-update member summaries for /api/updates/item.
 _MAX_RETAINED_SUMMARIES: Final[int] = 1_000
+_MAX_UTC_EPOCH: Final[int] = 253_402_300_799
 
 _GENERATION_RE: Final = re.compile(r"\A[0-9a-f]{16}\Z")
 _ID_HASH_RE: Final = re.compile(r"\A[0-9a-f]{32}\Z")
-_CURSOR_RE: Final = re.compile(r"\Av1:([0-9a-f]{16}):([A-Za-z0-9_-]{4,492})\Z")
-_PR_SUFFIX_RE: Final = re.compile(r" \(#([1-9][0-9]*)\)\Z")
+_CURSOR_RE: Final = re.compile(r"\Av2:([0-9a-f]{16}):([A-Za-z0-9_-]{4,492})\Z")
 
 
 def _cursor_id_hash(row_id: str) -> str:
@@ -70,47 +73,81 @@ class StaleUpdatesCursorError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class UpdatesCursor:
-    """Decoded generation-pinned keyset cursor for ``GET /api/updates``."""
+    """Decoded generation-pinned ``v2`` keyset cursor for ``GET /api/updates``."""
 
     generation: str
     updated_at: str
     type: Literal["event", "update"]
     id_hash: str
+    span_before_s: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ComposedUpdates:
-    """Result of :func:`compose_rows` with parallel metadata for filtering and item lookup."""
+    """Result of :func:`compose_rows` with grouped and ungrouped metadata for filtering and item lookup."""
 
     rows: tuple[EventRow | UpdateRow, ...]
     row_kinds: dict[tuple[str, str], frozenset[str]]
     row_actors: dict[tuple[str, str], tuple[Actor, ...]]
     member_summaries: dict[str, tuple[ObjectHeader, ...]]
+    associated_events: dict[str, tuple[EventRow, ...]]
+    raw_rows: tuple[EventRow | UpdateRow, ...]
+    raw_row_kinds: dict[tuple[str, str], frozenset[str]]
+    raw_row_actors: dict[tuple[str, str], tuple[Actor, ...]]
+    raw_member_summaries: dict[str, tuple[ObjectHeader, ...]]
 
 
-def encode_updates_cursor(generation: str, row: EventRow | UpdateRow) -> str:
-    """Encode an opaque generation-pinned keyset cursor for *row*.
+def encode_updates_cursor(
+    generation: str,
+    row: EventRow | UpdateRow,
+    *,
+    span_before_s: int | None = None,
+) -> str:
+    """Encode an opaque generation-pinned ``v2`` keyset cursor for *row*.
 
-    Format: ``v1:<16-hex-generation>:<base64url(json([updated_at, type, id_hash]))>``
-    without ``=`` padding, where ``id_hash`` is the 32-hex SHA-256 prefix of ``row.id``.
-    Fixed-width encoding guarantees cursors stay ~110 chars regardless of ref/ID length.
+    Format: ``v2:<16-hex-generation>:<base64url(json([updated_at, type, id_hash, span_before_s]))>``
+    without ``=`` padding, where ``id_hash`` is the 32-hex SHA-256 prefix of ``row.id``
+    and ``span_before_s`` is ``None`` or the half-open UTC epoch boundary for multi-span
+    Git continuation past ``UPDATES_COMMITS_CAP``.
     """
     if _GENERATION_RE.fullmatch(generation) is None:
         raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
+    if span_before_s is not None and (
+        isinstance(span_before_s, bool) or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH
+    ):
+        raise ValueError(f"invalid span_before_s: {span_before_s!r}")
     raw = json.dumps(
-        [row.updated_at, row.type, _cursor_id_hash(row.id)],
+        [row.updated_at, row.type, _cursor_id_hash(row.id), span_before_s],
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("ascii")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    token = f"v1:{generation}:{encoded}"
+    token = f"v2:{generation}:{encoded}"
+    if len(token) > CURSOR_MAX_CHARS:
+        raise ValueError("updates cursor exceeds maximum encoded length")
+    return token
+
+
+def encode_span_boundary_cursor(generation: str, span_before_s: int) -> str:
+    """Encode a generation-pinned ``v2`` boundary cursor advancing to ``span_before_s``."""
+    if _GENERATION_RE.fullmatch(generation) is None:
+        raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
+    if isinstance(span_before_s, bool) or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH:
+        raise ValueError(f"invalid span_before_s: {span_before_s!r}")
+    raw = json.dumps(
+        [format_utc_timestamp(span_before_s), "event", "0" * 32, span_before_s],
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    token = f"v2:{generation}:{encoded}"
     if len(token) > CURSOR_MAX_CHARS:
         raise ValueError("updates cursor exceeds maximum encoded length")
     return token
 
 
 def decode_updates_cursor(raw: str) -> UpdatesCursor:
-    """Decode and strictly validate an ``after`` cursor, or raise on malformed input."""
+    """Decode and strictly validate a ``v2`` ``after`` cursor, or raise on malformed input."""
     if not raw or len(raw) > CURSOR_MAX_CHARS:
         raise InvalidUpdatesCursorError("invalid updates cursor")
     match = _CURSOR_RE.fullmatch(raw)
@@ -135,9 +172,9 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         parsed = json.loads(decoded.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise InvalidUpdatesCursorError("invalid updates cursor") from exc
-    if not isinstance(parsed, list) or len(parsed) != 3:
+    if not isinstance(parsed, list) or len(parsed) != 4:
         raise InvalidUpdatesCursorError("invalid updates cursor")
-    updated_at, row_type, id_hash = parsed
+    updated_at, row_type, id_hash, span_before_s = parsed
     if not isinstance(updated_at, str):
         raise InvalidUpdatesCursorError("invalid updates cursor")
     try:
@@ -148,11 +185,16 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         raise InvalidUpdatesCursorError("invalid updates cursor")
     if not isinstance(id_hash, str) or _ID_HASH_RE.fullmatch(id_hash) is None:
         raise InvalidUpdatesCursorError("invalid updates cursor")
+    if span_before_s is not None and (
+        type(span_before_s) is not int or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH
+    ):
+        raise InvalidUpdatesCursorError("invalid updates cursor")
     return UpdatesCursor(
         generation=generation,
         updated_at=updated_at,
         type=row_type,
         id_hash=id_hash,
+        span_before_s=span_before_s,
     )
 
 
@@ -162,312 +204,56 @@ def slice_updates_page(
     *,
     after: str | None = None,
     limit: int,
+    current_span_before_s: int | None = None,
+    next_span_before_s: int | None = None,
 ) -> tuple[tuple[EventRow | UpdateRow, ...], str | None]:
-    """Slice one strictly ordered page from *rows* using a generation-pinned keyset cursor."""
+    """Slice one strictly ordered page from *rows* using a generation-pinned ``v2`` cursor.
+
+    When *after* carries a ``span_before_s`` boundary cursor whose ``updated_at`` is at
+    or newer than ``span_before_s`` (the last row emitted by the preceding span), slicing
+    begins at index ``0`` of the new span's rows (which all satisfy ``ts < span_before_s``).
+    Intra-span cursors match their exact ``(updated_at, type, id_hash)`` row strictly.
+    When the current page reaches the final row of *rows* and *next_span_before_s* is set,
+    the emitted ``next_after`` cursor advances ``span_before_s`` to *next_span_before_s*.
+    """
     if limit < 1:
         raise ValueError("limit must be positive")
+    active_span_before = current_span_before_s
     if after is not None:
         cursor = decode_updates_cursor(after)
         if cursor.generation != generation:
             raise StaleUpdatesCursorError("updates changed; refresh required")
-        match_idx: int | None = None
-        for idx, row in enumerate(rows):
-            if (
-                row.updated_at == cursor.updated_at
-                and row.type == cursor.type
-                and _cursor_id_hash(row.id) == cursor.id_hash
-            ):
-                match_idx = idx
-                break
-        if match_idx is None:
-            raise InvalidUpdatesCursorError("invalid updates cursor")
-        remaining = list(rows[match_idx + 1 :])
+        active_span_before = cursor.span_before_s
+        cursor_ts = int(parse_utc_timestamp(cursor.updated_at).timestamp())
+        is_span_boundary = cursor.span_before_s is not None and cursor_ts >= cursor.span_before_s
+        if is_span_boundary:
+            remaining = list(rows)
+        else:
+            match_idx: int | None = None
+            for idx, row in enumerate(rows):
+                if (
+                    row.updated_at == cursor.updated_at
+                    and row.type == cursor.type
+                    and _cursor_id_hash(row.id) == cursor.id_hash
+                ):
+                    match_idx = idx
+                    break
+            if match_idx is None:
+                raise InvalidUpdatesCursorError("invalid updates cursor")
+            remaining = list(rows[match_idx + 1 :])
     else:
         remaining = list(rows)
     page = tuple(remaining[:limit])
-    has_more = len(remaining) > limit
-    next_after = encode_updates_cursor(generation, page[-1]) if (has_more and page) else None
+    has_more_in_span = len(remaining) > limit
+    if has_more_in_span and page:
+        next_after: str | None = encode_updates_cursor(
+            generation, page[-1], span_before_s=active_span_before
+        )
+    elif next_span_before_s is not None and page:
+        next_after = encode_updates_cursor(generation, page[-1], span_before_s=next_span_before_s)
+    else:
+        next_after = None
     return page, next_after
-
-
-def _effective_commit_oid(change: UpdateChange) -> str | None:
-    if change.commit_oid:
-        return change.commit_oid
-    if change.subject.type == "commit" and change.subject.id:
-        return change.subject.id
-    return None
-
-
-def _effective_pull_number(change: UpdateChange) -> int | None:
-    if change.pull_number is not None:
-        return change.pull_number
-    if (
-        change.subject.type == "pull-request"
-        and change.subject.id.isascii()
-        and change.subject.id.isdigit()
-    ):
-        return int(change.subject.id)
-    return None
-
-
-def _normalized_actor_key(actor: Actor | None) -> tuple[str, str, str]:
-    if actor is None:
-        return ("", "", "")
-    return (
-        (actor.contributor_id or "").lower(),
-        (actor.login or "").lower(),
-        actor.name.strip().lower(),
-    )
-
-
-def _actor_match_rank(first: Actor | None, second: Actor | None) -> int:
-    """Rank actor agreement for heuristic pairing: 0 = match, 1 = unknown, 2 = mismatch."""
-    if first is None or second is None:
-        return 1
-    if (
-        first.contributor_id
-        and second.contributor_id
-        and first.contributor_id.lower() == second.contributor_id.lower()
-    ):
-        return 0
-    if first.login and second.login and first.login.lower() == second.login.lower():
-        return 0
-    return 2
-
-
-def _subject_pr_number(title: str) -> int | None:
-    match = _PR_SUFFIX_RE.search(title.rstrip())
-    return int(match.group(1)) if match is not None else None
-
-
-def _attach_merge_commit(change: UpdateChange, commit_oid: str) -> UpdateChange:
-    merged_detail: dict[str, Any] = dict(change.detail)
-    merged_detail["merge_commit"] = {"type": "commit", "id": commit_oid}
-    merged_detail["merge_commit_short"] = short_commit(commit_oid)
-    return replace(change, detail=merged_detail, merge_commit_oid=commit_oid)
-
-
-def _pair_and_deduplicate(
-    changes: Sequence[UpdateChange],
-    *,
-    default_branch: str | None,
-) -> list[UpdateChange]:
-    """Apply strongest-to-weakest squash-merge pairing and cross-source tag deduplication.
-
-    Pairing precedence:
-    1. Tier 1: explicit ``merge_commit_oid`` on a pull-request merge event.
-    2. Tier 2a: cryptographic 2-parent merge commit (``parent_ids[1] == pull_head_oid``).
-    3. Tier 2b: exact default-branch squash-merge subject `` (#<N>)`` within ``+/-120 s``.
-    4. Tier 3: global minimum-delta matching against remaining unclaimed ``/activity``
-       merge rows (preferring matching actor and refusing commits ending in another PR's
-       `` (#<other_N>)`` suffix).
-    5. Surviving unmatched ``/activity`` merges still collapse their commit row when no
-       pull-request catalog entry claimed them.
-    """
-    items = list(changes)
-    suppressed: set[int] = set()
-
-    # Collect standalone commits, pull-request merged events, and GitHub /activity merge rows.
-    commit_by_oid: dict[str, int] = {}
-    commit_indices: list[int] = []
-    pr_merged_indices: list[int] = []
-    activity_merge_indices: list[int] = []
-    for idx, change in enumerate(items):
-        if change.clumping:
-            continue
-        if change.kind == "commit":
-            oid = _effective_commit_oid(change)
-            if oid is not None and oid not in commit_by_oid:
-                commit_by_oid[oid] = idx
-                commit_indices.append(idx)
-        elif change.is_activity_merge and change.kind == "merged":
-            activity_merge_indices.append(idx)
-        elif change.subject.type == "pull-request" and change.kind == "merged":
-            pr_merged_indices.append(idx)
-
-    pr_merged_indices.sort(
-        key=lambda idx: (
-            items[idx].at,
-            _effective_pull_number(items[idx]) or 0,
-            items[idx].subject.id,
-            items[idx].tie_key,
-        )
-    )
-    activity_by_oid: dict[str, list[int]] = {}
-    for act_idx in activity_merge_indices:
-        act_oid = items[act_idx].merge_commit_oid
-        if act_oid:
-            activity_by_oid.setdefault(act_oid, []).append(act_idx)
-
-    claimed_commit_oids: set[str] = set()
-    claimed_activity_indices: set[int] = set()
-    paired_pr_indices: set[int] = set()
-
-    def _claim_oid_for_pr(pr_idx: int, target_oid: str) -> None:
-        commit_idx = commit_by_oid.get(target_oid)
-        if commit_idx is not None and target_oid not in claimed_commit_oids:
-            claimed_commit_oids.add(target_oid)
-            suppressed.add(commit_idx)
-        else:
-            claimed_commit_oids.add(target_oid)
-        for act_idx in activity_by_oid.get(target_oid, ()):
-            claimed_activity_indices.add(act_idx)
-            suppressed.add(act_idx)
-        items[pr_idx] = _attach_merge_commit(items[pr_idx], target_oid)
-        paired_pr_indices.add(pr_idx)
-
-    # Tier 1: Explicit merge_commit_oid on pull-request merged events.
-    for pr_idx in pr_merged_indices:
-        target_oid = items[pr_idx].merge_commit_oid
-        if target_oid:
-            _claim_oid_for_pr(pr_idx, target_oid)
-
-    # Tier 2a: Cryptographic 2-parent merge match (parent_ids[1] == pull_head_oid).
-    for pr_idx in pr_merged_indices:
-        if pr_idx in paired_pr_indices:
-            continue
-        pr = items[pr_idx]
-        if not pr.pull_head_oid:
-            continue
-        parent_candidates: list[tuple[int, str, int]] = []
-        for c_idx in commit_indices:
-            commit_change = items[c_idx]
-            oid = _effective_commit_oid(commit_change)
-            if oid is None or oid in claimed_commit_oids:
-                continue
-            if (
-                len(commit_change.parent_ids) >= 2
-                and commit_change.parent_ids[1] == pr.pull_head_oid
-            ):
-                parent_candidates.append((abs(commit_change.at - pr.at), oid, c_idx))
-        if parent_candidates:
-            parent_candidates.sort()
-            _delta, matched_oid, _c_idx = parent_candidates[0]
-            _claim_oid_for_pr(pr_idx, matched_oid)
-
-    # Tier 2b: Exact default-branch squash-merge subject ` (#<N>)` within +/-120 s.
-    for pr_idx in pr_merged_indices:
-        if pr_idx in paired_pr_indices:
-            continue
-        pr = items[pr_idx]
-        pull_num = _effective_pull_number(pr)
-        base_matches_default = (
-            default_branch is None or pr.pull_base_ref is None or pr.pull_base_ref == default_branch
-        )
-        if pull_num is None or not base_matches_default:
-            continue
-        suffix = f" (#{pull_num})"
-        squash_candidates: list[tuple[int, str, int]] = []
-        for c_idx in commit_indices:
-            commit_change = items[c_idx]
-            oid = _effective_commit_oid(commit_change)
-            if oid is None or oid in claimed_commit_oids:
-                continue
-            if not commit_change.on_default_branch:
-                continue
-            if not commit_change.title.rstrip().endswith(suffix):
-                continue
-            delta = abs(commit_change.at - pr.at)
-            if delta <= SQUASH_PAIR_WINDOW_S:
-                squash_candidates.append((delta, oid, c_idx))
-        if squash_candidates:
-            squash_candidates.sort()
-            _delta, matched_oid, _c_idx = squash_candidates[0]
-            _claim_oid_for_pr(pr_idx, matched_oid)
-
-    # Tier 3: Global minimum-delta matching for remaining unpaired PRs against unclaimed
-    # /activity merge rows (preferring matching actor, refusing conflicting ` (#<other_N>)`).
-    activity_pairs: list[tuple[int, int, str, int, str, str, int, int]] = []
-    for pr_idx in pr_merged_indices:
-        if pr_idx in paired_pr_indices:
-            continue
-        pr = items[pr_idx]
-        pr_num = _effective_pull_number(pr)
-        for act_idx in activity_merge_indices:
-            if act_idx in claimed_activity_indices:
-                continue
-            act = items[act_idx]
-            act_oid = act.merge_commit_oid
-            if not act_oid or act_oid in claimed_commit_oids:
-                continue
-            if (
-                pr.pull_base_ref is not None
-                and act.pull_base_ref is not None
-                and pr.pull_base_ref != act.pull_base_ref
-            ):
-                continue
-            delta = abs(act.at - pr.at)
-            if delta > SQUASH_PAIR_WINDOW_S:
-                continue
-            commit_idx = commit_by_oid.get(act_oid)
-            if commit_idx is not None and pr_num is not None:
-                subject_num = _subject_pr_number(items[commit_idx].title)
-                if subject_num is not None and subject_num != pr_num:
-                    continue
-            actor_rank = _actor_match_rank(pr.actor, act.actor)
-            activity_pairs.append(
-                (
-                    actor_rank,
-                    delta,
-                    act_oid,
-                    pr_num or 0,
-                    pr.subject.id,
-                    pr.tie_key,
-                    pr_idx,
-                    act_idx,
-                )
-            )
-    activity_pairs.sort()
-    for _rank, _delta, act_oid, _pnum, _sid, _tkey, pr_idx, act_idx in activity_pairs:
-        if (
-            pr_idx in paired_pr_indices
-            or act_idx in claimed_activity_indices
-            or act_oid in claimed_commit_oids
-        ):
-            continue
-        claimed_activity_indices.add(act_idx)
-        suppressed.add(act_idx)
-        _claim_oid_for_pr(pr_idx, act_oid)
-
-    # Surviving unmatched fallback /activity merges still pair with and collapse their commit row.
-    for act_idx in activity_merge_indices:
-        if act_idx in suppressed or act_idx in claimed_activity_indices:
-            continue
-        act = items[act_idx]
-        target_oid = act.merge_commit_oid
-        if not target_oid:
-            continue
-        commit_idx = commit_by_oid.get(target_oid)
-        if commit_idx is not None and target_oid not in claimed_commit_oids:
-            claimed_commit_oids.add(target_oid)
-            suppressed.add(commit_idx)
-        items[act_idx] = _attach_merge_commit(act, target_oid)
-
-    # Step 3: Deduplicate cross-source tag-created events by subject.id.
-    tag_groups: dict[str, list[int]] = {}
-    for idx, change in enumerate(items):
-        if idx in suppressed or change.clumping or change.kind != "tag-created":
-            continue
-        tag_groups.setdefault(change.subject.id, []).append(idx)
-    for indices in tag_groups.values():
-        if len(indices) <= 1:
-            continue
-        # Prefer a change carrying an actor, then non-"refs" authoritative source, then newest.
-        winner = min(
-            indices,
-            key=lambda idx: (
-                0 if items[idx].actor is not None else 1,
-                0 if items[idx].source_id != "refs" else 1,
-                -items[idx].at,
-                items[idx].source_id,
-                items[idx].tie_key,
-            ),
-        )
-        for idx in indices:
-            if idx != winner:
-                suppressed.add(idx)
-
-    return [change for idx, change in enumerate(items) if idx not in suppressed]
 
 
 def _ref_key(ref: Reference) -> tuple[Any, ...]:
@@ -501,6 +287,25 @@ def _sum_changes(run: Sequence[UpdateChange]) -> ChangeTotals | None:
         statuses=None,
         short=False,
     )
+
+
+def _merge_update_detail(run: Sequence[UpdateChange]) -> dict[str, Any]:
+    """Propagate R5 PR context and ``grouped=0`` provenance onto clumped ``UpdateRow.detail``."""
+    detail: dict[str, Any] = {}
+    for change in reversed(run):
+        if "pull_number" in change.detail and "pull_number" not in detail:
+            detail["pull_number"] = change.detail["pull_number"]
+            if "pull_title" in change.detail:
+                detail["pull_title"] = change.detail["pull_title"]
+            break
+    parent_refs = [
+        change.detail["parent_event"]
+        for change in run
+        if isinstance(change.detail.get("parent_event"), dict)
+    ]
+    if parent_refs:
+        detail["parent_event"] = dict(parent_refs[0])
+    return detail
 
 
 def _build_update_row(
@@ -576,45 +381,36 @@ def _build_update_row(
         counts=sorted_counts,
         members=tuple(unique_members[:max_members]),
         members_truncated=len(unique_members) > max_members,
+        detail=_merge_update_detail(run),
         changes=_sum_changes(run),
     )
     return row, frozenset(kinds), tuple(actors), tuple(summaries)
 
 
-def compose_rows(
-    changes: Sequence[UpdateChange],
+def _clump_stream(
+    clumping_changes: Sequence[UpdateChange],
+    events: Sequence[EventRow],
+    event_actors: dict[str, tuple[Actor, ...]] | None,
     *,
     now_s: int,
-    span_s: int = UPDATES_SPAN_S,
-    max_members: int = UPDATES_MAX_MEMBERS,
-    default_branch: str | None = None,
-) -> ComposedUpdates:
-    """Pair, deduplicate, clump, and strictly order *changes* into ``EventRow | UpdateRow``.
-
-    Pure and clock-parameterized: equal inputs always yield identical rows and ordering.
-    """
-    if span_s < 1:
-        raise ValueError("span_s must be at least 1 second")
-    if max_members < 1:
-        raise ValueError("max_members must be at least 1")
-
-    prepared = _pair_and_deduplicate(changes, default_branch=default_branch)
-
+    span_s: int,
+    max_members: int,
+) -> tuple[
+    tuple[EventRow | UpdateRow, ...],
+    dict[tuple[str, str], frozenset[str]],
+    dict[tuple[str, str], tuple[Actor, ...]],
+    dict[str, tuple[ObjectHeader, ...]],
+]:
     rows: list[EventRow | UpdateRow] = []
     row_kinds: dict[tuple[str, str], frozenset[str]] = {}
     row_actors: dict[tuple[str, str], tuple[Actor, ...]] = {}
     member_summaries: dict[str, tuple[ObjectHeader, ...]] = {}
 
-    # 1. Group clumping changes by (subject.type, subject.id, span_bucket).
     clump_groups: dict[tuple[str, str, int], list[UpdateChange]] = {}
-    standalone: list[UpdateChange] = []
-    for change in prepared:
-        if change.clumping:
-            span_bucket = (change.at // span_s) * span_s
-            key = (change.subject.type, change.subject.id, span_bucket)
-            clump_groups.setdefault(key, []).append(change)
-        else:
-            standalone.append(change)
+    for change in clumping_changes:
+        span_bucket = (change.at // span_s) * span_s
+        key = (change.subject.type, change.subject.id, span_bucket)
+        clump_groups.setdefault(key, []).append(change)
 
     for (_subj_type, _subj_id, span_bucket), group in sorted(clump_groups.items()):
         group.sort(
@@ -653,72 +449,74 @@ def compose_rows(
             if summaries:
                 member_summaries[row.id] = summaries
 
-    # 2. Emit standalone EventRows with deterministic deduplication and collision disambiguation.
-    standalone.sort(
-        key=lambda c: (
-            c.at,
-            c.subject.type,
-            c.subject.id,
-            c.kind,
-            c.source_id,
-            c.tie_key,
-            _normalized_actor_key(c.actor),
-            c.title,
-            c.href,
-        )
-    )
-    seen_same_source: set[tuple[Any, ...]] = set()
-    seen_cross_source: dict[tuple[Any, ...], str] = {}
-    used_event_ids: dict[str, int] = {}
-    for change in standalone:
-        base_sig = (
-            change.subject.type,
-            change.subject.id,
-            change.kind,
-            change.at,
-            change.title,
-            change.href,
-            _normalized_actor_key(change.actor),
-        )
-        same_source_sig = (*base_sig, change.source_id, change.tie_key)
-        if same_source_sig in seen_same_source:
-            continue
-        first_source = seen_cross_source.get(base_sig)
-        if first_source is not None and first_source != change.source_id:
-            continue
-        seen_same_source.add(same_source_sig)
-        seen_cross_source.setdefault(base_sig, change.source_id)
-
-        updated_ts = format_utc_timestamp(change.at)
-        base_id = f"{change.subject.type}/{change.subject.id}/{change.kind}@{updated_ts}"
-        count = used_event_ids.get(base_id, 0) + 1
-        used_event_ids[base_id] = count
-        row_id = base_id if count == 1 else f"{base_id}~{count}"
-
-        event_row = EventRow(
-            type="event",
-            id=row_id,
-            href=change.href,
-            title=change.title,
-            updated_at=updated_ts,
-            actor=change.actor,
-            kind=change.kind,
-            subject=change.subject,
-            detail=dict(change.detail),
-            changes=change.changes,
-        )
+    for event_row in events:
         rows.append(event_row)
         row_key = (event_row.type, event_row.id)
         row_kinds[row_key] = frozenset({event_row.kind})
-        row_actors[row_key] = () if event_row.actor is None else (event_row.actor,)
+        if event_actors is not None and event_row.id in event_actors:
+            row_actors[row_key] = event_actors[event_row.id]
+        else:
+            row_actors[row_key] = () if event_row.actor is None else (event_row.actor,)
 
-    # 3. Strict total order: (updated_at, type, id) descending.
+    # Strict total order: (updated_at, type, id) descending.
     rows.sort(key=lambda r: (r.updated_at, r.type, r.id), reverse=True)
+    return tuple(rows), row_kinds, row_actors, member_summaries
+
+
+def compose_rows(
+    changes: Sequence[UpdateChange],
+    *,
+    now_s: int,
+    span_s: int = UPDATES_SPAN_S,
+    max_members: int = UPDATES_MAX_MEMBERS,
+    max_inline_associated: int = UPDATES_INLINE_ASSOCIATED_MAX,
+    default_branch: str | None = None,
+    pull_contexts: Sequence[PullContext] = (),
+) -> ComposedUpdates:
+    """Deduplicate, subsume (R1–R6), clump, and strictly order *changes* into ``EventRow | UpdateRow``.
+
+    Pure and clock-parameterized: equal inputs always yield identical grouped and raw rows.
+    """
+    if span_s < 1:
+        raise ValueError("span_s must be at least 1 second")
+    if max_members < 1:
+        raise ValueError("max_members must be at least 1")
+    if max_inline_associated < 1:
+        raise ValueError("max_inline_associated must be at least 1")
+
+    subsumed = apply_subsumption(
+        changes,
+        now_s=now_s,
+        default_branch=default_branch,
+        pull_contexts=pull_contexts,
+        max_inline_associated=max_inline_associated,
+    )
+    grouped_rows, row_kinds, row_actors, member_summaries = _clump_stream(
+        subsumed.grouped_clumping,
+        subsumed.grouped_events,
+        subsumed.grouped_event_actors,
+        now_s=now_s,
+        span_s=span_s,
+        max_members=max_members,
+    )
+    raw_rows, raw_row_kinds, raw_row_actors, raw_member_summaries = _clump_stream(
+        subsumed.raw_clumping,
+        subsumed.raw_events,
+        None,
+        now_s=now_s,
+        span_s=span_s,
+        max_members=max_members,
+    )
     return ComposedUpdates(
-        rows=tuple(rows),
+        rows=grouped_rows,
         row_kinds=row_kinds,
         row_actors=row_actors,
         member_summaries=member_summaries,
+        associated_events=subsumed.associated_events,
+        raw_rows=raw_rows,
+        raw_row_kinds=raw_row_kinds,
+        raw_row_actors=raw_row_actors,
+        raw_member_summaries=raw_member_summaries,
     )
 
 

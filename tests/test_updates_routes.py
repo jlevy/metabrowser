@@ -514,6 +514,7 @@ def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> Non
         ("/api/updates", {"sources": "does-not-exist"}, "sources"),
         ("/api/updates", {"after": "not-a-cursor"}, "after"),
         ("/api/updates", {"sync": "maybe"}, "sync"),
+        ("/api/updates", {"grouped": "maybe"}, "grouped"),
         ("/api/updates", {"now": "abc"}, "now"),
         ("/api/updates", {"now": "\u00b2"}, "now"),
         ("/api/updates", {"bucket_start": "\u00b2", "bucket_end": "1735689600"}, "bucket_start"),
@@ -670,6 +671,11 @@ def test_plugin_source_enrichment_pairing_superseding_and_item_summaries(tmp_pat
 
     merged_row = next(r for r in body["rows"] if r["type"] == "event" and r["kind"] == "merged")
     assert merged_row["detail"]["merge_commit"] == {"type": "commit", "id": oids["c2"]}
+    assert merged_row["associated_count"] == 1
+    assert merged_row["associated"][0]["subject"]["id"] == oids["c2"]
+    assert body["anchored_now"] == NOW_S
+    assert body["grouped"] is True
+    assert body["raw_counts_by_kind"]["commit"] == 2
 
     # Filtering by gh:bobgh, plain bobgh, AND original git:<12-hex> all resolve Bob's rows!
     for actor_param in ("gh:bobgh", "bobgh", bob_local_id):

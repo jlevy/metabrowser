@@ -44,7 +44,6 @@ from metabrowser.settings import (
 )
 from metabrowser.source import as_git_revision_subject, get_source_session
 from metabrowser.updates.clump import (
-    SQUASH_PAIR_WINDOW_S,
     InvalidUpdatesCursorError,
     StaleUpdatesCursorError,
     decode_updates_cursor,
@@ -69,12 +68,17 @@ from metabrowser.updates.registry import (
     source_cache_token,
 )
 from metabrowser.updates.sources import core_update_sources, resolve_default_branch
+from metabrowser.updates.subsumption import BRANCH_CREATE_PAIR_WINDOW_S
 
 log = logging.getLogger(__name__)
 
 _MAX_NOW_EPOCH: Final[int] = 253_402_300_799
 _MAX_ACTOR_LEN: Final[int] = 128
 _MAX_ITEM_ID_LEN: Final[int] = 512
+# Half-width (seconds) used when narrowing unbounded ``/api/updates/item?type=event``
+# queries around non-commit events so R1-R6 associated events and same-day stack clusters
+# stay within the read window.
+_ITEM_EVENT_CONTEXT_WINDOW_S: Final[int] = 86_400
 _TOKEN_RE: Final = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 _ITEM_ID_TS_RE: Final = re.compile(
     r"@([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(?:~[1-9][0-9]*)?\Z"
@@ -412,6 +416,9 @@ async def api_updates(request: Request) -> Response:
     sync = _parse_bool(request, "sync", default=False)
     if isinstance(sync, JSONResponse):
         return sync
+    grouped = _parse_bool(request, "grouped", default=True)
+    if isinstance(grouped, JSONResponse):
+        return grouped
     explicit_now = _parse_now(request)
     if isinstance(explicit_now, JSONResponse):
         return explicit_now
@@ -476,6 +483,7 @@ async def api_updates(request: Request) -> Response:
                 requested_sources=requested_sources,
                 requested_kinds=kinds,
                 actor=actor,
+                grouped=grouped,
                 after=after,
                 limit=limit,
             )
@@ -528,6 +536,7 @@ async def api_updates(request: Request) -> Response:
             (actor or "").lower(),
             ",".join(sorted(kinds or ())),
             ",".join(sorted(requested_sources or ())),
+            "1" if grouped else "0",
             after or "",
             str(limit),
             served_ref or "",
@@ -563,6 +572,7 @@ async def api_updates(request: Request) -> Response:
             requested_sources=requested_sources,
             requested_kinds=kinds,
             actor=actor,
+            grouped=grouped,
             after=after,
             limit=limit,
         )
@@ -617,6 +627,9 @@ async def api_updates_item(request: Request) -> Response:
     sync = _parse_bool(request, "sync", default=False)
     if isinstance(sync, JSONResponse):
         return sync
+    grouped = _parse_bool(request, "grouped", default=True)
+    if isinstance(grouped, JSONResponse):
+        return grouped
     explicit_now = _parse_now(request)
     if isinstance(explicit_now, JSONResponse):
         return explicit_now
@@ -646,9 +659,17 @@ async def api_updates_item(request: Request) -> Response:
                 span_bucket = (item_ts // UPDATES_SPAN_S) * UPDATES_SPAN_S
                 since_s = span_bucket
                 until_s = min(_MAX_NOW_EPOCH + 1, span_bucket + UPDATES_SPAN_S)
+            elif item_id.startswith("release/"):
+                since_s = None
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + 1)
+            elif item_id.startswith("pull-stack/"):
+                since_s = max(
+                    0, item_ts - (BRANCH_CREATE_PAIR_WINDOW_S + _ITEM_EVENT_CONTEXT_WINDOW_S)
+                )
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + _ITEM_EVENT_CONTEXT_WINDOW_S + 1)
             else:
-                since_s = max(0, item_ts - SQUASH_PAIR_WINDOW_S)
-                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + SQUASH_PAIR_WINDOW_S + 1)
+                since_s = max(0, item_ts - _ITEM_EVENT_CONTEXT_WINDOW_S)
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + _ITEM_EVENT_CONTEXT_WINDOW_S + 1)
 
     location = session_git_location()
     context, info, state, served_ref = await _resolve_repo(location)
@@ -681,6 +702,7 @@ async def api_updates_item(request: Request) -> Response:
                 is_repo=False,
                 item_type=item_type,
                 item_id=item_id,
+                grouped=grouped,
                 bucket=bucket_model,
                 requested_sources=requested_sources,
             )
@@ -710,6 +732,7 @@ async def api_updates_item(request: Request) -> Response:
                 is_repo=True,
                 item_type=item_type,
                 item_id=item_id,
+                grouped=grouped,
                 bucket=bucket_model,
                 requested_sources=requested_sources,
             )
