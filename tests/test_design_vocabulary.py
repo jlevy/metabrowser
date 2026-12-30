@@ -1672,10 +1672,20 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
     ("folder/styles.css", ".tm-cell-sub"): "a cell's size, from its area",
     # Embedded commit-body headings step down one level on KPress's proportional heading ramp
     # (derived from --kpress-host-font-size-base) so an h1 inside a commit card stays strictly
-    # smaller than the commit subject (--page-title-font-size) above it (mb-ea64).
-    ("styles.css", ".git-commit-body .kpress-prose h1"): "stepped KPress heading token",
-    ("styles.css", ".git-commit-body .kpress-prose h2"): "stepped KPress heading token",
-    ("styles.css", ".git-commit-body .kpress-prose h3"): "stepped KPress heading token",
+    # smaller than the commit subject (--page-title-font-size) above it across all fontsets
+    # (mb-ea64).
+    (
+        "styles.css",
+        ":root .git-commit-body .kpress .kpress-prose h1",
+    ): "stepped KPress heading token",
+    (
+        "styles.css",
+        ":root .git-commit-body .kpress .kpress-prose h2",
+    ): "stepped KPress heading token",
+    (
+        "styles.css",
+        ":root .git-commit-body .kpress .kpress-prose h3",
+    ): "stepped KPress heading token",
 }
 # The ramp's tokens, and the role tokens that name one of them ("Type Scale"). A font size is
 # one of these, so a size is a decision about a role, not a variable a stylesheet invents.

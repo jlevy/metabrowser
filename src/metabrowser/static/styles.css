@@ -9814,24 +9814,36 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 /* Embedded commit-body Markdown headings sit inside a card beneath the 24 px commit
    subject (`.git-commit-subject.page-heading`). Step KPress's proportional heading ramp
    down one tier so even an intentional `# Heading` never exceeds or overwhelms the commit
-   subject above it, while preserving visual hierarchy across h1–h6. */
-.git-commit-body .kpress-prose h1 {
+   subject above it, while preserving visual hierarchy across h1–h6. `:root` raises the
+   font-size rules to (0, 4, 1) so they outrank compiled fontset heading rules
+   (`html[data-app-font="..."] .kpress .kpress-prose h1..h4`, specificity (0, 3, 2)), while
+   margin-block stays at (0, 2, 1) so `:first-child` (0, 3, 0) still trims top margin to 0. */
+:root .git-commit-body .kpress .kpress-prose h1 {
   font-size: var(--kpress-font-size-h2);
-  margin-block: 1.4rem 0.7rem;
 }
 
-.git-commit-body .kpress-prose h2 {
+:root .git-commit-body .kpress .kpress-prose h2 {
   font-size: var(--kpress-font-size-h3);
+}
+
+:root .git-commit-body .kpress .kpress-prose h3 {
+  font-size: var(--kpress-font-size-h4);
+}
+
+:root .git-commit-body .kpress .kpress-prose h4 {
+  font-size: var(--document-body-font-size);
+}
+
+.git-commit-body .kpress-prose h1,
+.git-commit-body .kpress-prose h2 {
   margin-block: 1.4rem 0.7rem;
 }
 
 .git-commit-body .kpress-prose h3 {
-  font-size: var(--kpress-font-size-h4);
   margin-block: 1rem 0.5rem;
 }
 
 .git-commit-body .kpress-prose h4 {
-  font-size: var(--document-body-font-size);
   margin-block: 0.7rem 0.5rem;
 }
 

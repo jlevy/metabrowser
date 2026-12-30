@@ -604,10 +604,12 @@
   }
 
   /**
-   * Render one key as one keycap and return it, so a caller can mark it, as a
-   * badge marks its keycap hidden from assistive technology. When the visible
-   * glyph or abbreviation differs from the spoken name (such as `⇧` for Shift),
-   * sets `aria-label` so assistive technology announces the key's spoken name.
+   * Render one key as one keycap and return it. When the visible glyph or
+   * abbreviation differs from the spoken name (such as `⇧` for Shift), appends
+   * a `.visually-hidden` spoken span and marks the `<kbd>` `aria-hidden="true"`,
+   * matching `appendBinding()` (since `aria-label` is prohibited on `<kbd>`'s
+   * generic ARIA role). Callers hiding the whole hint from assistive technology
+   * mark their enclosing container `aria-hidden="true"`.
    *
    * @param {Document} hostDocument
    * @param {HTMLElement} container
@@ -615,9 +617,16 @@
    */
   function appendKey(hostDocument, container, key) {
     const definition = describeKey(key);
+    const phrased = definition.visible !== definition.spoken;
+    if (phrased) {
+      const spoken = hostDocument.createElement("span");
+      spoken.className = "visually-hidden";
+      spoken.textContent = definition.spoken;
+      container.append(spoken);
+    }
     const keycap = createKeycap(hostDocument, definition.visible);
-    if (definition.visible !== definition.spoken) {
-      keycap.setAttribute("aria-label", definition.spoken);
+    if (phrased) {
+      keycap.setAttribute("aria-hidden", "true");
     }
     container.append(keycap);
     return keycap;

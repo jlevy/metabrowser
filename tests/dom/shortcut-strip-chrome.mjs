@@ -93,7 +93,8 @@ const READ = `async ({ width, font, reserve }) => {
       return {
         label: item.querySelector(".nav-shortcut-label")?.textContent ?? "",
         keyText: kbd?.textContent ?? "",
-        keyAriaLabel: kbd?.getAttribute("aria-label") ?? null,
+        keyAriaHidden: kbd?.getAttribute("aria-hidden") ?? null,
+        keySpoken: item.querySelector(".visually-hidden")?.textContent ?? null,
         keyHeight: kbd?.getBoundingClientRect().height ?? 0,
         drawn: getComputedStyle(item).display !== "none",
         hidden: item.hidden,
@@ -152,9 +153,10 @@ try {
       JSON.stringify(wide.items.map((item) => [item.label, item.drawn])),
     );
     check(
-      `${font}: the Shift lead draws the ⇧ symbol with aria-label Shift at the keycap height`,
+      `${font}: the Shift lead draws an aria-hidden ⇧ keycap beside a spoken Shift span at the keycap height`,
       wide.items[0]?.keyText === "⇧" &&
-        wide.items[0]?.keyAriaLabel === "Shift" &&
+        wide.items[0]?.keyAriaHidden === "true" &&
+        wide.items[0]?.keySpoken === "Shift" &&
         Math.abs(wide.items[0].keyHeight - wide.items[1].keyHeight) < TOLERANCE_PX,
       JSON.stringify(wide.items.slice(0, 2)),
     );

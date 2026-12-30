@@ -352,9 +352,11 @@ check(
     revealHint?.getAttribute("aria-hidden"),
     revealHint
       ?.querySelectorAll("kbd")
-      .map((keycap) => [keycap.textContent, keycap.getAttribute("aria-label")]),
+      .map((keycap) => [keycap.textContent, keycap.getAttribute("aria-hidden")]),
+    revealHint?.querySelector(".visually-hidden")?.textContent,
     revealHint?.querySelector(".nav-shortcut-label")?.textContent,
-  ]) === JSON.stringify(["SPAN", "nav-shortcut-hint", "true", [["⇧", "Shift"]], "Reveal keys"]),
+  ]) ===
+    JSON.stringify(["SPAN", "nav-shortcut-hint", "true", [["⇧", "true"]], "Shift", "Reveal keys"]),
 );
 // The resting strip is one row: its items show from the start as far as their widths and
 // gaps fit, so the last drops first, and the lead shows even where it alone does not fit.
@@ -547,18 +549,20 @@ check(
     shiftNote.parentNode.children.at(-2)?.className === "help-shortcut-groups",
 );
 check(
-  "the note's Shift is a symbol keycap with aria-label Shift in a sentence",
+  "the note's Shift pairs a visually hidden Shift span with an aria-hidden ⇧ keycap in a sentence",
   JSON.stringify(
     shiftNote?.children.map((child) => [
       child.tagName,
+      child.className || null,
       child.textContent,
-      child.tagName === "KBD" ? child.getAttribute("aria-label") : null,
+      child.tagName === "KBD" ? child.getAttribute("aria-hidden") : null,
     ]),
   ) ===
     JSON.stringify([
-      ["#TEXT", "Press ", null],
-      ["KBD", "⇧", "Shift"],
-      ["#TEXT", " to see relevant shortcut reminders.", null],
+      ["#TEXT", null, "Press ", null],
+      ["SPAN", "visually-hidden", "Shift", null],
+      ["KBD", "kbd", "⇧", "true"],
+      ["#TEXT", null, " to see relevant shortcut reminders.", null],
     ]),
   JSON.stringify(shiftNote?.children.map((child) => [child.tagName, child.textContent])),
 );

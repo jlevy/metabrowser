@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 from metabrowser import kpress_adapter
+from metabrowser.fonts import DEFAULT_FONTSET_ID, compile_fontset_css, load_builtin_fontset
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
 from tests.test_github_pull_header_chrome import (
@@ -49,10 +50,15 @@ def test_a_commits_diff_summary_is_at_the_top_of_its_page_in_chrome(
 ) -> None:
     chrome = require_chrome()
     kpress_dir = _kpress_faces(tmp_path / "kpress")
-    # Include KPress's document stylesheet so Chrome evaluates embedded commit-body heading
-    # overrides against the real stylesheet load order (styles.css before document.css).
+    # Include KPress's document stylesheet and the compiled default fontset CSS so Chrome
+    # evaluates embedded commit-body heading overrides against the real stylesheet load order
+    # (styles.css -> #app-fontset-css -> document.css).
     (kpress_dir / "css" / "document.css").write_bytes(
         kpress_adapter.get_kpress_static_asset("css/document.css").content
+    )
+    (kpress_dir / "css" / "app-fontset.css").write_text(
+        compile_fontset_css(load_builtin_fontset(DEFAULT_FONTSET_ID), None),
+        encoding="utf-8",
     )
     # The session leads a process group of its own, which Chrome joins, and the whole group
     # is stopped however it ends; its profile is the fixture's to remove.
