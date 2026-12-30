@@ -3,14 +3,19 @@ type: is
 id: is-01mb21r57ck2zak4pak8xy13q0
 title: "Harmonize PR and Issue headers: author+ages row, unified badges+labels row, branch row with right-aligned Browse code"
 kind: task
-status: open
+status: closed
 priority: 1
-version: 4
+version: 5
 labels: []
 dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
+review: null
 created_at: 2026-12-29T23:21:44.427Z
-updated_at: 2026-12-29T23:28:26.020Z
+updated_at: 2026-12-30T01:47:38.072Z
+closed_at: 2026-12-30T01:47:38.072Z
+close_reason: "Merged in PR #1308"
+resolution: null
+duplicate_of: null
 ---
 Unified PR and Issue page header layout:
 1. Title + #number (with View on GitHub on the right)
