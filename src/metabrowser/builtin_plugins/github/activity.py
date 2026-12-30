@@ -940,6 +940,10 @@ def _parse_single_event(raw: object) -> EventItem | None:
         lowered = raw_state.lower()
         if lowered not in ("approved", "changes_requested", "commented"):
             return None
+        if lowered == "commented":
+            raw_body = review.get("body")
+            if not isinstance(raw_body, str) or not raw_body.strip():
+                return None
         review_state: Literal["approved", "changes_requested", "commented"] = lowered  # type: ignore[assignment]
         return EventItem(
             id=event_id,
@@ -3768,7 +3772,7 @@ class PullRequestsUpdateSource:
             subject = Reference(type="pull-request", id=str(row.number))
             href = f"/pull/{row.number}"
             is_fork = (
-                row.head_repository is not None and row.head_repository.casefold() != repo_full_name
+                row.head_repository is None or row.head_repository.casefold() != repo_full_name
             )
             stack = stack_by_pr.get(row.number)
             stack_num = stack.number if stack is not None else None

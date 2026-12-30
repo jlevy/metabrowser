@@ -34,9 +34,11 @@ from metabrowser.settings import (
     UPDATES_SPAN_S,
 )
 from metabrowser.updates.clump import (
+    SQUASH_PAIR_WINDOW_S,
     ComposedUpdates,
     compose_rows,
     decode_updates_cursor,
+    encode_span_boundary_cursor,
     slice_updates_page,
 )
 from metabrowser.updates.models import (
@@ -340,6 +342,20 @@ def _compute_slice_bounds(
         if current_span_before_s is None or c.at < current_span_before_s
     ]
     newest_ts = max(in_span_ts) if in_span_ts else oldest_ts
+    # Reserve at least SQUASH_PAIR_WINDOW_S below slice_floor_s so a merged PR near the
+    # lower span boundary still sees its merge/squash commit inside the same span.
+    safe_floor = oldest_ts + SQUASH_PAIR_WINDOW_S + 1
+    aligned_safe = ((safe_floor + span_s - 1) // span_s) * span_s
+    if any(ts >= aligned_safe for ts in in_span_ts) and (
+        current_span_before_s is None or aligned_safe < current_span_before_s
+    ):
+        return aligned_safe, aligned_safe, True
+
+    if any(ts >= safe_floor for ts in in_span_ts) and (
+        current_span_before_s is None or safe_floor < current_span_before_s
+    ):
+        return safe_floor, safe_floor, True
+
     oldest_span_end = ((oldest_ts // span_s) + 1) * span_s
 
     if any(ts >= oldest_span_end for ts in in_span_ts) and (
@@ -417,10 +433,9 @@ def _compute_generation(
         parts.append("" if since_s is None else str(since_s))
         for result in results:
             if result.coverage.id == "commits":
-                parts.append(
-                    f"{result.coverage.id}:{result.coverage.state}:{result.token}:"
-                    f"{result.coverage.reason or ''}"
-                )
+                # Omit truncation-dependent coverage.reason (e.g. None -> "shallow" on the
+                # final span of a shallow clone) so multi-span generation stays invariant.
+                parts.append(f"{result.coverage.id}:{result.coverage.state}:{result.token}")
             else:
                 parts.append(
                     f"{result.coverage.id}:{result.coverage.state}:{result.token}:"
@@ -569,11 +584,18 @@ async def compose_updates(
     effective_grouped = grouped
 
     for _hop in range(_MAX_EMPTY_SPAN_HOPS + 1):
-        span_query = (
-            replace(query, commits_until_s=active_span_before_s)
-            if query.commits_until_s != active_span_before_s
-            else query
-        )
+        # On continuation spans, read commits with a +SQUASH_PAIR_WINDOW_S + 1 upper overlap
+        # so PRs just below active_span_before_s still pair with slightly clock-skewed merge
+        # commits while _row_in_slice keeps emitted rows strictly disjoint (< active_span_before_s).
+        if active_span_before_s is not None:
+            padded_until = active_span_before_s + SQUASH_PAIR_WINDOW_S + 1
+            if query.until_s is not None:
+                padded_until = min(query.until_s, padded_until)
+            span_query = replace(query, commits_until_s=padded_until)
+        else:
+            span_query = (
+                replace(query, commits_until_s=None) if query.commits_until_s is not None else query
+            )
         (
             results,
             composed,
@@ -590,6 +612,32 @@ async def compose_updates(
             max_members=max_members,
             max_inline_associated=max_inline_associated,
         )
+        if active_span_before_s is not None:
+            commits_res = next((r for r in results if r.coverage.id == "commits"), None)
+            if (
+                commits_res is not None
+                and commits_res.truncated
+                and not any(c.at < active_span_before_s for c in commits_res.changes)
+            ):
+                # Dense commits inside the overlap margin alone saturated commits_cap;
+                # retry strictly below active_span_before_s to guarantee forward progress.
+                span_query = replace(query, commits_until_s=active_span_before_s)
+                (
+                    results,
+                    composed,
+                    gh_to_git,
+                    git_to_gh,
+                    selected_kinds,
+                    selected_source_ids,
+                ) = await _collect_composed(
+                    sources=sources,
+                    query=span_query,
+                    requested_sources=requested_sources,
+                    requested_kinds=requested_kinds,
+                    span_s=span_s,
+                    max_members=max_members,
+                    max_inline_associated=max_inline_associated,
+                )
 
         slice_floor_s, next_span_before_s, commits_truncated = _compute_slice_bounds(
             results,
@@ -687,8 +735,13 @@ async def compose_updates(
         )
 
         # If strict filtering left this span empty while older commit spans exist, advance
-        # up to _MAX_EMPTY_SPAN_HOPS so the reader still receives matching rows.
+        # up to _MAX_EMPTY_SPAN_HOPS so the reader still receives matching rows; if all hops
+        # are empty while older spans still remain, emit a span-boundary continuation cursor
+        # instead of silently truncating history.
         if page_rows or next_span_before_s is None:
+            break
+        if _hop == _MAX_EMPTY_SPAN_HOPS:
+            next_after = encode_span_boundary_cursor(generation, next_span_before_s)
             break
         active_span_before_s = next_span_before_s
         active_after = None

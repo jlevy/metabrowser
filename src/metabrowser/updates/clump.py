@@ -128,6 +128,24 @@ def encode_updates_cursor(
     return token
 
 
+def encode_span_boundary_cursor(generation: str, span_before_s: int) -> str:
+    """Encode a generation-pinned ``v2`` boundary cursor advancing to ``span_before_s``."""
+    if _GENERATION_RE.fullmatch(generation) is None:
+        raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
+    if isinstance(span_before_s, bool) or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH:
+        raise ValueError(f"invalid span_before_s: {span_before_s!r}")
+    raw = json.dumps(
+        [format_utc_timestamp(span_before_s), "event", "0" * 32, span_before_s],
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    token = f"v2:{generation}:{encoded}"
+    if len(token) > CURSOR_MAX_CHARS:
+        raise ValueError("updates cursor exceeds maximum encoded length")
+    return token
+
+
 def decode_updates_cursor(raw: str) -> UpdatesCursor:
     """Decode and strictly validate a ``v2`` ``after`` cursor, or raise on malformed input."""
     if not raw or len(raw) > CURSOR_MAX_CHARS:

@@ -44,7 +44,6 @@ from metabrowser.settings import (
 )
 from metabrowser.source import as_git_revision_subject, get_source_session
 from metabrowser.updates.clump import (
-    SQUASH_PAIR_WINDOW_S,
     InvalidUpdatesCursorError,
     StaleUpdatesCursorError,
     decode_updates_cursor,
@@ -69,6 +68,7 @@ from metabrowser.updates.registry import (
     source_cache_token,
 )
 from metabrowser.updates.sources import core_update_sources, resolve_default_branch
+from metabrowser.updates.subsumption import BRANCH_CREATE_PAIR_WINDOW_S
 
 log = logging.getLogger(__name__)
 
@@ -659,9 +659,14 @@ async def api_updates_item(request: Request) -> Response:
                 span_bucket = (item_ts // UPDATES_SPAN_S) * UPDATES_SPAN_S
                 since_s = span_bucket
                 until_s = min(_MAX_NOW_EPOCH + 1, span_bucket + UPDATES_SPAN_S)
-            elif item_id.startswith("commit/"):
-                since_s = max(0, item_ts - SQUASH_PAIR_WINDOW_S)
-                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + SQUASH_PAIR_WINDOW_S + 1)
+            elif item_id.startswith("release/"):
+                since_s = None
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + 1)
+            elif item_id.startswith("pull-stack/"):
+                since_s = max(
+                    0, item_ts - (BRANCH_CREATE_PAIR_WINDOW_S + _ITEM_EVENT_CONTEXT_WINDOW_S)
+                )
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + _ITEM_EVENT_CONTEXT_WINDOW_S + 1)
             else:
                 since_s = max(0, item_ts - _ITEM_EVENT_CONTEXT_WINDOW_S)
                 until_s = min(_MAX_NOW_EPOCH + 1, item_ts + _ITEM_EVENT_CONTEXT_WINDOW_S + 1)

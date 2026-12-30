@@ -830,7 +830,7 @@ def apply_subsumption(
         if not items[idx].is_fork_head and items[idx].detail.get("action") != "reopened"
     ]
     pr_has_create: set[int] = set()
-    create_pairs: list[tuple[int, int, int, int, int, int, int]] = []
+    create_pairs: list[tuple[int, int, int, int, int, int, int, int]] = []
     for pr_idx in pr_opened_fresh:
         pr = items[pr_idx]
         branch = _effective_head_ref(pr)
@@ -843,20 +843,26 @@ def apply_subsumption(
             bc = items[bc_idx]
             if _effective_head_ref(bc) != branch:
                 continue
+            if pr.pull_closed_at is not None and bc.at > pr.pull_closed_at:
+                continue
             delta = pr.at - bc.at
             if delta < -BRANCH_CREATE_SKEW_S or delta > BRANCH_CREATE_PAIR_WINDOW_S:
                 continue
-            if delta > 0:
-                if _has_intervening_end(branch, bc.at, pr.at, exclude_pr=pnum, inclusive_end=True):
+            if delta != 0:
+                lo, hi = (bc.at, pr.at) if delta > 0 else (pr.at, bc.at)
+                if _has_intervening_end(branch, lo, hi, exclude_pr=pnum, inclusive_end=True):
                     continue
                 if _has_intervening_open(
-                    branch, bc.at, pr.at, exclude_pr=pnum, inclusive_end=False
+                    branch, lo, hi, exclude_pr=pnum, inclusive_end=(delta < 0)
                 ):
                     continue
             actor_rank = _actor_match_rank(pr.actor, bc.actor)
-            create_pairs.append((actor_rank, pr.at, abs(delta), bc.at, pnum or 0, pr_idx, bc_idx))
+            skew_rank = 1 if delta < 0 else 0
+            create_pairs.append(
+                (skew_rank, actor_rank, abs(delta), pr.at, bc.at, pnum or 0, pr_idx, bc_idx)
+            )
     create_pairs.sort()
-    for _arank, _pat, _abs_d, _bcat, _pnum, pr_idx, bc_idx in create_pairs:
+    for _srank, _arank, _abs_d, _pat, _bcat, _pnum, pr_idx, bc_idx in create_pairs:
         if pr_idx in pr_has_create or bc_idx in claimed_by:
             continue
         pr_has_create.add(pr_idx)
@@ -893,9 +899,19 @@ def apply_subsumption(
             push = items[push_idx]
             if _effective_head_ref(push) != branch:
                 continue
+            if pr.pull_closed_at is not None and push.at > pr.pull_closed_at:
+                continue
             delta = abs(push.at - pr.at)
             if delta > SQUASH_PAIR_WINDOW_S:
                 continue
+            if push.at != pr.at:
+                lo, hi = (push.at, pr.at) if push.at < pr.at else (pr.at, push.at)
+                if _has_intervening_end(branch, lo, hi, exclude_pr=pnum, inclusive_end=True):
+                    continue
+                if _has_intervening_open(
+                    branch, lo, hi, exclude_pr=pnum, inclusive_end=(push.at > pr.at)
+                ):
+                    continue
             actor_rank = _actor_match_rank(pr.actor, push.actor)
             init_push_pairs.append((delta, actor_rank, pr.at, pnum or 0, pr_idx, push_idx))
     init_push_pairs.sort()

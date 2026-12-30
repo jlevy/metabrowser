@@ -3,7 +3,7 @@ tests/test_github_provider_shapes.py reads them. The digest is PROVIDER_SHAPES i
 src/metabrowser/builtin_plugins/github/provider_format.py, an input of the
 provider format's id: a store is shared only by builds with these shapes.
 
-shapes cd2cc67a6a82ceb1e2deb78a000157971c12d04bc0f1e66f511cb660fad44868
+shapes 9819ee5be4f14c021a87113f2aa5f063965de9ce83b15be9963cbaa7055c9266
 
 Kept, each with every model it holds:
 
@@ -56,12 +56,13 @@ activity.EventItem
   action: (str | none) {max_length=64} = None
   actor: metabrowser.objects.common.Actor | none = None
   comment_id: (int | none) {ge=1} = None
-  event_type: literal['CreateEvent', 'DeleteEvent', 'IssuesEvent', 'IssueCommentEvent', 'PullRequestEvent', 'PullRequestReviewEvent', 'ReleaseEvent']
+  event_type: literal['CreateEvent', 'DeleteEvent', 'IssuesEvent', 'IssueCommentEvent', 'PullRequestEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent', 'ReleaseEvent']
   id: str {max_length=64, min_length=1}
   is_prerelease: bool {strict=True} = False
   is_pull_request: bool {strict=True} = False
   merge_commit_sha: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none = None
   number: (int | none) {ge=1} = None
+  path: (str | none) {max_length=512; left out of what is written when its exclude_if says so} = None
   ref: (str | none) {max_length=512} = None
   ref_type: literal['branch', 'tag'] | none = None
   review_state: literal['approved', 'changes_requested', 'commented'] | none = None

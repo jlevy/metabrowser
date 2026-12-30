@@ -44,6 +44,8 @@ from metabrowser.updates.models import (
     EventRow,
     SourceCoverage,
     UpdateRow,
+    UpdatesScope,
+    UpdatesWindow,
 )
 from metabrowser.updates.registry import (
     PullContext,
@@ -1392,3 +1394,384 @@ def test_multi_span_pagination_handles_dense_single_hour_commits(
             break
 
     assert collected == [f"Dense {i:02d}" for i in range(14, -1, -1)]
+
+
+def test_r3_reused_branch_never_cross_claims_across_closed_prs() -> None:
+    """R3 Part A (skewed branch-created) and Part B (initial push) never steal
+    events across a reused branch name separated by an intervening pull request open/close."""
+    # Part A: Earlier pull 1 opened at t=1000, closed at t=1020; later pull 2 opened at t=1050;
+    # branch-created for pull 2 lands at t=1040 (within skew of pull 1 if unguarded, and before pull 2).
+    pr1_open = _pr_change(
+        BASE_TS + 1000,
+        1,
+        "opened",
+        "First feature",
+        head_ref="feat/reuse",
+        created_at=BASE_TS + 1000,
+        closed_at=BASE_TS + 1020,
+    )
+    pr1_close = _pr_change(
+        BASE_TS + 1020,
+        1,
+        "closed",
+        "First feature",
+        head_ref="feat/reuse",
+        created_at=BASE_TS + 1000,
+        closed_at=BASE_TS + 1020,
+    )
+    bc2 = _branch_event(BASE_TS + 1040, "branch-created", "feat/reuse", after_oid=_oid(102))
+    pr2_open = _pr_change(
+        BASE_TS + 1050,
+        2,
+        "opened",
+        "Second feature",
+        head_ref="feat/reuse",
+        created_at=BASE_TS + 1050,
+    )
+    # Part B: Push for closed pull 1 at t=1010 must not be claimed by pull 2 at t=1050.
+    push1 = _branch_event(
+        BASE_TS + 1010,
+        "push",
+        "feat/reuse",
+        before_oid=_oid(100),
+        after_oid=_oid(101),
+        clumping=True,
+    )
+    composed = compose_rows(
+        [pr1_open, push1, pr1_close, bc2, pr2_open],
+        now_s=BASE_TS + 2000,
+        default_branch="main",
+    )
+    pr1_row = next(
+        r
+        for r in composed.rows
+        if isinstance(r, EventRow) and r.subject.id == "1" and r.kind == "opened"
+    )
+    pr2_row = next(
+        r
+        for r in composed.rows
+        if isinstance(r, EventRow) and r.subject.id == "2" and r.kind == "opened"
+    )
+    assert [c.kind for c in pr1_row.associated] == ["push"]
+    assert pr1_row.associated[0].detail.get("pull_number") == 1
+    assert [c.kind for c in pr2_row.associated] == ["branch-created"]
+
+
+def test_empty_body_commented_review_dropped_and_deleted_fork_not_same_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty-body PullRequestReviewEvent(state='commented') wrapper reviews are dropped so
+    inline diff comments aren't double-counted, and deleted-fork pull requests
+    (`head_repository=None`) are treated as forks (`is_fork_head=True`)."""
+    raw_events = [
+        {
+            "id": "rev-empty",
+            "type": "PullRequestReviewEvent",
+            "created_at": STAMP,
+            "actor": {"login": "bob", "type": "User"},
+            "payload": {
+                "action": "submitted",
+                "review": {"state": "commented", "body": "   ", "html_url": f"{CANONICAL}/pull/5"},
+                "pull_request": {
+                    "number": 5,
+                    "title": "Fix bug",
+                    "html_url": f"{CANONICAL}/pull/5",
+                },
+            },
+        },
+        {
+            "id": "rev-nonempty",
+            "type": "PullRequestReviewEvent",
+            "created_at": STAMP,
+            "actor": {"login": "bob", "type": "User"},
+            "payload": {
+                "action": "submitted",
+                "review": {
+                    "state": "commented",
+                    "body": "Looks good overall!",
+                    "html_url": f"{CANONICAL}/pull/5#pullrequestreview-2",
+                },
+                "pull_request": {
+                    "number": 5,
+                    "title": "Fix bug",
+                    "html_url": f"{CANONICAL}/pull/5",
+                },
+            },
+        },
+        {
+            "id": "rev-approved-empty",
+            "type": "PullRequestReviewEvent",
+            "created_at": STAMP,
+            "actor": {"login": "bob", "type": "User"},
+            "payload": {
+                "action": "submitted",
+                "review": {
+                    "state": "approved",
+                    "body": "",
+                    "html_url": f"{CANONICAL}/pull/5#pullrequestreview-3",
+                },
+                "pull_request": {
+                    "number": 5,
+                    "title": "Fix bug",
+                    "html_url": f"{CANONICAL}/pull/5",
+                },
+            },
+        },
+    ]
+    parsed = parse_event_items(raw_events)
+    assert [ev.id for ev in parsed] == ["rev-nonempty", "rev-approved-empty"]
+
+    # Deleted fork PR (`head_repository=None`) must set is_fork_head=True and skip PullContext.
+    home = tmp_path / "cache"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    repo = ListedRepository(home, SOURCE.slug, "octo", "demo")
+    fork_pr = {
+        **head_item(55, "main", "External deleted-fork PR", head_repository=None),
+        "created_at": STAMP,
+        "updated_at": STAMP,
+        "user": {"login": "contrib"},
+    }
+    seed_catalog(repo, [fork_pr], fetched_at=STAMP)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    shared = activity._SharedUpdatesSnapshot(repo)  # pyright: ignore[reportPrivateUsage]
+    pr_src = activity.PullRequestsUpdateSource(shared)
+    req = UpdateSourceRequest(
+        location=None,
+        repo_context=None,
+        window=UpdatesWindow.all,
+        scope=UpdatesScope.all,
+        since_s=None,
+        until_s=None,
+        now_s=GH_NOW_S,
+        default_branch="main",
+        served_ref="main",
+        sync=False,
+    )
+    import asyncio
+
+    res = asyncio.run(pr_src.read(req))
+    assert len(res.changes) == 1
+    assert res.changes[0].is_fork_head is True
+    assert res.pull_contexts == ()
+
+
+@needs_git
+def test_multi_span_shallow_clone_and_empty_hop_cursor_and_boundary_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-span invariants:
+    - Shallow clone paginates across spans without flipping generation (no 409 updates_stale).
+    - Exceeding _MAX_EMPTY_SPAN_HOPS under actor= emits a span-boundary cursor instead of dropping history.
+    - Merged pull requests straddling a span boundary in either direction still pair with their merge commit.
+    - /api/updates/item for release/ resolves tags older than 24h without clipping."""
+    pinning = (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    )
+
+    def _run_git(
+        cwd: Path, *args: str, when: str, author: str = "Alice", email: str = "alice@example.com"
+    ) -> str:
+        env = {k: v for k, v in os.environ.items() if k not in pinning}
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": author,
+                "GIT_AUTHOR_EMAIL": email,
+                "GIT_COMMITTER_NAME": author,
+                "GIT_COMMITTER_EMAIL": email,
+                "GIT_AUTHOR_DATE": when,
+                "GIT_COMMITTER_DATE": when,
+                "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig-absent"),
+                "GIT_CONFIG_SYSTEM": str(tmp_path / ".gitconfig-absent"),
+            }
+        )
+        return subprocess.run(
+            ["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _run_git(origin, "init", "-q", "--initial-branch=main", ".", when=format_utc_timestamp(BASE_TS))
+
+    # Build 26 commits across 26 hours:
+    # - Commit 0 (oldest, BASE_TS): Alice (beyond _MAX_EMPTY_SPAN_HOPS=4 from newest!)
+    # - Commits 1..24: Bob
+    # - Commit 25 (newest, BASE_TS + 25*3600): Alice
+    # Also tag commit 0 as v1.0.0 so a release published 10 days later exercises A7!
+    oids: list[str] = []
+    for i in range(26):
+        ts = BASE_TS + i * 3600
+        author, email = (
+            ("Alice", "alice@example.com") if i in (0, 25) else ("Bob", "bob@example.com")
+        )
+        (origin / "f.txt").write_text(f"step {i}\n", encoding="utf-8")
+        _run_git(origin, "add", "f.txt", when=format_utc_timestamp(ts), author=author, email=email)
+        _run_git(
+            origin,
+            "commit",
+            "-qm",
+            f"Commit {i:02d}",
+            when=format_utc_timestamp(ts),
+            author=author,
+            email=email,
+        )
+        oids.append(_run_git(origin, "rev-parse", "HEAD", when=format_utc_timestamp(ts)))
+    _run_git(origin, "tag", "v1.0.0", oids[0], when=format_utc_timestamp(BASE_TS))
+
+    # Shallow clone (depth 20) to exercise A2 (coverage.reason None -> "shallow" on final span).
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth=20", f"file://{origin}", str(shallow)],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k not in pinning},
+    )
+
+    paths_safe._set_root_dir(shallow)
+    monkeypatch.setattr(
+        updates_routes,
+        "core_update_sources",
+        lambda: (CommitsUpdateSource(commits_cap=4), RefsUpdateSource()),
+    )
+    client = TestClient(app)
+
+    # A2: Walk entire shallow history across multiple spans without 409 updates_stale.
+    shallow_titles: list[str] = []
+    after: str | None = None
+    anchored = BASE_TS + 30 * 3600
+    while True:
+        params: dict[str, str] = {"window": "all", "limit": "3", "now": str(anchored)}
+        if after is not None:
+            params["after"] = after
+        res = client.get("/api/updates", params=params)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        shallow_titles.extend(r["title"] for r in body["rows"] if r["kind"] == "commit")
+        after = body["next_after"]
+        if after is None:
+            break
+    assert len(shallow_titles) == 20
+    assert shallow_titles[0] == "Commit 25"
+    assert shallow_titles[-1] == "Commit 06"
+
+    # A3: Switch to full origin repo (26 commits, cap=4 -> >6 spans). Filter actor=Alice's
+    # contributor_id: Alice authored Commit 25 (span 1) and Commit 00 (final span, >4 empty hops away!).
+    from metabrowser.git.pulse import contributor_id_for
+
+    alice_cid = contributor_id_for("Alice", "alice@example.com")
+    paths_safe._set_root_dir(origin)
+    clear_ref_state_cache()
+    git_repo.clear_repo_cache()
+    GIT_ANSWERS.clear()
+    alice_titles: list[str] = []
+    after = None
+    for _ in range(12):
+        params = {"window": "all", "limit": "2", "actor": alice_cid, "now": str(anchored)}
+        if after is not None:
+            params["after"] = after
+        res = client.get("/api/updates", params=params)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        alice_titles.extend(r["title"] for r in body["rows"] if r["kind"] == "commit")
+        after = body["next_after"]
+        if after is None:
+            break
+    assert alice_titles == ["Commit 25", "Commit 00"]
+
+    # A4 & A7: Register a lightweight fake provider source emitting:
+    # - Pull 99 merged at Commit 21's ts + 10s (spans boundary!) and pull 98 merged at Commit 22's ts - 5s (skew!)
+    # - Release v1.0.0 published 10 days after Commit 00's tag (verifying /api/updates/item A7).
+    pr99_at = BASE_TS + 21 * 3600 + 10
+    pr98_at = BASE_TS + 22 * 3600 - 5
+    release_at = BASE_TS + 10 * 86_400
+
+    class _BoundarySource:
+        id = "test-boundary"
+        kinds = frozenset({"merged", "release"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+            return "boundary-tok"
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            all_items = (
+                _pr_change(
+                    pr99_at,
+                    99,
+                    "merged",
+                    "Boundary normal",
+                    head_ref="feat/b99",
+                    merge_oid=oids[21],
+                ),
+                _pr_change(
+                    pr98_at,
+                    98,
+                    "merged",
+                    "Boundary skew",
+                    head_ref="feat/b98",
+                    merge_oid=oids[22],
+                ),
+                UpdateChange(
+                    source_id=self.id,
+                    subject=Reference(type="release", id="v1.0.0"),
+                    at=release_at,
+                    kind="release",
+                    title="Release 1.0.0",
+                    href="/view/#pulse-releases",
+                    actor=_actor("Alice", login="alice"),
+                    detail={"tag_name": "v1.0.0"},
+                    tie_key="release:v1.0.0",
+                    tag_name="v1.0.0",
+                ),
+            )
+            kept = tuple(
+                c
+                for c in all_items
+                if (query.since_s is None or c.at >= query.since_s)
+                and (query.until_s is None or c.at < query.until_s)
+            )
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=kept,
+                token="boundary-tok",
+            )
+
+    register_update_source(_BoundarySource())
+    GIT_ANSWERS.clear()
+    seen_prs: dict[str, dict[str, Any]] = {}
+    release_row_id: str | None = None
+    after = None
+    for _ in range(12):
+        params = {"window": "all", "limit": "5", "now": str(release_at + 60)}
+        if after is not None:
+            params["after"] = after
+        res = client.get("/api/updates", params=params)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        for row in body["rows"]:
+            if row["kind"] == "merged":
+                seen_prs[row["subject"]["id"]] = row
+            elif row["kind"] == "release":
+                release_row_id = row["id"]
+        after = body["next_after"]
+        if after is None:
+            break
+    assert "99" in seen_prs and seen_prs["99"]["associated_count"] >= 1
+    assert any(a["kind"] == "commit" for a in seen_prs["99"]["associated"])
+    assert "98" in seen_prs and seen_prs["98"]["associated_count"] >= 1
+    assert any(a["kind"] == "commit" for a in seen_prs["98"]["associated"])
+
+    # A7: Unbounded /api/updates/item for release/ resolves the 10-day-older tag-created child!
+    assert release_row_id is not None
+    item_res = client.get(
+        "/api/updates/item",
+        params={"type": "event", "id": release_row_id, "now": str(release_at + 60)},
+    )
+    assert item_res.status_code == 200, item_res.text
+    item_body = item_res.json()
+    assert any(a["kind"] == "tag-created" for a in item_body["item"]["associated"])
