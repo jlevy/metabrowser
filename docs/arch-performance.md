@@ -132,9 +132,10 @@ switches, main-tab switches, and browser history navigation
   surfaces. Before evicting a heavy composite surface (such as a Pull Request or Stack
   holding mounted diff sub-tabs), `surface-store.js` invokes its bounded `trim()` hook
   to release heavy inactive sub-state while keeping the lighter page shell retained.
-  Asynchronous post-mount mutations (such as Highlight.js token expansion or lazy view
-  mounts) mark `weightDirty` via `updateEntryMeta` so `suspend()` re-measures the real
-  DOM weight before applying budgets.
+  On every `suspendEntry()`, the store unconditionally re-measures composite weight
+  (`refreshEntryWeightFull`) so asynchronous post-mount DOM growth (such as Highlight.js
+  token expansion, diff hydration, or lazy sub-tab mounts) is always accounted for
+  before enforcing budgets.
 - **Split staleness and invalidation:** Each retained surface carries a source-scoped,
   trust-scoped validator tracking its ETag, `themeEpoch`, `fontEpoch`, and
   `dependentPaths` (embedded Markdown assets and transclusions).
@@ -146,10 +147,11 @@ switches, main-tab switches, and browser history navigation
   Source-pin switches, trust-mode transitions, and `goHome()` evict mismatched or pinned
   surfaces cleanly.
 
-File, Folder, Commits/Diff, and GitHub Pull Request (6 sibling sub-tab slots with
-independent `docs` and `files` diff handles), Stack (3 sibling sub-tab slots), Issue,
-and Pulls/Issues list surfaces all participate in `MetabrowserSurfaceStore` with
-reversible `suspend()`/`resume()` and `trim()` lifecycles
+File, Folder, Commits/Diff, and GitHub Pull Request (sibling sub-tab slots with
+independent `docs` and `files` diff handles), Stack (sibling sub-tab slots), Issue, and
+Pulls/Issues list surfaces all participate in `MetabrowserSurfaceStore` with reversible
+`suspend()`/`resume()` lifecycles, and composite Pull Request and Stack surfaces also
+implement bounded `trim()`
 ([Phase 2 Unified Surface Retention Architecture](project/specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md)).
 
 ### View-Tab Retention and Plugin Lifecycle
@@ -203,12 +205,15 @@ without competing against first paint:
   Any mismatch surfaces immediately as `MISSED_PREFETCH` in `click-audit.mjs` or
   duplicate subject-matching requests in `transitions.mjs`.
 
-**Active Phase 3 work:** Tiered concurrent GitHub PR prefetch in `pull_prefetch.py` with
-points-based hourly caps (`304` costs zero), first-screen PR warm-up (Conversation,
-Guided Review, Docs, Changes, `pull-size`, and `summaryBrief`), `/api/counterpart`
-caching, bounded parallel `asset-loader.js` bundle fetches, and retiring the GitHub
-plugin’s timer-based polling loops in favor of `/api/events` push notifications are
-tracked in
+**Active Phase 3 work (Top-Down Tiered Warm-Up Coordinator):** Rather than letting
+individual panels race on independent timers, Phase 3 consolidates repo-open and
+page-local prefetching behind one explicit, prioritized, preemptible warm-up ladder
+(`T0` active first paint and parallel `asset-loader.js` bundles → `T1` shell modals,
+`mb.objects.prefetchList()`, and top main-nav lists → `T2` visible root files, aligned
+Folder view tabs, top visible PRs/Stacks/Issues, and `/api/counterpart` server and
+client caching → `T3` active PR and Stack sibling sub-tabs including `pull-commits` →
+`T4` pointer hover and `pointerdown` preemption joining single-flight maps → `T5`
+`/api/events` push notifications retiring background polling loops), tracked in
 [Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 ### Large-Page Rendering and Smooth Scrolling
@@ -399,8 +404,9 @@ loop:
   deadline and remembered briefly so hostile input cannot wedge the server.
 - **Bounded SQLite reader pool:** Browsed SQLite databases execute in dedicated reader
   subprocesses (`src/metabrowser/sqlite_readers.py`) bounded by `READER_POOL_SIZE`,
-  `READER_QUEUE_MAX`, `SQLITE_REQUEST_DEADLINE_SECONDS`, `READER_ADDRESS_SPACE_BYTES`,
-  and `READ_OPCODE_BUDGET` (`sqlite_access.py`).
+  `READER_QUEUE_MAX`, `SQLITE_REQUEST_DEADLINE_SECONDS`, and
+  `READER_ADDRESS_SPACE_BYTES`, paired with `READ_OPCODE_BUDGET` in
+  `src/metabrowser/sqlite_access.py`.
 - **Scrubbed Git subprocess boundary:** Every Git invocation runs through
   `src/metabrowser/git/process.py` with bounded timeouts and scrubbed repository-pinning
   environment variables (`_REPO_PINNING_GIT_VARS`).
@@ -442,9 +448,12 @@ properties that make whole classes of regressions impossible:
   root rows land before deep directories are read.
 - **Loading-state and retention state machines:** `tests/test_loading_states.py` and the
   browserless Node sessions in `tests/dom/` (including `surface-store-session.js`,
-  `file-surface-retention-session.js`, `preview-pane-state-session.js`, and
-  `view-tab-hold-session.js`) execute exact production JavaScript against deterministic
-  invariants without browser flake.
+  `file-surface-retention-session.js`, `git-surface-retention-session.js`,
+  `github-surface-retention-session.js`, `diff-suspend-resume-session.js`,
+  `preview-pane-state-session.js`, and `view-tab-hold-session.js`) execute exact
+  production JavaScript against deterministic invariants without browser flake.
+  `click-audit.mjs --check` also validates the standalone click-walk scenario offline
+  against both Chrome and macOS targets.
 - **Parity and evidence hygiene:** `devtools/check_parity.py` enforces route and
   functional UI parity, and `tests/test_experiment_storage.py` enforces durable storage
   and pre-registered protocol hashes on experiment records.
@@ -519,21 +528,25 @@ It drives scripted real-user click and keyboard journeys (`click-audit.vidtk.md`
 tracking:
 
 - **Per-step status classification (`classifyStep`):** Every transition is graded by
-  severity against the RAIL 100 ms instant-response threshold (`INSTANT_MAX_MS` in
+  severity against the RAIL instant-response threshold (`INSTANT_MAX_MS` in
   `click-audit.mjs`):
+  - **`FAILED`:** the step timed out or failed its settle condition (`ok === false`).
   - **`BUSY`:** any visible busy spinner, skeleton, or blank frame (`busy_frames > 0` or
     `blank_frames > 0`).
   - **`MISSED_PREFETCH`:** zero busy/blank frames, but the click still triggered
-    post-click or repeated data requests (`requests_after_click > 0` or
-    `repeated_requests > 0`), catching cache-key drift and unjoined prefetches.
+    post-click or repeated data requests inside `[click, settled]`
+    (`requests_after_click > 0` or `repeated_requests > 0`), catching cache-key drift
+    and unjoined prefetches.
   - **`SLOW`:** zero busy/blank frames and zero post-click requests, but visual settle
     exceeded `INSTANT_MAX_MS`.
   - **`INSTANT`:** settled cleanly within budget with zero busy frames and zero
     post-click requests.
 - **Comparison and inspection:**
-  `click-audit.mjs --compare BASELINE.json CANDIDATE.json` ranks regressions worst-first
-  across duration, busy/blank/flash frames, and post-click requests, and optional
-  `--render` outputs a reviewable video take when diagnosing a visual flash.
+  `click-audit.mjs --compare BASELINE.json CANDIDATE.json` compares matched steps across
+  duration, busy/blank frames, and post-click requests and reports each step as
+  `REGRESSED`, `IMPROVED`, or `UNCHANGED` (prioritizing regressions whenever busy
+  frames, blank frames, or post-click requests increase).
+  Optional `--render` outputs a reviewable video take when diagnosing a visual glitch.
 
 ### Native macOS `WKWebView` and Memory Profiling
 
