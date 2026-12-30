@@ -942,6 +942,14 @@ box that does not wrap, so no value is cut mid-number, and none is hidden.
 While the line stays after the name, the heading row is the top pad and the title’s
 line, and a value arriving, a skeleton becoming a number, or an age changing width moves
 nothing but the values after it on the line.
+
+On a GitHub repository root, `.view-header-standing` sits directly under the heading row
+at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
+watchers, and license, and `.view-header-description` (`[data-repo-description]`) sits
+directly under `.view-header-standing` at the same `--view-header-standing-gap` when the
+repository has a description (clamped to one line with `data-tip-text` shown only when
+overflowing, and hidden when absent or quiet; reserving `--ui-row-height` while
+`pending` prevents vertical shift for repositories with descriptions).
 Each item is one line of text at the line’s token’s height, so its baseline is its
 text’s whatever it holds, and a pending skeleton sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
@@ -1111,8 +1119,8 @@ which fails with the box left unsized.
 ### Count Summaries Bold Their Numbers
 
 A count summary is a line of chrome that says what a list, a tree, or a change set
-holds, in numbers and words: “8 files changed · 8 M · +120 −30”, “15,458 files (324.1
-MB)”, “3,310 commits begun 4mo ago”.
+holds, in numbers and words: “8 files changed · 8 M · +120 −30”, “15,458 files 324.1
+MB”, “3,310 commits begun 4mo ago”.
 It is a line of the [navigation metadata band](#navigation-metadata-line), or a summary
 line that heads a list or a change set; a remark on that band that counts
 (`.nav-metadata-note`), as the Files filter’s “Filtered to 1,234 files.”, is one too,
@@ -4696,9 +4704,10 @@ without a browser.
 ### Navigation Metadata Line
 
 Under each main tab’s toolbar, a line or two says what the list below holds and how
-current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
-GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 pull requests · 12 open”.
+current it is: the Files totals, “12,797 files” / “413.8 MB” (count left, byte total
+flush right) over “248,189 ignored” / “10.1 GB”, and the filter’s remarks under them;
+the Commits tally, “10,044 commits begun 1y ago”; and the Pulls count, “381 pull
+requests · 12 open”.
 Pulls operations use the separate [status area](#operational-status); incomplete results
 carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
@@ -4747,10 +4756,11 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   figure will fill, so it sits across the middle of the line, where the text will.
   On Commits the server ships it so, and the tally replaces it in place.
 - **The Files totals.** The tracked count is the first line and the gitignored count a
-  line of its own under it.
+  line of its own under it, each placing its count on the left and its byte total flush
+  right on the same baseline (without `+` or parentheses).
   Each is one line in every pane: in a pane too narrow for it, its size is cut short at
-  its end, as “+ 10,000 ignored (1001.4 MB)” is at the 180 px minimum, never wrapped,
-  and its whole phrase is its tooltip, which the shell shows only while it is cut
+  its end, as “10,000 ignored 1001.4 MB” is at the 180 px minimum, never wrapped, and
+  its whole phrase is its tooltip, which the shell shows only while it is cut
   ([Tooltips Add Information](#tooltips-add-information)). So the band’s height is
   decided by whether it has the ignored line, never by the figures’ lengths.
   The shell inlines the root’s totals with its first rows (the root’s own entry carries

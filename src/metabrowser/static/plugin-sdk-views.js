@@ -12675,7 +12675,34 @@
    */
   function paintRepoStanding(element, desc) {
     const doc = element.ownerDocument ?? global.document;
+    const descEl =
+      element.parentElement && typeof element.parentElement.querySelector === "function"
+        ? /** @type {HTMLElement | null} */ (
+            element.parentElement.querySelector("[data-repo-description]")
+          )
+        : null;
+    const paintDescription = () => {
+      if (!descEl) {
+        return;
+      }
+      if (desc.mode === "pending") {
+        descEl.textContent = "";
+        descEl.removeAttribute("data-tip-text");
+        descEl.hidden = false;
+        return;
+      }
+      if (desc.mode === "ready" && desc.description) {
+        descEl.textContent = desc.description;
+        descEl.setAttribute("data-tip-text", desc.description);
+        descEl.hidden = false;
+        return;
+      }
+      descEl.textContent = "";
+      descEl.removeAttribute("data-tip-text");
+      descEl.hidden = true;
+    };
     element.setAttribute("data-standing-mode", desc.mode);
+    paintDescription();
     if (desc.mode === "hidden" || desc.mode === "quiet") {
       element.replaceChildren();
       return;

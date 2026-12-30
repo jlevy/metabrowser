@@ -345,14 +345,13 @@ check(
 check(
   "the split's tracked line has its whole phrase as its tooltip",
   states["the split, with ignored files"].html.includes(
-    'class="tree-summary-line" data-tip-text="12,797 files (394.6 MB)"',
+    'class="tree-summary-line" data-tip-text="12,797 files 394.6 MB"',
   ),
 );
 check(
   "the split's ignored line has its whole phrase as its tooltip",
-  states["the split, with ignored files"].html.includes(
-    'data-tip-text="+ 248,189 ignored (9.4 GB)"',
-  ) && states["the split, with ignored files"].reads.includes("+ 248,189 ignored (9.4 GB)"),
+  states["the split, with ignored files"].html.includes('data-tip-text="248,189 ignored 9.4 GB"') &&
+    states["the split, with ignored files"].reads.includes("248,189 ignored 9.4 GB"),
 );
 check(
   "the root's totals are the split the server's pass counts",
@@ -368,8 +367,8 @@ check(
 );
 check(
   "the fallback and the split say the figure in the same words",
-  states["counted, before the split arrives"].reads.startsWith("12,797 files (394.6 MB)") &&
-    states["the split, with ignored files"].reads.startsWith("12,797 files (394.6 MB)"),
+  states["counted, before the split arrives"].reads.startsWith("12,797 files 394.6 MB") &&
+    states["the split, with ignored files"].reads.startsWith("12,797 files 394.6 MB"),
 );
 check("a Git pin states no size", states["a Git pin, which has no sizes"].reads === "4 files");
 // Every figure is a bold number, with its unit, and no word is.
@@ -384,7 +383,7 @@ check(
 check(
   "a live figure is a bold number",
   live["count known"] === '<span class="summary-number">1</span> file' &&
-    live["size known"] === '(<span class="summary-number">1.5 KB</span>)',
+    live["size known"] === '<span class="summary-number">1.5 KB</span>',
 );
 
 if (failures.length > 0) {

@@ -111,7 +111,7 @@ def test_the_last_ask_is_answered_after_the_writes_stop(
     )
     # The page had no totals from its shell, so its line kept the ignored line it held, and
     # an answer that counts nothing ignored says so there (createRootTotals).
-    assert re.search(r'painted "\d+ files \([\d.]+ KB\) No ignored files"$', stopped["did"][-1])
+    assert re.search(r'painted "\d+ files [\d.]+ KB No ignored files"$', stopped["did"][-1])
 
 
 def test_an_isolated_change_waits_only_for_the_debounce(
@@ -157,4 +157,4 @@ def test_a_provisional_answer_leaves_the_line_held(
     provisional, settled = scenarios[PROVISIONAL]
     assert provisional["did"][-1] == "t=800 #1 answered provisionally: scanning"
     assert provisional["after"]["shows"] == "(3 pending)"
-    assert settled["did"][-1] == 't=20800 painted "2 files (2.0 KB) No ignored files"'
+    assert settled["did"][-1] == 't=20800 painted "2 files 2.0 KB No ignored files"'

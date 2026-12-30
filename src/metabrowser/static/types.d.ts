@@ -4411,6 +4411,12 @@ declare global {
     standingHtml?: string;
     /** Whether to emit the reserved `.view-header-standing` row slot. */
     hasStanding?: boolean;
+    /** Optional repository description line shown directly below `.view-header-standing`. */
+    descriptionText?: string;
+    /** Whether `.view-header-description` starts hidden until standing resolves. */
+    descriptionHidden?: boolean;
+    /** Optional full-text tooltip for long repository descriptions. */
+    descriptionTip?: string | null;
   };
   type MetabrowserRepoStandingBadge = Readonly<{
     kind: "visibility" | "archived" | "template";
@@ -4438,6 +4444,7 @@ declare global {
       href: string | null;
       tooltip: string | null;
     }> | null;
+    description: string | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {
