@@ -340,11 +340,26 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
       }),
     contributorRows: view.querySelectorAll(".repo-pulse-contributor-row").length,
     recentRows: view.querySelectorAll(".repo-pulse-activity-row").length,
-    topicChips: view.querySelectorAll(".repo-pulse-rail .repo-pulse-topic").length,
+    topicChips: headerDesc
+      ? headerDesc.querySelectorAll(".view-header-topic").length
+      : 0,
     topicMoreText:
-      view.querySelector(".repo-pulse-rail .repo-pulse-topic-more")?.textContent?.trim() ?? null,
+      headerDesc?.querySelector(".view-header-topic-more")?.textContent?.trim() ?? null,
+    hasRailTopics: Boolean(pulseRail?.querySelector(".repo-pulse-topic, .repo-pulse-topics")),
+    topicsBesideDescription: (() => {
+      const descText = headerDesc?.querySelector(".view-header-description-text");
+      const topicsWrap = headerDesc?.querySelector(".view-header-topics");
+      if (!descText || !topicsWrap) return false;
+      const tr = descText.getBoundingClientRect();
+      const pr = topicsWrap.getBoundingClientRect();
+      return pr.left >= tr.right - 0.5 && Math.abs(pr.top - tr.top) <= 8;
+    })(),
     descriptionText:
-      headerDesc && !headerDesc.hidden ? (headerDesc.textContent?.trim() ?? null) : null,
+      headerDesc && !headerDesc.hidden
+        ? (headerDesc.querySelector(".view-header-description-text")?.textContent?.trim() ??
+          headerDesc.textContent?.trim() ??
+          null)
+        : null,
     colors: {
       bg: getComputedStyle(document.body).backgroundColor,
       text: getComputedStyle(document.body).color,
@@ -398,7 +413,9 @@ function reach(name, expression) {
             document.querySelector(".preview-pane > .view-header .view-header-description:not([hidden])")
               ?.textContent?.trim(),
           ),
-          hasTopic: Boolean(document.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic")),
+          hasTopic: Boolean(
+            document.querySelector(".preview-pane > .view-header .view-header-description .view-header-topic"),
+          ),
           panels: [...document.querySelectorAll(".folder-overview-panel")].map((p) => ({
             hidden: p.hidden,
             label: p.querySelector(".folder-overview-panel-toggle")?.textContent?.trim() ?? null,
@@ -689,9 +706,14 @@ try {
       const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
       const ready = standing?.getAttribute("data-standing-mode") === "ready";
       const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
-      const hasDesc = Boolean(desc && !desc.hidden && desc.textContent?.trim());
-      const hasRail = Boolean(shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic"));
-      return Boolean(ready && hasDesc && hasRail);
+      const hasDesc = Boolean(
+        desc && !desc.hidden && desc.querySelector(".view-header-description-text")?.textContent?.trim(),
+      );
+      const hasTopics = Boolean(desc && !desc.hidden && desc.querySelector(".view-header-topic"));
+      const hasRail = Boolean(
+        shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-rail-releases"),
+      );
+      return Boolean(ready && hasDesc && hasTopics && hasRail);
     })()`,
   );
   await d.frames(2);
@@ -1041,8 +1063,18 @@ try {
     afterLight.pulseRail.bottom <= afterLight.tocRail.top + TOLERANCE_PX,
     `pulse rail bottom ${afterLight.pulseRail.bottom} collided with README TOC top ${afterLight.tocRail.top}`,
   );
+  assert.equal(
+    afterLight.hasRailTopics,
+    false,
+    "Pulse right rail must not render repository topic tags above Releases",
+  );
   assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
   assert.equal(afterLight.topicMoreText, "+4 more");
+  assert.equal(
+    afterLight.topicsBesideDescription,
+    true,
+    "repository topic tags must sit directly beside the description in the wide root view header",
+  );
   assert.ok(
     afterLight.stackedCommitBars === 20 && afterLight.stackedAddSegs >= 20,
     `expected 20 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,

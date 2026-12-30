@@ -12788,18 +12788,49 @@
         return;
       }
       if (desc.mode === "pending") {
-        descEl.textContent = "";
+        descEl.replaceChildren();
         descEl.removeAttribute("data-tip-text");
         descEl.hidden = false;
         return;
       }
-      if (desc.mode === "ready" && desc.description) {
-        descEl.textContent = desc.description;
-        descEl.setAttribute("data-tip-text", desc.description);
+      const topics = Array.isArray(desc.topics) ? desc.topics : [];
+      if (desc.mode === "ready" && (desc.description || topics.length > 0)) {
+        /** @type {Node[]} */
+        const parts = [];
+        if (desc.description) {
+          const textSpan = doc.createElement("span");
+          textSpan.className = "view-header-description-text";
+          textSpan.textContent = desc.description;
+          textSpan.setAttribute("data-tip-text", desc.description);
+          parts.push(textSpan);
+        }
+        if (topics.length > 0) {
+          const maxTopics = global.MetabrowserViewHeader?.VIEW_HEADER_MAX_TOPICS ?? 6;
+          const topicsWrap = doc.createElement("span");
+          topicsWrap.className = "view-header-topics";
+          const visible = topics.slice(0, maxTopics);
+          const hidden = topics.slice(maxTopics);
+          for (const topic of visible) {
+            const chip = doc.createElement("span");
+            chip.className = "view-header-topic";
+            chip.textContent = topic;
+            topicsWrap.append(chip);
+          }
+          if (hidden.length > 0) {
+            const moreChip = doc.createElement("span");
+            moreChip.className = "view-header-topic view-header-topic-more";
+            moreChip.textContent = `+${mb.formatInteger(hidden.length)} more`;
+            moreChip.setAttribute("data-tip-text", hidden.join(", "));
+            topicsWrap.append(moreChip);
+          }
+          parts.push(topicsWrap);
+        }
+        descEl.replaceChildren(...parts);
+        descEl.removeAttribute("data-tip-text");
         descEl.hidden = false;
         return;
       }
-      descEl.textContent = "";
+      descEl.replaceChildren();
       descEl.removeAttribute("data-tip-text");
       descEl.hidden = true;
     };

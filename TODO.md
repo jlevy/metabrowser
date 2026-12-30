@@ -33,6 +33,15 @@ have yet to ship.
 
 ## Follow-Ups to Delivered Work
 
+- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md)
+  has landed across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), with follow-up UI
+  consistency fixes in #1303, #1308, and #1309. Next-phase inline tally formatting
+  harmonization across tabs, choosers, chips, and summaries remains tracked separately
+  in `mb-un65`.
+- [Optical vertical alignment and View on GitHub button polish](docs/project/specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md)
+  (`mb-fs7w`, `mb-pkkb`, `mb-ykf7` closed) and
+  [Pulls and Issues overview page navigation and parity](docs/project/specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md)
+  (`mb-g06n`, `mb-zyh8`, `mb-mfu6` closed) have landed.
 - [Online performance and offline graceful handling](docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md)
   has landed in #1232, #1238, and #1240–#1244 (`mb-wh0i` closed), with post-merge
   concurrency, Cloud Status taxonomy/fixed-brick, and meter-stability follow-ups in

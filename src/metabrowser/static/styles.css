@@ -6024,10 +6024,11 @@ a.tab-btn {
   height: var(--ui-row-height);
   margin: 0;
 }
-/* Repository description directly below `.view-header-standing`, sharing the exact same
-   vertical gap (`--view-header-standing-gap`) and horizontal reading inset (`mb-jwe0`).
-   Reserves one line height while standing is pending so async arrival causes 0 px CLS,
-   and hides cleanly when a repository has no description. */
+/* Repository description and topic tags directly below `.view-header-standing`, sharing
+   the exact same vertical gap (`--view-header-standing-gap`) and horizontal reading inset
+   (`mb-jwe0`, `mb-duym`). Reserves one line height while standing is pending so async
+   arrival causes 0 px CLS, keeps topics right beside the description on wide panes and
+   wraps cleanly on narrow panes, and hides when both description and topics are absent. */
 .view-header-description {
   margin: var(--view-header-standing-gap) 0 0;
   padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
@@ -6037,13 +6038,46 @@ a.tab-btn {
   color: var(--text);
   font-size: var(--body-font-size);
   line-height: var(--ui-row-height);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
 }
 .view-header-description[hidden] {
   display: none;
+}
+.view-header-description-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.view-header-topics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.view-header-topic {
+  display: inline-block;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--viz-border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-sunken);
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  white-space: nowrap;
+  align-content: center;
+  text-box: var(--text-box-trim);
+}
+.view-header-topic-more {
+  border-style: dashed;
 }
 /* Repository homepage URL directly below `.view-header-description` (or below
    `.view-header-standing` when there is no description), sharing the same vertical gap

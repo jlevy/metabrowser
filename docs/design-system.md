@@ -945,13 +945,15 @@ nothing but the values after it on the line.
 
 On a GitHub repository root, `.view-header-standing` sits directly under the heading row
 at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
-watchers, and license, and `.view-header-description` (`[data-repo-description]`) sits
-directly under `.view-header-standing` at the same `--view-header-standing-gap` when the
-repository has a description (clamped to one line with `data-tip-text` shown only when
-overflowing, and hidden when absent or quiet; reserving `--ui-row-height` while
-`pending` prevents vertical shift for repositories with descriptions).
-Each item is one line of text at the line’s token’s height, so its baseline is its
-text’s whatever it holds, and a pending skeleton sits the line where its number will.
+watchers, and license, `.view-header-description` (`[data-repo-description]`) sits
+directly under `.view-header-standing` at the same `--view-header-standing-gap` with the
+repository’s description and any GitHub topic tags (`.view-header-topics` /
+`.view-header-topic`) beside it (wrapping cleanly on narrow panes, with `data-tip-text`
+shown only when overflowing, hidden when both are absent or quiet, and reserving
+`--ui-row-height` while `pending`), and `.view-header-homepage` (`[data-repo-homepage]`)
+sits directly below it when the repository links a homepage URL. Each item is one line
+of text at the line’s token’s height, so its baseline is its text’s whatever it holds,
+and a pending skeleton sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
 and what is under the header moves down by the line’s height.
 That takes a name that nearly fills its row, which is rare, and wrapping keeps every
@@ -2177,7 +2179,7 @@ what `.field` owns.
 
 Compact chips share `--compact-chip-padding-inline`, and standard inverse branch chips
 share the trimmer `--tag-padding-inline`. Static bordered tags (`.github-pull-label`,
-`.github-pull-required`, `.repo-pulse-topic`, and `.source-ref-selector-badge`) use
+`.github-pull-required`, `.view-header-topic`, and `.source-ref-selector-badge`) use
 square corners (`--radius-chrome`), clickable button-like badges and image chips take
 full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
 ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its

@@ -1112,25 +1112,6 @@ a.pulse-commit-bracket--stack:hover {
   white-space: nowrap;
 }
 
-.repo-pulse-topic {
-  display: inline-block;
-  block-size: var(--compact-chip-height);
-  padding: 0 var(--compact-chip-padding-inline);
-  border: var(--chip-border) solid var(--viz-border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-sunken);
-  color: var(--muted);
-  font-size: var(--ui-small-font-size);
-  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
-  white-space: nowrap;
-  align-content: center;
-  text-box: var(--text-box-trim);
-}
-
-.repo-pulse-topic-more {
-  border-style: dashed;
-}
-
 @media screen {
   /* Wide-pane horizontal spread (`>= 70rem`): dock secondary About metadata in the aligned
      15 rem companion rail (`cardRight + 3rem`, matching File Overview's legend rail and
