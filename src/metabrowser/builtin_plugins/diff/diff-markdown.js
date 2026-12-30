@@ -173,7 +173,7 @@ const UNREADABLE = {
  *   diagramRoots: Set<HTMLElement>, diagrams: Map<HTMLElement, {dispose(): void}>,
  *   drawn: View | null, top: Region | null,
  *   foldViews: Map<number, FoldView>, openFolds: Set<number>,
- *   folding: Map<string, Promise<void>>, asking: Set<AbortController>, upgrading: boolean,
+ *   folding: Map<string, {promise: Promise<void>, signal: AbortSignal}>, asking: Set<AbortController>, upgrading: boolean,
  *   fetching: number,
  *   removed: HTMLElement[], gone: boolean, emptied: boolean,
  *   state: "idle" | "ready" | "unavailable", reason: string,
@@ -1284,8 +1284,10 @@ export function createMarkdownViews(deps) {
   const opens = deps.opens ?? "concise";
   let shown = deps.show ?? "diff";
   let explicitFull = false;
-  /** @type {FileView | null} */
+  /** @type {{file: FileView, controller: AbortController} | null} */
   let upgradingFile = null;
+  /** @type {Set<FileView>} */
+  const reconcileOnResume = new Set();
   /** @type {WeakMap<HTMLElement, HTMLElement>} */
   const deletionNotices = new WeakMap();
   const later = deps.later ?? ((callback, ms) => setTimeout(callback, ms));
@@ -1430,6 +1432,53 @@ export function createMarkdownViews(deps) {
     syncDiagrams(file);
   }
 
+  /**
+   * Notify the shell's preview surface store after async rendered Markdown/structured/diagram
+   * DOM growth inside a `.preview-surface-host`, marking cached weight dirty and upgrading
+   * `preferDetached` whenever document-global IDs or Mermaid diagrams appear.
+   *
+   * @param {Element} node
+   * @param {boolean} [forcePreferDetached]
+   */
+  function notifySurfaceGrowth(node, forcePreferDetached = false) {
+    const store =
+      typeof window === "undefined" ? undefined : window.MetabrowserSurfaceStore?.shell?.();
+    if (!store || typeof store.updateEntryMeta !== "function") {
+      return;
+    }
+    const host = /** @type {HTMLElement | null} */ (
+      typeof node.closest === "function" ? node.closest(".preview-surface-host") : null
+    );
+    if (!host) {
+      return;
+    }
+    let preferDetached = forcePreferDetached;
+    if (!preferDetached && typeof node.querySelector === "function") {
+      try {
+        preferDetached =
+          node.querySelector(".diff-markdown [id], svg [id], .mermaid") !== null ||
+          (node.matches?.(".diff-markdown") === true && node.querySelector("[id]") !== null);
+      } catch {
+        // Minimal DOM test doubles may not support compound selectors.
+      }
+      if (!preferDetached) {
+        if (node.querySelector(".mermaid") !== null) {
+          preferDetached = true;
+        } else if (node.matches?.(".diff-markdown") && node.querySelector("[id]") !== null) {
+          preferDetached = true;
+        } else if (typeof node.querySelectorAll === "function") {
+          for (const svg of node.querySelectorAll("svg")) {
+            if (svg.querySelector("[id]") !== null) {
+              preferDetached = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    store.updateEntryMeta(host, preferDetached ? { preferDetached: true } : {});
+  }
+
   // The mounted diagram blocks are the only roots scanned. Their content stays in
   // the existing chunk owner; hidden sides, closed folds, and Source release frames
   // and theme subscriptions without losing the complete source for a later mount.
@@ -1456,6 +1505,7 @@ export function createMarkdownViews(deps) {
         file.diagrams.delete(root);
       } else if (mounted === undefined) {
         file.diagrams.set(root, draw(root));
+        notifySurfaceGrowth(file.rendered, true);
       }
     }
   }
@@ -1676,13 +1726,13 @@ export function createMarkdownViews(deps) {
    * refusal while the server's one slot is busy is asked again, as the queue's are.
    * @param {FileView} file
    * @param {RenderedAsk} ask
+   * @param {AbortController} [controller]
    * @returns {Promise<unknown>}
    */
-  async function askMore(file, ask) {
-    const controller = new AbortController();
+  async function askMore(file, ask, controller = new AbortController()) {
     const { signal } = controller;
     file.asking.add(controller);
-    file.fetching += 1;
+    file.fetching = file.asking.size;
     drawProgress(file);
     try {
       for (let tries = 0; ; tries += 1) {
@@ -1693,11 +1743,12 @@ export function createMarkdownViews(deps) {
             /** @type {{status?: unknown}} */ (error)?.status !== 429 ||
             tries >= MORE_TRIES ||
             signal.aborted ||
-            disposed
+            disposed ||
+            suspended
           ) {
             throw error;
           }
-          // The wait ends early when `dispose` cancels the request, which then asks no more.
+          // The wait ends early when `dispose` or `suspend` cancels the request, which then asks no more.
           await new Promise((resolve) => {
             const stop = () => {
               cancel(handle);
@@ -1712,15 +1763,16 @@ export function createMarkdownViews(deps) {
             );
             signal.addEventListener("abort", stop, { once: true });
           });
-          if (signal.aborted || disposed) {
+          if (signal.aborted || disposed || suspended) {
             throw error;
           }
         }
       }
     } finally {
-      file.asking.delete(controller);
-      file.fetching -= 1;
-      if (!disposed) {
+      if (file.asking.delete(controller)) {
+        file.fetching = file.asking.size;
+      }
+      if (!disposed && !suspended) {
         drawProgress(file);
       }
     }
@@ -1765,6 +1817,7 @@ export function createMarkdownViews(deps) {
           file.pending = false;
           file.retries = 0;
           draw(file);
+          notifySurfaceGrowth(file.rendered);
         });
         checkFirstScreen();
         return;
@@ -1891,11 +1944,17 @@ export function createMarkdownViews(deps) {
     if (file.upgrading) {
       return;
     }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ticket = { file, controller };
     file.upgrading = true;
-    upgradingFile = file;
+    upgradingFile = ticket;
     deps.mutate(() => draw(file));
-    askMore(file, { view: "full" })
+    askMore(file, { view: "full" }, controller)
       .then((answer) => {
+        if (disposed) {
+          return;
+        }
         const full = projectionModel(answer);
         const model = file.model;
         if (
@@ -1904,12 +1963,18 @@ export function createMarkdownViews(deps) {
           model === null ||
           full.model.blocks.length !== model.blocks.length
         ) {
+          if (signal.aborted || suspended) {
+            return;
+          }
           throw new Error("The server answered Full with another document.");
         }
         model.blocks = full.model.blocks;
+        if (suspended) {
+          reconcileOnResume.add(file);
+        }
       })
       .catch((error) => {
-        if (disposed) {
+        if (disposed || signal.aborted || suspended) {
           return;
         }
         console.warn("metabrowser diff: Full did not load", error);
@@ -1917,8 +1982,10 @@ export function createMarkdownViews(deps) {
         file.expandedContext = false;
       })
       .finally(() => {
-        file.upgrading = false;
-        upgradingFile = null;
+        if (upgradingFile === ticket) {
+          upgradingFile = null;
+          file.upgrading = false;
+        }
         if (!disposed && !suspended) {
           deps.mutate(() => {
             drawControl(file);
@@ -1985,6 +2052,7 @@ export function createMarkdownViews(deps) {
     file.rendered.replaceChildren(content);
     applyShow(file);
     observeSpacers(file);
+    notifySurfaceGrowth(file.rendered, file.diagramRoots.size > 0);
   }
 
   /** @param {FileView} file */
@@ -2095,6 +2163,7 @@ export function createMarkdownViews(deps) {
       applyShow(region.file);
     }
     syncDiagrams(region.file);
+    notifySurfaceGrowth(region.file.rendered, region.file.diagramRoots.size > 0);
   }
 
   // Draw a run's chunks up to the one that holds block *index*, so the rows above it are
@@ -2189,24 +2258,38 @@ export function createMarkdownViews(deps) {
       fillFold(file, view);
       return;
     }
+    loadFold(file, view);
+  }
+
+  /** @param {FileView} file @param {FoldView} view */
+  function loadFold(file, view) {
+    const { fold, expander } = view;
     // The file's progress mark shows while the blocks are asked for (`askMore`).
     expander.control.setAttribute("aria-busy", "true");
-    askFold(file, fold).then(
+    const { promise, signal } = askFold(file, fold);
+    promise.then(
       () => {
+        if (disposed || suspended || signal.aborted) {
+          if (suspended && !disposed) {
+            reconcileOnResume.add(file);
+          }
+          return;
+        }
         expander.control.removeAttribute("aria-busy");
-        if (!disposed && expander.expanded() && file.foldViews.get(fold.at) === view) {
+        if (expander.expanded() && file.foldViews.get(fold.at) === view) {
           deps.mutate(() => fillFold(file, view));
         }
       },
       (error) => {
+        if (disposed || suspended || signal.aborted) {
+          return;
+        }
         expander.control.removeAttribute("aria-busy");
-        if (!disposed) {
-          console.warn("metabrowser diff: a fold's blocks did not load", error);
-          // Closed again, its bar says why, unless the reader closed it meanwhile.
-          if (expander.expanded()) {
-            view.status.failed = true;
-            expander.set(false);
-          }
+        console.warn("metabrowser diff: a fold's blocks did not load", error);
+        // Closed again, its bar says why, unless the reader closed it meanwhile.
+        if (expander.expanded()) {
+          view.status.failed = true;
+          expander.set(false);
         }
       },
     );
@@ -2227,29 +2310,51 @@ export function createMarkdownViews(deps) {
     view.expander.group.classList.toggle("diff-disclosure-instant", view.region.chunks.length > 1);
     observeSpacers(file);
     syncDiagrams(file);
+    notifySurfaceGrowth(file.rendered, file.diagramRoots.size > 0);
   }
 
   /**
    * A withheld fold's blocks, asked for once however many wait for them.
    * @param {FileView} file
    * @param {Fold} fold
-   * @returns {Promise<void>}
+   * @returns {{promise: Promise<void>, signal: AbortSignal}}
    */
   function askFold(file, fold) {
     const key = `${fold.at}-${fold.at + fold.count}`;
     let asked = file.folding.get(key);
     if (asked === undefined) {
-      asked = askMore(file, { blocks: key })
+      const controller = new AbortController();
+      const { signal } = controller;
+      /** @type {{promise: Promise<void>, signal: AbortSignal}} */
+      const entry = {
+        signal,
+        promise: Promise.resolve(),
+      };
+      entry.promise = askMore(file, { blocks: key }, controller)
         .then((answer) => {
+          if (disposed) {
+            return;
+          }
           const blocks = foldBlocks(answer, fold);
           if (blocks === null || file.model === null) {
+            if (signal.aborted || suspended) {
+              return;
+            }
             throw new Error("The server answered a fold with other blocks.");
           }
           for (const [offset, block] of blocks.entries()) {
             file.model.blocks[fold.at + offset] = block;
           }
+          if (suspended) {
+            reconcileOnResume.add(file);
+          }
         })
-        .finally(() => file.folding.delete(key));
+        .finally(() => {
+          if (file.folding.get(key) === entry) {
+            file.folding.delete(key);
+          }
+        });
+      asked = entry;
       file.folding.set(key, asked);
     }
     return asked;
@@ -2294,15 +2399,23 @@ export function createMarkdownViews(deps) {
       return null;
     }
     view.expander.set(true);
-    return askFold(file, fold).then(
-      () =>
-        new Promise((resolve) => {
+    return askFold(file, fold).promise.then(
+      () => {
+        if (disposed || suspended) {
+          return null;
+        }
+        return new Promise((resolve) => {
           // After the fold's own fill, which its toggle asked for first.
           queueMicrotask(() => {
+            if (disposed || suspended) {
+              resolve(null);
+              return;
+            }
             inside();
             resolve(elementWithId(file.rendered, id));
           });
-        }),
+        });
+      },
       () => null,
     );
   }
@@ -2677,6 +2790,31 @@ export function createMarkdownViews(deps) {
         file.progress.classList.remove("mb-delayed-loading");
         file.progressLabel.textContent = "";
       }
+      if (upgradingFile !== null) {
+        const { file } = upgradingFile;
+        upgradingFile = null;
+        file.upgrading = false;
+        reconcileOnResume.add(file);
+      }
+      for (const file of files.values()) {
+        if (file.asking.size > 0) {
+          reconcileOnResume.add(file);
+          for (const controller of file.asking) {
+            controller.abort();
+          }
+          file.asking.clear();
+          file.fetching = 0;
+        }
+        file.folding.clear();
+        file.progress.classList.remove("mb-delayed-loading");
+        file.progressLabel.textContent = "";
+        for (const view of file.foldViews.values()) {
+          if (view.expander.control.getAttribute("aria-busy") === "true") {
+            view.expander.control.removeAttribute("aria-busy");
+            reconcileOnResume.add(file);
+          }
+        }
+      }
       nearby.clear();
     },
     /** @param {Element | null} nextRoot */
@@ -2689,6 +2827,35 @@ export function createMarkdownViews(deps) {
         return;
       }
       attachObservers(nextRoot);
+      if (reconcileOnResume.size > 0) {
+        const toReconcile = [...reconcileOnResume];
+        reconcileOnResume.clear();
+        deps.mutate(() => {
+          for (const file of toReconcile) {
+            if (file.state !== "ready") {
+              continue;
+            }
+            drawControl(file);
+            refresh(file);
+            draw(file);
+            const model = file.model;
+            if (model === null) {
+              continue;
+            }
+            for (const view of file.foldViews.values()) {
+              if (!view.expander.expanded() || view.region !== null) {
+                continue;
+              }
+              const { fold } = view;
+              if (holds(model, fold.at, fold.at + fold.count)) {
+                fillFold(file, view);
+              } else {
+                loadFold(file, view);
+              }
+            }
+          }
+        });
+      }
       if (Array.from(files.values()).some((file) => file.holding && file.state === "idle")) {
         const waitMs = deps.waitMs ?? RENDERED_WAIT_MS;
         waitUntil = now() + waitMs;
@@ -2794,6 +2961,8 @@ export function createMarkdownViews(deps) {
         disposeFileLinks(file);
       }
       spacers.clear();
+      reconcileOnResume.clear();
+      upgradingFile = null;
       files.clear();
       nearby.clear();
     },

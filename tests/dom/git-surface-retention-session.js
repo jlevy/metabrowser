@@ -78,7 +78,7 @@ function makeDetail(commit, body = "") {
   };
 }
 
-function createHarness() {
+function createHarness(options = {}) {
   const document = new FakeDocument();
   document.createElementNS = (_ns, tag) => document.createElement(tag);
   const navBar = element(document, "div", { class: "nav-tab-bar" });
@@ -140,8 +140,10 @@ function createHarness() {
   const markdownFetches = [];
   /** @type {Array<string>} */
   const assetLoads = [];
-  /** @type {Array<{revision?: string}>} */
+  /** @type {Array<{revision?: string, signal?: AbortSignal}>} */
   const preloadChangesCalls = [];
+  /** @type {Map<string, (options?: {signal?: AbortSignal}) => Promise<object>>} */
+  const comparisonHandlers = new Map();
   let repoFetches = 0;
   /** @type {(() => Promise<object>) | null} */
   let repoFetchHandler = null;
@@ -243,6 +245,7 @@ function createHarness() {
     },
     METABROWSER_SETTINGS: {
       CAPABILITIES: { active_content: false, mutations: false },
+      ...(options.settings ?? {}),
     },
     MetabrowserPageLabels: {
       addressChanged() {},
@@ -482,8 +485,12 @@ function createHarness() {
       show() {},
       hide() {},
     },
-    fetchPluginData: async (_plugin, _route, params) => {
-      comparisonFetches.push({ revision: params.revision });
+    fetchPluginData: async (_plugin, _route, params, fetchOpts) => {
+      comparisonFetches.push({ revision: params.revision, signal: fetchOpts?.signal });
+      const handler = comparisonHandlers.get(params.revision);
+      if (handler) {
+        return handler(fetchOpts);
+      }
       return { revision: params.revision, files: [{ path: "src/app.py" }] };
     },
     getRegisteredView: (kind, viewId) => {
@@ -491,8 +498,9 @@ function createHarness() {
         return null;
       }
       return {
-        preloadChanges(target) {
-          preloadChangesCalls.push(target);
+        preloadChanges(target, signal) {
+          preloadChangesCalls.push({ ...(target ?? {}), signal });
+          return Promise.resolve();
         },
         render: async (host, ctx) => {
           const box = element(document, "div", { class: "diff-view-root" });
@@ -577,6 +585,7 @@ function createHarness() {
     disposedPreviewRoots,
     diffHandles,
     detailsBySha,
+    comparisonHandlers,
     markdownHandlers,
     pendingRelinquished,
     activatedKeys,
@@ -765,13 +774,8 @@ async function runAllScenarios() {
   ]);
   sandbox.METABROWSER_SOURCE_KIND = "git_revision";
   const fetchesBeforeGenAdvance = h.detailFetches.length;
-  // Re-key scope stays "git" only on git_revision, so keep scope identical ("fs") by
-  // advancing historyGeneration via refresh() on a pinned git_revision? Wait: fileSurfaceScope()
-  // depends on METABROWSER_SOURCE_KIND, so keep METABROWSER_SOURCE_KIND = "filesystem" and
-  // call refresh() with Commit A suspended? No, local-folder refresh evicts suspended git surfaces!
-  // Instead test git_revision scope consistently: first switch Commit A into git scope? Better:
-  // test via a second repo checkout with METABROWSER_SOURCE_KIND = "git_revision" OR restore scope
-  // right after refresh().
+  // Advance historyGeneration via refresh() without local-folder eviction of suspended
+  // surfaces by temporarily switching to git_revision mode, then restoring filesystem scope.
   await panel.refresh();
   await flushMicrotasks();
   sandbox.METABROWSER_SOURCE_KIND = "filesystem";
@@ -1001,11 +1005,27 @@ async function runAllScenarios() {
     assert.equal(scheduled.length, 2, "first-view-settled schedules fast warmup");
     assert.equal(scheduled[1].opts.timeout, 200, "post-settle idle warmup uses 200ms timeout");
 
-    // Run idle warmup while Commits tab stays hidden.
-    scheduled[1].cb();
-    for (let turn = 0; turn < 10; turn += 1) {
+    // Run idle warmup while Commits tab stays hidden, draining `mb.whenIdle` yields between entries.
+    let nextIdleIdx = 1;
+    for (let guard = 0; guard < 20; guard += 1) {
+      let ran = false;
+      while (nextIdleIdx < scheduled.length) {
+        const rec = scheduled[nextIdleIdx];
+        nextIdleIdx += 1;
+        if (!rec.canceled) {
+          rec.cb();
+          ran = true;
+        }
+      }
       await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!ran && nextIdleIdx >= scheduled.length) {
+        break;
+      }
     }
+    assert.ok(
+      scheduled.length > 2,
+      "warmCommitsSequentially yields between entries via mb.whenIdle",
+    );
 
     assert.ok(w.assetLoads.includes("sdk-views"), "idle warmup preloads sdk-views");
     assert.ok(w.assetLoads.includes("inert-html"), "idle warmup preloads inert-html");
@@ -1045,6 +1065,10 @@ async function runAllScenarios() {
         `top-5 warmup called preloadChanges for commits[${i}]`,
       );
     }
+    assert.ok(
+      w.preloadChangesCalls.some((call) => call.revision === SHAS[1] && call.signal !== undefined),
+      "warmCommitInBackground passes optional AbortSignal to preloadChanges",
+    );
     assert.ok(
       w.markdownFetches.some((f) => f.revision === SHAS[1]),
       "top-5 warmup prefetched commit body Markdown for commits[1]",
@@ -1147,7 +1171,7 @@ async function runAllScenarios() {
     await flushMicrotasks();
     w.setRepoFetchHandler(null);
 
-    // Explicit panel.refresh() bypasses the 5000ms cooldown and always reads /api/git/repo!
+    // Explicit panel.refresh() bypasses the 5000ms cooldown and always reads /api/git/repo fresh!
     const repoBeforeManualRefresh = w.repoFetches;
     await wPanel.refresh();
     await flushMicrotasks();
@@ -1158,6 +1182,316 @@ async function runAllScenarios() {
     );
 
     wInternals.teardown();
+  }
+
+  // ── 11. B1: Hidden `renderVirtualRows()` unchanged-range fast path preserves #tree-content.scrollTop ──
+  {
+    const b1 = createHarness();
+    const b1Panel = b1.sandbox.MetabrowserGitPanel;
+    const b1Internals = b1Panel._internals;
+    await b1Panel.init();
+    b1.setGitHistoryLanding(true);
+    await b1Panel.restoreCommitLanding();
+    await flushMicrotasks();
+
+    // Switch to Files and scroll #tree-content down; Commits tab is now hidden behind Files.
+    b1.tabGit.style.display = "none";
+    b1.treeContent.scrollTop = 415;
+    // Trigger renderVirtualRows() on the unchanged range fast path while Commits is hidden.
+    b1Internals.renderVirtualRows();
+    assert.equal(
+      b1.treeContent.scrollTop,
+      415,
+      "B1: hidden renderVirtualRows() unchanged-range fast path never resets #tree-content.scrollTop",
+    );
+    b1Internals.teardown();
+  }
+
+  // ── 12. B5: Local-folder refresh() early-return clears detail, body & comparison caches ──
+  {
+    const b5 = createHarness();
+    const b5Panel = b5.sandbox.MetabrowserGitPanel;
+    const b5Internals = b5Panel._internals;
+    b5.markdownHandlers.set(SHA_C, async () => ({
+      is_repo: true,
+      html: "<p>Initial body</p>",
+      trailers: "",
+      link_base: "https://github.com/example/repo/commit/",
+      assets: {},
+    }));
+    await b5Panel.init();
+    await b5Internals.selectCommit(SHA_C);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
+
+    assert.equal(b5Internals.stateForTests().rowCount, 0, "history rows not yet loaded");
+    assert.equal(b5.detailFetches.length, 1);
+    assert.equal(b5.comparisonFetches.length, 1);
+    assert.equal(b5.markdownFetches.length, 1);
+    assert.equal(b5Internals.comparisonCacheStats().entries, 1);
+
+    await b5Panel.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
+
+    assert.equal(
+      b5.detailFetches.length,
+      2,
+      "B5: refresh() early-return cleared detailCache before forceReload",
+    );
+    assert.equal(
+      b5.comparisonFetches.length,
+      2,
+      "B5: refresh() early-return cleared comparisonCache before forceReload",
+    );
+    assert.equal(
+      b5.markdownFetches.length,
+      2,
+      "B5: refresh() early-return cleared bodyCache before forceReload",
+    );
+    b5Internals.teardown();
+  }
+
+  // ── 13. C2: comparisonInFlight zero-gap handoff & shared prepareRevision joining warmup ──
+  {
+    const c2 = createHarness();
+    const c2Panel = c2.sandbox.MetabrowserGitPanel;
+    const c2Internals = c2Panel._internals;
+    await c2Panel.init();
+
+    // Part A: Zero-gap handoff between promise resolution and setTimeout(0) keepComparison.
+    /** @type {(value: object) => void} */
+    let releaseA = () => {};
+    c2.comparisonHandlers.set(
+      SHA_A,
+      () =>
+        new Promise((resolve) => {
+          releaseA = resolve;
+        }),
+    );
+    const prep1 = c2Internals.prepareRevision(SHA_A, true);
+    assert.equal(c2.comparisonFetches.length, 1, "C2: hover starts 1 comparison fetch");
+    releaseA({ revision: SHA_A, files: [] });
+    // Wait for microtask resolution ONLY (before setTimeout(0) runs keepComparison).
+    await prep1.comparison;
+    const prep2 = c2Internals.beginDiffPreparation(SHA_A, null);
+    await prep2.comparison;
+    assert.equal(
+      c2.comparisonFetches.length,
+      1,
+      "C2: concurrent caller after microtask resolution joins flight with 0 duplicate fetches",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(c2Internals.comparisonCacheStats().entries, 1, "C2: kept in cache after tick");
+
+    // Part B: Clicking a commit whose background warmup comparison fetch is in flight joins it
+    // without aborting when warmup is preempted, issuing 0 duplicate comparison fetches.
+    /** @type {(value: object) => void} */
+    let releaseB = () => {};
+    c2.comparisonHandlers.set(
+      SHA_B,
+      (fetchOpts) =>
+        new Promise((resolve, reject) => {
+          fetchOpts?.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("aborted shared fetch")),
+            { once: true },
+          );
+          releaseB = resolve;
+        }),
+    );
+    const scheduled = [];
+    c2.sandbox.metabrowser.whenIdle = (cb, opts) => {
+      const rec = { cb, opts, canceled: false };
+      scheduled.push(rec);
+      return () => {
+        rec.canceled = true;
+      };
+    };
+    c2.tabGit.style.display = "none";
+    c2.setGitHistoryLanding(false);
+    // Load page 0 so scheduleTopCommitsWarmup warms SHA_B in the background.
+    await c2Internals.loadNextPage(true);
+    await flushMicrotasks();
+    const warmupRec = scheduled.find((r) => !r.canceled);
+    assert.ok(warmupRec, "C2: top commits warmup scheduled");
+    warmupRec.cb();
+    await flushMicrotasks();
+
+    const compsForB = () => c2.comparisonFetches.filter((f) => f.revision === SHA_B);
+    assert.equal(compsForB().length, 1, "C2: background warmup started 1 comparison fetch for B");
+    assert.equal(compsForB()[0].signal?.aborted, false);
+
+    // User clicks SHA_B while warmup fetch is still in flight: selectCommit joins the shared
+    // flight and preempts the warmup loop without cancelling the shared fetch!
+    c2.tabGit.style.display = "";
+    const selectingB = c2Internals.selectCommit(SHA_B);
+    await flushMicrotasks();
+    assert.equal(
+      compsForB().length,
+      1,
+      "C2: selectCommit joined in-flight warmup comparison with 0 duplicate fetches",
+    );
+    assert.equal(
+      compsForB()[0].signal?.aborted,
+      false,
+      "C2: preempting warmup did not abort shared comparison fetch joined by selectCommit",
+    );
+    releaseB({ revision: SHA_B, files: [{ path: "src/b.py" }] });
+    await selectingB;
+    await flushMicrotasks();
+    assert.equal(c2.store.active()?.key, `git:fs:${SHA_B}`, "C2: joined commit mounted cleanly");
+    c2Internals.teardown();
+  }
+
+  // ── 14. C3: Warmup visibility pause, failure retry, preemption, & HEAD eviction protection ──
+  {
+    const c3 = createHarness({
+      settings: { GIT_COMPARISON_CACHE_BYTES: 4000 },
+    });
+    const c3Panel = c3.sandbox.MetabrowserGitPanel;
+    const c3Internals = c3Panel._internals;
+    const SHAS = Array.from({ length: 6 }, (_, i) =>
+      `${(i + 10).toString(16)}${(i + 10).toString(16)}`.repeat(20),
+    );
+    const commits6 = SHAS.map((id, i) =>
+      makeCommit(
+        id,
+        `c3 commit ${i}`,
+        i === 0 ? [{ name: "main", kind: "head", is_head: true, id }] : [],
+        i + 1 < SHAS.length ? [SHAS[i + 1]] : [],
+      ),
+    );
+    c3.setCommitsList(commits6);
+    c3.setHeadRevision(SHAS[0]);
+    for (let i = 0; i < SHAS.length; i += 1) {
+      c3.detailsBySha.set(SHAS[i], makeDetail(commits6[i], ""));
+    }
+
+    const scheduled = [];
+    c3.sandbox.metabrowser.whenIdle = (cb, opts) => {
+      const rec = { cb, opts, canceled: false };
+      scheduled.push(rec);
+      return () => {
+        rec.canceled = true;
+      };
+    };
+
+    // Part A: document.hidden === true skips idle warmup.
+    c3.tabGit.style.display = "none";
+    c3.document.hidden = true;
+    await c3Panel.init();
+    scheduled.at(-1).cb();
+    await flushMicrotasks();
+    assert.equal(
+      c3.detailFetches.length,
+      0,
+      "C3: document.hidden === true skips background idle warmup",
+    );
+    c3.document.hidden = false;
+
+    // Part B: Failed warmup revision is NOT permanently latched and retries after cooldown.
+    let failFirstB = true;
+    c3.comparisonHandlers.set(SHAS[1], async () => {
+      if (failFirstB) {
+        failFirstB = false;
+        throw new Error("transient comparison failure");
+      }
+      return { revision: SHAS[1], padding: "x".repeat(400) };
+    });
+    // Make HEAD and neighbor payloads ~900 bytes each under 4000-byte cache so >3 entries
+    // would exceed 75% (3000 bytes) and trigger eviction protection!
+    for (const rev of [SHAS[0], SHAS[2], SHAS[3], SHAS[4], SHAS[5]]) {
+      c3.comparisonHandlers.set(rev, async () => ({
+        revision: rev,
+        padding: "p".repeat(880),
+      }));
+    }
+
+    c3.tabGit.style.display = "";
+    await c3Internals.loadNextPage(true);
+    await flushMicrotasks();
+    // Select HEAD so HEAD is cached and protected.
+    await c3Internals.selectCommit(SHAS[0]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
+
+    // Drain idle warmup for neighbors (SHAS[1..4]); SHAS[1] fails transiently, and cache
+    // stops warming before evicting HEAD (SHAS[0])!
+    let idx = 0;
+    for (let guard = 0; guard < 16; guard += 1) {
+      while (idx < scheduled.length) {
+        const rec = scheduled[idx];
+        idx += 1;
+        if (!rec.canceled) {
+          rec.cb();
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.ok(
+      c3Internals.comparisonCacheStats().keys.includes(`revision=${SHAS[0]}`),
+      "C3: neighbor warmup never evicts HEAD from comparisonCache",
+    );
+
+    // Advance past WARMUP_RETRY_COOLDOWN_MS and clear comparison cache pressure so SHAS[1] retries!
+    c3.advanceTime(30_001);
+    c3Internals.clearComparisonCache();
+    const bCompsBeforeRetry = c3.comparisonFetches.filter((f) => f.revision === SHAS[1]).length;
+    await c3Internals.selectCommit(SHAS[0]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    while (idx < scheduled.length) {
+      const rec = scheduled[idx];
+      idx += 1;
+      if (!rec.canceled) {
+        rec.cb();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
+    const bCompsAfterRetry = c3.comparisonFetches.filter((f) => f.revision === SHAS[1]).length;
+    assert.equal(
+      bCompsAfterRetry,
+      bCompsBeforeRetry + 1,
+      "C3: failed revision is not permanently latched and retries after cooldown",
+    );
+    c3Internals.teardown();
+  }
+
+  // ── 15. A5 + C1: Post-mount async diff markdown/SVG IDs demote to Tier 2 on suspend() ──
+  {
+    const a5 = createHarness();
+    const a5Panel = a5.sandbox.MetabrowserGitPanel;
+    const a5Internals = a5Panel._internals;
+    await a5Panel.init();
+    await a5Internals.selectCommit(SHA_A);
+    await flushMicrotasks();
+
+    const entryA = a5.store.active();
+    assert.equal(entryA.preferDetached, false, "A5: plain commit starts with preferDetached=false");
+    // Simulate async diff markdown hydration inserting a `.diff-markdown` heading ID after commit().
+    const mdBlock = element(a5.document, "div", { class: "diff-markdown" });
+    const heading = element(a5.document, "h2", { id: "diff-md-heading" });
+    heading.textContent = "Rendered Diff Doc";
+    mdBlock.appendChild(heading);
+    entryA.host.querySelector(".diff-view-root").appendChild(mdBlock);
+
+    // Switching away triggers lifecycle.suspend(), which scans host and calls updateEntryMeta!
+    await a5Internals.selectCommit(SHA_B);
+    await flushMicrotasks();
+
+    assert.equal(
+      entryA.preferDetached,
+      true,
+      "A5+C1: suspend() detects post-mount .diff-markdown [id] and upgrades preferDetached",
+    );
+    assert.equal(
+      entryA.tier,
+      "detached",
+      "A5+C1: commit with post-mount .diff-markdown [id] demotes safely to Tier 2 detached",
+    );
+    assert.equal(entryA.host.isConnected, false, "A5+C1: Tier 2 host is detached from DOM");
+    a5Internals.teardown();
   }
 
   process.stdout.write("OK git surface retention\n");

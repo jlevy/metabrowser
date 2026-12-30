@@ -43,6 +43,7 @@ const POLL_MS = 100;
 
 /** @type {Record<StepStatus, number>} */
 const STATUS_SEVERITY = {
+  FAILED: 4,
   BUSY: 3,
   MISSED_PREFETCH: 2,
   SLOW: 1,
@@ -50,7 +51,7 @@ const STATUS_SEVERITY = {
 };
 
 /**
- * @typedef {"INSTANT" | "SLOW" | "BUSY" | "MISSED_PREFETCH"} StepStatus
+ * @typedef {"INSTANT" | "SLOW" | "MISSED_PREFETCH" | "BUSY" | "FAILED"} StepStatus
  * @typedef {"auto" | "local" | "github" | "all"} SuiteMode
  * @typedef {"chrome" | "macos"} BackendMode
  * @typedef {"cache" | "live"} GithubMode
@@ -109,6 +110,7 @@ const STATUS_SEVERITY = {
  *     slow: number,
  *     missed_prefetch: number,
  *     busy: number,
+ *     failed: number,
  *     duration_ms_sum: number,
  *     duration_ms_max: number,
  *     busy_frames: number,
@@ -626,9 +628,14 @@ async function probeServerCapabilities(baseUrl) {
       pr?.has_guided_review === true || pr?.guided_review === true || Boolean(pr?.guide),
   );
 
-  const rootEntries = Array.isArray(treeData?.entries)
-    ? treeData.entries.map((/** @type {{ path?: string, name?: string }} */ e) => e.path ?? e.name)
-    : [];
+  const rawRootEntries = Array.isArray(treeData?.entries)
+    ? treeData.entries
+    : Array.isArray(treeData?.children)
+      ? treeData.children
+      : [];
+  const rootEntries = rawRootEntries.map(
+    (/** @type {{ path?: string, name?: string }} */ e) => e.path ?? e.name,
+  );
 
   return {
     pullCount: pullItems.length,
@@ -679,6 +686,11 @@ function selectSteps(allSteps, requestedSuite, caps) {
   const selected = [];
   /** @type {Array<{ label: string, reason: string }>} */
   const skipped = [];
+  /** @type {Set<string>} */
+  const skippedFileGroups = new Set();
+
+  const primaryPullNth = caps.hasGuided ? caps.guidedRowNth : 1;
+  const secondaryPullNth = primaryPullNth === 1 ? 2 : 1;
 
   for (const rawStep of allSteps) {
     const step = { ...rawStep };
@@ -697,6 +709,28 @@ function selectSteps(allSteps, requestedSuite, caps) {
     if (!isGithubStep && !includeLocal) {
       skipped.push({ label, reason: "github suite omits local transitions" });
       continue;
+    }
+
+    if (label.startsWith("file.") && caps.rootFiles.size > 0) {
+      const fileGroup = label.split(".").slice(0, 2).join(".");
+      const targetMatch = /^tree\.row\((.+)\)$/.exec(step.click ?? "");
+      if (targetMatch) {
+        const targetFile = targetMatch[1];
+        if (!caps.rootFiles.has(targetFile)) {
+          skippedFileGroups.add(fileGroup);
+          skipped.push({
+            label,
+            reason: `target file ${targetFile} not present in served root`,
+          });
+          continue;
+        }
+      } else if (skippedFileGroups.has(fileGroup)) {
+        skipped.push({
+          label,
+          reason: `target file for ${fileGroup} not present in served root`,
+        });
+        continue;
+      }
     }
 
     if (isGithubStep) {
@@ -724,6 +758,12 @@ function selectSteps(allSteps, requestedSuite, caps) {
         skipped.push({ label, reason: "fewer than 2 cached issues on server" });
         continue;
       }
+
+      if (label === "pulls.pull1.open" || label === "pulls.pull1.revisit") {
+        step.click = `pulls.row(${primaryPullNth})`;
+      } else if (label === "pulls.pull2.open") {
+        step.click = `pulls.row(${secondaryPullNth})`;
+      }
     }
 
     selected.push(step);
@@ -748,6 +788,7 @@ function readTrackRecords(trackPath) {
 /**
  * Classify a transition step status from its measured signals.
  * @param {{
+ *   ok: boolean,
  *   duration_ms: number,
  *   busy_frames: number,
  *   blank_frames: number,
@@ -757,6 +798,9 @@ function readTrackRecords(trackPath) {
  * @returns {StepStatus}
  */
 function classifyStep(m) {
+  if (!m.ok) {
+    return "FAILED";
+  }
   if (m.busy_frames > 0 || m.blank_frames > 0) {
     return "BUSY";
   }
@@ -798,7 +842,37 @@ function buildReport(input) {
   const busyRecords = records.filter((r) => r.kind === "busy");
   const pageRecords = records.filter((r) => r.kind === "page");
   const frameRecords = records.filter((r) => r.kind === "frame");
-  const requestRecords = records.filter((r) => r.kind === "request");
+  const sentRecords = records.filter((r) => r.kind === "sent");
+  const waitRecords = new Map(
+    records
+      .filter((r) => r.kind === "wait" && typeof r.step === "number")
+      .map((r) => [/** @type {number} */ (r.step), r]),
+  );
+  const seenRequests = new Map();
+  const nonIgnoredRequests = records
+    .filter((r) => {
+      if (r.kind !== "request" || typeof r.t !== "number") {
+        return false;
+      }
+      const url = String(r.url ?? "");
+      return !AUDIT_IGNORE_REGEXES.some((pattern) => pattern.test(url));
+    })
+    .map((r) => {
+      const method = String(r.method ?? "GET");
+      const url = String(r.url ?? "");
+      const body = typeof r.body === "string" ? r.body : "";
+      const key = `${method} ${url}${body === "" ? "" : ` #${body}`}`;
+      const prior = seenRequests.get(key) ?? 0;
+      seenRequests.set(key, prior + 1);
+      return {
+        t: /** @type {number} */ (r.t),
+        method,
+        url,
+        status: Number(r.status ?? 0),
+        ms: Math.round(Number(r.ms ?? 0)),
+        repeated: prior > 0,
+      };
+    });
 
   /** @type {Array<{ from: number, to: number }>} */
   const busyIntervals = [];
@@ -910,24 +984,45 @@ function buildReport(input) {
       0,
     );
 
-    const stepRequests = requestRecords
-      .filter((r) => {
-        if (typeof r.t !== "number" || r.t < startTimeSec || r.t >= nextBeginT) {
-          return false;
-        }
-        const url = String(r.url ?? "");
-        return !AUDIT_IGNORE_REGEXES.some((pattern) => pattern.test(url));
-      })
-      .map((r) => ({
-        method: String(r.method ?? "GET"),
-        url: String(r.url ?? ""),
-        status: Number(r.status ?? 0),
-        ms: Math.round(Number(r.ms ?? 0)),
-      }));
-    const requestsAfterClick = typeof aStep.reads === "number" ? aStep.reads : stepRequests.length;
-    const repeatedRequests = Array.isArray(aStep.again) ? aStep.again.length : 0;
+    // Attribute click-triggered requests strictly to `[clickTimeSec, settledTimeSec]` so
+    // pre-click hover prefetches and post-settle hold background warmups never bleed into
+    // this step's `MISSED_PREFETCH` count.
+    const waitRec = waitRecords.get(stepNum);
+    const inStepSent = sentRecords.filter((e) =>
+      typeof e.step === "number"
+        ? e.step === stepNum
+        : typeof e.t === "number" && e.t >= startTimeSec && e.t < toT,
+    );
+    const clickSent = inStepSent.find((e) => e.type !== "mouseMoved" && typeof e.t === "number");
+    const clickTimeSec =
+      typeof clickSent?.t === "number"
+        ? clickSent.t
+        : typeof mStep?.anchor_ms === "number"
+          ? mStep.anchor_ms / 1000
+          : startTimeSec;
+    const visualEndSec = visualSettleMs !== null ? clickTimeSec + visualSettleMs / 1000 : null;
+    const waitEndSec = typeof waitRec?.t === "number" ? waitRec.t : null;
+    const rawSettledSec =
+      waitEndSec !== null && visualEndSec !== null
+        ? Math.max(waitEndSec, visualEndSec)
+        : (waitEndSec ?? visualEndSec ?? toT);
+    const settledTimeSec = Math.min(toT, Math.max(clickTimeSec, rawSettledSec));
+
+    const windowRequests = nonIgnoredRequests.filter(
+      (r) => r.t >= clickTimeSec && r.t <= settledTimeSec,
+    );
+    const stepRequests = windowRequests.map(({ method, url, status, ms }) => ({
+      method,
+      url,
+      status,
+      ms,
+    }));
+    const requestsAfterClick = stepRequests.length;
+    const repeatedRequests = windowRequests.filter((r) => r.repeated).length;
+    const stepOk = rStep.ok !== false && waitRec?.ok !== false;
 
     const status = classifyStep({
+      ok: stepOk,
       duration_ms: durationMs,
       busy_frames: busyFrames,
       blank_frames: blankFrames,
@@ -940,7 +1035,7 @@ function buildReport(input) {
       index: stepNum,
       verb: String(begin.verb ?? rStep.verb ?? ""),
       argument: String(begin.argument ?? rStep.argument ?? ""),
-      ok: rStep.ok !== false,
+      ok: stepOk,
       duration_ms: durationMs,
       first_change_ms: firstChangeMs,
       ready_ms: readyMs,
@@ -988,6 +1083,7 @@ function buildReport(input) {
     slow: steps.filter((s) => s.status === "SLOW").length,
     missed_prefetch: steps.filter((s) => s.status === "MISSED_PREFETCH").length,
     busy: steps.filter((s) => s.status === "BUSY").length,
+    failed: steps.filter((s) => s.status === "FAILED").length,
     duration_ms_sum: steps.reduce((sum, s) => sum + s.duration_ms, 0),
     duration_ms_max: steps.reduce((max, s) => Math.max(max, s.duration_ms), 0),
     busy_frames: steps.reduce((sum, s) => sum + s.busy_frames, 0),
@@ -1047,7 +1143,8 @@ function formatMarkdownReport(report) {
     `- **Take:** \`${report.take_dir}\``,
     `- **Totals:** ${report.totals.steps} steps — ` +
       `${report.totals.instant} INSTANT, ${report.totals.slow} SLOW, ` +
-      `${report.totals.missed_prefetch} MISSED_PREFETCH, ${report.totals.busy} BUSY; ` +
+      `${report.totals.missed_prefetch} MISSED_PREFETCH, ${report.totals.busy} BUSY` +
+      `${report.totals.failed > 0 ? `, ${report.totals.failed} FAILED` : ""}; ` +
       `max ${report.totals.duration_ms_max} ms, sum ${report.totals.duration_ms_sum} ms, ` +
       `${report.totals.busy_frames} busy frames, ${report.totals.blank_frames} blank frames, ` +
       `${report.totals.requests_after_click} post-click requests (${report.totals.repeated_requests} repeated)`,
@@ -1122,23 +1219,19 @@ function compareReports(baselinePath, candidatePath) {
     } else if (c === undefined) {
       verdict = "REMOVED";
     } else {
-      const sevDiff = STATUS_SEVERITY[c.status] - STATUS_SEVERITY[b.status];
-      if (
+      const sevDiff = (STATUS_SEVERITY[c.status] ?? 0) - (STATUS_SEVERITY[b.status] ?? 0);
+      const regressed =
+        sevDiff > 0 || (dBusy ?? 0) > 0 || (dBlank ?? 0) > 0 || (dReq ?? 0) > 0 || (dMs ?? 0) >= 15;
+      const improved =
         sevDiff < 0 ||
         (dBusy ?? 0) < 0 ||
         (dBlank ?? 0) < 0 ||
         (dReq ?? 0) < 0 ||
-        (dMs ?? 0) <= -15
-      ) {
-        verdict = "IMPROVED";
-      } else if (
-        sevDiff > 0 ||
-        (dBusy ?? 0) > 0 ||
-        (dBlank ?? 0) > 0 ||
-        (dReq ?? 0) > 0 ||
-        (dMs ?? 0) >= 15
-      ) {
+        (dMs ?? 0) <= -15;
+      if (regressed) {
         verdict = "REGRESSED";
+      } else if (improved) {
+        verdict = "IMPROVED";
       }
     }
 

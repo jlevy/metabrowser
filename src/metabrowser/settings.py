@@ -538,10 +538,13 @@ GIT_REPO_INFO_TTL_S = 5.0
 # entry bound is not walked again (``MAX_REF_ENTRIES``).
 GIT_REPO_INFO_MAX_AGE_S = 60.0
 
-# Client-side pacing for the hover card. The card is backed by the same
-# commit-detail request the detail view uses, so a slow drag across the
-# graph must not issue one request per row.
-GIT_HOVER_DEBOUNCE_MS = 300
+# Client-side pacing for the hover card and speculative commit prefetch. The card is
+# backed by the same commit-detail request the detail view uses, so a fast drag across
+# the graph must not issue one request per row. Pointer-hover intent latency measured in
+# ``explorations/performance-loop/click-audit.mjs`` lands a hover-to-click within
+# ~80-120 ms, so 60 ms filters rapid row drags while still starting hover prefetch before
+# the click lands (the earlier 300 ms delay missed pointer-hover prefetch entirely).
+GIT_HOVER_DEBOUNCE_MS = 60
 
 # Bounded client-side commit-detail cache, shared by the hover card and
 # the detail view so hovering then selecting a row is one request.

@@ -1261,17 +1261,26 @@ function queueFullSource(state) {
   let stopped = false;
   /** @type {IntersectionObserver | null} */
   let observer = null;
+  /** @type {HTMLElement | null} */
+  let progress = null;
   const stop = () => {
     stopped = true;
     observer?.disconnect();
+    observer = null;
+    progress?.remove();
+    progress = null;
     source.signal.removeEventListener("abort", stop);
     state.full.stop = null;
   };
   state.full.stop = stop;
   source.signal.addEventListener("abort", stop, { once: true });
   const read = async () => {
+    if (stopped || progress !== null) {
+      return;
+    }
     observer?.disconnect();
-    const progress = progressBox("Full source is loading");
+    observer = null;
+    progress = progressBox("Full source is loading");
     state.body.append(progress);
     try {
       const payload = await source.load();
@@ -1297,6 +1306,7 @@ function queueFullSource(state) {
       if (!stopped) {
         stop();
         source.keep(state, () => renderFileBody(state, "current"));
+        notifySurfaceGrowth(state.body);
         if (state.full.rows !== null) {
           void highlightGapLines(
             state,
@@ -1553,6 +1563,70 @@ export function mountFilePatch(body, change, patch, api, fullFile = null) {
 }
 
 /**
+ * Whether *node* contains rendered Markdown heading IDs, inline SVG IDs, or Mermaid
+ * diagrams that could collide across connected-hidden preview surfaces.
+ *
+ * @param {Element} node
+ * @returns {boolean}
+ */
+function hasGlobalDomIds(node) {
+  if (typeof node.querySelector !== "function") {
+    return false;
+  }
+  try {
+    if (node.querySelector(".diff-markdown [id], svg [id], .mermaid") !== null) {
+      return true;
+    }
+  } catch {
+    // Minimal DOM test doubles may not support compound selectors.
+  }
+  if (node.querySelector(".mermaid") !== null) {
+    return true;
+  }
+  if (node.matches?.(".diff-markdown") && node.querySelector("[id]") !== null) {
+    return true;
+  }
+  if (typeof node.querySelectorAll === "function") {
+    for (const md of node.querySelectorAll(".diff-markdown")) {
+      if (md.querySelector("[id]") !== null) {
+        return true;
+      }
+    }
+    for (const svg of node.querySelectorAll("svg")) {
+      if (svg.querySelector("[id]") !== null) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Notify the shell's preview surface store after async diff DOM growth inside a
+ * `.preview-surface-host`, marking cached weight dirty and upgrading `preferDetached`
+ * whenever document-global IDs or Mermaid diagrams appear.
+ *
+ * @param {Element | null | undefined} node
+ * @param {{checkGlobalIds?: boolean, preferDetached?: boolean}} [options]
+ */
+function notifySurfaceGrowth(node, options = {}) {
+  const store =
+    typeof window === "undefined" ? undefined : window.MetabrowserSurfaceStore?.shell?.();
+  if (!store || typeof store.updateEntryMeta !== "function" || !node) {
+    return;
+  }
+  const host = /** @type {HTMLElement | null} */ (
+    typeof node.closest === "function" ? node.closest(".preview-surface-host") : null
+  );
+  if (!host) {
+    return;
+  }
+  const preferDetached =
+    options.preferDetached === true || (options.checkGlobalIds === true && hasGlobalDomIds(node));
+  store.updateEntryMeta(host, preferDetached ? { preferDetached: true } : {});
+}
+
+/**
  * Record synchronous projection work when the host profiler is present.
  * @template T
  * @param {DiffViewApi | undefined} api
@@ -1674,6 +1748,9 @@ async function enhanceFileSyntax(state, api, signal, isCurrent) {
         renderComposedText(host, line.text, runs, sideIntralineRanges(line, side));
       }
     }
+    if (state.textHosts.length > 0) {
+      notifySurfaceGrowth(state.body);
+    }
   } catch (error) {
     if (signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
       return;
@@ -1714,10 +1791,13 @@ function yieldForEnhancement(view, generation) {
  * @param {FileViewState} state
  */
 function scheduleFileEnhancement(view, state) {
+  if (state.enhanced) {
+    return;
+  }
   const api = view.api ?? plainSyntaxApi();
   const generation = view.generation;
   view.enhancementTail = view.enhancementTail.then(async () => {
-    if (!(await yieldForEnhancement(view, generation))) {
+    if (state.enhanced || !(await yieldForEnhancement(view, generation))) {
       return;
     }
     await enhanceFileIntraline(
@@ -1796,6 +1876,7 @@ function renderFoldControl(id, hiddenRows, renderRow, state, key) {
       }
       const end = Math.min(index + FOLD_MATERIALIZATION_BATCH_ROWS, hiddenRows.length);
       group.append(...hiddenRows.slice(index, end).map(renderRow));
+      notifySurfaceGrowth(state.body);
       index = end;
       if (index >= hiddenRows.length) {
         state.foldTasks.delete(key);
@@ -2129,6 +2210,7 @@ async function highlightGapLines(state, records) {
       record.oldTokens = tokens[index];
     }
     const highlighted = new Set(records);
+    let updated = false;
     for (const { host, line, side } of state.textHosts) {
       if (highlighted.has(line)) {
         renderComposedText(
@@ -2137,7 +2219,11 @@ async function highlightGapLines(state, records) {
           sideTokens(line, side),
           sideIntralineRanges(line, side),
         );
+        updated = true;
       }
+    }
+    if (updated) {
+      notifySurfaceGrowth(state.body);
     }
   } catch (error) {
     if (!source.signal.aborted) {
@@ -2437,6 +2523,7 @@ function materializeGapRows(state, key, group, records, renderRow, before) {
     } else {
       before.control.before(...rows);
     }
+    notifySurfaceGrowth(state.body);
     index = end;
     if (index >= records.length) {
       state.foldTasks.delete(key);
@@ -3762,35 +3849,23 @@ function renderDiffToolbar(
   chooseLayout = true,
 ) {
   const toolbar = el("div", "diff-toolbar");
-  /** @type {(() => void) | null} */
-  let disposeSummary = null;
-  /** @type {(() => void) | null} */
-  let suspendSummaryFn = null;
-  /** @type {(() => void) | null} */
-  let resumeSummaryFn = null;
+  /** @type {ReturnType<typeof summaryOrTotals> | null} */
+  let summary = null;
   if (showSummary && (summaryHost !== null || Number(totals.files) !== 1)) {
     // A page that places the summary at its own top says its file count on the size line
     // above it.
-    const summary = summaryOrTotals(
-      totals,
-      files,
-      summaryOwnerOf(view, summaryHost === null),
-      whole,
-    );
-    disposeSummary = summary.dispose;
-    suspendSummaryFn = summary.suspend;
-    resumeSummaryFn = summary.resume;
+    summary = summaryOrTotals(totals, files, summaryOwnerOf(view, summaryHost === null), whole);
     if (summaryHost !== null) {
       summaryHost.replaceChildren(summary.element);
     } else {
       toolbar.append(summary.element);
     }
   }
-  const suspendSummary = () => suspendSummaryFn?.();
-  const resumeSummary = () => resumeSummaryFn?.();
+  const suspendSummary = () => summary?.suspend();
+  const resumeSummary = () => summary?.resume();
   const filterControls = view.api?.filterControls;
   if (!filterControls) {
-    return { toolbar, unbind: () => disposeSummary?.(), suspendSummary, resumeSummary };
+    return { toolbar, unbind: () => summary?.dispose(), suspendSummary, resumeSummary };
   }
   if (hostControl !== null) {
     toolbar.append(hostControl);
@@ -3819,7 +3894,7 @@ function renderDiffToolbar(
       toolbar,
       unbind: () => {
         unbindShow();
-        disposeSummary?.();
+        summary?.dispose();
       },
       suspendSummary,
       resumeSummary,
@@ -3839,7 +3914,7 @@ function renderDiffToolbar(
   const unbind = () => {
     unbindShow();
     unbindControls();
-    disposeSummary?.();
+    summary?.dispose();
   };
   // Once, after the first draw; each later draw retargets it, and dispose() detaches it.
   // Every host reaches this view through the plugin's render, so a diff file, the Git
@@ -4580,6 +4655,9 @@ function renderDeferred(file, loaded, view) {
   }
   holdPlace(view, anchor);
   view.notifyCurrentFile();
+  if (outcome === "painted") {
+    notifySurfaceGrowth(file.body, { checkGlobalIds: true });
+  }
   return outcome;
 }
 
@@ -5749,7 +5827,7 @@ function measureInContainer(root, container) {
  *   (`validateManifest`).
  * @param {DiffViewApi | undefined} api
  * @param {{changedFiles: MetabrowserChangedFilesTree | null, openFile: (path: string) => void}} options
- * @returns {{dispose: () => void}}
+ * @returns {{suspend: () => void, resume: () => void, dispose: () => void}}
  */
 export function mountDiffSummary(slot, document_, api, options) {
   const manifest =
@@ -5768,6 +5846,16 @@ export function mountDiffSummary(slot, document_, api, options) {
   const summary = summaryOrTotals(manifest.totals, manifest.files, owner);
   slot.replaceChildren(summary.element);
   return {
+    suspend() {
+      if (!owner.disposed) {
+        summary.suspend();
+      }
+    },
+    resume() {
+      if (!owner.disposed) {
+        summary.resume();
+      }
+    },
     dispose() {
       owner.disposed = true;
       summary.dispose();
@@ -5993,6 +6081,7 @@ export function mountDiffView(container, document_, api, options = {}) {
             ?.then((markdown) => {
               if (!stopped) {
                 drawn = markdown.drawDiagrams(root, { isolated: true });
+                notifySurfaceGrowth(root, { preferDetached: true });
               }
             })
             .catch((error) => {
@@ -6022,8 +6111,26 @@ export function mountDiffView(container, document_, api, options = {}) {
   }
   let pinDirty = false;
   let needsReproject = false;
+  let needsEnhancementOnFirstWidth = false;
   /** @type {Set<FileViewState>} */
   const suspendedFoldFiles = new Set();
+
+  function resumePendingFileWork() {
+    for (const state of view.files) {
+      if (
+        view.show === "full" &&
+        state.fullSource?.wanted() === true &&
+        state.full.rows === null &&
+        state.full.message === "" &&
+        currentAbsence(state.change, state.renderModel.hunks) === null
+      ) {
+        queueFullSource(state);
+      }
+      if (!state.enhanced) {
+        scheduleFileEnhancement(view, state);
+      }
+    }
+  }
   const unwatchMarkdownPin = view.markdown
     ? options.onPinChanged?.(() => {
         if (view.suspended) {
@@ -6205,7 +6312,11 @@ export function mountDiffView(container, document_, api, options = {}) {
   function drawAtFirstWidth(width) {
     view.narrow = opensTooNarrowForSplit(width, fontSizeOf(root));
     widths?.unobserve(root);
-    drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, false));
+    drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit));
+    if (needsEnhancementOnFirstWidth) {
+      needsEnhancementOnFirstWidth = false;
+      resumePendingFileWork();
+    }
     const timer = setTimeout(() => {
       view.timers.delete(timer);
       widths?.observe(root);
@@ -6514,20 +6625,10 @@ export function mountDiffView(container, document_, api, options = {}) {
         }
       }
       if (!view.awaitingWidth) {
-        for (const state of view.files) {
-          if (
-            view.show === "full" &&
-            state.fullSource?.wanted() === true &&
-            state.full.rows === null &&
-            state.full.message === "" &&
-            currentAbsence(state.change, state.renderModel.hunks) === null
-          ) {
-            queueFullSource(state);
-          }
-          if (!state.enhanced) {
-            scheduleFileEnhancement(view, state);
-          }
-        }
+        needsEnhancementOnFirstWidth = false;
+        resumePendingFileWork();
+      } else {
+        needsEnhancementOnFirstWidth = true;
       }
       if (pinDirty) {
         pinDirty = false;

@@ -23,9 +23,17 @@
   const WINDOW_OVERSCAN_ROWS = settings.GIT_HISTORY_WINDOW_OVERSCAN_ROWS || 64;
   const PAGE_CACHE_PAGES = settings.GIT_HISTORY_PAGE_CACHE_PAGES || 8;
   const SEGMENT_REBASE_PX = settings.GIT_HISTORY_SEGMENT_REBASE_PX || 8_000_000;
-  const HOVER_DEBOUNCE_MS = Math.min(settings.GIT_HOVER_DEBOUNCE_MS ?? 60, 60);
+  const HOVER_DEBOUNCE_MS = settings.GIT_HOVER_DEBOUNCE_MS ?? 60;
+  // Matches `GIT_REPO_INFO_TTL_S` (5 s) in `settings.py`: suppresses redundant `/api/git/repo`
+  // round trips on rapid Commits tab revisits while still catching checkouts within 5 s.
+  // Explicit manual Refresh always bypasses this cooldown.
   const REPO_HEAD_CHECK_COOLDOWN_MS = 5000;
+  // Top visible commits warmed on idle: covers HEAD plus the initial rows exercised by
+  // `click-audit.mjs` while staying well within `COMPARISON_CACHE_BYTES` and `DETAIL_CACHE_SIZE`.
   const IDLE_WARMUP_COMMIT_COUNT = 5;
+  // Backoff before background idle warmup retries a revision whose fetch failed (transient
+  // errors retry after 30 s or on any refresh instead of latching permanently or hot-looping).
+  const WARMUP_RETRY_COOLDOWN_MS = 30_000;
   const DETAIL_CACHE_SIZE = settings.GIT_DETAIL_CACHE_SIZE || 200;
   // Kept commit comparisons, bounded by the length of their JSON. See settings.py for the
   // measurement the default is set from.
@@ -479,7 +487,15 @@
    * @type {Map<string, {raw: unknown, bytes: number}>}
    */
   const comparisonCache = new Map();
-  /** @type {Map<string, Promise<unknown>>} */
+  /**
+   * @typedef {{
+   *   promise: Promise<unknown>,
+   *   controller: AbortController | null,
+   *   waiters: number,
+   *   settled: boolean,
+   * }} SharedComparisonFlight
+   */
+  /** @type {Map<string, SharedComparisonFlight>} */
   const comparisonInFlight = new Map();
   let comparisonCacheBytes = 0;
   // Moved by every clear, so an answer requested before a clear is not kept after it.
@@ -601,6 +617,11 @@
   let cancelIdleWarmup = null;
   /** @type {(() => void) | null} */
   let cancelAdjacentWarmup = null;
+  let warmupRunGeneration = 0;
+  /** @type {AbortController | null} */
+  let warmupAbortController = null;
+  /** @type {(() => void) | null} */
+  let cancelWarmupYield = null;
   let firstViewSettled = false;
   window.addEventListener?.(
     "metabrowser:first-view-settled",
@@ -611,6 +632,8 @@
   );
   /** @type {Set<string>} Full commit IDs already warmed in this historyGeneration. */
   const warmedRevisions = new Set();
+  /** @type {Map<string, number>} Revisions whose background warmup recently failed (`Date.now()`). */
+  const warmupFailedAt = new Map();
   /** @type {number | null} */
   let scrollFrameId = null;
   let rowDataVersion = 0;
@@ -2916,6 +2939,77 @@
     comparisonGeneration += 1;
   }
 
+  function abortError() {
+    if (typeof DOMException !== "undefined") {
+      return new DOMException("The operation was aborted.", "AbortError");
+    }
+    const err = new Error("The operation was aborted.");
+    err.name = "AbortError";
+    return err;
+  }
+
+  /**
+   * Join a shared in-flight comparison fetch with caller-scoped abort handling.
+   * Aborting *signal* rejects only this caller's promise and cancels the shared
+   * underlying fetch only when every joined caller has aborted.
+   *
+   * @param {string} key
+   * @param {SharedComparisonFlight} flight
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<unknown>}
+   */
+  function joinComparisonFlight(key, flight, signal) {
+    if (signal?.aborted) {
+      return Promise.reject(abortError());
+    }
+    flight.waiters += 1;
+    if (!signal) {
+      return flight.promise;
+    }
+    const longLivedSignal = signal === historyAbortController.signal;
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const onAbort = () => {
+        flight.waiters = Math.max(0, flight.waiters - 1);
+        if (flight.waiters === 0) {
+          if (!flight.settled && comparisonInFlight.get(key) === flight) {
+            comparisonInFlight.delete(key);
+          }
+          flight.controller?.abort();
+        }
+        if (!done) {
+          done = true;
+          reject(abortError());
+        }
+      };
+      const releaseLongLived = () => {
+        if (longLivedSignal) {
+          signal.removeEventListener("abort", onAbort);
+          flight.waiters = Math.max(0, flight.waiters - 1);
+        }
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        (value) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          releaseLongLived();
+          resolve(value);
+        },
+        (error) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          releaseLongLived();
+          reject(error);
+        },
+      );
+    });
+  }
+
   /**
    * One revision's comparison: the kept answer, or a request whose answer is kept.
    *
@@ -2937,35 +3031,59 @@
         if (kept) {
           return Promise.resolve(kept.raw);
         }
-        const existing = key === null ? undefined : comparisonInFlight.get(key);
+        if (key === null) {
+          return pluginSdk.fetchPluginData("diff", "comparison", params, { signal });
+        }
+        if (signal?.aborted) {
+          return Promise.reject(abortError());
+        }
+        const existing = comparisonInFlight.get(key);
         if (existing) {
-          return existing;
+          return joinComparisonFlight(key, existing, signal);
         }
         const generation = comparisonGeneration;
-        const shareable =
-          key !== null && (signal === undefined || signal === historyAbortController.signal);
+        const sharedController =
+          typeof AbortController === "undefined" ? null : new AbortController();
+        /** @type {SharedComparisonFlight} */
+        const flight = {
+          promise: Promise.resolve(),
+          controller: sharedController,
+          waiters: 0,
+          settled: false,
+        };
         const pending = pluginSdk
-          .fetchPluginData("diff", "comparison", params, { signal })
-          .then((raw) => {
-            if (key !== null) {
+          .fetchPluginData("diff", "comparison", params, {
+            signal: sharedController?.signal,
+          })
+          .then(
+            (raw) => {
+              flight.settled = true;
+              // Size and index in the next task so JSON.stringify stays off the delivery
+              // frame (review B of #368, B3), while keeping `flight` in `comparisonInFlight`
+              // until `keepComparison` populates `comparisonCache` so concurrent callers
+              // never observe a window where neither map holds the revision.
               setTimeout(() => {
                 if (generation === comparisonGeneration) {
                   keepComparison(key, raw);
                 }
+                if (comparisonInFlight.get(key) === flight) {
+                  comparisonInFlight.delete(key);
+                }
               }, 0);
-            }
-            return raw;
-          });
-        if (shareable && key !== null) {
-          comparisonInFlight.set(key, pending);
-          const clearInFlight = () => {
-            if (comparisonInFlight.get(key) === pending) {
-              comparisonInFlight.delete(key);
-            }
-          };
-          void pending.then(clearInFlight, clearInFlight);
-        }
-        return pending;
+              return raw;
+            },
+            (error) => {
+              flight.settled = true;
+              if (comparisonInFlight.get(key) === flight) {
+                comparisonInFlight.delete(key);
+              }
+              throw error;
+            },
+          );
+        void pending.catch(() => {});
+        flight.promise = pending;
+        comparisonInFlight.set(key, flight);
+        return joinComparisonFlight(key, flight, signal);
       },
       { revision, kept: kept !== undefined },
     );
@@ -2987,10 +3105,11 @@
           // as soon as the diff plugin loads, in parallel with `comparison` rather than
           // waiting until `mountCommitDiff` invokes `view.render`.
           const view =
-            /** @type {{preloadChanges?: (target: {revision: string}) => void} | null} */ (
+            /** @type {{preloadChanges?: (target: {revision: string}, signal?: AbortSignal) => Promise<unknown>} | null} */ (
               /** @type {unknown} */ (pluginSdk.getRegisteredView?.("diff", "diff") ?? null)
             );
-          view?.preloadChanges?.({ revision });
+          const signal = controller?.signal;
+          void view?.preloadChanges?.({ revision }, signal);
         })
       : Promise.resolve();
     const comparison =
@@ -3679,7 +3798,7 @@
       previous.end === range.end &&
       previous.segmentStart === range.segmentStart
     ) {
-      if (scroller.scrollTop !== desiredScrollTop) {
+      if (visible && scroller.scrollTop !== desiredScrollTop) {
         scroller.scrollTop = desiredScrollTop;
       }
       return;
@@ -5187,6 +5306,7 @@
               if (pendingPreviewClaim === previewClaim) {
                 clearPendingState();
               }
+              cancelActiveWarmup();
               scheduleAdjacentCommitWarmup(revision, historyGeneration);
               return;
             }
@@ -5202,6 +5322,10 @@
         }
 
         const preparation = prepareRevision(revision, false);
+        // Preempt background warmup AFTER `prepareRevision` joins any shared in-flight
+        // comparison fetch for `revision`, so clicking a commit already being warmed
+        // inherits its in-flight fetch while aborting any unrelated background work.
+        cancelActiveWarmup();
         selectedPreparation = preparation;
         if (!preparation) {
           clearPendingState();
@@ -5365,11 +5489,14 @@
         preferDetached: false,
       });
       surfaceStage.host.appendChild(stage);
+      /** @type {SurfaceEntry | null} */
+      let committedEntry = null;
       void placeCommitBody(stage, detail).then(() => {
         const activeStore = gitSurfaceStore();
-        if (activeStore && stage.parentElement) {
-          activeStore.updateEntryMeta(stage.parentElement, {
-            preferDetached: commitHasGlobalIds(stage),
+        const host = committedEntry?.host ?? stage.parentElement;
+        if (activeStore && host) {
+          activeStore.updateEntryMeta(host, {
+            preferDetached: commitHasGlobalIds(host) || committedEntry?.preferDetached === true,
           });
         }
       });
@@ -5416,6 +5543,14 @@
         /** @type {SurfaceLifecycle} */
         const lifecycle = {
           suspend() {
+            const activeStore = gitSurfaceStore();
+            const host = committedEntry?.host ?? stage.parentElement;
+            if (activeStore && host && committedEntry) {
+              const hasIds = commitHasGlobalIds(host);
+              activeStore.updateEntryMeta(host, {
+                preferDetached: hasIds || committedEntry.preferDetached,
+              });
+            }
             nextHandle?.suspend?.();
             if (commitDiffHandle === nextHandle) {
               commitDiffHandle = null;
@@ -5487,7 +5622,7 @@
           paneAttrs: { scrollAddress },
           previewOwner: "git",
           retainable: true,
-          preferDetached: commitHasGlobalIds(stage),
+          preferDetached: commitHasGlobalIds(surfaceStage.host),
           rawPayloadBytes,
         });
         if (!entry) {
@@ -5495,7 +5630,11 @@
           unlinkCommitBodiesIn(stage);
           return;
         }
+        committedEntry = entry;
         committed = true;
+        store.updateEntryMeta(surfaceStage.host, {
+          preferDetached: commitHasGlobalIds(surfaceStage.host) || entry.preferDetached,
+        });
         const targetFile = typeof options.file === "string" && options.file ? options.file : "";
         if (previewPaneEl && !targetFile && prevScrollAddress !== scrollAddress) {
           previewPaneEl.scrollTop = 0;
@@ -5824,11 +5963,20 @@
 
   // ── Lifecycle ──────────────────────────────────────────────
 
+  function cancelActiveWarmup() {
+    warmupRunGeneration += 1;
+    cancelWarmupYield?.();
+    cancelWarmupYield = null;
+    warmupAbortController?.abort();
+    warmupAbortController = null;
+  }
+
   function cancelPendingIdleWarmup() {
     cancelIdleWarmup?.();
     cancelIdleWarmup = null;
     cancelAdjacentWarmup?.();
     cancelAdjacentWarmup = null;
+    cancelActiveWarmup();
   }
 
   /** @param {PanelState} current */
@@ -5847,6 +5995,7 @@
     historyGeneration += 1;
     repoHeadCheckInFlight = null;
     warmedRevisions.clear();
+    warmupFailedAt.clear();
     rowDataVersion += 1;
     // The summary on screen drops its refs the moment a new session begins, before any
     // read that could fail: until that session's row or a read in it confirms them, it
@@ -6242,7 +6391,23 @@
     }
     if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
       if (isLocalFolder && activeGit && activeRevision) {
-        await selectCommit(activeRevision, { fromRoute: true, forceReload: true });
+        detailInFlight.clear();
+        detailCache.clear();
+        bodyInFlight.clear();
+        bodyCache.clear();
+        missingRevisions.clear();
+        clearComparisonCache();
+        warmedRevisions.clear();
+        warmupFailedAt.clear();
+        const parsed = window.MetabrowserNavigationRoute?.parseCommit?.(
+          window.location?.pathname ?? "",
+        );
+        const targetFile = parsed?.revision === activeRevision ? parsed.file : "";
+        await selectCommit(activeRevision, {
+          fromRoute: true,
+          forceReload: true,
+          ...(targetFile ? { file: targetFile } : {}),
+        });
       }
       return;
     }
@@ -6494,6 +6659,7 @@
     repoHeadCheckInFlight = null;
     lastRepoCheckAt = 0;
     warmedRevisions.clear();
+    warmupFailedAt.clear();
     waitingReveal = null;
     refColors = new Map();
     refColorsVersion += 1;
@@ -6836,70 +7002,248 @@
   }
 
   /**
+   * True when *revision* should not be background-warmed right now (already warmed,
+   * known missing, or still within its bounded failure-retry cooldown).
+   *
+   * @param {string} revision
+   * @returns {boolean}
+   */
+  function isWarmupSkipped(revision) {
+    if (warmedRevisions.has(revision) || missingRevisions.has(revision)) {
+      return true;
+    }
+    const failedAt = warmupFailedAt.get(revision);
+    if (failedAt !== undefined) {
+      if (Date.now() - failedAt < WARMUP_RETRY_COOLDOWN_MS) {
+        return true;
+      }
+      warmupFailedAt.delete(revision);
+    }
+    return false;
+  }
+
+  /**
+   * Keep priority revisions (`HEAD`, newest loaded commit, active selection) at the MRU end
+   * of `comparisonCache` so warming neighbor commits does not evict them.
+   */
+  function touchPriorityComparisons() {
+    const newestId = state.pageCache.peek(0)?.commits[0]?.id ?? null;
+    for (const rev of [state.headRevision, newestId, state.selectedId]) {
+      if (typeof rev === "string" && FULL_COMMIT_ID.test(rev)) {
+        const key = comparisonCacheKey({ revision: rev });
+        if (key !== null) {
+          keptComparison(key);
+        }
+      }
+    }
+  }
+
+  /** @returns {boolean} */
+  function isDocumentHidden() {
+    return document.hidden === true;
+  }
+
+  /**
+   * Yield one idle turn between sequential background warmup entries via `metabrowser.whenIdle`
+   * (never raw `setTimeout(0)`). Resolves `false` if preempted, aborted, or hidden.
+   *
+   * @param {number} runGen
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<boolean>}
+   */
+  function waitForIdleTurn(runGen, signal) {
+    if (runGen !== warmupRunGeneration || signal?.aborted || isDocumentHidden()) {
+      return Promise.resolve(false);
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      /** @type {(() => void) | null} */
+      let cancelIdle = null;
+      const finish = (/** @type {boolean} */ ok) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        if (cancelWarmupYield === cancel) {
+          cancelWarmupYield = null;
+        }
+        resolve(ok);
+      };
+      const onAbort = () => {
+        cancelIdle?.();
+        cancelIdle = null;
+        finish(false);
+      };
+      const cancel = () => {
+        cancelIdle?.();
+        cancelIdle = null;
+        finish(false);
+      };
+      cancelWarmupYield = cancel;
+      signal?.addEventListener("abort", onAbort, { once: true });
+      cancelIdle = pluginSdk.whenIdle(
+        () => {
+          cancelIdle = null;
+          finish(runGen === warmupRunGeneration && signal?.aborted !== true && !isDocumentHidden());
+        },
+        { timeout: 200 },
+      );
+    });
+  }
+
+  /**
    * Warm one commit's detail, comparison, size, body Markdown, and diff `view=types`
    * directly into the panel's caches without touching or aborting `preparationSlot`.
+   * Marks *revision* in `warmedRevisions` only after required reads succeed so transient
+   * failures or preempted warmups do not poison warming permanently.
    *
    * @param {string} revision
    * @param {number} generation
+   * @param {AbortSignal | undefined} [warmupSignal]
    * @returns {Promise<void>}
    */
-  async function warmCommitInBackground(revision, generation) {
+  async function warmCommitInBackground(revision, generation, warmupSignal) {
     if (
       !started ||
       generation !== historyGeneration ||
       !FULL_COMMIT_ID.test(revision) ||
-      missingRevisions.has(revision) ||
-      warmedRevisions.has(revision)
+      isWarmupSkipped(revision) ||
+      warmupSignal?.aborted ||
+      isDocumentHidden()
     ) {
       return;
     }
-    warmedRevisions.add(revision);
     const pluginSdk = sdk();
-    const signal = historyAbortController.signal;
-    const detailPromise = fetchCommitDetail(revision, signal).catch(() => null);
-    const sizePromise = fetchCommitSize(revision).catch(() => null);
-    const comparisonPromise =
-      typeof pluginSdk?.fetchPluginData === "function"
-        ? fetchComparison(pluginSdk, revision, signal).catch(() => null)
-        : Promise.resolve(null);
-    const diffView = /** @type {{preloadChanges?: (target: {revision: string}) => void} | null} */ (
-      /** @type {unknown} */ (pluginSdk?.getRegisteredView?.("diff", "diff") ?? null)
+    const signal = warmupSignal ?? historyAbortController.signal;
+    // Use `historyAbortController.signal` for the tiny commit-detail read so clicking this
+    // commit while warming can join `detailInFlight` safely when `warmupSignal` is preempted.
+    const detailPromise = fetchCommitDetail(revision, historyAbortController.signal).catch(
+      () => null,
     );
-    diffView?.preloadChanges?.({ revision });
+    const sizePromise = fetchCommitSize(revision).catch(() => null);
+    const hasComparisonRoute = typeof pluginSdk?.fetchPluginData === "function";
+    let comparisonOk = !hasComparisonRoute;
+    const comparisonPromise = hasComparisonRoute
+      ? fetchComparison(pluginSdk, revision, signal).then(
+          () => {
+            comparisonOk = true;
+          },
+          () => {
+            comparisonOk = false;
+          },
+        )
+      : Promise.resolve();
+    const diffView =
+      /** @type {{preloadChanges?: (target: {revision: string}, signal?: AbortSignal) => Promise<unknown>} | null} */ (
+        /** @type {unknown} */ (pluginSdk?.getRegisteredView?.("diff", "diff") ?? null)
+      );
+    const preloadPromise = Promise.resolve(diffView?.preloadChanges?.({ revision }, signal)).catch(
+      () => {},
+    );
     const detail = await detailPromise;
+    let bodyOk = true;
     if (
       started &&
       generation === historyGeneration &&
       !signal.aborted &&
+      !historyAbortController.signal.aborted &&
       detail?.body &&
       !bodyCache.has(revision)
     ) {
-      await fetchCommitBody(revision, true).catch(() => null);
+      const outcome = await fetchCommitBody(revision, true).catch(() => null);
+      bodyOk = outcome !== null;
     }
-    await Promise.allSettled([sizePromise, comparisonPromise]);
+    await Promise.allSettled([sizePromise, comparisonPromise, preloadPromise]);
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      signal.aborted ||
+      historyAbortController.signal.aborted
+    ) {
+      return;
+    }
+    if (detail !== null && comparisonOk && bodyOk) {
+      warmedRevisions.add(revision);
+      warmupFailedAt.delete(revision);
+    } else if (!missingRevisions.has(revision)) {
+      warmupFailedAt.set(revision, Date.now());
+    }
   }
 
   /**
    * Sequentially background-warm a small list of revisions without displacing
-   * `preparationSlot`, yielding a macrotask between entries so clicks stay responsive.
+   * `preparationSlot`, preempting any prior warmup loop and yielding between entries via
+   * `metabrowser.whenIdle` so clicks stay responsive.
    *
    * @param {string[]} revisions
    * @param {number} generation
    * @returns {Promise<void>}
    */
   async function warmCommitsSequentially(revisions, generation) {
-    for (const revision of revisions) {
-      if (!started || generation !== historyGeneration || historyAbortController.signal.aborted) {
-        return;
+    if (
+      revisions.length === 0 ||
+      !started ||
+      generation !== historyGeneration ||
+      historyAbortController.signal.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    cancelActiveWarmup();
+    const runGen = warmupRunGeneration;
+    const controller = typeof AbortController === "undefined" ? null : new AbortController();
+    warmupAbortController = controller;
+    const signal = controller?.signal;
+    try {
+      for (let i = 0; i < revisions.length; i += 1) {
+        const revision = revisions[i];
+        if (
+          runGen !== warmupRunGeneration ||
+          !started ||
+          generation !== historyGeneration ||
+          historyAbortController.signal.aborted ||
+          signal?.aborted ||
+          isDocumentHidden()
+        ) {
+          return;
+        }
+        if (isWarmupSkipped(revision)) {
+          continue;
+        }
+        // Keep HEAD / newest / active commits at the MRU end and stop before filling the
+        // last 25% (`COMPARISON_ENTRY_BYTES`) so background warmup never evicts them.
+        touchPriorityComparisons();
+        if (comparisonCacheBytes >= COMPARISON_CACHE_BYTES - COMPARISON_ENTRY_BYTES) {
+          return;
+        }
+        await warmCommitInBackground(revision, generation, signal);
+        touchPriorityComparisons();
+        if (
+          runGen !== warmupRunGeneration ||
+          !started ||
+          generation !== historyGeneration ||
+          historyAbortController.signal.aborted ||
+          signal?.aborted ||
+          isDocumentHidden()
+        ) {
+          return;
+        }
+        if (i + 1 < revisions.length) {
+          const canContinue = await waitForIdleTurn(runGen, signal);
+          if (!canContinue) {
+            return;
+          }
+        }
       }
-      if (warmedRevisions.has(revision) || missingRevisions.has(revision)) {
-        continue;
+    } finally {
+      if (warmupAbortController === controller) {
+        warmupAbortController = null;
       }
-      await warmCommitInBackground(revision, generation);
-      if (!started || generation !== historyGeneration || historyAbortController.signal.aborted) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
 
@@ -6911,24 +7255,23 @@
    */
   function scheduleTopCommitsWarmup(generation) {
     const pluginSdk = sdk();
-    if (typeof pluginSdk?.whenIdle !== "function") {
+    if (typeof pluginSdk?.whenIdle !== "function" || isDocumentHidden()) {
       return;
     }
     const page0 = state.pageCache.peek(0);
     const candidates = (page0?.commits ?? [])
       .slice(1, IDLE_WARMUP_COMMIT_COUNT)
       .map((commit) => commit.id)
-      .filter(
-        (id) => FULL_COMMIT_ID.test(id) && !warmedRevisions.has(id) && !missingRevisions.has(id),
-      );
+      .filter((id) => FULL_COMMIT_ID.test(id) && !isWarmupSkipped(id));
     if (candidates.length === 0) {
       return;
     }
     cancelAdjacentWarmup?.();
+    cancelActiveWarmup();
     cancelAdjacentWarmup = pluginSdk.whenIdle(
       () => {
         cancelAdjacentWarmup = null;
-        if (started && generation === historyGeneration) {
+        if (started && generation === historyGeneration && !isDocumentHidden()) {
           void warmCommitsSequentially(candidates, generation);
         }
       },
@@ -6945,7 +7288,7 @@
    */
   function scheduleAdjacentCommitWarmup(revision, generation) {
     const pluginSdk = sdk();
-    if (typeof pluginSdk?.whenIdle !== "function") {
+    if (typeof pluginSdk?.whenIdle !== "function" || isDocumentHidden()) {
       return;
     }
     const ordinal = loadedOrdinalOf(revision);
@@ -6960,12 +7303,16 @@
       }
       const page = state.pageCache.peek(Math.floor(candidateOrdinal / LOG_LIMIT));
       const neighborId = page?.commits[candidateOrdinal - page.startOrdinal]?.id;
+      const compKey = neighborId ? comparisonCacheKey({ revision: neighborId }) : null;
+      const alreadyCached =
+        neighborId !== undefined &&
+        detailCache.has(neighborId) &&
+        (compKey === null || comparisonCache.has(compKey));
       if (
         neighborId &&
         FULL_COMMIT_ID.test(neighborId) &&
-        !detailCache.has(neighborId) &&
-        !warmedRevisions.has(neighborId) &&
-        !missingRevisions.has(neighborId)
+        !alreadyCached &&
+        !isWarmupSkipped(neighborId)
       ) {
         neighbors.push(neighborId);
       }
@@ -6974,10 +7321,11 @@
       return;
     }
     cancelAdjacentWarmup?.();
+    cancelActiveWarmup();
     cancelAdjacentWarmup = pluginSdk.whenIdle(
       () => {
         cancelAdjacentWarmup = null;
-        if (started && generation === historyGeneration) {
+        if (started && generation === historyGeneration && !isDocumentHidden()) {
           void warmCommitsSequentially(neighbors, generation);
         }
       },
@@ -7051,6 +7399,45 @@
   }
 
   /**
+   * Track an idle `RevisionPreparation` and record *revision* in `warmedRevisions` only once
+   * its detail, assets, and comparison succeed without error or abort.
+   *
+   * @param {string} revision
+   * @param {RevisionPreparation | null} preparation
+   * @param {number} generation
+   */
+  function trackIdleTopPreparation(revision, preparation, generation) {
+    if (!preparation) {
+      return;
+    }
+    void Promise.allSettled([
+      preparation.detail,
+      preparation.assets,
+      preparation.comparison ?? Promise.resolve(null),
+    ]).then(([detailRes, assetsRes, comparisonResult]) => {
+      if (
+        !started ||
+        generation !== historyGeneration ||
+        preparation.controller?.signal.aborted === true
+      ) {
+        return;
+      }
+      const ok =
+        !preparation.failed &&
+        detailRes.status === "fulfilled" &&
+        detailRes.value !== null &&
+        assetsRes.status === "fulfilled" &&
+        comparisonResult.status === "fulfilled";
+      if (ok) {
+        warmedRevisions.add(revision);
+        warmupFailedAt.delete(revision);
+      } else if (!missingRevisions.has(revision)) {
+        warmupFailedAt.set(revision, Date.now());
+      }
+    });
+  }
+
+  /**
    * Warm Commits history (`refs`, `log` page 0, `summary`), view helpers (`sdk-views`),
    * `inert-html`, contributor identities, hidden `#tab-git` sidebar DOM, diff assets and
    * sub-modules, and the top 5 commits' detail/body/size/comparison/`view=types` while
@@ -7063,6 +7450,7 @@
       !started ||
       generation !== historyGeneration ||
       panelInFront() ||
+      isDocumentHidden() ||
       state.rowCount > 0 ||
       state.loading ||
       refreshing ||
@@ -7084,8 +7472,8 @@
     /** @type {RevisionPreparation | null} */
     let topPreparation = null;
     if (warmedHead) {
-      warmedRevisions.add(warmedHead);
       topPreparation = prepareRevision(warmedHead, true);
+      trackIdleTopPreparation(warmedHead, topPreparation, generation);
       void fetchCommitSize(warmedHead);
     }
     const page0Loaded = loadPage(null, 0, { initial: true, background: true });
@@ -7106,7 +7494,7 @@
       }
     });
     void page0Loaded.then(async (loaded) => {
-      if (!loaded || !started || generation !== historyGeneration) {
+      if (!loaded || !started || generation !== historyGeneration || isDocumentHidden()) {
         return;
       }
       const page0 = state.pageCache.peek(0);
@@ -7118,17 +7506,14 @@
         return;
       }
       if (topIds[0] !== warmedHead) {
-        if (warmedHead && preparationSlot?.revision === warmedHead && !preparationSlot.settled) {
-          warmedRevisions.delete(warmedHead);
-        }
-        warmedRevisions.add(topIds[0]);
         topPreparation = prepareRevision(topIds[0], true);
+        trackIdleTopPreparation(topIds[0], topPreparation, generation);
         void fetchCommitSize(topIds[0]);
       }
       if (topPreparation) {
         await topPreparation.assets.catch(() => {});
       }
-      if (!started || generation !== historyGeneration) {
+      if (!started || generation !== historyGeneration || isDocumentHidden()) {
         return;
       }
       const rest = topIds.slice(1);
@@ -7279,6 +7664,7 @@
         repoHeadCheckInFlight = null;
         lastRepoCheckAt = 0;
         warmedRevisions.clear();
+        warmupFailedAt.clear();
         repoRefNames = [];
         compactNavRefCache = null;
         state = next;

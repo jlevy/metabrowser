@@ -99,7 +99,12 @@ class TrackedEventTarget {
 
   dispatchLocal(type, event = {}) {
     for (const record of [...(this._listeners.get(type) ?? [])]) {
-      record.handler({ target: this, ...event });
+      record.handler({
+        target: this,
+        stopPropagation() {},
+        preventDefault() {},
+        ...event,
+      });
     }
   }
 }
@@ -168,6 +173,9 @@ class FakeNode extends TrackedEventTarget {
     this.contentWidth = 1000;
     this.ownerDocument = null;
     this.classList = new FakeClassList(this);
+    if (this.tagName === "TEMPLATE") {
+      this.content = new FakeNode("#FRAGMENT");
+    }
     this.style = {
       _props: new Map(),
       height: "",
@@ -396,6 +404,9 @@ class FakeNode extends TrackedEventTarget {
     if (attrOnly) {
       return this.hasAttribute(attrOnly[1]);
     }
+    if (/^[a-z]+$/i.test(selector)) {
+      return this.tagName === selector.toUpperCase();
+    }
     const tagAttr = /^([a-z]+)\[([^=\]]+)(?:="([^"]*)")?\]$/i.exec(selector);
     if (tagAttr) {
       if (this.tagName !== tagAttr[1].toUpperCase()) {
@@ -471,6 +482,18 @@ class FakeDocument extends TrackedEventTarget {
     this.activeElement = null;
     this.baseURI = "http://127.0.0.1:8123/";
     this.defaultView = null;
+    this.implementation = {
+      createHTMLDocument: () => ({
+        createElement: (tag) => this.createElement(tag),
+      }),
+    };
+  }
+
+  createTextNode(text) {
+    const node = new FakeNode("#TEXT");
+    node.textContent = String(text);
+    node.ownerDocument = this;
+    return node;
   }
 
   createElement(tag) {
@@ -1051,6 +1074,7 @@ async function testMountTypeFilteredSuspendResume() {
   pane.append(container);
   fakeDoc.body.append(pane);
 
+  const fetchCalls = [];
   fakeWindow.METABROWSER_SETTINGS = { BUILD_TAG: "b", STORE_TAG: "s" };
   fakeWindow.metabrowser = {
     ...painters,
@@ -1078,8 +1102,12 @@ async function testMountTypeFilteredSuspendResume() {
       registered = spec;
     },
     loadChangedFilesTree: async () => changedFilesTree,
-    async fetchPluginData(_plugin, _hook, params) {
+    async fetchPluginData(_plugin, _hook, params, fetchOptions) {
+      fetchCalls.push({ params, signal: fetchOptions?.signal ?? null });
       if (params.view === "types") {
+        if (fetchOptions?.signal?.aborted) {
+          throw new DOMException("aborted", "AbortError");
+        }
         return { ".py": 2, ".md": 1, ".txt": 1 };
       }
       return validComparisonPayload();
@@ -1132,6 +1160,60 @@ async function testMountTypeFilteredSuspendResume() {
   assert.equal(pane.listenerCount("scroll"), 1);
   assert.equal(fakeDoc.listenerCount("pointerup"), 1);
 
+  // C3: preloadChanges accepts an AbortSignal and returns a Promise for view=types prefetch.
+  const commitSha = "c".repeat(40);
+  const preloadAbort = new AbortController();
+  const preloadPromise = registered.preloadChanges({ revision: commitSha }, preloadAbort.signal);
+  assert.ok(
+    preloadPromise && typeof preloadPromise.then === "function",
+    "preloadChanges returns a Promise so callers can await or cancel view=types prefetch",
+  );
+  await preloadPromise;
+  const typesCall = fetchCalls.find(
+    (c) => c.params.revision === commitSha && c.params.view === "types",
+  );
+  assert.ok(typesCall, "preloadChanges fetched view=types for commit revision");
+
+  // Aborting signal cancels waiting on an in-flight view=types prefetch immediately.
+  const slowSha = "d".repeat(40);
+  let resolveSlowTypes = null;
+  const origFetch = fakeWindow.metabrowser.fetchPluginData;
+  fakeWindow.metabrowser.fetchPluginData = (plugin, hook, params, fetchOptions) => {
+    fetchCalls.push({ params, signal: fetchOptions?.signal ?? null });
+    if (params.revision === slowSha && params.view === "types") {
+      return new Promise((resolve) => {
+        resolveSlowTypes = resolve;
+      });
+    }
+    return origFetch(plugin, hook, params, fetchOptions);
+  };
+  try {
+    const cancelController = new AbortController();
+    let settled = false;
+    const inflight = registered
+      .preloadChanges({ revision: slowSha }, cancelController.signal)
+      .then(() => {
+        settled = true;
+      });
+    cancelController.abort();
+    await inflight;
+    assert.equal(settled, true, "C3: aborting signal settles preloadChanges Promise immediately");
+    resolveSlowTypes?.({ ".py": 1 });
+  } finally {
+    fakeWindow.metabrowser.fetchPluginData = origFetch;
+  }
+
+  // Pre-aborted signal skips issuing view=types fetch altogether.
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort();
+  const callsBeforeAborted = fetchCalls.length;
+  await registered.preloadChanges({ revision: "e".repeat(40) }, alreadyAborted.signal);
+  assert.equal(
+    fetchCalls.slice(callsBeforeAborted).filter((c) => c.params.view === "types").length,
+    0,
+    "pre-aborted preloadChanges does not start view=types fetch",
+  );
+
   // Terminal dispose from suspended state cleans up everything once.
   handle.suspend();
   handle.dispose();
@@ -1146,6 +1228,686 @@ async function testMountTypeFilteredSuspendResume() {
   pane.remove();
 }
 
+async function testFullSourceProgressCleanupAndAwaitingWidthResume(diffView) {
+  resizeObservers.length = 0;
+  intersectionObservers.length = 0;
+  const shortcuts = createShortcutTracker();
+
+  const surfaceMetaUpdates = [];
+  const prevSurfaceStore = fakeWindow.MetabrowserSurfaceStore;
+  fakeWindow.MetabrowserSurfaceStore = {
+    shell: () => ({
+      updateEntryMeta(host, meta) {
+        surfaceMetaUpdates.push({ host, meta });
+        return true;
+      },
+    }),
+  };
+
+  try {
+    // ── A2: queueFullSource removes progressBox on suspend() so resume() never leaks or duplicates ──
+    const pane = fakeDoc.createElement("div");
+    pane.setAttribute("data-kpress-viewport", "");
+    pane._explicitWidth = 1000;
+    const host = fakeDoc.createElement("div");
+    host.classList.add("preview-surface-host");
+    const container = fakeDoc.createElement("div");
+    host.append(container);
+    pane.append(host);
+    fakeDoc.body.append(pane);
+
+    const gapRequests = [];
+    diffView.setGapLoader((revision, filePath, ask, options) => {
+      return new Promise((resolve, reject) => {
+        gapRequests.push({ revision, filePath, ask, signal: options?.signal, resolve, reject });
+      });
+    });
+
+    const api = {
+      ...painters,
+      highlightSyntax: async (source) =>
+        source.split("\n").map((text) => [{ classes: ["hljs-keyword"], text }]),
+      isLargeTextPreview: () => false,
+      langForPath: () => "python",
+      filterControls: {
+        ...realFilterControls,
+        bind: () => () => {},
+        keepFocus: () => () => {},
+      },
+      shortcuts: shortcuts.api,
+      prefs: {
+        get: (_key, fallback) => fallback,
+        set: () => true,
+      },
+    };
+
+    const handle = diffView.mountDiffView(container, sampleDocument(true), api, {
+      changedFiles: changedFilesTree,
+      show: "full",
+    });
+
+    // Trigger IntersectionObserver for full-source read on the first file.
+    for (const obs of intersectionObservers) {
+      if (obs.targets.size > 0) {
+        obs.callback([...obs.targets].map((target) => ({ target, isIntersecting: true })));
+      }
+    }
+    await nextTick();
+    assert.ok(gapRequests.length >= 1, "queueFullSource issued a full-source read");
+    const body = container.querySelector(".diff-file-body");
+    assert.ok(body);
+    assert.equal(
+      body.querySelectorAll(".diff-progress").length,
+      1,
+      "one progress box appended while full source is loading",
+    );
+
+    // Suspend while full-source read is in-flight: progressBox must be removed cleanly.
+    handle.suspend();
+    assert.equal(
+      body.querySelectorAll(".diff-progress").length,
+      0,
+      "A2: suspend removes in-flight queueFullSource progressBox",
+    );
+    // Late resolution of the cancelled request must not mutate DOM.
+    gapRequests[0].resolve({
+      comparison_id: "cmp-1",
+      path: "src/app.py",
+      start: 1,
+      line_count: 2,
+      ends_with_newline: true,
+      lines: ["x = 1", "y = 3"],
+    });
+    await nextTick();
+    assert.equal(
+      body.querySelectorAll(".diff-progress").length,
+      0,
+      "A2: late resolution after suspend leaves zero progress boxes",
+    );
+
+    // Resume re-queues full-source load with at most one progress box (no duplicates).
+    handle.resume();
+    for (const obs of intersectionObservers) {
+      if (obs.targets.size > 0) {
+        obs.callback([...obs.targets].map((target) => ({ target, isIntersecting: true })));
+      }
+    }
+    await nextTick();
+    assert.equal(
+      body.querySelectorAll(".diff-progress").length,
+      1,
+      "A2: resume shows exactly one progress box (no duplication)",
+    );
+    for (let i = 0; i < 6 && surfaceMetaUpdates.length === 0; i += 1) {
+      await nextTick();
+    }
+    assert.ok(
+      surfaceMetaUpdates.some((entry) => entry.host === host),
+      "C1: async syntax enhancement notified surface store updateEntryMeta for host",
+    );
+    handle.dispose();
+    pane.remove();
+
+    // ── B4: awaitingWidth stays pending when resumed at width 0, and enhances on drawAtFirstWidth ──
+    resizeObservers.length = 0;
+    intersectionObservers.length = 0;
+    let syntaxCalls = 0;
+    const paneZero = fakeDoc.createElement("div");
+    paneZero.setAttribute("data-kpress-viewport", "");
+    paneZero._explicitWidth = 0;
+    const hostZero = fakeDoc.createElement("div");
+    hostZero.classList.add("preview-surface-host");
+    const containerZero = fakeDoc.createElement("div");
+    hostZero.append(containerZero);
+    paneZero.append(hostZero);
+    fakeDoc.body.append(paneZero);
+
+    const apiZero = {
+      ...api,
+      highlightSyntax: async (source) => {
+        syntaxCalls += 1;
+        return source.split("\n").map((text) => [{ classes: ["hljs-keyword"], text }]);
+      },
+    };
+
+    const handleZero = diffView.mountDiffView(containerZero, sampleDocument(true), apiZero, {
+      changedFiles: changedFilesTree,
+    });
+    const rootZero = containerZero.querySelector(".diff-root");
+    assert.ok(rootZero);
+    assert.equal(rootZero.dataset.layout, undefined, "awaitingWidth omits layout before width > 0");
+
+    // Suspend immediately before first width and before enhancement runs.
+    handleZero.suspend();
+    await nextTick();
+    assert.equal(syntaxCalls, 0, "enhancement was cancelled by suspend before width arrived");
+
+    // Resume while width is still 0: must stay awaitingWidth and re-observe root.
+    handleZero.resume();
+    assert.equal(
+      rootZero.dataset.layout,
+      undefined,
+      "B4: resume at width 0 keeps waiting for first non-zero width",
+    );
+    const activeWidthObserver = resizeObservers.find((obs) => obs.targets.has(rootZero));
+    assert.ok(activeWidthObserver, "B4: ResizeObserver re-attached on resume at width 0");
+
+    // First non-zero width report triggers drawAtFirstWidth and resumes enhancement!
+    paneZero._explicitWidth = 1000;
+    activeWidthObserver.callback([{ target: rootZero, contentRect: { width: 1000 } }]);
+    assert.equal(rootZero.dataset.layout, "split", "B4: drawAtFirstWidth painted split layout");
+    for (let i = 0; i < 6 && syntaxCalls === 0; i += 1) {
+      await nextTick();
+    }
+    assert.ok(
+      syntaxCalls > 0,
+      "B4: intraline/syntax enhancement is NOT skipped after awaitingWidth suspend/resume",
+    );
+    handleZero.dispose();
+    paneZero.remove();
+  } finally {
+    diffView.setGapLoader(null);
+    fakeWindow.MetabrowserSurfaceStore = prevSurfaceStore;
+  }
+}
+
+async function testStandaloneMountDiffSummarySuspendResume(diffView) {
+  resizeObservers.length = 0;
+  intersectionObservers.length = 0;
+  const pane = fakeDoc.createElement("div");
+  pane.setAttribute("data-kpress-viewport", "");
+  pane._explicitWidth = 1000;
+  const slot = fakeDoc.createElement("div");
+  pane.append(slot);
+  fakeDoc.body.append(pane);
+
+  const summaryHandle = diffView.mountDiffSummary(
+    slot,
+    sampleDocument(),
+    { ...painters },
+    {
+      changedFiles: changedFilesTree,
+      openFile: () => {},
+    },
+  );
+  assert.equal(typeof summaryHandle.suspend, "function", "B6: mountDiffSummary exposes suspend()");
+  assert.equal(typeof summaryHandle.resume, "function", "B6: mountDiffSummary exposes resume()");
+
+  const toggle = slot.querySelector(".diff-summary-toggle");
+  assert.ok(toggle, "standalone summary renders toggle");
+  toggle.dispatchLocal("click");
+  for (let i = 0; i < 10 && fakeDoc.listenerCount("scroll") === 0; i += 1) {
+    await nextTick();
+  }
+  assert.equal(fakeDoc.listenerCount("scroll"), 1, "standalone summary attached document scroll");
+  assert.equal(fakeWindow.listenerCount("resize"), 1, "standalone summary attached window resize");
+  assert.ok(activeResizeTargets() >= 1, "standalone summary attached ResizeObserver");
+
+  summaryHandle.suspend();
+  summaryHandle.suspend();
+  assert.equal(fakeDoc.listenerCount("scroll"), 0, "B6: suspend detached document scroll");
+  assert.equal(fakeWindow.listenerCount("resize"), 0, "B6: suspend detached window resize");
+  assert.equal(activeResizeTargets(), 0, "B6: suspend disconnected ResizeObserver");
+
+  summaryHandle.resume();
+  summaryHandle.resume();
+  assert.equal(fakeDoc.listenerCount("scroll"), 1, "B6: resume reattached document scroll");
+  assert.equal(fakeWindow.listenerCount("resize"), 1, "B6: resume reattached window resize");
+  assert.ok(activeResizeTargets() >= 1, "B6: resume reattached ResizeObserver");
+
+  summaryHandle.dispose();
+  assert.equal(fakeDoc.listenerCount("scroll"), 0);
+  assert.equal(fakeWindow.listenerCount("resize"), 0);
+  assert.equal(activeResizeTargets(), 0);
+  pane.remove();
+}
+
+async function testMarkdownInFlightAskFullAndAskFoldSuspendResume(diffMarkdown) {
+  intersectionObservers.length = 0;
+  const surfaceMetaUpdates = [];
+  const prevSurfaceStore = fakeWindow.MetabrowserSurfaceStore;
+  fakeWindow.MetabrowserSurfaceStore = {
+    shell: () => ({
+      updateEntryMeta(host, meta) {
+        surfaceMetaUpdates.push({ host, meta });
+        return true;
+      },
+    }),
+  };
+
+  try {
+    const pane = fakeDoc.createElement("div");
+    pane.setAttribute("data-kpress-viewport", "");
+    const host = fakeDoc.createElement("div");
+    host.classList.add("preview-surface-host");
+    const section = fakeDoc.createElement("section");
+    const bar = fakeDoc.createElement("div");
+    const end = fakeDoc.createElement("div");
+    const source = fakeDoc.createElement("div");
+    source.id = "md-f1";
+    bar.append(end);
+    section.append(bar, source);
+    host.append(section);
+    pane.append(host);
+    fakeDoc.body.append(pane);
+
+    const pendingLoads = [];
+    let mutationsWhileSuspended = 0;
+    let diagramsDrawnWhileSuspended = 0;
+    let isSuspended = false;
+
+    const concisePayload = {
+      version: "markdown-diff-v1",
+      status: "ready",
+      view: "concise",
+      source_only: false,
+      count: 5,
+      blocks: [
+        { kind: "added", html: '<h1 id="intro">Intro</h1>' },
+        { kind: "added", html: "<p>Mid change</p>" },
+        { kind: "context", html: "<p>End</p>" },
+      ],
+      folds: [
+        { at: 1, count: 1, lines: 5, withheld: true, ids: [] },
+        { at: 3, count: 1, lines: 5, withheld: true, ids: [] },
+      ],
+    };
+    const fullPayload = {
+      version: "markdown-diff-v1",
+      status: "ready",
+      view: "full",
+      source_only: false,
+      count: 5,
+      blocks: [
+        { kind: "added", html: '<h1 id="intro">Intro</h1>' },
+        { kind: "context", html: "<p>Fold 1</p>" },
+        { kind: "added", html: "<p>Mid change</p>" },
+        { kind: "context", html: "<p>Fold 2</p>" },
+        { kind: "context", html: "<p>End</p>" },
+      ],
+      folds: [],
+    };
+    const foldPayload = {
+      version: "markdown-diff-v1",
+      status: "ready",
+      at: 1,
+      blocks: [{ kind: "context", html: "<p>Fold 1</p>" }],
+    };
+
+    const inert = {
+      sanitizeNodes: () => [],
+      kpressProse() {
+        const prose = fakeDoc.createElement("div");
+        prose.className = "kpress-prose";
+        const heading = fakeDoc.createElement("h1");
+        heading.setAttribute("id", "intro");
+        prose.append(heading);
+        return prose;
+      },
+    };
+
+    const md = diffMarkdown.createMarkdownViews({
+      controls: {
+        ...realFilterControls,
+        bind: () => () => {},
+      },
+      load(id, signal, ask) {
+        return new Promise((resolve, reject) => {
+          pendingLoads.push({ id, signal, ask, resolve, reject });
+          signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            {
+              once: true,
+            },
+          );
+        });
+      },
+      ensureInert: async () => inert,
+      loadStyles: async () => {},
+      drawDiagrams() {
+        if (isSuspended) {
+          diagramsDrawnWhileSuspended += 1;
+        }
+        return { dispose() {} };
+      },
+      mutate(change) {
+        if (isSuspended) {
+          mutationsWhileSuspended += 1;
+        }
+        change();
+      },
+    });
+
+    md.add({ section, bar, end, source, id: "md-1", format: "markdown" });
+    md.observe(pane);
+
+    // Report section intersecting so initial concise load starts.
+    const fileObs1 = intersectionObservers.find((obs) => obs.targets.has(section));
+    assert.ok(fileObs1);
+    fileObs1.callback([{ target: section, isIntersecting: true }]);
+    assert.equal(pendingLoads.length, 1);
+    pendingLoads[0].resolve(concisePayload);
+    for (let i = 0; i < 6; i += 1) {
+      await nextTick();
+    }
+
+    // C1: rendered markdown with [id] upgraded surface entry to preferDetached: true.
+    assert.ok(
+      surfaceMetaUpdates.some(
+        (entry) => entry.host === host && entry.meta?.preferDetached === true,
+      ),
+      "C1: rendered markdown with [id] upgraded surface entry to preferDetached: true",
+    );
+
+    // ── A3/B3 part 1: in-flight askFold aborted on suspend(), zero DOM mutation while suspended, cleanly fills on resume() ──
+    const foldControl = section.querySelector(".diff-fold-control");
+    assert.ok(foldControl, "concise view rendered a fold control");
+    foldControl.dispatchLocal("click");
+    assert.equal(foldControl.getAttribute("aria-busy"), "true");
+    assert.equal(pendingLoads.length, 2);
+    assert.equal(pendingLoads[1].ask?.blocks, "1-2");
+    const foldSignal = pendingLoads[1].signal;
+
+    isSuspended = true;
+    md.suspend();
+    assert.equal(foldSignal.aborted, true, "A3: suspend aborted in-flight askFold controller");
+    assert.equal(
+      foldControl.getAttribute("aria-busy"),
+      null,
+      "A3: suspend cleared aria-busy on fold control",
+    );
+    const progressEl = section.querySelector(".diff-markdown-progress");
+    assert.ok(progressEl);
+    assert.equal(
+      progressEl.classList.contains("mb-delayed-loading"),
+      false,
+      "A3: suspend cleared drawProgress loading class",
+    );
+    await nextTick();
+    assert.equal(
+      mutationsWhileSuspended,
+      0,
+      "A3: suspended askFold abort never mutates DOM or calls fillFold",
+    );
+    assert.equal(
+      diagramsDrawnWhileSuspended,
+      0,
+      "A3: suspended askFold never invokes syncDiagrams on null chunkObserver",
+    );
+    assert.equal(
+      foldControl.textContent.includes("Could not load"),
+      false,
+      "A3: suspended askFold abort never marks fold failed",
+    );
+
+    // Resume retries the open fold cleanly against the re-attached chunkObserver.
+    isSuspended = false;
+    md.resume(pane);
+    assert.equal(pendingLoads.length, 3, "A3: resume re-requested open unfilled fold");
+    assert.equal(pendingLoads[2].ask?.blocks, "1-2");
+    pendingLoads[2].resolve(foldPayload);
+    await nextTick();
+    assert.equal(foldControl.getAttribute("aria-busy"), null);
+    assert.ok(
+      section.querySelector(".diff-markdown-fold")?.children.length > 0,
+      "A3: resumed fold populated its blocks cleanly",
+    );
+
+    // ── A3/B3 part 2: in-flight askFull aborted on suspend() (incl. 429 retry timer), never stuck in upgrading UI or Concise ──
+    const fileObsAfterFold = intersectionObservers.find((obs) => obs.targets.has(section));
+    assert.ok(fileObsAfterFold);
+    fileObsAfterFold.callback([{ target: section, isIntersecting: true }]);
+    const expandBtn = section.querySelector(".diff-file-view");
+    assert.ok(expandBtn, "expand unchanged sections button present");
+    expandBtn.dispatchLocal("click");
+    assert.equal(pendingLoads.length, 4, "askFull started on expand click");
+    assert.equal(pendingLoads[3].ask?.view, "full");
+    assert.equal(expandBtn.disabled, true, "expand button disabled while upgrading");
+    const fullSignal = pendingLoads[3].signal;
+
+    // Simulate a 429 so askMore enters its retry timer before suspend().
+    pendingLoads[3].reject({ status: 429 });
+    await nextTick();
+
+    isSuspended = true;
+    md.suspend();
+    assert.equal(fullSignal.aborted, true, "A3/B3: suspend aborted askFull + 429 retry timer");
+    assert.equal(
+      progressEl.classList.contains("mb-delayed-loading"),
+      false,
+      "A3/B3: suspend cleared progress DOM for askFull",
+    );
+    await nextTick();
+    assert.equal(mutationsWhileSuspended, 0, "A3/B3: zero DOM mutations while suspended");
+
+    // Resume reconciles upgrading UI and re-issues askFull once visible.
+    isSuspended = false;
+    md.resume(pane);
+    assert.equal(expandBtn.disabled, false, "B3: expand button no longer stuck disabled on resume");
+    const fallbackEl = section.querySelector(".diff-availability");
+    assert.ok(fallbackEl);
+    assert.equal(
+      fallbackEl.textContent.includes("Could not show the full document"),
+      false,
+      "B3: aborted askFull did not latch fullFailed",
+    );
+    const fileObs2 = intersectionObservers.find((obs) => obs.targets.has(section));
+    assert.ok(fileObs2);
+    fileObs2.callback([{ target: section, isIntersecting: true }]);
+    assert.equal(pendingLoads.length, 5, "B3: resume + intersection re-issued askFull");
+    assert.equal(pendingLoads[4].ask?.view, "full");
+    pendingLoads[4].resolve(fullPayload);
+    for (let i = 0; i < 4; i += 1) {
+      await nextTick();
+    }
+    assert.equal(
+      section.querySelectorAll(".diff-fold-control").length,
+      0,
+      "B3: Full view painted cleanly after resume (no folds left)",
+    );
+
+    md.dispose();
+    pane.remove();
+
+    // ── A3/B3 part 3: askFull completes into model cache while suspended -> resume() paints Full directly ──
+    intersectionObservers.length = 0;
+    const pane2 = fakeDoc.createElement("div");
+    pane2.setAttribute("data-kpress-viewport", "");
+    const section2 = fakeDoc.createElement("section");
+    const bar2 = fakeDoc.createElement("div");
+    const end2 = fakeDoc.createElement("div");
+    const source2 = fakeDoc.createElement("div");
+    source2.id = "md-f2";
+    bar2.append(end2);
+    section2.append(bar2, source2);
+    pane2.append(section2);
+    fakeDoc.body.append(pane2);
+
+    const loads2 = [];
+    let mutationsWhileSuspended2 = 0;
+    let isSuspended2 = false;
+    const md2 = diffMarkdown.createMarkdownViews({
+      controls: {
+        ...realFilterControls,
+        bind: () => () => {},
+      },
+      load(id, signal, ask) {
+        return new Promise((resolve) => {
+          loads2.push({ id, signal, ask, resolve });
+        });
+      },
+      ensureInert: async () => inert,
+      loadStyles: async () => {},
+      mutate(change) {
+        if (isSuspended2) {
+          mutationsWhileSuspended2 += 1;
+        }
+        change();
+      },
+    });
+    md2.add({
+      section: section2,
+      bar: bar2,
+      end: end2,
+      source: source2,
+      id: "md-2",
+      format: "markdown",
+    });
+    md2.observe(pane2);
+    const obs2 = intersectionObservers.find((obs) => obs.targets.has(section2));
+    assert.ok(obs2);
+    obs2.callback([{ target: section2, isIntersecting: true }]);
+    loads2[0].resolve(concisePayload);
+    for (let i = 0; i < 6; i += 1) {
+      await nextTick();
+    }
+    const expandBtn2 = section2.querySelector(".diff-file-view");
+    assert.ok(expandBtn2);
+    expandBtn2.dispatchLocal("click");
+    assert.equal(loads2.length, 2);
+    assert.equal(loads2[1].ask?.view, "full");
+
+    isSuspended2 = true;
+    md2.suspend();
+    // Cached promise resolves while suspended: updates model cache with zero DOM mutations.
+    loads2[1].resolve(fullPayload);
+    await nextTick();
+    assert.equal(
+      mutationsWhileSuspended2,
+      0,
+      "B3: cached askFull resolution never mutates DOM while suspended",
+    );
+    assert.ok(
+      section2.querySelectorAll(".diff-fold-control").length > 0,
+      "B3: folds stay untouched while suspended",
+    );
+
+    // Resume reconciles directly to Full without needing another network request!
+    isSuspended2 = false;
+    md2.resume(pane2);
+    assert.equal(loads2.length, 2, "B3: resume used cached Full blocks without redundant refetch");
+    assert.equal(
+      section2.querySelectorAll(".diff-fold-control").length,
+      0,
+      "B3: resume painted Full view directly from cached blocks",
+    );
+    md2.dispose();
+    pane2.remove();
+  } finally {
+    fakeWindow.MetabrowserSurfaceStore = prevSurfaceStore;
+  }
+}
+
+async function testTypeFilterInFlightSelectSuspendResume(diffTypeFilter) {
+  const whole = sampleDocument();
+  const narrowed = {
+    ...sampleDocument(),
+    manifest: {
+      files: [sampleDocument().manifest.files[0]],
+      totals: { files: 1, additions: 1, deletions: 1, exact: true },
+      truncated: false,
+    },
+  };
+
+  let mountCount = 0;
+  let currentActiveShortcuts = 0;
+  const currentFileCallbacks = [];
+  const loadRequests = [];
+
+  const filter = diffTypeFilter.createTypeFilter({
+    whole,
+    load(types, signal) {
+      return new Promise((resolve) => {
+        // Deliberately keep manual resolve without rejecting on abort to prove even a racing
+        // in-flight resolution while suspended cannot mount or leak callbacks!
+        loadRequests.push({ types, signal, resolve });
+      });
+    },
+    counts: () => new Promise(() => {}),
+    mount(_doc, narrowedInfo) {
+      mountCount += 1;
+      let handleSuspended = false;
+      currentActiveShortcuts += 2; // L and N
+      const file = { kind: "file", fileId: narrowedInfo ? "narrow-f1" : "whole-f1" };
+      return {
+        scrollToFile: () => {},
+        fileForPath: () => ({ kind: "absent" }),
+        sectionForPath: () => null,
+        pathForSection: () => null,
+        currentFile: () => file,
+        firstScreen: () => Promise.resolve(),
+        onCurrentFile(listener) {
+          listener(file);
+          return () => {};
+        },
+        cancelPending: () => {},
+        suspend() {
+          if (!handleSuspended) {
+            handleSuspended = true;
+            currentActiveShortcuts -= 2;
+          }
+        },
+        resume() {
+          if (handleSuspended) {
+            handleSuspended = false;
+            currentActiveShortcuts += 2;
+          }
+        },
+        dispose() {
+          if (!handleSuspended) {
+            currentActiveShortcuts -= 2;
+          }
+        },
+      };
+    },
+    paint: () => {},
+  });
+
+  filter.facade.onCurrentFile((file) => currentFileCallbacks.push(file?.fileId ?? null));
+  assert.deepEqual(currentFileCallbacks, ["whole-f1"]);
+  assert.equal(mountCount, 1);
+  assert.equal(currentActiveShortcuts, 2);
+
+  // Start an in-flight select() fetch, then suspend before it settles.
+  const selectPromise = filter.select([".py"]);
+  assert.equal(loadRequests.length, 1);
+  assert.equal(loadRequests[0].types, ".py");
+
+  filter.facade.suspend();
+  assert.equal(loadRequests[0].signal.aborted, true, "B2: suspend aborted in-flight select() load");
+  assert.equal(currentActiveShortcuts, 0, "B2: zero shortcuts while suspended");
+
+  // Resolve the racing old load while suspended: must NOT mount, attach shortcuts, or leak onCurrentFile!
+  loadRequests[0].resolve(narrowed);
+  await selectPromise;
+  await nextTick();
+  assert.equal(mountCount, 1, "B2: racing select() never mounted a diff view while suspended");
+  assert.equal(
+    currentActiveShortcuts,
+    0,
+    "B2: racing select() never attached shortcuts while suspended",
+  );
+  assert.deepEqual(
+    currentFileCallbacks,
+    ["whole-f1"],
+    "B2: zero leaked onCurrentFile callbacks while suspended",
+  );
+
+  // Resume reconciles the aborted selection cleanly while active.
+  filter.facade.resume();
+  assert.equal(loadRequests.length, 2, "B2: resume retried aborted selection");
+  assert.equal(loadRequests[1].signal.aborted, false);
+  loadRequests[1].resolve(narrowed);
+  await nextTick();
+  assert.equal(mountCount, 2, "B2: resumed selection mounted narrowed diff cleanly");
+  assert.equal(currentActiveShortcuts, 2);
+  assert.deepEqual(currentFileCallbacks, ["whole-f1", "narrow-f1"]);
+
+  filter.facade.dispose();
+  assert.equal(currentActiveShortcuts, 0);
+}
+
 async function main() {
   const diffView = await import(
     pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/diff/diff-view.js")).href
@@ -1153,10 +1915,18 @@ async function main() {
   const diffMarkdown = await import(
     pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/diff/diff-markdown.js")).href
   );
+  const diffTypeFilter = await import(
+    pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/diff/diff-type-filter.js"))
+      .href
+  );
 
   await testHydrationSchedulerPauseResume(diffView);
   await testMountDiffViewSuspendResume(diffView, diffMarkdown);
   await testMountTypeFilteredSuspendResume();
+  await testFullSourceProgressCleanupAndAwaitingWidthResume(diffView);
+  await testStandaloneMountDiffSummarySuspendResume(diffView);
+  await testMarkdownInFlightAskFullAndAskFoldSuspendResume(diffMarkdown);
+  await testTypeFilterInFlightSelectSuspendResume(diffTypeFilter);
   console.log("diff suspend resume OK");
 }
 

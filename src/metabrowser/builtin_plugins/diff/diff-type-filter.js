@@ -154,6 +154,8 @@ export function createTypeFilter(deps) {
   };
   let disposed = false;
   let suspended = false;
+  let resumeSelection = false;
+  let paintDirty = false;
   /** @type {AbortController | null} */
   let pending = null;
   const countsController = new AbortController();
@@ -165,9 +167,15 @@ export function createTypeFilter(deps) {
       : deps.mount(initial.document, { kept: state.kept, whole });
 
   const paint = () => {
-    if (!disposed) {
-      deps.paint({ ...state });
+    if (disposed) {
+      return;
     }
+    if (suspended) {
+      paintDirty = true;
+      return;
+    }
+    paintDirty = false;
+    deps.paint({ ...state });
   };
 
   /**
@@ -186,23 +194,42 @@ export function createTypeFilter(deps) {
         current.suspend?.();
       }
     });
-    for (const listener of listeners.keys()) {
-      listeners.set(listener, current.onCurrentFile(listener));
+    if (!suspended) {
+      for (const listener of listeners.keys()) {
+        listeners.set(listener, current.onCurrentFile(listener));
+      }
     }
   }
 
-  /** @param {ReadonlyArray<string> | null} next */
-  async function select(next) {
+  /**
+   * @param {ReadonlyArray<string> | null} next
+   * @param {boolean} notifyChanged
+   * @param {boolean} force
+   */
+  async function applySelection(next, notifyChanged, force) {
     const param = typesParam(next);
-    // The same choice again does nothing, unless its files did not load: then it asks again.
-    if (disposed || (param === typesParam(state.types) && !state.failed)) {
+    // The same choice again does nothing, unless its files did not load or it is being
+    // resumed after an abort on suspend: then it asks again.
+    if (disposed || (!force && param === typesParam(state.types) && !state.failed)) {
       return;
     }
     pending?.abort();
     pending = null;
     state.types = param === null ? null : param.split(",");
-    deps.changed?.(state.types === null ? null : state.types.slice());
+    if (notifyChanged) {
+      deps.changed?.(state.types === null ? null : state.types.slice());
+    }
     state.failed = false;
+    if (suspended) {
+      state.loading = false;
+      if (param === null) {
+        state.kept = null;
+      }
+      resumeSelection = true;
+      paintDirty = true;
+      return;
+    }
+    resumeSelection = false;
     if (param === null) {
       state.loading = false;
       state.kept = null;
@@ -216,7 +243,7 @@ export function createTypeFilter(deps) {
     paint();
     try {
       const document_ = await deps.load(param, controller.signal);
-      if (controller.signal.aborted || disposed) {
+      if (controller.signal.aborted || disposed || suspended) {
         return;
       }
       pending = null;
@@ -224,7 +251,7 @@ export function createTypeFilter(deps) {
       state.kept = filesOf(document_) ?? 0;
       remount(document_, { kept: state.kept, whole });
     } catch (error) {
-      if (controller.signal.aborted || disposed) {
+      if (controller.signal.aborted || disposed || suspended) {
         return;
       }
       pending = null;
@@ -233,6 +260,11 @@ export function createTypeFilter(deps) {
       deps.report?.("files", error);
     }
     paint();
+  }
+
+  /** @param {ReadonlyArray<string> | null} next */
+  function select(next) {
+    return applySelection(next, true, false);
   }
 
   /**
@@ -272,7 +304,7 @@ export function createTypeFilter(deps) {
     /** @type {DiffHandle} */
     facade: {
       scrollToFile(path) {
-        if (state.types !== null && !disposed && hidden(path)) {
+        if (state.types !== null && !disposed && !suspended && hidden(path)) {
           void select(null);
         }
         return current.scrollToFile(path);
@@ -312,6 +344,13 @@ export function createTypeFilter(deps) {
           return;
         }
         suspended = true;
+        if (pending !== null) {
+          pending.abort();
+          pending = null;
+          state.loading = false;
+          resumeSelection = true;
+          paintDirty = true;
+        }
         current.suspend?.();
       },
       resume() {
@@ -320,6 +359,15 @@ export function createTypeFilter(deps) {
         }
         suspended = false;
         current.resume?.();
+        if (resumeSelection) {
+          resumeSelection = false;
+          const target = state.types === null ? null : state.types.slice();
+          void applySelection(target, false, true);
+          return;
+        }
+        if (paintDirty) {
+          paint();
+        }
       },
       dispose() {
         if (disposed) {
@@ -327,6 +375,8 @@ export function createTypeFilter(deps) {
         }
         disposed = true;
         suspended = false;
+        resumeSelection = false;
+        paintDirty = false;
         pending?.abort();
         countsController.abort();
         listeners.clear();
