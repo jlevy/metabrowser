@@ -466,21 +466,23 @@ def mcp_label(server: str, tool: str) -> str:
 def tool_family(agent: str, name: str) -> tuple[str, str]:
     """The (family, label) of a tool name.
 
-    Normalizes ``mcp__server__tool`` (Claude Code / Codex) and ``mcp_server_tool``
-    (Antigravity) into ``("mcp", "mcp:server.tool")``.
+    Normalizes ``mcp__server__tool`` (all agents) and ``mcp_server_tool`` (Antigravity
+    and Gemini CLI, requiring both a non-empty server and tool around ``_``) into
+    ``("mcp", "mcp:server.tool")``.
     """
 
     if name.startswith("mcp__"):
         server, _, tool = name[len("mcp__") :].partition("__")
-        return "mcp", mcp_label(server or "?", tool or "?")
-    if name.startswith("mcp_"):
-        server, _, tool = name[len("mcp_") :].partition("_")
         return "mcp", mcp_label(server or "?", tool or "?")
     table = _TOOL_TABLES.get(agent)
     if table is not None:
         for pattern, family in table.rows:
             if pattern == name:
                 return family, name
+    if agent in ("antigravity", "gemini") and name.startswith("mcp_"):
+        server, sep, tool = name[len("mcp_") :].partition("_")
+        if sep and server and tool:
+            return "mcp", mcp_label(server, tool)
     return "other", name
 
 

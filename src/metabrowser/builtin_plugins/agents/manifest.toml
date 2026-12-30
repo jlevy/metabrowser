@@ -58,7 +58,7 @@ priority = 0
 # views through the `session` and `records` routes (agents/gemini.py).
 [[kind]]
 id = "agent-thread"
-match = { path_glob = "**/tmp/*/chats/session-*.json" }
+match = { ext = ".json", path_glob = "**/tmp/*/chats/session-*.json" }
 priority = 10
 
 [[data_hook]]

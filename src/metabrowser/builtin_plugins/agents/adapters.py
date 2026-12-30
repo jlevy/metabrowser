@@ -81,25 +81,37 @@ def _number_from_mapping(value: Any, key: str) -> int:
     if not isinstance(value, dict):
         return 0
     raw = value.get(key, 0)
-    return raw if isinstance(raw, int) else 0
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+
+
+_TOOL_PARAM_KEYS = (
+    "command",
+    "CommandLine",
+    "file_path",
+    "Path",
+    "TargetFile",
+    "pattern",
+    "prompt",
+    "Prompt",
+    "Role",
+    "focus",
+    "path",
+    "query",
+    "content",
+)
 
 
 def _format_tool_params(inp: dict[str, Any]) -> str:
     """Extract key tool input params for compact display."""
-    key_params = [
-        f"{k}={inp[k]!s}"
-        for k in ("command", "file_path", "pattern", "prompt", "path", "query", "content")
-        if k in inp
-    ]
+    key_params = [f"{k}={inp[k]!s}" for k in _TOOL_PARAM_KEYS if k in inp]
     return " ".join(key_params[:2]) if key_params else ""
 
 
 def _tool_call_summary_parts(tool_name: str, inp: dict[str, Any]) -> list[dict[str, Any]]:
     """Build structured summary parts for a tool call event."""
     parts: list[dict[str, Any]] = [{"type": "label", "text": f"[call:{tool_name}]"}]
-    _KEY_NAMES = ("command", "file_path", "pattern", "prompt", "path", "query", "content")
     count = 0
-    for k in _KEY_NAMES:
+    for k in _TOOL_PARAM_KEYS:
         if k in inp and count < 2:
             parts.append({"type": "key", "text": f" {k}="})
             parts.append({"type": "value", "text": str(inp[k])})

@@ -341,8 +341,8 @@ folder’s Markdown is not changed.
   `roles:`. Copy a list item to take that item on its own.
 - **JSONL:** Log lists one row per event, with filter chips by kind of event, such as
   text, tool calls, and tool results, and each row expands to its raw JSON. For the
-  session logs of Claude Code, Codex, Gemini CLI, and Pi, Metabrowser shows the agent in
-  the header, opens on **Session**, and adds **Charts**.
+  session logs of Antigravity, Claude Code, Codex, Gemini CLI, and Pi, Metabrowser shows
+  the agent in the header, opens on **Session**, and adds **Charts**.
   [Agent Sessions and Logs](reference-plugin-agents.md#reading-agent-logs) describes the
   session views.
 - **Event logs:** a file named `events-*.jsonl`, which a served `metab` writes about

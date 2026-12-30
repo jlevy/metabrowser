@@ -1,6 +1,7 @@
 """The shared model every provider maps its files onto.
 
-A :class:`SessionSummary` carries the same fields for Claude Code and Codex, an
+A :class:`SessionSummary` carries the same fields for Claude Code, Codex, Antigravity,
+and Gemini CLI, an
 :class:`Event` is the unit every tally counts, a :class:`DriftSummary` says what a
 provider did not recognize, and a :class:`LiveSession` is one session a liveness check
 vouched for. Each has a ``to_json`` that returns plain JSON types in a fixed key order.
@@ -46,7 +47,7 @@ class Home:
 
 @dataclass(frozen=True, slots=True)
 class SessionSummary:
-    """One session (a Claude Code transcript or a Codex thread) in the shared shape.
+    """One session (a Claude Code transcript, Codex thread, Antigravity conversation, or Gemini chat).
 
     ``records`` and ``turns`` are ``None`` until the summary pass has read the session;
     the fast pass leaves them out. ``replayed_records`` counts records copied in from

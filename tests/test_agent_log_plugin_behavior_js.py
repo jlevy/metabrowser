@@ -510,6 +510,66 @@ h4.dispose();
 if (!pagerHtml.includes('data-agents-page="previous" disabled')) {
   throw new Error(`Previous button should be disabled when total=0: ${pagerHtml}`);
 }
+
+// 4. Dynamic agentOptions facet filtering in session-list.js: shows only present agents
+//    (plus an active selected agent even at count 0) and falls back cleanly on empty facets.
+const capturedAgentGroups = [];
+let listStep = 0;
+let listHandlers = null;
+const c5 = makeNode("div");
+const mb5 = baseMb(
+  async () => {
+    listStep += 1;
+    if (listStep === 1) {
+      return {
+        now: 1000,
+        total: 3,
+        available: 3,
+        totals: { size_bytes: 300, running: 0 },
+        facets: {
+          agent: { antigravity: 2, gemini: 1 },
+          origin: { human: 3 },
+          status: { finished: 3 },
+          project: [],
+          model: [],
+        },
+        progress: { state: "idle", total: 3, summarized: 3, failed: 0, complete: true },
+        sessions: [],
+      };
+    }
+    return {
+      now: 1000,
+      total: 0,
+      available: 0,
+      totals: { size_bytes: 0, running: 0 },
+      facets: { agent: {}, origin: {}, status: {}, project: [], model: [] },
+      progress: { state: "idle", total: 0, summarized: 0, failed: 0, complete: true },
+      sessions: [],
+    };
+  },
+  (handlers) => {
+    listHandlers = handlers;
+  },
+);
+mb5.filterControls.groupHtml = (opts) => {
+  if (opts.key === "agent") {
+    capturedAgentGroups.push(opts.options.map((o) => o.value));
+  }
+  return "<div></div>";
+};
+const h5 = listMod.mountSessionList(c5, { path: "" }, mb5);
+await h5.ready;
+const afterFirstLoad = capturedAgentGroups[capturedAgentGroups.length - 1];
+if (afterFirstLoad.join(",") !== "all,antigravity,gemini") {
+  throw new Error(`unexpected facet agent chips: ${afterFirstLoad.join(",")}`);
+}
+listHandlers.onChange("agent", "antigravity");
+await new Promise((r) => realSetTimeout(r, 20));
+const afterZeroMatch = capturedAgentGroups[capturedAgentGroups.length - 1];
+if (afterZeroMatch.join(",") !== "all,antigravity") {
+  throw new Error(`selected agent must remain visible at count 0: ${afterZeroMatch.join(",")}`);
+}
+h5.dispose();
 """
     result = subprocess.run(
         ["node", "--input-type=module", "-e", script, str(REPO_ROOT)],

@@ -76,6 +76,20 @@ GEMINI_MARKERS: Final = (
     "installation_id",
 )
 
+# What Gemini CLI writes beside ``projects.json`` to distinguish ``~/.gemini`` from an
+# ordinary folder that merely contains a ``projects.json`` file. ``lexists`` is used so a
+# dangling ``tmp`` symlink still counts as a Gemini CLI home companion.
+GEMINI_PROJECT_COMPANIONS: Final = (
+    "tmp",
+    "history",
+    "antigravity",
+    "settings.json",
+    "state.json",
+    "google_accounts.json",
+    "installation_id",
+    "oauth_creds.json",
+)
+
 # The nested subdirectories that can hold an agent home, in canonical report order.
 # Multi-segment entries validate every segment as a real non-symlink directory.
 NESTED_PATHS: Final[tuple[tuple[tuple[str, ...], Agent], ...]] = (
@@ -85,9 +99,6 @@ NESTED_PATHS: Final[tuple[tuple[tuple[str, ...], Agent], ...]] = (
     (("antigravity",), "antigravity"),
     ((".gemini",), "gemini"),
 )
-
-# Kept for callers inspecting single-segment nested home names.
-NESTED: Final = ((".claude", "claude"), (".codex", "codex"), (".gemini", "gemini"))
 
 
 def is_within(path: Path, root: Path) -> bool:
@@ -142,11 +153,13 @@ def is_antigravity_home(folder: Path) -> bool:
 
 
 def is_gemini_home(folder: Path) -> bool:
-    """True when *folder* is a Gemini CLI home (``~/.gemini``), not an Antigravity home."""
+    """True when *folder* is a Gemini CLI home (``~/.gemini``), not another agent's home."""
 
-    if is_antigravity_home(folder):
+    if is_antigravity_home(folder) or is_claude_home(folder) or is_codex_home(folder):
         return False
-    if _is_real_file(folder / "projects.json"):
+    if _is_real_file(folder / "projects.json") and any(
+        os.path.lexists(folder / marker) for marker in GEMINI_PROJECT_COMPANIONS
+    ):
         return True
     return (_is_real_dir(folder / "tmp") or _is_real_dir(folder / "history")) and any(
         os.path.lexists(folder / marker) for marker in GEMINI_MARKERS

@@ -141,6 +141,31 @@ def _tool_summary(name: str, args: dict[str, object] | None) -> str:
     return name
 
 
+def _is_chat_path(path: Path, home: Home) -> bool:
+    """True only when *path* is a regular ``tmp/<slug>/chats/session-*.json`` inside *home*."""
+
+    if not (path.name.startswith("session-") and path.suffix == ".json"):
+        return False
+    chats_dir = path.parent
+    slug_dir = chats_dir.parent
+    tmp_dir = home.path / "tmp"
+    if chats_dir.name != "chats":
+        return False
+    for directory in (tmp_dir, slug_dir, chats_dir):
+        try:
+            if directory.is_symlink() or not directory.is_dir():
+                return False
+        except OSError:
+            return False
+    try:
+        if slug_dir.parent.resolve() != tmp_dir.resolve():
+            return False
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and is_within(path, home.path)
+
+
 def discover(
     home: Home, limit: int = DISCOVER_LIMIT, drift: DriftCollector | None = None
 ) -> list[SessionSummary]:
@@ -151,27 +176,35 @@ def discover(
     try:
         if tmp_dir.is_symlink() or not tmp_dir.is_dir():
             return []
-        slug_entries = sorted(os.scandir(tmp_dir), key=lambda e: e.name)
+        with os.scandir(tmp_dir) as iterator:
+            slug_entries = sorted(iterator, key=lambda e: e.name)
     except OSError:
         return []
 
     slug_to_cwd = _project_slug_map(home)
     candidates: list[tuple[float, str, Path, int]] = []
     for slug_entry in slug_entries:
-        if slug_entry.is_symlink() or not slug_entry.is_dir(follow_symlinks=False):
+        try:
+            if slug_entry.is_symlink() or not slug_entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
             continue
         chats_dir = Path(slug_entry.path) / "chats"
         try:
             if chats_dir.is_symlink() or not chats_dir.is_dir():
                 continue
-            chat_entries = list(os.scandir(chats_dir))
+            with os.scandir(chats_dir) as chat_iter:
+                chat_entries = list(chat_iter)
         except OSError:
             continue
         for chat_entry in chat_entries:
             name = chat_entry.name
             if not (name.startswith("session-") and name.endswith(".json")):
                 continue
-            if chat_entry.is_symlink() or not chat_entry.is_file(follow_symlinks=False):
+            try:
+                if chat_entry.is_symlink() or not chat_entry.is_file(follow_symlinks=False):
+                    continue
+            except OSError:
                 continue
             chat_path = Path(chat_entry.path)
             if not is_within(chat_path, home.path):
@@ -353,18 +386,12 @@ def stream_file(path: Path, session_id: str) -> Iterator[Event]:
 
 
 def stream_session(home: Home, session: SessionSummary, source: Path | None) -> Iterator[Event]:
-    """Stream events from the requested *source* or cataloged path, strictly inside *home*."""
+    """Stream events from the requested *source* or cataloged path, strictly inside ``tmp/*/chats/``."""
 
     target = source
     if target is None and session.source_paths:
         target = Path(session.source_paths[0])
-    if target is None:
-        return
-    try:
-        info = os.lstat(target)
-    except OSError:
-        return
-    if not stat.S_ISREG(info.st_mode) or not is_within(target, home.path):
+    if target is None or not _is_chat_path(target, home):
         return
     yield from stream_file(target, session.session_id)
 
@@ -423,7 +450,10 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
             if event.timestamp is not None:
                 first_ts = event.timestamp if first_ts is None else min(first_ts, event.timestamp)
                 last_ts = event.timestamp if last_ts is None else max(last_ts, event.timestamp)
-        last_error = is_error
+            if event.kind not in ("context", "metering"):
+                last_error = event.kind == "error"
+        if is_error:
+            last_error = True
 
     status: Status = "unknown" if records == 0 else ("failed" if last_error else "finished")
     updated = dataclasses.replace(
@@ -448,11 +478,25 @@ def live(home: Home, now: float) -> list[LiveSession]:
     return []
 
 
-def locate_by_path(target: Path, entries: Sequence[CatalogEntry]) -> CatalogEntry | None:
-    """Fallback lookup by chat stem when a path spelling differs."""
+def locate_by_path(
+    home: Home, target: Path, entries: Sequence[CatalogEntry]
+) -> CatalogEntry | None:
+    """Fallback lookup for a verified ``tmp/<slug>/chats/session-*.json`` chat inside *home*."""
 
+    if not _is_chat_path(target, home):
+        return None
+    try:
+        resolved_target = target.resolve()
+    except OSError:
+        return None
     stem = target.stem
     for entry in entries:
+        for raw in entry.summary.source_paths:
+            try:
+                if Path(raw).resolve() == resolved_target:
+                    return entry
+            except OSError:
+                continue
         if entry.summary.session_id == stem:
             return entry
     return None

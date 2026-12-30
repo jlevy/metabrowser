@@ -162,7 +162,7 @@ export function mountHome(container, ctx, mb) {
         return `<li class="agents-home-item">${joinGroups(mb, [
           `<span class="agents-agent">${esc(agentLabel(home.agent))}</span>`,
           where ? `<span class="agents-home-path">${where}</span>` : "",
-          `<span class="agents-muted">${counts}${home.discover_limit_reached ? " (the newest threads only)" : ""}</span>`,
+          `<span class="agents-muted">${counts}${home.discover_limit_reached ? " (the newest sessions only)" : ""}</span>`,
         ])}</li>`;
       })
       .join("");

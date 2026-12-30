@@ -38,7 +38,6 @@ from .model import (
     LiveSession,
     SessionSummary,
     Status,
-    merge_drift,
     parse_timestamp,
 )
 from .readers import (
@@ -126,7 +125,6 @@ _SUMMARY_COLUMNS: Final = (
     "workspace_uris",
     "parent_conversation_id",
     "nesting_depth",
-    "killed",
 )
 _FREE_TEXT_COLUMNS: Final = frozenset({"title", "preview", "workspace_uris"})
 
@@ -144,15 +142,20 @@ def _is_safe_id(value: str) -> bool:
 
 
 def _select_list(columns: Iterable[str]) -> str:
-    """*columns* as a SQL SELECT list with free-text columns bounded via ``octet_length``."""
+    """*columns* as a SQL SELECT list with every column bounded via ``octet_length``."""
 
-    return ", ".join(
-        f"CASE WHEN octet_length({c}) <= {SQLITE_VALUE_MAX_BYTES} "
-        f"THEN substr({c}, 1, {TITLE_READ_CHARS}) ELSE NULL END"
-        if c in _FREE_TEXT_COLUMNS
-        else c
-        for c in columns
-    )
+    parts: list[str] = []
+    for c in columns:
+        if c in _FREE_TEXT_COLUMNS:
+            parts.append(
+                f"CASE WHEN octet_length({c}) <= {SQLITE_VALUE_MAX_BYTES} "
+                f"THEN substr({c}, 1, {TITLE_READ_CHARS}) ELSE NULL END"
+            )
+        else:
+            parts.append(
+                f"CASE WHEN octet_length({c}) <= {SQLITE_VALUE_MAX_BYTES} THEN {c} ELSE NULL END"
+            )
+    return ", ".join(parts)
 
 
 def _query(
@@ -251,7 +254,7 @@ def discover(
                 SUMMARIES_REQUIRED,
                 drift,
             )
-            if actual is None:
+            if actual is None or not actual >= SUMMARIES_REQUIRED:
                 return []
             wanted = [c for c in _SUMMARY_COLUMNS if c in actual]
             order = "last_modified_time" if "last_modified_time" in actual else "rowid"
@@ -319,12 +322,16 @@ def _discover_brain(home: Home, limit: int) -> list[SessionSummary]:
     try:
         if brain.is_symlink() or not brain.is_dir():
             return []
-        entries = sorted(os.scandir(brain), key=lambda e: e.name)
+        with os.scandir(brain) as iterator:
+            entries = sorted(iterator, key=lambda e: e.name)
     except OSError:
         return []
     found: list[tuple[float, str, Path, int]] = []
     for entry in entries:
-        if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+        try:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
             continue
         cid = entry.name
         transcript, size_bytes, mtime = _transcript_path(home, cid)
@@ -536,12 +543,12 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
 
 
 def stream_session(home: Home, session: SessionSummary, source: Path | None) -> Iterator[Event]:
-    """Stream events from the requested *source* or cataloged path, strictly inside *home*."""
+    """Stream events from the requested *source* or cataloged path, strictly inside ``brain/``."""
 
     target = source
     if target is None and session.source_paths:
         target = Path(session.source_paths[0])
-    if target is None:
+    if target is None or conversation_id_from_path(target) is None:
         return
     try:
         info = os.lstat(target)
@@ -550,30 +557,6 @@ def stream_session(home: Home, session: SessionSummary, source: Path | None) -> 
     if not stat.S_ISREG(info.st_mode) or not is_within(target, home.path):
         return
     yield from stream_file(target, session.session_id)
-
-
-def schema_drift(home: Home) -> DriftSummary:
-    """Check ``conversation_summaries.db`` columns once without scanning rows."""
-
-    drift = DriftCollector()
-    db_path = _summaries_db(home)
-    if db_path is None:
-        return drift.freeze()
-    conn = open_readonly(db_path, drift)
-    if conn is None:
-        return drift.freeze()
-    try:
-        check_table(
-            conn,
-            "summaries",
-            "conversation_summaries",
-            SUMMARIES_EXPECTED,
-            SUMMARIES_REQUIRED,
-            drift,
-        )
-    finally:
-        conn.close()
-    return drift.freeze()
 
 
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
@@ -589,7 +572,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
             status="unknown",
             family_versions=dict(FAMILY_VERSIONS),
         )
-        return updated, merge_drift([drift.freeze(), schema_drift(home)])
+        return updated, drift.freeze()
     try:
         info = os.lstat(source)
     except OSError:
@@ -605,8 +588,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     first_ts = session.started_at
     last_ts = session.ended_at
     title = session.title
-    last_status: str | None = None
-    last_raw_type: str | None = None
+    last_substantive_failed = False
     for line_no, record in reader:
         if record is None:
             drift.unknown("invalid-json")
@@ -626,15 +608,17 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
             if event.timestamp is not None:
                 first_ts = event.timestamp if first_ts is None else min(first_ts, event.timestamp)
                 last_ts = event.timestamp if last_ts is None else max(last_ts, event.timestamp)
-        last_status = step_status
-        last_raw_type = raw_type
+            if event.kind not in ("context", "metering"):
+                last_substantive_failed = event.kind == "error"
+        if step_status == "ERROR" or raw_type == "ERROR_MESSAGE":
+            last_substantive_failed = True
     if reader.truncated:
         drift.truncated = True
 
     status: Status
     if records == 0:
         status = "unknown"
-    elif last_status == "ERROR" or last_raw_type == "ERROR_MESSAGE":
+    elif last_substantive_failed:
         status = "failed"
     else:
         status = "finished"
@@ -651,7 +635,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         status=status,
         family_versions=dict(FAMILY_VERSIONS),
     )
-    return updated, merge_drift([drift.freeze(), schema_drift(home)])
+    return updated, drift.freeze()
 
 
 def _is_flock_held(path: Path) -> tuple[bool, float | None]:
@@ -725,7 +709,7 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
                     SUMMARIES_REQUIRED,
                     drift if drift is not None else DriftCollector(),
                 )
-                if actual is not None:
+                if actual is not None and actual >= SUMMARIES_REQUIRED:
                     wanted = [
                         c
                         for c in ("conversation_id", "title", "preview", "workspace_uris")
@@ -785,9 +769,13 @@ def conversation_id_from_path(target: Path) -> str | None:
     return None
 
 
-def locate_by_path(target: Path, entries: Sequence[CatalogEntry]) -> CatalogEntry | None:
-    """Match either ``transcript.jsonl`` or ``transcript_full.jsonl`` to its catalog entry."""
+def locate_by_path(
+    home: Home, target: Path, entries: Sequence[CatalogEntry]
+) -> CatalogEntry | None:
+    """Match either ``transcript.jsonl`` or ``transcript_full.jsonl`` inside *home*."""
 
+    if not is_within(target, home.path):
+        return None
     cid = conversation_id_from_path(target)
     if cid is None:
         return None

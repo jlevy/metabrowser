@@ -102,6 +102,8 @@ def session_key(summary: SessionSummary, home: Path) -> str:
             list(summary.child_ids),
             summary.title,
             summary.origin,
+            summary.cwd,
+            summary.git_branch,
             list(summary.models),
             sorted(families.items()),
         ],

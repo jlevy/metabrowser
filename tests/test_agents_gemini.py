@@ -111,6 +111,20 @@ def test_project_dot_gemini_and_symlinked_homes_are_ignored(tmp_path: Path) -> N
     assert homes.homes_in(project) == ()
     assert not homes.holds_homes(project)
 
+    # A bare `projects.json` alone must NOT hijack a folder as a Gemini CLI home,
+    # and a Claude Code home that also has `tmp/` must not double-register as Gemini CLI.
+    bare_projects = tmp_path / "plain-projects"
+    bare_projects.mkdir()
+    (bare_projects / "projects.json").write_text('{"projects":{}}', encoding="utf-8")
+    assert not homes.is_gemini_home(bare_projects)
+    assert not homes.holds_homes(bare_projects)
+
+    claude_with_tmp = tmp_path / "claude-with-tmp"
+    (claude_with_tmp / "projects").mkdir(parents=True)
+    (claude_with_tmp / "tmp").mkdir()
+    (claude_with_tmp / "settings.json").write_text("{}", encoding="utf-8")
+    assert [h.agent for h in homes.homes_in(claude_with_tmp)] == ["claude"]
+
     real = syn.build_gemini(tmp_path / "real")
     linked = tmp_path / "linked"
     linked.mkdir()
@@ -285,9 +299,35 @@ def test_antigravity_adapter_detection_and_parsing(tmp_path: Path) -> None:
     parser = adapters.AntigravityLogParser()
     parsed = [ev for line in lines for ev in parser.parse_line(line)]
     assert any(ev.kind == "thinking" for ev in parsed)
-    assert any(ev.kind == "tool_call" and "[call:read_file]" in ev.summary for ev in parsed)
+    assert any(
+        ev.kind == "tool_call"
+        and "[call:read_file]" in ev.summary
+        and "Path=/work/delta/auth.py" in ev.summary
+        for ev in parsed
+    )
+    assert any(
+        ev.kind == "tool_call"
+        and "[call:invoke_subagent]" in ev.summary
+        and "Role=Security Reviewer" in ev.summary
+        for ev in parsed
+    )
     assert any(ev.kind == "usage" and "in=120" in ev.summary for ev in parsed)
     assert any(ev.kind == "tool_result" for ev in parsed)
+    # Boolean token values must not format as True/False in usage summaries.
+    bool_events = parser.parse_line(
+        json.dumps(
+            {
+                "step_index": 9,
+                "type": "PLANNER_RESPONSE",
+                "source": "MODEL",
+                "status": "DONE",
+                "input_tokens": True,
+                "output_tokens": False,
+                "content": "ok",
+            }
+        )
+    )
+    assert all(ev.kind != "usage" for ev in bool_events)
 
 
 # -- Unified routes & secret non-leakage --------------------------------------------------
@@ -333,3 +373,100 @@ def test_providers_registry_and_routes_never_leak_secrets(
     assert "ag-secret-csrf-" not in blob
     assert "ya29.gemini-secret-token-" not in blob
     assert str(served_gemini.root) not in blob
+
+
+def test_hostile_session_id_cannot_bind_oauth_creds_and_projects_json_updates_invalidate_cache(
+    served_gemini: syn.SyntheticGeminiHomes,
+) -> None:
+    # A crafted chat claiming sessionId="oauth_creds" must never allow path=.gemini/oauth_creds.json
+    # to resolve or stream via locate_by_path / stream_session.
+    hostile = served_gemini.gemini.path / "tmp" / "proj-zeta" / "chats" / "session-hostile.json"
+    hostile.write_text(
+        json.dumps(
+            {
+                "sessionId": "oauth_creds",
+                "startTime": syn.iso(syn.T0 + 700),
+                "lastUpdated": syn.iso(syn.T0 + 705),
+                "messages": [{"type": "user", "content": "hi"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        _call(routes.session_handler, path=".gemini/oauth_creds.json", sync=1, now=syn.NOW)[0]
+        == 404
+    )
+    assert (
+        _call(routes.records_handler, path=".gemini/oauth_creds.json", sync=1, now=syn.NOW)[0]
+        == 404
+    )
+
+    # Updating projects.json without touching session-*.json must invalidate the cached cwd.
+    before = _ok(routes.session_handler, agent="gemini", id=syn.G1)
+    assert before["session"]["project"] == "/work/zeta"  # pyright: ignore[reportIndexIssue]
+    (served_gemini.gemini.path / "projects.json").write_text(
+        json.dumps({"projects": {"/work/zeta-renamed": "proj-zeta"}}), encoding="utf-8"
+    )
+    after = _ok(routes.session_handler, agent="gemini", id=syn.G1)
+    assert after["session"]["project"] == "/work/zeta-renamed"  # pyright: ignore[reportIndexIssue]
+
+
+def test_antigravity_oversized_id_column_single_schema_drift_and_trailing_context_status(
+    served_gemini: syn.SyntheticGeminiHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Adding one unexpected column to conversation_summaries must report count == 1 (not N+1),
+    # and an oversized conversation_id in one row must not abort discovery of valid rows.
+    monkeypatch.setattr(readers, "SQLITE_VALUE_MAX_BYTES", 2048)
+    monkeypatch.setattr(antigravity, "SQLITE_VALUE_MAX_BYTES", 2048)
+    with closing(
+        sqlite3.connect(served_gemini.antigravity.path / "conversation_summaries.db")
+    ) as conn:
+        conn.execute("ALTER TABLE conversation_summaries ADD COLUMN zz_future TEXT")
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, last_modified_time, "
+            "workspace_uris) VALUES (?, 'huge-id', '2027-01-14 09:30:00+00:00', '[]')",
+            ("z" * 4096,),
+        )
+        conn.commit()
+    cat = _ok(routes.catalog_handler, folder=".gemini/antigravity")
+    drift = cat["drift"]
+    assert isinstance(drift, dict)
+    assert drift["unexpected_columns"] == {"summaries.conversation_summaries.zz_future": 1}  # pyright: ignore[reportUnknownMemberType]
+    assert drift["read_errors"] == {}  # pyright: ignore[reportUnknownMemberType]
+    assert cat["totals"]["sessions"] == 3  # pyright: ignore[reportIndexIssue]
+
+    # Trailing CHECKPOINT / SYSTEM_MESSAGE after an error keeps status == "failed".
+    ag3_log = (
+        served_gemini.antigravity.path
+        / "brain"
+        / syn.AG3
+        / ".system_generated"
+        / "logs"
+        / "transcript.jsonl"
+    )
+    with ag3_log.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "step_index": 2,
+                    "type": "CHECKPOINT",
+                    "source": "SYSTEM",
+                    "status": "DONE",
+                    "created_at": syn.iso(syn.T0 + 215),
+                    "content": "saved after failure",
+                }
+            )
+            + "\n"
+        )
+    ag3_detail = _ok(routes.session_handler, agent="antigravity", id=syn.AG3)
+    assert ag3_detail["session"]["status"] == "failed"  # pyright: ignore[reportIndexIssue]
+
+
+def test_mcp_tool_family_single_underscore_is_scoped_to_gemini_family() -> None:
+    from metabrowser.builtin_plugins.agents import kinds
+
+    assert kinds.tool_family("claude", "mcp_list_resources") == ("other", "mcp_list_resources")
+    assert kinds.tool_family("codex", "mcp_auth") == ("other", "mcp_auth")
+    assert kinds.tool_family("antigravity", "mcp_status") == ("other", "mcp_status")
+    assert kinds.tool_family("antigravity", "mcp_docs_search") == ("mcp", "mcp:docs.search")
+    assert kinds.tool_family("gemini", "mcp_git_status") == ("mcp", "mcp:git.status")

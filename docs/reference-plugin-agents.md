@@ -1,21 +1,22 @@
 # Agent Sessions and Logs
 
 Metabrowser reads local session records and transcripts to show what a coding agent did.
-The session catalog summarizes runs across Claude Code and Codex homes.
-Open a session’s transcript to inspect its events, tool calls, and errors.
+The session catalog summarizes runs across Claude Code, Codex, Antigravity, and Gemini
+CLI homes. Open a session’s transcript to inspect its events, tool calls, and errors.
 The [Agent Session Interface](project/architecture/arch-plugin-agents.md) describes the
 shared views.
 
 ## Browsing Agent History
 
 The built-in [Agent Session Browser](plugin-sdk-reference.md#built-in-agent-support)
-browses the sessions in a Claude Code or Codex home read-only.
-A home is `~/.claude` or `~/.codex`, and serving a folder that holds either, such as
-`~`, reaches both:
+browses the sessions in a Claude Code, Codex, Antigravity, or Gemini CLI home read-only.
+A home is `~/.claude`, `~/.codex`, `~/.gemini/antigravity`, or `~/.gemini`, and serving
+a folder that holds any of them, such as `~`, reaches all of them:
 
 ```shell
 metab ~/.claude
 metab ~/.codex
+metab ~/.gemini
 metab ~
 ```
 
@@ -30,6 +31,7 @@ beside it. Any other folder keeps its Overview.
   Claude Code sessions qualify while their registered process is alive.
   Codex threads qualify when the desktop records a fresh active turn or when the thread
   was updated in the last two minutes.
+  Antigravity conversations qualify while an active process holds their presence lock.
   **Latest sessions** shows the latest eight sessions by recorded activity and can
   include sessions from the live list.
   On first load the plugin discovers sessions, then reads local records to fill in
@@ -81,16 +83,21 @@ Everything is read from the machine’s own files and stays there.
 
 Coding-agent session logs are JSONL files, and Metabrowser opens them as timelines.
 
-- **Recognized agents:** the session logs of Claude Code, Codex, Gemini CLI, and Pi open
-  with four views: **Session**, described above, which shows the Log for a log that is
-  in no Claude Code or Codex home; **Log**, a timeline of messages, tool calls, and
+- **Recognized agents:** the session logs of Antigravity, Claude Code, Codex, Gemini
+  CLI, and Pi open with four views: **Session**, described above, which shows the Log
+  for a log that is in no agent home; **Log**, a timeline of messages, tool calls, and
   results with filter chips; **Charts**, the session’s events by kind over time; and
   **Raw JSON**. The header names the agent and the run’s state.
+  - **Antigravity:** the JSONL transcripts under
+    `~/.gemini/antigravity/brain/<id>/.system_generated/logs/`.
   - **Claude Code:** both the session transcripts under `~/.claude/projects` and the
     JSON stream a non-interactive run writes.
   - **Codex:** both the rollout files under `~/.codex/sessions` and the JSON stream of
     `codex exec`. Rollouts Codex has compressed with zstd open on their own Session and
     Log views, from Codex’s history store.
+  - **Gemini CLI:** single-document JSON chats under
+    `~/.gemini/tmp/<project>/chats/session-*.json` open on Session and Log views, and
+    `gemini --output-format stream-json` logs open as agent logs.
 - **Other JSONL:** any other `.jsonl` file opens with Log and Raw JSON.
 - **While the agent runs:** a log under a `.logs` or `.state` folder that is being
   written tails in the Log view as events arrive

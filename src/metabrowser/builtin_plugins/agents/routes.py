@@ -725,7 +725,7 @@ def _locate(request: Request, *, include_live: bool = True) -> _Located:
             locator = PROVIDERS[snap.home.agent].locate_by_path
             if locator is None:
                 continue
-            matched = locator(target, snap.entries)
+            matched = locator(snap.home, target, snap.entries)
             if matched is not None:
                 return replace(_located(scope, snap, matched), source=target)
         raise _not_found(scope, "No session in the catalog has that file", "path")

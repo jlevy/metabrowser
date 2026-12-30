@@ -41,7 +41,9 @@ class Provider:
     summarize: Callable[[Home, SessionSummary], tuple[SessionSummary, DriftSummary]]
     stream: Callable[[Home, SessionSummary, Path | None], Iterator[Event]]
     live: Callable[[Home, float, PidProbe], list[LiveSession]]
-    locate_by_path: Callable[[Path, Sequence[CatalogEntry]], CatalogEntry | None] | None = None
+    locate_by_path: Callable[[Home, Path, Sequence[CatalogEntry]], CatalogEntry | None] | None = (
+        None
+    )
     discover_limit: Callable[[], int] | None = None
     extra_key_files: Callable[[Path], Iterable[Path]] | None = None
 
@@ -68,7 +70,17 @@ def _claude_stream(home: Home, session: SessionSummary, source: Path | None) -> 
     )
 
 
-def _claude_locate(target: Path, entries: Sequence[CatalogEntry]) -> CatalogEntry | None:
+def _claude_locate(
+    home: Home, target: Path, entries: Sequence[CatalogEntry]
+) -> CatalogEntry | None:
+    if not target.name.endswith((".jsonl", ".jsonl.zst")) or not is_within(target, home.path):
+        return None
+    try:
+        rel = target.resolve().relative_to(home.path.resolve())
+    except (OSError, ValueError):
+        return None
+    if not rel.parts or rel.parts[0] != "projects":
+        return None
     stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
     for entry in entries:
         if entry.summary.session_id == stem:
@@ -87,7 +99,9 @@ def _codex_stream(home: Home, session: SessionSummary, _source: Path | None) -> 
     return codex.stream_paths(home, session.session_id, session.source_paths)
 
 
-def _codex_locate(target: Path, entries: Sequence[CatalogEntry]) -> CatalogEntry | None:
+def _codex_locate(home: Home, target: Path, entries: Sequence[CatalogEntry]) -> CatalogEntry | None:
+    if not is_within(target, home.path):
+        return None
     thread = codex.rollout_thread_id(target.name)
     if thread is None:
         return None
