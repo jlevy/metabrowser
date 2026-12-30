@@ -8,6 +8,7 @@ const MAX_UNICODE_CODE_POINT = 0x10ffff;
 const MIN_UNICODE_SURROGATE = 0xd800;
 const MAX_UNICODE_SURROGATE = 0xdfff;
 const MAX_INLINE_DELIMITER_PASSES = 5;
+const MAX_DISPLAY_MATH_SCAN_PASSES = 6;
 
 /**
  * Convert Obsidian wiki syntax to inert, sanitizable metadata before Markdown rendering.
@@ -61,6 +62,7 @@ export function preprocessObsidianWiki(source, options = {}) {
   const outputBudget = createOutputBudget(source);
   const literal = markdownLiteralMask(source, bodyStart);
   metrics.literalMaskCodeUnitsVisited = literal.codeUnitsVisited;
+  metrics.mathScanSteps += literal.mathScanSteps;
   const lines = createLineCursor(source, metrics, bodyStart);
   let current = lines.next();
   let next = lines.next();
@@ -78,11 +80,12 @@ export function preprocessObsidianWiki(source, options = {}) {
       ) {
         fence = null;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing line: leave verbatim (checked before
+      // `fenceRun` to match KPress registering display math ahead of fences, so
+      // LaTeX `~~~` spacing inside an equation never latches an unclosed fence).
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
-    } else if (current.start < mathEnd) {
-      // Display-math continuation/closing line: leave verbatim so delimiters over
-      // `---`/`===` never parse as setext headings and no wiki spans enter LaTeX.
     } else {
       const firstNonSpace = line.search(/\S/);
       const lineMasked = firstNonSpace !== -1 && literal.mask[current.start + firstNonSpace];
@@ -362,10 +365,10 @@ function selectHeadingSection(source, target, metrics) {
       ) {
         fence = null;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing lines cannot open fences or form setext headings.
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
-    } else if (current.start < mathEnd) {
-      // Display-math continuation/closing lines cannot form setext headings.
     } else {
       const openedMathEnd = findDisplayMathBlockEnd(source, current, line, mathFailUntil, metrics);
       if (openedMathEnd !== -1) {
@@ -428,40 +431,31 @@ function selectNamedBlock(source, target, metrics) {
         fence = null;
         blockStart = current.end;
       }
+    } else if (current.start < mathEnd) {
+      // Display-math continuation/closing lines cannot open fences, declare block IDs,
+      // or reset `blockStart` via setext headings.
     } else if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
       blockStart = current.end;
     } else if (!line.trim()) {
       blockStart = current.end;
     } else {
-      let inMath = current.start < mathEnd;
-      if (!inMath) {
-        const openedMathEnd = findDisplayMathBlockEnd(
-          source,
-          current,
-          line,
-          mathFailUntil,
-          metrics,
-        );
-        if (openedMathEnd !== -1) {
-          mathEnd = openedMathEnd;
-          inMath = true;
+      const openedMathEnd = findDisplayMathBlockEnd(source, current, line, mathFailUntil, metrics);
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+      } else {
+        const block = findNamedBlock(line);
+        if (block?.id === target) {
+          return selected(
+            `${source.slice(blockStart, current.start)}${line.slice(0, block.start).trimEnd()}${lineEnding}`,
+            "block",
+            metrics,
+          );
         }
-      }
-      const block = findNamedBlock(line);
-      if (block?.id === target) {
-        return selected(
-          `${source.slice(blockStart, current.start)}${line.slice(0, block.start).trimEnd()}${lineEnding}`,
-          "block",
-          metrics,
-        );
-      }
-      const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
-      if (
-        !inMath &&
-        (findMarkdownHeading(line, nextLine) || /^ {0,3}(?:=+|-+)[\t ]*$/.test(line))
-      ) {
-        blockStart = current.end;
+        const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
+        if (findMarkdownHeading(line, nextLine) || /^ {0,3}(?:=+|-+)[\t ]*$/.test(line)) {
+          blockStart = current.end;
+        }
       }
     }
     current = next;
@@ -495,6 +489,7 @@ function createWorkMetrics() {
     inlineCursorSteps: 0,
     literalMaskCodeUnitsVisited: 0,
     lineCodeUnitsVisited: 0,
+    mathScanSteps: 0,
     triggerCodeUnitsVisited: 0,
   };
 }
@@ -600,6 +595,7 @@ function assertLinearWork(metrics, inputLength) {
     metrics.delimiterSteps > MAX_INLINE_DELIMITER_PASSES * inputLength ||
     metrics.literalMaskCodeUnitsVisited > 6 * inputLength ||
     metrics.lineCodeUnitsVisited > inputLength ||
+    metrics.mathScanSteps > MAX_DISPLAY_MATH_SCAN_PASSES * inputLength ||
     metrics.triggerCodeUnitsVisited > inputLength
   ) {
     throw new Error("Markdown preprocessing exceeded its linear-work invariant");
@@ -632,6 +628,7 @@ function frozenMetrics(metrics) {
     inlineCursorSteps: metrics.inlineCursorSteps,
     literalMaskCodeUnitsVisited: metrics.literalMaskCodeUnitsVisited,
     lineCodeUnitsVisited: metrics.lineCodeUnitsVisited,
+    mathScanSteps: metrics.mathScanSteps,
     triggerCodeUnitsVisited: metrics.triggerCodeUnitsVisited,
   });
 }
@@ -1002,6 +999,10 @@ export function markdownLiteralMask(source, from = 0) {
   let codeUnitsVisited = 0;
   let offset = from;
   let fence = null;
+  let mathEnd = -1;
+  /** @type {Map<string, number>} */
+  const mathFailUntil = new Map();
+  const mathMetrics = createWorkMetrics();
   let inComment = false;
   let rawLiteralElement = "";
   let rawBlockUntilBlank = false;
@@ -1038,6 +1039,10 @@ export function markdownLiteralMask(source, from = 0) {
       ) {
         fence = null;
       }
+      continue;
+    }
+    if (start < mathEnd) {
+      blockBoundaries.push(start, offset);
       continue;
     }
     if (!inComment && (line.trim() === "" || /^ {0,3}#{1,6}(?:[\t ]|$)/.test(line))) {
@@ -1082,6 +1087,20 @@ export function markdownLiteralMask(source, from = 0) {
       mask.fill(1, start, offset);
       blockBoundaries.push(start, offset);
       continue;
+    }
+    if (!inComment) {
+      const openedMathEnd = findDisplayMathBlockEnd(
+        source,
+        { contentEnd, end: offset, start },
+        line,
+        mathFailUntil,
+        mathMetrics,
+      );
+      if (openedMathEnd !== -1) {
+        mathEnd = openedMathEnd;
+        blockBoundaries.push(start, offset);
+        continue;
+      }
     }
     if (fenceRun) {
       fence = { character: fenceRun[0], length: fenceRun.length };
@@ -1162,7 +1181,7 @@ export function markdownLiteralMask(source, from = 0) {
       index = end;
     }
   }
-  return Object.freeze({ codeUnitsVisited, mask });
+  return Object.freeze({ codeUnitsVisited, mask, mathScanSteps: mathMetrics.mathScanSteps });
 }
 
 /** @param {string} source */
@@ -1225,16 +1244,16 @@ function findDisplayMathBlockEnd(source, current, line, failUntil, metrics) {
     const lineStart = cursor;
     while (cursor < source.length && source[cursor] !== "\n" && source[cursor] !== "\r") {
       cursor += 1;
-      metrics.delimiterSteps += 1;
+      metrics.mathScanSteps += 1;
     }
     const contentEnd = cursor;
     if (cursor < source.length) {
       const first = source[cursor];
       cursor += 1;
-      metrics.delimiterSteps += 1;
+      metrics.mathScanSteps += 1;
       if (first === "\r" && source[cursor] === "\n") {
         cursor += 1;
-        metrics.delimiterSteps += 1;
+        metrics.mathScanSteps += 1;
       }
     }
     const nextLine = source.slice(lineStart, contentEnd);
@@ -1245,7 +1264,7 @@ function findDisplayMathBlockEnd(source, current, line, failUntil, metrics) {
     }
     if (
       trimmedEnd.endsWith(closer) &&
-      !isEscaped(trimmedEnd, trimmedEnd.length - closer.length, metrics)
+      !isEscapedMath(trimmedEnd, trimmedEnd.length - closer.length, metrics)
     ) {
       const prefix = trimmedEnd.slice(0, trimmedEnd.length - closer.length);
       return bodyNonEmpty || prefix.trim().length > 0 ? cursor : -1;
@@ -1266,13 +1285,23 @@ function findUnescapedDelimiter(text, delimiter, metrics) {
     if (found === -1) {
       return -1;
     }
-    metrics.delimiterSteps += 1;
-    if (!isEscaped(text, found, metrics)) {
+    metrics.mathScanSteps += 1;
+    if (!isEscapedMath(text, found, metrics)) {
       return found;
     }
     cursor = found + 1;
   }
   return -1;
+}
+
+/** @param {string} source @param {number} index @param {ReturnType<typeof createWorkMetrics>} metrics */
+function isEscapedMath(source, index, metrics) {
+  let escapes = 0;
+  for (let probe = index - 1; probe >= 0 && source[probe] === "\\"; probe -= 1) {
+    metrics.mathScanSteps += 1;
+    escapes += 1;
+  }
+  return escapes % 2 === 1;
 }
 
 /** @param {string} source @param {number} index @param {ReturnType<typeof createWorkMetrics>} metrics */

@@ -520,6 +520,53 @@ function check(name, condition, detail = "failed") {
     unclosedLatexWork <= adversarialUnclosedLatex.length * 14,
     `${unclosedLatexWork}/${adversarialUnclosedLatex.length}`,
   );
+  // C1 regression: unclosed display-math openers combined with dense inline escapes/links
+  // must stay inside their own linear-work budget and never trip assertLinearWork.
+  const combinedMathAndInline = `\\[\n$$\n${"\\[[a](b)[[c".repeat(100)}\n`;
+  const combinedResult = module.preprocessObsidianWiki(combinedMathAndInline);
+  check(
+    "unclosed display-math openers plus dense inline delimiters stay within linear work",
+    combinedResult.complete === true &&
+      combinedResult.metrics.mathScanSteps <= combinedMathAndInline.length * 6,
+    JSON.stringify(combinedResult.metrics),
+  );
+  // C2 regression: superscripts inside closed display math are not Obsidian block IDs,
+  // while a standalone ^id on the line after the closing delimiter still selects the block.
+  const mathSuperscriptDoc = "\\[\nx ^2\n\\]\n\nReal paragraph ^2\n";
+  const selectedAfterMath = module.selectTransclusionSource(mathSuperscriptDoc, "obsidian-block-2");
+  check(
+    "selectTransclusionSource ignores ^id superscripts inside display math",
+    selectedAfterMath.status === "selected" && selectedAfterMath.source === "Real paragraph\n",
+    JSON.stringify(selectedAfterMath),
+  );
+  const mathTrailingBlockDoc = "\\[\nx^2\n\\]\n^eq1\n";
+  const selectedMathBlock = module.selectTransclusionSource(
+    mathTrailingBlockDoc,
+    "obsidian-block-eq1",
+  );
+  check(
+    "a standalone ^id after a display-math block still selects the full block",
+    selectedMathBlock.status === "selected" && selectedMathBlock.source === "\\[\nx^2\n\\]\n\n",
+    JSON.stringify(selectedMathBlock),
+  );
+  // C3 regression: LaTeX ~~~ spacing inside display math must not open a tilde fence.
+  const tildeInMathDoc = "\\[\na = b\n~~~\nc = d\n\\]\n\n# Heading After\n\n[[Wiki Link]]\n";
+  const tildeInMath = module.preprocessObsidianWiki(tildeInMathDoc);
+  check(
+    "tilde lines inside display math do not latch an unclosed fence",
+    tildeInMath.source.includes('id="obsidian-heading-Heading After"') &&
+      tildeInMath.targetCount === 1,
+    tildeInMath.source,
+  );
+  const tildeSection = module.selectTransclusionSource(
+    "## First\n\n\\[\na = b\n~~~\nc = d\n\\]\n\n## Second\n\nBody.\n",
+    "obsidian-heading-First",
+  );
+  check(
+    "selectTransclusionSource stops at the next sibling heading after ~~~ inside display math",
+    tildeSection.status === "selected" && !tildeSection.source.includes("## Second"),
+    JSON.stringify(tildeSection),
+  );
 
   if (failures.length) {
     console.error(`markdown wiki parser FAILURES:\n- ${failures.join("\n- ")}`);
