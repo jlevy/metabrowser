@@ -1206,7 +1206,8 @@ function testBfcacheSingleSuspendAncestorDirtyAndWeightCache() {
   assert.equal(store.markFilesDirty([""]), 1);
   assert.equal(e1.validator.rerenderRequired, true);
 
-  // C7: measureWeight caches domNodes and avoids full-DOM walks on unchanged static suspend
+  // C1: suspendEntry() unconditionally refreshes composite weight so unannounced async
+  // DOM growth and canvas teardown are always measured before caps and enforceBudgets().
   const cStatic = previewPane.claim("file", { folder: false, path: "static.txt" });
   const sStatic = store.stage({
     key: "file:fs:static.txt",
@@ -1223,26 +1224,15 @@ function testBfcacheSingleSuspendAncestorDirtyAndWeightCache() {
   };
   const eStatic = store.commit(sStatic, {});
   assert.equal(eStatic.weight.domNodes, 12);
+  // Mutate DOM without calling updateEntryMeta(), then suspend.
+  populateDomNodes(sStatic.host, 5);
   tagCallsStatic.length = 0;
 
   store.suspendActive("leave-static");
-  assert.deepEqual(
-    tagCallsStatic,
-    [],
-    "unchanged static surface performs 0 getElementsByTagName scans on suspend",
-  );
-
-  // When updateEntryMeta marks weightDirty, DOM is re-measured on next suspend
-  const cStatic2 = previewPane.claim("file", { folder: false, path: "static.txt" });
-  store.resume("file:fs:static.txt", { claim: cStatic2 });
-  populateDomNodes(sStatic.host, 5);
-  store.updateEntryMeta(sStatic.host, { deltaRawPayloadBytes: 64 });
-  tagCallsStatic.length = 0;
-  store.suspendActive("leave-dirty");
+  assert.ok(tagCallsStatic.includes("*"), "suspendEntry unconditionally measures full DOM weight");
   assert.equal(eStatic.weight.domNodes, 17);
-  assert.ok(tagCallsStatic.includes("*"));
 
-  // Canvas surface scans ONLY "canvas" (not "*" or "img") on suspend and catches zeroCanvas()
+  // Canvas surface still refreshes backing bytes and catches zeroCanvas() on suspend.
   const cCanvas = previewPane.claim("file", { folder: true, path: "tree" });
   const sCanvas = store.stage({
     key: "file:fs:tree",
@@ -1271,7 +1261,7 @@ function testBfcacheSingleSuspendAncestorDirtyAndWeightCache() {
   assert.equal(eCanvas.weight.backingBytes, 50 * 50 * 4);
   tagCallsCanvas.length = 0;
   store.suspendActive("leave-canvas");
-  assert.deepEqual(tagCallsCanvas, ["canvas"], "canvas surface scans only canvas on suspend");
+  assert.ok(tagCallsCanvas.includes("canvas"), "canvas surface scans canvas backing on suspend");
   assert.equal(eCanvas.weight.backingBytes, 0);
 
   return { ok: true };
@@ -1404,6 +1394,232 @@ function testCompositeWeightTrimInSuspendAndBudgets() {
   return { ok: true, pullATrimCalls, pullBTrimCalls, buggyTrimCalls };
 }
 
+function testTrimThrowSafetyReentrancyAndUnannouncedGrowth() {
+  // B1a: trim() throwing after removing DOM nodes still refreshes weight & updates
+  // Step 2b totals so Step 2c does NOT evict a healthy neighbor entry.
+  {
+    const { pane, SurfaceStore, NavigationRoute } = createHarness();
+    const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+    const disposeErrors = [];
+    const disposedKeys = [];
+    const store = SurfaceStore.create({
+      pane,
+      previewPane,
+      onDisposeError: (err) => disposeErrors.push(String(err)),
+      budgets: {
+        maxConnectedSurfaces: 4,
+        maxConnectedDomNodes: 200,
+        maxRetainedSurfaces: 6,
+        maxRetainedDomNodes: 100,
+        maxRetainedRawBytes: 10_000,
+        maxRetainedBackingBytes: 10_000,
+        maxSingleSurfaceDomNodes: 80,
+        maxSingleSurfaceRawBytes: 5000,
+      },
+    });
+
+    const cThrow = previewPane.claim("pull-request");
+    const sThrow = store.stage({
+      key: "pull:10",
+      tab: "pulls",
+      kind: "pull-request",
+      claim: cThrow,
+    });
+    const header10 = new FakeElement("div");
+    populateDomNodes(header10, 14); // 15 nodes
+    const diff10 = new FakeElement("div");
+    populateDomNodes(diff10, 44); // 45 nodes -> total 60
+    sThrow.host.appendChild(header10);
+    sThrow.host.appendChild(diff10);
+    const entryThrow = store.commit(sThrow, {
+      lifecycle: {
+        trim: () => {
+          if (diff10.parentElement) {
+            diff10.remove();
+          }
+          throw new Error("trim failed after removing diff");
+        },
+        dispose: () => disposedKeys.push("pull:10"),
+      },
+    });
+    assert.equal(entryThrow.weight.domNodes, 60);
+    store.suspendActive("leave-pull-10");
+
+    // Healthy neighbor surface (30 nodes)
+    const cNeighbor = previewPane.claim("file", { folder: false, path: "neighbor.py" });
+    const sNeighbor = store.stage({
+      key: "file::neighbor.py",
+      tab: "files",
+      kind: "text",
+      claim: cNeighbor,
+    });
+    populateDomNodes(sNeighbor.host, 30);
+    const entryNeighbor = store.commit(sNeighbor, {
+      lifecycle: { dispose: () => disposedKeys.push("file::neighbor.py") },
+    });
+    store.suspendActive("leave-neighbor");
+
+    // Incoming active surface (50 nodes): 60 + 30 + 50 = 140 > 100.
+    // pull:10's trim removes 45 nodes (60 -> 15) and throws; updated total is 15 + 30 + 50 = 95 <= 100.
+    const cIncoming = previewPane.claim("file", { folder: false, path: "incoming.py" });
+    const sIncoming = store.stage({
+      key: "file::incoming.py",
+      tab: "files",
+      kind: "text",
+      claim: cIncoming,
+    });
+    populateDomNodes(sIncoming.host, 50);
+    store.commit(sIncoming, {});
+
+    assert.equal(disposeErrors.length, 1);
+    assert.equal(entryThrow.weight.domNodes, 15, "weight refreshed despite trim() throw");
+    assert.equal(store.acquire("pull:10"), entryThrow, "trimmed entry kept after partial trim");
+    assert.equal(
+      store.acquire("file::neighbor.py"),
+      entryNeighbor,
+      "healthy neighbor must NOT be evicted when throwing trim() reduced weight under budget",
+    );
+    assert.deepEqual(disposedKeys, []);
+    assert.equal(store.stats().totalDomNodes, 95);
+    assertInvariants(pane, store);
+  }
+
+  // B1b: Re-entrant enforceBudgets() (e.g. triggered during a dispose hook) runs a
+  // follow-up pass instead of being silently dropped.
+  {
+    const { pane, SurfaceStore, NavigationRoute } = createHarness();
+    const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+    const disposedKeys = [];
+    /** @type {ReturnType<typeof SurfaceStore.create>} */
+    let store;
+    store = SurfaceStore.create({
+      pane,
+      previewPane,
+      budgets: {
+        maxConnectedSurfaces: 4,
+        maxConnectedDomNodes: 500,
+        maxRetainedSurfaces: 3,
+        maxRetainedDomNodes: 1000,
+        maxRetainedRawBytes: 10_000,
+        maxRetainedBackingBytes: 10_000,
+        maxSingleSurfaceDomNodes: 500,
+        maxSingleSurfaceRawBytes: 5000,
+      },
+    });
+
+    function mountSimple(key, extraDispose) {
+      const claim = previewPane.claim("file", { folder: false, path: key });
+      const st = store.stage({ key, tab: "files", kind: "text", claim });
+      populateDomNodes(st.host, 5);
+      return store.commit(st, {
+        lifecycle: {
+          dispose: () => {
+            disposedKeys.push(key);
+            extraDispose?.();
+          },
+        },
+      });
+    }
+
+    mountSimple("file::s1", () => {
+      // Re-entrant budget tightening while enforceBudgets() is already active!
+      store.reconfigure({ budgets: { maxRetainedSurfaces: 2 } });
+    });
+    mountSimple("file::s2");
+    mountSimple("file::s3");
+    assert.equal(store.stats().totalSurfaces, 3);
+
+    // Committing s4 evicts s1 (4 -> 3), whose dispose lowers maxRetainedSurfaces to 2.
+    // The follow-up pass MUST immediately evict s2 so totalSurfaces drops to 2.
+    mountSimple("file::s4");
+    assert.deepEqual(disposedKeys, ["file::s1", "file::s2"]);
+    assert.equal(store.stats().totalSurfaces, 2);
+    assert.equal(store.acquire("file::s1"), null);
+    assert.equal(store.acquire("file::s2"), null);
+    assert.ok(store.acquire("file::s3"));
+    assert.ok(store.acquire("file::s4"));
+    assertInvariants(pane, store);
+  }
+
+  // C1: Unannounced async DOM growth (without updateEntryMeta) is measured on
+  // suspendActive() and triggers trim() cleanly (or disposes when untrimmable).
+  {
+    const { pane, SurfaceStore, NavigationRoute } = createHarness();
+    const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+    const disposedKeys = [];
+    const store = SurfaceStore.create({
+      pane,
+      previewPane,
+      budgets: {
+        maxConnectedSurfaces: 4,
+        maxConnectedDomNodes: 200,
+        maxRetainedSurfaces: 6,
+        maxRetainedDomNodes: 200,
+        maxRetainedRawBytes: 10_000,
+        maxRetainedBackingBytes: 10_000,
+        maxSingleSurfaceDomNodes: 40,
+        maxSingleSurfaceRawBytes: 5000,
+      },
+    });
+
+    const cHydrate = previewPane.claim("pull-request");
+    const sHydrate = store.stage({
+      key: "pull:20",
+      tab: "pulls",
+      kind: "pull-request",
+      claim: cHydrate,
+    });
+    populateDomNodes(sHydrate.host, 10);
+    const asyncDiff = new FakeElement("div");
+    populateDomNodes(asyncDiff, 49); // 50 nodes once attached
+    let trimCalls = 0;
+    const entryHydrate = store.commit(sHydrate, {
+      lifecycle: {
+        trim: () => {
+          trimCalls += 1;
+          if (asyncDiff.parentElement) {
+            asyncDiff.remove();
+            return true;
+          }
+          return false;
+        },
+        dispose: () => disposedKeys.push("pull:20"),
+      },
+    });
+    assert.equal(entryHydrate.weight.domNodes, 10);
+
+    // Simulate async sub-tab hydration mutating DOM without calling updateEntryMeta().
+    sHydrate.host.appendChild(asyncDiff);
+    assert.equal(entryHydrate.weight.domNodes, 10, "stale weight before suspend");
+
+    store.suspendActive("leave-hydrated");
+    assert.equal(trimCalls, 1, "unannounced DOM growth must trigger trim() on suspend");
+    assert.equal(store.acquire("pull:20"), entryHydrate, "trimmed entry retained");
+    assert.equal(entryHydrate.weight.domNodes, 10);
+    assert.deepEqual(disposedKeys, []);
+
+    // Untrimmable unannounced DOM growth exceeding single-surface cap disposes cleanly.
+    const cNoTrim = previewPane.claim("file", { folder: false, path: "async-grow.txt" });
+    const sNoTrim = store.stage({
+      key: "file::async-grow.txt",
+      tab: "files",
+      kind: "text",
+      claim: cNoTrim,
+    });
+    populateDomNodes(sNoTrim.host, 5);
+    store.commit(sNoTrim, {
+      lifecycle: { dispose: () => disposedKeys.push("file::async-grow.txt") },
+    });
+    populateDomNodes(sNoTrim.host, 50); // total 55 > 40, no updateEntryMeta
+    store.suspendActive("leave-untrimmable");
+    assert.equal(store.acquire("file::async-grow.txt"), null);
+    assert.deepEqual(disposedKeys, ["file::async-grow.txt"]);
+    assertInvariants(pane, store);
+  }
+
+  return { ok: true };
+}
+
 function main() {
   const report = {
     helpersAndWeight: testHelpersAndWeight(),
@@ -1418,6 +1634,7 @@ function main() {
     allowlistStageAndMeta: testRetainableAllowlistStageCurrentAndUpdateMeta(),
     bfcacheAncestorAndWeightCache: testBfcacheSingleSuspendAncestorDirtyAndWeightCache(),
     compositeWeightTrim: testCompositeWeightTrimInSuspendAndBudgets(),
+    trimThrowReentrancyAndUnannouncedGrowth: testTrimThrowSafetyReentrancyAndUnannouncedGrowth(),
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

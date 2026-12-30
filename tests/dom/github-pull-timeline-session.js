@@ -402,8 +402,8 @@ async function run() {
   window.location.pathname = "/pull/7";
   session.handle.land({ tab: "" });
   await settle();
-  const interleaved = order(placed);
-  assert.deepEqual(interleaved, appended);
+  const retained = order(placed);
+  assert.deepEqual(retained, appended);
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
   const [firstCommitRow, lastCommitRow] = placed.querySelectorAll(".github-pull-commit");
   assert.ok(firstCommitRow?.textContent.includes("committed 1d ago"));
@@ -426,13 +426,13 @@ async function run() {
   session.replace({ ...fixture(), refreshing: true });
   session.timer(SLOW_POLL_MS);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   assert.equal(session.timelines.length, 3);
   // A changed record keeps the rows it shows, and its same texts, until its own answers.
   session.replace({ ...fixture(), record_revision: nextRevision });
   session.timer(FAST_POLL_MS);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
   session.frame();
   session.frame();
@@ -445,7 +445,7 @@ async function run() {
   assert.equal(replacement.signal.aborted, true);
   replacement.answer("complete", [commit]);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   session.frame();
   session.frame();
   const departing = session.timelines[4];
@@ -455,13 +455,47 @@ async function run() {
   await settle();
   assert.deepEqual(
     order(placed),
-    interleaved.filter((part) => !["Last commit", "Some commits may be missing."].includes(part)),
+    retained.filter((part) => !["Last commit", "Some commits may be missing."].includes(part)),
   );
   assert.equal(session.refreshes.length, 1, "complete GET hit triggers zero POST refreshes");
   window.location.pathname = "/pull/7/files";
   session.handle.setTab("files");
   assert.equal(session.body().querySelector(".github-pull-commit"), null);
   session.handle.dispose();
+
+  // A fresh Conversation paint with the timeline projection already held interleaves commits
+  // among the cards in provider order (`discussion.fresh === true`).
+  /** @type {string[]} */
+  let interleaved = [];
+  {
+    const draftEnvelope = fixture();
+    draftEnvelope.record.pull.draft = true;
+    const freshInterleaved = mount(mountPullPage, draftEnvelope);
+    await freshInterleaved.handle.ready;
+    await settle();
+    freshInterleaved.handle.activate();
+    freshInterleaved.frame();
+    freshInterleaved.frame();
+    freshInterleaved.timelines[0].answer("partial", events, firstRevision, false, null, {
+      etag: '"tl-fresh"',
+    });
+    await settle();
+    freshInterleaved.replace(fixture());
+    freshInterleaved.timer(SLOW_POLL_MS);
+    await settle();
+    interleaved = order(freshInterleaved.body());
+    assert.deepEqual(interleaved.slice(0, 8), [
+      "body",
+      `issue_comment/${wideId}`,
+      "<img> First commit",
+      `review/${wideId}`,
+      "Last commit",
+      "review/3279967139",
+      "review/15",
+      "Some commits may be missing.",
+    ]);
+    freshInterleaved.handle.dispose();
+  }
 
   // Enriching a commit's author/avatar on a later projection replaces the cached row cleanly.
   {

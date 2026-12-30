@@ -901,6 +901,8 @@ export function mountList(container, options) {
   let isEmptyState = false;
 
   let disposed = false;
+  let suspended = false;
+  let dirtyWhileSuspended = false;
   let skeletonShown = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let skeletonTimer = null;
@@ -918,7 +920,7 @@ export function mountList(container, options) {
   /** @type {ResizeObserver | null} */
   const rowResizeObserver = ResizeObserverCtor
     ? new ResizeObserverCtor((entries) => {
-        if (disposed || !virtualWindow || isEmptyState) {
+        if (disposed || suspended || !virtualWindow || isEmptyState) {
           return;
         }
         /** @type {string[]} */
@@ -1218,6 +1220,10 @@ export function mountList(container, options) {
           if (disposed || !updated) {
             return;
           }
+          if (suspended) {
+            dirtyWhileSuspended = true;
+            return;
+          }
           const rec = mountedRows.get(key);
           if (rec) {
             patchRowRecord(rec, updated, rec.position);
@@ -1226,7 +1232,9 @@ export function mountList(container, options) {
       : null;
 
     syncRowDisclosure(record);
-    rowResizeObserver?.observe(item);
+    if (!suspended) {
+      rowResizeObserver?.observe(item);
+    }
     return record;
   }
 
@@ -1573,7 +1581,7 @@ export function mountList(container, options) {
    * @param {Iterable<string>} [keys]
    */
   function remeasureRows(keys) {
-    if (disposed || !virtualWindow || isEmptyState) {
+    if (disposed || suspended || !virtualWindow || isEmptyState) {
       return;
     }
     const listOffset = readListOffsetInScroller();
@@ -1743,7 +1751,7 @@ export function mountList(container, options) {
 
   /** Fast O(log N + visible) scroll handler for virtualized lists. */
   function syncWindow() {
-    if (disposed || !virtualWindow || isEmptyState) {
+    if (disposed || suspended || !virtualWindow || isEmptyState) {
       return;
     }
     renderWindow({ patchExisting: false });
@@ -1755,6 +1763,10 @@ export function mountList(container, options) {
    */
   function syncData() {
     if (disposed) {
+      return;
+    }
+    if (suspended) {
+      dirtyWhileSuspended = true;
       return;
     }
     const rawRows = collection.rows();
@@ -2067,7 +2079,7 @@ export function mountList(container, options) {
   }
 
   function onScroll() {
-    if (windowed && !disposed) {
+    if (windowed && !disposed && !suspended) {
       syncWindow();
     }
   }
@@ -2111,7 +2123,13 @@ export function mountList(container, options) {
       }
       currentRefKey = nextKey;
       model.setCurrent(currentRefKey);
-      if (virtualWindow && nextKey !== null && !mountedRows.has(nextKey) && !isEmptyState) {
+      if (
+        virtualWindow &&
+        !suspended &&
+        nextKey !== null &&
+        !mountedRows.has(nextKey) &&
+        !isEmptyState
+      ) {
         renderWindow({ patchExisting: false });
       }
       if (prevKey !== null) {
@@ -2159,11 +2177,45 @@ export function mountList(container, options) {
       }
     },
     state: () => model.state(),
+    /** Pause viewport scroll/resize listeners while the host surface is retained off-screen. */
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      if (skeletonTimer !== null) {
+        clearSkeletonTimer();
+        dirtyWhileSuspended = true;
+      }
+      scrollRoot?.removeEventListener("scroll", onScroll);
+      rowResizeObserver?.disconnect();
+    },
+    /** Re-attach scroll/resize listeners and reconcile the visible window on surface resume. */
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      scrollRoot?.addEventListener("scroll", onScroll, { passive: true });
+      if (rowResizeObserver) {
+        for (const record of mountedRows.values()) {
+          rowResizeObserver.observe(record.item);
+        }
+      }
+      if (dirtyWhileSuspended) {
+        dirtyWhileSuspended = false;
+        syncData();
+      } else {
+        syncWindow();
+      }
+    },
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
+      suspended = false;
+      dirtyWhileSuspended = false;
       clearSkeletonTimer();
       unsubscribeCollection();
       root.removeEventListener("keydown", onKeyDown);

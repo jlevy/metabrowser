@@ -1304,7 +1304,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   /** @type {Map<string, HTMLElement>} */
   const textSlots = new Map();
-  /** @type {Map<Element, {article: HTMLElement, dispose(): void}>} */
+  /** @type {Map<Element, {article: HTMLElement, suspend(): void, resume(): void, dispose(): void}>} */
   const textDiagrams = new Map();
   /** @type {Map<Element, Element>} */
   const textPreviews = new Map();
@@ -1436,10 +1436,20 @@ export function mountIssuePage(container, ctx, mb) {
       return;
     }
     let gone = false;
-    /** @type {{dispose(): void} | null} */
+    /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */
     let drawn = null;
     textDiagrams.set(slot, {
       article,
+      suspend() {
+        if (!gone) {
+          drawn?.suspend?.();
+        }
+      },
+      resume() {
+        if (!gone) {
+          drawn?.resume?.();
+        }
+      },
       dispose() {
         gone = true;
         drawn?.dispose();
@@ -1450,7 +1460,13 @@ export function mountIssuePage(container, ctx, mb) {
       .load("markdown")
       .then((markdown) => {
         if (!gone && !signal.aborted) {
-          drawn = markdown.drawDiagrams(article, { isolated: true });
+          drawn =
+            /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */ (
+              markdown.drawDiagrams(article, { isolated: true })
+            );
+          if (suspended) {
+            drawn?.suspend?.();
+          }
         }
       })
       .catch(() => {});
@@ -2059,6 +2075,9 @@ export function mountIssuePage(container, ctx, mb) {
     }
     suspended = true;
     sessionAbort.abort();
+    for (const diagram of textDiagrams.values()) {
+      diagram.suspend?.();
+    }
     controller.pause();
   }
 
@@ -2073,7 +2092,9 @@ export function mountIssuePage(container, ctx, mb) {
     retellAges(mb, header);
     retellAges(mb, body);
     if (resumeCtx?.themeEpochChanged) {
-      for (const [slot, entry] of [...textDiagrams.entries()]) {
+      const entries = [...textDiagrams.entries()];
+      disposeAllDiagrams();
+      for (const [slot, entry] of entries) {
         drawDiagrams(slot, entry.article);
       }
       if (
@@ -2081,6 +2102,10 @@ export function mountIssuePage(container, ctx, mb) {
         body.querySelector(".kpress-math-render") !== null
       ) {
         void mb.kpressInitMath?.(body, { force: true });
+      }
+    } else {
+      for (const diagram of textDiagrams.values()) {
+        diagram.resume?.();
       }
     }
     if (typeof window !== "undefined" && window.location?.hash) {

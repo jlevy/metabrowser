@@ -631,6 +631,8 @@ export function mountPullCommitsView(host, options) {
   let failed = null;
   let disposed = false;
   let suspended = false;
+  /** @type {AbortController | null} */
+  let sessionAbort = null;
   // The view's one request on its way, which ends when another is sent.
   /** @type {{asks: boolean, end: AbortController} | null} */
   let sent = null;
@@ -641,6 +643,9 @@ export function mountPullCommitsView(host, options) {
   let polls = 0;
   /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */
   let diffHandle = null;
+  /** @type {AbortController | null} */
+  let diffAbort = null;
+  let diffPendingRetry = false;
   let diffCommitSha = "";
   /** @type {HTMLElement | null} */
   let diffMountSlot = null;
@@ -659,54 +664,61 @@ export function mountPullCommitsView(host, options) {
     resolveSettled = /** @type {() => void} */ (resolve);
   });
 
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        if (suspended || disposed) {
-          return;
-        }
-        if (event.altKey || event.ctrlKey || event.metaKey) {
-          return;
-        }
-        if (selectedSha === "" || event.key !== "Escape" || event.defaultPrevented) {
-          return;
-        }
-        const target = /** @type {HTMLElement | null} */ (event.target);
-        if (
-          target &&
-          (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.tagName === "SELECT" ||
-            target.isContentEditable)
-        ) {
-          return;
-        }
-        if (
-          typeof document.querySelector === "function" &&
-          document.querySelector("dialog[open], [role='dialog'][aria-modal='true']")
-        ) {
-          return;
-        }
-        event.preventDefault();
-        openList();
-      },
-      { signal: abort.signal },
-    );
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (suspended || disposed) {
-          return;
-        }
-        clearPoll();
-        if (!document.hidden && sent === null && awaitsRead()) {
-          void fetchCommits();
-        }
-      },
-      { signal: abort.signal },
-    );
+  function attachSessionListeners() {
+    sessionAbort?.abort();
+    sessionAbort = new AbortController();
+    const signal = sessionAbort.signal;
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (suspended || disposed) {
+            return;
+          }
+          if (event.altKey || event.ctrlKey || event.metaKey) {
+            return;
+          }
+          if (selectedSha === "" || event.key !== "Escape" || event.defaultPrevented) {
+            return;
+          }
+          const target = /** @type {HTMLElement | null} */ (event.target);
+          if (
+            target &&
+            (target.tagName === "INPUT" ||
+              target.tagName === "TEXTAREA" ||
+              target.tagName === "SELECT" ||
+              target.isContentEditable)
+          ) {
+            return;
+          }
+          if (
+            typeof document.querySelector === "function" &&
+            document.querySelector("dialog[open], [role='dialog'][aria-modal='true']")
+          ) {
+            return;
+          }
+          event.preventDefault();
+          openList();
+        },
+        { signal },
+      );
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (suspended || disposed) {
+            return;
+          }
+          clearPoll();
+          if (!document.hidden && sent === null && awaitsRead()) {
+            void fetchCommits();
+          }
+        },
+        { signal },
+      );
+    }
   }
+
+  attachSessionListeners();
 
   function clearPoll() {
     if (pollTimer !== null) {
@@ -717,6 +729,9 @@ export function mountPullCommitsView(host, options) {
 
   function disposeCommitDiff() {
     diffClaim += 1;
+    diffAbort?.abort();
+    diffAbort = null;
+    diffPendingRetry = false;
     diffHandle?.dispose?.();
     diffHandle = null;
     diffCommitSha = "";
@@ -749,6 +764,12 @@ export function mountPullCommitsView(host, options) {
    */
   async function mountCommitDiff(slot, commit) {
     const claim = ++diffClaim;
+    diffAbort?.abort();
+    const renderAbort = new AbortController();
+    diffAbort = renderAbort;
+    diffPendingRetry = false;
+    const onOwnerAbort = () => renderAbort.abort();
+    abort.signal.addEventListener("abort", onOwnerAbort, { once: true });
     diffCommitSha = commit.sha;
     diffMountSlot = slot;
     slot.replaceChildren(
@@ -758,7 +779,7 @@ export function mountPullCommitsView(host, options) {
     );
     try {
       await mb.ensureKindAssets("diff");
-      if (disposed || diffClaim !== claim) {
+      if (disposed || suspended || renderAbort.signal.aborted || diffClaim !== claim) {
         return;
       }
       const view = mb.getRegisteredView("diff", "diff");
@@ -787,7 +808,7 @@ export function mountPullCommitsView(host, options) {
       const handle =
         /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */ (
           await view.render(diffHost, {
-            comparisonSignal: abort.signal,
+            comparisonSignal: renderAbort.signal,
             comparison: {
               left: commit.parents[0] ?? "",
               right: commitRight,
@@ -799,7 +820,7 @@ export function mountPullCommitsView(host, options) {
             ...(options.changesDrawing ?? {}),
           })
         );
-      if (disposed || diffClaim !== claim) {
+      if (disposed || renderAbort.signal.aborted || diffClaim !== claim) {
         handle?.dispose?.();
         return;
       }
@@ -808,12 +829,17 @@ export function mountPullCommitsView(host, options) {
         diffHandle?.suspend?.();
       }
     } catch {
-      if (!disposed && diffClaim === claim) {
+      if (!disposed && !suspended && !renderAbort.signal.aborted && diffClaim === claim) {
         slot.replaceChildren(
           h("p", { class: "github-pull-quiet", role: "status" }, [
             "Could not load the diff for this commit.",
           ]),
         );
+      }
+    } finally {
+      abort.signal.removeEventListener("abort", onOwnerAbort);
+      if (diffAbort === renderAbort) {
+        diffAbort = null;
       }
     }
   }
@@ -1254,7 +1280,9 @@ export function mountPullCommitsView(host, options) {
     root.append(diffSlot);
 
     if (desc.comparisonAvailable) {
-      if (diffCommitSha !== commit.sha || diffMountSlot !== diffSlot) {
+      if (suspended) {
+        diffPendingRetry = true;
+      } else if (diffCommitSha !== commit.sha || diffMountSlot !== diffSlot) {
         disposeCommitDiff();
         detailHeaderSlot = headerSlot;
         void mountCommitDiff(diffSlot, commit);
@@ -1522,8 +1550,18 @@ export function mountPullCommitsView(host, options) {
       return;
     }
     suspended = true;
+    sessionAbort?.abort();
+    sessionAbort = null;
     clearPoll();
-    diffHandle?.suspend?.();
+    if (diffAbort !== null && diffHandle === null) {
+      diffClaim += 1;
+      diffAbort.abort();
+      diffAbort = null;
+      diffCommitSha = "";
+      diffPendingRetry = true;
+    } else {
+      diffHandle?.suspend?.();
+    }
   }
 
   function resume() {
@@ -1531,7 +1569,13 @@ export function mountPullCommitsView(host, options) {
       return;
     }
     suspended = false;
-    diffHandle?.resume?.();
+    attachSessionListeners();
+    if (diffPendingRetry) {
+      diffPendingRetry = false;
+      paint();
+    } else {
+      diffHandle?.resume?.();
+    }
     if (!document.hidden && sent === null && awaitsRead()) {
       scheduleRead();
     }
@@ -1543,6 +1587,8 @@ export function mountPullCommitsView(host, options) {
     }
     disposed = true;
     suspended = false;
+    sessionAbort?.abort();
+    sessionAbort = null;
     clearPoll();
     sent?.end.abort();
     sent = null;

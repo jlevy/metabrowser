@@ -314,7 +314,7 @@
         tab: /** @type {const} */ ("pulls"),
         kind: "pull-request-list",
         retainable: true,
-        preferDetached: false,
+        preferDetached: true,
       };
     }
     const num = Number(context.number);
@@ -536,6 +536,7 @@
       ) {
         return false;
       }
+      page?.handle?.flush?.();
       const wasAlreadyActive = store.active() === entry && !entry.lifecycleSuspended;
       const claim = deps.claim();
       if (!deps.isCurrent(claim) || entry.disposed) {

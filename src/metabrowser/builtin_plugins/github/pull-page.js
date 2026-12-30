@@ -2660,6 +2660,7 @@ export function createPullController(deps, options) {
   let inFlightRefreshes = 0;
   let disposed = false;
   let paused = false;
+  let dirty = false;
 
   /** @returns {MetabrowserRefreshTooltipTiming | null} */
   function refreshDetail() {
@@ -3161,7 +3162,8 @@ export function createPullController(deps, options) {
     );
   }
 
-  function scheduleNext(fastDelay = FAST_POLL_MS) {
+  /** @param {number} [fastDelay] @param {number | null} [maxDelay] */
+  function scheduleNext(fastDelay = FAST_POLL_MS, maxDelay = null) {
     clearTimer();
     if (disposed || paused || !deps.isVisible()) {
       return;
@@ -3172,12 +3174,48 @@ export function createPullController(deps, options) {
         ? Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveReadErrors))
         : baseDelay;
     const lifts = untilHoldLifts();
-    const next = lifts === null ? delay : Math.min(delay, lifts);
+    let next = lifts === null ? delay : Math.min(delay, lifts);
+    if (maxDelay !== null) {
+      next = Math.min(next, Math.max(0, maxDelay));
+    }
     timerDue = deps.now() + next;
     timer = deps.schedule(() => {
       timer = null;
       void poll();
     }, next);
+  }
+
+  /**
+   * Milliseconds remaining in the current envelope's freshness window, or <= 0 when the
+   * controller must poll immediately on resume (`A3`).
+   */
+  function freshnessRemainingMs() {
+    if (
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.refreshing ||
+      refreshPending ||
+      consecutiveReadErrors > 0 ||
+      failedRead > 0
+    ) {
+      return 0;
+    }
+    const stamp =
+      typeof envelope.verified_at === "string" && envelope.verified_at.length > 0
+        ? envelope.verified_at
+        : envelope.fetched_at;
+    if (typeof stamp !== "string" || stamp.length === 0) {
+      return 0;
+    }
+    const parsed = Date.parse(stamp);
+    if (!Number.isFinite(parsed)) {
+      return 0;
+    }
+    const freshMs =
+      typeof envelope.fresh_for_s === "number" && Number.isFinite(envelope.fresh_for_s)
+        ? envelope.fresh_for_s * 1000
+        : 0;
+    return parsed + freshMs - deps.now();
   }
 
   function pollsFast() {
@@ -3839,9 +3877,11 @@ export function createPullController(deps, options) {
     error = null;
     errorFromComparison = false;
     errorFromRefresh = false;
-    if (!paused) {
-      void askForRefresh({ number: options.number, retry: true, wait_core: true });
+    if (paused) {
+      dirty = true;
+      return;
     }
+    void askForRefresh({ number: options.number, retry: true, wait_core: true });
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
@@ -4313,13 +4353,18 @@ export function createPullController(deps, options) {
       return;
     }
     paused = false;
+    const wasDirty = dirty;
+    dirty = false;
     if (!deps.isVisible()) {
+      dirty = wasDirty;
       return;
     }
-    if (pollIfStale || envelope === null) {
+    const remaining = freshnessRemainingMs();
+    const stale = wasDirty || envelope === null || remaining <= 0;
+    if ((pollIfStale && stale) || envelope === null || wasDirty) {
       void poll();
     } else {
-      scheduleNext();
+      scheduleNext(FAST_POLL_MS, remaining > 0 ? remaining : null);
       askIfStale();
       fetchSelectedChanges();
       fetchIdleChanges();
@@ -6025,8 +6070,9 @@ export function mountPullPage(container, ctx, mb) {
    *   host: HTMLElement,
    *   mounted: boolean,
    *   dirty: boolean,
+   *   suspended: boolean,
+   *   themeDirty: boolean,
    *   renderedKey: string | null,
-   *   scrollTop: number,
    *   handle: { suspend?: () => void, resume?: () => void, dispose?: () => void } | null,
    * }} PullSubTabSlot
    */
@@ -6034,6 +6080,53 @@ export function mountPullPage(container, ctx, mb) {
   const subTabSlots = new Map();
   /** @type {PullSubTabId | null} */
   let activeSubTabId = null;
+
+  /** @param {Element} host @param {Node} node */
+  function hostContains(host, node) {
+    if (typeof host.contains === "function") {
+      return host.contains(node);
+    }
+    for (
+      let cur = node;
+      cur !== null && cur !== undefined;
+      cur = /** @type {Node} */ (cur.parentNode)
+    ) {
+      if (cur === host) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** @param {Element} host */
+  function refreshMathIn(host) {
+    if (
+      typeof host.querySelector === "function" &&
+      host.querySelector(".kpress-math-render") === null
+    ) {
+      return;
+    }
+    if (typeof mb.kpressInitMath === "function") {
+      void mb.kpressInitMath(host, { force: true });
+      return;
+    }
+    const kpressMath =
+      /** @type {{ kpressInitMath?: (el: Element, opts?: { force?: boolean }) => void }} */ (window)
+        .kpressInitMath;
+    if (typeof kpressMath === "function") {
+      kpressMath(host, { force: true });
+    }
+  }
+
+  /** @param {PullSubTabSlot} slot */
+  function refreshSubTabTheme(slot) {
+    for (const [element, entry] of [...textDiagrams.entries()]) {
+      if (hostContains(slot.host, element)) {
+        drawTextDiagrams(element, entry.article);
+      }
+    }
+    refreshMathIn(slot.host);
+  }
 
   /** @param {string} tab @returns {PullSubTabId} */
   function subTabIdFor(tab) {
@@ -6075,8 +6168,9 @@ export function mountPullPage(container, ctx, mb) {
       host,
       mounted: false,
       dirty: true,
+      suspended: false,
+      themeDirty: false,
       renderedKey: null,
-      scrollTop: 0,
       handle: null,
     };
     subTabSlots.set(id, slot);
@@ -6104,12 +6198,27 @@ export function mountPullPage(container, ctx, mb) {
    *   host: HTMLElement | null,
    *   mounted: Promise<void>,
    *   claim: number,
+   *   renderAbort: AbortController | null,
    * }} DiffSlotState
    */
   /** @type {{ docs: DiffSlotState, files: DiffSlotState }} */
   const diffSlots = {
-    docs: { for: null, handle: null, host: null, mounted: Promise.resolve(), claim: 0 },
-    files: { for: null, handle: null, host: null, mounted: Promise.resolve(), claim: 0 },
+    docs: {
+      for: null,
+      handle: null,
+      host: null,
+      mounted: Promise.resolve(),
+      claim: 0,
+      renderAbort: null,
+    },
+    files: {
+      for: null,
+      handle: null,
+      host: null,
+      mounted: Promise.resolve(),
+      claim: 0,
+      renderAbort: null,
+    },
   };
 
   /** @returns {DiffSlotState | null} */
@@ -6671,7 +6780,7 @@ export function mountPullPage(container, ctx, mb) {
    * long as its text's section: a section kept across polls and tabs keeps its drawings live,
    * one the conversation drops ends them (`paintConversation`), and so does the page's end.
    *
-   * @type {Map<Element, {suspend(): void, resume(): void, dispose(): void}>}
+   * @type {Map<Element, {article: HTMLElement, suspend(): void, resume(): void, dispose(): void}>}
    */
   const textDiagrams = new Map();
 
@@ -6710,6 +6819,7 @@ export function mountPullPage(container, ctx, mb) {
     /** @type {{suspend?: () => void, resume?: () => void, dispose(): void} | null} */
     let drawn = null;
     textDiagrams.set(element, {
+      article,
       suspend() {
         diagramSuspended = true;
         drawn?.suspend?.();
@@ -8008,7 +8118,7 @@ export function mountPullPage(container, ctx, mb) {
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
       window.history?.pushState?.(window.history.state, "", safe);
-      scrollToCommentFragment(body, mb, listening.signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
     if (typeof mb.navigation?.openRoute === "function") {
@@ -8363,7 +8473,7 @@ export function mountPullPage(container, ctx, mb) {
             if (isPlainClick(event)) {
               event.preventDefault();
               window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
-              scrollToCommentFragment(body, mb, listening.signal);
+              scrollToCommentFragment(body, mb, sessionAbort.signal);
             }
           });
           head.append(link);
@@ -8491,7 +8601,7 @@ export function mountPullPage(container, ctx, mb) {
     });
     askForTexts(textElements);
     paintMetadataRail(model);
-    scrollToCommentFragment(convHost, mb, listening.signal);
+    scrollToCommentFragment(convHost, mb, sessionAbort.signal);
   }
 
   /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
@@ -8802,6 +8912,8 @@ export function mountPullPage(container, ctx, mb) {
     }
     const slot = diffSlots[which];
     slot.claim += 1;
+    slot.renderAbort?.abort();
+    slot.renderAbort = null;
     slot.handle?.dispose?.();
     slot.handle = null;
     slot.host = null;
@@ -8811,6 +8923,8 @@ export function mountPullPage(container, ctx, mb) {
       sub.handle = null;
       sub.mounted = false;
       sub.dirty = true;
+      sub.suspended = false;
+      sub.themeDirty = false;
       sub.renderedKey = null;
       sub.host.replaceChildren();
     }
@@ -8942,7 +9056,9 @@ export function mountPullPage(container, ctx, mb) {
   let summaryShown = {
     key: "",
     claim: 0,
-    handle: /** @type {{dispose: () => void} | null} */ (null),
+    handle: /** @type {{suspend?: () => void, resume?: () => void, dispose: () => void} | null} */ (
+      null
+    ),
   };
   /**
    * The comparison whose last read drew no Diff summary, whose row is left empty until a
@@ -9343,7 +9459,7 @@ export function mountPullPage(container, ctx, mb) {
       return;
     }
     const view =
-      /** @type {{summary?: (slot: HTMLElement, ctx: {raw: unknown, openFile: (path: string) => void}) => Promise<{dispose: () => void} | null>} | null} */ (
+      /** @type {{summary?: (slot: HTMLElement, ctx: {raw: unknown, openFile: (path: string) => void}) => Promise<{suspend?: () => void, resume?: () => void, dispose: () => void} | null>} | null} */ (
         mb.getRegisteredView("diff", "diff")
       );
     if (typeof view?.summary !== "function") {
@@ -9366,6 +9482,9 @@ export function mountPullPage(container, ctx, mb) {
         }
         summaryShown.handle?.dispose();
         summaryShown = { key, claim, handle };
+        if (pageSuspended) {
+          handle.suspend?.();
+        }
         summaryFiles = { key, files: manifestFiles(raw) };
         // In place of the placeholder or an older summary, in one step.
         summaryRow.replaceChildren(...stage.childNodes);
@@ -9592,6 +9711,10 @@ export function mountPullPage(container, ctx, mb) {
     const sub = ensureSubTabSlot(which);
     const slot = diffSlots[which];
     const claim = ++slot.claim;
+    const renderAbort = new AbortController();
+    slot.renderAbort = renderAbort;
+    const onListenAbort = () => renderAbort.abort();
+    listening.signal.addEventListener("abort", onListenAbort, { once: true });
     // The diff's host, with progress kept below it so it cannot move the diff's first row
     // (`holdDiff`, which a stack's page holds its diff with too).
     // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
@@ -9615,7 +9738,11 @@ export function mountPullPage(container, ctx, mb) {
       // The page's Diff summary waits on this diff's read now, a Retry's too (mb-onr2).
       summaryReading(comparison);
     }
-    const owns = () => !listening.signal.aborted && slot.claim === claim && slot.host === host;
+    const owns = () =>
+      !listening.signal.aborted &&
+      !renderAbort.signal.aborted &&
+      slot.claim === claim &&
+      slot.host === host;
     // Whether the diff read its document, which the page's Diff summary is drawn from: a
     // diff that could not leaves the summary's row empty rather than pending (mb-onr2).
     let documented = false;
@@ -9652,7 +9779,7 @@ export function mountPullPage(container, ctx, mb) {
           "githubPull:filesRender",
           async () =>
             view.render(host, {
-              comparisonSignal: listening.signal,
+              comparisonSignal: renderAbort.signal,
               comparison: {
                 left: comparison.left,
                 right: comparison.right,
@@ -9721,6 +9848,7 @@ export function mountPullPage(container, ctx, mb) {
       sub.handle = handle;
       sub.mounted = true;
       if (activeSubTabId === which && !pageSuspended) {
+        sub.suspended = false;
         watchCurrentFileAfterPaint(which, host, handle);
         // Landed before the wait, so the first screen the Markdown layer reports is the one the
         // reader lands on: a file the address names, not the top of the diff.
@@ -9735,6 +9863,7 @@ export function mountPullPage(container, ctx, mb) {
         }
         keptThrough = false;
       } else {
+        sub.suspended = true;
         handle?.suspend?.();
       }
       const since = Date.now();
@@ -9779,6 +9908,10 @@ export function mountPullPage(container, ctx, mb) {
         notice("error", [docs ? "Docs could not load. " : "Changes could not load. ", retry]),
       );
     } finally {
+      listening.signal.removeEventListener("abort", onListenAbort);
+      if (slot.renderAbort === renderAbort) {
+        slot.renderAbort = null;
+      }
       loading.remove();
     }
   }
@@ -9817,7 +9950,10 @@ export function mountPullPage(container, ctx, mb) {
     if (commitsMount.view !== null) {
       const headChanged = commitsMount.headSha !== "" && nextHeadSha !== commitsMount.headSha;
       commitsMount.headSha = nextHeadSha;
-      commitsMount.view.resume?.();
+      if (sub.suspended) {
+        sub.suspended = false;
+        commitsMount.view.resume?.();
+      }
       commitsMount.view.showCommit(wantedCommit);
       if (headChanged) {
         void commitsMount.view.reload();
@@ -9864,7 +10000,10 @@ export function mountPullPage(container, ctx, mb) {
         sub.handle = view;
         sub.mounted = true;
         if (activeSubTabId !== "commits" || pageSuspended) {
+          sub.suspended = true;
           view.suspend();
+        } else {
+          sub.suspended = false;
         }
       },
       () => {
@@ -9933,7 +10072,10 @@ export function mountPullPage(container, ctx, mb) {
         ) {
           startMount(displayed);
         } else {
-          slot.handle?.resume?.();
+          if (sub.suspended) {
+            sub.suspended = false;
+            slot.handle?.resume?.();
+          }
           if (slot.host !== null && slot.handle !== null) {
             watchCurrentFileAfterPaint(which, slot.host, slot.handle);
           }
@@ -10062,7 +10204,10 @@ export function mountPullPage(container, ctx, mb) {
     } else {
       // Same comparison already mounted in this slot: 0 DOM rebuild — just resume it and keep
       // history state and notices in sync.
-      slot.handle?.resume?.();
+      if (sub.suspended) {
+        sub.suspended = false;
+        slot.handle?.resume?.();
+      }
       if (slot.host !== null && slot.handle !== null && unwatchCurrentFile === null) {
         watchCurrentFileAfterPaint(which, slot.host, slot.handle);
       }
@@ -10533,26 +10678,32 @@ export function mountPullPage(container, ctx, mb) {
    * @param {PullSubTabSlot} slot
    */
   function suspendSubTab(slot) {
-    if (pane !== null) {
-      slot.scrollTop = pane.scrollTop;
-    }
     setSubTabHostState(slot.host, "suspended");
-    slot.handle?.suspend?.();
+    const wasSuspended = slot.suspended;
+    slot.suspended = true;
     if (slot.id === "conversation") {
+      if (!wasSuspended) {
+        slot.handle?.suspend?.();
+      }
       observer?.disconnect();
     } else if (slot.id === "docs" || slot.id === "files") {
-      if (diffSlots[slot.id].handle === null) {
+      const diffHandle = diffSlots[slot.id].handle;
+      if (diffHandle === null) {
         // Leaving a diff tab before its initial mount completed retires its in-flight spinner.
         disposeDiffSlot(slot.id);
-      } else {
-        diffSlots[slot.id].handle?.suspend?.();
+      } else if (!wasSuspended) {
+        diffHandle.suspend?.();
       }
       cancelCurrentFileBridge();
       unwatchCurrentFile?.();
       unwatchCurrentFile = null;
       reportCurrentFile(null);
     } else if (slot.id === "commits") {
-      commitsMount.view?.suspend?.();
+      if (!wasSuspended) {
+        (commitsMount.view ?? slot.handle)?.suspend?.();
+      }
+    } else if (!wasSuspended) {
+      slot.handle?.suspend?.();
     }
   }
 
@@ -10562,28 +10713,54 @@ export function mountPullPage(container, ctx, mb) {
    * @param {PullSubTabSlot} slot
    */
   function resumeSubTab(slot) {
-    slot.handle?.resume?.();
+    const wasSuspended = slot.suspended;
+    slot.suspended = false;
     if (slot.id === "conversation") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
       texts.clear();
       const keptTexts = [...sections.values()].flatMap((node) => sectionTexts.get(node) ?? []);
       askForTexts(keptTexts);
       retellAges(mb, slot.host);
     } else if (slot.id === "guided") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
       if (guided?.introduction.block !== null && guided?.introduction.block !== undefined) {
         askForTexts([guided.introduction.block]);
       }
       retellAges(mb, slot.host);
     } else if (slot.id === "docs" || slot.id === "files") {
       const diffSlot = diffSlots[slot.id];
-      diffSlot.handle?.resume?.();
+      if (wasSuspended) {
+        (diffSlot.handle ?? slot.handle)?.resume?.();
+      }
       if (diffSlot.host !== null && diffSlot.handle !== null) {
         watchCurrentFileAfterPaint(slot.id, diffSlot.host, diffSlot.handle);
       }
     } else if (slot.id === "commits") {
-      commitsMount.view?.resume?.();
+      if (wasSuspended) {
+        (commitsMount.view ?? slot.handle)?.resume?.();
+      }
       retellAges(mb, slot.host);
     } else if (slot.id === "checks") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
       retellAges(mb, slot.host);
+    } else if (wasSuspended) {
+      slot.handle?.resume?.();
+    }
+    if (slot.themeDirty) {
+      slot.themeDirty = false;
+      refreshSubTabTheme(slot);
+    } else {
+      for (const [element, entry] of textDiagrams) {
+        if (hostContains(slot.host, element)) {
+          entry.resume();
+        }
+      }
     }
   }
 
@@ -11982,6 +12159,7 @@ export function mountPullPage(container, ctx, mb) {
     }
     pageSuspended = true;
     stopActiveSession();
+    summaryShown.handle?.suspend?.();
     for (const entry of textDiagrams.values()) {
       entry.suspend();
     }
@@ -12003,23 +12181,31 @@ export function mountPullPage(container, ctx, mb) {
     }
     const raw =
       "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
-        ? /** @type {{ tab?: string, file?: string, jumped?: boolean, restore?: boolean }} */ (
+        ? /** @type {{ tab?: string, file?: string, commit?: string, jumped?: boolean, restore?: boolean }} */ (
             resumeCtx.route
           )
         : typeof resumeCtx.tab === "string"
-          ? /** @type {{ tab: string, file?: string, jumped?: boolean, restore?: boolean }} */ (
+          ? /** @type {{ tab: string, file?: string, commit?: string, jumped?: boolean, restore?: boolean }} */ (
               resumeCtx
             )
           : null;
     if (raw === null || typeof raw.tab !== "string") {
       return false;
     }
+    const restore = resumeCtx.restore === true || raw.restore === true;
+    const commitTarget =
+      typeof raw.commit === "string" && raw.commit !== ""
+        ? raw.commit
+        : typeof raw.file === "string"
+          ? raw.file
+          : "";
     if (raw.jumped === true) {
       page.setTab(raw.tab);
-    } else if (raw.restore === true) {
-      page.land({ tab: raw.tab, ...(raw.file ? { file: raw.file } : {}) });
+    } else if (restore) {
+      const target = raw.tab === "commits" ? commitTarget : (raw.file ?? "");
+      page.land({ tab: raw.tab, ...(target ? { file: target } : {}) });
     } else if (raw.tab === "commits") {
-      page.showCommit(raw.file ?? "");
+      page.showCommit(commitTarget);
     } else if (raw.file) {
       page.showFile(raw.file);
     } else {
@@ -12047,9 +12233,7 @@ export function mountPullPage(container, ctx, mb) {
     prefetch = makePrefetch();
     docsPrefetch = makeDocsPrefetch();
     attachActiveSession();
-    for (const entry of textDiagrams.values()) {
-      entry.resume();
-    }
+    summaryShown.handle?.resume?.();
     if (active) {
       attachPlace();
     }
@@ -12060,7 +12244,6 @@ export function mountPullPage(container, ctx, mb) {
       askDocs(shown);
       wantComparison(shown);
     }
-    applyResumeRoute(resumeCtx);
     const currentSlot = activeSubTabSlot();
     if (
       currentSlot !== null &&
@@ -12076,14 +12259,26 @@ export function mountPullPage(container, ctx, mb) {
         resumeSubTab(currentSlot);
       }
     }
+    applyResumeRoute(resumeCtx);
     if (resumeCtx?.themeEpochChanged === true) {
-      const kpressMath =
-        /** @type {{ kpressInitMath?: (el: Element, opts?: { force?: boolean }) => void }} */ (
-          window
-        ).kpressInitMath;
-      const hostToSync = activeSubTabSlot()?.host;
-      if (typeof kpressMath === "function" && hostToSync !== undefined) {
-        kpressMath(hostToSync, { force: true });
+      const visibleSlot = activeSubTabSlot();
+      for (const slot of subTabSlots.values()) {
+        if (!slot.mounted) {
+          continue;
+        }
+        if (slot === visibleSlot) {
+          slot.themeDirty = false;
+          refreshSubTabTheme(slot);
+        } else {
+          slot.themeDirty = true;
+        }
+      }
+    } else {
+      const visibleSlot = activeSubTabSlot();
+      for (const [element, entry] of textDiagrams) {
+        if (visibleSlot === null || hostContains(visibleSlot.host, element)) {
+          entry.resume();
+        }
       }
     }
     controller.resume({ pollIfStale: true });
@@ -12187,8 +12382,9 @@ export function mountPullPage(container, ctx, mb) {
     if (disposed) {
       return;
     }
-    suspend();
     disposed = true;
+    pageSuspended = true;
+    stopActiveSession();
     releaseFirstPaint("closed", false);
     resolveReady();
     filesRefresh = null;
@@ -12202,6 +12398,8 @@ export function mountPullPage(container, ctx, mb) {
     for (const which of /** @type {const} */ (["docs", "files"])) {
       const diffSlot = diffSlots[which];
       diffSlot.claim += 1;
+      diffSlot.renderAbort?.abort();
+      diffSlot.renderAbort = null;
       diffSlot.handle?.dispose?.();
       diffSlot.handle = null;
       diffSlot.host = null;
@@ -12211,6 +12409,8 @@ export function mountPullPage(container, ctx, mb) {
       slot.handle = null;
       slot.mounted = false;
       slot.dirty = true;
+      slot.suspended = false;
+      slot.themeDirty = false;
       slot.renderedKey = null;
     }
     subTabSlots.clear();
@@ -12357,13 +12557,15 @@ export function mountPullPage(container, ctx, mb) {
      * @param {string} sha
      */
     showCommit(sha) {
-      wantedCommit = (sha ?? "").trim().toLowerCase();
+      const nextSha = (sha ?? "").trim().toLowerCase();
+      const changedCommit = wantedCommit !== nextSha;
+      wantedCommit = nextSha;
       const commitsSlot = subTabSlots.get("commits");
-      if (commitsSlot !== undefined) {
+      if (commitsSlot !== undefined && changedCommit) {
         commitsSlot.dirty = true;
       }
       controller.setTab("commits");
-      if (commitsMount.view !== null) {
+      if (commitsMount.view !== null && changedCommit) {
         commitsMount.view.showCommit(wantedCommit);
       }
     },

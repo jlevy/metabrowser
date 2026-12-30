@@ -540,6 +540,13 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
   const { signal } = listening;
   const objects = mb.objects ?? null;
   let disposed = false;
+  let paused = false;
+  let activeAbort = new AbortController();
+  let releaseRefresh = () => {};
+  let releaseTooltip = () => {};
+  let releaseHealth = () => {};
+
+  const isVisible = () => !paused && document.visibilityState === "visible";
 
   const controller = createPullsController(
     {
@@ -555,7 +562,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible,
       isOnline: () =>
         window.navigator?.onLine !== false &&
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
@@ -574,59 +581,140 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
     { filter: VALID_FILTERS.has(initialFilter) ? initialFilter : "open" },
   );
 
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", controller.onVisibilityChange, { signal });
-  }
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("focus", controller.onFocus, { signal });
-    window.addEventListener(
-      "online",
-      () => {
-        if (/** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true) {
-          controller.onOnline();
-        }
-      },
-      { signal },
-    );
-    window.addEventListener("offline", controller.onOffline, { signal });
-    window.addEventListener(
-      "metabrowser:connectivity",
-      () => {
-        const nowOnline =
-          window.navigator?.onLine !== false &&
-          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
-        if (nowOnline) {
-          controller.onOnline();
-        } else {
-          controller.onOffline();
-        }
-      },
-      { signal },
-    );
-    window.addEventListener("pagehide", controller.pause, { signal });
-    window.addEventListener("pageshow", controller.resume, { signal });
+  function attachActive() {
+    activeAbort.abort();
+    activeAbort = new AbortController();
+    const activeSignal = activeAbort.signal;
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (!paused && !disposed) {
+            controller.onVisibilityChange();
+          }
+        },
+        { signal: activeSignal },
+      );
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(
+        "focus",
+        () => {
+          if (!paused && !disposed) {
+            controller.onFocus();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "online",
+        () => {
+          if (
+            !paused &&
+            !disposed &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true
+          ) {
+            controller.onOnline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "offline",
+        () => {
+          if (!paused && !disposed) {
+            controller.onOffline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "metabrowser:connectivity",
+        () => {
+          if (paused || disposed) {
+            return;
+          }
+          const nowOnline =
+            window.navigator?.onLine !== false &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
+          if (nowOnline) {
+            controller.onOnline();
+          } else {
+            controller.onOffline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "pagehide",
+        () => {
+          if (!paused && !disposed) {
+            controller.pause();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "pageshow",
+        () => {
+          if (!disposed && isVisible()) {
+            controller.resume();
+          }
+        },
+        { signal: activeSignal },
+      );
+    }
+
+    releaseHealth();
+    releaseTooltip();
+    releaseRefresh();
+    releaseRefresh = objects
+      ? objects.registerRefreshPart("page", () => controller.refresh())
+      : () => {};
+    releaseTooltip =
+      objects?.registerRefreshTooltip?.("page", () => controller.refreshDetail()) ?? (() => {});
+    releaseHealth =
+      objects?.registerHealthProvider?.("github-pulls", () => controller.health()) ?? (() => {});
   }
 
-  const releaseRefresh = objects
-    ? objects.registerRefreshPart("page", () => controller.refresh())
-    : () => {};
-  const releaseTooltip =
-    objects?.registerRefreshTooltip?.("page", () => controller.refreshDetail()) ?? (() => {});
-  const releaseHealth =
-    objects?.registerHealthProvider?.("github-pulls", () => controller.health()) ?? (() => {});
+  function detachActive() {
+    activeAbort.abort();
+    releaseHealth();
+    releaseHealth = () => {};
+    releaseTooltip();
+    releaseTooltip = () => {};
+    releaseRefresh();
+    releaseRefresh = () => {};
+  }
 
+  attachActive();
   void controller.start({ shown: true });
 
   return {
     controller,
+    pause() {
+      if (disposed || paused) {
+        return;
+      }
+      paused = true;
+      detachActive();
+      controller.pause();
+    },
+    resume() {
+      if (disposed || !paused) {
+        return;
+      }
+      paused = false;
+      attachActive();
+      controller.resume();
+    },
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      releaseHealth();
-      releaseTooltip();
-      releaseRefresh();
+      paused = true;
+      detachActive();
       listening.abort();
       controller.dispose();
     },
@@ -1220,7 +1308,7 @@ export function mountPullsPage(container, _ctx, mb) {
   let headerFrame = null;
   /** @type {ReturnType<typeof createListStateTabs> | null} */
   let filterTabs = null;
-  /** @type {MetabrowserObjectListHandle | null} */
+  /** @type {(MetabrowserObjectListHandle & {suspend?: () => void, resume?: () => void}) | null} */
   let listHandle = null;
   /** @type {ReturnType<typeof mountListToolbar> | null} */
   let toolbar = null;
@@ -1781,7 +1869,9 @@ export function mountPullsPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
-            if (!suspended) {
+            if (suspended) {
+              listHandle.suspend?.();
+            } else {
               syncChrome();
               // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
               // reflect the latest collection snapshot and scroll window before requesting facets.
@@ -1821,10 +1911,11 @@ export function mountPullsPage(container, _ctx, mb) {
     detachSurface?.();
     detachSurface = null;
     collectionSource?.pause?.();
+    listHandle?.suspend?.();
     const source = currentController()?.source() ?? null;
     pageRowLines?.want([], source);
     pageRowReadiness?.want([], source);
-    standalone?.controller.pause();
+    standalone?.pause();
   }
 
   /**
@@ -1839,11 +1930,10 @@ export function mountPullsPage(container, _ctx, mb) {
     suspended = false;
     sessionAbort = new AbortController();
     attachSessionListeners();
-    attachListSessionListeners();
     startAgeTimer();
     toolbar?.resume?.();
     applyActivePanel(getActivePullsPanel(), { rebind: false });
-    standalone?.controller.resume();
+    standalone?.resume();
     const nextQuery = parseListQueryFromSearch(
       "pull",
       typeof window !== "undefined" && typeof window.location?.search === "string"
@@ -1852,6 +1942,8 @@ export function mountPullsPage(container, _ctx, mb) {
     );
     const changed = JSON.stringify(nextQuery) !== JSON.stringify(pageQuery);
     collectionSource?.resume?.();
+    listHandle?.resume?.();
+    attachListSessionListeners();
     bindController({ sync: !changed });
     if (changed) {
       applyPullsQuery(nextQuery, { fromAddress: true });

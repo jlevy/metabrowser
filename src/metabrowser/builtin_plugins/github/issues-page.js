@@ -707,7 +707,7 @@ export function mountIssuesPage(container, _ctx, mb) {
   let headerFrame = null;
   /** @type {ReturnType<typeof createListStateTabs> | null} */
   let filterTabs = null;
-  /** @type {MetabrowserObjectListHandle | null} */
+  /** @type {(MetabrowserObjectListHandle & {suspend?: () => void, resume?: () => void}) | null} */
   let listHandle = null;
   /** @type {string | null} */
   let lastHeaderLineKey = null;
@@ -999,7 +999,8 @@ export function mountIssuesPage(container, _ctx, mb) {
     unsubPendingPanel?.();
     unsubPendingPanel = null;
     if (nextPanel !== null && standalone !== null) {
-      const handoff = () => {
+      /** @param {boolean} shouldRebind */
+      const handoff = (shouldRebind) => {
         if (suspended || stopped || disposed || standalone === null) {
           return;
         }
@@ -1015,7 +1016,7 @@ export function mountIssuesPage(container, _ctx, mb) {
         } else {
           prevStandalone.dispose();
         }
-        if (rebind) {
+        if (shouldRebind) {
           bindController();
           notifyControllerChanged();
           listHandle?.sync();
@@ -1028,14 +1029,14 @@ export function mountIssuesPage(container, _ctx, mb) {
         nextPanel.controller.model().state !== "pending" ||
         nextPanel.controller.model().rows.length > 0;
       if (!standaloneHasData || nextReady) {
-        handoff();
+        handoff(rebind);
       } else {
         unsubPendingPanel = nextPanel.controller.subscribe(() => {
           const m = nextPanel.controller.model();
           if (m.state !== "pending" || m.rows.length > 0) {
             unsubPendingPanel?.();
             unsubPendingPanel = null;
-            handoff();
+            handoff(true);
           }
         });
       }
@@ -1322,7 +1323,9 @@ export function mountIssuesPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
-            if (!suspended) {
+            if (suspended) {
+              listHandle.suspend?.();
+            } else {
               syncChrome();
             }
           })
@@ -1362,6 +1365,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     detachSurface?.();
     detachSurface = null;
     collectionSource.pause();
+    listHandle?.suspend?.();
     standalone?.setShown(false);
     filteredController?.setShown(false);
     standalone?.onVisibility();
@@ -1379,7 +1383,6 @@ export function mountIssuesPage(container, _ctx, mb) {
     }
     suspended = false;
     sessionAbort = new AbortController();
-    attachSessionListeners();
     startAgeTimer();
     registerPageRefresh();
     toolbar.resume();
@@ -1392,6 +1395,8 @@ export function mountIssuesPage(container, _ctx, mb) {
     );
     const changed = JSON.stringify(nextQuery) !== JSON.stringify(pageQuery);
     collectionSource.resume();
+    listHandle?.resume?.();
+    attachSessionListeners();
     bindController({ sync: !changed });
     if (changed) {
       applyIssuesQuery(nextQuery, { fromAddress: true });

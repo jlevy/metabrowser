@@ -82,7 +82,9 @@ const RECORDER = `(() => {
   const shows = (el) => { const at = box(el); return at !== null && at[2] !== "hidden"; };
   const state = { frames: [], last: "", t0: 0, on: false };
   const sample = () => {
-    const host = document.querySelector(".github-pull-guided-review");
+    const host = document.querySelector(
+      '.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review',
+    );
     const parts = host === null ? [] : [...host.children]
       .filter((child) => !child.classList.contains("github-pull-guide-incoming") &&
         !child.classList.contains("mb-delayed-loading"))
@@ -230,7 +232,7 @@ try {
   const read = (query) =>
     `performance.getEntriesByType("resource").some((entry) => entry.name.includes("/api/plugin/github/guided-review?") && entry.name.includes(${JSON.stringify(query)}) && entry.responseEnd > 0)`;
   const loaded = `performance.getEntriesByType("resource").some((entry) => /\\/guided-review\\.js$/.test(new URL(entry.name).pathname) && entry.responseEnd > 0)`;
-  const position = `document.querySelector(".github-pull-guided-review .github-pull-guide-position")?.textContent ?? ""`;
+  const position = `document.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-position')?.textContent ?? ""`;
   /**
    * Whether the guide still waits for what it shows: not mounted yet, its loading block shown,
    * a step composed out of sight (`.github-pull-guide-incoming`, which the frames leave out
@@ -238,7 +240,7 @@ try {
    * on. A quiet stretch of frames while it does says nothing about where the guide settles.
    */
   const WAITS = `(() => {
-    const host = document.querySelector(".github-pull-guided-review");
+    const host = document.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review');
     const mark = host?.querySelector(".github-pull-guide-waiting") ?? null;
     return host === null ||
       host.querySelector(":scope > .github-pull-guide-incoming, :scope > .mb-delayed-loading") !== null ||
@@ -293,7 +295,7 @@ try {
   const tab = (label) =>
     `[...document.querySelectorAll(".github-pull .tab-bar .tab-btn, .github-pull-stack-page .tab-bar .tab-btn")].find((link) => link.textContent.trim() === ${JSON.stringify(label)}).click()`;
   const arrow = (label) =>
-    `document.querySelector('.github-pull-guided-review .github-pull-guide-arrows [aria-label="${label}"]').click()`;
+    `document.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-arrows [aria-label="${label}"]').click()`;
   const listed = (step) =>
     `[...document.querySelectorAll(".github-pull-guide-steps-link")].find((link) => link.querySelector(".github-pull-guide-steps-number")?.textContent === ${JSON.stringify(String(step))}).click()`;
   /** Whether the page has read *expression*'s step ahead of the reader, checked as *label*:
@@ -338,7 +340,9 @@ try {
     await record("pull: Next to the last step again, kept", "documents", arrow("Next step"));
     // Another tab and back: the guide is mounted again over what the document kept.
     await evaluate(tab("Conversation"));
-    await waitFor(`document.querySelector(".github-pull-guided-review") === null`);
+    await waitFor(
+      `document.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review') === null`,
+    );
     await record("pull: Guided Review again, kept", true, tab("Guided Review"));
     // Warm from a new document: Conversation reads the guide's first step and its module
     // when the page is idle.
@@ -383,7 +387,9 @@ try {
       JSON.stringify(drafted?.pieces),
     );
     await evaluate(tab("Changes"));
-    await waitFor(`document.querySelector(".github-pull-guided-review") === null`);
+    await waitFor(
+      `document.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review') === null`,
+    );
     await record("stack: Guided Review again, kept", true, tab("Guided Review"));
   }
   check("no page error", pageErrors.length === 0, pageErrors.join("\n"));

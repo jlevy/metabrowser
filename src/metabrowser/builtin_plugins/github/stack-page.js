@@ -1233,6 +1233,10 @@ export function createStackController(deps, options) {
   let timer = null;
   let disposed = false;
   let paused = false;
+  let dirty = false;
+  /** When the controller last confirmed the stack with a 200 or 304 answer, by `deps.now()`.
+   * @type {number | null} */
+  let lastAnsweredAt = null;
   const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
@@ -1253,15 +1257,55 @@ export function createStackController(deps, options) {
     }
   }
 
-  function schedulePoll() {
+  /** @param {number | null} [maxDelay] */
+  function schedulePoll(maxDelay = null) {
     cancelTimer();
-    const delay = nextDelay();
+    let delay = nextDelay();
+    if (delay !== null && maxDelay !== null) {
+      delay = Math.min(delay, Math.max(0, maxDelay));
+    }
     if (delay !== null && !disposed && !paused) {
       timer = deps.schedule(() => {
         timer = null;
         void start();
       }, delay);
     }
+  }
+
+  /**
+   * Milliseconds remaining in the current stack's freshness window, or <= 0 when the
+   * controller must poll immediately on resume (`C2`).
+   */
+  function freshnessRemainingMs() {
+    if (
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.pending.length > 0 ||
+      envelope.members.some((member) => member.fetching === true) ||
+      /** @type {{ refreshing?: boolean }} */ (envelope).refreshing === true ||
+      consecutiveReadErrors > 0 ||
+      error !== null
+    ) {
+      return 0;
+    }
+    const fetchedMs =
+      typeof envelope.fetched_at === "string" ? Date.parse(envelope.fetched_at) : Number.NaN;
+    if (!Number.isFinite(fetchedMs)) {
+      return 0;
+    }
+    const explicitFreshS = /** @type {{ fresh_for_s?: unknown }} */ (envelope).fresh_for_s;
+    if (typeof explicitFreshS === "number" && Number.isFinite(explicitFreshS)) {
+      return fetchedMs + explicitFreshS * 1000 - deps.now();
+    }
+    const windowMs =
+      envelope.probe !== null &&
+      typeof envelope.probe.every_s === "number" &&
+      Number.isFinite(envelope.probe.every_s) &&
+      envelope.probe.every_s > 0
+        ? envelope.probe.every_s * 1000
+        : SLOW_POLL_MS;
+    const anchorMs = lastAnsweredAt !== null ? Math.max(lastAnsweredAt, fetchedMs) : fetchedMs;
+    return anchorMs + windowMs - deps.now();
   }
 
   /**
@@ -1397,12 +1441,14 @@ export function createStackController(deps, options) {
         answeredSince = since;
         etag = response.etag;
         etagRoute = route;
+        lastAnsweredAt = deps.now();
         error = null;
         consecutiveReadErrors = 0;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        lastAnsweredAt = deps.now();
         consecutiveReadErrors = 0;
         if (answeredSince !== since) {
           answeredSince = since;
@@ -1484,11 +1530,14 @@ export function createStackController(deps, options) {
     activeAbort?.abort();
     etag = null;
     etagRoute = null;
+    lastAnsweredAt = null;
     asks.clear();
     probedAt = null;
-    if (!paused) {
-      void trackRead(poll());
+    if (paused) {
+      dirty = true;
+      return;
     }
+    void trackRead(poll());
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
@@ -1529,13 +1578,18 @@ export function createStackController(deps, options) {
       return;
     }
     paused = false;
+    const wasDirty = dirty;
+    dirty = false;
     if (!deps.isVisible()) {
+      dirty = wasDirty;
       return;
     }
-    if (pollIfStale || envelope === null) {
+    const remaining = freshnessRemainingMs();
+    const stale = wasDirty || envelope === null || remaining <= 0;
+    if ((pollIfStale && stale) || envelope === null || wasDirty) {
       void start();
     } else {
-      schedulePoll();
+      schedulePoll(remaining > 0 ? remaining : null);
     }
   }
 
@@ -1583,6 +1637,7 @@ export function createStackController(deps, options) {
               answeredSince = earlierKey;
               etag = response.etag;
               etagRoute = route;
+              lastAnsweredAt = deps.now();
               error = null;
               consecutiveReadErrors = 0;
               const { failed } = finishRead(read, true);
@@ -2270,9 +2325,11 @@ export function mountStackPage(container, ctx, mb) {
    *   host: HTMLElement,
    *   mounted: boolean,
    *   dirty: boolean,
+   *   suspended: boolean,
+   *   themeDirty: boolean,
    *   comparisonKey: string | null,
    *   renderedKey: string | null,
-   *   scrollTop: number,
+   *   renderAbort: AbortController | null,
    *   mountClaim: ReturnType<typeof createClaim>,
    *   handle: StackSlotHandle | null,
    * }} StackSubTabSlot
@@ -2281,6 +2338,101 @@ export function mountStackPage(container, ctx, mb) {
   const slots = new Map();
   /** @type {StackSubTabId | null} */
   let activeSlotId = null;
+
+  /** @param {Element} host @param {Node} node */
+  function hostContains(host, node) {
+    if (typeof host.contains === "function") {
+      return host.contains(node);
+    }
+    for (
+      let cur = node;
+      cur !== null && cur !== undefined;
+      cur = /** @type {Node} */ (cur.parentNode)
+    ) {
+      if (cur === host) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** @type {Map<Element, {suspend(): void, resume(): void, dispose(): void}>} */
+  const noteDiagrams = new Map();
+
+  /** @param {Element} prose */
+  function disposeNoteDiagrams(prose) {
+    noteDiagrams.get(prose)?.dispose();
+    noteDiagrams.delete(prose);
+  }
+
+  /** @param {HTMLElement} prose */
+  function drawNoteDiagrams(prose) {
+    disposeNoteDiagrams(prose);
+    if (
+      typeof prose.querySelector !== "function" ||
+      prose.querySelector('pre[lang="mermaid"]') === null ||
+      typeof mb.plugins?.load !== "function"
+    ) {
+      return;
+    }
+    let diagramDisposed = false;
+    let diagramSuspended = pageSuspended;
+    /** @type {{suspend?: () => void, resume?: () => void, dispose(): void} | null} */
+    let drawn = null;
+    noteDiagrams.set(prose, {
+      suspend() {
+        diagramSuspended = true;
+        drawn?.suspend?.();
+      },
+      resume() {
+        diagramSuspended = false;
+        drawn?.resume?.();
+      },
+      dispose() {
+        diagramDisposed = true;
+        drawn?.dispose();
+        drawn = null;
+      },
+    });
+    void mb.plugins
+      .load("markdown")
+      .then((markdown) => {
+        if (!diagramDisposed && !listening.signal.aborted) {
+          drawn = markdown.drawDiagrams(prose, { isolated: true });
+          if (diagramSuspended) {
+            drawn?.suspend?.();
+          }
+        }
+      })
+      .catch((error) => {
+        console.warn("metabrowser github: a stack note's diagrams could not be drawn", error);
+      });
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function refreshSlotTheme(slot) {
+    for (const [prose] of [...noteDiagrams.entries()]) {
+      if (hostContains(slot.host, prose)) {
+        drawNoteDiagrams(/** @type {HTMLElement} */ (prose));
+      }
+    }
+    if (
+      typeof slot.host.querySelector === "function" &&
+      slot.host.querySelector(".kpress-math-render") !== null
+    ) {
+      if (typeof mb.kpressInitMath === "function") {
+        void mb.kpressInitMath(slot.host, { force: true });
+      } else {
+        const kpressMath =
+          /** @type {{ kpressInitMath?: (el: Element, opts?: { force?: boolean }) => void }} */ (
+            window
+          ).kpressInitMath;
+        if (typeof kpressMath === "function") {
+          kpressMath(slot.host, { force: true });
+        }
+      }
+    }
+  }
 
   /** @returns {StackSubTabSlot | null} */
   function activeSlot() {
@@ -2308,9 +2460,11 @@ export function mountStackPage(container, ctx, mb) {
       host,
       mounted: false,
       dirty: true,
+      suspended: false,
+      themeDirty: false,
       comparisonKey: null,
       renderedKey: null,
-      scrollTop: 0,
+      renderAbort: null,
       mountClaim: createClaim(),
       handle: null,
     };
@@ -2320,15 +2474,42 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {StackSubTabSlot} slot */
   function suspendSlot(slot) {
-    if (pane !== null) {
-      slot.scrollTop = pane.scrollTop;
-    }
     setSubTabHostState(slot.host, "suspended");
     if (!slot.mounted && slot.handle === null) {
       disposeSlot(slot.id);
-    } else {
+      return;
+    }
+    if (!slot.suspended) {
+      slot.suspended = true;
       slot.handle?.suspend?.();
     }
+    for (const [prose, entry] of noteDiagrams) {
+      if (hostContains(slot.host, prose)) {
+        entry.suspend();
+      }
+    }
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function resumeSlot(slot) {
+    if (slot.suspended) {
+      slot.suspended = false;
+      slot.handle?.resume?.();
+    }
+    if (slot.id === "guided") {
+      syncGuidedRevision();
+    }
+    if (slot.themeDirty) {
+      slot.themeDirty = false;
+      refreshSlotTheme(slot);
+    } else {
+      for (const [prose, entry] of noteDiagrams) {
+        if (hostContains(slot.host, prose)) {
+          entry.resume();
+        }
+      }
+    }
+    retellAges(mb, slot.host);
   }
 
   /** @param {StackSubTabId} nextId */
@@ -2458,7 +2639,9 @@ export function mountStackPage(container, ctx, mb) {
   let summary = {
     key: "",
     claim: 0,
-    handle: /** @type {{dispose: () => void} | null} */ (null),
+    handle: /** @type {{suspend?: () => void, resume?: () => void, dispose: () => void} | null} */ (
+      null
+    ),
     files: /** @type {number | null} */ (null),
     failed: false,
   };
@@ -3357,6 +3540,9 @@ export function mountStackPage(container, ctx, mb) {
       }
       summary.handle?.dispose();
       summary = { ...summary, handle: mounted, files: manifestFiles(raw) };
+      if (pageSuspended) {
+        mounted.suspend?.();
+      }
       summaryRow.replaceChildren(...stage.childNodes);
       paintSize();
     } catch {
@@ -3600,8 +3786,11 @@ export function mountStackPage(container, ctx, mb) {
     if (slot === undefined) {
       return;
     }
+    slot.renderAbort?.abort();
+    slot.renderAbort = null;
     if (id === "guided") {
       for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+        disposeNoteDiagrams(prose);
         if (noteProses.has(prose)) {
           mb.disposePreviews(prose);
         }
@@ -3612,6 +3801,8 @@ export function mountStackPage(container, ctx, mb) {
     slot.handle = null;
     slot.mounted = false;
     slot.dirty = true;
+    slot.suspended = false;
+    slot.themeDirty = false;
     slot.comparisonKey = null;
     slot.renderedKey = null;
     slot.host.replaceChildren();
@@ -3823,11 +4014,15 @@ export function mountStackPage(container, ctx, mb) {
           );
           noteProses.set(prose, comparison);
           linkNote(prose, noteText(comparison));
+          drawNoteDiagrams(prose);
           return prose;
         };
       },
       // A note the guide lets go, its step left for another, takes its links' cards with it.
-      releaseProse: (prose) => mb.disposePreviews(prose),
+      releaseProse: (prose) => {
+        disposeNoteDiagrams(prose);
+        mb.disposePreviews(prose);
+      },
       refusalNote: textRefusalNote,
       // The comparison drawn has moved, and may be gone: the stack is read now, so the
       // page draws its own comparison in its place or offers it (`answerAction`).
@@ -3912,8 +4107,18 @@ export function mountStackPage(container, ctx, mb) {
    * @param {(mounted: StackSlotHandle | null) => boolean} adopt
    * @param {() => Promise<void>} retryMount
    * @param {(host: HTMLElement, mounted: StackSlotHandle | null) => void} [onSettled]
+   * @param {AbortSignal} [renderSignal]
    */
-  async function paintDiff(which, comparison, slotHost, owns, adopt, retryMount, onSettled) {
+  async function paintDiff(
+    which,
+    comparison,
+    slotHost,
+    owns,
+    adopt,
+    retryMount,
+    onSettled,
+    renderSignal = listening.signal,
+  ) {
     const held = holdDiff(slotHost);
     const { host, loading } = held;
     const docs = which === "docs";
@@ -3926,7 +4131,7 @@ export function mountStackPage(container, ctx, mb) {
     try {
       await mb.ensureKindAssets("diff");
       const view = /** @type {any} */ (mb.getRegisteredView("diff", "diff"));
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         return;
       }
       if (!view) {
@@ -3948,7 +4153,7 @@ export function mountStackPage(container, ctx, mb) {
         typeof view.prefetch !== "function"
           ? undefined
           : await readComparison(view, comparison, docs ? DOCS_GROUP : null).catch(() => undefined);
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         return;
       }
       held.hold();
@@ -3956,7 +4161,7 @@ export function mountStackPage(container, ctx, mb) {
       const mounted = await view.render(
         host,
         diffDrawing(which, comparison, {
-          signal: listening.signal,
+          signal: renderSignal,
           ...(raw === undefined ? {} : { raw }),
           ...(docs
             ? {
@@ -3972,10 +4177,13 @@ export function mountStackPage(container, ctx, mb) {
               }),
         }),
       );
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         loading.remove();
         mounted?.dispose?.();
         return;
+      }
+      if (pageSuspended) {
+        mounted?.suspend?.();
       }
       unadopted = mounted;
       if (emptied) {
@@ -4127,15 +4335,12 @@ export function mountStackPage(container, ctx, mb) {
     ) {
       preservedTab = action.tab;
       clearHold();
-      slot.handle.resume?.();
+      resumeSlot(slot);
       const done = bodyMounted(shown, key);
       shown = done.body;
-      if (action.tab === "guided") {
-        syncGuidedRevision();
-      } else if (done.scroll !== null) {
+      if (action.tab !== "guided" && done.scroll !== null) {
         slot.handle.scrollToFile?.(done.scroll);
       }
-      retellAges(mb, slot.host);
       return;
     }
 
@@ -4178,10 +4383,14 @@ export function mountStackPage(container, ctx, mb) {
         slot.handle = mounted;
         slot.mounted = true;
         slot.dirty = false;
+        slot.suspended = activeSlotId !== "guided" || pageSuspended;
         slot.comparisonKey = action.comparison.key;
         slot.renderedKey = key;
         const done = bodyMounted(shown, key);
         shown = done.body;
+        if (slot.suspended) {
+          mounted?.suspend?.();
+        }
         return true;
       };
       try {
@@ -4231,11 +4440,18 @@ export function mountStackPage(container, ctx, mb) {
      */
     const runDiffMount = () => {
       disposeSlot(diffTab);
+      const renderAbort = new AbortController();
+      slot.renderAbort = renderAbort;
+      const onListenAbort = () => renderAbort.abort();
+      listening.signal.addEventListener("abort", onListenAbort, { once: true });
       const claim = slot.mountClaim.claim();
-      const owns = () => !listening.signal.aborted && slot.mountClaim.isCurrent(claim);
+      const owns = () =>
+        !listening.signal.aborted &&
+        !renderAbort.signal.aborted &&
+        slot.mountClaim.isCurrent(claim);
       /** @param {StackSlotHandle | null} mounted */
       const adopt = (mounted) => {
-        if (listening.signal.aborted) {
+        if (listening.signal.aborted || renderAbort.signal.aborted) {
           slot.mountClaim.invalidate();
         }
         if (!slot.mountClaim.commit(claim, mounted)) {
@@ -4249,6 +4465,7 @@ export function mountStackPage(container, ctx, mb) {
         const done = bodyMounted(shown, key);
         shown = done.body;
         if (activeSlotId === diffTab && !pageSuspended) {
+          slot.suspended = false;
           if (done.scroll !== null) {
             if (keptThrough) {
               clearHold();
@@ -4258,7 +4475,10 @@ export function mountStackPage(container, ctx, mb) {
             scrollPlace?.keeper.contentChanged();
           }
         } else {
-          mounted?.suspend?.();
+          slot.suspended = true;
+          if (!pageSuspended) {
+            mounted?.suspend?.();
+          }
         }
         return true;
       };
@@ -4287,7 +4507,13 @@ export function mountStackPage(container, ctx, mb) {
             }
           }
         },
-      );
+        renderAbort.signal,
+      ).finally(() => {
+        listening.signal.removeEventListener("abort", onListenAbort);
+        if (slot.renderAbort === renderAbort) {
+          slot.renderAbort = null;
+        }
+      });
     };
     await runDiffMount();
   }
@@ -4531,6 +4757,7 @@ export function mountStackPage(container, ctx, mb) {
     }
     pageSuspended = true;
     stopActiveSession();
+    summary.handle?.suspend?.();
     const current = activeSlot();
     if (current !== null) {
       suspendSlot(current);
@@ -4580,10 +4807,10 @@ export function mountStackPage(container, ctx, mb) {
     }
     pageSuspended = false;
     attachActiveSession();
+    summary.handle?.resume?.();
     retellAges(mb, header);
     paintHeader();
     paintTabs();
-    applyResumeRoute(resumeCtx);
     const current = activeSlot();
     if (current !== null && current.host.getAttribute("data-subtab-state") !== "active") {
       setSubTabHostState(current.host, "active");
@@ -4591,14 +4818,25 @@ export function mountStackPage(container, ctx, mb) {
       if (current.dirty || !current.mounted || current.comparisonKey !== shown.drawn?.key) {
         void paintBody();
       } else {
-        current.handle?.resume?.();
-        if (current.id === "guided") {
-          syncGuidedRevision();
-        }
-        retellAges(mb, current.host);
+        resumeSlot(current);
       }
     } else if (current === null && shown.drawn !== null) {
       void paintBody();
+    }
+    applyResumeRoute(resumeCtx);
+    if (resumeCtx?.themeEpochChanged === true) {
+      const visibleSlot = activeSlot();
+      for (const slot of slots.values()) {
+        if (!slot.mounted) {
+          continue;
+        }
+        if (slot === visibleSlot) {
+          slot.themeDirty = false;
+          refreshSlotTheme(slot);
+        } else {
+          slot.themeDirty = true;
+        }
+      }
     }
     controller.resume({ pollIfStale: true });
   }
@@ -4652,14 +4890,18 @@ export function mountStackPage(container, ctx, mb) {
     if (disposed) {
       return;
     }
-    suspend();
     disposed = true;
+    pageSuspended = true;
+    stopActiveSession();
     listening.abort();
     controller.dispose();
     refreshDetailListeners.clear();
     for (const [id, slot] of slots) {
+      slot.renderAbort?.abort();
+      slot.renderAbort = null;
       if (id === "guided") {
         for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+          disposeNoteDiagrams(prose);
           if (noteProses.has(prose)) {
             mb.disposePreviews(prose);
           }
@@ -4670,8 +4912,13 @@ export function mountStackPage(container, ctx, mb) {
       slot.handle = null;
       slot.mounted = false;
       slot.dirty = true;
+      slot.suspended = false;
+      slot.themeDirty = false;
       slot.comparisonKey = null;
       slot.renderedKey = null;
+    }
+    for (const prose of [...noteDiagrams.keys()]) {
+      disposeNoteDiagrams(prose);
     }
     slots.clear();
     activeSlotId = null;

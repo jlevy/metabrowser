@@ -2096,7 +2096,7 @@ type MarkdownExports = {
   drawDiagrams: (
     root: ParentNode,
     options?: { inert?: boolean; isolated?: boolean },
-  ) => { dispose(): void; ready: Promise<void> } | null;
+  ) => { dispose(): void; suspend(): void; resume(): void; ready: Promise<void> } | null;
 };
 
 /** A provider plugin's exports, the namespace of its index.js, by the plugin's name. */
@@ -5034,6 +5034,8 @@ declare global {
       closedSections: string[];
       count: number;
     }>;
+    suspend?(): void;
+    resume?(): void;
     dispose(): void;
   }
   interface MetabrowserObjectListModule {

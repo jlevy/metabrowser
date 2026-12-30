@@ -657,9 +657,13 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   sandbox.clearInterval = (id) => {
     intervals.delete(id);
   };
+  let pullsFetchCount = 0;
   sandbox.METABROWSER_REPOSITORY_CONTEXT = { owner: "octo", name: "demo" };
   sandbox.fetch = async (url) => {
     const route = String(url);
+    if (route.startsWith("/api/plugin/github/pulls")) {
+      pullsFetchCount += 1;
+    }
     if (route.startsWith("/api/plugin/github/pulls?")) {
       const params = new URLSearchParams(route.split("?")[1] ?? "");
       if (params.get("state") === "closed" && params.get("q") === "perf") {
@@ -714,6 +718,70 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   mb.mountInfiniteScrollSentinel = () => ({ sync() {}, dispose() {} });
   mb.mountCounterpart = async () => {};
 
+  let refreshRegistered = 0;
+  let refreshReleased = 0;
+  let tooltipRegistered = 0;
+  let tooltipReleased = 0;
+  let healthRegistered = 0;
+  let healthReleased = 0;
+  const origRegisterRefresh = mb.objects.registerRefreshPart.bind(mb.objects);
+  const origRegisterTooltip = mb.objects.registerRefreshTooltip?.bind(mb.objects) ?? null;
+  const origRegisterHealth = mb.objects.registerHealthProvider?.bind(mb.objects) ?? null;
+  const pageMb = {
+    ...mb,
+    objects: {
+      ...mb.objects,
+      registerRefreshPart(name, fn) {
+        if (name === "page") {
+          refreshRegistered += 1;
+        }
+        const release = origRegisterRefresh(name, fn);
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            if (name === "page") {
+              refreshReleased += 1;
+            }
+            release();
+          }
+        };
+      },
+      registerRefreshTooltip(name, fn) {
+        if (name === "page") {
+          tooltipRegistered += 1;
+        }
+        const release = origRegisterTooltip ? origRegisterTooltip(name, fn) : () => {};
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            if (name === "page") {
+              tooltipReleased += 1;
+            }
+            release();
+          }
+        };
+      },
+      registerHealthProvider(name, fn) {
+        if (name === "github-pulls") {
+          healthRegistered += 1;
+        }
+        const release = origRegisterHealth ? origRegisterHealth(name, fn) : () => {};
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            if (name === "github-pulls") {
+              healthReleased += 1;
+            }
+            release();
+          }
+        };
+      },
+    },
+  };
+
   global.window = sandbox;
   global.document = doc;
   global.Element = FakeElement;
@@ -726,7 +794,7 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   pane.append(host);
   doc.body.append(pane);
 
-  const handle = pullsPageMod.mountPullsPage(host, {}, mb);
+  const handle = pullsPageMod.mountPullsPage(host, {}, pageMb);
   await handle.ready;
   await settle();
 
@@ -735,6 +803,9 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   const firstRowBefore = initialItems[0];
   const initialNumbers = collectByClass(host, "github-pull-wide-number").map((n) => n.textContent);
   const scrollBeforeSuspend = pane.listenerCount("scroll");
+  const refreshActiveInitial = refreshRegistered - refreshReleased;
+  const tooltipActiveInitial = tooltipRegistered - tooltipReleased;
+  const healthActiveInitial = healthRegistered - healthReleased;
 
   // Scroll down, then suspend (idempotently).
   pane.scrollTop = 320;
@@ -746,16 +817,37 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   const intervalsWhileSuspended = intervals.size;
   const idleHandlesWhileSuspended = idleHandles.size;
   const queryChangedSameUrl = handle.queryChanged();
+  const focusWhileSuspended = winEvents.count("focus");
+  const pageshowWhileSuspended = winEvents.count("pageshow");
+  const visibilityWhileSuspended = doc.listenerCount("visibilitychange");
+  const onlineWhileSuspended = winEvents.count("online");
+  const offlineWhileSuspended = winEvents.count("offline");
+  const refreshActiveWhileSuspended = refreshRegistered - refreshReleased;
+  const tooltipActiveWhileSuspended = tooltipRegistered - tooltipReleased;
+  const healthActiveWhileSuspended = healthRegistered - healthReleased;
 
-  // A popstate event while suspended must be ignored.
+  // Wake events and popstate while suspended must be completely ignored.
+  const fetchesBeforeSuspendedEvents = pullsFetchCount;
   locationState.search = "?state=closed";
   winEvents.dispatch("popstate");
+  winEvents.dispatch("focus");
+  winEvents.dispatch("pageshow");
+  doc.dispatch("visibilitychange");
+  winEvents.dispatch("online");
+  winEvents.dispatch("metabrowser:connectivity");
   await settle(4);
+  const fetchesFromSuspendedWakeEvents = pullsFetchCount - fetchesBeforeSuspendedEvents;
   const numbersWhileSuspended = collectByClass(host, "github-pull-wide-number").map(
     (n) => n.textContent,
   );
 
-  // Resume with the SAME query: preserves DOM identity and scrollTop.
+  // Another surface registering and releasing `"page"` while `/pulls` is suspended
+  // must not disturb `/pulls` when it resumes.
+  const otherPageRelease = pageMb.objects.registerRefreshPart("page", () => Promise.resolve());
+  otherPageRelease();
+
+  // Resume with the SAME query: preserves DOM identity and scrollTop, and re-registers
+  // listeners + `"page"` refresh/tooltip + `"github-pulls"` health provider cleanly.
   locationState.search = "";
   const retellsBeforeResume = retellCalls;
   handle.resume();
@@ -768,6 +860,20 @@ async function runPullsPageStep(pullsPageMod, listMod) {
   const popstateAfterResume = winEvents.count("popstate");
   const scrollAfterResume = pane.listenerCount("scroll");
   const intervalsAfterResume = intervals.size;
+  const focusAfterResume = winEvents.count("focus");
+  const pageshowAfterResume = winEvents.count("pageshow");
+  const visibilityAfterResume = doc.listenerCount("visibilitychange");
+  const refreshActiveAfterResume = refreshRegistered - refreshReleased;
+  const tooltipActiveAfterResume = tooltipRegistered - tooltipReleased;
+  const healthActiveAfterResume = healthRegistered - healthReleased;
+
+  // `pageshow` while document is hidden must respect the `isVisible()` guard.
+  doc.visibilityState = "hidden";
+  const fetchesBeforeHiddenPageshow = pullsFetchCount;
+  winEvents.dispatch("pageshow");
+  await settle(4);
+  const hiddenPageshowFetches = pullsFetchCount - fetchesBeforeHiddenPageshow;
+  doc.visibilityState = "visible";
 
   // Suspend again, change URL query params, check queryChanged(), then resume.
   pane.scrollTop = 440;
@@ -786,6 +892,7 @@ async function runPullsPageStep(pullsPageMod, listMod) {
 
   // Dispose twice from suspended state.
   handle.suspend();
+  const refreshReleasedBeforeDispose = refreshReleased;
   handle.dispose();
   handle.dispose();
 
@@ -798,6 +905,18 @@ async function runPullsPageStep(pullsPageMod, listMod) {
     intervalsWhileSuspended,
     idleHandlesWhileSuspended,
     queryChangedSameUrl,
+    refreshActiveInitial,
+    tooltipActiveInitial,
+    healthActiveInitial,
+    focusWhileSuspended,
+    pageshowWhileSuspended,
+    visibilityWhileSuspended,
+    onlineWhileSuspended,
+    offlineWhileSuspended,
+    refreshActiveWhileSuspended,
+    tooltipActiveWhileSuspended,
+    healthActiveWhileSuspended,
+    fetchesFromSuspendedWakeEvents,
     numbersWhileSuspended,
     sameQueryPreservedRoot,
     sameQueryPreservedRow,
@@ -805,12 +924,26 @@ async function runPullsPageStep(pullsPageMod, listMod) {
     popstateAfterResume,
     scrollAfterResume,
     intervalsAfterResume,
+    focusAfterResume,
+    pageshowAfterResume,
+    visibilityAfterResume,
+    refreshActiveAfterResume,
+    tooltipActiveAfterResume,
+    healthActiveAfterResume,
+    hiddenPageshowFetches,
     retelledOnResume: retellCalls >= retellsBeforeResume,
     queryChangedAfterUrlChange,
     reconciledNumbers,
     scrollAfterQueryChange,
     queryChangedAfterReconcile,
     rootPreservedAfterQueryChange,
+    refreshReleasedDeltaOnDisposeFromSuspended: refreshReleased - refreshReleasedBeforeDispose,
+    refreshActiveAfterDispose: refreshRegistered - refreshReleased,
+    tooltipActiveAfterDispose: tooltipRegistered - tooltipReleased,
+    healthActiveAfterDispose: healthRegistered - healthReleased,
+    focusAfterDispose: winEvents.count("focus"),
+    pageshowAfterDispose: winEvents.count("pageshow"),
+    visibilityAfterDispose: doc.listenerCount("visibilitychange"),
     emptyAfterDispose: host.childNodes.length === 0,
     intervalsAfterDispose: intervals.size,
     popstateAfterDispose: winEvents.count("popstate"),
@@ -1176,7 +1309,11 @@ async function runIssuePageStep(issuePageMod, listMod) {
   };
 
   let diagramDraws = 0;
+  let diagramSuspends = 0;
+  let diagramResumes = 0;
   let diagramDisposes = 0;
+  /** @type {string[]} */
+  const diagramEvents = [];
   const mb = installRealObjectHost(doc, sandbox, listMod);
   mb.savedGitHubData = savedDataB;
   mb.formatInteger = (n) => String(n);
@@ -1201,12 +1338,26 @@ async function runIssuePageStep(issuePageMod, listMod) {
         return {
           drawDiagrams() {
             diagramDraws += 1;
+            diagramEvents.push("draw");
             let disposed = false;
             return {
+              suspend() {
+                if (!disposed) {
+                  diagramSuspends += 1;
+                  diagramEvents.push("suspend");
+                }
+              },
+              resume() {
+                if (!disposed) {
+                  diagramResumes += 1;
+                  diagramEvents.push("resume");
+                }
+              },
               dispose() {
                 if (!disposed) {
                   disposed = true;
                   diagramDisposes += 1;
+                  diagramEvents.push("dispose");
                 }
               },
             };
@@ -1237,21 +1388,25 @@ async function runIssuePageStep(issuePageMod, listMod) {
   const railSlotBefore = collectByClass(host, "github-rail-slot")[0];
   const railChildBefore = railSlotBefore?.firstChild ?? null;
   const drawsInitial = diagramDraws;
+  const suspendsInitial = diagramSuspends;
+  const resumesInitial = diagramResumes;
   const disposesInitial = diagramDisposes;
 
-  // Suspend twice (idempotent): detaches session listeners, preserves DOM + diagrams + rail.
+  // Suspend twice (idempotent): detaches session listeners, suspends diagrams, preserves DOM + rail.
   handle.suspend();
   handle.suspend();
   const visibilityWhileSuspended = doc.listenerCount("visibilitychange");
   const hashchangeWhileSuspended = winEvents.count("hashchange");
   const onlineWhileSuspended = winEvents.count("online");
+  const suspendsAfterFirstSuspend = diagramSuspends;
   const disposesWhileSuspended = diagramDisposes;
 
-  // Resume without theme change: re-attaches listeners, preserves DOM & diagrams without redraw.
+  // Resume without theme change: re-attaches listeners, resumes diagrams without redraw.
   handle.resume({ themeEpochChanged: false });
   handle.resume({ themeEpochChanged: false });
   await settle();
   const drawsAfterSameThemeResume = diagramDraws;
+  const resumesAfterSameThemeResume = diagramResumes;
   const descSlotPreserved =
     collectByClass(host, "github-pull-text").find(
       (el) => el.getAttribute("data-part") === "body",
@@ -1261,12 +1416,16 @@ async function runIssuePageStep(issuePageMod, listMod) {
 
   // Suspend, then resume WITH themeEpochChanged and a comment fragment hash.
   handle.suspend();
+  const suspendsAfterSecondSuspend = diagramSuspends;
+  const eventCountBeforeThemeResume = diagramEvents.length;
   locationState.hash = "#issuecomment-501";
   doc.lastScrolledIntoView = null;
   handle.resume({ themeEpochChanged: true });
   await settle();
   const drawsAfterThemeChange = diagramDraws;
+  const resumesAfterThemeChange = diagramResumes;
   const disposesAfterThemeChange = diagramDisposes;
+  const themeResumeEvents = diagramEvents.slice(eventCountBeforeThemeResume);
   const scrolledAnchorId =
     doc.lastScrolledIntoView?.id || doc.lastScrolledIntoView?.getAttribute?.("id") || null;
 
@@ -1290,17 +1449,24 @@ async function runIssuePageStep(issuePageMod, listMod) {
     },
     dom: {
       drawsInitial,
+      suspendsInitial,
+      resumesInitial,
       disposesInitial,
       visibilityWhileSuspended,
       hashchangeWhileSuspended,
       onlineWhileSuspended,
+      suspendsAfterFirstSuspend,
       disposesWhileSuspended,
       drawsAfterSameThemeResume,
+      resumesAfterSameThemeResume,
       descSlotPreserved,
       railChildPreserved,
       hashchangeAfterResume,
+      suspendsAfterSecondSuspend,
       drawsAfterThemeChange,
+      resumesAfterThemeChange,
       disposesAfterThemeChange,
+      themeResumeEvents,
       scrolledAnchorId,
       diagramsBalancedAfterDispose: diagramDraws === diagramDisposes && diagramDraws === 2,
       savedDataSubsAfterDispose: savedDataB.subscriberCount(),
@@ -1309,17 +1475,194 @@ async function runIssuePageStep(issuePageMod, listMod) {
   };
 }
 
+async function runIssuesPagePendingPanelHandoffStep(issuesPageMod, issuesPanelMod, listMod) {
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  const intervals = new Set();
+  let nextIntervalId = 1;
+  const locationState = { pathname: "/issues", search: "", hash: "" };
+
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = {
+    state: null,
+    pushState(_s, _t, href) {
+      const [p, qs = ""] = String(href).split("?");
+      locationState.pathname = p;
+      locationState.search = qs ? `?${qs}` : "";
+    },
+    replaceState() {},
+  };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.setInterval = (_fn, _ms) => {
+    const id = nextIntervalId++;
+    intervals.add(id);
+    return id;
+  };
+  sandbox.clearInterval = (id) => {
+    intervals.delete(id);
+  };
+  sandbox.METABROWSER_REPOSITORY_CONTEXT = { owner: "octo", name: "demo" };
+
+  let holdPanelFetch = false;
+  /** @type {((response: ReturnType<typeof makeResponse>) => void) | null} */
+  let resolvePanelFetch = null;
+  const nextClosedRows = [makeIssueObject(30, { state: "closed" })];
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/issues?")) {
+      const params = new URLSearchParams(route.split("?")[1] ?? "");
+      if (holdPanelFetch && params.get("state") === "open") {
+        holdPanelFetch = false;
+        return await new Promise((resolve) => {
+          resolvePanelFetch = resolve;
+        });
+      }
+      if (params.get("state") === "closed") {
+        return makeResponse(200, makeIssuesEnvelope("closed", nextClosedRows));
+      }
+      return makeResponse(
+        200,
+        makeIssuesEnvelope("open", [makeIssueObject(10), makeIssueObject(9)]),
+      );
+    }
+    return makeResponse(200, {});
+  };
+
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = createSavedDataCoordinator();
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  mb.retellAge = () => {};
+  mb.mountInfiniteScrollSentinel = () => ({ sync() {}, dispose() {} });
+  mb.mountCounterpart = async () => {};
+  mb.errors = {
+    withRequestDeadline: (fn, opts) => fn(opts?.owner),
+  };
+
+  global.window = sandbox;
+  global.document = doc;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.fetch = sandbox.fetch;
+
+  const pane = doc.createElement("div");
+  pane.id = "preview-pane";
+  const host = doc.createElement("div");
+  pane.append(host);
+  doc.body.append(pane);
+
+  // Cold mount `/issues` with standalone controller, then suspend.
+  const handle = issuesPageMod.mountIssuesPage(host, {}, mb);
+  await handle.ready;
+  await settle();
+  const initialNumbers = collectByClass(host, "github-issue-wide-number").map((n) => n.textContent);
+
+  handle.suspend();
+
+  // While `/issues` is suspended, mount the Issues sidebar panel with its initial fetch pending.
+  holdPanelFetch = true;
+  const panelHost = doc.createElement("div");
+  const toolbarEl = doc.createElement("div");
+  const metadataEl = doc.createElement("div");
+  doc.body.append(panelHost);
+  const panelHandle = issuesPanelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: toolbarEl,
+        metadata: metadataEl,
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    mb,
+  );
+  await settle(4);
+
+  // Resume `/issues` while the sidebar panel is still pending: retains standalone rows.
+  handle.resume();
+  await settle(4);
+  const numbersWhilePanelPending = collectByClass(host, "github-issue-wide-number").map(
+    (n) => n.textContent,
+  );
+
+  // Complete the pending sidebar panel load: async handoff must dispose standalone AND
+  // rebind `/issues` to the live sidebar panel controller.
+  assert.ok(resolvePanelFetch !== null, "expected deferred sidebar panel fetch");
+  resolvePanelFetch(
+    makeResponse(200, makeIssuesEnvelope("open", [makeIssueObject(25), makeIssueObject(24)])),
+  );
+  await settle();
+  const numbersAfterAsyncHandoff = collectByClass(host, "github-issue-wide-number").map(
+    (n) => n.textContent,
+  );
+
+  // A subsequent live update driven by the sidebar panel must propagate into `/issues`,
+  // proving `/issues` is bound to the live panel controller rather than a disposed standalone.
+  panelHandle.setFilter("closed");
+  await settle();
+  const numbersAfterLivePanelUpdate = collectByClass(host, "github-issue-wide-number").map(
+    (n) => n.textContent,
+  );
+
+  panelHandle.dispose();
+  handle.dispose();
+
+  return {
+    step: "issues-page resume with pending sidebar panel completes async handoff cleanly",
+    initialNumbers,
+    numbersWhilePanelPending,
+    numbersAfterAsyncHandoff,
+    numbersAfterLivePanelUpdate,
+    emptyAfterDispose: host.childNodes.length === 0,
+  };
+}
+
 async function main() {
   const listMod = await import(pathToFileURL(path.join(staticDir, "object-list.js")).href);
   const chromeMod = await import(pathToFileURL(path.join(githubDir, "github-list-chrome.js")).href);
   const pullsPageMod = await import(pathToFileURL(path.join(githubDir, "pulls-page.js")).href);
   const issuesPageMod = await import(pathToFileURL(path.join(githubDir, "issues-page.js")).href);
+  const issuesPanelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
   const issuePageMod = await import(pathToFileURL(path.join(githubDir, "issue-page.js")).href);
 
   const steps = [
     await runToolbarStep(chromeMod),
     await runPullsPageStep(pullsPageMod, listMod),
     await runIssuesPageStep(issuesPageMod, listMod),
+    await runIssuesPagePendingPanelHandoffStep(issuesPageMod, issuesPanelMod, listMod),
     await runIssuePageStep(issuePageMod, listMod),
   ];
 

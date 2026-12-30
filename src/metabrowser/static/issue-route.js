@@ -129,7 +129,7 @@
         tab: /** @type {const} */ ("issues"),
         kind: "issue-list",
         retainable: true,
-        preferDetached: false,
+        preferDetached: true,
       };
     }
     return {
