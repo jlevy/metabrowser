@@ -64,6 +64,7 @@ const html = `<!doctype html>
             </nav>
             <div class="kpress-long-text">
               <pre class="kpress-code fixture-small" id="kpress-code"><div class="fixture-wide">wide kpress code</div></pre>
+              <pre class="kpress-code fixture-small"><button class="kpress-code-copy" type="button"></button><code id="kpress-code-with-copy"><div class="fixture-wide">wide copyable code</div></code></pre>
               <div class="kpress-code-scroll fixture-small" id="kpress-code-scroll"><div class="fixture-wide">wide kpress code scroll</div></div>
               <div class="kpress-table-wrap fixture-small" id="kpress-table-wrap"><div class="fixture-wide">wide kpress table</div></div>
               <div class="kpress-math-display fixture-small" id="kpress-math-display"><div class="fixture-wide">wide kpress math</div></div>
@@ -203,6 +204,7 @@ try {
         "kpress-toc-docked",
         "kpress-toc-narrow",
         "kpress-code",
+        "kpress-code-with-copy",
         "kpress-code-scroll",
         "kpress-table-wrap",
         "kpress-math-display",
@@ -304,6 +306,7 @@ try {
     // KPress embedded inserts (document + rendered Markdown diff)
     for (const id of [
       "kpress-code",
+      "kpress-code-with-copy",
       "kpress-code-scroll",
       "kpress-table-wrap",
       "kpress-math-display",
@@ -358,7 +361,7 @@ try {
   expectAxis(forced.surfaces, "kpress-toc-docked", "x", 0, "none", "[forced] ");
 
   process.stdout.write(
-    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=25)\n`,
+    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=26)\n`,
   );
 } finally {
   if (chrome) {

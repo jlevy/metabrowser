@@ -263,6 +263,46 @@ def test_the_trailing_kpress_font_resources_are_collapsed() -> None:
     assert _fixed(literal) == collapsed
     assert _fixed(collapsed) == collapsed
 
+    # An already-elided GET block must never backtrack past its closing fence into a
+    # later render block that carries non-font assets.
+    later_block = (
+        "```\n\n```console\n"
+        "$ metab api '/api/kpress/render?path=other.md&view=document' -C shellroot\n"
+        "{\n"
+        '  "assets": {\n'
+        '    "assets": [\n'
+        "      {\n"
+        '        "id": "css/document.css",\n'
+        '        "media_type": "text/css",\n'
+        '        "loading": "stylesheet"\n'
+        "      },\n"
+        "      {\n"
+        '        "id": "js/kpress.js",\n'
+        '        "media_type": "text/javascript",\n'
+        '        "loading": "module"\n'
+        "      }\n"
+        "    ],\n"
+        '    "import_map": {}\n'
+    )
+    assert _fixed(collapsed + later_block) == collapsed + later_block
+
+    # A non-font asset emitted after the first font resource stays literal rather than
+    # disappearing into the font elision.
+    trailing_script = (
+        "      {\n"
+        '        "id": "js/runtime.js",\n'
+        '        "media_type": "text/javascript",\n'
+        '        "loading": "module"\n'
+        "      }\n"
+    )
+    with_script = header + first_font + trailing_script + footer
+    assert _fixed(with_script) == with_script
+
+    # A large unclosed manifest (missing "import_map") must fail in linear O(N) time
+    # without catastrophic backtracking.
+    unclosed = header + first_font + second_font.replace("}\n", "},\n") * 250 + "    ]\n"
+    assert _fixed(unclosed) == unclosed
+
 
 def test_main_rewrites_only_transcripts_that_change(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

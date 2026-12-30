@@ -303,8 +303,8 @@ export function wireInertToc(article, options = {}) {
       }
     });
   }
-  update();
   nav.setAttribute("data-kpress-toc-bound", "true");
+  update();
   return () => {
     drawerResize?.disconnect();
     for (const cleanup of cleanups) {

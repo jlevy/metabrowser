@@ -483,6 +483,43 @@ function check(name, condition, detail = "failed") {
     !latexMathOverRule.source.includes("obsidian-heading-"),
     latexMathOverRule.source,
   );
+  const multilineLatexOverRule = module.preprocessObsidianWiki("\\[\nx^2\n\\]\n---\n\n[[Body]]\n");
+  check(
+    "multi-line LaTeX display math over --- injects no heading anchor into the equation",
+    !multilineLatexOverRule.source.includes("obsidian-heading-") &&
+      multilineLatexOverRule.source.startsWith("\\[\nx^2\n\\]\n---\n"),
+    multilineLatexOverRule.source,
+  );
+  const multilineLatexSection = "## Section\n\nIntro.\n\n\\[\nx^2\n\\]\n---\n\nAfter rule.\n";
+  const selectedMathSection = module.selectTransclusionSource(
+    multilineLatexSection,
+    "obsidian-heading-Section",
+  );
+  check(
+    "selectTransclusionSource keeps content after multi-line LaTeX display math over ---",
+    selectedMathSection.status === "selected" &&
+      selectedMathSection.source === multilineLatexSection,
+    JSON.stringify(selectedMathSection),
+  );
+  const unclosedLatexBeforeHeading = module.preprocessObsidianWiki(
+    "\\[\nnot closed\n## Real Heading\n",
+  );
+  check(
+    "an unclosed \\[ does not swallow a subsequent ATX heading",
+    unclosedLatexBeforeHeading.source.includes('id="obsidian-heading-Real Heading"'),
+    unclosedLatexBeforeHeading.source,
+  );
+  const adversarialUnclosedLatex = "\\[\n".repeat(50_000);
+  const unclosedLatexResult = module.preprocessObsidianWiki(adversarialUnclosedLatex);
+  const unclosedLatexWork = Object.values(unclosedLatexResult.metrics).reduce(
+    (total, count) => total + count,
+    0,
+  );
+  check(
+    "repeated unclosed \\[ lines stay linearly bounded",
+    unclosedLatexWork <= adversarialUnclosedLatex.length * 14,
+    `${unclosedLatexWork}/${adversarialUnclosedLatex.length}`,
+  );
 
   if (failures.length) {
     console.error(`markdown wiki parser FAILURES:\n- ${failures.join("\n- ")}`);

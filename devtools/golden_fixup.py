@@ -182,12 +182,17 @@ FIXUPS: list[tuple[str, str]] = [
         r"\1[COUNT]",
     ),
     # Remaining KPress font resource entries in the GET render manifest: the first
-    # font entry pins the resource shape, URL prefix, and version; eliding the rest
-    # keeps cli-api-shell inside the review line budget across KPress upgrades.
+    # font entry pins the resource shape, URL prefix, and version; eliding only
+    # subsequent `font/woff2` objects (bounded to the GET fence and array close)
+    # keeps cli-api-shell inside the review line budget across KPress upgrades
+    # in linear O(N) time without risking cross-block matches or eliding scripts.
     (
         r"(^\$ metab api '/api/kpress/render\?path=README\.md&view=document' -C shellroot\n"
-        r'(?:.*\n)*?        "media_type": "font/woff2",\n(?:.*\n)*?      \},\n)'
-        r'(?:      \{\n(?:        "[^\n]+\n)+      \},?\n)+'
+        r'(?:(?!```|    \],|        "media_type": "font/woff2",\n)[^\n]*\n)*'
+        r'        "media_type": "font/woff2",\n'
+        r"(?:(?!```|    \],|      \},)[^\n]*\n)*      \},\n)"
+        r'(?:      \{\n(?:        "(?!media_type")[^\n]+\n)*'
+        r'        "media_type": "font/woff2",\n(?:        "[^\n]+\n)*      \},?\n)+'
         r'(    \],\n    "import_map": )',
         r"\1...\n\2",
     ),
