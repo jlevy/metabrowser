@@ -4383,6 +4383,7 @@ export function mountStackPage(container, ctx, mb) {
         slot.handle = mounted;
         slot.mounted = true;
         slot.dirty = false;
+        slot.themeDirty = false;
         slot.suspended = activeSlotId !== "guided" || pageSuspended;
         slot.comparisonKey = action.comparison.key;
         slot.renderedKey = key;
@@ -4460,6 +4461,7 @@ export function mountStackPage(container, ctx, mb) {
         slot.handle = mounted;
         slot.mounted = true;
         slot.dirty = false;
+        slot.themeDirty = false;
         slot.comparisonKey = diffComparisonTarget.key;
         slot.renderedKey = key;
         const done = bodyMounted(shown, key);
@@ -4819,17 +4821,26 @@ export function mountStackPage(container, ctx, mb) {
       }
     }
     const current = activeSlot();
-    const rawResumeRoute = /** @type {{tab?: string} | null | undefined} */ (resumeCtx?.route);
-    const explicitTargetTab =
-      typeof rawResumeRoute?.tab === "string" && rawResumeRoute.tab !== ""
-        ? rawResumeRoute.tab
+    const rawResumeRoute =
+      resumeCtx && typeof resumeCtx === "object"
+        ? "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+          ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+          : typeof resumeCtx.tab === "string"
+            ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+            : null
         : null;
+    const targetTab =
+      typeof rawResumeRoute?.file === "string" && rawResumeRoute.file !== ""
+        ? "changes"
+        : typeof rawResumeRoute?.tab === "string"
+          ? shownTab(rawResumeRoute.tab, envelope, guide)
+          : null;
     const switchingToOtherTab =
-      explicitTargetTab !== null && current !== null && explicitTargetTab !== current.id;
+      targetTab !== null && targetTab !== "" && current !== null && targetTab !== current.id;
     if (
       current !== null &&
       !switchingToOtherTab &&
-      current.host.getAttribute("data-subtab-state") !== "active"
+      (current.host.getAttribute("data-subtab-state") !== "active" || current.suspended)
     ) {
       setSubTabHostState(current.host, "active");
       scrollPlace?.invalidate?.();
@@ -4843,7 +4854,22 @@ export function mountStackPage(container, ctx, mb) {
     }
     applyResumeRoute(resumeCtx);
     const visibleSlot = activeSlot();
-    if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+    if (
+      visibleSlot !== null &&
+      (visibleSlot.host.getAttribute("data-subtab-state") !== "active" || visibleSlot.suspended)
+    ) {
+      setSubTabHostState(visibleSlot.host, "active");
+      scrollPlace?.invalidate?.();
+      if (
+        visibleSlot.dirty ||
+        !visibleSlot.mounted ||
+        visibleSlot.comparisonKey !== shown.drawn?.key
+      ) {
+        void paintBody();
+      } else {
+        resumeSlot(visibleSlot);
+      }
+    } else if (visibleSlot?.mounted && visibleSlot.themeDirty) {
       visibleSlot.themeDirty = false;
       refreshSlotTheme(visibleSlot);
     }

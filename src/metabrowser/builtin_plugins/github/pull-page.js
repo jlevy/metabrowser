@@ -11052,6 +11052,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       paintFiles(model);
       slot.dirty = false;
+      slot.themeDirty = false;
       slot.renderedKey = nextKey;
       return;
     }
@@ -11069,6 +11070,7 @@ export function mountPullPage(container, ctx, mb) {
       paintGuided(model);
       slot.mounted = true;
       slot.dirty = false;
+      slot.themeDirty = false;
       slot.renderedKey = nextKey;
       return;
     }
@@ -11088,6 +11090,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       paintCommits(model);
       slot.dirty = false;
+      slot.themeDirty = false;
       slot.renderedKey = nextKey;
       return;
     }
@@ -11103,6 +11106,7 @@ export function mountPullPage(container, ctx, mb) {
       paintChecks(model, changes);
       slot.mounted = true;
       slot.dirty = false;
+      slot.themeDirty = false;
       slot.renderedKey = nextKey;
       return;
     }
@@ -11121,6 +11125,7 @@ export function mountPullPage(container, ctx, mb) {
       drawnConversation = model;
       slot.mounted = true;
       slot.dirty = false;
+      slot.themeDirty = false;
       slot.renderedKey = convKey;
     } else if (action === "reask") {
       if (switched) {
@@ -12257,19 +12262,30 @@ export function mountPullPage(container, ctx, mb) {
       }
     }
     const currentSlot = activeSubTabSlot();
-    const rawResumeRoute = /** @type {{tab?: string} | null | undefined} */ (resumeCtx?.route);
-    const explicitTargetTab =
-      typeof rawResumeRoute?.tab === "string" && rawResumeRoute.tab !== ""
-        ? rawResumeRoute.tab
+    const rawResumeRoute =
+      resumeCtx && typeof resumeCtx === "object"
+        ? "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+          ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+          : typeof resumeCtx.tab === "string"
+            ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+            : null
         : null;
+    const targetTabId =
+      rawResumeRoute?.tab === "commits"
+        ? "commits"
+        : typeof rawResumeRoute?.file === "string" && rawResumeRoute.file !== ""
+          ? "files"
+          : typeof rawResumeRoute?.tab === "string"
+            ? subTabIdFor(shownTabFor(rawResumeRoute.tab, shown?.pull?.text ?? null))
+            : null;
     const switchingToOtherTab =
-      explicitTargetTab !== null && currentSlot !== null && explicitTargetTab !== currentSlot.id;
+      targetTabId !== null && currentSlot !== null && targetTabId !== currentSlot.id;
     if (
       currentSlot !== null &&
       !switchingToOtherTab &&
       shown !== null &&
       shown.pull !== null &&
-      currentSlot.host.getAttribute("data-subtab-state") !== "active"
+      (currentSlot.host.getAttribute("data-subtab-state") !== "active" || currentSlot.suspended)
     ) {
       setSubTabHostState(currentSlot.host, "active");
       place?.invalidate?.();
@@ -12281,7 +12297,20 @@ export function mountPullPage(container, ctx, mb) {
     }
     applyResumeRoute(resumeCtx);
     const visibleSlot = activeSubTabSlot();
-    if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+    if (
+      visibleSlot !== null &&
+      shown !== null &&
+      shown.pull !== null &&
+      (visibleSlot.host.getAttribute("data-subtab-state") !== "active" || visibleSlot.suspended)
+    ) {
+      setSubTabHostState(visibleSlot.host, "active");
+      place?.invalidate?.();
+      if (visibleSlot.dirty || !visibleSlot.mounted) {
+        paint(shown);
+      } else {
+        resumeSubTab(visibleSlot);
+      }
+    } else if (visibleSlot?.mounted && visibleSlot.themeDirty) {
       visibleSlot.themeDirty = false;
       refreshSubTabTheme(visibleSlot);
     }

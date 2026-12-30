@@ -411,6 +411,7 @@
         (child &&
           !child.classList?.contains("preview-surface-host") &&
           (child.classList?.contains("loading") ||
+            child.classList?.contains("mb-delayed-loading") ||
             child.classList?.contains("preview-empty") ||
             child.dataset?.previewEmpty !== undefined))
       ) {

@@ -14,6 +14,7 @@ const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 const { FakeElement } = require("./pulls-test-dom.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...args) => {
@@ -129,6 +130,57 @@ function createDom() {
       el.drop(child);
       return child;
     };
+    el.insertBefore = (child, before) => {
+      if (child && typeof child !== "string" && child.parentNode) {
+        child.parentNode.drop?.(child);
+      }
+      const idx = before ? el.childNodes.indexOf(before) : -1;
+      if (idx >= 0) {
+        el.childNodes.splice(idx, 0, child);
+        if (child && typeof child !== "string") {
+          child.parentNode = el;
+        }
+      } else {
+        el.adopt(child);
+      }
+      return child;
+    };
+    el.prepend = (...nodes) => {
+      const first = el.childNodes[0] ?? null;
+      for (const node of nodes) {
+        el.insertBefore(node, first);
+      }
+    };
+    el.after = (...nodes) => {
+      const parent = el.parentNode;
+      if (!parent) {
+        return;
+      }
+      const idx = parent.childNodes.indexOf(el);
+      const next = idx >= 0 ? (parent.childNodes[idx + 1] ?? null) : null;
+      for (const node of nodes) {
+        parent.insertBefore(node, next);
+      }
+    };
+    el.before = (...nodes) => {
+      const parent = el.parentNode;
+      if (!parent) {
+        return;
+      }
+      for (const node of nodes) {
+        parent.insertBefore(node, el);
+      }
+    };
+    el.replaceWith = (...nodes) => {
+      const parent = el.parentNode;
+      if (!parent) {
+        return;
+      }
+      for (const node of nodes) {
+        parent.insertBefore(node, el);
+      }
+      el.remove();
+    };
     el.closest = (selector) => {
       for (let at = el; at; at = at.parentNode) {
         if (selector.startsWith("#")) {
@@ -143,6 +195,39 @@ function createDom() {
       }
       return null;
     };
+    const origSetAttr = el.setAttribute.bind(el);
+    const origGetAttr = el.getAttribute.bind(el);
+    const origRemoveAttr = el.removeAttribute.bind(el);
+    el.setAttribute = (name, value) => {
+      origSetAttr(name, value);
+      if (name.startsWith("data-")) {
+        el.attributes.set(name, String(value));
+      }
+    };
+    el.getAttribute = (name) => {
+      if (name.startsWith("data-")) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        if (Object.hasOwn(el.dataset, camel)) {
+          return String(el.dataset[camel]);
+        }
+      }
+      return origGetAttr(name);
+    };
+    el.removeAttribute = (name) => {
+      origRemoveAttr(name);
+      if (name.startsWith("data-")) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        delete el.dataset[camel];
+      }
+    };
+    el.contains = (target) => {
+      for (let cur = target; cur; cur = cur.parentNode) {
+        if (cur === el) {
+          return true;
+        }
+      }
+      return false;
+    };
     el.cloneNode = () => wrapElement(tag);
     Object.defineProperty(el, "parentElement", {
       configurable: true,
@@ -150,8 +235,24 @@ function createDom() {
         return el.parentNode instanceof FakeElement ? el.parentNode : null;
       },
     });
+    Object.defineProperty(el, "children", {
+      configurable: true,
+      get() {
+        return el.childNodes.filter((child) => child && typeof child !== "string");
+      },
+    });
+    Object.defineProperty(el, "firstElementChild", {
+      configurable: true,
+      get() {
+        return el.children[0] ?? null;
+      },
+    });
     el.querySelector = (sel) => el.querySelectorAll(sel)[0] ?? null;
     el.querySelectorAll = (sel) => {
+      if (sel.startsWith(":scope > .")) {
+        const cls = sel.slice(":scope > .".length);
+        return el.children.filter((child) => child.classList?.contains(cls));
+      }
       const out = [];
       const walk = (node) => {
         for (const child of node.childNodes ?? []) {
@@ -1650,6 +1751,507 @@ async function runIssuesPagePendingPanelHandoffStep(issuesPageMod, issuesPanelMo
   };
 }
 
+function loadStaticScriptInto(sandbox, filename) {
+  const filePath = path.join(staticDir, filename);
+  vm.runInContext(fs.readFileSync(filePath, "utf8"), sandbox, { filename });
+}
+
+async function runPullPageDiagramAndThemeStep(pullPageMod, listMod) {
+  const recordedPulls = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
+  );
+  const envelope = structuredClone(recordedPulls.current.body);
+  envelope.number = 7;
+  envelope.record.pull.number = 7;
+  envelope.record.pull.body = "```mermaid\ngraph TD\n  A-->B\n```";
+  envelope.record_revision = RECORD_REV;
+  envelope.comparison_route = null;
+  envelope.record.comparison = null;
+  envelope.record.unavailable = { ...(envelope.record.unavailable ?? {}), comparison: "no_store" };
+
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  loadStaticScriptInto(sandbox, "navigation.js");
+  loadStaticScriptInto(sandbox, "git-path.js");
+  const locationState = { pathname: "/pull/7", search: "", hash: "" };
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = { state: null, pushState() {}, replaceState() {} };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  sandbox.IntersectionObserver = class {
+    constructor(callback) {
+      this._callback = callback;
+    }
+    observe(target) {
+      queueMicrotask(() => {
+        this._callback([{ target, isIntersecting: true }]);
+      });
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  sandbox.MetabrowserInertHtml = {
+    sanitizeHtml: (html) => html,
+    kpressProse(html, ownerDoc) {
+      const wrap = (ownerDoc ?? doc).createElement("div");
+      wrap.classList.add("kpress-prose");
+      if (String(html).includes("mermaid")) {
+        const pre = (ownerDoc ?? doc).createElement("pre");
+        pre.setAttribute("lang", "mermaid");
+        pre.textContent = "graph TD\n A-->B";
+        wrap.append(pre);
+      } else {
+        wrap.textContent = String(html);
+      }
+      return wrap;
+    },
+  };
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/pull?")) {
+      return makeResponse(200, envelope, { etag: "pr-e1" });
+    }
+    if (route.startsWith("/api/plugin/github/pull-markdown?")) {
+      const params = new URLSearchParams(route.split("?")[1] ?? "");
+      const part = params.get("part") ?? "";
+      return makeResponse(200, {
+        record_revision: RECORD_REV,
+        html: part === "body" ? '<pre lang="mermaid">graph TD</pre>' : "<p>Comment</p>",
+        assets: null,
+      });
+    }
+    if (route.startsWith("/api/plugin/github/stacks")) {
+      return makeResponse(200, { state: "current", source: envelope.source, stacks: [] });
+    }
+    if (route.startsWith("/api/plugin/github/pull-timeline")) {
+      return makeResponse(200, { state: "unavailable" });
+    }
+    return makeResponse(200, {});
+  };
+
+  /** @type {string[]} */
+  const diagramEvents = [];
+  let diagramDraws = 0;
+  let diagramDisposes = 0;
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = createSavedDataCoordinator();
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  mb.retellAge = () => {};
+  mb.ensureAsset = async () => {};
+  mb.loadKpressAssets = async () => {};
+  mb.loadRepositoryLinks = async () => null;
+  mb.mountCounterpart = async () => {};
+  mb.disposePreviews = () => {};
+  mb.errors = {
+    withRequestDeadline: (fn, opts) => fn(opts?.owner),
+    waitForSignal: () => Promise.resolve(),
+  };
+  mb.plugins = {
+    async load(name) {
+      if (name === "markdown") {
+        return {
+          drawDiagrams() {
+            diagramDraws += 1;
+            diagramEvents.push("draw");
+            let disposed = false;
+            return {
+              suspend() {
+                if (!disposed) {
+                  diagramEvents.push("suspend");
+                }
+              },
+              resume() {
+                if (!disposed) {
+                  diagramEvents.push("resume");
+                }
+              },
+              dispose() {
+                if (!disposed) {
+                  disposed = true;
+                  diagramDisposes += 1;
+                  diagramEvents.push("dispose");
+                }
+              },
+            };
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  global.window = sandbox;
+  global.document = doc;
+  global.navigator = sandbox.navigator;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.Node = FakeElement;
+  global.ResizeObserver = sandbox.ResizeObserver;
+  global.IntersectionObserver = sandbox.IntersectionObserver;
+  global.fetch = sandbox.fetch;
+
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const handle = pullPageMod.mountPullPage(
+    host,
+    {
+      number: 7,
+      tab: "",
+      open(route) {
+        locationState.pathname = route.tab
+          ? `/pull/${route.number}/${route.tab}`
+          : `/pull/${route.number}`;
+        handle.setTab(route.tab);
+      },
+    },
+    mb,
+  );
+  await handle.ready;
+  await settle(24);
+  const eventsAfterInitial = [...diagramEvents];
+
+  // D1: Switching to `checks` sub-tab must suspend Conversation's Mermaid diagrams.
+  const eventsBeforeSwitchToChecks = diagramEvents.length;
+  locationState.pathname = "/pull/7/checks";
+  handle.setTab("checks");
+  await settle(8);
+  const eventsOnSwitchToChecks = diagramEvents.slice(eventsBeforeSwitchToChecks);
+
+  // Returning to Conversation resumes the suspended diagram without redrawing.
+  const eventsBeforeReturnToConv = diagramEvents.length;
+  locationState.pathname = "/pull/7";
+  handle.setTab("");
+  await settle(8);
+  const eventsOnReturnToConv = diagramEvents.slice(eventsBeforeReturnToConv);
+
+  // D2: Page suspend followed by `resume({ themeEpochChanged: true })` must NOT call
+  // `resume()` before `dispose()` + `draw()`.
+  handle.suspend();
+  const eventsBeforeThemeResume = diagramEvents.length;
+  handle.resume({ themeEpochChanged: true });
+  await settle(16);
+  const eventsOnThemeResume = diagramEvents.slice(eventsBeforeThemeResume);
+
+  // E1: Page suspend on Conversation followed by `resume({ route: { tab: "unknown" } })`
+  // keeps Conversation slot active rather than stuck at `data-subtab-state="suspended"`.
+  handle.suspend();
+  handle.resume({ route: { tab: "unknown" } });
+  await settle(8);
+  const convSlot = collectByClass(host, "github-pull-subtab").find(
+    (node) => node.getAttribute("data-subtab") === "conversation",
+  );
+  const convSlotStateAfterFallbackResume = convSlot?.getAttribute("data-subtab-state") ?? null;
+
+  handle.dispose();
+  handle.dispose();
+
+  return {
+    step: "pull-page D1 sub-tab diagram suspend, D2 single theme redraw, and E1 resume active invariant",
+    eventsAfterInitial,
+    eventsOnSwitchToChecks,
+    eventsOnReturnToConv,
+    eventsOnThemeResume,
+    convSlotStateAfterFallbackResume,
+    diagramsBalancedAfterDispose: diagramDraws === diagramDisposes && diagramDraws === 2,
+  };
+}
+
+async function runStackPageResumeRouteInvariantStep(stackPageMod, listMod) {
+  const recordedStacks = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "tests/fixtures/github-stack-responses.json"), "utf8"),
+  );
+  const envelope = structuredClone(recordedStacks.current);
+  envelope.guide = null;
+  envelope.probe = null;
+  envelope.comparison.left = "1".repeat(40);
+  envelope.comparison.right = "2".repeat(40);
+  for (const member of envelope.members) {
+    member.base = "1".repeat(40);
+    member.head = "2".repeat(40);
+  }
+
+  const doc = createDom();
+  const winEvents = createEventTracker();
+  const sandbox = createSdkSandbox({});
+  loadStaticScriptInto(sandbox, "navigation.js");
+  loadStaticScriptInto(sandbox, "git-path.js");
+  const locationState = { pathname: "/stack/70", search: "", hash: "" };
+  sandbox.location = {
+    get pathname() {
+      return locationState.pathname;
+    },
+    get search() {
+      return locationState.search;
+    },
+    get hash() {
+      return locationState.hash;
+    },
+    assign() {},
+  };
+  sandbox.history = { state: null, pushState() {}, replaceState() {} };
+  sandbox.navigator = { onLine: true };
+  sandbox.addEventListener = winEvents.addEventListener;
+  sandbox.removeEventListener = winEvents.removeEventListener;
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
+  sandbox.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  sandbox.fetch = async (url) => {
+    const route = String(url);
+    if (route.startsWith("/api/plugin/github/stack?")) {
+      return makeResponse(200, envelope, { etag: "stack-e1" });
+    }
+    if (route.startsWith("/api/plugin/github/stacks")) {
+      return makeResponse(200, {
+        state: "current",
+        source: "https://github.com/octo/demo",
+        stacks: [],
+      });
+    }
+    return makeResponse(200, {});
+  };
+
+  /** @type {string[]} */
+  const diffEvents = [];
+  const mb = installRealObjectHost(doc, sandbox, listMod);
+  mb.savedGitHubData = createSavedDataCoordinator();
+  mb.formatInteger = (n) => String(n);
+  mb.escapeHtml = (s) => String(s);
+  mb.titleNodes = (t) => [String(t)];
+  mb.ageLabel = (epoch) => {
+    const el = doc.createElement("time");
+    el.textContent = `age:${epoch}`;
+    return el;
+  };
+  mb.retellAge = () => {};
+  mb.ensureKindAssets = async () => {};
+  mb.ensureAsset = async () => {};
+  mb.disposePreviews = () => {};
+  mb.errors = {
+    withRequestDeadline: (fn, opts) => fn(opts?.owner),
+    waitForSignal: () => Promise.resolve(),
+  };
+  mb.getRegisteredView = (kind) => {
+    if (kind !== "diff") {
+      return null;
+    }
+    return {
+      async prefetch() {
+        return {
+          manifest: {
+            files: [],
+            totals: { files: 0, additions: 0, deletions: 0, exact: true },
+            truncated: false,
+          },
+        };
+      },
+      async summary() {
+        return { suspend() {}, resume() {}, dispose() {} };
+      },
+      async render(slotHost) {
+        diffEvents.push("mount");
+        const inner = doc.createElement("div");
+        inner.textContent = "stack diff";
+        slotHost.replaceChildren(inner);
+        return {
+          suspend() {
+            diffEvents.push("suspend");
+          },
+          resume() {
+            diffEvents.push("resume");
+          },
+          refreshTheme() {
+            diffEvents.push("refreshTheme");
+          },
+          dispose() {
+            diffEvents.push("dispose");
+          },
+        };
+      },
+    };
+  };
+
+  global.window = sandbox;
+  global.document = doc;
+  global.navigator = sandbox.navigator;
+  global.Element = FakeElement;
+  global.HTMLElement = FakeElement;
+  global.Node = FakeElement;
+  global.ResizeObserver = sandbox.ResizeObserver;
+  global.fetch = sandbox.fetch;
+
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const handle = stackPageMod.mountStackPage(
+    host,
+    {
+      number: 70,
+      tab: "",
+      open() {},
+    },
+    mb,
+  );
+  await handle.ready;
+  await settle(24);
+
+  const changesSlot = collectByClass(host, "github-pull-subtab").find(
+    (node) => node.getAttribute("data-subtab") === "changes",
+  );
+  const stateInitial = changesSlot?.getAttribute("data-subtab-state") ?? null;
+
+  // E1: Suspend guideless stack on `changes`, then resume with `{ route: { tab: "guided" } }`
+  // (which `shownTab` maps back to `"changes"`). Must activate and resume `changes`!
+  handle.suspend();
+  const stateWhileSuspended = changesSlot?.getAttribute("data-subtab-state") ?? null;
+  const eventsBeforeGuidedResume = diffEvents.length;
+  handle.resume({ route: { number: 70, tab: "guided", file: "" } });
+  await settle(8);
+  const stateAfterGuidedResume = changesSlot?.getAttribute("data-subtab-state") ?? null;
+  const eventsOnGuidedResume = diffEvents.slice(eventsBeforeGuidedResume);
+
+  // D2: Suspend again, then resume with `themeEpochChanged: true` -> single refreshTheme.
+  handle.suspend();
+  const eventsBeforeThemeResume = diffEvents.length;
+  handle.resume({ themeEpochChanged: true, route: { number: 70, tab: "guided", file: "" } });
+  await settle(8);
+  const stateAfterThemeResume = changesSlot?.getAttribute("data-subtab-state") ?? null;
+  const eventsOnThemeResume = diffEvents.slice(eventsBeforeThemeResume);
+
+  handle.dispose();
+  handle.dispose();
+
+  return {
+    step: "stack-page E1 guideless guided-route resume activates changes and D2 single theme refresh",
+    stateInitial,
+    stateWhileSuspended,
+    stateAfterGuidedResume,
+    eventsOnGuidedResume,
+    stateAfterThemeResume,
+    eventsOnThemeResume,
+  };
+}
+
+async function runRouteColdLoadNonRetainedStep() {
+  const doc = createDom();
+  const sandbox = createSdkSandbox({});
+  loadStaticScriptInto(sandbox, "pull-route.js");
+  loadStaticScriptInto(sandbox, "issue-route.js");
+  sandbox.document = doc;
+  sandbox.window = sandbox;
+  sandbox.location = { pathname: "/pull/7/files", search: "", hash: "" };
+  global.window = sandbox;
+  global.document = doc;
+
+  const pane = doc.createElement("div");
+  pane.id = "preview-pane";
+  doc.body.append(pane);
+
+  /** @param {"pull" | "issue"} which */
+  async function checkColdMount(which) {
+    pane.replaceChildren();
+    const placeholder = doc.createElement("div");
+    placeholder.className = "pull-request-placeholder mb-delayed-loading";
+    placeholder.setAttribute("data-preview-empty", "");
+    pane.append(placeholder);
+
+    let stageCalls = 0;
+    let adoptCalls = 0;
+    let renderNodeCalls = 0;
+    let endNavCalls = 0;
+    const fakeStore = {
+      stage() {
+        stageCalls += 1;
+        return { host: doc.createElement("div"), committed: false, cancelled: false };
+      },
+      adopt(pending) {
+        adoptCalls += 1;
+        return pending;
+      },
+      commit() {
+        return null;
+      },
+      cancelStage() {},
+    };
+    const api = which === "pull" ? sandbox.MetabrowserPullRoute : sandbox.MetabrowserIssueRoute;
+    const kind = which === "pull" ? "pull-request" : "issue";
+    const mountView = api.createViewMount({
+      sdk: {
+        ensureKindAssets: async () => {},
+        getRegisteredView: () => ({
+          async render(host) {
+            const inner = doc.createElement("div");
+            inner.textContent = `rendered-${which}`;
+            host.append(inner);
+            return { ready: Promise.resolve(), dispose() {} };
+          },
+        }),
+      },
+      isCurrent: () => true,
+      renderHtml() {},
+      renderNode(node) {
+        renderNodeCalls += 1;
+        const wrap = doc.createElement("div");
+        wrap.className = "preview-surface-host";
+        wrap.dataset.surfaceState = "active";
+        wrap.append(node);
+        pane.replaceChildren(wrap);
+      },
+      beginNavigation: () => false,
+      endNavigation() {
+        endNavCalls += 1;
+      },
+      stageNode: () => null,
+      showLoadFailure() {},
+      getSurfaceStore: () => fakeStore,
+    });
+    const handle = await mountView(1, kind, { number: 7, tab: "files" });
+    const placeholderGoneBeforeReady = pane.querySelector(".pull-request-placeholder") === null;
+    await handle.ready;
+    return {
+      stageCalls,
+      renderNodeCalls,
+      adoptCalls,
+      endNavCalls,
+      placeholderGoneBeforeReady,
+      surfaceKeyAfterReady: pane.firstElementChild?.dataset?.surfaceKey ?? null,
+    };
+  }
+
+  return {
+    step: "pull-route and issue-route cold load with loaded store replaces empty placeholder immediately",
+    pull: await checkColdMount("pull"),
+    issue: await checkColdMount("issue"),
+  };
+}
+
 async function main() {
   const listMod = await import(pathToFileURL(path.join(staticDir, "object-list.js")).href);
   const chromeMod = await import(pathToFileURL(path.join(githubDir, "github-list-chrome.js")).href);
@@ -1658,12 +2260,27 @@ async function main() {
   const issuesPanelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
   const issuePageMod = await import(pathToFileURL(path.join(githubDir, "issue-page.js")).href);
 
+  // Prime route codecs before importing pull-page.js / stack-page.js.
+  const codecSandbox = createSdkSandbox({});
+  loadStaticScriptInto(codecSandbox, "navigation.js");
+  loadStaticScriptInto(codecSandbox, "git-path.js");
+  global.window = codecSandbox;
+  const pullPageMod = await withOperationalRequests(
+    await import(pathToFileURL(path.join(githubDir, "pull-page.js")).href),
+  );
+  const stackPageMod = await withOperationalRequests(
+    await import(pathToFileURL(path.join(githubDir, "stack-page.js")).href),
+  );
+
   const steps = [
     await runToolbarStep(chromeMod),
     await runPullsPageStep(pullsPageMod, listMod),
     await runIssuesPageStep(issuesPageMod, listMod),
     await runIssuesPagePendingPanelHandoffStep(issuesPageMod, issuesPanelMod, listMod),
     await runIssuePageStep(issuePageMod, listMod),
+    await runPullPageDiagramAndThemeStep(pullPageMod, listMod),
+    await runStackPageResumeRouteInvariantStep(stackPageMod, listMod),
+    await runRouteColdLoadNonRetainedStep(),
   ];
 
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

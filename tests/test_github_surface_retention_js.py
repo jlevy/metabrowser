@@ -184,3 +184,55 @@ def test_issue_page_suspend_resume_saved_data_reset_and_single_disposal(
     assert dom["diagramsBalancedAfterDispose"] is True
     assert dom["savedDataSubsAfterDispose"] == 0
     assert dom["hashchangeAfterDispose"] == 0
+
+
+def test_pull_page_subtab_diagram_suspend_theme_redraw_and_resume_invariant(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "pull-page D1 sub-tab diagram suspend, D2 single theme redraw, and E1 resume active invariant"
+    ]
+    assert step["eventsAfterInitial"] == ["draw"]
+    assert step["eventsOnSwitchToChecks"] == ["suspend"]
+    assert step["eventsOnReturnToConv"] == ["resume"]
+    assert step["eventsOnThemeResume"] == ["dispose", "draw"]
+    assert step["convSlotStateAfterFallbackResume"] == "active"
+    assert step["diagramsBalancedAfterDispose"] is True
+
+
+def test_stack_page_guideless_guided_resume_activates_changes_and_theme_refresh(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "stack-page E1 guideless guided-route resume activates changes and D2 single theme refresh"
+    ]
+    assert step["stateInitial"] == "active"
+    assert step["stateWhileSuspended"] == "suspended"
+    assert step["stateAfterGuidedResume"] == "active"
+    assert step["eventsOnGuidedResume"] == ["resume"]
+    assert step["stateAfterThemeResume"] == "active"
+    assert step["eventsOnThemeResume"] == ["resume"]
+
+
+def test_route_cold_load_non_retained_replaces_empty_placeholder_immediately(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "pull-route and issue-route cold load with loaded store replaces empty placeholder immediately"
+    ]
+    assert step["pull"] == {
+        "stageCalls": 0,
+        "renderNodeCalls": 1,
+        "adoptCalls": 1,
+        "endNavCalls": 2,
+        "placeholderGoneBeforeReady": True,
+        "surfaceKeyAfterReady": "pull:7",
+    }
+    assert step["issue"] == {
+        "stageCalls": 0,
+        "renderNodeCalls": 1,
+        "adoptCalls": 1,
+        "endNavCalls": 2,
+        "placeholderGoneBeforeReady": True,
+        "surfaceKeyAfterReady": "issue:7",
+    }

@@ -978,7 +978,7 @@
       let surfaceStage = null;
       /** @type {(() => void) | null} */
       let cleanupStage = null;
-      if (store) {
+      if (store && retained) {
         surfaceStage = store.stage({
           key: spec.key,
           tab: spec.tab,
@@ -992,10 +992,6 @@
         cleanupStage = retained ? shell.stageNode(host, claim) : null;
         if (!retained) {
           shell.renderNode(host, claim);
-          const parent = host.parentElement;
-          if (parent?.classList?.contains("preview-surface-host") && parent.dataset) {
-            parent.dataset.surfaceKey = spec.key;
-          }
         }
       }
       let instance;
@@ -1065,7 +1061,7 @@
         dispose();
         return null;
       }
-      if (!store && !retained) {
+      if (!surfaceStage && !retained) {
         // Non-retained direct loads already mounted `host` before `view.render` populated its
         // frame-0 eyebrow; sync pane shortcuts now so `U` works before `instance.ready` settles.
         shell.endNavigation(claim);
