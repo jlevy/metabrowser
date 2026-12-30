@@ -45,14 +45,27 @@ const loadedSheets = new WeakMap();
 const settledSheets = new WeakSet();
 
 /**
+ * Activate a non-blocking `<link rel="stylesheet" media="print">` once loaded.
+ * @param {Element} el
+ */
+function activateStylesheetMedia(el) {
+  if ("media" in el && /** @type {HTMLLinkElement} */ (el).media === "print") {
+    /** @type {HTMLLinkElement} */ (el).media = "all";
+  }
+}
+
+/**
  * Load `contributors.css` once per document without adding any bytes to startup or to folders
  * that never open the Contributors tab. Resolves immediately in browserless fake documents
- * whose `<link>` elements do not implement stylesheet loading (`!("sheet" in link)`).
+ * whose `<link>` elements do not implement stylesheet loading (`!("sheet" in link)`). When
+ * `options.nonBlocking` is true (T2 idle preload), attaches with `media="print"` and flips
+ * to `"all"` on load so Overview paint is never blocked.
  *
  * @param {Document} doc
+ * @param {{nonBlocking?: boolean}} [options]
  * @returns {Promise<void>}
  */
-export function ensureContributorsStyles(doc) {
+export function ensureContributorsStyles(doc, options = {}) {
   let pending = loadedSheets.get(doc);
   if (!pending) {
     const href = new URL("./contributors.css", import.meta.url).href;
@@ -63,6 +76,7 @@ export function ensureContributorsStyles(doc) {
     let failedSync = false;
     if (existing) {
       if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+        activateStylesheetMedia(existing);
         settledSheets.add(doc);
         pending = Promise.resolve();
       } else {
@@ -74,6 +88,7 @@ export function ensureContributorsStyles(doc) {
             }
             done = true;
             clearTimeout(cap);
+            activateStylesheetMedia(existing);
             settledSheets.add(doc);
             resolve();
           };
@@ -111,6 +126,9 @@ export function ensureContributorsStyles(doc) {
         settledSheets.add(doc);
         pending = Promise.resolve();
       } else {
+        if (options.nonBlocking === true) {
+          link.media = "print";
+        }
         pending = new Promise((resolve) => {
           let done = false;
           const finish = () => {
@@ -119,6 +137,7 @@ export function ensureContributorsStyles(doc) {
             }
             done = true;
             clearTimeout(cap);
+            activateStylesheetMedia(link);
             settledSheets.add(doc);
             resolve();
           };

@@ -5399,7 +5399,8 @@ async function main() {
       pHandle.dispose();
       rHandle.dispose();
 
-      // 14b. Idle preloader runs on GitHub root (`releases_total > 10` warms releases, `<= 10` skips releases),
+      // 14b. Idle preloader runs on GitHub root (warming Treemap/Pulse/Activity/Contributors
+      // exact keys + unconditional `github-releases` + non-blocking stylesheet attach),
       // stays quiet during active `rate_limited` holds (A5), warms local-only Git with 0 GitHub calls,
       // and NEVER runs on plain folders or subfolders!
       async function runPreloadScenario({
@@ -5431,6 +5432,25 @@ async function main() {
             const method = init.method ?? "GET";
             const body = init.body ? JSON.parse(String(init.body)) : null;
             reqs.push({ method, url: u, body });
+            if (u.startsWith("/api/updates")) {
+              return makeResponse(200, {
+                is_repo: rootKind !== "folder",
+                window: u.includes("window=all") ? "all" : "30d",
+                scope: "default",
+                generation: "u-1",
+                anchored_now: 1766242800,
+                sources: [
+                  { id: "git", state: "ready", covers_since: null, reason: null },
+                  ...(isGithub
+                    ? [{ id: "github-activity", state: "ready", covers_since: null, reason: null }]
+                    : []),
+                ],
+                rows: [],
+                counts_by_kind: {},
+                raw_counts_by_kind: {},
+                next_after: null,
+              });
+            }
             if (u.startsWith("/api/git/pulse/commits")) {
               return makeResponse(200, {
                 is_repo: true,
@@ -5640,6 +5660,12 @@ async function main() {
             }
             await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
           }
+          if (expectInitialIdle) {
+            await waitForCondition(
+              () => scenarioDoc.head.children.filter((el) => el.rel === "stylesheet").length === 3,
+              `preloaded stylesheets (${rootKind}/${path})`,
+            );
+          }
         };
         await flushIdle();
         const githubPostsWhileHeld = reqs.filter(
@@ -5666,18 +5692,49 @@ async function main() {
           await flushIdle();
         }
         const preloadedSheets = scenarioDoc.head.children
-          .filter((el) => el.rel === "preload")
+          .filter((el) => el.rel === "stylesheet")
           .map((el) => String(el.href).split("/").pop());
         handle.dispose();
+        const warmedPulse30dChurn = reqs.some(
+          (r) =>
+            r.url.includes("/api/git/pulse") &&
+            !r.url.includes("/commits") &&
+            r.url.includes("window=30d") &&
+            r.url.includes("include_churn=1"),
+        );
+        const warmedPulse30dCommits = reqs.some(
+          (r) => r.url.includes("/api/git/pulse/commits") && r.url.includes("window=30d"),
+        );
+        const warmedUpdatesAll = reqs.some(
+          (r) => r.url.startsWith("/api/updates") && r.url.includes("window=all"),
+        );
+        const warmedContributors = reqs.some((r) => r.url.startsWith("/api/git/contributors"));
+        const warmedActivityAll = reqs.some(
+          (r) => r.url.startsWith("/api/plugin/github/activity?") && r.url.includes("window=all"),
+        );
+        const warmedActivity30d = reqs.some(
+          (r) => r.url.startsWith("/api/plugin/github/activity?") && r.url.includes("window=30d"),
+        );
+        if (expectInitialIdle) {
+          assert.equal(warmedPulse30dCommits, true);
+          assert.equal(warmedUpdatesAll, true);
+          if (isGithub && metaRateLimitResetAt === null) {
+            assert.equal(warmedActivityAll, true);
+            assert.equal(warmedActivity30d, true);
+          } else {
+            assert.equal(warmedActivityAll, false);
+            assert.equal(warmedActivity30d, false);
+          }
+        } else {
+          assert.equal(warmedPulse30dCommits, false);
+          assert.equal(warmedUpdatesAll, false);
+          assert.equal(warmedActivityAll, false);
+          assert.equal(warmedActivity30d, false);
+        }
         return {
           preloadedSheets,
-          warmedPulse30dChurn: reqs.some(
-            (r) =>
-              r.url.includes("/api/git/pulse") &&
-              r.url.includes("window=30d") &&
-              r.url.includes("include_churn=1"),
-          ),
-          warmedContributors: reqs.some((r) => r.url.startsWith("/api/git/contributors")),
+          warmedPulse30dChurn,
+          warmedContributors,
           activityPostBody:
             reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh")
               ?.body ?? null,
@@ -5746,7 +5803,7 @@ async function main() {
       assert.deepEqual(ghManyReleases.releasesPostBody, { speculative: true });
 
       assert.deepEqual(ghFewReleases.activityPostBody, { speculative: true });
-      assert.equal(ghFewReleases.releasesPostBody, null);
+      assert.deepEqual(ghFewReleases.releasesPostBody, { speculative: true });
 
       // A5: active future rate_limited hold keeps idle GitHub activity/releases warming silent.
       assert.equal(ghRateLimited.activityPostBody, null);

@@ -25,6 +25,191 @@ const { renderInlineTree, expansion } = tree;
 // tear down its scroll listener when the preview pane is replaced.
 let _activeTreeHandle = null;
 
+// Bounded LRU cache of `/api/plugin/structured/parsed` payloads warmed during T2 idle while
+// `table` (`Values`) is mounted, so switching to `Tree` renders synchronously with 0 fetches.
+const PARSED_TREE_CACHE_MAX = 8;
+/** @type {Map<string, { data?: any, pending?: Promise<any> }>} */
+const parsedTreeCache = new Map();
+let parsedTreeCacheGeneration = 0;
+
+/** @param {unknown} raw @returns {string} */
+function readParsedRevision(raw) {
+  if (!raw || typeof raw !== "object") {
+    return "";
+  }
+  const rec = /** @type {Record<string, unknown>} */ (raw);
+  if (typeof rec.mtime_hash === "string" && rec.mtime_hash) {
+    return rec.mtime_hash;
+  }
+  if (typeof rec.etag === "string" && rec.etag) {
+    return rec.etag;
+  }
+  return "";
+}
+
+/** @param {string} path @param {string} [revision] @returns {string} */
+function parsedTreeCacheKey(path, revision = "") {
+  return `${path}\0${revision}`;
+}
+
+/**
+ * Evict cached `/parsed` payloads for *target* path(s), or clear the entire cache when omitted.
+ *
+ * @param {string | readonly string[] | null} [target]
+ */
+export function clearParsedTreeCache(target = null) {
+  parsedTreeCacheGeneration += 1;
+  if (!target) {
+    parsedTreeCache.clear();
+    return;
+  }
+  const paths = typeof target === "string" ? [target] : Array.isArray(target) ? target : [];
+  if (paths.length === 0) {
+    parsedTreeCache.clear();
+    return;
+  }
+  const pathSet = new Set(paths);
+  for (const key of [...parsedTreeCache.keys()]) {
+    const sep = key.indexOf("\0");
+    const entryPath = sep === -1 ? key : key.slice(0, sep);
+    if (pathSet.has(entryPath)) {
+      parsedTreeCache.delete(key);
+    }
+  }
+}
+
+/**
+ * Synchronously inspect a cached `/parsed` entry, promoting LRU recency on hit.
+ *
+ * @param {string} path
+ * @param {string} [revision]
+ * @returns {any | undefined}
+ */
+export function peekParsedTreeCache(path, revision = "") {
+  const key = parsedTreeCacheKey(path, revision);
+  const entry = parsedTreeCache.get(key);
+  if (!entry || entry.data === undefined) {
+    return undefined;
+  }
+  parsedTreeCache.delete(key);
+  parsedTreeCache.set(key, entry);
+  return entry.data;
+}
+
+/** @param {string} key @param {{ data?: any, pending?: Promise<any> }} entry */
+function touchParsedTreeEntry(key, entry) {
+  parsedTreeCache.delete(key);
+  parsedTreeCache.set(key, entry);
+  while (parsedTreeCache.size > PARSED_TREE_CACHE_MAX) {
+    const oldest = parsedTreeCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    parsedTreeCache.delete(oldest);
+  }
+}
+
+/**
+ * Fetch `/api/plugin/structured/parsed` into the bounded LRU cache with single-flight coalescing.
+ *
+ * @param {string} path
+ * @param {string} [revision]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<any>}
+ */
+export function prefetchParsedTree(path, revision = "", signal) {
+  const key = parsedTreeCacheKey(path, revision);
+  const existing = parsedTreeCache.get(key);
+  if (existing) {
+    touchParsedTreeEntry(key, existing);
+    if (existing.data !== undefined) {
+      return Promise.resolve(existing.data);
+    }
+    if (existing.pending) {
+      return existing.pending;
+    }
+  }
+  const startedGen = parsedTreeCacheGeneration;
+  /** @type {{ data?: any, pending?: Promise<any> }} */
+  const entry = {};
+  const pending = Promise.resolve(
+    mb.fetchPluginData("structured", "parsed", { path }, signal ? { signal } : undefined),
+  )
+    .then((data) => {
+      if (parsedTreeCacheGeneration === startedGen && parsedTreeCache.get(key) === entry) {
+        entry.data = data;
+        entry.pending = undefined;
+      } else if (parsedTreeCache.get(key) === entry) {
+        parsedTreeCache.delete(key);
+      }
+      return data;
+    })
+    .catch((err) => {
+      if (parsedTreeCache.get(key) === entry) {
+        parsedTreeCache.delete(key);
+      }
+      throw err;
+    });
+  entry.pending = pending;
+  touchParsedTreeEntry(key, entry);
+  return pending;
+}
+
+/**
+ * Register a T2 idle warmup to prefetch `/parsed` for *path* while `table` is mounted.
+ *
+ * @param {string} path
+ * @param {string} revision
+ * @returns {(() => void) | null}
+ */
+function scheduleParsedTreeWarmup(path, revision) {
+  if (!path || peekParsedTreeCache(path, revision) !== undefined) {
+    return null;
+  }
+  const run = (/** @type {{signal?: AbortSignal}} */ ctx) => {
+    if (ctx?.signal?.aborted) {
+      return;
+    }
+    return prefetchParsedTree(path, revision, ctx?.signal).catch(() => undefined);
+  };
+  const warmup = /** @type {any} */ (mb)?.warmup;
+  if (warmup && typeof warmup.registerWarmup === "function") {
+    try {
+      return warmup.registerWarmup("T2", `structured:parsed:${path}`, run, {
+        scope: `file:${path}`,
+      });
+    } catch {
+      // Fall back to `mb.whenIdle` below.
+    }
+  }
+  if (typeof mb.whenIdle === "function") {
+    try {
+      return mb.whenIdle(() => {
+        void run({});
+      });
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("metabrowser:file-cache-cleared", (event) => {
+    const detail = /** @type {CustomEvent<{path?: string, paths?: string[]}>} */ (event).detail;
+    if (Array.isArray(detail?.paths) && detail.paths.length > 0) {
+      clearParsedTreeCache(detail.paths);
+    } else if (typeof detail?.path === "string" && detail.path.length > 0) {
+      clearParsedTreeCache(detail.path);
+    } else {
+      clearParsedTreeCache(null);
+    }
+  });
+  window.addEventListener("metabrowser:pin-changed", () => {
+    clearParsedTreeCache(null);
+  });
+}
+
 // Use the host's generic Source renderer rather than depending on another
 // kind's lazily loaded plugin. Used both for the explicit Source view and as
 // the fallback when a file cannot be parsed.
@@ -40,38 +225,60 @@ function renderSourceFallback(container, ctx) {
 
 function renderTree(container, ctx) {
   return mb.perf.measure("renderStructured:tree", async () => {
-    let data;
-    try {
-      data = await mb.fetchPluginData("structured", "parsed", {
-        path: ctx.path,
-      });
-    } catch (err) {
-      // The fetch may resolve after the user has navigated away;
-      // the shell detaches our container before mounting the next
-      // file's pane. Writing to a detached node is harmless but
-      // listeners we'd attach below would never get disposed.
-      if (!container.isConnected) {
+    const path = ctx.path ?? "";
+    const revision = readParsedRevision(ctx.raw);
+    let data = peekParsedTreeCache(path, revision);
+    if (data === undefined) {
+      try {
+        const key = parsedTreeCacheKey(path, revision);
+        const existing = parsedTreeCache.get(key);
+        if (existing?.pending) {
+          try {
+            data = await existing.pending;
+          } catch (err) {
+            const errName =
+              err && typeof err === "object"
+                ? /** @type {{name?: string}} */ (err).name
+                : undefined;
+            const isAbort =
+              errName === "AbortError" ||
+              window.MetabrowserRequestErrors?.isAbortError?.(err) === true;
+            if (!isAbort) {
+              throw err;
+            }
+          }
+        }
+        if (data === undefined) {
+          data = await prefetchParsedTree(path, revision);
+        }
+      } catch (err) {
+        // The fetch may resolve after the user has navigated away;
+        // the shell detaches our container before mounting the next
+        // file's pane. Writing to a detached node is harmless but
+        // listeners we'd attach below would never get disposed.
+        if (!container.isConnected) {
+          return;
+        }
+        console.warn("structured data load failed", err);
+        const row = container.ownerDocument.createElement("div");
+        row.className = "notice-row";
+        const notice = container.ownerDocument.createElement("div");
+        notice.className = "notice";
+        notice.dataset.severity = "error";
+        notice.setAttribute("role", "alert");
+        notice.textContent = "The Tree view could not be loaded.";
+        const action = container.ownerDocument.createElement("button");
+        action.type = "button";
+        action.className = "btn";
+        action.textContent = "View Source";
+        action.addEventListener(
+          "click",
+          () => void mb.navigation.open({ path: ctx.path }, { viewId: "source" }),
+        );
+        row.append(notice, action);
+        container.replaceChildren(row);
         return;
       }
-      console.warn("structured data load failed", err);
-      const row = container.ownerDocument.createElement("div");
-      row.className = "notice-row";
-      const notice = container.ownerDocument.createElement("div");
-      notice.className = "notice";
-      notice.dataset.severity = "error";
-      notice.setAttribute("role", "alert");
-      notice.textContent = "The Tree view could not be loaded.";
-      const action = container.ownerDocument.createElement("button");
-      action.type = "button";
-      action.className = "btn";
-      action.textContent = "View Source";
-      action.addEventListener(
-        "click",
-        () => void mb.navigation.open({ path: ctx.path }, { viewId: "source" }),
-      );
-      row.append(notice, action);
-      container.replaceChildren(row);
-      return;
     }
     if (!container.isConnected) {
       return;
@@ -162,7 +369,7 @@ mb.registerView("structured", "table", {
   async render(container, ctx) {
     const path = ctx.path ?? "";
     /** @type {string | undefined} */
-    let revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
+    let revision = readParsedRevision(ctx.raw) || undefined;
     /** @type {ReturnType<typeof mb.createStructuredPageReader> | undefined} */
     let reader;
     const pages = () => (reader ??= mb.createStructuredPageReader(path, { revision }));
@@ -170,7 +377,7 @@ mb.registerView("structured", "table", {
       revision = undefined;
       reader = undefined;
     };
-    return mb.mountStructuredNodeTable(
+    const tableHandle = await mb.mountStructuredNodeTable(
       container,
       async (...args) => (await pages()).table(...args),
       {
@@ -203,6 +410,23 @@ mb.registerView("structured", "table", {
         },
       },
     );
+    let cancelWarmup =
+      container.isConnected !== false ? scheduleParsedTreeWarmup(path, revision) : null;
+    if (
+      tableHandle &&
+      typeof tableHandle === "object" &&
+      typeof tableHandle.dispose === "function"
+    ) {
+      const origDispose = tableHandle.dispose.bind(tableHandle);
+      return Object.assign(Object.create(Object.getPrototypeOf(tableHandle)), tableHandle, {
+        dispose() {
+          cancelWarmup?.();
+          cancelWarmup = null;
+          return origDispose();
+        },
+      });
+    }
+    return tableHandle;
   },
 });
 

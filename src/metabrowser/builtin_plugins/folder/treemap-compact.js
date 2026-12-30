@@ -30,6 +30,7 @@ import {
   TREEMAP_VIEW_ID,
   treemapAvailability,
   treemapRollupQuery,
+  warmTreemapRollup,
   withOuterBox,
 } from "./treemap-map.js";
 import { decodeRollupEnvelope } from "./treemap-rollup-decode.js";
@@ -84,6 +85,59 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   let lastWidth = -1;
   /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
   let watch = null;
+  /** @type {(() => void) | null} */
+  let cancelFullRollupWarmup = null;
+  /** @type {boolean | null} */
+  let warmedIgnoredState = null;
+
+  function scheduleFullRollupWarmup() {
+    if (
+      disposed ||
+      suspended ||
+      typeof mb.fetchRollup !== "function" ||
+      !isCompleteSnapshot(envelope) ||
+      !envelope?.node
+    ) {
+      return;
+    }
+    const targetIgnored = state.includeIgnored;
+    if (warmedIgnoredState === targetIgnored) {
+      return;
+    }
+    warmedIgnoredState = targetIgnored;
+    cancelFullRollupWarmup?.();
+    cancelFullRollupWarmup = null;
+    const run = (/** @type {{signal?: AbortSignal}} */ ctx) => {
+      cancelFullRollupWarmup = null;
+      if (disposed || suspended || ctx?.signal?.aborted) {
+        if (warmedIgnoredState === targetIgnored) {
+          warmedIgnoredState = null;
+        }
+        return;
+      }
+      return warmTreemapRollup(mb, path, targetIgnored, { signal: ctx?.signal });
+    };
+    const warmup = /** @type {any} */ (mb)?.warmup;
+    if (warmup && typeof warmup.registerWarmup === "function") {
+      try {
+        cancelFullRollupWarmup = warmup.registerWarmup("T2", `treemap:full-rollup:${path}`, run, {
+          scope: `route:/view/${path}`,
+        });
+        return;
+      } catch {
+        // Fall back to `mb.whenIdle` below.
+      }
+    }
+    if (typeof mb.whenIdle === "function") {
+      try {
+        cancelFullRollupWarmup = mb.whenIdle(() => {
+          void run({});
+        });
+      } catch {
+        cancelFullRollupWarmup = null;
+      }
+    }
+  }
 
   container.classList.add("tm-compact");
   const viewport = document.createElement("div");
@@ -153,6 +207,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
         status.textContent = "";
         status.className = "";
         relayout();
+        scheduleFullRollupWarmup();
       },
     );
   }
@@ -210,11 +265,15 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
 
   const unsubscribeControls = rollupControls.subscribe((next) => {
     if (next.metric !== state.metric || next.includeIgnored !== state.includeIgnored) {
+      const ignoredChanged = next.includeIgnored !== state.includeIgnored;
       state = next;
       if (suspended) {
         needsRedrawOnResume = true;
       } else {
         relayout();
+        if (ignoredChanged) {
+          scheduleFullRollupWarmup();
+        }
       }
     }
   });
@@ -247,6 +306,11 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       return;
     }
     suspended = true;
+    if (cancelFullRollupWarmup) {
+      cancelFullRollupWarmup();
+      cancelFullRollupWarmup = null;
+      warmedIgnoredState = null;
+    }
     resizeObserver?.disconnect();
     backgroundLayout?.cancel();
     map.suspend();
@@ -277,6 +341,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     }
     disposed = true;
     suspended = false;
+    cancelFullRollupWarmup?.();
+    cancelFullRollupWarmup = null;
     options.signal?.removeEventListener("abort", abort);
     resizeObserver?.disconnect();
     watch?.dispose();
