@@ -78,9 +78,11 @@ const RECORDER = (root) => `(() => {
     const lines = header === null ? null : [...header.children].map((child) => [describe(child), box(child), child.textContent.slice(0, 60)]);
     const held = header !== null && getComputedStyle(header).opacity === "0";
     const body = page?.querySelector(".github-pull-body") ?? null;
-    const first = body?.firstElementChild ?? null;
-    const loading = body?.querySelector(".github-pull-diff-loading") ?? null;
-    const files = [...(body?.querySelectorAll(".diff-file") ?? [])].slice(0, 4).map((file) => [
+    const activeBody =
+      body?.querySelector('.github-pull-subtab[data-subtab-state="active"]') ?? body;
+    const first = activeBody?.firstElementChild ?? null;
+    const loading = activeBody?.querySelector(".github-pull-diff-loading") ?? null;
+    const files = [...(activeBody?.querySelectorAll(".diff-file") ?? [])].slice(0, 4).map((file) => [
       file.querySelector(".diff-file-path")?.textContent ?? null,
       box(file),
       describe(file.querySelector(".diff-file-body")?.firstElementChild ?? null),

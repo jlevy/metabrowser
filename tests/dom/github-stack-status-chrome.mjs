@@ -45,7 +45,9 @@ try {
   await send("Runtime.enable");
   await send("Page.enable");
   await send("Page.navigate", { url: `${base}/stack/70/changes` });
-  await waitFor("document.querySelector('.github-pull-body > .github-pull-diff') !== null");
+  await waitFor(
+    "document.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state=\"active\"] > .github-pull-diff') !== null",
+  );
   const current = await evaluate(`fetch("/api/plugin/github/stack?number=70").then(r => r.json())`);
   if (current.comparison === null) {
     throw new Error("the stand-in's current stack has no comparison");
@@ -140,7 +142,7 @@ try {
       bodyBusy: page?.getAttribute('aria-busy'),
       retry: !!page?.querySelector('.notice-row > .github-pull-remedy'),
       rootInk: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
-      drawn: !!page?.querySelector('.github-pull-body > .github-pull-diff'),
+      drawn: !!page?.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff'),
     };
   })()`);
   const frames = () =>
@@ -241,7 +243,9 @@ try {
   );
   const drawnMissing = { ...current, members, states, lacking: omissions };
   answer = drawnMissing;
-  await waitFor("document.querySelector('.github-pull-body > .github-pull-diff') !== null");
+  await waitFor(
+    "document.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state=\"active\"] > .github-pull-diff') !== null",
+  );
   await waitFor(`${findStackProgress} === null`);
   await evaluate("document.querySelector('.github-pull-body').dataset.statusKept = 'yes'");
   answer = pending;

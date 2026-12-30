@@ -23,17 +23,17 @@ targets:
   pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
   # Pulls sidebar Stack Overview row (1-based; opens `/stack/<n>`).
   stack.row: { selector: ".github-pulls-row.github-pulls-whole-row", nth: "$1", at: [0.5, 0.2] }
-  # Pull request page sub-tab by ARIA tab label:
+  # Pull request page sub-tab by visible tab label:
   # Guided Review, Conversation, Commits, Docs, Changes, Checks.
+  # Uses `text` matching instead of `role/name` because count-badged tabs set
+  # `aria-label="Commits, N"` / `"Changes, N"` / `"Checks, N"`.
   pull.tab:
-    role: tab
-    name: "$1"
-    within: '#preview-pane > .pull-request-host, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host'
-  # Stack page sub-tab by ARIA tab label: Guided Review, Docs, Changes.
+    selector: '#preview-pane > .pull-request-host [role="tab"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host [role="tab"]'
+    text: "$1"
+  # Stack page sub-tab by visible tab label: Guided Review, Docs, Changes.
   stack.tab:
-    role: tab
-    name: "$1"
-    within: '#preview-pane > .pull-stack-host, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host'
+    selector: '#preview-pane > .pull-stack-host [role="tab"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host [role="tab"]'
+    text: "$1"
   # Issues sidebar row (1-based).
   issues.row: { selector: ".github-issues-row[data-issue-number]", nth: "$1", at: [0.5, 0.35] }
   # Shell chrome controls.

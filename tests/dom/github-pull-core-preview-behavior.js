@@ -682,14 +682,22 @@ async function run() {
       .find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent,
     "Checks",
   );
-  assert.doesNotMatch(body.textContent, /Comments and reviews|No checks or statuses reported/);
-  assert.equal(body.querySelector(".spinner"), null, "Checks does not spin either");
+  const activeBody = () =>
+    body
+      .querySelectorAll(".github-pull-subtab")
+      .find((slot) => slot.getAttribute("data-subtab-state") === "active") ?? body;
+  const activeChecks = activeBody();
+  assert.doesNotMatch(
+    activeChecks.textContent,
+    /Comments and reviews|No checks or statuses reported/,
+  );
+  assert.equal(activeChecks.querySelector(".spinner"), null, "Checks does not spin either");
   assert.equal(
-    body.querySelector(".mb-delayed-loading")?.getAttribute("aria-label"),
+    activeChecks.querySelector(".mb-delayed-loading")?.getAttribute("aria-label"),
     "Loading checks and statuses",
     "Checks shows the same delayed blocks",
   );
-  assert.ok(body.querySelector(".github-pull-section-loading"));
+  assert.ok(activeChecks.querySelector(".github-pull-section-loading"));
   assert.ok(body.classes.has("page-reading-column"), "Checks uses the reading column");
   land("");
   assert.equal(markdownRequests, 1, "the preview asks once, for its own description's Markdown");
@@ -830,13 +838,13 @@ async function run() {
     "the description above the replaced Discussion is the node the preview painted",
   );
   assert.equal(container.dataset.corePreview, "false");
-  assert.equal(container.querySelector(".github-pull-section-loading"), null);
-  assert.equal(container.querySelector(".spinner"), null, "full arrival clears progress");
+  assert.equal(activeBody().querySelector(".github-pull-section-loading"), null);
+  assert.equal(activeBody().querySelector(".spinner"), null, "full arrival clears progress");
   assert.equal(statusLine.hidden, true, "the settled record has no routine header note");
   const settledAge = container.querySelector(".github-pull-freshness");
   assert.ok(!settledAge.classes.has("mb-refreshing"), "and the age stops breathing");
   assert.equal(settledAge.getAttribute("aria-busy"), null, "with no busy attribute left behind");
-  assert.doesNotMatch(body.textContent, /No checks or statuses reported/);
+  assert.doesNotMatch(activeBody().textContent, /No checks or statuses reported/);
   const fullMarkdownRequests = markdownRequests;
   assert.equal(
     fullMarkdownRequests,
@@ -844,8 +852,12 @@ async function run() {
     "the full record's unchanged description is not asked again",
   );
   land("checks");
-  assert.match(body.textContent, /No checks or statuses reported/);
-  assert.equal(body.querySelector(".spinner"), null, "an empty complete Checks pane is settled");
+  assert.match(activeBody().textContent, /No checks or statuses reported/);
+  assert.equal(
+    activeBody().querySelector(".spinner"),
+    null,
+    "an empty complete Checks pane is settled",
+  );
   assert.equal(markdownRequests, fullMarkdownRequests, "Checks asks for no Markdown");
   land("");
   assert.equal(settlementSignal?.aborted, false);

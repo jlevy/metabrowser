@@ -599,24 +599,33 @@ async function probeServerCapabilities(baseUrl) {
     }
   };
 
-  const [pullsData, issuesData, treeData] = await Promise.all([
+  const [pullsData, issuesData, stacksData, treeData] = await Promise.all([
     fetchJson("/api/plugin/github/pulls?state=open&limit=50"),
     fetchJson("/api/plugin/github/issues?state=open&limit=20"),
+    fetchJson("/api/plugin/github/stacks"),
     fetchJson("/api/tree?path="),
   ]);
 
-  const pullItems = Array.isArray(pullsData?.items)
-    ? pullsData.items
-    : Array.isArray(pullsData?.pulls)
-      ? pullsData.pulls
-      : [];
-  const issueItems = Array.isArray(issuesData?.items)
-    ? issuesData.items
-    : Array.isArray(issuesData?.issues)
-      ? issuesData.issues
-      : [];
+  const pullItems = Array.isArray(pullsData?.rows)
+    ? pullsData.rows
+    : Array.isArray(pullsData?.items)
+      ? pullsData.items
+      : Array.isArray(pullsData?.pulls)
+        ? pullsData.pulls
+        : [];
+  const issueItems = Array.isArray(issuesData?.rows)
+    ? issuesData.rows
+    : Array.isArray(issuesData?.items)
+      ? issuesData.items
+      : Array.isArray(issuesData?.issues)
+        ? issuesData.issues
+        : [];
 
-  const stacksList = Array.isArray(pullsData?.stacks) ? pullsData.stacks : [];
+  const stacksList = Array.isArray(stacksData?.stacks)
+    ? stacksData.stacks
+    : Array.isArray(pullsData?.stacks)
+      ? pullsData.stacks
+      : [];
   const hasStacks =
     stacksList.length > 0 ||
     pullItems.some(

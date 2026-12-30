@@ -540,6 +540,13 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
   const { signal } = listening;
   const objects = mb.objects ?? null;
   let disposed = false;
+  let paused = false;
+  let activeAbort = new AbortController();
+  let releaseRefresh = () => {};
+  let releaseTooltip = () => {};
+  let releaseHealth = () => {};
+
+  const isVisible = () => !paused && document.visibilityState === "visible";
 
   const controller = createPullsController(
     {
@@ -555,7 +562,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible,
       isOnline: () =>
         window.navigator?.onLine !== false &&
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
@@ -574,59 +581,140 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
     { filter: VALID_FILTERS.has(initialFilter) ? initialFilter : "open" },
   );
 
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", controller.onVisibilityChange, { signal });
-  }
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("focus", controller.onFocus, { signal });
-    window.addEventListener(
-      "online",
-      () => {
-        if (/** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true) {
-          controller.onOnline();
-        }
-      },
-      { signal },
-    );
-    window.addEventListener("offline", controller.onOffline, { signal });
-    window.addEventListener(
-      "metabrowser:connectivity",
-      () => {
-        const nowOnline =
-          window.navigator?.onLine !== false &&
-          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
-        if (nowOnline) {
-          controller.onOnline();
-        } else {
-          controller.onOffline();
-        }
-      },
-      { signal },
-    );
-    window.addEventListener("pagehide", controller.pause, { signal });
-    window.addEventListener("pageshow", controller.resume, { signal });
+  function attachActive() {
+    activeAbort.abort();
+    activeAbort = new AbortController();
+    const activeSignal = activeAbort.signal;
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (!paused && !disposed) {
+            controller.onVisibilityChange();
+          }
+        },
+        { signal: activeSignal },
+      );
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(
+        "focus",
+        () => {
+          if (!paused && !disposed) {
+            controller.onFocus();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "online",
+        () => {
+          if (
+            !paused &&
+            !disposed &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true
+          ) {
+            controller.onOnline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "offline",
+        () => {
+          if (!paused && !disposed) {
+            controller.onOffline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "metabrowser:connectivity",
+        () => {
+          if (paused || disposed) {
+            return;
+          }
+          const nowOnline =
+            window.navigator?.onLine !== false &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
+          if (nowOnline) {
+            controller.onOnline();
+          } else {
+            controller.onOffline();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "pagehide",
+        () => {
+          if (!paused && !disposed) {
+            controller.pause();
+          }
+        },
+        { signal: activeSignal },
+      );
+      window.addEventListener(
+        "pageshow",
+        () => {
+          if (!disposed && isVisible()) {
+            controller.resume();
+          }
+        },
+        { signal: activeSignal },
+      );
+    }
+
+    releaseHealth();
+    releaseTooltip();
+    releaseRefresh();
+    releaseRefresh = objects
+      ? objects.registerRefreshPart("page", () => controller.refresh())
+      : () => {};
+    releaseTooltip =
+      objects?.registerRefreshTooltip?.("page", () => controller.refreshDetail()) ?? (() => {});
+    releaseHealth =
+      objects?.registerHealthProvider?.("github-pulls", () => controller.health()) ?? (() => {});
   }
 
-  const releaseRefresh = objects
-    ? objects.registerRefreshPart("page", () => controller.refresh())
-    : () => {};
-  const releaseTooltip =
-    objects?.registerRefreshTooltip?.("page", () => controller.refreshDetail()) ?? (() => {});
-  const releaseHealth =
-    objects?.registerHealthProvider?.("github-pulls", () => controller.health()) ?? (() => {});
+  function detachActive() {
+    activeAbort.abort();
+    releaseHealth();
+    releaseHealth = () => {};
+    releaseTooltip();
+    releaseTooltip = () => {};
+    releaseRefresh();
+    releaseRefresh = () => {};
+  }
 
+  attachActive();
   void controller.start({ shown: true });
 
   return {
     controller,
+    pause() {
+      if (disposed || paused) {
+        return;
+      }
+      paused = true;
+      detachActive();
+      controller.pause();
+    },
+    resume() {
+      if (disposed || !paused) {
+        return;
+      }
+      paused = false;
+      attachActive();
+      controller.resume();
+    },
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      releaseHealth();
-      releaseTooltip();
-      releaseRefresh();
+      paused = true;
+      detachActive();
       listening.abort();
       controller.dispose();
     },
@@ -639,7 +727,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
  * @param {() => ReturnType<typeof createPullsController> | null} getController
  * @param {string | null} [fixedFilter]
  * @param {{subscribeController?: (onChange: () => void) => () => void}} [options]
- * @returns {MetabrowserCollectionSource}
+ * @returns {MetabrowserCollectionSource & {pause(): void, resume(): void}}
  */
 export function createPullsCollectionSource(getController, fixedFilter = null, options = {}) {
   if (fixedFilter !== null && !VALID_FILTERS.has(fixedFilter)) {
@@ -653,6 +741,7 @@ export function createPullsCollectionSource(getController, fixedFilter = null, o
   let detachSurface = null;
   /** @type {ReturnType<typeof createPullsController> | null} */
   let attached = null;
+  let paused = false;
   let released = false;
 
   const emit = () => {
@@ -667,7 +756,7 @@ export function createPullsCollectionSource(getController, fixedFilter = null, o
 
   /** @param {boolean} [notifyOnChange] */
   function bind(notifyOnChange = false) {
-    if (released) {
+    if (released || paused) {
       return null;
     }
     const next = getController();
@@ -747,6 +836,24 @@ export function createPullsCollectionSource(getController, fixedFilter = null, o
       return () => {
         listeners.delete(listener);
       };
+    },
+    pause() {
+      if (paused || released) {
+        return;
+      }
+      paused = true;
+      unsubController?.();
+      detachSurface?.();
+      unsubController = null;
+      detachSurface = null;
+      attached = null;
+    },
+    resume() {
+      if (!paused || released) {
+        return;
+      }
+      paused = false;
+      bind(false);
     },
     release() {
       if (released) {
@@ -852,6 +959,7 @@ export function mountPullsPage(container, _ctx, mb) {
   const doc = container.ownerDocument;
   const listening = new AbortController();
   const { signal } = listening;
+  let sessionAbort = new AbortController();
   const scrollRoot =
     /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
@@ -860,7 +968,7 @@ export function mountPullsPage(container, _ctx, mb) {
     signal,
     scroller: scrollRoot,
     onLoadMore() {
-      if (stopped || disposed) {
+      if (suspended || stopped || disposed) {
         return;
       }
       if (filteredPulls.snapshot() !== null) {
@@ -870,7 +978,7 @@ export function mountPullsPage(container, _ctx, mb) {
       }
     },
     onRetry() {
-      if (stopped || disposed) {
+      if (suspended || stopped || disposed) {
         return;
       }
       if (filteredPulls.snapshot() !== null) {
@@ -882,6 +990,7 @@ export function mountPullsPage(container, _ctx, mb) {
   });
   const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
+  let suspended = false;
   let stopped = false;
   let disposed = false;
   let labelsLoaded = false;
@@ -1001,7 +1110,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Retell relative ages in place across mounted wide rows once per wall-clock minute. */
   function retellAges() {
-    if (stopped || disposed || typeof mb.retellAge !== "function") {
+    if (suspended || stopped || disposed || typeof mb.retellAge !== "function") {
       return;
     }
     const minute = Math.floor(Date.now() / AGE_RETELL_MS);
@@ -1038,7 +1147,7 @@ export function mountPullsPage(container, _ctx, mb) {
    * `state: "absent"` occurred.
    */
   function ensureLabelColors() {
-    if (labelsLoaded || labelsInFlight || stopped || disposed || !mb.objects) {
+    if (labelsLoaded || labelsInFlight || suspended || stopped || disposed || !mb.objects) {
       return;
     }
     const ctrl = currentController();
@@ -1063,6 +1172,7 @@ export function mountPullsPage(container, _ctx, mb) {
       .then((answer) => {
         labelsInFlight = false;
         if (
+          suspended ||
           stopped ||
           disposed ||
           answer.status !== 200 ||
@@ -1121,10 +1231,10 @@ export function mountPullsPage(container, _ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: 250 }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle() {},
-          isVisible: () => document.visibilityState === "visible",
+          isVisible: () => !suspended && document.visibilityState === "visible",
           now: () => Date.now(),
           changed(numbers) {
-            if (stopped || disposed) {
+            if (suspended || stopped || disposed) {
               return;
             }
             const ctrl = currentController();
@@ -1148,10 +1258,10 @@ export function mountPullsPage(container, _ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: 400 }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle() {},
-          isVisible: () => document.visibilityState === "visible",
+          isVisible: () => !suspended && document.visibilityState === "visible",
           now: () => Date.now(),
           changed(numbers) {
-            if (stopped || disposed) {
+            if (suspended || stopped || disposed) {
               return;
             }
             const ctrl = currentController();
@@ -1166,6 +1276,7 @@ export function mountPullsPage(container, _ctx, mb) {
   const initialUrlFilter = filterFromLocation();
   let userChangedFilterInStandalone = false;
   let standalone = /** @type {ReturnType<typeof createStandalonePullsSession> | null} */ (null);
+  /** @type {import("./pulls-panel.js").ActivePullsPanel | null} */
   let activeSession = getActivePullsPanel();
   if (activeSession === null) {
     standalone = createStandalonePullsSession(mb, initialUrlFilter, {
@@ -1197,7 +1308,7 @@ export function mountPullsPage(container, _ctx, mb) {
   let headerFrame = null;
   /** @type {ReturnType<typeof createListStateTabs> | null} */
   let filterTabs = null;
-  /** @type {MetabrowserObjectListHandle | null} */
+  /** @type {(MetabrowserObjectListHandle & {suspend?: () => void, resume?: () => void}) | null} */
   let listHandle = null;
   /** @type {ReturnType<typeof mountListToolbar> | null} */
   let toolbar = null;
@@ -1207,14 +1318,14 @@ export function mountPullsPage(container, _ctx, mb) {
   let unsubController = null;
   /** @type {(() => void) | null} */
   let unsubListFacets = null;
-  /** @type {MetabrowserCollectionSource | null} */
+  /** @type {(MetabrowserCollectionSource & {pause(): void, resume(): void}) | null} */
   let collectionSource = null;
   const operationalStatus =
     typeof mb.mountOperationalStatus === "function"
       ? mb.mountOperationalStatus(statusHost, {
           scope: "pulls.page",
           activate: () => {
-            if (stopped || disposed) {
+            if (suspended || stopped || disposed) {
               return;
             }
             const ctrl = currentController();
@@ -1268,7 +1379,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Ask page-owned `rowLines` and `rowReadiness` for the mounted rows so facets flow into `mb.objects`. */
   function requestVisibleFacets() {
-    if (stopped || disposed || (!pageRowLines && !pageRowReadiness)) {
+    if (suspended || stopped || disposed || (!pageRowLines && !pageRowReadiness)) {
       return;
     }
     const ctrl = currentController();
@@ -1330,7 +1441,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Sync header counts, filter tabs, toolbar facets, and footer scroll pagination sentinel. @param {{cancelSearch?: boolean}} [opts] */
   function syncChrome(opts = {}) {
-    if (stopped || disposed) {
+    if (suspended || stopped || disposed) {
       return;
     }
     const ctrl = currentController();
@@ -1416,7 +1527,8 @@ export function mountPullsPage(container, _ctx, mb) {
     ensureLabelColors();
   }
 
-  function bindController() {
+  /** @param {{sync?: boolean}} [opts] */
+  function bindController(opts = {}) {
     unsubController?.();
     detachSurface?.();
     unsubController = null;
@@ -1430,7 +1542,9 @@ export function mountPullsPage(container, _ctx, mb) {
       });
     }
     filteredPulls.follow(ctrl?.catalog());
-    syncChrome();
+    if (opts.sync !== false) {
+      syncChrome();
+    }
   }
 
   /** Show the rows of the page's query: a window of its own, or the controller's list. */
@@ -1445,7 +1559,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean, cancelSearch?: boolean}} [opts] */
   function applyPullsQuery(nextQuery, opts = {}) {
-    if (stopped || disposed) {
+    if (suspended || stopped || disposed) {
       return;
     }
     pageQuery = { ...nextQuery, labels: [...nextQuery.labels] };
@@ -1466,60 +1580,112 @@ export function mountPullsPage(container, _ctx, mb) {
     listHandle?.sync();
   }
 
-  const unsubActivePanel = subscribeActivePullsPanel((next) => {
-    if (stopped || disposed) {
-      return;
-    }
-    if (next !== null && standalone !== null) {
+  /**
+   * Reconcile page ownership with the current Pulls sidebar panel (on live change or resume).
+   *
+   * @param {import("./pulls-panel.js").ActivePullsPanel | null} nextPanel
+   * @param {{rebind?: boolean}} [opts]
+   */
+  function applyActivePanel(nextPanel, opts = {}) {
+    const rebind = opts.rebind !== false;
+    if (nextPanel !== null && standalone !== null) {
       const chosenFilter = userChangedFilterInStandalone
         ? standalone.controller.model().filter
         : pageQuery.state;
       standalone.dispose();
       standalone = null;
       userChangedFilterInStandalone = false;
-      activeSession = next;
-      if (next.controller.model().filter !== chosenFilter) {
-        next.controller.setFilter(chosenFilter, { fromAddress: true });
+      activeSession = nextPanel;
+      if (nextPanel.controller.model().filter !== chosenFilter) {
+        nextPanel.controller.setFilter(chosenFilter, { fromAddress: true });
       }
-      bindController();
-      notifyControllerChanged();
-      listHandle?.sync();
-    } else if (next !== null && next !== activeSession) {
-      activeSession = next;
-      bindController();
-      notifyControllerChanged();
-      listHandle?.sync();
-    } else if (next === null && activeSession !== null) {
+      if (rebind) {
+        bindController();
+        notifyControllerChanged();
+        listHandle?.sync();
+      }
+    } else if (nextPanel !== null && nextPanel !== activeSession) {
+      activeSession = nextPanel;
+      if (rebind) {
+        bindController();
+        notifyControllerChanged();
+        listHandle?.sync();
+      }
+    } else if (nextPanel === null && activeSession !== null) {
       const preservedFilter = activeSession.controller.model().filter;
       activeSession = null;
       standalone = createStandalonePullsSession(mb, preservedFilter, {
         retellAges,
         statusScan: (scan, endedAt) => pageRowReadiness?.scanned(scan, endedAt),
       });
-      bindController();
-      notifyControllerChanged();
-      listHandle?.sync();
+      if (rebind) {
+        bindController();
+        notifyControllerChanged();
+        listHandle?.sync();
+      }
     }
+  }
+
+  const unsubActivePanel = subscribeActivePullsPanel((next) => {
+    if (suspended || stopped || disposed) {
+      return;
+    }
+    applyActivePanel(next);
   });
 
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener(
-      "popstate",
+  /** @type {ReturnType<typeof window.setInterval> | null} */
+  let ageTimer = null;
+
+  function clearAgeTimer() {
+    if (ageTimer !== null && typeof window !== "undefined") {
+      window.clearInterval(ageTimer);
+      ageTimer = null;
+    }
+  }
+
+  function startAgeTimer() {
+    clearAgeTimer();
+    if (typeof window !== "undefined" && typeof window.setInterval === "function") {
+      ageTimer = window.setInterval(retellAges, AGE_RETELL_MS);
+    }
+  }
+
+  function attachSessionListeners() {
+    const sessionSignal = sessionAbort.signal;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(
+        "popstate",
+        () => {
+          if (suspended || stopped || disposed || window.location.pathname !== "/pulls") {
+            return;
+          }
+          const nextQuery = parseListQueryFromSearch("pull", window.location.search);
+          applyPullsQuery(nextQuery, { fromAddress: true });
+        },
+        { signal: sessionSignal },
+      );
+    }
+  }
+
+  function attachListSessionListeners() {
+    if (!listHandle || suspended || stopped || disposed) {
+      return;
+    }
+    unsubListFacets?.();
+    unsubListFacets = collectionHandle.subscribe(() => {
+      requestVisibleFacets();
+    });
+    scrollRoot?.addEventListener(
+      "scroll",
       () => {
-        if (stopped || disposed || window.location.pathname !== "/pulls") {
-          return;
-        }
-        const nextQuery = parseListQueryFromSearch("pull", window.location.search);
-        applyPullsQuery(nextQuery, { fromAddress: true });
+        requestVisibleFacets();
       },
-      { signal },
+      { passive: true, signal: sessionAbort.signal },
     );
   }
 
-  const ageTimer =
-    typeof window !== "undefined" && typeof window.setInterval === "function"
-      ? window.setInterval(retellAges, AGE_RETELL_MS)
-      : null;
+  attachSessionListeners();
+  startAgeTimer();
 
   toolbar = mountListToolbar(toolbarHost, {
     entity: "pull",
@@ -1576,7 +1742,9 @@ export function mountPullsPage(container, _ctx, mb) {
             if (typeof mb.mountCounterpart === "function") {
               void mb.mountCounterpart(frame.slots.end, "/pulls");
             }
-            syncChrome();
+            if (!suspended) {
+              syncChrome();
+            }
           })
           .catch((error) => {
             console.error("Failed to mount /pulls header frame", error);
@@ -1666,7 +1834,7 @@ export function mountPullsPage(container, _ctx, mb) {
             },
             state: viewState,
             onActivate(object) {
-              if (stopped || disposed) {
+              if (suspended || stopped || disposed) {
                 return;
               }
               if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {
@@ -1701,20 +1869,15 @@ export function mountPullsPage(container, _ctx, mb) {
             }
             listHandle = handle;
             handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
-            syncChrome();
-            // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
-            // reflect the latest collection snapshot and scroll window before requesting facets.
-            unsubListFacets = collectionHandle.subscribe(() => {
+            if (suspended) {
+              listHandle.suspend?.();
+            } else {
+              syncChrome();
+              // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
+              // reflect the latest collection snapshot and scroll window before requesting facets.
+              attachListSessionListeners();
               requestVisibleFacets();
-            });
-            scrollRoot?.addEventListener(
-              "scroll",
-              () => {
-                requestVisibleFacets();
-              },
-              { passive: true, signal },
-            );
-            requestVisibleFacets();
+            }
           })
           .catch((error) => {
             console.error("Failed to mount /pulls object list", error);
@@ -1723,16 +1886,90 @@ export function mountPullsPage(container, _ctx, mb) {
 
   const ready = Promise.all([headerReady, listReady]).then(() => {});
 
+  /** Whether `window.location.search` differs from the retained `pageQuery`. */
+  function queryChanged() {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    const nextQuery = parseListQueryFromSearch("pull", window.location?.search ?? "");
+    return JSON.stringify(nextQuery) !== JSON.stringify(pageQuery);
+  }
+
+  /** Pause active listeners, timers, and subscriptions while retaining rendered DOM and query state. */
+  function suspend() {
+    if (suspended || disposed) {
+      return;
+    }
+    suspended = true;
+    sessionAbort.abort();
+    clearAgeTimer();
+    toolbar?.suspend?.();
+    unsubListFacets?.();
+    unsubListFacets = null;
+    unsubController?.();
+    unsubController = null;
+    detachSurface?.();
+    detachSurface = null;
+    collectionSource?.pause?.();
+    listHandle?.suspend?.();
+    const source = currentController()?.source() ?? null;
+    pageRowLines?.want([], source);
+    pageRowReadiness?.want([], source);
+    standalone?.pause();
+  }
+
+  /**
+   * Resume a retained `/pulls` surface, reconciling URL query params against `pageQuery`.
+   *
+   * @param {Record<string, unknown>} [_resumeCtx]
+   */
+  function resume(_resumeCtx) {
+    if (!suspended || stopped || disposed) {
+      return;
+    }
+    suspended = false;
+    sessionAbort = new AbortController();
+    attachSessionListeners();
+    startAgeTimer();
+    toolbar?.resume?.();
+    applyActivePanel(getActivePullsPanel(), { rebind: false });
+    standalone?.resume();
+    const nextQuery = parseListQueryFromSearch(
+      "pull",
+      typeof window !== "undefined" && typeof window.location?.search === "string"
+        ? window.location.search
+        : "",
+    );
+    const changed = JSON.stringify(nextQuery) !== JSON.stringify(pageQuery);
+    collectionSource?.resume?.();
+    listHandle?.resume?.();
+    attachListSessionListeners();
+    bindController({ sync: !changed });
+    if (changed) {
+      applyPullsQuery(nextQuery, { fromAddress: true });
+      if (scrollRoot) {
+        scrollRoot.scrollTop = 0;
+      }
+    } else if (currentController()?.model().filter !== pageQuery.state) {
+      applyPullsQuery(nextQuery, { fromAddress: true });
+    } else {
+      toolbar?.sync(pageQuery, undefined, { cancelSearch: true });
+      retellAges();
+      listHandle?.sync();
+      requestVisibleFacets();
+    }
+  }
+
   /** Stop live work and listeners while leaving the rendered DOM intact for staged handoff. */
   function cancelPending() {
     if (stopped) {
       return;
     }
+    suspend();
     stopped = true;
+    sessionAbort.abort();
+    clearAgeTimer();
     listening.abort();
-    if (ageTimer !== null && typeof window !== "undefined") {
-      window.clearInterval(ageTimer);
-    }
     toolbar?.cancelPending?.();
     unsubActivePanel();
     unsubListFacets?.();
@@ -1753,9 +1990,12 @@ export function mountPullsPage(container, _ctx, mb) {
 
   return Object.freeze({
     ready,
+    queryChanged,
+    suspend,
+    resume,
     /** Sync sidebar Open/Closed/All toggle into the mounted `/pulls` query without dropping filters. */
     applyStateFromSidebar(/** @type {string} */ state) {
-      if (stopped || disposed || !VALID_FILTERS.has(state)) {
+      if (suspended || stopped || disposed || !VALID_FILTERS.has(state)) {
         return false;
       }
       const nextState = /** @type {import("./github-list-chrome.js").ListStateFilter} */ (state);
@@ -1767,7 +2007,7 @@ export function mountPullsPage(container, _ctx, mb) {
       return true;
     },
     activate() {
-      if (stopped || disposed) {
+      if (suspended || stopped || disposed) {
         return;
       }
       if (typeof window !== "undefined" && window.location?.pathname === "/pulls") {
@@ -1786,6 +2026,7 @@ export function mountPullsPage(container, _ctx, mb) {
       if (disposed) {
         return;
       }
+      suspend();
       disposed = true;
       cancelPending();
       filteredPulls.close();
@@ -1796,6 +2037,7 @@ export function mountPullsPage(container, _ctx, mb) {
       operationalStatus?.dispose();
       listHandle?.dispose();
       collectionSource?.release?.();
+      shell.dispose();
       headerFrame?.dispose();
       root.remove();
     },

@@ -137,6 +137,15 @@ $ node tests/dom/surface-store-session.js
   },
   "bfcacheAncestorAndWeightCache": {
     "ok": true
+  },
+  "compositeWeightTrim": {
+    "ok": true,
+    "pullATrimCalls": 2,
+    "pullBTrimCalls": 1,
+    "buggyTrimCalls": 8
+  },
+  "trimThrowReentrancyAndUnannouncedGrowth": {
+    "ok": true
   }
 }
 ? 0

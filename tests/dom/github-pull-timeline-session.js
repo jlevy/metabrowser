@@ -241,7 +241,14 @@ function mount(mountPullPage, envelope, how = {}) {
     markdown,
     timelines,
     refreshes,
-    body: () => container.querySelector(".github-pull-body"),
+    body: () => {
+      const root = container.querySelector(".github-pull-body");
+      return (
+        root
+          ?.querySelectorAll(".github-pull-subtab")
+          .find((slot) => slot.getAttribute("data-subtab-state") === "active") ?? root
+      );
+    },
     note: () => container.querySelector(".github-pull-note"),
     dispatch(type) {
       for (const fn of listeners.get(type) ?? []) {
@@ -388,37 +395,29 @@ async function run() {
   assert.equal(document.activeElement, focus);
   assert.ok(session.marks.includes("githubPull:timelineReady"));
 
-  // A first paint with the projection held places its commits among the cards, in provider
-  // order: here the Conversation painted again on a tab's return.
+  // Returning from Checks resumes the retained Conversation sibling slot with 0 rebuild,
+  // keeping its painted DOM, description Markdown, and commit rows intact in place.
   window.location.pathname = "/pull/7/checks";
   session.handle.land({ tab: "checks" });
   window.location.pathname = "/pull/7";
   session.handle.land({ tab: "" });
   await settle();
-  const interleaved = order(placed);
-  assert.deepEqual(interleaved.slice(0, 8), [
-    "body",
-    `issue_comment/${wideId}`,
-    "<img> First commit",
-    `review/${wideId}`,
-    "Last commit",
-    "review/3279967139",
-    "review/15",
-    "Some commits may be missing.",
-  ]);
+  const retained = order(placed);
+  assert.deepEqual(retained, appended);
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
-  assert.ok(placed.children[2].textContent.includes("committed 1d ago"));
-  assert.doesNotMatch(placed.children[4].textContent, /committed/);
-  const subjectLink = placed.children[2].querySelector(".github-pull-commit-subject");
+  const [firstCommitRow, lastCommitRow] = placed.querySelectorAll(".github-pull-commit");
+  assert.ok(firstCommitRow?.textContent.includes("committed 1d ago"));
+  assert.doesNotMatch(lastCommitRow?.textContent ?? "", /committed/);
+  const subjectLink = firstCommitRow?.querySelector(".github-pull-commit-subject");
   assert.equal(subjectLink?.getAttribute("href"), `/pull/7/commits/${firstCommit}`);
-  const shaLink = placed.children[2].querySelector(".git-commit-sha");
+  const shaLink = firstCommitRow?.querySelector(".git-commit-sha");
   const destination = shaLink?.getAttribute("href");
   assert.equal(destination, `/pull/7/commits/${firstCommit}`);
   assert.equal(shaLink?.textContent, firstCommit.slice(0, 7));
   assert.equal(shaLink?.getAttribute("target"), null);
   assert.equal(shaLink?.getAttribute("rel"), null);
   // A commit with no author must never be misattributed to the PR opener.
-  assert.equal(placed.children[2].querySelector(".github-pull-commit-actor"), null);
+  assert.equal(firstCommitRow?.querySelector(".github-pull-commit-actor"), null);
   session.frame();
   session.frame();
   assert.equal(session.timelines.length, 3, "a held projection is not read again");
@@ -427,13 +426,13 @@ async function run() {
   session.replace({ ...fixture(), refreshing: true });
   session.timer(SLOW_POLL_MS);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   assert.equal(session.timelines.length, 3);
   // A changed record keeps the rows it shows, and its same texts, until its own answers.
   session.replace({ ...fixture(), record_revision: nextRevision });
   session.timer(FAST_POLL_MS);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
   session.frame();
   session.frame();
@@ -446,7 +445,7 @@ async function run() {
   assert.equal(replacement.signal.aborted, true);
   replacement.answer("complete", [commit]);
   await settle();
-  assert.deepEqual(order(placed), interleaved);
+  assert.deepEqual(order(placed), retained);
   session.frame();
   session.frame();
   const departing = session.timelines[4];
@@ -456,13 +455,47 @@ async function run() {
   await settle();
   assert.deepEqual(
     order(placed),
-    interleaved.filter((part) => !["Last commit", "Some commits may be missing."].includes(part)),
+    retained.filter((part) => !["Last commit", "Some commits may be missing."].includes(part)),
   );
   assert.equal(session.refreshes.length, 1, "complete GET hit triggers zero POST refreshes");
   window.location.pathname = "/pull/7/files";
   session.handle.setTab("files");
-  assert.equal(placed.querySelector(".github-pull-commit"), null);
+  assert.equal(session.body().querySelector(".github-pull-commit"), null);
   session.handle.dispose();
+
+  // A fresh Conversation paint with the timeline projection already held interleaves commits
+  // among the cards in provider order (`discussion.fresh === true`).
+  /** @type {string[]} */
+  let interleaved = [];
+  {
+    const draftEnvelope = fixture();
+    draftEnvelope.record.pull.draft = true;
+    const freshInterleaved = mount(mountPullPage, draftEnvelope);
+    await freshInterleaved.handle.ready;
+    await settle();
+    freshInterleaved.handle.activate();
+    freshInterleaved.frame();
+    freshInterleaved.frame();
+    freshInterleaved.timelines[0].answer("partial", events, firstRevision, false, null, {
+      etag: '"tl-fresh"',
+    });
+    await settle();
+    freshInterleaved.replace(fixture());
+    freshInterleaved.timer(SLOW_POLL_MS);
+    await settle();
+    interleaved = order(freshInterleaved.body());
+    assert.deepEqual(interleaved.slice(0, 8), [
+      "body",
+      `issue_comment/${wideId}`,
+      "<img> First commit",
+      `review/${wideId}`,
+      "Last commit",
+      "review/3279967139",
+      "review/15",
+      "Some commits may be missing.",
+    ]);
+    freshInterleaved.handle.dispose();
+  }
 
   // Enriching a commit's author/avatar on a later projection replaces the cached row cleanly.
   {

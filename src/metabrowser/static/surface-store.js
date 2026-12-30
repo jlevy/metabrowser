@@ -175,15 +175,13 @@
   }
 
   /**
-   * Measure image backing-store bytes under `host`, also tracking whether any
-   * `<img>` element still has zero natural dimensions (e.g. still decoding).
+   * Measure image backing-store bytes under `host`.
    *
    * @param {Element} host
-   * @returns {{ backingBytes: number; hasUnmeasuredImages: boolean }}
+   * @returns {number}
    */
   function measureImageBacking(host) {
     let backingBytes = 0;
-    let hasUnmeasuredImages = false;
     const images = host.getElementsByTagName("img");
     if (images && typeof images.length === "number") {
       for (let i = 0; i < images.length; i += 1) {
@@ -192,28 +190,22 @@
           typeof img.naturalWidth === "number" && img.naturalWidth > 0 ? img.naturalWidth : 0;
         const h =
           typeof img.naturalHeight === "number" && img.naturalHeight > 0 ? img.naturalHeight : 0;
-        if (w === 0 || h === 0) {
-          hasUnmeasuredImages = true;
-        }
         backingBytes += w * h * 4;
       }
     }
-    return { backingBytes, hasUnmeasuredImages };
+    return backingBytes;
   }
 
   /**
    * Measure canvas backing-store bytes under `host`.
    *
    * @param {Element} host
-   * @returns {{ backingBytes: number; hasCanvases: boolean }}
+   * @returns {number}
    */
   function measureCanvasBacking(host) {
     let backingBytes = 0;
     const canvases = host.getElementsByTagName("canvas");
-    const hasCanvases = Boolean(
-      canvases && typeof canvases.length === "number" && canvases.length > 0,
-    );
-    if (hasCanvases) {
+    if (canvases && typeof canvases.length === "number") {
       for (let i = 0; i < canvases.length; i += 1) {
         const canvas = /** @type {HTMLCanvasElement} */ (canvases[i]);
         const w = typeof canvas.width === "number" && canvas.width > 0 ? canvas.width : 0;
@@ -221,51 +213,7 @@
         backingBytes += w * h * 4;
       }
     }
-    return { backingBytes, hasCanvases };
-  }
-
-  /**
-   * Measure full composite weight and cache hints for a surface host.
-   *
-   * @param {Element | null | undefined} host
-   * @param {number} [rawPayloadBytes]
-   * @returns {{
-   *   weight: SurfaceWeight;
-   *   hasCanvases: boolean;
-   *   hasUnmeasuredImages: boolean;
-   *   imageBackingBytes: number;
-   *   canvasBackingBytes: number;
-   * }}
-   */
-  function measureHostWeight(host, rawPayloadBytes = 0) {
-    const safeRaw =
-      typeof rawPayloadBytes === "number" && Number.isFinite(rawPayloadBytes) && rawPayloadBytes > 0
-        ? Math.floor(rawPayloadBytes)
-        : 0;
-    if (!host || typeof host.getElementsByTagName !== "function") {
-      return {
-        weight: { domNodes: 0, rawPayloadBytes: safeRaw, backingBytes: 0 },
-        hasCanvases: false,
-        hasUnmeasuredImages: false,
-        imageBackingBytes: 0,
-        canvasBackingBytes: 0,
-      };
-    }
-    const all = host.getElementsByTagName("*");
-    const domNodes = typeof all?.length === "number" ? all.length : 0;
-    const imgInfo = measureImageBacking(host);
-    const canvasInfo = measureCanvasBacking(host);
-    return {
-      weight: {
-        domNodes,
-        rawPayloadBytes: safeRaw,
-        backingBytes: imgInfo.backingBytes + canvasInfo.backingBytes,
-      },
-      hasCanvases: canvasInfo.hasCanvases,
-      hasUnmeasuredImages: imgInfo.hasUnmeasuredImages,
-      imageBackingBytes: imgInfo.backingBytes,
-      canvasBackingBytes: canvasInfo.backingBytes,
-    };
+    return backingBytes;
   }
 
   /**
@@ -277,7 +225,20 @@
    * @returns {SurfaceWeight}
    */
   function measureWeight(host, rawPayloadBytes = 0) {
-    return measureHostWeight(host, rawPayloadBytes).weight;
+    const safeRaw =
+      typeof rawPayloadBytes === "number" && Number.isFinite(rawPayloadBytes) && rawPayloadBytes > 0
+        ? Math.floor(rawPayloadBytes)
+        : 0;
+    if (!host || typeof host.getElementsByTagName !== "function") {
+      return { domNodes: 0, rawPayloadBytes: safeRaw, backingBytes: 0 };
+    }
+    const all = host.getElementsByTagName("*");
+    const domNodes = typeof all?.length === "number" ? all.length : 0;
+    return {
+      domNodes,
+      rawPayloadBytes: safeRaw,
+      backingBytes: measureImageBacking(host) + measureCanvasBacking(host),
+    };
   }
 
   /**
@@ -450,6 +411,7 @@
         (child &&
           !child.classList?.contains("preview-surface-host") &&
           (child.classList?.contains("loading") ||
+            child.classList?.contains("mb-delayed-loading") ||
             child.classList?.contains("preview-empty") ||
             child.dataset?.previewEmpty !== undefined))
       ) {
@@ -582,18 +544,6 @@
     /** @type {Map<SurfaceMainTabId, string>} */
     const tabPinned = new Map();
     /**
-     * Per-entry cached weight metadata so `suspendEntry()` avoids re-walking
-     * static DOM trees on every navigation.
-     *
-     * @type {WeakMap<SurfaceEntry, {
-     *   hasCanvases: boolean;
-     *   hasUnmeasuredImages: boolean;
-     *   imageBackingBytes: number;
-     *   canvasBackingBytes: number;
-     * }>}
-     */
-    const weightCache = new WeakMap();
-    /**
      * Metadata updates recorded via `updateEntryMeta()` while a surface is still staged.
      *
      * @type {WeakMap<SurfaceStage, {
@@ -607,6 +557,12 @@
     let activeEntry = null;
     /** @type {SurfaceStage | null} */
     let pendingStage = null;
+    /** Maximum number of `lifecycle.trim()` passes per entry to guard against buggy hooks. */
+    const MAX_TRIM_ITERATIONS = 8;
+    /** Maximum number of consecutive re-entrant `enforceBudgets()` follow-up passes. */
+    const MAX_BUDGET_PASSES = 8;
+    let enforcingBudgets = false;
+    let budgetPassPending = false;
     let seq = 0;
     let bfcacheSuspended = false;
     /** @type {string | null} */
@@ -678,60 +634,15 @@
     }
 
     /**
-     * Measure and cache full weight for `entry` (called on adopt, commit, or
-     * when `entry.weightDirty` is set).
+     * Measure full composite weight for `entry`.
      *
      * @param {SurfaceEntry} entry
      * @param {number} [rawPayloadBytes]
      */
     function refreshEntryWeightFull(entry, rawPayloadBytes) {
       const raw = rawPayloadBytes ?? entry.weight?.rawPayloadBytes ?? 0;
-      const measured = measureHostWeight(entry.host, raw);
-      entry.weight = measured.weight;
+      entry.weight = measureWeight(entry.host, raw);
       entry.weightDirty = false;
-      weightCache.set(entry, {
-        hasCanvases: measured.hasCanvases,
-        hasUnmeasuredImages: measured.hasUnmeasuredImages,
-        imageBackingBytes: measured.imageBackingBytes,
-        canvasBackingBytes: measured.canvasBackingBytes,
-      });
-    }
-
-    /**
-     * Incrementally refresh `entry.weight` on suspend without re-walking static
-     * DOM trees: only re-walks the full tree if `entry.weightDirty` is set, and
-     * otherwise only scans `<canvas>` when canvases are present (e.g. treemap
-     * `zeroCanvas()`) or `<img>` when images were still decoding at commit time.
-     *
-     * @param {SurfaceEntry} entry
-     */
-    function refreshEntryWeightOnSuspend(entry) {
-      const cached = weightCache.get(entry);
-      if (entry.weightDirty || !cached) {
-        refreshEntryWeightFull(entry, entry.weight.rawPayloadBytes);
-        return;
-      }
-      if (!cached.hasCanvases && !cached.hasUnmeasuredImages) {
-        return;
-      }
-      if (!entry.host || typeof entry.host.getElementsByTagName !== "function") {
-        return;
-      }
-      if (cached.hasUnmeasuredImages) {
-        const imgInfo = measureImageBacking(entry.host);
-        cached.imageBackingBytes = imgInfo.backingBytes;
-        cached.hasUnmeasuredImages = imgInfo.hasUnmeasuredImages;
-      }
-      if (cached.hasCanvases) {
-        const canvasInfo = measureCanvasBacking(entry.host);
-        cached.canvasBackingBytes = canvasInfo.backingBytes;
-        cached.hasCanvases = canvasInfo.hasCanvases;
-      }
-      entry.weight = {
-        domNodes: entry.weight.domNodes,
-        rawPayloadBytes: entry.weight.rawPayloadBytes,
-        backingBytes: cached.imageBackingBytes + cached.canvasBackingBytes,
-      };
     }
 
     /**
@@ -818,7 +729,58 @@
       setHostState(entry.host, "detached");
     }
 
-    function enforceBudgets() {
+    /**
+     * True when `entry` exceeds any single-surface retention ceiling.
+     *
+     * @param {SurfaceEntry} entry
+     * @returns {boolean}
+     */
+    function exceedsSingleSurfaceCaps(entry) {
+      return (
+        entry.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
+        entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
+        entry.weight.backingBytes > budgets.maxRetainedBackingBytes
+      );
+    }
+
+    /**
+     * Invoke `entry.lifecycle.trim()` up to `MAX_TRIM_ITERATIONS` while `shouldContinue()`
+     * holds, refreshing composite weight and reporting weight deltas after every pass
+     * even when `trim()` throws after mutating DOM or disposing `entry`.
+     *
+     * @param {SurfaceEntry} entry
+     * @param {() => boolean} shouldContinue
+     * @param {(prevWeight: SurfaceWeight) => void} [onWeightDelta]
+     */
+    function runBoundedTrim(entry, shouldContinue, onWeightDelta) {
+      if (typeof entry.lifecycle.trim !== "function") {
+        return;
+      }
+      for (let i = 0; i < MAX_TRIM_ITERATIONS; i += 1) {
+        if (entry.disposed || !shouldContinue()) {
+          break;
+        }
+        const prevWeight = { ...entry.weight };
+        let trimmed = false;
+        let threw = false;
+        try {
+          trimmed = entry.lifecycle.trim() === true;
+        } catch (error) {
+          threw = true;
+          onDisposeError(error);
+        } finally {
+          if (!entry.disposed) {
+            refreshEntryWeightFull(entry, entry.weight.rawPayloadBytes);
+          }
+          onWeightDelta?.(prevWeight);
+        }
+        if (entry.disposed || threw || !trimmed) {
+          break;
+        }
+      }
+    }
+
+    function enforceBudgetsOnce() {
       // Step 1: Tier 1 (connected-hidden) ceilings -> demote to Tier 2.
       /** @type {SurfaceEntry[]} */
       const connected = [];
@@ -848,7 +810,8 @@
         }
       }
 
-      // Step 2: Total retained composite caps -> evict non-active entries.
+      // Step 2: Total retained composite caps -> evict count overflow, trim heavy
+      // inactive sub-tabs first on weight overflow, then evict remaining overflow.
       let totalSurfaces = 0;
       let totalDomNodes = 0;
       let totalRawBytes = 0;
@@ -867,22 +830,62 @@
           candidates.push(entry);
         }
       }
-      if (
-        totalSurfaces <= budgets.maxRetainedSurfaces &&
-        totalDomNodes <= budgets.maxRetainedDomNodes &&
-        totalRawBytes <= budgets.maxRetainedRawBytes &&
-        totalBackingBytes <= budgets.maxRetainedBackingBytes
-      ) {
+      const overWeight = () =>
+        totalDomNodes > budgets.maxRetainedDomNodes ||
+        totalRawBytes > budgets.maxRetainedRawBytes ||
+        totalBackingBytes > budgets.maxRetainedBackingBytes;
+      if (totalSurfaces <= budgets.maxRetainedSurfaces && !overWeight()) {
         return;
       }
       candidates.sort(compareEvictionPriority);
+
+      // Step 2a: Surface-count cap can only be satisfied by disposing oldest candidates.
       for (const candidate of candidates) {
-        if (
-          totalSurfaces <= budgets.maxRetainedSurfaces &&
-          totalDomNodes <= budgets.maxRetainedDomNodes &&
-          totalRawBytes <= budgets.maxRetainedRawBytes &&
-          totalBackingBytes <= budgets.maxRetainedBackingBytes
-        ) {
+        if (totalSurfaces <= budgets.maxRetainedSurfaces) {
+          break;
+        }
+        if (candidate.disposed) {
+          continue;
+        }
+        totalSurfaces -= 1;
+        totalDomNodes -= candidate.weight.domNodes;
+        totalRawBytes -= candidate.weight.rawPayloadBytes;
+        totalBackingBytes -= candidate.weight.backingBytes;
+        disposeEntry(candidate);
+      }
+      if (!overWeight()) {
+        return;
+      }
+
+      // Step 2b: Ask suspended candidates to trim heavy inactive sub-state (e.g. PR/Stack
+      // diff sub-tabs) before disposing the whole surface.
+      for (const candidate of candidates) {
+        if (!overWeight()) {
+          break;
+        }
+        if (candidate.disposed) {
+          continue;
+        }
+        runBoundedTrim(candidate, overWeight, (prev) => {
+          if (candidate.disposed) {
+            totalSurfaces -= 1;
+            totalDomNodes -= prev.domNodes;
+            totalRawBytes -= prev.rawPayloadBytes;
+            totalBackingBytes -= prev.backingBytes;
+          } else {
+            totalDomNodes += candidate.weight.domNodes - prev.domNodes;
+            totalRawBytes += candidate.weight.rawPayloadBytes - prev.rawPayloadBytes;
+            totalBackingBytes += candidate.weight.backingBytes - prev.backingBytes;
+          }
+        });
+      }
+      if (!overWeight()) {
+        return;
+      }
+
+      // Step 2c: Evict remaining candidates if aggregate weight is still over cap.
+      for (const candidate of candidates) {
+        if (!overWeight()) {
           break;
         }
         if (candidate.disposed) {
@@ -896,9 +899,28 @@
       }
     }
 
+    function enforceBudgets() {
+      if (enforcingBudgets) {
+        budgetPassPending = true;
+        return;
+      }
+      enforcingBudgets = true;
+      let passes = 0;
+      try {
+        do {
+          budgetPassPending = false;
+          passes += 1;
+          enforceBudgetsOnce();
+        } while (budgetPassPending && passes < MAX_BUDGET_PASSES);
+      } finally {
+        budgetPassPending = false;
+        enforcingBudgets = false;
+      }
+    }
+
     /**
      * Suspend `entry` (or dispose it if non-retainable, if `suspend()` throws,
-     * or if its post-suspend weight exceeds single-surface ceilings).
+     * or if its post-suspend weight still exceeds single-surface ceilings after trim).
      *
      * @param {SurfaceEntry} entry
      * @param {string} [reason]
@@ -934,14 +956,18 @@
       if (entry.disposed) {
         return;
       }
-      // Refresh cached weight after suspend() without re-walking unchanged static trees
-      // (while still capturing zeroCanvas() on canvas surfaces and dirty-tree updates).
-      refreshEntryWeightOnSuspend(entry);
-      if (
-        entry.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
-        entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
-        entry.weight.backingBytes > budgets.maxRetainedBackingBytes
-      ) {
+      // Always refresh composite weight unconditionally on suspend so async hydration
+      // or sub-tab mounts that mutate DOM without updateEntryMeta() can never leave
+      // stale domNodes or backingBytes before single-surface caps and enforceBudgets().
+      entry.weightDirty = true;
+      refreshEntryWeightFull(entry, entry.weight.rawPayloadBytes);
+      if (exceedsSingleSurfaceCaps(entry)) {
+        runBoundedTrim(entry, () => exceedsSingleSurfaceCaps(entry));
+      }
+      if (entry.disposed) {
+        return;
+      }
+      if (exceedsSingleSurfaceCaps(entry)) {
         entry.retainable = false;
         disposeEntry(entry);
         return;
@@ -1006,7 +1032,7 @@
           ? pending.preferDetached
           : PREFER_DETACHED_KINDS.has(pending.kind);
 
-      const measured = measureHostWeight(pending.host, pending.rawPayloadBytes ?? 0);
+      const weight = measureWeight(pending.host, pending.rawPayloadBytes ?? 0);
       seq += 1;
       /** @type {SurfaceEntry} */
       const entry = {
@@ -1019,7 +1045,7 @@
         scrollTop: 0,
         activeViewId: pending.activeViewId ?? null,
         validator: normalizeValidator(pending.validator, getThemeEpoch, getFontEpoch),
-        weight: measured.weight,
+        weight,
         weightDirty: false,
         tier: "active",
         disposers: Array.isArray(pending.disposers) ? [...pending.disposers] : [],
@@ -1030,12 +1056,6 @@
         disposed: false,
         lastUsedSeq: seq,
       };
-      weightCache.set(entry, {
-        hasCanvases: measured.hasCanvases,
-        hasUnmeasuredImages: measured.hasUnmeasuredImages,
-        imageBackingBytes: measured.imageBackingBytes,
-        canvasBackingBytes: measured.canvasBackingBytes,
-      });
 
       surfaces.set(entry.key, entry);
       activeEntry = entry;
@@ -1179,7 +1199,7 @@
           ? extra.rawPayloadBytes
           : (meta.rawPayloadBytes ?? 0);
       const effectiveRawBytes = Math.max(0, baseRawBytes + (extra?.deltaRawPayloadBytes ?? 0));
-      const measured = measureHostWeight(targetStage.host, effectiveRawBytes);
+      const weight = measureWeight(targetStage.host, effectiveRawBytes);
 
       seq += 1;
       /** @type {SurfaceEntry} */
@@ -1193,7 +1213,7 @@
         scrollTop: 0,
         activeViewId: meta.activeViewId ?? null,
         validator,
-        weight: measured.weight,
+        weight,
         weightDirty: false,
         tier: "active",
         disposers: [...stageDisposers, ...metaDisposers],
@@ -1204,12 +1224,6 @@
         disposed: false,
         lastUsedSeq: seq,
       };
-      weightCache.set(entry, {
-        hasCanvases: measured.hasCanvases,
-        hasUnmeasuredImages: measured.hasUnmeasuredImages,
-        imageBackingBytes: measured.imageBackingBytes,
-        canvasBackingBytes: measured.canvasBackingBytes,
-      });
 
       surfaces.set(entry.key, entry);
       activeEntry = entry;
@@ -1946,11 +1960,13 @@
         if (target.preferDetached && target.tier === "connected-hidden") {
           demoteToDetached(target);
         }
-        if (
-          target.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
-          target.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
-          target.weight.backingBytes > budgets.maxRetainedBackingBytes
-        ) {
+        if (exceedsSingleSurfaceCaps(target)) {
+          runBoundedTrim(target, () => exceedsSingleSurfaceCaps(target));
+        }
+        if (target.disposed) {
+          return true;
+        }
+        if (exceedsSingleSurfaceCaps(target)) {
           target.retainable = false;
           disposeEntry(target);
           return true;

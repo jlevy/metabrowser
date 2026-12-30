@@ -306,7 +306,7 @@ $ node tests/dom/github-guided-review-mount-behavior.js
   "step 1's file: open; its bar pressed: folded, 3 rows kept; its trigger pressed: open; a card with no diff, its bar pressed: folded",
   "Next with step 2 on its way: step shown Step 1",
   "left for Conversation with step 2 on its way: read aborted false; guide gone",
-  "its tab again: Overview; asked nothing",
+  "its tab again: Step 2 of 2; asked nothing",
   "and its kept steps at once: step shown Step 2; asked nothing",
   "step 1's file, left folded: back on the tab folded; after Next and Back folded; opened, then Next and Back open",
   "a fold kept for a guide at its head: the same head true, another guide false, a new head false, the first head again false",

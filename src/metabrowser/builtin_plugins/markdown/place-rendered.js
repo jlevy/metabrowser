@@ -360,14 +360,15 @@ const DIAGRAM_PROBE = '[data-kpress-diagram="mermaid"], pre[lang="mermaid"]';
  * @param {ParentNode} root
  * @param {MetabrowserPublicSdk} mb
  * @param {"document" | "image" | "isolated"} mode
- * @returns {{dispose(): void, ready: Promise<void>} | null}
+ * @returns {{dispose(): void, suspend(): void, resume(): void, ready: Promise<void>} | null}
  */
 export function drawDiagrams(root, mb, mode) {
   if (!root.querySelector(DIAGRAM_PROBE)) {
     return null;
   }
   let disposed = false;
-  /** @type {{dispose(): void} | null} */
+  let suspended = false;
+  /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */
   let handle = null;
   const ready = import("./diagrams.js")
     .then((diagrams) => {
@@ -376,6 +377,9 @@ export function drawDiagrams(root, mb, mode) {
       }
       const mounted = diagrams.mountDiagrams(root, mb, { mode });
       handle = mounted;
+      if (suspended) {
+        mounted.suspend();
+      }
       return mounted.ready;
     })
     .catch((error) => {
@@ -383,8 +387,23 @@ export function drawDiagrams(root, mb, mode) {
     });
   return {
     ready,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      handle?.suspend?.();
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      handle?.resume?.();
+    },
     dispose() {
       disposed = true;
+      suspended = false;
       handle?.dispose();
       handle = null;
     },

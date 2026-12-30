@@ -118,6 +118,7 @@ type MetabrowserPullRoute = {
   number: number;
   tab: string;
   file?: string;
+  commit?: string;
   /** The page of that number shows the file already: only the address moves. */
   jumped?: boolean;
   reader?: unknown;
@@ -1236,6 +1237,10 @@ type MetabrowserIssueRouteRuntime = Readonly<{
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
+      suspend?(): void;
+      resume?(ctx?: Record<string, unknown>): void;
+      trim?(): boolean;
+      queryChanged?(): boolean;
       dispose?(): void;
     },
   >(deps: {
@@ -1250,6 +1255,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     pathname(): string;
     pushHref(href: string): void;
     replaceHref(href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): Readonly<{
     dispose(): void;
     release(): (() => void) | null;
@@ -1260,6 +1266,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     open(route: MetabrowserIssueRoute): Promise<{ status: "opened" | "cancelled" }>;
     show(route: Readonly<{ number: number }>): Promise<{ status: "opened" | "cancelled" }>;
     showList(): Promise<{ status: "opened" | "cancelled" }>;
+    listPage(): Handle | null;
     page(): Handle | null;
     pageFor(number: number): Handle | null;
     shown(): number | "list" | null;
@@ -1279,6 +1286,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     stageNode(node: HTMLElement, claim: number): (() => void) | null;
     showLoadFailure(claim: number, what: string): void;
     onNavigate(mode: "push" | "replace", href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>;
   openQuickSearch(
     number: number,
@@ -1298,6 +1306,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     endNavigation(claim: number): void;
     stageNode(node: HTMLElement, claim: number): (() => void) | null;
     showLoadFailure(claim: number, what: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): (
     claim: number,
     kind: string,
@@ -1306,6 +1315,10 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     flush?(): void;
     ready: Promise<void>;
     cancelPending?(): void;
+    suspend?(): void;
+    resume?(ctx?: Record<string, unknown>): void;
+    trim?(): boolean;
+    queryChanged?(): boolean;
     dispose(): void;
   } | null>;
   issueHistoryAction(
@@ -1327,9 +1340,14 @@ type MetabrowserPullRouteRuntime = Readonly<{
       land?(route: { tab: string; file?: string }): void;
       setTab?(tab: string): void;
       showFile?(path: string): unknown;
+      showCommit?(sha: string): unknown;
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
+      suspend?(): void;
+      resume?(ctx?: Record<string, unknown>): void;
+      trim?(): boolean;
+      queryChanged?(): boolean;
       dispose?(): void;
     },
   >(deps: {
@@ -1344,6 +1362,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     pathname(): string;
     pushHref(href: string): void;
     replaceHref(href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): Readonly<{
     dispose(): void;
     /** Cancel a visible page now, returning its final DOM disposal for actual handoff. */
@@ -1363,6 +1382,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     showStack(
       route: Readonly<{ number: number; tab: string; file?: string }>,
     ): Promise<{ status: "opened" | "cancelled" }>;
+    listPage(): Handle | null;
     /** The handle of the pull request's page holding the pane; null for the list or none. */
     page(): Handle | null;
     /** The page of that pull request when it holds the pane, else null. */
@@ -1379,6 +1399,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     endNavigation(claim: number): void;
     stageNode(node: HTMLElement, claim: number): (() => void) | null;
     showLoadFailure(claim: number, what: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): (
     claim: number,
     kind: string,
@@ -1388,6 +1409,10 @@ type MetabrowserPullRouteRuntime = Readonly<{
     flush?(): void;
     ready: Promise<void>;
     cancelPending?(): void;
+    suspend?(): void;
+    resume?(ctx?: Record<string, unknown>): void;
+    trim?(): boolean;
+    queryChanged?(): boolean;
     dispose(): void;
   } | null>;
   /** The host the shell made, for the Pulls tab beside the pane; null until one is made. */
@@ -2081,7 +2106,7 @@ type MarkdownExports = {
   drawDiagrams: (
     root: ParentNode,
     options?: { inert?: boolean; isolated?: boolean },
-  ) => { dispose(): void; ready: Promise<void> } | null;
+  ) => { dispose(): void; suspend(): void; resume(): void; ready: Promise<void> } | null;
 };
 
 /** A provider plugin's exports, the namespace of its index.js, by the plugin's name. */
@@ -5019,6 +5044,8 @@ declare global {
       closedSections: string[];
       count: number;
     }>;
+    suspend?(): void;
+    resume?(): void;
     dispose(): void;
   }
   interface MetabrowserObjectListModule {
@@ -6855,6 +6882,8 @@ declare global {
   type SurfaceLifecycle = {
     suspend?: (reason?: string) => void;
     resume?: (context?: Record<string, unknown>) => void;
+    /** Evict heavy inactive sub-state (e.g., diff sub-tabs) to shed weight; true when weight changed. */
+    trim?: () => boolean;
     dispose?: () => void;
     flush?: () => void;
     refresh?: (context?: Record<string, unknown>) => unknown;

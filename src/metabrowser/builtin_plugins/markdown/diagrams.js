@@ -49,7 +49,7 @@ export function decorateButton(button) {
 
 /** The resolved theme the page shows. */
 function documentTheme() {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  return document.documentElement?.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
 /** @param {() => void} listener */

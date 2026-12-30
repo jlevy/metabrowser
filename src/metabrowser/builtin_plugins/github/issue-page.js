@@ -562,6 +562,7 @@ export function issuePartText(record, part) {
  * Browserless tests drive it directly.
  *
  * @param {{
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe"> | null,
  *   request(method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<{status: number, etag: string | null, body: unknown, verified?: string | null}>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -582,6 +583,8 @@ export function createIssueController(deps, options) {
   let envelope = null;
   /** @type {string | null} */
   let etag = null;
+  let paused = false;
+  let dirty = false;
   let disposed = false;
   let fetching = false;
   let refreshPending = false;
@@ -713,7 +716,7 @@ export function createIssueController(deps, options) {
 
   function schedulePoll() {
     clearPoll();
-    if (disposed || inflight !== null || fetching || !deps.isVisible()) {
+    if (disposed || paused || inflight !== null || fetching || !deps.isVisible()) {
       return;
     }
     // An ask on its way answers with what a read would, so no poll runs beside it; only
@@ -760,6 +763,7 @@ export function createIssueController(deps, options) {
    */
   function askWhenDue() {
     if (
+      paused ||
       envelope === null ||
       envelope.refreshing ||
       fetching ||
@@ -804,7 +808,7 @@ export function createIssueController(deps, options) {
   }
 
   async function poll() {
-    if (disposed || fetching) {
+    if (disposed || paused || fetching) {
       return;
     }
     clearPoll();
@@ -816,7 +820,7 @@ export function createIssueController(deps, options) {
         etag,
         signal: ac.signal,
       });
-      if (disposed || ac.signal.aborted) {
+      if (disposed || paused || ac.signal.aborted) {
         return;
       }
       if (res.status === 304 && envelope !== null) {
@@ -961,7 +965,12 @@ export function createIssueController(deps, options) {
         paint();
       }
     } finally {
-      schedulePoll();
+      if (dirty && !paused && !disposed && !fetching && deps.isVisible()) {
+        dirty = false;
+        void poll();
+      } else {
+        schedulePoll();
+      }
     }
   }
 
@@ -1032,6 +1041,80 @@ export function createIssueController(deps, options) {
     pumpMarkdown();
   }
 
+  /**
+   * The repository's saved GitHub data was cleared: drop conditional tags, cancel any
+   * in-flight read, and re-poll an active page (or mark a paused page dirty for resume).
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    clearPoll();
+    clearAsk();
+    inflight?.abort();
+    inflight = null;
+    etag = null;
+    askedAt = null;
+    labelsAsked = false;
+    unanswered = 0;
+    timelineRevision = null;
+    timelineDueAt = Number.POSITIVE_INFINITY;
+    if (paused || fetching) {
+      dirty = true;
+      return;
+    }
+    void poll();
+  }
+
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
+
+  function isStaleByClock() {
+    if (envelope === null) {
+      return true;
+    }
+    const stamp = envelope.verified_at ?? envelope.fetched_at;
+    if (typeof stamp !== "string" || stamp.length === 0) {
+      return false;
+    }
+    const parsed = Date.parse(stamp);
+    if (!Number.isFinite(parsed)) {
+      return false;
+    }
+    return deps.now() - parsed >= envelope.fresh_for_s * 1000;
+  }
+
+  function pause() {
+    if (disposed || paused) {
+      return;
+    }
+    paused = true;
+    clearPoll();
+    clearAsk();
+    inflight?.abort();
+    inflight = null;
+  }
+
+  function resume() {
+    if (disposed || !paused) {
+      return;
+    }
+    paused = false;
+    const needsPoll =
+      dirty ||
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.refreshing ||
+      refreshPending ||
+      unanswered > 0 ||
+      isStaleByClock();
+    dirty = false;
+    if (needsPoll && deps.isVisible() && !fetching) {
+      void poll();
+    } else {
+      schedulePoll();
+    }
+  }
+
   /** Read the issue from the start: the page opens, or its reader retries a read that failed. */
   function start() {
     error = null;
@@ -1045,7 +1128,7 @@ export function createIssueController(deps, options) {
   }
 
   function onVisibility() {
-    if (!disposed && deps.isVisible()) {
+    if (!disposed && !paused && deps.isVisible()) {
       if (!fetching) {
         void poll();
       }
@@ -1056,7 +1139,7 @@ export function createIssueController(deps, options) {
 
   /** The browser's network or Work offline changed: online wakes asks and events; offline cancels pending asks. */
   function onConnectivityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     if (isOnline()) {
@@ -1076,7 +1159,11 @@ export function createIssueController(deps, options) {
   }
 
   function dispose() {
+    if (disposed) {
+      return;
+    }
     disposed = true;
+    unsubscribeSavedData();
     inflight?.abort();
     inflight = null;
     clearPoll();
@@ -1087,6 +1174,8 @@ export function createIssueController(deps, options) {
     start,
     poll,
     refresh,
+    pause,
+    resume,
     requestMarkdown,
     onVisibility,
     onConnectivityChange,
@@ -1147,6 +1236,9 @@ export function mountIssuePage(container, ctx, mb) {
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const listening = new AbortController();
   const { signal } = listening;
+  let sessionAbort = new AbortController();
+  let suspended = false;
+  let disposed = false;
 
   container.classList.add("github-pull", "github-issue-page");
   const {
@@ -1212,7 +1304,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   /** @type {Map<string, HTMLElement>} */
   const textSlots = new Map();
-  /** @type {Map<Element, {dispose(): void}>} */
+  /** @type {Map<Element, {article: HTMLElement, suspend(): void, resume(): void, dispose(): void}>} */
   const textDiagrams = new Map();
   /** @type {Map<Element, Element>} */
   const textPreviews = new Map();
@@ -1273,7 +1365,7 @@ export function mountIssuePage(container, ctx, mb) {
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
       window.history?.pushState?.(window.history.state, "", safe);
-      scrollToCommentFragment(body, mb, signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
     if (typeof mb.navigation?.openRoute === "function") {
@@ -1286,7 +1378,7 @@ export function mountIssuePage(container, ctx, mb) {
   /** @param {string} anchorId */
   function onCommentAnchorClick(anchorId) {
     window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
-    scrollToCommentFragment(body, mb, signal);
+    scrollToCommentFragment(body, mb, sessionAbort.signal);
   }
 
   function scrollToIssueConversation() {
@@ -1344,9 +1436,20 @@ export function mountIssuePage(container, ctx, mb) {
       return;
     }
     let gone = false;
-    /** @type {{dispose(): void} | null} */
+    /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */
     let drawn = null;
     textDiagrams.set(slot, {
+      article,
+      suspend() {
+        if (!gone) {
+          drawn?.suspend?.();
+        }
+      },
+      resume() {
+        if (!gone) {
+          drawn?.resume?.();
+        }
+      },
       dispose() {
         gone = true;
         drawn?.dispose();
@@ -1357,7 +1460,13 @@ export function mountIssuePage(container, ctx, mb) {
       .load("markdown")
       .then((markdown) => {
         if (!gone && !signal.aborted) {
-          drawn = markdown.drawDiagrams(article, { isolated: true });
+          drawn =
+            /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */ (
+              markdown.drawDiagrams(article, { isolated: true })
+            );
+          if (suspended) {
+            drawn?.suspend?.();
+          }
         }
       })
       .catch(() => {});
@@ -1887,17 +1996,18 @@ export function mountIssuePage(container, ctx, mb) {
     lastBodyTimeline = timelineProjection;
     body.replaceChildren(...cards);
     retellAges(mb, body);
-    scrollToCommentFragment(body, mb, signal);
+    scrollToCommentFragment(body, mb, sessionAbort.signal);
     paintRail(model);
   }
 
   const controller = createIssueController(
     {
+      savedData: mb.savedGitHubData,
       request: issueRequest(mb, signal),
       schedule: (cb, ms) => window.setTimeout(cb, ms),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: () => !suspended && document.visibilityState === "visible",
       isOnline: () =>
         navigator.onLine !== false &&
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
@@ -1934,38 +2044,99 @@ export function mountIssuePage(container, ctx, mb) {
     { number },
   );
 
-  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
-  const handleIssueConnectivity = () => {
-    controller.onConnectivityChange();
-  };
-  window.addEventListener("online", handleIssueConnectivity, { signal });
-  window.addEventListener("offline", handleIssueConnectivity, { signal });
-  window.addEventListener("metabrowser:connectivity", handleIssueConnectivity, { signal });
-  window.addEventListener(
-    "hashchange",
-    () => {
-      scrollToCommentFragment(body, mb, signal);
-    },
-    { signal },
-  );
+  function attachSessionListeners() {
+    const sessionSignal = sessionAbort.signal;
+    document.addEventListener("visibilitychange", () => controller.onVisibility(), {
+      signal: sessionSignal,
+    });
+    const handleIssueConnectivity = () => {
+      controller.onConnectivityChange();
+    };
+    window.addEventListener("online", handleIssueConnectivity, { signal: sessionSignal });
+    window.addEventListener("offline", handleIssueConnectivity, { signal: sessionSignal });
+    window.addEventListener("metabrowser:connectivity", handleIssueConnectivity, {
+      signal: sessionSignal,
+    });
+    window.addEventListener(
+      "hashchange",
+      () => {
+        scrollToCommentFragment(body, mb, sessionAbort.signal);
+      },
+      { signal: sessionSignal },
+    );
+  }
 
+  attachSessionListeners();
   controller.start();
+
+  function suspend() {
+    if (suspended || disposed) {
+      return;
+    }
+    suspended = true;
+    sessionAbort.abort();
+    for (const diagram of textDiagrams.values()) {
+      diagram.suspend?.();
+    }
+    controller.pause();
+  }
+
+  /** @param {{themeEpochChanged?: boolean, fontEpochChanged?: boolean, reason?: string}} [resumeCtx] */
+  function resume(resumeCtx) {
+    if (!suspended || disposed) {
+      return;
+    }
+    suspended = false;
+    sessionAbort = new AbortController();
+    attachSessionListeners();
+    retellAges(mb, header);
+    retellAges(mb, body);
+    if (resumeCtx?.themeEpochChanged) {
+      const entries = [...textDiagrams.entries()];
+      disposeAllDiagrams();
+      for (const [slot, entry] of entries) {
+        drawDiagrams(slot, entry.article);
+      }
+      if (
+        typeof body.querySelector === "function" &&
+        body.querySelector(".kpress-math-render") !== null
+      ) {
+        void mb.kpressInitMath?.(body, { force: true });
+      }
+    } else {
+      for (const diagram of textDiagrams.values()) {
+        diagram.resume?.();
+      }
+    }
+    if (typeof window !== "undefined" && window.location?.hash) {
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
+    }
+    controller.resume();
+  }
 
   return {
     ready,
+    suspend,
+    resume,
     activate() {
-      scrollToCommentFragment(body, mb, signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
     },
     refresh() {
       controller.refresh();
     },
     cancelPending() {
       resolveReady();
+      sessionAbort.abort();
       listening.abort();
       controller.dispose();
     },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
       resolveReady();
+      sessionAbort.abort();
       listening.abort();
       controller.dispose();
       disposeAllDiagrams();

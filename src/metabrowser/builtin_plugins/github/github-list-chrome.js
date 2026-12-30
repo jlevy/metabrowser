@@ -905,6 +905,7 @@ export function mountListToolbar(host, options) {
   let openMenu = null;
   /** @type {(() => void) | null} */
   let unbindMenus = null;
+  let suspended = false;
   let stopped = false;
   let disposed = false;
 
@@ -956,7 +957,7 @@ export function mountListToolbar(host, options) {
 
   /** @param {Partial<ListQueryState>} patch */
   function emit(patch) {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     const next = {
@@ -974,7 +975,7 @@ export function mountListToolbar(host, options) {
       clearTimeout(searchTimer);
       searchTimer = null;
     }
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     const nextQ = searchInput.value.trim();
@@ -985,7 +986,7 @@ export function mountListToolbar(host, options) {
   }
 
   searchInput.addEventListener("input", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     searchClear.hidden = searchInput.value.length === 0;
@@ -995,7 +996,7 @@ export function mountListToolbar(host, options) {
     searchTimer = setTimeout(flushSearch, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (event) => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey) {
@@ -1015,7 +1016,7 @@ export function mountListToolbar(host, options) {
     }
   });
   searchInput.addEventListener("focus", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     if (openMenu !== null) {
@@ -1024,7 +1025,7 @@ export function mountListToolbar(host, options) {
     }
   });
   searchClear.addEventListener("click", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     searchInput.value = "";
@@ -1081,8 +1082,83 @@ export function mountListToolbar(host, options) {
     return "";
   }
 
+  function bindMenus() {
+    if (!fc || stopped || suspended || disposed) {
+      return;
+    }
+    unbindMenus?.();
+    unbindMenus = fc.bind(bar, {
+      onChange(key, value) {
+        if (key === "substate") {
+          emit({ substate: value === "all" || value === "" ? null : value });
+        } else if (key === "density") {
+          if (value === "comfortable" || value === "compact") {
+            emit({ density: value });
+          }
+        }
+      },
+      onMenuToggle(key, open) {
+        if (stopped || suspended || disposed) {
+          return;
+        }
+        openMenu = open ? key : openMenu === key ? null : openMenu;
+        renderFilters();
+      },
+      onMenuPick(key, value) {
+        if (key === "label") {
+          if (value === null || value === "") {
+            openMenu = null;
+            emit({ labels: [] });
+          } else {
+            const exists = current.labels.some((l) => l.toLowerCase() === value.toLowerCase());
+            const nextLabels = exists
+              ? current.labels.filter((l) => l.toLowerCase() !== value.toLowerCase())
+              : [...current.labels, value].slice(0, 8);
+            emit({ labels: nextLabels });
+          }
+          return;
+        }
+        openMenu = null;
+        if (key === "author") {
+          emit({ author: value && value.length > 0 ? value : null });
+        } else if (key === "assignee") {
+          emit({ assignee: value && value.length > 0 ? value : null });
+        } else if (key === "milestone") {
+          emit({ milestone: value && value.length > 0 ? value : null });
+        } else if (key === "type") {
+          emit({ type: value && value.length > 0 ? value : null });
+        } else if (key === "review") {
+          emit({ review: value && VALID_REVIEWS.has(value) ? value : null });
+        } else if (key === "sort" && typeof value === "string" && value.includes(":")) {
+          const [s, o] = value.split(":", 2);
+          if (VALID_SORTS.has(s) && VALID_ORDERS.has(o)) {
+            emit({
+              sort: /** @type {ListSortField} */ (s),
+              order: /** @type {ListSortOrder} */ (o),
+            });
+          }
+        }
+      },
+      onClear() {
+        openMenu = null;
+        if (searchTimer !== null) {
+          clearTimeout(searchTimer);
+          searchTimer = null;
+        }
+        const defaults = defaultListQuery(entity);
+        searchInput.value = "";
+        searchClear.hidden = true;
+        emit({
+          ...defaults,
+          state: current.state,
+          density: current.density,
+        });
+      },
+    });
+  }
+
   function renderFilters() {
-    if (!fc || stopped || disposed) {
+    if (!fc || stopped || suspended || disposed) {
       return;
     }
     const restoreFocus =
@@ -1266,78 +1342,38 @@ export function mountListToolbar(host, options) {
       ],
     });
     filtersWrap.innerHTML = parts.filter(Boolean).join("");
-    unbindMenus = fc.bind(bar, {
-      onChange(key, value) {
-        if (key === "substate") {
-          emit({ substate: value === "all" || value === "" ? null : value });
-        } else if (key === "density") {
-          if (value === "comfortable" || value === "compact") {
-            emit({ density: value });
-          }
-        }
-      },
-      onMenuToggle(key, open) {
-        if (stopped || disposed) {
-          return;
-        }
-        openMenu = open ? key : openMenu === key ? null : openMenu;
-        renderFilters();
-      },
-      onMenuPick(key, value) {
-        if (key === "label") {
-          if (value === null || value === "") {
-            openMenu = null;
-            emit({ labels: [] });
-          } else {
-            const exists = current.labels.some((l) => l.toLowerCase() === value.toLowerCase());
-            const nextLabels = exists
-              ? current.labels.filter((l) => l.toLowerCase() !== value.toLowerCase())
-              : [...current.labels, value].slice(0, 8);
-            emit({ labels: nextLabels });
-          }
-          return;
-        }
-        openMenu = null;
-        if (key === "author") {
-          emit({ author: value && value.length > 0 ? value : null });
-        } else if (key === "assignee") {
-          emit({ assignee: value && value.length > 0 ? value : null });
-        } else if (key === "milestone") {
-          emit({ milestone: value && value.length > 0 ? value : null });
-        } else if (key === "type") {
-          emit({ type: value && value.length > 0 ? value : null });
-        } else if (key === "review") {
-          emit({ review: value && VALID_REVIEWS.has(value) ? value : null });
-        } else if (key === "sort" && typeof value === "string" && value.includes(":")) {
-          const [s, o] = value.split(":", 2);
-          if (VALID_SORTS.has(s) && VALID_ORDERS.has(o)) {
-            emit({
-              sort: /** @type {ListSortField} */ (s),
-              order: /** @type {ListSortOrder} */ (o),
-            });
-          }
-        }
-      },
-      onClear() {
-        openMenu = null;
-        if (searchTimer !== null) {
-          clearTimeout(searchTimer);
-          searchTimer = null;
-        }
-        const defaults = defaultListQuery(entity);
-        searchInput.value = "";
-        searchClear.hidden = true;
-        emit({
-          ...defaults,
-          state: current.state,
-          density: current.density,
-        });
-      },
-    });
+    bindMenus();
     restoreFocus?.();
   }
 
   renderFilters();
+
+  /** Pause timers and close open dropdown menus while keeping DOM intact for surface retention. */
+  function suspend() {
+    if (suspended || disposed) {
+      return;
+    }
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (openMenu !== null && !stopped) {
+      openMenu = null;
+      renderFilters();
+    }
+    suspended = true;
+    unbindMenus?.();
+    unbindMenus = null;
+  }
+
+  /** Re-enable `sync()`, input, and menu handlers when a retained surface returns to view. */
+  function resume() {
+    if (!suspended || stopped || disposed) {
+      return;
+    }
+    suspended = false;
+    bindMenus();
+  }
 
   /** Stop pending timers and interactive bindings while keeping DOM intact for staged handoff. */
   function cancelPending() {
@@ -1360,7 +1396,7 @@ export function mountListToolbar(host, options) {
      * @param {{cancelSearch?: boolean}} [options]
      */
     sync(nextQuery, nextFacets, options = {}) {
-      if (stopped || disposed) {
+      if (stopped || suspended || disposed) {
         return;
       }
       const next = { ...nextQuery, labels: [...nextQuery.labels] };
@@ -1396,6 +1432,8 @@ export function mountListToolbar(host, options) {
         renderFilters();
       }
     },
+    suspend,
+    resume,
     cancelPending,
     dispose() {
       if (disposed) {
