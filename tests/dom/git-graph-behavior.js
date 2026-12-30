@@ -386,6 +386,184 @@ function countTags(svg, tagName) {
   );
 }
 
+// ── Compact merge height model & rendering (mb-aw7x) ─────────
+
+{
+  const plainMerge = commit("m1", ["p1", "p2"]);
+  const refMerge = {
+    ...commit("m2", ["p2", "p3"]),
+    refs: [{ kind: "local_branch", name: "main", is_head: true }],
+  };
+  const ordinary = commit("p1", ["p2"]);
+  const root = commit("p3", []);
+
+  assertTrue("merge: detects 2-parent merge", graph.isMergeCommit(plainMerge));
+  assertTrue("merge: rejects single-parent commit", !graph.isMergeCommit(ordinary));
+  assertTrue("merge: rejects root commit", !graph.isMergeCommit(root));
+
+  assertTrue(
+    "compact: plain merge compacts when showMerges is false",
+    graph.isCompactMergeCommit(plainMerge, false),
+  );
+  assertTrue(
+    "compact: ref-bearing merge stays full height for ref chips",
+    !graph.isCompactMergeCommit(refMerge, false),
+  );
+  assertTrue(
+    "compact: plain merge expands when showMerges is true",
+    !graph.isCompactMergeCommit(plainMerge, true),
+  );
+
+  // Spring-compressed height schedule: monotonically non-increasing from 10 px down to 6 px.
+  const schedule = [1, 2, 3, 4, 5, 10].map((n) => graph.compactMergeRunHeight(n));
+  assertEqual("compact: inverse-spring heights", schedule, [10, 8, 7, 6, 6, 6]);
+  assertTrue(
+    "compact: minimum height is >= 2 * curve radius",
+    graph.COMPACT_MERGE_MIN_HEIGHT >= graph.SWIMLANE_CURVE_RADIUS * 2,
+  );
+
+  // Mixed sequence: ordinary, single merge, ordinary, 3 consecutive merges, ref merge, 4 merges.
+  const mixed = [
+    commit("a", ["b"]),
+    commit("b", ["c", "x1"]),
+    commit("c", ["d"]),
+    commit("d", ["e", "x2"]),
+    commit("e", ["f", "x3"]),
+    commit("f", ["g", "x4"]),
+    { ...commit("g", ["h", "x5"]), refs: [{ kind: "tag", name: "v1.0", is_head: false }] },
+    commit("h", ["i", "x6"]),
+    commit("i", ["j", "x7"]),
+    commit("j", ["k", "x8"]),
+    commit("k", ["l", "x9"]),
+    commit("l", []),
+  ];
+  assertEqual(
+    "compact: computeRowHeights compresses single and consecutive runs while keeping ref merges full",
+    Array.from(graph.computeRowHeights(mixed, { showMerges: false })),
+    [22, 10, 22, 7, 7, 7, 22, 6, 6, 6, 6, 22],
+  );
+  assertEqual(
+    "compact: computeRowHeights with showMerges true returns uniform full height",
+    Array.from(graph.computeRowHeights(mixed, { showMerges: true })),
+    mixed.map(() => graph.SWIMLANE_HEIGHT),
+  );
+  // Cross-page boundary: 2 trailing compact merges on page 0 + 2 leading on page 1 -> run of 4 (6 px).
+  const splitPage = [commit("m0", ["m1", "y0"]), commit("m1", ["c0", "y1"]), commit("c0", [])];
+  assertEqual(
+    "compact: cross-page leadingCompactRun gives uniform pitch",
+    Array.from(graph.computeRowHeights(splitPage, { showMerges: false, leadingCompactRun: 2 })),
+    [6, 6, 22],
+  );
+  assertEqual(
+    "compact: cross-page trailingCompactRun gives uniform pitch",
+    Array.from(
+      graph.computeRowHeights([commit("c0", ["m0"]), commit("m0", ["m1", "y0"])], {
+        showMerges: false,
+        trailingCompactRun: 3,
+      }),
+    ),
+    [22, 6],
+  );
+
+  // Compact SVG geometry: matches rowHeight, centers dot at rowHeight/2 with compact radius, solid fill.
+  const compactRows = graph.computeSwimlanes([plainMerge, ordinary, root]).rows;
+  const compactSvg = graph.renderCommitGraph(compactRows[0], { rowHeight: 6, compact: true });
+  const compactDot = compactSvg.children.find((child) => child.tagName === "circle");
+  assertEqual("compact render: svg height matches rowHeight", compactSvg.style.height, "6px");
+  assertEqual("compact render: dot cy is midline", compactDot?.getAttribute("cy"), "3");
+  assertEqual(
+    "compact render: dot uses compact radius",
+    compactDot?.getAttribute("r"),
+    `${graph.COMPACT_MERGE_CIRCLE_RADIUS}`,
+  );
+  assertTrue("compact render: dot stays solid filled", Boolean(compactDot?.style?.fill));
+}
+
+// ── Smooth monotonic lane shifts without wiggles (mb-imoz) ───
+
+{
+  // Construct multi-branch histories where inner branches converge early, forcing outer
+  // passing lanes to shift left by 1 lane (lane 2 -> 1) and by 2 lanes (lane 3 -> 1).
+  const oneLaneShift = [
+    commit("m1", ["m2", "b1"]),
+    commit("m2", ["c1", "b2"]),
+    commit("b1", ["c1"]),
+    commit("c1", ["base"]),
+    commit("b2", ["base"]),
+    commit("base", []),
+  ];
+  const twoLaneShift = [
+    commit("m1", ["m2", "b1"]),
+    commit("m2", ["m3", "b2"]),
+    commit("m3", ["c1", "b3"]),
+    commit("b1", ["c1"]),
+    commit("b2", ["c1"]),
+    commit("c1", ["base"]),
+    commit("b3", ["base"]),
+    commit("base", []),
+  ];
+  const shiftingRows = [
+    ...graph.computeSwimlanes(oneLaneShift, { headRevision: "m1" }).rows,
+    ...graph.computeSwimlanes(twoLaneShift, { headRevision: "m1" }).rows,
+  ].filter((row) => row.commit.id === "c1");
+  assertEqual(
+    "smooth lanes: fixtures exercise both 1-lane and 2-lane shifts",
+    shiftingRows.length,
+    2,
+  );
+
+  for (const height of [
+    graph.SWIMLANE_HEIGHT,
+    graph.COMPACT_MERGE_SINGLE_HEIGHT,
+    graph.COMPACT_MERGE_MIN_HEIGHT,
+  ]) {
+    for (const row of shiftingRows) {
+      const svg = graph.renderCommitGraph(row, {
+        rowHeight: height,
+        compact: height < graph.SWIMLANE_HEIGHT,
+      });
+      const paths = svg.children
+        .filter((child) => child.tagName === "path")
+        .map((child) => child.getAttribute("d") ?? "");
+      assertTrue(
+        `smooth lanes (${height}px): no hardcoded V 6 arc kink`,
+        paths.every((d) => !d.includes("V 6 A ")),
+      );
+      const cubicPaths = paths.filter((d) => d.includes(" C "));
+      assertTrue(
+        `smooth lanes (${height}px): shifting lane draws cubic Bezier spline`,
+        cubicPaths.length > 0,
+      );
+      for (const d of cubicPaths) {
+        const match = d.match(
+          /^M ([\d.]+) 0 C ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)$/,
+        );
+        assertTrue(`smooth lanes (${height}px): Bezier syntax valid (${d})`, Boolean(match));
+        if (match) {
+          const [, x1, cx1, cy1, cx2, cy2, x2, y2] = match.map(Number);
+          const minX = Math.min(x1, x2);
+          const maxX = Math.max(x1, x2);
+          // Convex hull property: vertical entry/exit tangents (cx1===x1, cx2===x2) with
+          // control points inside [minX, maxX] mathematically preclude any horizontal wiggle.
+          assertTrue(
+            `smooth lanes (${height}px): monotonic x without wiggle (${d})`,
+            x1 !== x2 &&
+              cx1 === x1 &&
+              cx2 === x2 &&
+              cx1 >= minX &&
+              cx1 <= maxX &&
+              cx2 >= minX &&
+              cx2 <= maxX &&
+              cy1 === height / 2 &&
+              cy2 === height / 2 &&
+              y2 === height,
+          );
+        }
+      }
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`FAILURES (${failures.length}):`);
   for (const failure of failures) {

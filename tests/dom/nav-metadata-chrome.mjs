@@ -416,12 +416,13 @@ try {
   );
   // The band's shadow is over what the scroller holds, positioned rows too, and the toolbars,
   // whose menus open over it, are over the band.
-  const stacking = await evaluate(`["nav-metadata-files", "nav-filter-bar", "nav-toolbar-git"].map(
+  const stacking =
+    await evaluate(`["nav-metadata-files", "nav-metadata-git", "nav-filter-bar", "nav-toolbar-git"].map(
     (id) => getComputedStyle(document.getElementById(id)).zIndex,
   )`);
   check(
     "the band stacks over the scroller and under the toolbars",
-    `${stacking}` === "1,2,2",
+    `${stacking}` === "1,1,2,2",
     stacking,
   );
 
@@ -573,10 +574,26 @@ try {
   );
 
   await click('.nav-tab-bar [data-tab="git"]');
-  // The click opens Commits once Git discovery registers it, and the server ships its slot
-  // with a count span, so wait for the slot to be the one in front.
+  // The click opens Commits once Git discovery registers it, and the server ships its
+  // toolbar ("Show merges" checkbox) and metadata band (pending count span) in front.
   await waitFor(`document.getElementById("nav-toolbar-git")?.hidden === false`);
-  await waitFor(`document.querySelector(".git-history-summary-count") !== null`);
+  await waitFor(`document.querySelector("#nav-metadata-git .git-history-summary-count") !== null`);
+  const commitsToolbar = await evaluate(`(() => {
+    const toolbar = document.getElementById("nav-toolbar-git");
+    const checkbox = toolbar?.querySelector('input[data-chip-check="show-merges"]');
+    return {
+      hasToolbarRow: toolbar?.querySelector(".nav-toolbar-row") !== null,
+      checkboxUnchecked: checkbox instanceof HTMLInputElement && checkbox.checked === false,
+      labelText: toolbar?.querySelector(".git-history-show-merges")?.textContent?.trim() ?? null,
+    };
+  })()`);
+  check(
+    "commits: toolbar carries unchecked Show merges checkbox in .nav-toolbar-row",
+    commitsToolbar.hasToolbarRow === true &&
+      commitsToolbar.checkboxUnchecked === true &&
+      commitsToolbar.labelText === "Show merges",
+    JSON.stringify(commitsToolbar),
+  );
   await measure("commits");
   await measureRules("commits");
   // The Commits tally and the tab bar wrap in a pane too narrow for them: every width from
@@ -584,8 +601,8 @@ try {
   // repository's reads. Each is held to the wrap rule; the tally's lines are its own line
   // height apart, with no gap, and the tabs' a tab's height.
   const COMMITS = {
-    bar: "#nav-toolbar-git",
-    row: "#nav-toolbar-git .nav-metadata",
+    bar: "#nav-metadata-git .nav-metadata",
+    row: "#nav-metadata-git .nav-metadata",
     tokens: {
       pad: "var(--nav-metadata-padding-y)",
       line: "calc(var(--nav-metadata-line-height) * var(--nav-font-size))",
@@ -597,8 +614,8 @@ try {
   // its first commit's age lands with its count. Each case writes its own markup in the
   // sweep's own page call, so what a sweep measures does not depend on when the summary
   // lands or whether the panel draws it again.
-  await waitFor(`document.querySelector("#nav-toolbar-git .git-history-summary-first") !== null`);
-  const SUMMARY = `document.querySelector("#nav-toolbar-git .git-history-summary")`;
+  await waitFor(`document.querySelector("#nav-metadata-git .git-history-summary-first") !== null`);
+  const SUMMARY = `document.querySelector("#nav-metadata-git .git-history-summary")`;
   const tallyOf = (html) => `(() => { ${SUMMARY}.innerHTML = ${JSON.stringify(html)}; })()`;
   const TALLY = tallyOf(await evaluate(`${SUMMARY}.innerHTML`));
   // The spans git-panel.js (renderHistorySummary) writes, with a large, old repository's text.
@@ -681,16 +698,16 @@ try {
   await evaluate(switchFontsetExpr(initialFont));
   await frames();
   phase(`wrapped ${JSON.stringify(wrapped)}`);
-  // The slot as the server ships it, before the count arrives, read from the page it serves.
+  // The metadata band as the server ships it, before the count arrives, read from the page it serves.
   await evaluate(`(async () => {
     const page = await (await fetch("/view/")).text();
     const shipped = new DOMParser().parseFromString(page, "text/html");
-    document.getElementById("nav-toolbar-git").innerHTML =
-      shipped.getElementById("nav-toolbar-git").innerHTML;
+    document.getElementById("nav-metadata-git").innerHTML =
+      shipped.getElementById("nav-metadata-git").innerHTML;
   })()`);
   await measure("commits pending");
   await evaluate(
-    `document.getElementById("nav-toolbar-git").innerHTML = '<div class="${FAILED_TALLY}">History unavailable</div>'`,
+    `document.getElementById("nav-metadata-git").innerHTML = '<div class="${FAILED_TALLY}">History unavailable</div>'`,
   );
   await measure("commits failed");
 
@@ -1016,7 +1033,10 @@ for (const name of [
 ]) {
   check(`${name}: one line's height`, near(wide[name]?.height, wide.files?.height));
 }
-check("commits: the line fills the toolbar slot", bands.commits?.inToolbar === true);
+check(
+  "commits: the line sits in its metadata band under the toolbar",
+  bands.commits?.inToolbar === false,
+);
 check("settled pulls: one line", wide["pulls updated"]?.lines.length === 1);
 check("settled pulls: one line’s height", near(wide["pulls updated"]?.height, wide.files?.height));
 for (const name of ["pulls unreachable", "pulls signed out", "pulls without gh"]) {
@@ -1041,8 +1061,7 @@ for (const measured of rules) {
   check(`${at}: a tab bar and toolbar rule`, measured.rules.length >= 2, JSON.stringify(measured));
   check(
     `${at}: a metadata line's rule`,
-    measured.rules.some((rule) => rule.cls.split(" ").includes("nav-metadata")) ||
-      measured.name === "commits",
+    measured.rules.some((rule) => rule.cls.split(" ").includes("nav-metadata")),
     JSON.stringify(measured.rules),
   );
   for (const rule of measured.rules) {

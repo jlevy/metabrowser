@@ -482,9 +482,11 @@ try {
       marker.remove();
       return y;
     };
-    const rows = [...document.querySelectorAll(".git-graph-row")].filter(
-      (row) => row.getClientRects().length,
-    );
+    const rows = [
+      ...document.querySelectorAll(
+        ".git-graph-row:not(.git-graph-row-compact):not(.git-graph-row-merge-refs-only)",
+      ),
+    ].filter((row) => row.getClientRects().length);
     return rows.map((row) => {
       const identity = row.querySelector(".git-graph-meta > .actor-identity");
       const avatar = identity?.querySelector(".actor-avatar");
@@ -540,7 +542,11 @@ try {
     const pane = document.querySelector(".tree-pane");
     pane.style.width = "${NARROWEST + 1}px";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const rows = [...document.querySelectorAll(".git-graph-row")].filter((row) => row.getClientRects().length);
+    const rows = [
+      ...document.querySelectorAll(
+        ".git-graph-row:not(.git-graph-row-compact):not(.git-graph-row-merge-refs-only)",
+      ),
+    ].filter((row) => row.getClientRects().length);
     const cut = rows.map((row) => {
       const avatar = row.querySelector(".git-graph-meta .actor-avatar").getBoundingClientRect();
       const age = row.querySelector(".git-graph-age").getBoundingClientRect();

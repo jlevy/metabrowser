@@ -5207,6 +5207,7 @@ declare global {
       viewportHeight: number,
       align?: "nearest" | "start" | "center" | "end",
     ): number;
+    ordinalAtScrollTop(scrollTop: number): { ordinal: number; offsetPx: number };
     dispose(): void;
     readonly rowCount: number;
     readonly segmentCapacity: number;
@@ -6072,6 +6073,13 @@ declare global {
       maxRows: number;
       overscanRows: number;
       rebasePx: number;
+      getRowHeight?: (ordinal: number) => number;
+      getRangeHeight?: (startOrdinal: number, endOrdinal: number) => number;
+      findOrdinalAtOffset?: (
+        segmentStart: number,
+        pixelOffset: number,
+        segmentEnd: number,
+      ) => { ordinal: number; offsetPx: number };
     }): MetabrowserGitHistoryVirtualWindow;
   };
 
@@ -6147,6 +6155,9 @@ declare global {
   type MetabrowserGitGraphRuntime = {
     CIRCLE_RADIUS: number;
     CIRCLE_STROKE_WIDTH: number;
+    COMPACT_MERGE_CIRCLE_RADIUS: number;
+    COMPACT_MERGE_MIN_HEIGHT: number;
+    COMPACT_MERGE_SINGLE_HEIGHT: number;
     HEAD_LANE_COLOR: string;
     LANE_COLORS: ReadonlyArray<string>;
     SWIMLANE_CURVE_RADIUS: number;
@@ -6154,6 +6165,15 @@ declare global {
     SWIMLANE_WIDTH: number;
     buildRefColors(headRefId: string | null): Map<string, string>;
     commitLaneIndex(row: MetabrowserGitGraphRow): number;
+    compactMergeRunHeight(runLength: number): number;
+    computeRowHeights(
+      commits: Array<MetabrowserGitCommit>,
+      options?: {
+        showMerges?: boolean;
+        leadingCompactRun?: number;
+        trailingCompactRun?: number;
+      },
+    ): Uint8Array;
     computeSwimlanes(
       commits: Array<MetabrowserGitCommit>,
       options?: {
@@ -6163,10 +6183,19 @@ declare global {
         refColors?: Map<string, string>;
         rowStart?: number;
         rowEnd?: number;
+        stopAtRowEnd?: boolean;
       },
     ): MetabrowserGitSwimlaneResult;
     graphWidth(row: MetabrowserGitGraphRow): number;
-    renderCommitGraph(row: MetabrowserGitGraphRow): SVGSVGElement;
+    isCompactMergeCommit(
+      commit: MetabrowserGitCommit | null | undefined,
+      showMerges?: boolean,
+    ): boolean;
+    isMergeCommit(commit: MetabrowserGitCommit | null | undefined): boolean;
+    renderCommitGraph(
+      row: MetabrowserGitGraphRow,
+      options?: { rowHeight?: number; compact?: boolean },
+    ): SVGSVGElement;
   };
 
   /** A part of the page the navigation's Refresh refreshes (static/refresh-plan.js). */

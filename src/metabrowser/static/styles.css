@@ -5519,6 +5519,7 @@ a.tab-btn {
    list, which replaces the alert. */
 .nav-metadata-band:has(~ .tree-content > [role="alert"]),
 #nav-metadata-files:has(~ .tree-content > #tab-files > [role="alert"]),
+#nav-metadata-git:has(~ .tree-content > #tab-git > [role="alert"]),
 #nav-metadata-pulls:has(~ .tree-content > #tab-pulls > [role="alert"]),
 #nav-metadata-issues:has(~ .tree-content > #tab-issues > [role="alert"]) {
   display: none;
@@ -9369,13 +9370,17 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-graph-row {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: var(--git-row-height, 22px);
   padding-right: 12px;
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
   user-select: var(--toggle-user-select);
   font-size: var(--nav-font-size);
+}
+
+.git-graph-row-compact {
+  padding-right: 0;
 }
 
 .git-graph-row:hover {
@@ -9401,7 +9406,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-graph-gutter {
   display: flex;
   flex: none;
-  height: 22px;
+  height: var(--git-row-height, 22px);
 }
 
 .git-graph-body {

@@ -59,9 +59,20 @@
   const SWIMLANE_WIDTH = 6;
   const SWIMLANE_MIDLINE = SWIMLANE_HEIGHT / 2;
   const SWIMLANE_CURVE_RADIUS = SWIMLANE_WIDTH / 2;
+  // Compact merge row geometry when "Show merges" is off (mb-aw7x):
+  // A lone compact merge takes 10 px (45% of 22 px, leaving 16 px center-to-center to each
+  // adjacent commit dot); consecutive compact merges tighten via an inverse-spring floor down
+  // to 6 px (2 * SWIMLANE_CURVE_RADIUS), the exact minimum height where S-curves and fan-out
+  // arcs stay tangent without kinks or reversed runs. Integer heights prevent subpixel seams
+  // between stacked row SVGs.
+  const COMPACT_MERGE_SINGLE_HEIGHT = 10;
+  const COMPACT_MERGE_MIN_HEIGHT = SWIMLANE_CURVE_RADIUS * 2;
   // Marker geometry deliberately diverges from upstream: topology is
   // expressed by the lanes, and every vertex is the same solid dot.
   const CIRCLE_RADIUS = 3;
+  // Compact merge junctions keep the same solid filled dot at 2 px radius (4 px diameter) so
+  // consecutive 6 px merge rows retain 2 px vertical clearance instead of touching.
+  const COMPACT_MERGE_CIRCLE_RADIUS = 2;
   const CIRCLE_STROKE_WIDTH = 2;
 
   const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -289,6 +300,93 @@
   }
 
   /**
+   * Whether *commit* is a Git merge commit (two or more parents).
+   *
+   * @param {MetabrowserGitCommit | null | undefined} commit
+   * @returns {boolean}
+   */
+  function isMergeCommit(commit) {
+    return Array.isArray(commit?.parent_ids) && commit.parent_ids.length > 1;
+  }
+
+  /**
+   * Whether *commit* compacts to a message-less graph connector when "Show merges" is off.
+   * Ref-bearing merges (e.g. `HEAD`/`main` or release tags) stay at `SWIMLANE_HEIGHT` so
+   * their 16 px ref chips stay legible without clipping while still hiding merge subjects.
+   *
+   * @param {MetabrowserGitCommit | null | undefined} commit
+   * @param {boolean} [showMerges]
+   * @returns {boolean}
+   */
+  function isCompactMergeCommit(commit, showMerges = false) {
+    return (
+      !showMerges &&
+      isMergeCommit(commit) &&
+      !(Array.isArray(commit?.refs) && commit.refs.length > 0)
+    );
+  }
+
+  /**
+   * Spring-compressed per-row height (px) for a contiguous run of *runLength* compact merge
+   * rows: 10 px for 1, 8 px each for 2, 7 px each for 3, and 6 px each for 4+.
+   *
+   * @param {number} runLength
+   * @returns {number}
+   */
+  function compactMergeRunHeight(runLength) {
+    const count = Math.max(1, Math.floor(runLength));
+    return (
+      COMPACT_MERGE_MIN_HEIGHT +
+      Math.floor((COMPACT_MERGE_SINGLE_HEIGHT - COMPACT_MERGE_MIN_HEIGHT) / 2 ** (count - 1))
+    );
+  }
+
+  /**
+   * Compute exact integer row heights (px) for a sequence of commits.
+   *
+   * `leadingCompactRun` and `trailingCompactRun` carry adjacent compact-merge run lengths
+   * across page boundaries so a multi-merge run split by `LOG_LIMIT` takes one uniform pitch.
+   *
+   * @param {MetabrowserGitCommit[]} commits
+   * @param {{showMerges?: boolean, leadingCompactRun?: number, trailingCompactRun?: number}} [options]
+   * @returns {Uint8Array}
+   */
+  function computeRowHeights(commits, options = {}) {
+    const showMerges = options.showMerges === true;
+    const heights = new Uint8Array(commits.length);
+    if (showMerges) {
+      heights.fill(SWIMLANE_HEIGHT);
+      return heights;
+    }
+    const leading = Math.max(0, Math.floor(options.leadingCompactRun ?? 0));
+    const trailing = Math.max(0, Math.floor(options.trailingCompactRun ?? 0));
+    let index = 0;
+    while (index < commits.length) {
+      if (!isCompactMergeCommit(commits[index], false)) {
+        heights[index] = SWIMLANE_HEIGHT;
+        index += 1;
+        continue;
+      }
+      const runStart = index;
+      while (index < commits.length && isCompactMergeCommit(commits[index], false)) {
+        index += 1;
+      }
+      let totalRun = index - runStart;
+      if (runStart === 0) {
+        totalRun += leading;
+      }
+      if (index === commits.length) {
+        totalRun += trailing;
+      }
+      const h = compactMergeRunHeight(totalRun);
+      for (let i = runStart; i < index; i += 1) {
+        heights[i] = h;
+      }
+    }
+    return heights;
+  }
+
+  /**
    * A vertex: a filled dot in its lane's colour.
    *
    * The colour is required. It used to be optional, for a hollow inner
@@ -300,12 +398,13 @@
    * @param {number} radius
    * @param {number} strokeWidth
    * @param {string} color
+   * @param {number} [midline]
    * @returns {SVGCircleElement}
    */
-  function drawCircle(index, radius, strokeWidth, color) {
+  function drawCircle(index, radius, strokeWidth, color, midline = SWIMLANE_MIDLINE) {
     const circle = document.createElementNS(SVG_NAMESPACE, "circle");
     circle.setAttribute("cx", `${SWIMLANE_WIDTH * (index + 1)}`);
-    circle.setAttribute("cy", `${SWIMLANE_MIDLINE}`);
+    circle.setAttribute("cy", `${midline}`);
     circle.setAttribute("r", `${radius}`);
     circle.style.strokeWidth = `${strokeWidth}px`;
     circle.style.fill = color;
@@ -351,14 +450,23 @@
    *
    * Port of `renderSCMHistoryItemGraph`. The element is exactly one row
    * tall and as wide as the row's lanes require, so rows can be created
-   * and discarded as the list scrolls.
+   * and discarded as the list scrolls. Optional `{rowHeight, compact}`
+   * scales vertical geometry cleanly for compact merge connector rows.
    *
    * @param {MetabrowserGitGraphRow} row
+   * @param {{rowHeight?: number, compact?: boolean}} [options]
    * @returns {SVGSVGElement}
    */
-  function renderCommitGraph(row) {
+  function renderCommitGraph(row, options = {}) {
     const svg = document.createElementNS(SVG_NAMESPACE, "svg");
     svg.classList.add("git-graph-svg");
+
+    const rowHeight =
+      typeof options.rowHeight === "number" && options.rowHeight > 0
+        ? options.rowHeight
+        : SWIMLANE_HEIGHT;
+    const midline = rowHeight / 2;
+    const compact = options.compact === true || rowHeight < SWIMLANE_HEIGHT;
 
     const commit = row.commit;
     const inputSwimlanes = row.inputSwimlanes;
@@ -387,13 +495,17 @@
         // the node's lane. This is the branch-point convergence.
         if (index !== circleIndex) {
           const path = createPath(color);
-          const d = [
-            `M ${SWIMLANE_WIDTH * (index + 1)} 0`,
-            `A ${SWIMLANE_WIDTH} ${SWIMLANE_MIDLINE} 0 0 1 ${
-              SWIMLANE_WIDTH * index
-            } ${SWIMLANE_MIDLINE}`,
-            `H ${SWIMLANE_WIDTH * (circleIndex + 1)}`,
-          ];
+          const x1 = SWIMLANE_WIDTH * (index + 1);
+          const turnX = SWIMLANE_WIDTH * index;
+          const targetX = SWIMLANE_WIDTH * (circleIndex + 1);
+          const d =
+            turnX > targetX
+              ? [
+                  `M ${x1} 0`,
+                  `A ${SWIMLANE_WIDTH} ${midline} 0 0 1 ${turnX} ${midline}`,
+                  `H ${targetX}`,
+                ]
+              : [`M ${x1} 0`, `A ${SWIMLANE_WIDTH} ${midline} 0 0 1 ${turnX} ${midline}`];
           path.setAttribute("d", d.join(" "));
           svg.append(path);
         } else {
@@ -403,51 +515,60 @@
       }
 
       // A lane passing through this row. Straight down if it keeps its
-      // index; otherwise an S-curve into its new index, which is how
-      // lanes close up after a branch ends.
+      // index; otherwise a monotonic cubic Bezier S-curve into its new
+      // index. Control points sit at `(x1, midline)` and `(x2, midline)`,
+      // so the curve stays strictly inside `[min(x1, x2), max(x1, x2)]`
+      // with vertical tangents at both row boundaries (zero outward bulge
+      // or right-then-left wiggle, and clean at every row height down to
+      // `COMPACT_MERGE_MIN_HEIGHT`).
       if (
         outputSwimlaneIndex < outputSwimlanes.length &&
         inputSwimlanes[index].id === outputSwimlanes[outputSwimlaneIndex].id
       ) {
         if (index === outputSwimlaneIndex) {
-          svg.append(drawVerticalLine(SWIMLANE_WIDTH * (index + 1), 0, SWIMLANE_HEIGHT, color));
+          svg.append(drawVerticalLine(SWIMLANE_WIDTH * (index + 1), 0, rowHeight, color));
         } else {
           const path = createPath(color);
-          const d = [
-            `M ${SWIMLANE_WIDTH * (index + 1)} 0`,
-            "V 6",
-            `A ${SWIMLANE_CURVE_RADIUS} ${SWIMLANE_CURVE_RADIUS} 0 0 1 ${
-              SWIMLANE_WIDTH * (index + 1) - SWIMLANE_CURVE_RADIUS
-            } ${SWIMLANE_HEIGHT / 2}`,
-            `H ${SWIMLANE_WIDTH * (outputSwimlaneIndex + 1) + SWIMLANE_CURVE_RADIUS}`,
-            `A ${SWIMLANE_CURVE_RADIUS} ${SWIMLANE_CURVE_RADIUS} 0 0 0 ${
-              SWIMLANE_WIDTH * (outputSwimlaneIndex + 1)
-            } ${SWIMLANE_HEIGHT / 2 + SWIMLANE_CURVE_RADIUS}`,
-            `V ${SWIMLANE_HEIGHT}`,
-          ];
-          path.setAttribute("d", d.join(" "));
+          const x1 = SWIMLANE_WIDTH * (index + 1);
+          const x2 = SWIMLANE_WIDTH * (outputSwimlaneIndex + 1);
+          path.setAttribute(
+            "d",
+            `M ${x1} 0 C ${x1} ${midline} ${x2} ${midline} ${x2} ${rowHeight}`,
+          );
           svg.append(path);
         }
         outputSwimlaneIndex += 1;
       }
     }
 
-    // Merge parents beyond the first: a curve from the node out to each
-    // newly opened lane. This is the visible fan-out of a merge.
+    // Merge parents beyond the first: a single continuous path from the
+    // node out to each newly opened lane, curving smoothly to vertical
+    // at `y = rowHeight`. This is the visible fan-out of a merge.
     for (let i = 1; i < commit.parent_ids.length; i += 1) {
       const parentOutputIndex = findLastLaneIndex(outputSwimlanes, commit.parent_ids[i]);
       if (parentOutputIndex === -1) {
         continue;
       }
       const path = createPath(outputSwimlanes[parentOutputIndex].color);
-      const d = [
-        `M ${SWIMLANE_WIDTH * parentOutputIndex} ${SWIMLANE_MIDLINE}`,
-        `A ${SWIMLANE_WIDTH} ${SWIMLANE_HEIGHT - SWIMLANE_MIDLINE} 0 0 1 ${
-          SWIMLANE_WIDTH * (parentOutputIndex + 1)
-        } ${SWIMLANE_HEIGHT}`,
-        `M ${SWIMLANE_WIDTH * parentOutputIndex} ${SWIMLANE_MIDLINE}`,
-        `H ${SWIMLANE_WIDTH * (circleIndex + 1)} `,
-      ];
+      const circleX = SWIMLANE_WIDTH * (circleIndex + 1);
+      const parentX = SWIMLANE_WIDTH * (parentOutputIndex + 1);
+      const turnX = SWIMLANE_WIDTH * parentOutputIndex;
+      const d =
+        turnX > circleX
+          ? [
+              `M ${circleX} ${midline}`,
+              `H ${turnX}`,
+              `A ${SWIMLANE_WIDTH} ${rowHeight - midline} 0 0 1 ${parentX} ${rowHeight}`,
+            ]
+          : turnX === circleX
+            ? [
+                `M ${circleX} ${midline}`,
+                `A ${SWIMLANE_WIDTH} ${rowHeight - midline} 0 0 1 ${parentX} ${rowHeight}`,
+              ]
+            : [
+                `M ${circleX} ${midline}`,
+                `C ${circleX} ${rowHeight} ${parentX} ${midline} ${parentX} ${rowHeight}`,
+              ];
       path.setAttribute("d", d.join(" "));
       svg.append(path);
     }
@@ -458,7 +579,7 @@
         drawVerticalLine(
           SWIMLANE_WIDTH * (circleIndex + 1),
           0,
-          SWIMLANE_HEIGHT / 2,
+          midline,
           inputSwimlanes[inputIndex].color,
         ),
       );
@@ -468,18 +589,13 @@
     // a root commit's lane visibly ends.
     if (commit.parent_ids.length > 0) {
       svg.append(
-        drawVerticalLine(
-          SWIMLANE_WIDTH * (circleIndex + 1),
-          SWIMLANE_HEIGHT / 2,
-          SWIMLANE_HEIGHT,
-          circleColor,
-        ),
+        drawVerticalLine(SWIMLANE_WIDTH * (circleIndex + 1), midline, rowHeight, circleColor),
       );
     }
 
-    appendCommitNode(svg, row, circleIndex, circleColor);
+    appendCommitNode(svg, row, circleIndex, circleColor, midline, compact);
 
-    svg.style.height = `${SWIMLANE_HEIGHT}px`;
+    svg.style.height = `${rowHeight}px`;
     svg.style.width = `${
       SWIMLANE_WIDTH * (Math.max(inputSwimlanes.length, outputSwimlanes.length, 1) + 1)
     }px`;
@@ -501,9 +617,19 @@
    * @param {MetabrowserGitGraphRow} _row
    * @param {number} circleIndex
    * @param {string} circleColor
+   * @param {number} [midline]
+   * @param {boolean} [compact]
    */
-  function appendCommitNode(svg, _row, circleIndex, circleColor) {
-    svg.append(drawCircle(circleIndex, CIRCLE_RADIUS, CIRCLE_STROKE_WIDTH, circleColor));
+  function appendCommitNode(
+    svg,
+    _row,
+    circleIndex,
+    circleColor,
+    midline = SWIMLANE_MIDLINE,
+    compact = false,
+  ) {
+    const radius = compact ? COMPACT_MERGE_CIRCLE_RADIUS : CIRCLE_RADIUS;
+    svg.append(drawCircle(circleIndex, radius, CIRCLE_STROKE_WIDTH, circleColor, midline));
   }
 
   /**
@@ -524,6 +650,9 @@
   window.MetabrowserGitGraph = Object.freeze({
     CIRCLE_RADIUS,
     CIRCLE_STROKE_WIDTH,
+    COMPACT_MERGE_CIRCLE_RADIUS,
+    COMPACT_MERGE_MIN_HEIGHT,
+    COMPACT_MERGE_SINGLE_HEIGHT,
     HEAD_LANE_COLOR,
     LANE_COLORS,
     SWIMLANE_CURVE_RADIUS,
@@ -531,8 +660,12 @@
     SWIMLANE_WIDTH,
     buildRefColors,
     commitLaneIndex,
+    compactMergeRunHeight,
+    computeRowHeights,
     computeSwimlanes,
     graphWidth,
+    isCompactMergeCommit,
+    isMergeCommit,
     renderCommitGraph,
   });
 })();
