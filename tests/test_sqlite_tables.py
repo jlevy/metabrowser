@@ -380,8 +380,13 @@ def test_filters_search_and_ref(client: TestClient) -> None:
     assert ids(**{"f.active": "eq:true"}) == [1, 3, 5]
     assert ids(**{"f.name": "contains:e"}) == [4, 5]
     assert ids(q="EXAMPLE") == [1, 3, 5]
+    assert ids(q="2020-01-02") == [1]
+    assert ids(q="false") == [2, 6]
+    assert ids(q="true") == [1, 3, 5]
+    assert ids(q="9007199254740993") == [3]
     page = _get(client, "rows", path="app.db/users", q="ada")
-    assert "email" in page["searched"] and "age" not in page["searched"]
+    assert page["searched"] == ["id", "name", "email", "age", "active", "joined", "bio"]
+    assert "prefs" not in page["searched"] and "avatar" not in page["searched"]
     user = _get(client, "rows", path="app.db/users", limit=1)["rows"][0]["key"]
     orders = _get(client, "rows", path="app.db/orders", ref=f"users:{user}")
     assert [row["cells"]["note"] for row in orders["rows"]] == ["first", None]
@@ -565,7 +570,7 @@ def test_back_reference_drilldown_counts_the_declared_relationship(
 
 
 @pytest.mark.parametrize("replace", [False, True], ids=["commit", "replace-file"])
-def test_a_positional_record_refuses_a_change_after_sampling(
+def test_a_positional_record_reports_generation_moved_after_live_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool
 ) -> None:
     setup = """
@@ -600,12 +605,104 @@ def test_a_positional_record_refuses_a_change_after_sampling(
         key = page["rows"][0]["key"]
         assert key == "@1"
         assert page["rows"][0]["cells"]["label"] == "old row"
-        refused = _get(test_client, "record", path=path, key=key, generation=page["generation"])
-        assert changed and refused["_status"] == 422 and refused["state"] == "refused", refused
-        assert "changed while opening this position" in refused["error"]
-        assert "cells" not in refused
-        current = _get(test_client, "record", path=path, key=key)
-        assert current["cells"]["label"] == "next row"
+        moved = _get(test_client, "record", path=path, key=key, generation=page["generation"])
+        assert changed and moved["_status"] == 200, moved
+        assert moved["generation"] != page["generation"]
+        assert moved["generation_moved"] is True
+        assert moved["positional"] is True
+        assert moved["cells"]["label"] == "next row"
+        # A positional key past the shrunk row count is a 404, not a 422 error.
+        missing = _get(test_client, "record", path=path, key="@2", generation=page["generation"])
+        assert (missing["_status"], missing["code"]) == (404, "record_not_found")
+
+
+def test_exact_multiple_pages_have_no_trailing_empty_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 6 rows with limit=3: page 2 is the exact final page and must emit next_after=None.
+    for path, params in (
+        ("app.db/users", {"limit": 3}),
+        ("app.db/users", {"sort": "email", "order": "asc", "limit": 3}),
+        ("app.db/users", {"sort": "email", "order": "desc", "limit": 3}),
+        ("app.db/shouting", {"order": "asc", "limit": 3}),
+        ("app.db/shouting", {"order": "desc", "limit": 3}),
+    ):
+        first = _get(client, "rows", path=path, **params)
+        assert len(first["rows"]) == 3 and first["next_after"] is not None, (path, params)
+        second = _get(client, "rows", path=path, after=first["next_after"], **params)
+        assert len(second["rows"]) == 3 and second["next_after"] is None, (path, params)
+
+    # Filtered exact multiple: 3 matching rows with limit=3 finishes on page 1.
+    filtered = _get(client, "rows", path="app.db/users", **{"f.age": "gt:35"}, limit=3)
+    assert len(filtered["rows"]) == 3 and filtered["next_after"] is None
+
+    # Positional offset cursor exact multiple: 6 rows with limit=3 finishes on page 2.
+    monkeypatch.setattr(table_source, "TABLE_TOKEN_MAX_CHARS", 4)
+    first = _get(client, "rows", path="app.db/users", limit=3)
+    assert first["next_after"].startswith("@3.")
+    second = _get(client, "rows", path="app.db/users", limit=3, after=first["next_after"])
+    assert len(second["rows"]) == 3 and second["next_after"] is None
+
+
+def test_exact_filter_scan_boundary_does_not_falsely_report_budget(
+    client: TestClient, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(
+        root / "exact.sqlite",
+        "CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT);"
+        "INSERT INTO item VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');",
+    )
+    monkeypatch.setattr(reader, "FILTER_SCAN_ROWS", 4)
+    exact = _get(client, "rows", path="exact.sqlite/item", q="missing", limit=10)
+    assert (exact["complete"], exact["reason"], exact["next_after"]) == (True, None, None)
+    assert (exact["count"], exact["count_complete"]) == (0, True)
+
+    # One row past FILTER_SCAN_ROWS stops with reason="budget" and continues cleanly.
+    build(
+        root / "over.sqlite",
+        "CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT);"
+        "INSERT INTO item VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');",
+    )
+    over = _get(client, "rows", path="over.sqlite/item", q="missing", limit=10)
+    assert (over["complete"], over["reason"], over["examined"]) == (False, "budget", 4)
+    assert over["next_after"] is not None
+    tail = _get(
+        client, "rows", path="over.sqlite/item", q="missing", limit=10, after=over["next_after"]
+    )
+    assert (tail["complete"], tail["reason"], tail["next_after"]) == (True, None, None)
+
+
+def test_search_short_circuits_when_table_has_no_searchable_columns(
+    client: TestClient, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(
+        root / "blobs-only.sqlite",
+        "CREATE TABLE raw (k BLOB PRIMARY KEY, data BLOB) WITHOUT ROWID;"
+        "INSERT INTO raw VALUES (x'01', x'deadbeef'), (x'02', x'cafebabe');",
+    )
+    # Prime schema/catalog cache before spying on row RPCs.
+    assert _get(client, "schema", path="blobs-only.sqlite/raw")["_status"] == 200
+    ops: list[str] = []
+    real_call = Database.call
+
+    def spy_call(
+        database_handle: Database, op: str, args: dict[str, Any], *, deadline: float
+    ) -> Any:
+        ops.append(op)
+        return real_call(database_handle, op, args, deadline=deadline)
+
+    monkeypatch.setattr(Database, "call", spy_call)
+    page = _get(client, "rows", path="blobs-only.sqlite/raw", q="dead")
+    assert page["_status"] == 200, page
+    assert (
+        page["rows"],
+        page["complete"],
+        page["count"],
+        page["count_complete"],
+        page["searched"],
+        page["next_after"],
+    ) == ([], True, 0, True, [], None)
+    assert "sqlite_rows" not in ops
 
 
 def test_schema_route(client: TestClient) -> None:

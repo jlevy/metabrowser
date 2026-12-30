@@ -161,24 +161,46 @@ mb.registerView("structured", "table", {
   /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} ctx */
   async render(container, ctx) {
     const path = ctx.path ?? "";
-    const revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
+    /** @type {string | undefined} */
+    let revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
     /** @type {ReturnType<typeof mb.createStructuredPageReader> | undefined} */
     let reader;
+    let recordsMounted = false;
     const pages = () => (reader ??= mb.createStructuredPageReader(path, { revision }));
+    const resetReader = () => {
+      revision = undefined;
+      reader = undefined;
+    };
     return mb.mountStructuredNodeTable(
       container,
       async (...args) => (await pages()).table(...args),
       {
         initialExpansion: "standalone",
         openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
-        copyRow: async (...args) => (await pages()).copyRow(...args),
+        copyRow: async (...args) => {
+          try {
+            return await (await pages()).copyRow(...args);
+          } catch (error) {
+            const status =
+              error && typeof error === "object" && "status" in error ? error.status : null;
+            if (recordsMounted && status === 409) {
+              // The live record grid refreshed past the initial revision; drop the stale
+              // reader and copy against the current file revision.
+              resetReader();
+              return await (await pages()).copyRow(...args);
+            }
+            throw error;
+          }
+        },
         loadMore: async (...args) => (await pages()).loadMore(...args),
         async mountRecords(host, createRowCopy) {
+          recordsMounted = true;
           table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
           const { mountTable } = await table;
           return mountTable(host, {
             path,
             renderJson: renderRecordValue,
+            onGenerationChange: resetReader,
             rowAction: createRowCopy
               ? {
                   label: "Copy record",

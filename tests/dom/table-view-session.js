@@ -1680,8 +1680,16 @@ async function recordActionInvariant() {
   first.focus();
   key(first, "ArrowDown");
   assert.equal(documentStandIn.activeElement, second);
-  const dataCells = second.childNodes.filter((cell) => cell.localName === "td");
-  for (const _cell of dataCells) {
+  const rowCells = second.childNodes.filter(
+    (cell) => cell.localName === "th" || cell.localName === "td",
+  );
+  key(documentStandIn.activeElement, "ArrowRight");
+  assert.equal(
+    documentStandIn.activeElement.classes.has("table-position"),
+    true,
+    "first Right from a positional row reaches its position permalink",
+  );
+  for (let i = 1; i < rowCells.length; i++) {
     key(documentStandIn.activeElement, "ArrowRight");
   }
   const action = second.lastChild.firstElementChild;
@@ -2450,6 +2458,660 @@ async function liveEdgeRegressions() {
   }
 }
 
+async function tableErgonomicsAndResilienceInvariants() {
+  // 1. Model: withoutFilter clears via; multi-filter per field; filterable gating;
+  //    url/uri and list cell presentation; liveFailure codes; joinPage upgrades;
+  //    consistent empty budget messaging; columnWidths extras; CSV/JSON export.
+  const refViaState = model.parseState(
+    `ref=people%3Ak1&via=${encodeURIComponent(JSON.stringify([["buyer"], ["id"]]))}&f.age=ge%3A18&f.age=lt%3A65&q=ada`,
+  );
+  assert.equal(refViaState.filters.length, 2, "multi-filter on one field preserved by parseState");
+  assert.deepEqual(model.rowsParams(refViaState, { limit: 50 })["f.age"], ["ge:18", "lt:65"]);
+  assert.equal(
+    model.stateQuery(refViaState),
+    `q=ada&f.age=ge%3A18&f.age=lt%3A65&ref=people%3Ak1&via=${encodeURIComponent(JSON.stringify([["buyer"], ["id"]]))}`,
+  );
+  const replacedGe = model.withFilter(refViaState, { field: "age", op: "ge", value: "21" });
+  assert.deepEqual(
+    replacedGe.filters.map((f) => `${f.op}:${f.value}`),
+    ["lt:65", "ge:21"],
+    "withFilter replaces only identical (field, op)",
+  );
+  const removedLt = model.withoutFilter(replacedGe, "age", "lt", "65");
+  assert.deepEqual(
+    removedLt.filters.map((f) => `${f.op}:${f.value}`),
+    ["ge:21"],
+    "withoutFilter removes one specific filter chip",
+  );
+  const clearedAll = model.withoutFilter(refViaState);
+  assert.equal(clearedAll.ref, null);
+  assert.equal(clearedAll.via, undefined, "withoutFilter() clears via alongside ref");
+  assert.equal(clearedAll.q, "");
+  assert.equal(clearedAll.filters.length, 0);
+
+  // filterable gating on boolean and enum cells
+  const nonFilterableBool = model.presentCell(true, {
+    name: "flag",
+    type: "boolean",
+    filterable: false,
+  });
+  assert.equal(nonFilterableBool.filter, null, "non-filterable boolean has no click filter");
+  const filterableEnum = model.presentCell("open", {
+    name: "status",
+    type: "text",
+    enum: ["open", "closed"],
+    filterable: true,
+  });
+  assert.deepEqual(filterableEnum.filter, { field: "status", op: "eq", value: "open" });
+  const unfilterableEnum = model.presentCell("open", {
+    name: "status",
+    type: "text",
+    enum: ["open", "closed"],
+    filterable: false,
+  });
+  assert.equal(unfilterableEnum.filter, null);
+
+  // URL / URI safe href and scalar list items
+  const safeUrl = model.presentCell("https://example.com/path", {
+    name: "site",
+    type: "text",
+    format: "url",
+  });
+  assert.equal(safeUrl.href, "https://example.com/path");
+  const unsafeUrl = model.presentCell("javascript:alert(1)", {
+    name: "site",
+    type: "text",
+    format: "uri",
+  });
+  assert.equal(unsafeUrl.href, null, "unsafe URL schemes never become href");
+  const listCell = model.presentCell(
+    { json: ["alpha", "beta"], preview: '["alpha","beta"]' },
+    { name: "tags", type: "text", list: true, filterable: true },
+  );
+  assert.equal(listCell.kind, "list");
+  assert.deepEqual(listCell.items, ["alpha", "beta"]);
+
+  // liveFailure covers SQLite source_busy and fSQLite snapshot_moved
+  assert.match(model.liveFailure("source_busy"), /busy/);
+  assert.match(model.liveFailure("snapshot_moved"), /snapshot/);
+
+  // joinPage upgrades count_complete on final complete page and accumulates skipped
+  const joinedFinal = model.joinPage(
+    {
+      rows: [{ key: "1", cells: {} }],
+      columns: ["a"],
+      next_after: "c1",
+      complete: false,
+      truncated: false,
+      count: 1,
+      count_complete: false,
+      skipped: 2,
+      generation: "g1",
+    },
+    {
+      rows: [{ key: "2", cells: {} }],
+      columns: ["a"],
+      next_after: null,
+      complete: true,
+      truncated: false,
+      count: null,
+      count_complete: false,
+      skipped: 3,
+      generation: "g1",
+    },
+  );
+  assert.equal(joinedFinal.count_complete, true);
+  assert.equal(joinedFinal.count, 2);
+  assert.equal(joinedFinal.skipped, 5);
+
+  // Consistent budget-paused empty messaging (never contradicts itself)
+  const emptyBudgetPage = {
+    rows: [],
+    columns: ["a"],
+    next_after: "c2",
+    complete: false,
+    truncated: false,
+    reason: "budget",
+    count: 50,
+    count_complete: true,
+    examined: 8192,
+  };
+  assert.equal(model.countText(emptyBudgetPage, true), "0 matches in first 8,192 rows");
+  assert.deepEqual(model.pageNotes(emptyBudgetPage), []);
+  assert.equal(model.noMatchText(emptyBudgetPage), "No matches among the first 8,192 rows.");
+
+  // columnWidths accounts for missing, stored, and truncation ellipsis
+  const wide = model.columnWidths(
+    ["ref", "typed", "cut"],
+    [
+      {
+        key: "1",
+        cells: {
+          ref: { ref: { table: "t", key: "k", label: "abc", missing: true } },
+          typed: { value: "123", stored: "text" },
+          cut: { text: "1234567890", length: 50 },
+        },
+      },
+    ],
+    [
+      { name: "ref", type: "text" },
+      { name: "typed", type: "integer" },
+      { name: "cut", type: "text" },
+    ],
+  );
+  assert.ok(wide.widths.ref >= 12, "missing badge adds column width");
+  assert.ok(wide.widths.typed >= 9, "stored badge adds column width");
+  assert.ok(wide.widths.cut >= 11, "truncation ellipsis adds column width");
+  assert.equal(wide.lines, 2);
+
+  // CSV and JSON exports
+  const expFields = [
+    { name: "a", type: "text" },
+    { name: "b", type: "integer", numeric: true },
+  ];
+  const expRows = [{ key: "1", cells: { a: 'hello, "world"', b: 42 } }];
+  assert.equal(model.rowsCsv(["a", "b"], expRows, expFields), 'a,b\n"hello, ""world""",42\n');
+  assert.deepEqual(JSON.parse(model.rowsJson(["a", "b"], expRows, expFields)), [
+    { a: 'hello, "world"', b: 42 },
+  ]);
+
+  // 2. View: external live mode skips watchFile; auto-continuing bounded search + Stop/Resume;
+  //    rich cells (URL + list chips), filterForm boolean/enum/valueless/contains, Clear all,
+  //    Columns menu quick filter + checkbox sync, record Prev/Next/body/diagnostics/table_label/blob,
+  //    live record error preservation & Pause abort, Space/Escape/Shift+Click selection,
+  //    unfiltered Retry button, and aria-colindex omission when no columns hidden.
+  const originalFetch = sdk.fetchPluginData;
+  const originalWatch = sdk.watchFile;
+  const originalClipboard = pageWindow.navigator;
+  let watchCalls = 0;
+  let copiedPayloads = [];
+  pageWindow.navigator = {
+    clipboard: {
+      writeText: async (value) => {
+        copiedPayloads.push(value);
+      },
+    },
+  };
+  sdk.watchFile = (_file, opts) => {
+    watchCalls += 1;
+    void Promise.resolve().then(() => opts.onState?.("live", null));
+    return () => {};
+  };
+
+  try {
+    // 2a. live: "external" skips watchFile; unfiltered load failure renders Retry button
+    let failInitial = true;
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return {
+          generation: "R1",
+          table: "items",
+          fields: [
+            { name: "id", type: "text", key: true, sortable: true, filterable: true },
+            { name: "site", type: "text", format: "url", filterable: false },
+            { name: "tags", type: "text", list: true, filterable: true },
+            { name: "flag", type: "boolean", filterable: true },
+            {
+              name: "state",
+              type: "text",
+              enum: ["draft", "published"],
+              filterable: true,
+            },
+            { name: "data", type: "json", filterable: true },
+            { name: "raw", type: "blob", filterable: false },
+          ],
+        };
+      }
+      if (route === "rows") {
+        if (failInitial) {
+          throw Object.assign(new Error("boom"), { status: 500, payload: { error: "temporary" } });
+        }
+        return {
+          generation: "R1",
+          columns: ["id", "site", "tags", "flag", "state", "data", "raw"],
+          searched: ["id", "tags"],
+          rows: [
+            {
+              key: "r1",
+              cells: {
+                id: "r1",
+                site: "https://example.com/1",
+                tags: { json: ["fast", "clean"], preview: '["fast","clean"]' },
+                flag: true,
+                state: "published",
+                data: { json: { a: 1 }, preview: '{"a":1}' },
+                raw: { blob: "AQID", hex: "010203", length: 10 },
+              },
+            },
+            {
+              key: "r2",
+              cells: {
+                id: "r2",
+                site: "https://example.com/2",
+                tags: { json: ["extra"], preview: '["extra"]' },
+                flag: false,
+                state: "draft",
+                data: { json: { a: 2 }, preview: '{"a":2}' },
+                raw: { blob: "BAUG", hex: "040506", length: 10 },
+              },
+            },
+          ],
+          count: 2,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        };
+      }
+      if (route === "record") {
+        return {
+          generation: "R1",
+          key: "r1",
+          positional: false,
+          label: "Record One",
+          body_markdown: "# Notes\n\nBody paragraph.",
+          field_diagnostics: { state: ["Recommended value is active."] },
+          cells: {
+            id: "r1",
+            site: "https://example.com/1",
+            tags: { json: ["fast", "clean"], preview: '["fast","clean"]' },
+            flag: true,
+            state: "published",
+            data: { json: { a: 1 }, preview: '{"a":1}' },
+            raw: { blob: "AQID", hex: "010203", length: 10 },
+          },
+          referenced_by: [
+            {
+              table: "org/orders/v1",
+              table_label: "Orders",
+              fields: ["item_id"],
+              to: ["id"],
+              count: 4,
+              count_complete: true,
+            },
+          ],
+        };
+      }
+      throw new Error(`unexpected ${route}`);
+    };
+
+    const extView = mount("ext.csv", "", {
+      live: "external",
+      rowAction: {
+        label: "Copy",
+        render: () => new Element("button"),
+      },
+    });
+    await ready(extView);
+    const retryBtn = find(extView.container, hasClass("table-retry"));
+    assert.ok(retryBtn, "unfiltered failure shows Retry button");
+    assert.equal(text(retryBtn), "Retry");
+    failInitial = false;
+    click(retryBtn);
+    await settle();
+    assert.equal(watchCalls, 0, 'live: "external" skips watchFile');
+    assert.equal(rowsOf(extView).length, 2, "Retry recovers and draws rows");
+
+    // Check aria-colindex omitted on rowAction when fit.hidden.length === 0
+    const actionTh = find(
+      extView.container,
+      (n) => n.localName === "th" && n.classes.has("table-action-cell"),
+    );
+    assert.equal(
+      actionTh.attributes.get("aria-colindex"),
+      undefined,
+      "no standalone aria-colindex when no columns hidden",
+    );
+
+    // Check search tooltip surfaces page.searched
+    const searchInput = find(extView.container, hasClass("table-search"));
+    assert.equal(searchInput.dataset.tipText, "Searches id, tags");
+
+    // Check URL link and list chips in grid
+    const urlLink = find(extView.container, hasClass("table-url"));
+    assert.ok(urlLink);
+    assert.equal(urlLink.getAttribute("href"), "https://example.com/1");
+    assert.equal(urlLink.getAttribute("target"), "_blank");
+    const listChips = findAll(extView.container, hasClass("table-list-chip"));
+    assert.equal(listChips.length, 3);
+    assert.equal(listChips[0].dataset.filterOp, "contains");
+
+    // Check Space toggles row selection, Escape clears it, Shift+Click selects range
+    const [row0, row1] = rowsOf(extView);
+    row0.focus();
+    key(row0, " ");
+    assert.equal(row0.attributes.get("aria-selected"), "true", "Space selects focused row");
+    key(row0, "Escape");
+    assert.equal(row0.attributes.get("aria-selected"), undefined, "Escape clears row selection");
+    click(row1, { shiftKey: true });
+    assert.equal(row0.attributes.get("aria-selected"), "true", "Shift+Click selects range start");
+    assert.equal(row1.attributes.get("aria-selected"), "true", "Shift+Click selects range end");
+    assert.equal(find(extView.container, hasClass("table-record")).hidden, true);
+
+    // Check toolbar Copy/Export menu
+    const exportBtn = find(extView.container, hasClass("table-export-button"));
+    click(exportBtn);
+    const expMenu = find(extView.container, hasClass("table-menu"));
+    const copyJsonBtn = findAll(expMenu, hasClass("menu-item")).find((b) =>
+      text(b).includes("JSON"),
+    );
+    assert.ok(copyJsonBtn);
+    copiedPayloads = [];
+    click(copyJsonBtn);
+    await settle();
+    assert.equal(copiedPayloads.length, 1);
+    assert.equal(JSON.parse(copiedPayloads[0]).length, 2);
+
+    // Check filterForm ergonomics for boolean, enum, json, list
+    click(headerButton(extView, "flag", "table-head-menu"));
+    let fmenu = find(extView.container, hasClass("table-menu"));
+    let fops = find(fmenu, hasClass("table-filter-op")).options.map((o) =>
+      o.attributes.get("value"),
+    );
+    assert.deepEqual(fops, ["eq", "ne", "null", "notnull"], "boolean hides order & contains ops");
+    const boolSelect = find(
+      fmenu,
+      (n) => n.localName === "select" && n.classes.has("table-filter-value"),
+    );
+    assert.ok(boolSelect && !boolSelect.hidden, "boolean renders select for eq/ne");
+    const opSel = find(fmenu, hasClass("table-filter-op"));
+    opSel.value = "null";
+    dispatch(opSel, "change");
+    assert.equal(boolSelect.hidden, true, "valueless op hides select control");
+    click(headerButton(extView, "flag", "table-head-menu"));
+
+    click(headerButton(extView, "state", "table-head-menu"));
+    fmenu = find(extView.container, hasClass("table-menu"));
+    const enumSelect = find(
+      fmenu,
+      (n) => n.localName === "select" && n.classes.has("table-filter-value"),
+    );
+    assert.deepEqual(
+      enumSelect.options.map((o) => o.attributes.get("value")),
+      ["draft", "published"],
+      "enum renders select of allowed options",
+    );
+    click(headerButton(extView, "state", "table-head-menu"));
+
+    click(headerButton(extView, "data", "table-head-menu"));
+    fmenu = find(extView.container, hasClass("table-menu"));
+    fops = find(fmenu, hasClass("table-filter-op")).options.map((o) => o.attributes.get("value"));
+    assert.deepEqual(fops, ["eq", "ne", "null", "notnull"], "json hides order & contains ops");
+    click(headerButton(extView, "data", "table-head-menu"));
+
+    click(headerButton(extView, "tags", "table-head-menu"));
+    fmenu = find(extView.container, hasClass("table-menu"));
+    fops = find(fmenu, hasClass("table-filter-op")).options.map((o) => o.attributes.get("value"));
+    assert.ok(fops.includes("contains"), "list field enables contains operator");
+    // Horizontal scroll closes open header menu
+    extView.scroller.scrollLeft = 40;
+    dispatch(extView.scroller, "scroll");
+    assert.equal(
+      find(extView.container, hasClass("table-menu")),
+      null,
+      "horizontal scroll closes header menu",
+    );
+
+    // Record inspector: Prev/Next, Copy record, per-field Copy, blob note, diagnostics, body, table_label
+    click(row0);
+    await settle();
+    const rec = find(extView.container, hasClass("table-record"));
+    assert.equal(rec.hidden, false);
+    assert.ok(find(rec, hasClass("table-record-prev")).attributes.get("disabled"));
+    assert.equal(find(rec, hasClass("table-record-next")).attributes.get("disabled"), undefined);
+    assert.ok(find(rec, hasClass("table-record-copy")));
+    assert.ok(findAll(rec, hasClass("table-record-copy-field")).length >= 5);
+    assert.match(text(rec), /Showing the first 3 of 10 bytes\./, "blob truncation note shown");
+    assert.match(
+      text(find(rec, hasClass("table-record-diagnostic"))),
+      /Recommended value is active\./,
+      "per-field diagnostic shown",
+    );
+    assert.match(
+      text(find(rec, hasClass("table-record-body"))),
+      /Body paragraph\./,
+      "body_markdown rendered",
+    );
+    assert.match(
+      text(find(rec, hasClass("table-record-backref"))),
+      /^Orders \(item_id\): 4/,
+      "table_label preferred over raw table id in Referenced by",
+    );
+    extView.handle.dispose();
+    extView.container.remove();
+
+    // 2b. Demand-driven auto-continuing bounded search + Stop + Resume
+    let sliceCount = 0;
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return {
+          generation: "S1",
+          fields: [{ name: "txt", type: "text", sortable: true, filterable: true }],
+        };
+      }
+      if (route === "rows") {
+        sliceCount += 1;
+        if (sliceCount < 3) {
+          return {
+            generation: "S1",
+            columns: ["txt"],
+            rows: [],
+            next_after: `c${sliceCount}`,
+            complete: false,
+            truncated: false,
+            reason: "budget",
+            count: 0,
+            count_complete: false,
+            examined: sliceCount * 8192,
+          };
+        }
+        return {
+          generation: "S1",
+          columns: ["txt"],
+          rows: [{ key: "@16400", cells: { txt: "found needle" } }],
+          next_after: null,
+          complete: true,
+          truncated: false,
+          reason: null,
+          count: 1,
+          count_complete: true,
+          examined: 16400,
+        };
+      }
+      throw new Error(route);
+    };
+    const scanView = mount("deep.db/notes", "q=needle", { live: "external" });
+    await ready(scanView);
+    assert.equal(sliceCount, 1);
+    assert.ok(
+      find(scanView.container, hasClass("table-stop-scan")),
+      "auto-scan shows Stop button while continuing",
+    );
+    assert.match(
+      text(find(scanView.container, hasClass("table-scan-count"))),
+      /8,192 rows checked/,
+    );
+    tick(10);
+    await settle();
+    tick(10);
+    await settle();
+    assert.equal(sliceCount, 3, "auto-scan automatically continues until matches arrive");
+    assert.equal(rowsOf(scanView).length, 1);
+    assert.equal(find(scanView.container, hasClass("table-stop-scan")), null);
+    assert.equal(find(scanView.container, hasClass("table-continue")), null);
+    scanView.handle.dispose();
+    scanView.container.remove();
+
+    // Stop button halts auto-scan and offers Resume
+    let stopSlices = 0;
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return {
+          generation: "S2",
+          fields: [{ name: "txt", type: "text", filterable: true }],
+        };
+      }
+      stopSlices += 1;
+      return {
+        generation: "S2",
+        columns: ["txt"],
+        rows: [],
+        next_after: `c${stopSlices}`,
+        complete: false,
+        truncated: false,
+        reason: "budget",
+        count: 0,
+        count_complete: false,
+        examined: stopSlices * 8192,
+      };
+    };
+    const stopView = mount("deep2.db/notes", "q=missing", { live: "external" });
+    await ready(stopView);
+    const stopBtn = find(stopView.container, hasClass("table-stop-scan"));
+    assert.ok(stopBtn);
+    click(stopBtn);
+    tick(100);
+    await settle();
+    assert.equal(stopSlices, 1, "Stop halts further auto-scan slices");
+    assert.equal(
+      text(find(stopView.container, hasClass("table-continue"))),
+      "Continue search",
+      "Stopped scan offers Continue search Resume button",
+    );
+    stopView.handle.dispose();
+    stopView.container.remove();
+
+    // 2c. Live record refresh preserves rendered record on transient error & cancels on Pause
+    let onLiveRecChange = null;
+    let recCalls = 0;
+    let failLiveRec = false;
+    sdk.watchFile = (_file, opts) => {
+      onLiveRecChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        onLiveRecChange = null;
+      };
+    };
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return {
+          generation: "LR1",
+          fields: [{ name: "name", type: "text", filterable: true }],
+        };
+      }
+      if (route === "rows") {
+        return {
+          generation: "LR1",
+          columns: ["name"],
+          rows: [{ key: "k1", cells: { name: "Ada" } }],
+          count: 1,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        };
+      }
+      if (route === "record") {
+        recCalls += 1;
+        if (failLiveRec) {
+          throw Object.assign(new Error("busy"), {
+            status: 503,
+            payload: { code: "source_busy", error: "database is busy" },
+          });
+        }
+        return {
+          generation: "LR1",
+          key: "k1",
+          positional: false,
+          label: "Ada",
+          cells: { name: "Ada" },
+          referenced_by: [],
+        };
+      }
+      throw new Error(route);
+    };
+    const lrView = mount("lr.db/people", "record=k1");
+    await ready(lrView);
+    assert.equal(recCalls, 1);
+    failLiveRec = true;
+    onLiveRecChange?.({ path: "lr.db/people", generation: "LR2" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(recCalls, 2);
+    const lrPane = find(lrView.container, hasClass("table-record"));
+    assert.match(text(lrPane), /Ada/, "transient live record error preserves rendered record");
+    assert.match(
+      text(find(lrPane, hasClass("table-record-live-notice"))),
+      /busy/,
+      "transient live record error shows warning notice",
+    );
+    lrView.handle.dispose();
+    lrView.container.remove();
+
+    // 2d. Columns menu quick filter (>12 fields) and checkbox sync on unchecking last column
+    const manyFields = Array.from({ length: 15 }, (_, i) => ({
+      name: `col_${i + 1}`,
+      type: "text",
+      filterable: true,
+    }));
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return { generation: "M1", fields: manyFields };
+      }
+      return {
+        generation: "M1",
+        columns: manyFields.map((f) => f.name),
+        rows: [
+          {
+            key: "@1",
+            cells: Object.fromEntries(manyFields.map((f) => [f.name, "v"])),
+          },
+        ],
+        count: 1,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      };
+    };
+    const colView = mount("wide15.csv", "cols=col_1", { live: "external" });
+    await ready(colView);
+    click(find(colView.container, hasClass("table-columns-button")));
+    const cmenu = find(colView.container, hasClass("table-menu"));
+    const cfilter = find(cmenu, hasClass("table-columns-filter"));
+    assert.ok(cfilter, "Columns menu renders quick filter when fields.length > 12");
+    cfilter.value = "col_15";
+    dispatch(cfilter, "input");
+    const visibleChecks = findAll(cmenu, hasClass("table-menu-check")).filter((l) => !l.hidden);
+    assert.equal(visibleChecks.length, 1);
+    cfilter.value = "";
+    dispatch(cfilter, "input");
+    const firstBox = findAll(
+      cmenu,
+      (n) => n.localName === "input" && n.dataset.field === "col_1",
+    )[0];
+    firstBox.checked = false;
+    dispatch(firstBox, "change");
+    await settle();
+    const checkedAfterReset = findAll(
+      cmenu,
+      (n) => n.localName === "input" && n.dataset.field !== undefined && n.checked,
+    );
+    assert.equal(
+      checkedAfterReset.length,
+      15,
+      "unchecking last column resets to defaults and syncs all checkboxes",
+    );
+    colView.handle.dispose();
+    colView.container.remove();
+  } finally {
+    sdk.fetchPluginData = originalFetch;
+    if (originalWatch) {
+      sdk.watchFile = originalWatch;
+    } else {
+      delete sdk.watchFile;
+    }
+    pageWindow.navigator = originalClipboard;
+  }
+}
+
 async function main() {
   model = await import(pathToFileURL(path.join(plugin, "table-model.js")).href);
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
@@ -2478,6 +3140,7 @@ async function main() {
   await liveTable();
   await liveWindowTable();
   await liveEdgeRegressions();
+  await tableErgonomicsAndResilienceInvariants();
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a

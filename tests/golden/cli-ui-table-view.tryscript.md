@@ -232,7 +232,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": null,
@@ -268,7 +268,7 @@ $ node tests/dom/table-view-session.js
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z",
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]"
       ]
     },
@@ -303,7 +303,7 @@ $ node tests/dom/table-view-session.js
       "spacers": [],
       "rows": [
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z",
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z",
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]"
@@ -359,7 +359,7 @@ $ node tests/dom/table-view-session.js
       "rows": [
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": null,
@@ -416,9 +416,9 @@ $ node tests/dom/table-view-session.js
       "tabStops": 1
     },
     "after Right": {
-      "on": "td",
+      "on": "a",
       "row": "1",
-      "text": "Bob",
+      "text": "2",
       "tabStops": 1
     },
     "after Left, Left": {
@@ -460,7 +460,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": {
@@ -767,7 +767,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": {
@@ -1090,7 +1090,12 @@ $ node tests/dom/table-view-session.js
       ]
     },
     "record": null,
-    "focus": null
+    "focus": {
+      "on": "button",
+      "row": null,
+      "text": "▾",
+      "tabStops": 1
+    }
   },
   "a search the time budget stopped: the matches it found, said as such": {
     "requests": [

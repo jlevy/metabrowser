@@ -26,7 +26,7 @@
 
 .sqlite-info-label {
   width: 12rem;
-  font-weight: normal;
+  font-weight: var(--weight-normal);
   color: var(--muted);
   text-align: left;
 }

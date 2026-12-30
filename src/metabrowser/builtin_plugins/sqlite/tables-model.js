@@ -109,6 +109,7 @@ export function overviewModel(payload, format) {
  * @typedef {object} SchemaModel
  * @property {SchemaSection[]} sections
  * @property {string | null} error
+ * @property {string | null} [empty]
  */
 
 /**
@@ -120,7 +121,7 @@ export function overviewModel(payload, format) {
  */
 export function schemaModel(payload) {
   if (payload.error) {
-    return { sections: [], error: payload.error.message };
+    return { sections: [], error: payload.error.message, empty: null };
   }
   /** @type {Map<string, SchemaSection>} */
   const sections = new Map();
@@ -145,5 +146,10 @@ export function schemaModel(payload) {
       );
     }
   }
-  return { sections: [...sections.values()], error: null };
+  const values = [...sections.values()];
+  return {
+    sections: values,
+    error: null,
+    empty: values.length ? null : "This database has no schema objects.",
+  };
 }

@@ -383,7 +383,7 @@
         "estimate": null,
         "skipped": 0,
         "examined": 4096,
-        "searched": ["tag"],
+        "searched": ["n", "tag"],
         "sort_refused": null,
         "limit": 200
       }
@@ -463,7 +463,7 @@
         "estimate": null,
         "skipped": 0,
         "examined": 4096,
-        "searched": ["tag"],
+        "searched": ["n", "tag"],
         "sort_refused": null,
         "limit": 1000
       }

@@ -15,8 +15,9 @@ import { overviewModel, schemaModel } from "./tables-model.js";
  * @property {MetabrowserPublicSdk["createLoadingProgress"]} createLoadingProgress
  * @property {{href: (target: {path: string}) => string, open: (target: {path: string}) => Promise<unknown>}} navigation
  * @property {{load: (name: string) => Promise<unknown>}} plugins
+ * @property {MetabrowserPublicSdk["loadStructuredTree"]} [loadStructuredTree]
  *
- * @typedef {{dispose: () => void, ready: Promise<void>}} Mounted
+ * @typedef {{dispose: () => void, ready: Promise<void>, suspend?: () => void, resume?: () => void}} Mounted
  *
  * @typedef {{path?: string, raw?: unknown}} TablesContext
  */
@@ -167,6 +168,12 @@ export function drawSchema(root, model) {
     drawError(root, model.error);
     return;
   }
+  if (model.sections.length === 0) {
+    root.replaceChildren(
+      element("p", "sqlite-empty", model.empty ?? "This database has no schema objects."),
+    );
+    return;
+  }
   root.replaceChildren();
   for (const section of model.sections) {
     const block = element("section", "sqlite-schema-section");
@@ -221,6 +228,76 @@ export function mountSchema(container, ctx, sdk, plugin = "sqlite") {
 }
 
 /**
+ * Parent database or store address for a container child path (`<container>/<inner>`).
+ *
+ * @param {string} path
+ * @param {{container?: unknown, container_inner?: unknown}} raw
+ */
+function parentContainerPath(path, raw) {
+  if (typeof raw.container === "string" && raw.container) {
+    return raw.container;
+  }
+  if (typeof raw.container_inner === "string" && raw.container_inner) {
+    const suffix = `/${raw.container_inner}`;
+    if (path.endsWith(suffix)) {
+      return path.slice(0, -suffix.length);
+    }
+  }
+  const cut = path.lastIndexOf("/");
+  return cut > 0 ? path.slice(0, cut) : "";
+}
+
+/** @type {ReturnType<MetabrowserPublicSdk["loadStructuredTree"]> | null} */
+let structuredTreePromise = null;
+
+/**
+ * Lazily load the shared inline structured tree renderer only when a record actually
+ * contains a JSON cell, so opening ordinary SQLite/fSQLite tables pays zero extra cost.
+ *
+ * @param {TablesSdk} sdk
+ */
+function makeRenderJson(sdk) {
+  /** @param {HTMLElement} host @param {unknown} value */
+  return (host, value) => {
+    let disposed = false;
+    /** @type {{dispose?: () => void} | null} */
+    let inner = null;
+    if (typeof sdk.loadStructuredTree !== "function") {
+      host.textContent = JSON.stringify(value);
+      return undefined;
+    }
+    structuredTreePromise ??= sdk.loadStructuredTree();
+    const pending = structuredTreePromise;
+    void pending.then(
+      (tree) => {
+        if (disposed || !host.isConnected) {
+          return;
+        }
+        const mount = host.ownerDocument.createElement("div");
+        mount.className = "structured-tree-mount";
+        host.replaceChildren(mount);
+        inner = tree.renderInlineTree(mount, value, { virtualize: false }) ?? null;
+      },
+      () => {
+        if (structuredTreePromise === pending) {
+          structuredTreePromise = null;
+        }
+        if (!disposed && host.isConnected) {
+          host.textContent = JSON.stringify(value);
+        }
+      },
+    );
+    return {
+      dispose() {
+        disposed = true;
+        inner?.dispose?.();
+        inner = null;
+      },
+    };
+  };
+}
+
+/**
  * The Table view: the overview at a database's address, the table plugin's view at a
  * table's.
  *
@@ -230,11 +307,21 @@ export function mountSchema(container, ctx, sdk, plugin = "sqlite") {
  * @returns {Mounted | Promise<Mounted>}
  */
 export function mountTableView(container, ctx, sdk) {
-  const raw = /** @type {{container_inner?: unknown} | null | undefined} */ (ctx.raw);
+  const raw = /** @type {{container?: unknown, container_inner?: unknown} | null | undefined} */ (
+    ctx.raw
+  );
   if (!raw?.container_inner) {
     return mountOverview(container, ctx, sdk);
   }
+  const path = ctx.path ?? "";
+  const parent = parentContainerPath(path, raw);
   return /** @type {Promise<{mountTable: typeof import("../table/table-view.js").mountTable}>} */ (
     sdk.plugins.load("table")
-  ).then(({ mountTable }) => mountTable(container, { path: ctx.path ?? "" }));
+  ).then(({ mountTable }) =>
+    mountTable(container, {
+      path,
+      ...(parent ? { catalogAddress: { path: parent } } : {}),
+      renderJson: makeRenderJson(sdk),
+    }),
+  );
 }

@@ -85,6 +85,7 @@ from metabrowser.plugin_api import (
     content_generation,
     integer_cell,
     real_cell,
+    register_root_callback,
     resolve_content,
     stored_cell,
     text_cell,
@@ -934,6 +935,7 @@ class _Refusal:
 RECORDS_CACHE: MemoryCache[_Records | _Refusal] = MemoryCache(
     max_entries=lambda: RECORDS_CACHE_MAX_ENTRIES, max_bytes=lambda: RECORDS_CACHE_MAX_BYTES
 )
+register_root_callback(RECORDS_CACHE.clear)
 
 
 class RecordListSource:

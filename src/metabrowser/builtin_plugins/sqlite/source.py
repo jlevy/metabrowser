@@ -110,6 +110,9 @@ _RECORD_TEXT_BYTES: Final = TABLE_RECORD_VALUE_BYTES * 2
 _RECORD_BLOB_BYTES: Final = TABLE_RECORD_VALUE_BYTES // 2
 
 _BUSY_STATES: Final = frozenset({"busy", "writer_busy", "changing", "reader_stopped"})
+_SEARCHABLE_TYPES: Final[frozenset[FieldType]] = frozenset(
+    {"text", "date", "datetime", "integer", "real", "boolean", "unknown"}
+)
 
 # Why a described object is not read, as its refusal says it (`reader.describe`).
 _GUEST: Final = (
@@ -333,14 +336,14 @@ class SqliteSource:
         )
         searched: tuple[str, ...] | None = None
         if query.q is not None:
-            fields = [
-                item.name
-                for item in schema.fields
-                if item.type in ("text", "unknown") and not item.hidden
+            searchable = [
+                item for item in schema.fields if item.type in _SEARCHABLE_TYPES and not item.hidden
             ]
+            fields = [item.name for item in searchable]
             searched = tuple(fields)
             spec["search"] = {
-                "fields": list(fields),
+                "fields": fields,
+                "boolean_fields": [item.name for item in searchable if item.type == "boolean"],
                 "needle": query.q,
             }
         if query.ref is not None:
@@ -348,18 +351,6 @@ class SqliteSource:
         filtered = bool(spec["filters"] or query.q is not None or query.ref is not None)
         if filtered:
             spec["scan_rows"] = reader.FILTER_SCAN_ROWS
-        rows_upto = description["rows_upto"]
-        if (
-            not description["key"]
-            and (filtered or query.order == "desc" or query.sort is not None)
-            and (rows_upto is None or rows_upto > reader.SORT_UNINDEXED_MAX_ROWS)
-        ):
-            raise SourceUnreadableError(
-                _UNSORTABLE,
-                table=table,
-                detail="This object has no stable row key and is too large to sort or filter "
-                "within one read.",
-            )
         served = 0
         if query.after is not None:
             positional = parse_positional_cursor(query.after)
@@ -374,6 +365,35 @@ class SqliteSource:
                 spec["after"], served = _cursor_point(
                     decode_cursor(query.after), query, description
                 )
+        if query.q is not None and not searched:
+            return TablePage(
+                rows=(),
+                columns=columns,
+                next_after=None,
+                complete=True,
+                truncated=False,
+                generation=generation,
+                count=0,
+                count_complete=True,
+                estimate=None,
+                skipped=0,
+                searched=searched,
+                examined=None,
+                reason=None,
+                limit=limit,
+            )
+        rows_upto = description["rows_upto"]
+        if (
+            not description["key"]
+            and (filtered or query.order == "desc" or query.sort is not None)
+            and (rows_upto is None or rows_upto > reader.SORT_UNINDEXED_MAX_ROWS)
+        ):
+            raise SourceUnreadableError(
+                _UNSORTABLE,
+                table=table,
+                detail="This object has no stable row key and is too large to sort or filter "
+                "within one read.",
+            )
         answer = cast(dict[str, Any], self._call("sqlite_rows", {"spec": spec}, deadline))
         if answer.get("toobig"):
             if query.sort is not None:
@@ -488,10 +508,11 @@ class SqliteSource:
             for ref, counted in zip(schema.referenced_by, found.get("backrefs") or [], strict=False)
         )
         label = cells.get(_label_field(schema))
+        record_generation = cast(str | None, found.get("generation")) or self.generation()
         return TableRecord(
             key=key,
             cells=cells,
-            generation=self.generation(),
+            generation=record_generation,
             positional=key.startswith("@"),
             referenced_by=referenced_by,
             label=label[:TABLE_CELL_PREVIEW_CHARS]
@@ -526,7 +547,8 @@ class SqliteSource:
             blob_bytes=_PAGE_BLOB_BYTES,
         )
         label_cell = cells.pop(label, None)
-        return TableCard(key=key, label=label_cell, cells=cells, generation=self.generation())
+        card_generation = cast(str | None, found.get("generation")) or self.generation()
+        return TableCard(key=key, label=label_cell, cells=cells, generation=card_generation)
 
     # ── Reads ──
 
@@ -649,9 +671,6 @@ class SqliteSource:
                 for item in description["referenced_by"]
             ]
         args: dict[str, Any] = {"spec": spec}
-        if position is not None and not self._open().immutable:
-            # A live positional key names a row only within the sampled generation.
-            args["expected_generation"] = self.generation()
         found = self._call("sqlite_record", args, deadline)
         if found is None:
             raise RecordNotFoundError(f"{key!r} names no row of this table", key=key)

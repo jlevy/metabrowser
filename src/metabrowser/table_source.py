@@ -349,6 +349,7 @@ class BackrefCount:
     ref: FieldRef
     count: int
     count_complete: bool
+    table_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +362,10 @@ class TableRecord:
     label: str | None = None
     source_path: str | None = None
     diagnostics: tuple[str, ...] = ()
+    body_markdown: str | None = None
+    field_diagnostics: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -948,6 +953,9 @@ def record_wire(
     the request names the generation its key was read under, `generation_moved` says
     whether the content has changed since, so the row at that position may be another."""
 
+    field_diagnostics = {
+        name: list(messages) for name, messages in record.field_diagnostics.items() if messages
+    }
     return {
         "type": "table_record",
         "path": path,
@@ -962,8 +970,15 @@ def record_wire(
         **({"label": record.label} if record.label else {}),
         **({"source_path": record.source_path} if record.source_path is not None else {}),
         **({"diagnostics": list(record.diagnostics)} if record.diagnostics else {}),
+        **({"body_markdown": record.body_markdown} if record.body_markdown else {}),
+        **({"field_diagnostics": field_diagnostics} if field_diagnostics else {}),
         "referenced_by": [
-            {**_ref_wire(item.ref), "count": item.count, "count_complete": item.count_complete}
+            {
+                **_ref_wire(item.ref),
+                "count": item.count,
+                "count_complete": item.count_complete,
+                **({"table_label": item.table_label} if item.table_label else {}),
+            }
             for item in record.referenced_by
         ],
     }

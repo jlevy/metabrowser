@@ -18,11 +18,16 @@ import json
 import logging
 import os
 import re
+import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from cachetools import LRUCache
 
+from metabrowser.paths_safe import register_root_callback
+from metabrowser.source import SubjectNotOpenError, get_source_session
 from metabrowser.structured_text import collapse_yaml_documents, decode_text
 
 LOG = logging.getLogger(__name__)
@@ -38,9 +43,19 @@ STRUCTURED_PARSE_MAX_BYTES = int(os.environ.get("STRUCTURED_PARSE_MAX_BYTES", st
 # composed, measured and constructed in 1.48 s on 2026-11-28 (Python 3.14).
 # The legacy grid reads the whole list to sort it; this bounds that initial parse.
 STRUCTURED_NATIVE_YAML_MAX_NODES = 65_536
-# Cache entries are small (a parsed dict + a YAML string per file) so
-# 64 is comfortable headroom for a typical session.
+# Cache entries are bounded by both count and estimated retained heap. Measured
+# 2026-12-30 with tracemalloc on parse_structured_bytes: a 1,000-row (64 KiB, 5,001
+# nodes) JSON list retained 267 KiB unserialized / 525 KiB serialized (estimated 833 /
+# 897 KiB), and a 5,000-row (268 KiB, 30,001 nodes) JSON list retained 1.76 / 2.24 MiB
+# (estimated 4.06 / 4.37 MiB). The 8 bytes/source-byte + 64 bytes/node + YAML string fit
+# stays an upper bound across ASCII and Unicode shapes, preventing 64 large files from
+# retaining gigabytes in memory.
 STRUCTURED_CACHE_SIZE = int(os.environ.get("STRUCTURED_CACHE_SIZE", "64"))
+STRUCTURED_CACHE_MAX_BYTES = int(
+    os.environ.get("STRUCTURED_CACHE_MAX_BYTES", str(64 * 1024 * 1024))
+)
+_HELD_BYTES_PER_SOURCE_BYTE = 8
+_HELD_BYTES_PER_NODE = 64
 
 
 @dataclass(frozen=True)
@@ -174,9 +189,90 @@ def _parse_text(text: str, ext: str) -> Any:
     return collapse_yaml_documents(docs)
 
 
-_PAYLOAD_CACHE: LRUCache[tuple[str, str, str], StructuredPayload] = LRUCache(
-    maxsize=STRUCTURED_CACHE_SIZE
+def _estimated_bytes(payload: StructuredPayload) -> int:
+    """Upper-bound estimate of the heap bytes retained by one cached payload."""
+
+    return max(
+        1,
+        payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
+        + payload.node_count * _HELD_BYTES_PER_NODE
+        + sys.getsizeof(payload.pretty_yaml)
+        + len(payload.parse_error or ""),
+    )
+
+
+def _subject_scope() -> str:
+    """Active subject identity so cached entries never collide across roots or pins."""
+
+    try:
+        return get_source_session().subject.identity
+    except SubjectNotOpenError:
+        return ""
+
+
+CacheKey = tuple[str, str, str, str]
+
+
+class _PayloadCache:
+    """Thread-safe LRU cache bounded by entry count and estimated retained bytes."""
+
+    def __init__(self, *, maxsize: int, max_bytes: Callable[[], int]) -> None:
+        self.maxsize = maxsize
+        self._max_bytes = max_bytes
+        self._cache: LRUCache[CacheKey, tuple[StructuredPayload, int]] = LRUCache(
+            maxsize=max(0, maxsize)
+        )
+        self._bytes = 0
+        self._lock = threading.Lock()
+
+    @property
+    def currbytes(self) -> int:
+        with self._lock:
+            return self._bytes
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._cache)
+
+    def get(self, key: CacheKey) -> StructuredPayload | None:
+        with self._lock:
+            found = self._cache.get(key)
+            return None if found is None else found[0]
+
+    def __setitem__(self, key: CacheKey, payload: StructuredPayload) -> None:
+        max_bytes = self._max_bytes()
+        if self.maxsize < 1 or max_bytes < 1:
+            return
+        weight = _estimated_bytes(payload)
+        with self._lock:
+            existing = self._cache.pop(key, None)
+            if existing is not None:
+                self._bytes -= existing[1]
+            while len(self._cache) >= self.maxsize:
+                _, (_, dropped) = self._cache.popitem()
+                self._bytes -= dropped
+            self._cache[key] = (payload, weight)
+            self._bytes += weight
+            while len(self._cache) > 1 and self._bytes > max_bytes:
+                _, (_, dropped) = self._cache.popitem()
+                self._bytes -= dropped
+
+    def clear(self) -> None:
+        with self._lock:
+            self._cache.clear()
+            self._bytes = 0
+
+
+_PAYLOAD_CACHE = _PayloadCache(
+    maxsize=STRUCTURED_CACHE_SIZE, max_bytes=lambda: STRUCTURED_CACHE_MAX_BYTES
 )
+
+
+def _clear_payload_cache() -> None:
+    _PAYLOAD_CACHE.clear()
+
+
+register_root_callback(_clear_payload_cache)
 
 
 def lookup_structured_payload(
@@ -184,12 +280,12 @@ def lookup_structured_payload(
 ) -> StructuredPayload | None:
     """A payload parsed earlier for content that has not changed since.
 
-    Keyed by the content reader's own fingerprint -- an mtime hash under an
-    attached folder, a blob object id on a pinned revision -- so one cache
+    Keyed by the active subject and the content reader's own fingerprint -- an mtime
+    hash under an attached folder, a blob object id on a pinned revision -- so one cache
     serves both source kinds and a hit costs no read.
     """
 
-    return _PAYLOAD_CACHE.get((identity, ext, fingerprint))
+    return _PAYLOAD_CACHE.get((_subject_scope(), identity, ext, fingerprint))
 
 
 def remember_structured_payload(
@@ -204,7 +300,7 @@ def remember_structured_payload(
 
     if _PAYLOAD_CACHE.maxsize < 1:
         return
-    _PAYLOAD_CACHE[(identity, ext, fingerprint)] = payload
+    _PAYLOAD_CACHE[(_subject_scope(), identity, ext, fingerprint)] = payload
 
 
 def truncated_payload() -> StructuredPayload:

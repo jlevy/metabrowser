@@ -464,7 +464,7 @@ status: 200
 ? 0
 ```
 
-## Test: a search reads the text fields and says which
+## Test: a search reads searchable scalar and list fields and says which
 
 ```console
 $ metab api '/api/plugin/table/rows?path=people.json&q=b&cols=name' -C listroot
@@ -496,7 +496,10 @@ status: 200
   "skipped": 0,
   "examined": null,
   "searched": [
-    "name"
+    "name",
+    "age",
+    "joined",
+    "active"
   ],
   "sort_refused": null,
   "limit": 100

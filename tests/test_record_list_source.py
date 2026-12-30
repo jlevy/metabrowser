@@ -317,9 +317,19 @@ def test_a_typed_filter_refuses_a_value_of_another_type(client: TestClient, tmp_
     assert _keys(_ok(client, "rows", path, **{"f.n": "ge:2"})) == ["@2"]
 
 
-def test_a_search_reads_text_fields_only(client: TestClient, mixed: str) -> None:
+def test_a_search_reads_searchable_scalar_and_unknown_fields_and_skips_json(
+    client: TestClient, mixed: str
+) -> None:
     body = _ok(client, "rows", mixed, q="d")
-    assert (body["searched"], _keys(body)) == (["name"], ["@1", "@4"])
+    assert (body["searched"], _keys(body)) == (["name", "age"], ["@1", "@2", "@4"])
+    assert _keys(_ok(client, "rows", mixed, q="36")) == ["@1"]
+    assert _keys(_ok(client, "rows", mixed, q="true")) == ["@6"]
+    # `tags` is a json column and is excluded from quick search.
+    assert _keys(_ok(client, "rows", mixed, q="z")) == []
+
+
+def test_empty_contains_excludes_null_and_absent_fields(client: TestClient, mixed: str) -> None:
+    assert _keys(_ok(client, "rows", mixed, **{"f.age": "contains:"})) == ["@1", "@2", "@4", "@6"]
 
 
 def test_a_cursor_with_a_key_the_field_cannot_hold_is_refused(
@@ -671,3 +681,30 @@ def test_a_git_pin_reads_a_record_list(tmp_path: Path) -> None:
     assert _cells(rows) == [{"name": "bob", "n": 1}, {"name": "ada", "n": 3}]
     assert answers["record"][1]["cells"] == {"name": "ada", "n": 3}
     assert answers["mapping"][0] == 422
+
+
+def test_payload_cache_enforces_byte_bound_and_clears_on_root_switch(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _write(tmp_path, "first.json", [{"t": "a" * 200}])
+    second = _write(tmp_path, "second.json", [{"t": "b" * 200}])
+    sample = parser.parse_structured_bytes(
+        (tmp_path / first).read_bytes(), ".json", serialize=False
+    )
+    one_size = parser._estimated_bytes(sample)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(parser, "STRUCTURED_CACHE_MAX_BYTES", one_size + one_size // 2)
+
+    _ok(client, "rows", first)
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    _ok(client, "rows", second)
+    # Adding the second entry exceeds the byte budget, evicting the LRU first entry.
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes <= one_size + one_size // 2  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert len(parser._PAYLOAD_CACHE) == 0  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes == 0  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys() == []

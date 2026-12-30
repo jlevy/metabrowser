@@ -43,6 +43,7 @@
 
 import {
   ABSENT_TEXT,
+  cellExportValue,
   columnWidths,
   countText,
   EMPTY_STATE,
@@ -65,6 +66,8 @@ import {
   presentCell,
   reconcileState,
   rowPosition,
+  rowsCsv,
+  rowsJson,
   rowsParams,
   rowsTsv,
   sameRows,
@@ -196,6 +199,14 @@ export const LIVE_COST_SPACING = 2;
 // scroll is drawn plainly.
 export const LIVE_FLASH_MS = 900;
 
+// Maximum bounded scan slices automatically requested while a deep filtered search has
+// found zero matches yet and the tab is visible; after this ceiling (or on Stop) a manual
+// resume button takes over so runaway scans cannot spin indefinitely.
+export const SEARCH_AUTO_SLICES = 16;
+
+/** Bounded LRU capacity for reference hover card responses per mounted table. */
+const CARDS_MAX_ENTRIES = 128;
+
 /** The history state key under which the view keeps its scroll and focused row. */
 const PLACE_KEY = "metabrowserTablePlace";
 /**
@@ -228,12 +239,15 @@ const CELL_PAD_PX = 20;
  *   watchFile?: Window["metabrowser"]["watchFile"],
  *   anchoredScrollTop: Window["metabrowser"]["anchoredScrollTop"],
  *   menus: MetabrowserMenus,
+ *   icons?: Window["metabrowser"]["icons"],
+ *   showCopyResult?: Window["metabrowser"]["showCopyResult"],
+ *   renderMarkdown?: (container: HTMLElement, markdown: string) => void,
  * }} TableSdk
  */
 /**
  * @typedef {{
  *   sdk?: TableSdk,
- *   window?: Pick<Window, "addEventListener" | "removeEventListener" | "requestAnimationFrame" | "cancelAnimationFrame" | "setTimeout" | "clearTimeout" | "getSelection"> & {performance?: Pick<Performance, "now">},
+ *   window?: Pick<Window, "addEventListener" | "removeEventListener" | "requestAnimationFrame" | "cancelAnimationFrame" | "setTimeout" | "clearTimeout" | "getSelection"> & {performance?: Pick<Performance, "now">, navigator?: {clipboard?: {writeText?: (text: string) => Promise<void>}}},
  *   history?: Pick<History, "back" | "replaceState" | "state">,
  *   location?: Pick<Location, "search">,
  *   document?: Document,
@@ -262,6 +276,8 @@ const CELL_PAD_PX = 20;
  *   openCollectionAddress?: (target: {path: string, query: string}) => void,
  *   rowAction?: {label: string, render(key: string, position: number | null): HTMLButtonElement | null},
  *   renderJson?: (container: HTMLElement, value: unknown) => ({dispose?: () => void} | void),
+ *   live?: "watch" | "external",
+ *   onGenerationChange?: (generation: string) => void,
  * }} TableContext
  */
 
@@ -294,6 +310,8 @@ export function mountTable(container, ctx, host = {}) {
   let state = stateFromAddress();
   /** @type {ReadonlyArray<TableField>} */
   let fields = [];
+  /** @type {string[]} */
+  let defaultColumns = [];
   /** @type {Map<string, TableField>} */
   let fieldsByName = new Map();
   /** The rows held for the current question, in order. @type {TableRow[]} */
@@ -311,6 +329,8 @@ export function mountTable(container, ctx, host = {}) {
   let columns = [];
   /** @type {Record<string, number>} */
   let widths = {};
+  let widthsFiltered = false;
+  let lastScrollLeft = 0;
   /** @type {1 | 2} */
   let rowLines = 1;
   let windowed = false;
@@ -327,9 +347,17 @@ export function mountTable(container, ctx, host = {}) {
   let loadSeq = 0;
   /** @type {AbortController | null} */
   let loading = null;
+  /** @type {AbortController | null} */
+  let scanLoading = null;
   let readingMore = false;
-  // A scan with no matches pauses so automatic read-ahead cannot chase it indefinitely.
+  // A scan with no matches pauses so automatic read-ahead cannot chase it indefinitely,
+  // while demand-driven auto-continuation advances bounded slices up to SEARCH_AUTO_SLICES.
   let scanPaused = false;
+  let autoScanActive = false;
+  let autoScanStopped = false;
+  let autoScanSlices = 0;
+  /** @type {ReturnType<typeof setTimeout> | 0} */
+  let autoScanTimer = 0;
   /** Whether reading the next page failed, so scrolling does not ask again. */
   let moreFailed = false;
   let printing = false;
@@ -361,6 +389,9 @@ export function mountTable(container, ctx, host = {}) {
   /** Active AbortController for an in-flight live read, so Pause cancels only live work.
    * @type {AbortController | null} */
   let liveLoading = null;
+  /** Active AbortController for an in-flight live record read, so Pause cancels it too.
+   * @type {AbortController | null} */
+  let liveRecordLoading = null;
   /** Active AbortController for an in-flight non-live rows read, so live work defers to it.
    * @type {AbortController | null} */
   let userLoading = null;
@@ -404,6 +435,11 @@ export function mountTable(container, ctx, host = {}) {
     })
   );
   const chips = el("span", { class: "table-chips" });
+  const clearAllButton = el(
+    "button",
+    { type: "button", class: "btn table-clear-all", hidden: "" },
+    "Clear all",
+  );
   const status = el("span", { class: "table-status" });
   const fitNote = el("button", { type: "button", class: "table-fit-note", hidden: "" });
   const columnsButton = el(
@@ -415,6 +451,16 @@ export function mountTable(container, ctx, host = {}) {
       "aria-expanded": "false",
     },
     "Columns",
+  );
+  const exportButton = el(
+    "button",
+    {
+      type: "button",
+      class: "btn table-export-button",
+      "aria-haspopup": "dialog",
+      "aria-expanded": "false",
+    },
+    "Copy",
   );
   // Shown once the file's watch is live; pressing it pauses the table, and again resumes
   // it. Its label is its state, and its accessible name the action. The record pane has
@@ -429,7 +475,16 @@ export function mountTable(container, ctx, host = {}) {
       parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
     );
   }
-  toolbar.append(search, chips, status, fitNote, livePill, columnsButton);
+  toolbar.append(
+    search,
+    chips,
+    clearAllButton,
+    status,
+    fitNote,
+    livePill,
+    columnsButton,
+    exportButton,
+  );
   const notes = el("div", { class: "table-notes" });
   /** On paper only: which rows a windowed table printed, when rows past them were not read. */
   const printNote = el("p", { class: "table-print-note" });
@@ -594,9 +649,10 @@ export function mountTable(container, ctx, host = {}) {
    * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
    */
   async function loadSchema(how = {}) {
-    const schema = /** @type {{table?: unknown, generation?: string, fields: TableField[]}} */ (
-      /** @type {unknown} */ (await ask("schema", {}, how.signal ?? abort.signal))
-    );
+    const schema =
+      /** @type {{table?: unknown, generation?: string, fields: TableField[], default_columns?: string[]}} */ (
+        /** @type {unknown} */ (await ask("schema", {}, how.signal ?? abort.signal))
+      );
     if (disposed || (how.canCommit && !how.canCommit())) {
       return;
     }
@@ -605,6 +661,9 @@ export function mountTable(container, ctx, host = {}) {
     // record's links are right before, and whatever, the rows answer.
     tableId = typeof schema.table === "string" ? schema.table : "";
     fields = schema.fields;
+    defaultColumns = Array.isArray(schema.default_columns)
+      ? schema.default_columns.filter((name) => typeof name === "string")
+      : [];
     fieldsByName = new Map(fields.map((field) => [field.name, field]));
     const reconciled = reconcileState(state, fields);
     if (reconciled.dropped.length) {
@@ -620,6 +679,67 @@ export function mountTable(container, ctx, host = {}) {
         .open(query ? { path, query } : { path }, { replace: true })
         .catch(() => {});
     }
+  }
+
+  function cancelAutoScan() {
+    if (autoScanTimer) {
+      win.clearTimeout(autoScanTimer);
+      autoScanTimer = 0;
+    }
+    if (scanLoading) {
+      scanLoading.abort();
+      scanLoading = null;
+    }
+    autoScanActive = false;
+  }
+
+  /** @param {number} seq */
+  function startAutoScan(seq) {
+    autoScanStopped = false;
+    autoScanSlices = 0;
+    if (!scanPaused || rows.length > 0 || !page?.next_after || pageHidden()) {
+      autoScanActive = false;
+      return;
+    }
+    autoScanActive = true;
+    drawNotes();
+    scheduleAutoScan(seq);
+  }
+
+  /** @param {number} seq */
+  function scheduleAutoScan(seq) {
+    if (
+      autoScanTimer ||
+      disposed ||
+      autoScanStopped ||
+      pageHidden() ||
+      !autoScanActive ||
+      seq !== loadSeq ||
+      autoScanSlices >= SEARCH_AUTO_SLICES ||
+      !scanPaused ||
+      rows.length > 0 ||
+      !page?.next_after ||
+      !sameRows(answered, state)
+    ) {
+      return;
+    }
+    autoScanTimer = win.setTimeout(() => {
+      autoScanTimer = 0;
+      if (
+        disposed ||
+        autoScanStopped ||
+        pageHidden() ||
+        !autoScanActive ||
+        seq !== loadSeq ||
+        !scanPaused ||
+        rows.length > 0 ||
+        !page?.next_after ||
+        !sameRows(answered, state)
+      ) {
+        return;
+      }
+      void readMore({ auto: true, seq });
+    }, 0);
   }
 
   /**
@@ -639,6 +759,11 @@ export function mountTable(container, ctx, host = {}) {
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
+    cancelAutoScan();
+    if (!how.live) {
+      autoScanStopped = false;
+    }
+    autoScanSlices = 0;
     loading?.abort();
     const controller = new AbortController();
     loading = controller;
@@ -695,6 +820,10 @@ export function mountTable(container, ctx, host = {}) {
           return;
         }
       }
+      if (held.generation && page?.generation && held.generation !== page.generation) {
+        cards.clear();
+        ctx.onGenerationChange?.(held.generation);
+      }
       scanPaused = paused;
       const kept = refresh ? keptPlace() : null;
       if (how.live && kept) {
@@ -718,6 +847,9 @@ export function mountTable(container, ctx, host = {}) {
       windowed = !whole || Boolean(held.next_after);
       drawTable(kept);
       watchFile();
+      if (scanPaused && rows.length === 0 && page.next_after && !pageHidden() && !autoScanStopped) {
+        startAutoScan(seq);
+      }
     } catch (error) {
       if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
         if (!how.live) {
@@ -744,18 +876,39 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   /**
-   * Read the next page of a windowed table, once the window nears the last row held. The
-   * cursor continues only the question it was made for, so while a new question's first
-   * page is on its way, the rows held for the last one read no further.
+   * Read the next page of a windowed table, once the window nears the last row held, or
+   * the next slice of an auto-continuing bounded scan. The cursor continues only the
+   * question it was made for, so while a new question's first page is on its way, the
+   * rows held for the last one read no further.
+   *
+   * @param {{auto?: boolean, seq?: number}} [how]
    */
-  async function readMore() {
-    if (readingMore || moreFailed || !page?.next_after || !windowed || !sameRows(answered, state)) {
+  async function readMore(how = {}) {
+    if (
+      readingMore ||
+      moreFailed ||
+      !page?.next_after ||
+      !windowed ||
+      !sameRows(answered, state) ||
+      (how.seq !== undefined && how.seq !== loadSeq)
+    ) {
       return;
     }
     readingMore = true;
+    if (how.auto) {
+      autoScanSlices += 1;
+    }
     const wasEmpty = rows.length === 0;
     const seq = loadSeq;
-    const signal = loading?.signal ?? abort.signal;
+    const sliceController = new AbortController();
+    scanLoading = sliceController;
+    const parentSignal = loading?.signal ?? abort.signal;
+    const relayAbort = () => sliceController.abort();
+    if (parentSignal.aborted) {
+      sliceController.abort();
+    } else {
+      parentSignal.addEventListener("abort", relayAbort, { once: true });
+    }
     let read = false;
     try {
       const next = /** @type {TablePage} */ (
@@ -763,7 +916,7 @@ export function mountTable(container, ctx, host = {}) {
           await ask(
             "rows",
             rowsParams(answered, { after: page.next_after, limit: NEXT_PAGE_ROWS }),
-            signal,
+            sliceController.signal,
           )
         )
       );
@@ -778,14 +931,40 @@ export function mountTable(container, ctx, host = {}) {
       if (seq === loadSeq && !disposed && !isAbort(error)) {
         // Said once; the next question, or a reload, asks again.
         moreFailed = true;
+        autoScanActive = false;
+        drawNotes();
         notice("error", `The next rows could not be read. ${errorText(error)}`);
       }
     } finally {
+      parentSignal.removeEventListener("abort", relayAbort);
+      if (scanLoading === sliceController) {
+        scanLoading = null;
+      }
       readingMore = false;
     }
-    if (read && wasEmpty) {
+    if (!read || !page || seq !== loadSeq || disposed) {
+      return;
+    }
+    const stillSearchingEmpty =
+      Boolean(how.auto) &&
+      !autoScanStopped &&
+      !pageHidden() &&
+      scanPaused &&
+      rows.length === 0 &&
+      Boolean(page.next_after) &&
+      autoScanSlices < SEARCH_AUTO_SLICES;
+    if (!stillSearchingEmpty) {
+      autoScanActive = false;
+    }
+    if (wasEmpty && rows.length > 0) {
       drawTable();
-    } else if (read && page) {
+    } else if (rows.length === 0) {
+      status.textContent = countText(page, isFiltered(state));
+      drawNotes();
+      if (stillSearchingEmpty) {
+        scheduleAutoScan(seq);
+      }
+    } else {
       status.textContent = countText(page, isFiltered(state));
       // Drawn once the read is over, so a page shorter than the window's need, as a page
       // of wide rows is, reads the next at once.
@@ -805,7 +984,7 @@ export function mountTable(container, ctx, host = {}) {
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
-    if (unwatch || disposed || typeof sdk.watchFile !== "function") {
+    if (ctx.live === "external" || unwatch || disposed || typeof sdk.watchFile !== "function") {
       return;
     }
     unwatch = sdk.watchFile(path, {
@@ -878,7 +1057,7 @@ export function mountTable(container, ctx, host = {}) {
     );
   }
 
-  /** The page was shown: one refresh for whatever changed while it was hidden. */
+  /** The page was shown: one refresh for whatever changed while it was hidden, and resume any paused auto-scan. */
   function onVisibility() {
     if (!pageHidden() && hiddenHeld) {
       hiddenHeld = false;
@@ -887,6 +1066,20 @@ export function mountTable(container, ctx, host = {}) {
       } else {
         scheduleLive();
       }
+    }
+    if (
+      !pageHidden() &&
+      !moreFailed &&
+      scanPaused &&
+      rows.length === 0 &&
+      page?.next_after &&
+      !autoScanStopped &&
+      autoScanSlices < SEARCH_AUTO_SLICES &&
+      sameRows(answered, state)
+    ) {
+      autoScanActive = true;
+      drawNotes();
+      scheduleAutoScan(loadSeq);
     }
   }
 
@@ -923,6 +1116,10 @@ export function mountTable(container, ctx, host = {}) {
       if (liveLoading !== null) {
         liveLoading.abort();
         liveLoading = null;
+      }
+      if (liveRecordLoading !== null) {
+        liveRecordLoading.abort();
+        liveRecordLoading = null;
       }
       if (hadWork) {
         liveDirty = true;
@@ -974,20 +1171,36 @@ export function mountTable(container, ctx, host = {}) {
     const epoch = liveEpoch;
     const canCommit = () => !disposed && !paused && epoch === liveEpoch;
     const began = now();
+    let recordTask = Promise.resolve();
+    /** @type {AbortController | null} */
+    let recordController = null;
     try {
       if (state.record && !recordPane.hidden) {
         if (recordPane.getAttribute("aria-busy") === "true") {
           refreshAgain = true;
         } else {
-          void showRecord(state.record, true, false, canCommit);
+          recordController = new AbortController();
+          liveRecordLoading = recordController;
+          recordTask = showRecord(
+            state.record,
+            true,
+            false,
+            canCommit,
+            recordController.signal,
+          ).catch(() => {});
         }
       }
       await loadRows({ keep: true, live: true, canCommit });
+      await recordTask;
     } catch (error) {
+      await recordTask;
       if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
     } finally {
+      if (recordController && liveRecordLoading === recordController) {
+        liveRecordLoading = null;
+      }
       refreshing = false;
       liveCost = now() - began;
       drainRefreshAgain();
@@ -1150,11 +1363,41 @@ export function mountTable(container, ctx, host = {}) {
     }
     const sample = rows.slice(0, FIRST_PAGE_ROWS);
     columns = [...page.columns];
-    // Widths hold for the table's life, from the first rows that showed each column.
-    const measured = columnWidths(columns, sample, fields, widths);
+    if (Array.isArray(page.searched) && page.searched.length > 0) {
+      const names = page.searched.map((name) => fieldsByName.get(name)?.title || name);
+      search.dataset.tipText = `Searches ${names.join(", ")}`;
+    } else {
+      delete search.dataset.tipText;
+    }
+    // Widths hold across pagination and live refreshes, but do not stay permanently
+    // frozen from an initial narrow filtered query when filters clear or a wider sample
+    // arrives on a new question.
+    const filteredNow = isFiltered(state);
+    if (!kept && widthsFiltered && !filteredNow) {
+      widths = {};
+      widthsFiltered = false;
+    }
+    const baseWidths = !kept && widthsFiltered ? {} : widths;
+    const measured = columnWidths(columns, sample, fields, baseWidths);
     rowLines = measured.lines;
     if (sample.length) {
-      widths = measured.widths;
+      if (!kept && !widthsFiltered && Object.keys(widths).length > 0) {
+        const natural = columnWidths(columns, sample, fields, {});
+        /** @type {Record<string, number>} */
+        const expanded = { ...measured.widths };
+        for (const name of columns) {
+          if ((natural.widths[name] ?? 0) > (expanded[name] ?? 0) + 4) {
+            expanded[name] = natural.widths[name];
+          }
+        }
+        widths = expanded;
+        rowLines = Math.max(measured.lines, natural.lines) === 2 ? 2 : 1;
+      } else {
+        widths = measured.widths;
+      }
+      if (Object.keys(baseWidths).length === 0) {
+        widthsFiltered = filteredNow;
+      }
     }
     // A refresh keeps the height measured while the rows' lines are the same.
     if (!kept || rowLines !== linesBefore) {
@@ -1174,8 +1417,10 @@ export function mountTable(container, ctx, host = {}) {
       rowElements.clear();
       table.hidden = true;
       fitNote.hidden = true;
+      exportButton.setAttribute("disabled", "disabled");
       return;
     }
+    exportButton.removeAttribute("disabled");
     table.hidden = false;
     if (recordPane.hidden) {
       toolbar.hidden = false;
@@ -1195,6 +1440,7 @@ export function mountTable(container, ctx, host = {}) {
     if (kept) {
       const anchor = kept.anchorKey !== null ? (keyIndex().get(kept.anchorKey) ?? -1) : -1;
       refit(true);
+      clampHeaderFocus();
       scroller.scrollTop = sdk.anchoredScrollTop({
         anchorIndex: anchor,
         rowHeight,
@@ -1211,9 +1457,23 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     refit(true);
+    clampHeaderFocus();
     if (!restorePlace() && focus.row < 0) {
       syncFocusable();
       focusElement()?.focus({ preventScroll: true });
+    }
+  }
+
+  /** Keep header focus in range if a refresh dropped or hid columns. */
+  function clampHeaderFocus() {
+    if (focus.row >= 0) {
+      return;
+    }
+    const heads = headControls().length;
+    if (heads === 0) {
+      focus = { row: 0, col: -1 };
+    } else if (focus.col >= heads) {
+      focus = { row: -1, col: heads - 1 };
     }
   }
 
@@ -1325,6 +1585,13 @@ export function mountTable(container, ctx, host = {}) {
       probe.remove();
       return measured > 0 ? measured / 10 : 8;
     };
+    const lineProbe = el("span", { class: "table-line-probe", "aria-hidden": "true" }, "Ag");
+    table.append(lineProbe);
+    const measuredLine = lineProbe.getBoundingClientRect?.().height ?? 0;
+    lineProbe.remove();
+    if (measuredLine > 0) {
+      root.style.setProperty("--table-line-height", `${Math.max(16, Math.round(measuredLine))}px`);
+    }
     // A cell's padding, both sides: a probe carrying it and nothing else is that wide.
     const padProbe = el("span", { class: "table-pad-probe", "aria-hidden": "true" });
     table.append(padProbe);
@@ -1347,6 +1614,27 @@ export function mountTable(container, ctx, host = {}) {
       pad: pad > 0 ? pad : CELL_PAD_PX,
     };
     return chPx;
+  }
+
+  /** Re-measure font-sensitive character, line-height, and row-height metrics. */
+  function invalidateMetrics() {
+    if (disposed) {
+      return;
+    }
+    chPx = null;
+    rowHeightMeasured = false;
+    if (suspended) {
+      layoutDirtyWhileSuspended = true;
+      return;
+    }
+    if (!page || rows.length === 0 || table.hidden) {
+      return;
+    }
+    measureCh();
+    refit(true);
+    if (measureRowHeight()) {
+      drawWindow(true);
+    }
   }
 
   /**
@@ -1403,14 +1691,16 @@ export function mountTable(container, ctx, host = {}) {
     }
     if (ctx.rowAction) {
       cols.push(el("col", { class: "table-action-col", style: `width: ${measureCh().action}px` }));
-      heads.push(
-        el("th", {
-          scope: "col",
-          class: "table-action-cell",
-          "aria-label": ctx.rowAction.label,
-          "aria-colindex": String(columns.length + (positional() ? 1 : 0) + 1),
-        }),
-      );
+      /** @type {Record<string, string>} */
+      const actionAttrs = {
+        scope: "col",
+        class: "table-action-cell",
+        "aria-label": ctx.rowAction.label,
+      };
+      if (fit.hidden.length > 0) {
+        actionAttrs["aria-colindex"] = String(columns.length + (positional() ? 1 : 0) + 1);
+      }
+      heads.push(el("th", actionAttrs));
     }
     colgroup.replaceChildren(...cols);
 
@@ -1623,6 +1913,7 @@ export function mountTable(container, ctx, host = {}) {
       const useRecordLink =
         needsRecordLink &&
         !view.filter &&
+        !view.href &&
         !view.missing &&
         (view.kind === "text" || view.kind === "number") &&
         Boolean(view.text.trim());
@@ -1633,10 +1924,14 @@ export function mountTable(container, ctx, host = {}) {
     }
     if (ctx.rowAction) {
       const action = ctx.rowAction.render(row.key, position);
-      const cell = el("td", {
+      /** @type {Record<string, string>} */
+      const actionCellAttrs = {
         class: "table-action-cell data-grid-row-action",
-        "aria-colindex": String(columns.length + (positional() ? 1 : 0) + 1),
-      });
+      };
+      if (fit.hidden.length > 0) {
+        actionCellAttrs["aria-colindex"] = String(columns.length + (positional() ? 1 : 0) + 1);
+      }
+      const cell = el("td", actionCellAttrs);
       if (action) {
         action.tabIndex = -1;
         cell.append(action);
@@ -1675,6 +1970,50 @@ export function mountTable(container, ctx, host = {}) {
           view.text,
         ),
       );
+    } else if (view.href) {
+      box.append(
+        el(
+          "a",
+          {
+            class: "table-url",
+            href: view.href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            tabindex: "-1",
+          },
+          view.text,
+        ),
+      );
+    } else if (view.kind === "list" && view.items && view.items.length > 0) {
+      const filterable = Boolean(field && field.filterable !== false && field.filterable);
+      view.items.forEach((item, idx) => {
+        if (idx > 0) {
+          box.append(" ");
+        }
+        if (filterable && field) {
+          const itemFilter = {
+            field: field.name,
+            op: /** @type {const} */ ("contains"),
+            value: item,
+          };
+          box.append(
+            el(
+              "a",
+              {
+                class: "table-list-chip table-value-filter",
+                href: href(withFilter(state, itemFilter)),
+                tabindex: "-1",
+                "data-filter-field": field.name,
+                "data-filter-op": "contains",
+                "data-filter-value": item,
+              },
+              item,
+            ),
+          );
+        } else {
+          box.append(el("span", { class: "table-list-chip" }, item));
+        }
+      });
     } else if (view.filter) {
       box.append(
         el(
@@ -1684,6 +2023,7 @@ export function mountTable(container, ctx, host = {}) {
             href: href(withFilter(state, view.filter)),
             tabindex: "-1",
             "data-filter-field": view.filter.field,
+            "data-filter-op": view.filter.op,
             "data-filter-value": view.filter.value ?? "",
           },
           view.text,
@@ -1791,7 +2131,31 @@ export function mountTable(container, ctx, host = {}) {
       notice("warning", text);
     }
     const currentPage = sameRows(answered, state) ? page : null;
-    if (scanPaused && currentPage?.next_after) {
+    if (
+      autoScanActive &&
+      !autoScanStopped &&
+      scanPaused &&
+      currentPage?.next_after &&
+      rows.length === 0
+    ) {
+      const progressText =
+        typeof currentPage.examined === "number"
+          ? `${formatCount(currentPage.examined)} rows checked`
+          : "Scanning continues.";
+      const stop = el("button", { type: "button", class: "btn table-stop-scan" }, "Stop");
+      stop.addEventListener("click", () => {
+        autoScanStopped = true;
+        cancelAutoScan();
+        drawNotes();
+      });
+      const row = el(
+        "div",
+        { class: "table-scan-progress", role: "status", "aria-label": "Searching rows" },
+        el("span", { class: "table-scan-count" }, progressText),
+        stop,
+      );
+      notes.append(row);
+    } else if (scanPaused && currentPage?.next_after) {
       const resume = el(
         "button",
         { type: "button", class: "btn table-continue" },
@@ -1799,7 +2163,12 @@ export function mountTable(container, ctx, host = {}) {
       );
       resume.addEventListener("click", () => {
         resume.setAttribute("disabled", "disabled");
-        void readMore();
+        moreFailed = false;
+        if (rows.length === 0 && !pageHidden()) {
+          startAutoScan(loadSeq);
+        } else {
+          void readMore();
+        }
       });
       notes.append(resume);
     }
@@ -1808,7 +2177,7 @@ export function mountTable(container, ctx, host = {}) {
         notes.append(kept);
       }
     }
-    if (currentPage && rows.length === 0) {
+    if (currentPage && rows.length === 0 && !autoScanActive) {
       drawEmpty();
     }
   }
@@ -1847,12 +2216,14 @@ export function mountTable(container, ctx, host = {}) {
 
   /** @param {unknown} error */
   function failed(error) {
+    cancelAutoScan();
     page = null;
     rows = [];
     tbody.replaceChildren();
     thead.replaceChildren();
     rowElements.clear();
     table.hidden = true;
+    exportButton.setAttribute("disabled", "disabled");
     status.textContent = "";
     notes.replaceChildren();
     if (errorCode(error) === "source_unreadable") {
@@ -1860,6 +2231,29 @@ export function mountTable(container, ctx, host = {}) {
       // records: the source's own words say why, and no query of the view can change it.
       toolbar.hidden = true;
       notice("warning", errorText(error));
+      return;
+    }
+    const hasQuery = stateQuery(withRecord(state, null)) !== "";
+    if (!hasQuery) {
+      const retry = el("button", { type: "button", class: "btn table-retry" }, "Retry");
+      retry.addEventListener("click", () => {
+        retry.setAttribute("disabled", "disabled");
+        void (async () => {
+          try {
+            if (fields.length === 0) {
+              await loadSchema();
+            }
+            if (!disposed) {
+              await loadRows();
+            }
+          } catch (retryError) {
+            if (!disposed && !isAbort(retryError)) {
+              failed(retryError);
+            }
+          }
+        })();
+      });
+      notice("error", `The table could not be read. ${errorText(error)}`, retry);
       return;
     }
     notice(
@@ -1879,11 +2273,15 @@ export function mountTable(container, ctx, host = {}) {
         chip(
           filter.field,
           filterLabel(filter, fieldsByName.get(filter.field)),
-          withoutFilter(state, filter.field),
+          withoutFilter(state, filter.field, filter.op, filter.value),
+          filter.op,
+          filter.value,
         ),
       );
     }
     chips.replaceChildren(...made);
+    const activeCount = state.filters.length + (state.q ? 1 : 0) + (state.ref ? 1 : 0);
+    clearAllButton.hidden = activeCount < 2;
   }
 
   /** @param {string | undefined} via */
@@ -1953,14 +2351,24 @@ export function mountTable(container, ctx, host = {}) {
    * @param {string} name
    * @param {string} label
    * @param {TableState} without
+   * @param {string} [op]
+   * @param {string | null} [value]
    */
-  function chip(name, label, without) {
-    const remove = el("a", {
+  function chip(name, label, without, op, value) {
+    /** @type {Record<string, string>} */
+    const attrs = {
       class: "table-chip-remove",
       href: href(without),
       "aria-label": `Remove the filter ${label}`,
       "data-chip": name,
-    });
+    };
+    if (op !== undefined) {
+      attrs["data-chip-op"] = op;
+    }
+    const remove = el("a", attrs);
+    if (value !== undefined && value !== null) {
+      remove.setAttribute("data-chip-value", value);
+    }
     remove.innerHTML = REMOVE_GLYPH;
     return el(
       "span",
@@ -1984,10 +2392,24 @@ export function mountTable(container, ctx, host = {}) {
     if (focus.col < 0) {
       return tr;
     }
+    const hasPos = positional();
+    if (hasPos && focus.col === 0) {
+      const posCell = /** @type {HTMLElement | undefined} */ (
+        Array.from(tr.childNodes).find(
+          (node) => /** @type {HTMLElement} */ (node).localName === "th",
+        )
+      );
+      const posLink = /** @type {HTMLElement | undefined} */ (
+        Array.from(posCell?.childNodes ?? []).find(
+          (node) => /** @type {HTMLElement} */ (node).localName === "a",
+        )
+      );
+      return posLink ?? posCell ?? tr;
+    }
     const cells = /** @type {HTMLElement[]} */ (Array.from(tr.childNodes)).filter(
       (node) => node.localName === "td",
     );
-    const cell = cells[focus.col];
+    const cell = cells[focus.col - (hasPos ? 1 : 0)];
     if (!cell) {
       return tr;
     }
@@ -2097,23 +2519,36 @@ export function mountTable(container, ctx, host = {}) {
     if (!target || !scroller.contains(target) || rows.length === 0) {
       return;
     }
+    const hasPos = positional();
+    const actionCol = fit.visible.length + (hasPos ? 1 : 0);
     if (
-      event.key === "Enter" &&
+      (event.key === "Enter" || event.key === " ") &&
       target === focusElement() &&
       focus.row >= 0 &&
       ctx.rowAction &&
-      focus.col === fit.visible.length
+      focus.col === actionCol
     ) {
+      return;
+    }
+    if (event.key === " " && /** @type {HTMLElement} */ (target).localName === "button") {
       return;
     }
     const step = keyStep(focus, event, {
       rows: rows.length,
-      cols: fit.visible.length + Number(!!ctx.rowAction),
+      cols: actionCol + Number(!!ctx.rowAction),
       pageRows: Math.max(1, Math.floor((scroller.clientHeight || rowHeight * 10) / rowHeight) - 1),
       heads: headControls().length,
       headStarts: headStarts(),
+      hasPosition: hasPos,
     });
     if (step.action === "none") {
+      return;
+    }
+    if (step.action === "clear") {
+      if (selection !== null) {
+        event.preventDefault();
+        select(null);
+      }
       return;
     }
     event.preventDefault();
@@ -2126,6 +2561,13 @@ export function mountTable(container, ctx, host = {}) {
         select({ anchor: selection?.anchor ?? focus.row, head: step.focus.row });
         moveFocus({ row: step.focus.row, col: -1 });
         break;
+      case "toggle":
+        if (selection !== null && selection.anchor === focus.row && selection.head === focus.row) {
+          select(null);
+        } else {
+          select({ anchor: focus.row, head: focus.row });
+        }
+        break;
       case "open":
         if (rows[focus.row]) {
           openRecord(rows[focus.row].key);
@@ -2134,7 +2576,12 @@ export function mountTable(container, ctx, host = {}) {
       case "follow": {
         const link = focusElement();
         if (link?.localName === "a") {
-          activateLink(/** @type {HTMLAnchorElement} */ (link));
+          if (
+            !activateLink(/** @type {HTMLAnchorElement} */ (link)) &&
+            link.classList.contains("table-url")
+          ) {
+            link.click?.();
+          }
         } else if (rows[focus.row]) {
           openRecord(rows[focus.row].key);
         }
@@ -2173,8 +2620,16 @@ export function mountTable(container, ctx, host = {}) {
       toggleColumnsMenu();
       return;
     }
+    if (target === clearAllButton || isWithin(target, clearAllButton)) {
+      go(withoutFilter(state));
+      return;
+    }
     if (target === columnsButton || isWithin(target, columnsButton)) {
       toggleColumnsMenu();
+      return;
+    }
+    if (target === exportButton || isWithin(target, exportButton)) {
+      toggleExportMenu();
       return;
     }
     const menuButton = ancestor(target, (node) => node.classList?.contains("table-head-menu"));
@@ -2207,6 +2662,22 @@ export function mountTable(container, ctx, host = {}) {
       target,
       (node) => node.localName === "tr" && node.dataset.index !== undefined,
     );
+    if (
+      tr &&
+      event.button === 0 &&
+      event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
+      const index = Number(tr.dataset.index);
+      const anchor = selection?.anchor ?? (focus.row >= 0 ? focus.row : index);
+      event.preventDefault();
+      win.getSelection?.()?.removeAllRanges?.();
+      select({ anchor, head: index });
+      moveFocus({ row: index, col: -1 });
+      return;
+    }
     if (tr && plainClick(event) && !hasTextSelection()) {
       const index = Number(tr.dataset.index);
       focus = { row: index, col: -1 };
@@ -2223,16 +2694,25 @@ export function mountTable(container, ctx, host = {}) {
   function activateLink(link) {
     if (link.classList.contains("table-value-filter")) {
       const field = link.dataset.filterField ?? "";
+      const op = /** @type {import("./table-model.js").TableFilterOp} */ (
+        link.dataset.filterOp || "eq"
+      );
       // From a record too: the filter shows the table it narrows.
       const filter = {
         field,
-        op: /** @type {const} */ ("eq"),
+        op,
         value: link.dataset.filterValue ?? "",
       };
       go(withRecord(withFilter(state, filter), null));
     } else if (link.classList.contains("table-chip-remove")) {
       const name = link.dataset.chip ?? "";
-      go(name === "ref" ? withRef(state, null) : withoutFilter(state, name));
+      const chipOp = link.dataset.chipOp;
+      const chipValue = link.dataset.chipValue;
+      go(
+        name === "ref"
+          ? withRef(state, null)
+          : withoutFilter(state, name, chipOp, chipValue !== undefined ? chipValue : undefined),
+      );
     } else if (link.classList.contains("table-clear")) {
       go(withoutFilter(state));
     } else if (link.classList.contains("table-reset")) {
@@ -2298,6 +2778,13 @@ export function mountTable(container, ctx, host = {}) {
     if (event.target !== scroller) {
       return;
     }
+    const scrollLeft = scroller.scrollLeft ?? 0;
+    if (scrollLeft !== lastScrollLeft) {
+      lastScrollLeft = scrollLeft;
+      if (openMenu?.opener.classList?.contains("table-head-menu")) {
+        closeMenu(false);
+      }
+    }
     scheduleWindow();
     hideCard();
     if (pendingPlace) {
@@ -2343,6 +2830,59 @@ export function mountTable(container, ctx, host = {}) {
 
   // ── Menus ────────────────────────────────────────────────────
 
+  /** @param {string} text @param {HTMLElement} [button] */
+  function copyText(text, button) {
+    const clipboard = win.navigator?.clipboard ?? globalThis.navigator?.clipboard;
+    const writing =
+      clipboard && typeof clipboard.writeText === "function"
+        ? clipboard.writeText(text)
+        : Promise.reject(new Error("Clipboard unavailable"));
+    if (button && typeof sdk.showCopyResult === "function") {
+      sdk.showCopyResult(button, writing);
+    } else {
+      void writing.catch(() => {});
+    }
+    return writing;
+  }
+
+  function toggleExportMenu() {
+    if (openMenu?.opener === exportButton) {
+      closeMenu(true);
+      return;
+    }
+    closeMenu(false);
+    if (rows.length === 0) {
+      return;
+    }
+    const targetRows = selection
+      ? rows.slice(
+          Math.min(selection.anchor, selection.head),
+          Math.max(selection.anchor, selection.head) + 1,
+        )
+      : rows;
+    const scopeLabel = selection
+      ? `${formatCount(targetRows.length)} selected ${targetRows.length === 1 ? "row" : "rows"}`
+      : "visible rows";
+    const menu = el("div", {
+      class: "menu table-menu",
+      role: "dialog",
+      "aria-label": "Copy rows",
+    });
+    /** @param {string} label @param {() => string} build */
+    const add = (label, build) => {
+      const btn = el("button", { type: "button", class: "menu-item" }, label);
+      btn.addEventListener("click", () => {
+        closeMenu(true);
+        void copyText(build(), exportButton);
+      });
+      menu.append(btn);
+    };
+    add(`Copy ${scopeLabel} as TSV`, () => rowsTsv(fit.visible, targetRows, fields));
+    add(`Copy ${scopeLabel} as CSV`, () => rowsCsv(fit.visible, targetRows, fields));
+    add(`Copy ${scopeLabel} as JSON`, () => rowsJson(fit.visible, targetRows, fields));
+    showMenu(menu, exportButton);
+  }
+
   function toggleColumnsMenu() {
     if (openMenu?.opener === columnsButton) {
       closeMenu(true);
@@ -2351,6 +2891,36 @@ export function mountTable(container, ctx, host = {}) {
     closeMenu(false);
     const shown = new Set(state.cols ?? fit.visible);
     const menu = el("div", { class: "menu table-menu", role: "dialog", "aria-label": "Columns" });
+    /** @type {Array<{heading: HTMLElement, rows: Array<{label: HTMLElement, search: string}>}>} */
+    const sections = [];
+    /** @type {HTMLInputElement[]} */
+    const checkboxes = [];
+    if (fields.length > 12) {
+      const filterInput = /** @type {HTMLInputElement} */ (
+        el("input", {
+          type: "search",
+          class: "field table-columns-filter",
+          placeholder: "Filter columns",
+          "aria-label": "Filter columns",
+          spellcheck: "false",
+        })
+      );
+      filterInput.addEventListener("input", () => {
+        const needle = filterInput.value.trim().toLowerCase();
+        for (const section of sections) {
+          let visibleCount = 0;
+          for (const row of section.rows) {
+            const match = !needle || row.search.includes(needle);
+            row.label.hidden = !match;
+            if (match) {
+              visibleCount += 1;
+            }
+          }
+          section.heading.hidden = visibleCount === 0;
+        }
+      });
+      menu.append(filterInput);
+    }
     const plain = fields.filter((field) => !field.ref);
     const refs = fields.filter((field) => field.ref);
     for (const [heading, group] of /** @type {Array<[string, TableField[]]>} */ ([
@@ -2360,38 +2930,55 @@ export function mountTable(container, ctx, host = {}) {
       if (!group.length) {
         continue;
       }
-      menu.append(el("div", { class: "group-heading" }, heading));
+      const headingEl = el("div", { class: "group-heading" }, heading);
+      menu.append(headingEl);
+      /** @type {Array<{label: HTMLElement, search: string}>} */
+      const sectionRows = [];
       for (const field of group) {
         const box = /** @type {HTMLInputElement} */ (
           el("input", { type: "checkbox", "data-field": field.name })
         );
         box.checked = shown.has(field.name);
-        const label = el(
-          "label",
-          { class: "menu-item table-menu-check" },
-          box,
-          field.title || field.name,
-        );
+        checkboxes.push(box);
+        const title = field.title || field.name;
+        const label = el("label", { class: "menu-item table-menu-check" }, box, title);
         if (field.description) {
           box.setAttribute("aria-description", field.description);
           label.dataset.tipText = field.description;
         }
+        sectionRows.push({
+          label,
+          search: `${field.name} ${title}`.toLowerCase(),
+        });
         menu.append(label);
       }
+      sections.push({ heading: headingEl, rows: sectionRows });
     }
     menu.append(
       el("button", { type: "button", class: "menu-item table-columns-reset" }, "Default columns"),
     );
     menu.addEventListener("change", (event) => {
       const box = /** @type {HTMLInputElement} */ (event.target);
-      const name = box.dataset.field ?? "";
+      if (box.dataset.field === undefined) {
+        return;
+      }
+      const name = box.dataset.field;
       const current = state.cols ? [...state.cols] : [...fit.visible];
       const next = box.checked
         ? fields
             .map((field) => field.name)
             .filter((item) => item === name || current.includes(item))
         : current.filter((item) => item !== name);
-      go(withColumns(state, next.length ? next : null), { replace: true });
+      const nextCols = next.length ? next : null;
+      go(withColumns(state, nextCols), { replace: true });
+      if (nextCols === null) {
+        const defaults = new Set(
+          defaultColumns.length ? defaultColumns : fit.visible.length ? fit.visible : columns,
+        );
+        for (const checkbox of checkboxes) {
+          checkbox.checked = defaults.has(checkbox.dataset.field ?? "");
+        }
+      }
     });
     menu.addEventListener("click", (event) => {
       if (
@@ -2459,7 +3046,8 @@ export function mountTable(container, ctx, host = {}) {
    * @param {TableField} field
    */
   function filterForm(name, field) {
-    const current = state.filters.find((filter) => filter.field === name);
+    const matching = state.filters.filter((filter) => filter.field === name);
+    const current = matching.length ? matching[matching.length - 1] : undefined;
     const form = el("form", {
       class: "table-filter-form",
       "aria-label": `Filter ${field.title || name}`,
@@ -2467,17 +3055,37 @@ export function mountTable(container, ctx, host = {}) {
     const op = /** @type {HTMLSelectElement} */ (
       el("select", { class: "field table-filter-op", "aria-label": "Operator" })
     );
-    for (const value of FILTER_OPS) {
-      if (value === "contains" && field.type !== "text") {
+    const allowContains =
+      field.type === "text" ||
+      field.type === "date" ||
+      field.type === "datetime" ||
+      field.type === "unknown" ||
+      Boolean(field.list);
+    const hideOrder = field.type === "boolean" || field.type === "json";
+    /** @type {string[]} */
+    const allowedOps = [];
+    for (const candidate of FILTER_OPS) {
+      if (candidate === "contains" && !allowContains) {
         continue;
       }
+      if (
+        hideOrder &&
+        (candidate === "lt" || candidate === "le" || candidate === "gt" || candidate === "ge")
+      ) {
+        continue;
+      }
+      allowedOps.push(candidate);
       const option = /** @type {HTMLOptionElement} */ (
-        el("option", { value }, FILTER_OP_LABELS[value])
+        el("option", { value: candidate }, FILTER_OP_LABELS[candidate])
       );
-      option.selected = (current?.op ?? "eq") === value;
+      option.selected = (current?.op ?? "eq") === candidate;
       op.append(option);
     }
-    const value = /** @type {HTMLInputElement} */ (
+    const initialOp =
+      current?.op && allowedOps.includes(current.op) ? current.op : (allowedOps[0] ?? "eq");
+    op.value = initialOp;
+
+    const textInput = /** @type {HTMLInputElement} */ (
       el("input", {
         class: "field table-filter-value",
         type: "text",
@@ -2485,14 +3093,70 @@ export function mountTable(container, ctx, host = {}) {
         spellcheck: "false",
       })
     );
-    value.value = current?.value ?? "";
+    textInput.value = current?.value ?? "";
+
+    const choiceValues =
+      field.type === "boolean"
+        ? ["true", "false"]
+        : Array.isArray(field.enum) && field.enum.length > 0
+          ? [...field.enum]
+          : null;
+    /** @type {HTMLSelectElement | null} */
+    let choiceSelect = null;
+    if (choiceValues) {
+      choiceSelect = /** @type {HTMLSelectElement} */ (
+        el("select", { class: "field table-filter-value", "aria-label": "Value" })
+      );
+      for (const item of choiceValues) {
+        const option = /** @type {HTMLOptionElement} */ (el("option", { value: item }, item));
+        option.selected = current?.value === item;
+        choiceSelect.append(option);
+      }
+      choiceSelect.value =
+        current?.value && choiceValues.includes(current.value) ? current.value : choiceValues[0];
+    }
+
+    function syncValueControl() {
+      const chosen = op.value;
+      const valueless = chosen === "null" || chosen === "notnull";
+      const useSelect = choiceSelect !== null && !valueless && (chosen === "eq" || chosen === "ne");
+      textInput.hidden = valueless || useSelect;
+      if (valueless || useSelect) {
+        textInput.setAttribute("disabled", "disabled");
+      } else {
+        textInput.removeAttribute("disabled");
+      }
+      if (choiceSelect) {
+        choiceSelect.hidden = !useSelect;
+        if (useSelect) {
+          choiceSelect.removeAttribute("disabled");
+        } else {
+          choiceSelect.setAttribute("disabled", "disabled");
+        }
+      }
+    }
+
+    op.addEventListener("change", syncValueControl);
+    syncValueControl();
+
     const submit = el("button", { type: "submit", class: "btn" }, "Filter");
-    form.append(op, value, submit);
+    if (choiceSelect) {
+      form.append(op, choiceSelect, textInput, submit);
+    } else {
+      form.append(op, textInput, submit);
+    }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const chosen = /** @type {import("./table-model.js").TableFilterOp} */ (op.value);
+      const valueless = chosen === "null" || chosen === "notnull";
+      const useSelect = choiceSelect !== null && !valueless && (chosen === "eq" || chosen === "ne");
+      const rawValue = valueless
+        ? null
+        : useSelect && choiceSelect
+          ? choiceSelect.value
+          : textInput.value;
       closeMenu(true);
-      go(withFilter(state, { field: name, op: chosen, value: value.value }));
+      go(withFilter(state, { field: name, op: chosen, value: rawValue }));
     });
     return form;
   }
@@ -2512,11 +3176,30 @@ export function mountTable(container, ctx, host = {}) {
     const anchor = opener.getBoundingClientRect?.();
     const frameBox = root.getBoundingClientRect?.();
     if (anchor && frameBox) {
-      menu.style.setProperty("top", `${anchor.bottom - frameBox.top + 2}px`);
-      menu.style.setProperty("left", `${Math.max(0, anchor.left - frameBox.left)}px`);
+      const menuBox = menu.getBoundingClientRect?.();
+      const menuWidth = menuBox?.width || 0;
+      const menuHeight = menuBox?.height || 0;
+      let left = anchor.left - frameBox.left;
+      if (frameBox.width > 0 && menuWidth > 0 && left + menuWidth > frameBox.width) {
+        left = anchor.right - frameBox.left - menuWidth;
+      }
+      if (frameBox.width > 0) {
+        left = Math.max(0, Math.min(left, Math.max(0, frameBox.width - menuWidth)));
+      } else {
+        left = Math.max(0, left);
+      }
+      let top = anchor.bottom - frameBox.top + 2;
+      if (frameBox.height > 0 && menuHeight > 0 && top + menuHeight > frameBox.height) {
+        const above = anchor.top - frameBox.top - menuHeight - 2;
+        top = above >= 0 ? above : Math.max(0, frameBox.height - menuHeight);
+      }
+      menu.style.setProperty("top", `${top}px`);
+      menu.style.setProperty("left", `${left}px`);
     }
     const first = /** @type {HTMLElement | null} */ (
-      menu.querySelector?.("button, input, select") ?? null
+      menu.querySelector?.(
+        "button:not([disabled]), input:not([disabled]), select:not([disabled])",
+      ) ?? null
     );
     first?.focus();
   }
@@ -2536,8 +3219,20 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  function onPointerDown() {
+  /** @param {PointerEvent} event */
+  function onPointerDown(event) {
     releasePlace();
+    if (event.shiftKey && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const target = /** @type {HTMLElement | null} */ (event.target);
+      if (
+        target &&
+        !ancestor(target, (node) => node.localName === "a") &&
+        ancestor(target, (node) => node.localName === "tr" && node.dataset.index !== undefined)
+      ) {
+        // Prevent browser text-range highlighting from breaking Shift+Click row selection and TSV copy.
+        event.preventDefault();
+      }
+    }
   }
 
   // ── The record ───────────────────────────────────────────────
@@ -2581,17 +3276,21 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   let recordSeq = 0;
+  /** @type {HTMLElement | null} */
+  let recordLiveNotice = null;
   /**
    * @param {string} key
    * @param {boolean} [again] a live refresh of the record on screen
    * @param {boolean} [metadataChanged] Refresh field descriptions and backlinks even when cells agree.
    * @param {() => boolean} [canCommit] Permission check for live record updates.
+   * @param {AbortSignal} [signal] Optional caller signal (live refresh passes its own so Pause aborts immediately).
    */
-  async function showRecord(key, again = false, metadataChanged = false, canCommit) {
+  async function showRecord(key, again = false, metadataChanged = false, canCommit, signal) {
     const seq = ++recordSeq;
     if (!again) {
       hideCard();
       closeMenu(false);
+      recordLiveNotice = null;
       toolbar.hidden = true;
       notes.hidden = true;
       scroller.hidden = true;
@@ -2605,7 +3304,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     try {
       const record = /** @type {RecordAnswer} */ (
-        /** @type {unknown} */ (await ask("record", params, abort.signal))
+        /** @type {unknown} */ (await ask("record", params, signal ?? abort.signal))
       );
       if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
         return;
@@ -2615,6 +3314,10 @@ export function mountTable(container, ctx, host = {}) {
         if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
           return;
         }
+      }
+      if (recordLiveNotice) {
+        recordLiveNotice.remove();
+        recordLiveNotice = null;
       }
       // A row named by position may be another row once its file changed: the server
       // says so for a key read under an older generation, and the view when a live
@@ -2644,6 +3347,24 @@ export function mountTable(container, ctx, host = {}) {
       if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
         return;
       }
+      if (again && shownRecord.key === key && recordPane.childNodes.length > 0) {
+        // Preserve the last rendered record on transient live-refresh errors.
+        const code = errorCode(error);
+        const warning = noticeBox("warning", liveFailure(code, "record"));
+        warning.classList.add("table-record-live-notice");
+        if (recordLiveNotice) {
+          recordLiveNotice.replaceWith(warning);
+        } else {
+          const headEl = recordPane.firstChild;
+          if (headEl?.nextSibling) {
+            recordPane.insertBefore(warning, headEl.nextSibling);
+          } else {
+            recordPane.append(warning);
+          }
+        }
+        recordLiveNotice = warning;
+        return;
+      }
       releaseRecord();
       recordPane.replaceChildren(
         backLink(),
@@ -2666,9 +3387,11 @@ export function mountTable(container, ctx, host = {}) {
    *   label?: string,
    *   source_path?: string,
    *   diagnostics?: string[],
+   *   field_diagnostics?: Record<string, string[]>,
+   *   body_markdown?: string | null,
    *   generation_moved?: boolean | null,
    *   cells: Record<string, unknown>,
-   *   referenced_by: Array<{table: string, fields: string[], to: string[], count: number, count_complete: boolean}>,
+   *   referenced_by: Array<{table: string, table_label?: string, fields: string[], to: string[], count: number, count_complete: boolean}>,
    * }} RecordAnswer
    */
 
@@ -2682,6 +3405,27 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   /**
+   * Build formatted JSON or TSV text for a single record.
+   * @param {RecordAnswer} record
+   * @param {"json" | "tsv"} format
+   */
+  function serializeRecord(record, format) {
+    const names = fields.map((field) => field.name);
+    if (format === "tsv") {
+      return rowsTsv(names, [{ key: record.key, cells: record.cells }], fields);
+    }
+    /** @type {Record<string, unknown>} */
+    const out = {};
+    for (const field of fields) {
+      const val = cellExportValue(record.cells[field.name], field);
+      if (val !== undefined) {
+        out[field.name] = val;
+      }
+    }
+    return `${JSON.stringify(out, null, 2)}\n`;
+  }
+
+  /**
    * @param {RecordAnswer} record
    * @param {boolean} [again] a live redraw, which keeps the focus on its control and the
    *   pane's scroll, where a record opened puts the focus on Back
@@ -2692,6 +3436,7 @@ export function mountTable(container, ctx, host = {}) {
       : undefined;
     const scrolled = recordPane.scrollTop;
     recordControls = new Map();
+    recordLiveNotice = null;
     releaseRecord();
     const position = rowPosition(record.key);
     const heading = el(
@@ -2702,7 +3447,83 @@ export function mountTable(container, ctx, host = {}) {
     const back = backLink();
     recordControls.set("back", back);
     recordControls.set("live", recordPill);
-    const head = el("div", { class: "table-record-head" }, back, heading, recordPill);
+    const actions = el("div", { class: "table-record-actions" });
+    const rowIndex = rows.findIndex((item) => item.key === record.key);
+    if (rowIndex >= 0 && rows.length > 1) {
+      const prev = el("button", { type: "button", class: "btn table-record-prev" }, "Previous");
+      if (rowIndex === 0) {
+        prev.setAttribute("disabled", "disabled");
+      } else {
+        prev.addEventListener("click", () => {
+          const target = rows[rowIndex - 1];
+          if (target) {
+            focus = { row: rowIndex - 1, col: -1 };
+            const nextState = withRecord(state, target.key);
+            if (pushedRecord !== null) {
+              pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
+            }
+            go(nextState, { replace: true });
+          }
+        });
+      }
+      const nextBtn = el("button", { type: "button", class: "btn table-record-next" }, "Next");
+      if (rowIndex >= rows.length - 1) {
+        nextBtn.setAttribute("disabled", "disabled");
+      } else {
+        nextBtn.addEventListener("click", () => {
+          const target = rows[rowIndex + 1];
+          if (target) {
+            focus = { row: rowIndex + 1, col: -1 };
+            const nextState = withRecord(state, target.key);
+            if (pushedRecord !== null) {
+              pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
+            }
+            go(nextState, { replace: true });
+          }
+        });
+      }
+      recordControls.set("prev", prev);
+      recordControls.set("next", nextBtn);
+      actions.append(prev, nextBtn);
+    }
+    const copyRecordBtn = el(
+      "button",
+      {
+        type: "button",
+        class: "btn table-record-copy",
+        "aria-haspopup": "dialog",
+        "aria-expanded": "false",
+      },
+      "Copy record",
+    );
+    copyRecordBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (openMenu?.opener === copyRecordBtn) {
+        closeMenu(true);
+        return;
+      }
+      closeMenu(false);
+      const menu = el("div", {
+        class: "menu table-menu",
+        role: "dialog",
+        "aria-label": "Copy record",
+      });
+      for (const [label, fmt] of /** @type {Array<[string, "json" | "tsv"]>} */ ([
+        ["Copy as JSON", "json"],
+        ["Copy as TSV", "tsv"],
+      ])) {
+        const option = el("button", { type: "button", class: "menu-item" }, label);
+        option.addEventListener("click", () => {
+          closeMenu(true);
+          void copyText(serializeRecord(record, fmt), copyRecordBtn);
+        });
+        menu.append(option);
+      }
+      showMenu(menu, copyRecordBtn);
+    });
+    recordControls.set("copy-record", copyRecordBtn);
+    actions.append(copyRecordBtn, recordPill);
+    const head = el("div", { class: "table-record-head" }, back, heading, actions);
     const parts = [head];
     if (record.source_path) {
       const icon = sdk.fileTypeIcon(record.source_path);
@@ -2751,12 +3572,8 @@ export function mountTable(container, ctx, host = {}) {
     for (const field of fields) {
       const cell = record.cells[field.name];
       const view = presentCell(cell, field);
-      const dt = el(
-        "dt",
-        {},
-        field.title || field.name,
-        el("span", { class: "table-record-type" }, field.type),
-      );
+      const fieldTitle = field.title || field.name;
+      const dt = el("dt", {}, fieldTitle, el("span", { class: "table-record-type" }, field.type));
       const dd = el("dd", {});
       const value = el("div", {
         class: `table-record-value table-cell-${view.kind}${view.literal ? " data-literal" : ""}${field.numeric ? " data-num-value" : ""}`,
@@ -2774,6 +3591,48 @@ export function mountTable(container, ctx, host = {}) {
         );
         recordControls.set(`field:${field.name}`, link);
         value.append(link);
+      } else if (view.href) {
+        const link = el(
+          "a",
+          {
+            class: "table-url",
+            href: view.href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          view.text,
+        );
+        recordControls.set(`field:${field.name}`, link);
+        value.append(link);
+      } else if (view.kind === "list" && view.items && view.items.length > 0) {
+        const filterable = Boolean(field.filterable !== false && field.filterable);
+        view.items.forEach((item, idx) => {
+          if (idx > 0) {
+            value.append(" ");
+          }
+          if (filterable) {
+            const itemFilter = {
+              field: field.name,
+              op: /** @type {const} */ ("contains"),
+              value: item,
+            };
+            value.append(
+              el(
+                "a",
+                {
+                  class: "table-list-chip table-value-filter",
+                  href: href(withRecord(withFilter(state, itemFilter), null)),
+                  "data-filter-field": field.name,
+                  "data-filter-op": "contains",
+                  "data-filter-value": item,
+                },
+                item,
+              ),
+            );
+          } else {
+            value.append(el("span", { class: "table-list-chip" }, item));
+          }
+        });
       } else if (view.filter) {
         const link = el(
           "a",
@@ -2781,6 +3640,7 @@ export function mountTable(container, ctx, host = {}) {
             class: "table-value-filter",
             href: href(withRecord(withFilter(state, view.filter), null)),
             "data-filter-field": view.filter.field,
+            "data-filter-op": view.filter.op,
             "data-filter-value": view.filter.value ?? "",
           },
           view.text,
@@ -2796,7 +3656,39 @@ export function mountTable(container, ctx, host = {}) {
       } else {
         value.append(view.kind === "absent" ? `${ABSENT_TEXT}.` : view.text);
       }
-      dd.append(value);
+      const canCopyField = view.kind !== "absent" && view.kind !== "empty" && view.kind !== "error";
+      if (canCopyField) {
+        const copyLabel = `Copy ${fieldTitle}`;
+        const copyBtn = el("button", {
+          type: "button",
+          class: "icon-btn icon-btn-reveal table-record-copy-field",
+          "aria-label": copyLabel,
+          "data-tip-text": copyLabel,
+          "data-mb-copy-label": copyLabel,
+        });
+        copyBtn.innerHTML = sdk.icons?.copy ?? "";
+        copyBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const jv = jsonValue(cell);
+          const payload =
+            jv !== null
+              ? JSON.stringify(jv.value, null, 2)
+              : view.kind === "list" && view.items
+                ? view.items.join(", ")
+                : view.text;
+          void copyText(payload, copyBtn);
+        });
+        recordControls.set(`copy:${field.name}`, copyBtn);
+        dd.append(el("div", { class: "table-record-value-row" }, value, copyBtn));
+      } else {
+        dd.append(value);
+      }
+      const fieldDiags = record.field_diagnostics?.[field.name];
+      if (Array.isArray(fieldDiags)) {
+        for (const message of fieldDiags) {
+          dd.append(el("p", { class: "table-record-diagnostic", role: "status" }, message));
+        }
+      }
       if (field.description) {
         dd.append(el("p", { class: "table-record-note" }, field.description));
       }
@@ -2817,6 +3709,21 @@ export function mountTable(container, ctx, host = {}) {
             `Showing the first ${formatCount(view.text.length)} characters of ${formatCount(view.size)} bytes.`,
           ),
         );
+      }
+      if (view.kind === "blob" && (view.cut !== null || view.size !== null)) {
+        const totalBytes = view.size ?? view.cut;
+        const shownBytes = Math.floor(view.text.replace(/\s+/g, "").length / 2);
+        if (totalBytes !== null) {
+          dd.append(
+            el(
+              "p",
+              { class: "table-record-note" },
+              shownBytes > 0 && shownBytes < totalBytes
+                ? `Showing the first ${formatCount(shownBytes)} of ${formatCount(totalBytes)} bytes.`
+                : `${formatCount(totalBytes)} bytes.`,
+            ),
+          );
+        }
       }
       if (view.missing) {
         dd.append(
@@ -2840,6 +3747,22 @@ export function mountTable(container, ctx, host = {}) {
       list.append(dt, dd);
     }
     parts.push(list);
+    if (typeof record.body_markdown === "string" && record.body_markdown.trim()) {
+      const bodyHost = el("div", { class: "table-record-markdown" });
+      if (typeof sdk.renderMarkdown === "function") {
+        sdk.renderMarkdown(bodyHost, record.body_markdown);
+      } else {
+        bodyHost.append(el("div", { class: "table-record-markdown-plain" }, record.body_markdown));
+      }
+      parts.push(
+        el(
+          "section",
+          { class: "table-record-body" },
+          el("h3", { class: "table-record-subtitle" }, "Body"),
+          bodyHost,
+        ),
+      );
+    }
     if (record.referenced_by.length) {
       const section = el(
         "section",
@@ -2877,7 +3800,7 @@ export function mountTable(container, ctx, host = {}) {
           el(
             "p",
             { class: "table-record-backref" },
-            `${ref.table} (${ref.fields.join(", ")}): ${count} `,
+            `${ref.table_label || ref.table} (${ref.fields.join(", ")}): ${count} `,
             open,
           ),
         );
@@ -2982,9 +3905,14 @@ export function mountTable(container, ctx, host = {}) {
   /** @param {{table: string, key: string}} ref */
   async function getCard(ref) {
     const target = referenceTarget(ref);
-    const cacheKey = `${target.path}\n${ref.table}\n${ref.key}`;
+    const generation = page?.generation ?? schemaGeneration ?? "";
+    const cacheKey = `${generation}\n${target.path}\n${ref.table}\n${ref.key}`;
     let card = cards.get(cacheKey);
-    if (!card) {
+    if (card) {
+      // Refresh LRU recency.
+      cards.delete(cacheKey);
+      cards.set(cacheKey, card);
+    } else {
       const asked = sdk.fetchPluginData(
         "table",
         "card",
@@ -2996,6 +3924,12 @@ export function mountTable(container, ctx, host = {}) {
         { signal: abort.signal },
       );
       asked.catch(() => cards.delete(cacheKey));
+      if (cards.size >= CARDS_MAX_ENTRIES) {
+        const oldest = cards.keys().next().value;
+        if (oldest !== undefined) {
+          cards.delete(oldest);
+        }
+      }
       cards.set(cacheKey, asked);
       card = asked;
     }
@@ -3241,6 +4175,8 @@ export function mountTable(container, ctx, host = {}) {
       if (width !== lastObservedWidth) {
         lastObservedWidth = width;
         lastObservedHeight = height;
+        chPx = null;
+        rowHeightMeasured = false;
         refit(false);
         scheduleWindow();
         applyPlace();
@@ -3252,6 +4188,36 @@ export function mountTable(container, ctx, host = {}) {
     });
     resize.observe(scroller);
   }
+  /** @type {MutationObserver | null} */
+  let fontObserver = null;
+  if (typeof MutationObserver === "function" && doc.documentElement) {
+    fontObserver = new MutationObserver(() => {
+      invalidateMetrics();
+      const sheet = doc.getElementById?.("app-fontset-css");
+      if (sheet) {
+        sheet.addEventListener(
+          "load",
+          () => {
+            invalidateMetrics();
+            void doc.fonts?.ready?.then(() => {
+              invalidateMetrics();
+            });
+          },
+          { once: true },
+        );
+      }
+      void doc.fonts?.ready?.then(() => {
+        invalidateMetrics();
+      });
+    });
+    fontObserver.observe(doc.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-app-font"],
+    });
+  }
+  void doc.fonts?.ready?.then(() => {
+    invalidateMetrics();
+  });
   root.addEventListener("click", onClick);
   root.addEventListener("keydown", onKeyDown);
   root.addEventListener("copy", onCopy);
@@ -3260,11 +4226,12 @@ export function mountTable(container, ctx, host = {}) {
   root.addEventListener("pointerout", onPointerOut);
   root.addEventListener("focusin", (event) => {
     const target = /** @type {HTMLElement} */ (event.target);
+    const actionCol = fit.visible.length + (positional() ? 1 : 0);
     if (ctx.rowAction && target.parentElement?.classList.contains("table-action-cell")) {
       const row = Number(target.parentElement.parentElement?.dataset.index);
-      if (Number.isInteger(row) && (focus.row !== row || focus.col !== fit.visible.length)) {
+      if (Number.isInteger(row) && (focus.row !== row || focus.col !== actionCol)) {
         focusElement()?.setAttribute("tabindex", "-1");
-        focus = { row, col: fit.visible.length };
+        focus = { row, col: actionCol };
         syncFocusable();
       }
     }
@@ -3336,6 +4303,7 @@ export function mountTable(container, ctx, host = {}) {
         liveTimer = 0;
         hiddenHeld = true;
       }
+      cancelAutoScan();
       if (flashTimer) {
         win.clearTimeout(flashTimer);
         flashTimer = 0;
@@ -3382,13 +4350,15 @@ export function mountTable(container, ctx, host = {}) {
       win.addEventListener("visibilitychange", onVisibilityChange);
       if (page && rows.length) {
         if (needsLayout) {
+          measureCh();
           refit(false);
+          measureRowHeight();
         }
         if (needsLayout || scrollMoved) {
           scheduleWindow();
         }
       }
-      if (hiddenHeld && !pageHidden()) {
+      if (!pageHidden()) {
         onVisibility();
       }
     },
@@ -3433,10 +4403,14 @@ export function mountTable(container, ctx, host = {}) {
       suspended = false;
       liveEpoch += 1;
       liveLoading = null;
+      liveRecordLoading?.abort();
+      liveRecordLoading = null;
       userLoading = null;
+      cancelAutoScan();
       abort.abort();
       loading?.abort();
       resize?.disconnect();
+      fontObserver?.disconnect();
       if (frame) {
         win.cancelAnimationFrame(frame);
       }

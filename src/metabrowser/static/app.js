@@ -2203,6 +2203,13 @@ function containerForNode(node) {
 // same selection path, the same keyboard model, no new machinery.
 function renderContainerChildren(rows, options) {
   var level = options.level;
+  var containerPlugin = options.containerPlugin || "";
+  var isTableContainer = containerPlugin === "sqlite" || containerPlugin === "fsqlite";
+  var tableIcon = isTableContainer && ICON_SVG.grid ? ICON_SVG.grid : "";
+  var parentIcon =
+    isTableContainer && options.containerPath ? getFileIcon(options.containerPath) : null;
+  var tableIconCls = parentIcon?.cls ? ` ${parentIcon.cls}` : "";
+  var tableIconStyle = parentIcon?.style ? ` style="${esc(parentIcon.style)}"` : "";
   var parts = [];
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
@@ -2220,7 +2227,9 @@ function renderContainerChildren(rows, options) {
       `<div class="tree-item tree-file tree-container-child${row.muted ? " tree-item-muted" : ""}"${attributes} data-action="select" data-path="${esc(row.path)}" data-tip-type="file" data-tip-name="${esc(row.name)}">`,
       row.badge
         ? `<span class="tree-container-badge" aria-hidden="true">${esc(row.badge)}</span>`
-        : '<span class="tree-item-icon"></span>',
+        : tableIcon
+          ? `<span class="tree-item-icon file-identity-icon${tableIconCls}"${tableIconStyle} aria-hidden="true">${tableIcon}</span>`
+          : '<span class="tree-item-icon"></span>',
       `<span class="tree-item-name" id="${labelId}">`,
       esc(row.name),
       "</span>",
@@ -3868,7 +3877,11 @@ async function loadContainerChildren(row, children) {
     );
     var rows = Array.isArray(payload?.children) ? payload.children : [];
     html = rows.length
-      ? renderContainerChildren(rows, { level: level })
+      ? renderContainerChildren(rows, {
+          level: level,
+          containerPlugin: row.dataset.containerPlugin || "",
+          containerPath: row.dataset.path || "",
+        })
       : '<div class="tree-empty-note">No entries in this file.</div>';
     children.dataset.loaded = "1";
     watchContainer(row, children);
