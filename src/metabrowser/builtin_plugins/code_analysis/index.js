@@ -28,16 +28,20 @@ function renderCodeTab(container, ctx) {
   /** @type {MetabrowserPublicRenderContext | null} */
   let pendingRefresh = null;
 
-  const ready = import("./code-analysis-view.js").then((mod) => {
-    if (disposed) {
-      return;
-    }
-    inner = mod.mountCodeAnalysisView(container, pendingRefresh ?? ctx, mb);
-    pendingRefresh = null;
-    if (suspended) {
-      inner.suspend?.();
-    }
-  });
+  const ready = Promise.all([import("./code-analysis-view.js"), import("./viz-stage.js")]).then(
+    ([viewMod, vizMod]) => {
+      if (disposed) {
+        return;
+      }
+      inner = viewMod.mountCodeAnalysisView(container, pendingRefresh ?? ctx, mb, {
+        vizBridge: vizMod.createCodeAnalysisVizBridge(mb),
+      });
+      pendingRefresh = null;
+      if (suspended) {
+        inner.suspend?.();
+      }
+    },
+  );
 
   return Object.freeze({
     ready,
