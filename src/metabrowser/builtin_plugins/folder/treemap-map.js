@@ -170,15 +170,45 @@ export function treemapFullRollupQuery(includeIgnored) {
 const TREEMAP_ROLLUP_CACHE_MAX = 8;
 const TREEMAP_ROLLUP_FALLBACK_DEBOUNCE_MS = 1000;
 
-/** @typedef {{cache: Map<string, {path: string, includeIgnored: boolean, raw: Record<string, any>}>, inFlight: Map<string, Promise<Record<string, any> | null>>, generation: number}} TreemapRollupStore */
+/**
+ * @typedef {{
+ *   path: string,
+ *   controller: AbortController | null,
+ *   consumers: number,
+ *   settled: boolean,
+ *   invalidated: boolean,
+ *   promise: Promise<Record<string, any> | null>,
+ *   attach: (signal?: AbortSignal) => Promise<Record<string, any> | null>,
+ * }} TreemapInFlightEntry
+ */
+/** @typedef {{cache: Map<string, {path: string, includeIgnored: boolean, raw: Record<string, any>}>, inFlight: Map<string, TreemapInFlightEntry>}} TreemapRollupStore */
 
 /** @type {WeakMap<object, TreemapRollupStore>} */
 const treemapRollupStores = new WeakMap();
-/** @type {Set<TreemapRollupStore>} */
-const activeTreemapRollupStores = new Set();
+/**
+ * Weakly held references to active stores so global pin/cache-clear broadcasts can sweep
+ * every live SDK store without preventing `treemapRollupStores` WeakMap GC.
+ * @type {Set<WeakRef<TreemapRollupStore>>}
+ */
+const activeTreemapRollupStoreRefs = new Set();
 /** @type {WeakSet<object>} */
 const treemapInventoryBoundSdks = new WeakSet();
 let treemapGlobalListenersBound = false;
+
+/** @returns {TreemapRollupStore[]} */
+function collectLiveTreemapStores() {
+  /** @type {TreemapRollupStore[]} */
+  const live = [];
+  for (const ref of activeTreemapRollupStoreRefs) {
+    const store = ref.deref();
+    if (store) {
+      live.push(store);
+    } else {
+      activeTreemapRollupStoreRefs.delete(ref);
+    }
+  }
+  return live;
+}
 
 /**
  * @param {MetabrowserPublicSdk | null | undefined} mb
@@ -190,9 +220,14 @@ function treemapStoreFor(mb) {
   }
   let store = treemapRollupStores.get(mb);
   if (!store) {
-    store = { cache: new Map(), inFlight: new Map(), generation: 0 };
+    store = { cache: new Map(), inFlight: new Map() };
     treemapRollupStores.set(mb, store);
-    activeTreemapRollupStores.add(store);
+    if (activeTreemapRollupStoreRefs.size >= 16) {
+      collectLiveTreemapStores();
+    }
+    if (typeof WeakRef === "function") {
+      activeTreemapRollupStoreRefs.add(new WeakRef(store));
+    }
   }
   return store;
 }
@@ -235,24 +270,34 @@ function treemapPathsIntersectScope(changedPaths, scopePath) {
 }
 
 /**
- * Evict cached full treemap rollups intersected by *changedPaths* (or all entries when null).
+ * Evict cached full treemap rollups intersected by *changedPaths* (or all entries when null),
+ * invalidating only matching in-flight entries so unrelated warmups continue untouched.
  *
  * @param {ReadonlyArray<string> | null} [changedPaths]
  * @param {MetabrowserPublicSdk | null} [mb]
  */
 export function clearTreemapRollupCache(changedPaths = null, mb = null) {
   const targets = mb
-    ? [treemapRollupStores.get(mb)].filter(Boolean)
-    : [...activeTreemapRollupStores];
-  for (const store of /** @type {TreemapRollupStore[]} */ (targets)) {
-    store.generation += 1;
+    ? /** @type {TreemapRollupStore[]} */ ([treemapRollupStores.get(mb)].filter(Boolean))
+    : collectLiveTreemapStores();
+  for (const store of targets) {
     if (!Array.isArray(changedPaths)) {
       store.cache.clear();
+      for (const entry of store.inFlight.values()) {
+        entry.invalidated = true;
+      }
+      store.inFlight.clear();
       continue;
     }
     for (const [key, entry] of [...store.cache.entries()]) {
       if (treemapPathsIntersectScope(changedPaths, entry.path)) {
         store.cache.delete(key);
+      }
+    }
+    for (const [key, entry] of [...store.inFlight.entries()]) {
+      if (treemapPathsIntersectScope(changedPaths, entry.path)) {
+        entry.invalidated = true;
+        store.inFlight.delete(key);
       }
     }
   }
@@ -338,23 +383,27 @@ export function peekWarmTreemapRollup(mb, path, includeIgnored) {
 }
 
 /**
- * Join an in-flight T2 full rollup warmup for `(path, includeIgnored)` when one is active.
+ * Join an in-flight T2 full rollup warmup for `(path, includeIgnored)` when one is active,
+ * retaining a consumer ref on its internal `AbortController` so T2 cancellation does not abort
+ * an interactive T4 reader that joined the fetch.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {string} path
  * @param {boolean} includeIgnored
+ * @param {{signal?: AbortSignal}} [options]
  * @returns {Promise<Record<string, any> | null> | null}
  */
-export function joinWarmTreemapRollup(mb, path, includeIgnored) {
-  return (
-    treemapRollupStores.get(mb)?.inFlight.get(treemapRollupCacheKey(path, includeIgnored)) ?? null
-  );
+export function joinWarmTreemapRollup(mb, path, includeIgnored, options = {}) {
+  const existing = treemapRollupStores
+    .get(mb)
+    ?.inFlight.get(treemapRollupCacheKey(path, includeIgnored));
+  return existing ? existing.attach(options.signal) : null;
 }
 
 /**
  * Prefetch the exact `treemapFullRollupQuery(includeIgnored)` envelope for *path* into the
- * shared LRU cache with single-flight coalescing. Resolves to the completed raw envelope or
- * `null` when unavailable/aborted.
+ * shared LRU cache with ref-counted single-flight coalescing. Resolves to the completed raw
+ * envelope or `null` when unavailable/aborted.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {string} path
@@ -375,30 +424,82 @@ export function warmTreemapRollup(mb, path, includeIgnored, options = {}) {
   const key = treemapRollupCacheKey(path, includeIgnored);
   const existing = store.inFlight.get(key);
   if (existing) {
-    return existing;
+    return existing.attach(options.signal);
   }
   if (options.signal?.aborted) {
     return Promise.resolve(null);
   }
-  const startedGeneration = store.generation;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
   /** @type {Promise<Record<string, any> | null>} */
   let rawPromise;
   try {
     rawPromise = Promise.resolve(
       mb.fetchRollup(path, {
         ...treemapFullRollupQuery(includeIgnored),
-        signal: options.signal,
+        signal: controller?.signal,
       }),
     );
   } catch {
     return Promise.resolve(null);
   }
-  const promise = rawPromise
+  /** @type {TreemapInFlightEntry} */
+  const entry = {
+    path,
+    controller,
+    consumers: 0,
+    settled: false,
+    invalidated: false,
+    promise: Promise.resolve(null),
+    attach(signal) {
+      if (signal?.aborted) {
+        return Promise.resolve(null);
+      }
+      entry.consumers += 1;
+      let released = false;
+      /** @type {(() => void) | null} */
+      let onAbort = null;
+      const release = () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        entry.consumers = Math.max(0, entry.consumers - 1);
+        if (entry.consumers === 0 && !entry.settled) {
+          entry.controller?.abort();
+        }
+      };
+      if (!signal) {
+        return entry.promise.finally(release);
+      }
+      return new Promise((resolve) => {
+        onAbort = () => {
+          release();
+          resolve(null);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        entry.promise.then(
+          (val) => {
+            release();
+            resolve(val);
+          },
+          () => {
+            release();
+            resolve(null);
+          },
+        );
+      });
+    },
+  };
+  entry.promise = rawPromise
     .then((raw) => {
+      entry.settled = true;
       if (
+        !entry.invalidated &&
         raw &&
         typeof raw === "object" &&
-        startedGeneration === store.generation &&
         isCompleteSnapshot(raw) &&
         raw.node
       ) {
@@ -407,14 +508,18 @@ export function warmTreemapRollup(mb, path, includeIgnored, options = {}) {
       }
       return null;
     })
-    .catch(() => null)
+    .catch(() => {
+      entry.settled = true;
+      return null;
+    })
     .finally(() => {
-      if (store.inFlight.get(key) === promise) {
+      entry.settled = true;
+      if (store.inFlight.get(key) === entry) {
         store.inFlight.delete(key);
       }
     });
-  store.inFlight.set(key, promise);
-  return promise;
+  store.inFlight.set(key, entry);
+  return entry.attach(options.signal);
 }
 
 /**

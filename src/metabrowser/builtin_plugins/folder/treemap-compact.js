@@ -25,6 +25,7 @@ import { createCompactLayout } from "./treemap-compact-layout.js";
 import {
   createTreemapMap,
   isCompleteSnapshot,
+  peekWarmTreemapRollup,
   retainTreemap,
   TREEMAP_LOADING_HTML,
   TREEMAP_VIEW_ID,
@@ -101,6 +102,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       return;
     }
     const targetIgnored = state.includeIgnored;
+    if (peekWarmTreemapRollup(mb, path, targetIgnored) !== null) {
+      warmedIgnoredState = targetIgnored;
+      return;
+    }
     if (warmedIgnoredState === targetIgnored) {
       return;
     }
@@ -332,6 +337,16 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     }
     if (mb.viewState.isActive(activeContainer) && watch?.stale()) {
       void watch.refresh();
+    }
+    if (
+      isCompleteSnapshot(envelope) &&
+      envelope?.node &&
+      peekWarmTreemapRollup(mb, path, state.includeIgnored) === null
+    ) {
+      if (warmedIgnoredState === state.includeIgnored && !cancelFullRollupWarmup) {
+        warmedIgnoredState = null;
+      }
+      scheduleFullRollupWarmup();
     }
   }
 

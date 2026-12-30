@@ -58,13 +58,14 @@ const PULL_MORE_TIP_LIMIT = 5;
 let pulseInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
 
-/** @type {WeakMap<Document, Promise<void>>} */
+/** @type {WeakMap<Document, {promise: Promise<void>, link: Element | null}>} */
 const loadedPulseSheets = new WeakMap();
 /** @type {WeakSet<Document>} */
 const settledPulseSheets = new WeakSet();
 
 /**
- * Activate a non-blocking `<link rel="stylesheet" media="print">` once loaded.
+ * Activate a non-blocking `<link rel="stylesheet" media="print">` once loaded or when
+ * an interactive tab render needs the stylesheet immediately.
  * @param {Element} el
  */
 function activateStylesheetMedia(el) {
@@ -77,114 +78,130 @@ function activateStylesheetMedia(el) {
  * Load `pulse-tab.css` once per document without adding any bytes to startup or to folders
  * that never open the Pulse tab. When `options.nonBlocking` is true (T2 idle preload),
  * attaches with `media="print"` and flips to `"all"` on load so Overview paint is never blocked.
+ * An interactive call (`nonBlocking !== true`) eagerly promotes any in-flight `media="print"`
+ * link to `"all"`.
  *
  * @param {Document} doc
  * @param {{nonBlocking?: boolean}} [options]
  * @returns {Promise<void>}
  */
 export function ensurePulseStyles(doc, options = {}) {
-  let pending = loadedPulseSheets.get(doc);
-  if (!pending) {
-    const href = new URL("./pulse-tab.css", import.meta.url).href;
-    const existing =
-      typeof doc.querySelector === "function"
-        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
-        : null;
-    let failedSync = false;
-    if (existing) {
-      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
-        activateStylesheetMedia(existing);
-        settledPulseSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            activateStylesheetMedia(existing);
-            settledPulseSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedPulseSheets.get(doc) === pending) {
-              loadedPulseSheets.delete(doc);
-            }
-            if (typeof existing.remove === "function") {
-              existing.remove();
-            } else {
-              existing.parentNode?.removeChild(existing);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          existing.addEventListener("load", finish, { once: true });
-          existing.addEventListener("error", onError, { once: true });
-        });
-      }
-    } else if (!doc.head || typeof doc.createElement !== "function") {
+  const nonBlocking = options.nonBlocking === true;
+  const cached = loadedPulseSheets.get(doc);
+  if (cached) {
+    if (!nonBlocking && cached.link) {
+      activateStylesheetMedia(cached.link);
+    }
+    return cached.promise;
+  }
+  const href = new URL("./pulse-tab.css", import.meta.url).href;
+  const existing =
+    typeof doc.querySelector === "function"
+      ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+      : null;
+  let failedSync = false;
+  /** @type {Element | null} */
+  let linkEl = null;
+  /** @type {Promise<void>} */
+  let pending;
+  if (existing) {
+    linkEl = existing;
+    if (!nonBlocking) {
+      activateStylesheetMedia(existing);
+    }
+    if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+      activateStylesheetMedia(existing);
       settledPulseSheets.add(doc);
       pending = Promise.resolve();
     } else {
-      const link = doc.createElement("link");
-      link.rel = "stylesheet";
-      link.href = href;
-      if (!("sheet" in link)) {
-        doc.head.append(link);
-        settledPulseSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        if (options.nonBlocking === true) {
-          link.media = "print";
-        }
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            activateStylesheetMedia(link);
-            settledPulseSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedPulseSheets.get(doc) === pending) {
-              loadedPulseSheets.delete(doc);
-            }
-            if (typeof link.remove === "function") {
-              link.remove();
-            } else {
-              link.parentNode?.removeChild(link);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          link.addEventListener("load", finish, { once: true });
-          link.addEventListener("error", onError, { once: true });
-          doc.head.append(link);
-        });
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(existing);
+          settledPulseSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedPulseSheets.get(doc)?.promise === pending) {
+            loadedPulseSheets.delete(doc);
+          }
+          if (typeof existing.remove === "function") {
+            existing.remove();
+          } else {
+            existing.parentNode?.removeChild(existing);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        existing.addEventListener("load", finish, { once: true });
+        existing.addEventListener("error", onError, { once: true });
+      });
+    }
+  } else if (!doc.head || typeof doc.createElement !== "function") {
+    settledPulseSheets.add(doc);
+    pending = Promise.resolve();
+  } else {
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    linkEl = link;
+    if (!("sheet" in link)) {
+      doc.head.append(link);
+      settledPulseSheets.add(doc);
+      pending = Promise.resolve();
+    } else {
+      if (nonBlocking) {
+        link.media = "print";
       }
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(link);
+          settledPulseSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedPulseSheets.get(doc)?.promise === pending) {
+            loadedPulseSheets.delete(doc);
+          }
+          if (typeof link.remove === "function") {
+            link.remove();
+          } else {
+            link.parentNode?.removeChild(link);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        link.addEventListener("load", finish, { once: true });
+        link.addEventListener("error", onError, { once: true });
+        doc.head.append(link);
+      });
     }
-    if (!failedSync) {
-      loadedPulseSheets.set(doc, pending);
-    }
+  }
+  if (!failedSync) {
+    loadedPulseSheets.set(doc, { promise: pending, link: linkEl });
   }
   return pending;
 }
@@ -238,19 +255,14 @@ function readWarmSourceRefs(kind, revision) {
     typeof window !== "undefined" ? /** @type {any} */ (window).MetabrowserSourceRefSelector : null;
   if (selector && typeof selector.readCachedRefs === "function") {
     try {
+      // `source-ref-selector.js` already validates against its composite `currentRefsRevision()`
+      // (`"${pin}\0${rev}\0${branch}"`) and returns `null` on miss/staleness.
       const cached = selector.readCachedRefs(kind);
       if (Array.isArray(cached)) {
         return cached;
       }
       if (cached && typeof cached === "object" && Array.isArray(cached.refs)) {
-        const cachedRev = typeof cached.revision === "string" ? cached.revision : "";
-        const ctxRev =
-          typeof window !== "undefined"
-            ? String(window.METABROWSER_REPOSITORY_CONTEXT?.revision ?? "")
-            : "";
-        if (!cachedRev || !ctxRev || cachedRev === ctxRev) {
-          return cached.refs;
-        }
+        return cached.refs;
       }
     } catch {
       // Ignore selector cache errors and fall back to local cache / network.

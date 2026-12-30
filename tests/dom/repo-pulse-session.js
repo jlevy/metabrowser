@@ -5624,11 +5624,7 @@ async function main() {
           },
           whenIdle(fn) {
             let active = true;
-            idleQueue.push(() => {
-              if (active) {
-                fn();
-              }
-            });
+            idleQueue.push(() => (active ? fn() : undefined));
             return () => {
               active = false;
             };
@@ -5656,7 +5652,7 @@ async function main() {
         const flushIdle = async () => {
           for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
             for (const fn of idleQueue.splice(0)) {
-              fn();
+              await fn();
             }
             await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
           }
@@ -5686,6 +5682,9 @@ async function main() {
               inFlightFetches === 0 &&
               reqs.some(
                 (r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh",
+              ) &&
+              reqs.some(
+                (r) => r.method === "POST" && r.url === "/api/plugin/github/releases-refresh",
               ),
             "warm-up after the metadata hold lifts",
           );

@@ -342,12 +342,13 @@ async function main() {
     served_prefix: "",
     revision: "rev-p3b",
   };
-  // Track P3A contract: warm `/api/source/refs` cached by `source-ref-selector.js`.
+  // Track P3A contract: warm `/api/source/refs` cached by `source-ref-selector.js` using its
+  // real composite `\0`-delimited `currentRefsRevision()` (`"${pin}\0${rev}\0${branch}"`).
   globalThis.MetabrowserSourceRefSelector = {
     readCachedRefs(kind) {
       if (kind === "branch") {
         return {
-          revision: "rev-p3b",
+          revision: "pin-p3b\0rev-p3b\0main",
           refs: [
             {
               name: "main",
@@ -362,7 +363,7 @@ async function main() {
       }
       if (kind === "tag") {
         return {
-          revision: "rev-p3b",
+          revision: "pin-p3b\0rev-p3b\0main",
           refs: [
             {
               name: "v1.0.0",
@@ -406,9 +407,96 @@ async function main() {
     "ensure*Styles must reuse T2-attached stylesheets with 0 duplicate <link> elements",
   );
 
+  // Interactive ensure*Styles() eagerly promotes an in-flight T2 `<link media="print">` to `"all"`.
+  const deferredDoc = createFakeDom("git");
+  const deferredLinks = [];
+  const rawDeferredAppend = deferredDoc.head.append;
+  deferredDoc.head.append = (...nodes) => {
+    for (const n of nodes) {
+      n.parentNode = deferredDoc.head;
+      n.parentElement = deferredDoc.head;
+      deferredDoc.head.childNodes.push(n);
+      if (n.nodeType === 1) {
+        deferredDoc.head.children.push(n);
+      }
+      if (n.tagName === "LINK" && n.rel === "stylesheet") {
+        n._mediaAtAppend = n.media;
+        deferredLinks.push(n);
+      }
+    }
+  };
+  void rawDeferredAppend;
+  const t2PulseSheet = pulseViewMod.ensurePulseStyles(deferredDoc, { nonBlocking: true });
+  const t2ActivitySheet = activityViewMod.ensureActivityStyles(deferredDoc, { nonBlocking: true });
+  const t2ContribSheet = contributorsViewMod.ensureContributorsStyles(deferredDoc, {
+    nonBlocking: true,
+  });
+  assert.equal(deferredLinks.length, 3);
+  for (const link of deferredLinks) {
+    assert.equal(link.media, "print", "in-flight T2 link must start as media='print'");
+  }
+  // Interactive click promotes all three synchronously before `load` fires.
+  const interactivePulseSheet = pulseViewMod.ensurePulseStyles(deferredDoc);
+  const interactiveActivitySheet = activityViewMod.ensureActivityStyles(deferredDoc);
+  const interactiveContribSheet = contributorsViewMod.ensureContributorsStyles(deferredDoc);
+  for (const link of deferredLinks) {
+    assert.equal(
+      link.media,
+      "all",
+      "interactive ensure*Styles must eagerly promote media='print' -> 'all' while loading",
+    );
+    link.sheet = { cssRules: [] };
+    link._emit("load");
+  }
+  await Promise.all([
+    t2PulseSheet,
+    t2ActivitySheet,
+    t2ContribSheet,
+    interactivePulseSheet,
+    interactiveActivitySheet,
+    interactiveContribSheet,
+  ]);
+
+  // Failed stylesheet load during preloadRootTabAssets must NOT latch preloadedTabStylesByDoc.
+  const retryDoc = createFakeDom("git");
+  let failNextSheet = true;
+  const retryOrigAppend = retryDoc.head.append.bind(retryDoc.head);
+  retryDoc.head.append = (...nodes) => {
+    if (failNextSheet && nodes.some((n) => n.tagName === "LINK" && n.rel === "stylesheet")) {
+      failNextSheet = false;
+      for (const n of nodes) {
+        n.parentNode = retryDoc.head;
+        n.parentElement = retryDoc.head;
+        retryDoc.head.childNodes.push(n);
+        if (n.nodeType === 1) {
+          retryDoc.head.children.push(n);
+        }
+        if (n.tagName === "LINK" && n.rel === "stylesheet") {
+          queueMicrotask(() => n._emit("error"));
+        }
+      }
+      return;
+    }
+    retryOrigAppend(...nodes);
+  };
+  await repoPulseMod.preloadRootTabAssets(retryDoc);
+  assert.equal(
+    retryDoc.head.children.filter((el) => el.rel === "stylesheet").length,
+    2,
+    "failed stylesheet must be removed so retry can re-attach it",
+  );
+  await repoPulseMod.preloadRootTabAssets(retryDoc);
+  assert.equal(
+    retryDoc.head.children.filter((el) => el.rel === "stylesheet").length,
+    3,
+    "preloadRootTabAssets retry must re-attach previously failed stylesheet",
+  );
+
   // ── 2. Exact T2 cache-key alignment across Pulse, Activity, Contributors & Treemap ──
   const reqs = [];
   let inFlight = 0;
+  let maxConcurrentDuringT2 = 0;
+  let trackingT2Concurrency = false;
   const oid1 = "1".repeat(40);
   const sampleTree = {
     path: "",
@@ -443,6 +531,9 @@ async function main() {
 
   const mockFetch = async (url, init = {}) => {
     inFlight += 1;
+    if (trackingT2Concurrency && inFlight > maxConcurrentDuringT2) {
+      maxConcurrentDuringT2 = inFlight;
+    }
     try {
       const u = String(url);
       const method = init.method ?? "GET";
@@ -748,10 +839,22 @@ async function main() {
   assert.equal(t2Registrations[0].tier, "T2");
   assert.equal(t2Registrations[0].id, "folder:root-tabs");
 
-  // Run T2 warmup task and wait for all warmed projections & stylesheets to settle.
+  // Run T2 warmup task and verify single-slot async execution (max concurrency === 1).
+  trackingT2Concurrency = true;
   for (const reg of t2Registrations.splice(0)) {
-    await reg.run();
+    const runPromise = reg.run();
+    assert.ok(
+      runPromise && typeof runPromise.then === "function",
+      "folder:root-tabs T2 callback must return a Promise holding the concurrency=1 slot",
+    );
+    await runPromise;
   }
+  trackingT2Concurrency = false;
+  assert.equal(
+    maxConcurrentDuringT2,
+    1,
+    `folder:root-tabs T2 must run sequentially with max 1 concurrent request; saw ${maxConcurrentDuringT2}`,
+  );
   await waitFor(
     () =>
       inFlight === 0 &&
@@ -910,7 +1013,8 @@ async function main() {
   treemapHandle.dispose();
   void treemapMb;
 
-  // ── 3. treemap-compact.js schedules T2 full rollup warmup once compact snapshot settles ──
+  // ── 3. treemap-compact.js schedules T2 full rollup warmup once compact snapshot settles
+  //       and re-schedules on resume() when suspended before T2 ran ──
   const compactT2 = [];
   const compactFetches = [];
   let compactApply = null;
@@ -925,8 +1029,20 @@ async function main() {
     },
     warmup: {
       registerWarmup(tier, id, fn, opts) {
-        compactT2.push({ tier, id, fn, opts });
-        return () => {};
+        let cancelled = false;
+        const entry = {
+          tier,
+          id,
+          fn,
+          opts,
+          get cancelled() {
+            return cancelled;
+          },
+        };
+        compactT2.push(entry);
+        return () => {
+          cancelled = true;
+        };
       },
     },
   });
@@ -945,11 +1061,248 @@ async function main() {
   assert.equal(compactT2.length, 1, "compact treemap must register T2 full rollup warmup");
   assert.equal(compactT2[0].tier, "T2");
   assert.equal(compactT2[0].id, "treemap:full-rollup:sub");
-  await compactT2[0].fn({ signal: new AbortController().signal, generation: 1 });
+  // Suspend cancels pending warmup; resume re-schedules it because rollup is not yet warm!
+  compactHandle.suspend();
+  assert.equal(compactT2[0].cancelled, true, "suspend must cancel pending T2 warmup");
+  compactHandle.resume();
+  assert.equal(
+    compactT2.length,
+    2,
+    "resume must re-schedule T2 warmup when cancelled in suspend and not yet warm",
+  );
+  await compactT2[1].fn({ signal: new AbortController().signal, generation: 2 });
   assert.equal(compactFetches.length, 1);
   assert.equal(compactFetches[0].opts.nodes, "max");
   assert.equal(compactFetches[0].opts.ignored, "exclude");
+  // Subsequent suspend/resume when already warm must NOT re-schedule.
+  compactHandle.suspend();
+  compactHandle.resume();
+  assert.equal(compactT2.length, 2, "resume must not re-schedule when rollup is already warm");
   compactHandle.dispose();
+
+  // ── 4. Treemap ref-counted AbortController survival on T2 abort + path-scoped invalidation ──
+  let resolveJoinedRollup = null;
+  let joinedUnderlyingAborted = false;
+  let soleUnderlyingAborted = false;
+  let resolveUnrelatedRollup = null;
+  let refCountRollupFetches = 0;
+  const rcMb = Object.assign(Object.create(mb), {
+    fetchRollup(scopePath, opts) {
+      refCountRollupFetches += 1;
+      if (scopePath === "dir-join") {
+        return new Promise((resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            joinedUnderlyingAborted = true;
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+          resolveJoinedRollup = () => resolve({ ...sampleTree, path: "dir-join" });
+        });
+      }
+      if (scopePath === "dir-sole") {
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            soleUnderlyingAborted = true;
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }
+      if (scopePath === "dir-keep") {
+        return new Promise((resolve) => {
+          resolveUnrelatedRollup = () => resolve({ ...sampleTree, path: "dir-keep" });
+        });
+      }
+      return Promise.resolve(sampleTree);
+    },
+  });
+  const t2JoinCtrl = new AbortController();
+  const t2JoinPromise = treemapMapMod.warmTreemapRollup(rcMb, "dir-join", false, {
+    signal: t2JoinCtrl.signal,
+  });
+  const t4JoinPromise = treemapMapMod.joinWarmTreemapRollup(rcMb, "dir-join", false);
+  assert.ok(t4JoinPromise, "T4 must join active in-flight T2 rollup");
+  assert.equal(refCountRollupFetches, 1, "single-flight must issue exactly 1 rollup fetch");
+  // Aborting T2 while T4 is attached must NOT abort the underlying fetch!
+  t2JoinCtrl.abort();
+  assert.equal(
+    joinedUnderlyingAborted,
+    false,
+    "aborting T2 signal must not abort shared rollup fetch while T4 consumer is attached",
+  );
+  assert.equal(await t2JoinPromise, null, "aborted T2 caller resolves to null promptly");
+  resolveJoinedRollup();
+  const joinedResult = await t4JoinPromise;
+  assert.equal(joinedResult?.path, "dir-join", "T4 consumer receives completed rollup snapshot");
+  assert.ok(
+    treemapMapMod.peekWarmTreemapRollup(rcMb, "dir-join", false) !== null,
+    "completed shared rollup must populate cache",
+  );
+
+  // Sole T2 consumer abort DOES abort the underlying fetch.
+  const t2SoleCtrl = new AbortController();
+  const t2SolePromise = treemapMapMod.warmTreemapRollup(rcMb, "dir-sole", false, {
+    signal: t2SoleCtrl.signal,
+  });
+  t2SoleCtrl.abort();
+  assert.equal(await t2SolePromise, null);
+  assert.equal(
+    soleUnderlyingAborted,
+    true,
+    "aborting the sole T2 consumer must abort the underlying rollup fetch",
+  );
+
+  // Path-scoped invalidation for an unrelated directory must NOT drop in-flight warmup.
+  const unrelatedPromise = treemapMapMod.warmTreemapRollup(rcMb, "dir-keep", false);
+  treemapMapMod.clearTreemapRollupCache(["dir-other/file.txt"], rcMb);
+  resolveUnrelatedRollup();
+  const keptResult = await unrelatedPromise;
+  assert.equal(
+    keptResult?.path,
+    "dir-keep",
+    "path-scoped invalidation for unrelated path must not drop in-flight warmup",
+  );
+  assert.ok(
+    treemapMapMod.peekWarmTreemapRollup(rcMb, "dir-keep", false) !== null,
+    "unrelated in-flight warmup must still populate cache",
+  );
+
+  // ── 5. Local counterparts warm even when autoRefreshHeld === true, and T2 stops on abort ──
+  const heldCounterparts = [];
+  const heldReqs = [];
+  const heldT2Regs = [];
+  let heldInFlight = 0;
+  const heldFetch = async (url, init = {}) => {
+    heldInFlight += 1;
+    try {
+      const u = String(url);
+      heldReqs.push({ method: init.method ?? "GET", url: u });
+      return await mockFetch(url, init);
+    } finally {
+      heldInFlight -= 1;
+    }
+  };
+  const heldStore = storeApi.createObjectStore({
+    getScope: () => ({ revision: "rev-held", repository: "github.com/octo/demo" }),
+  });
+  storeApi.registerPulseProjections(heldStore, {
+    fetch: heldFetch,
+    gitPollIntervalMs: 5,
+    metadataPollIntervalMs: 5,
+  });
+  const heldMb = Object.assign(Object.create(mb), {
+    objects: heldStore,
+    autoRefreshHeld: () => true,
+    prefetchCounterpart(page, opts) {
+      heldCounterparts.push({ page, view: opts?.view ?? "" });
+      return Promise.resolve();
+    },
+    fetchRollup: () => Promise.resolve(sampleTree),
+    warmup: {
+      registerWarmup(tier, id, fn, opts) {
+        heldT2Regs.push({ tier, id, fn, opts });
+        return () => {};
+      },
+    },
+  });
+  const heldHost = doc.createElement("div");
+  const heldHandle = repoPulseMod.mountRepoPulsePanel(
+    heldHost,
+    { path: "" },
+    { root: true, isGithub: true },
+    heldMb,
+    {},
+  );
+  await waitFor(
+    () => heldInFlight === 0 && heldT2Regs.length > 0,
+    "held overview mount + T2 registration",
+  );
+  const heldBeforeT2 = heldReqs.length;
+  await heldT2Regs.shift().fn({ signal: new AbortController().signal, generation: 1 });
+  assert.deepEqual(
+    heldCounterparts,
+    [
+      { page: "/view/", view: "pulse" },
+      { page: "/view/", view: "activity" },
+      { page: "/view/", view: "contributors" },
+    ],
+    "local counterparts must still warm when autoRefreshHeld === true",
+  );
+  const ghCallsDuringHeldT2 = heldReqs
+    .slice(heldBeforeT2)
+    .filter((r) => r.url.startsWith("/api/plugin/github/"));
+  assert.equal(
+    ghCallsDuringHeldT2.length,
+    0,
+    "GitHub speculative projections must stay quiet when autoRefreshHeld === true",
+  );
+  heldHandle.dispose();
+
+  // Aborting ctx.signal during folder:root-tabs stops subsequent steps immediately.
+  const abortT2Regs = [];
+  const abortSteps = [];
+  let abortInFlight = 0;
+  const abortFetch = async (url, init = {}) => {
+    abortInFlight += 1;
+    try {
+      abortSteps.push(String(url));
+      return await mockFetch(url, init);
+    } finally {
+      abortInFlight -= 1;
+    }
+  };
+  const abortStore = storeApi.createObjectStore({
+    getScope: () => ({ revision: "rev-abort-t2", repository: "github.com/octo/demo" }),
+  });
+  storeApi.registerPulseProjections(abortStore, {
+    fetch: abortFetch,
+    gitPollIntervalMs: 5,
+    metadataPollIntervalMs: 5,
+  });
+  const abortCtrl = new AbortController();
+  const abortMb = Object.assign(Object.create(mb), {
+    objects: abortStore,
+    prefetchCounterpart(_page, opts) {
+      abortSteps.push(`counterpart:${opts?.view ?? ""}`);
+      if (opts?.view === "pulse") {
+        // Simulate T4 pauseForNavigation() aborting ctx.signal after first counterpart.
+        abortCtrl.abort();
+      }
+      return Promise.resolve();
+    },
+    fetchRollup: () => {
+      abortSteps.push("rollup");
+      return Promise.resolve(sampleTree);
+    },
+    warmup: {
+      registerWarmup(tier, id, fn, opts) {
+        abortT2Regs.push({ tier, id, fn, opts });
+        return () => {};
+      },
+    },
+  });
+  const abortHost = doc.createElement("div");
+  const abortHandle = repoPulseMod.mountRepoPulsePanel(
+    abortHost,
+    { path: "" },
+    { root: true, isGithub: true },
+    abortMb,
+    {},
+  );
+  await waitFor(
+    () => abortInFlight === 0 && abortT2Regs.length > 0,
+    "abort-t2 overview mount + T2 registration",
+  );
+  abortSteps.length = 0;
+  await abortT2Regs.shift().fn({ signal: abortCtrl.signal, generation: 1 });
+  assert.deepEqual(
+    abortSteps,
+    ["counterpart:pulse"],
+    "aborting ctx.signal mid-T2 must stop immediately before remaining counterparts/rollups/projections",
+  );
+  abortHandle.dispose();
 
   overviewHandle.dispose();
   console.log("folder T2 warmup OK");

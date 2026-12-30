@@ -87,7 +87,23 @@ async function main() {
   };
   const warmupQueue = [];
   const renderedTrees = [];
+  const inventoryListeners = new Set();
   let tableDisposed = 0;
+  let tableSuspended = 0;
+  let tableResumed = 0;
+  let mountTableImpl = async () =>
+    Object.freeze({
+      ready: Promise.resolve(),
+      suspend() {
+        tableSuspended += 1;
+      },
+      resume() {
+        tableResumed += 1;
+      },
+      dispose() {
+        tableDisposed += 1;
+      },
+    });
 
   globalThis.window.metabrowser = {
     perf: { measure: (_name, fn) => fn() },
@@ -117,12 +133,11 @@ async function main() {
       copyRow: async () => "",
       loadMore: async () => ({}),
     }),
-    mountStructuredNodeTable: async () =>
-      Object.freeze({
-        dispose() {
-          tableDisposed += 1;
-        },
-      }),
+    mountStructuredNodeTable: (...args) => mountTableImpl(...args),
+    onInventoryChange(fn) {
+      inventoryListeners.add(fn);
+      return () => inventoryListeners.delete(fn);
+    },
     warmup: {
       registerWarmup(tier, id, fn, opts) {
         let cancelled = false;
@@ -216,14 +231,67 @@ async function main() {
   assert.deepEqual(renderedTrees.at(-1), { path: "slow.json", singleFlight: true });
   handle3.dispose();
 
-  // 4. T4-aborted T2 prefetch falls back seamlessly to a fresh fetch in Tree view.
-  let attempt = 0;
+  // 4a. T4 Tree click joining an in-flight T2 prefetch SURVIVES T2 abort with 0 duplicate fetches!
+  let resolveJoined;
+  let joinedUnderlyingAborted = false;
+  const fetchesBefore4a = fetchCalls.length;
   fetchImpl = (plugin, route, params, opts) => {
     fetchCalls.push({ plugin, route, params });
-    attempt += 1;
-    if (attempt === 1) {
+    return new Promise((resolve, reject) => {
+      opts?.signal?.addEventListener("abort", () => {
+        joinedUnderlyingAborted = true;
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        reject(err);
+      });
+      resolveJoined = () =>
+        resolve({
+          parsed: { path: params.path, survivedT2Abort: true },
+          pretty_yaml: "",
+          parse_error: null,
+          truncated: false,
+        });
+    });
+  };
+  const host4 = doc.createElement("div");
+  const handle4 = await tableView.render(host4, {
+    path: "abortable.json",
+    raw: { mtime_hash: "rev-4" },
+  });
+  const abortCtrl = new AbortController();
+  const abortedT2 = warmupQueue.shift().run(abortCtrl.signal);
+  const treeJoined = treeView.render(doc.createElement("div"), {
+    path: "abortable.json",
+    raw: { mtime_hash: "rev-4" },
+  });
+  // Abort T2 while Tree is attached — shared underlying fetch must NOT be aborted.
+  abortCtrl.abort();
+  await abortedT2;
+  assert.equal(
+    joinedUnderlyingAborted,
+    false,
+    "aborting T2 signal must not abort shared /parsed fetch while Tree consumer is attached",
+  );
+  assert.equal(
+    fetchCalls.length,
+    fetchesBefore4a + 1,
+    "joined Tree mount must not issue a duplicate /parsed fetch when T2 aborts",
+  );
+  resolveJoined();
+  await treeJoined;
+  assert.deepEqual(renderedTrees.at(-1), { path: "abortable.json", survivedT2Abort: true });
+  handle4.dispose();
+
+  // 4b. Sole-consumer T2 abort DOES abort the underlying fetch, and subsequent Tree mount recovers.
+  let soleAborted = false;
+  let soleAttempt = 0;
+  fetchImpl = (plugin, route, params, opts) => {
+    fetchCalls.push({ plugin, route, params });
+    soleAttempt += 1;
+    if (soleAttempt === 1) {
       return new Promise((_resolve, reject) => {
         opts?.signal?.addEventListener("abort", () => {
+          soleAborted = true;
           const err = new Error("aborted");
           err.name = "AbortError";
           reject(err);
@@ -237,23 +305,25 @@ async function main() {
       truncated: false,
     });
   };
-  const host4 = doc.createElement("div");
-  const handle4 = await tableView.render(host4, {
-    path: "abortable.json",
-    raw: { mtime_hash: "rev-4" },
+  const host4b = doc.createElement("div");
+  const handle4b = await tableView.render(host4b, {
+    path: "sole-abort.json",
+    raw: { mtime_hash: "rev-4b" },
   });
-  const abortCtrl = new AbortController();
-  const abortedT2 = warmupQueue.shift().run(abortCtrl.signal);
-  const treeRecovery = treeView.render(doc.createElement("div"), {
-    path: "abortable.json",
-    raw: { mtime_hash: "rev-4" },
+  const soleCtrl = new AbortController();
+  const soleT2 = warmupQueue.shift().run(soleCtrl.signal);
+  soleCtrl.abort();
+  await soleT2;
+  assert.equal(soleAborted, true, "aborting sole T2 consumer must abort underlying /parsed fetch");
+  await treeView.render(doc.createElement("div"), {
+    path: "sole-abort.json",
+    raw: { mtime_hash: "rev-4b" },
   });
-  abortCtrl.abort();
-  await Promise.all([abortedT2, treeRecovery]);
-  assert.deepEqual(renderedTrees.at(-1), { path: "abortable.json", recovered: true });
-  handle4.dispose();
+  assert.deepEqual(renderedTrees.at(-1), { path: "sole-abort.json", recovered: true });
+  handle4b.dispose();
 
-  // 5. Invalidation on metabrowser:file-cache-cleared (path, paths, wildcard) and pin-changed.
+  // 5. Invalidation on metabrowser:file-cache-cleared (path, paths, wildcard),
+  //    pin-changed, and mb.onInventoryChange (even when revision === "").
   fetchImpl = origFetch;
   assert.ok(mod.peekParsedTreeCache("config.json", "rev-1") !== undefined);
   globalThis.window.dispatchEvent({
@@ -270,8 +340,87 @@ async function main() {
   assert.equal(mod.peekParsedTreeCache("slow.json", "rev-3"), undefined);
   assert.ok(mod.peekParsedTreeCache("abortable.json", "rev-4") !== undefined);
 
+  // SSE fs.change via mb.onInventoryChange invalidates even when revision === "".
+  await mod.prefetchParsedTree("unversioned.json", "");
+  assert.ok(mod.peekParsedTreeCache("unversioned.json", "") !== undefined);
+  for (const fn of [...inventoryListeners]) {
+    fn(["unversioned.json"]);
+  }
+  assert.equal(
+    mod.peekParsedTreeCache("unversioned.json", ""),
+    undefined,
+    "onInventoryChange must invalidate parsedTreeCache even when revision === ''",
+  );
+  assert.ok(
+    mod.peekParsedTreeCache("abortable.json", "rev-4") !== undefined,
+    "path-scoped onInventoryChange must preserve unrelated cached paths",
+  );
+
+  // Path-scoped invalidation must not drop an unrelated in-flight warmup.
+  let resolveKeep;
+  fetchImpl = (plugin, route, params) => {
+    fetchCalls.push({ plugin, route, params });
+    return new Promise((resolve) => {
+      resolveKeep = () =>
+        resolve({
+          parsed: { path: params.path, kept: true },
+          pretty_yaml: "",
+          parse_error: null,
+          truncated: false,
+        });
+    });
+  };
+  const keepPromise = mod.prefetchParsedTree("keep.json", "rev-keep");
+  for (const fn of [...inventoryListeners]) {
+    fn(["other.json"]);
+  }
+  resolveKeep();
+  await keepPromise;
+  assert.ok(
+    mod.peekParsedTreeCache("keep.json", "rev-keep") !== undefined,
+    "unrelated path-scoped invalidation must not drop in-flight warmup",
+  );
+  fetchImpl = origFetch;
+
   globalThis.window.dispatchEvent({ type: "metabrowser:pin-changed" });
   assert.equal(mod.peekParsedTreeCache("abortable.json", "rev-4"), undefined);
+  assert.equal(mod.peekParsedTreeCache("keep.json", "rev-keep"), undefined);
+
+  // 5b. Clean table handle lifecycle: suspend() cancels warmup, resume() re-schedules,
+  //     and dispose() cancels warmup even if underlying tableHandle lacks dispose().
+  const hostSuspend = doc.createElement("div");
+  const handleSuspend = await tableView.render(hostSuspend, {
+    path: "suspendable.json",
+    raw: { mtime_hash: "rev-sus" },
+  });
+  assert.equal(warmupQueue.length, 1);
+  handleSuspend.suspend();
+  assert.equal(tableSuspended, 1, "suspend must delegate to underlying table handle");
+  assert.equal(warmupQueue[0].cancelled, true, "suspend must cancel pending T2 warmup");
+  warmupQueue.shift();
+  handleSuspend.resume();
+  assert.equal(tableResumed, 1, "resume must delegate to underlying table handle");
+  assert.equal(warmupQueue.length, 1, "resume must re-schedule T2 warmup if still unwarmed");
+  handleSuspend.dispose();
+  assert.equal(warmupQueue[0].cancelled, true, "dispose must cancel re-scheduled T2 warmup");
+  warmupQueue.shift();
+
+  const savedMountTable = mountTableImpl;
+  mountTableImpl = async () => ({});
+  const hostNoDispose = doc.createElement("div");
+  const handleNoDispose = await tableView.render(hostNoDispose, {
+    path: "no-dispose.json",
+    raw: { mtime_hash: "rev-nd" },
+  });
+  assert.equal(warmupQueue.length, 1);
+  handleNoDispose.dispose();
+  assert.equal(
+    warmupQueue[0].cancelled,
+    true,
+    "dispose must cancel warmup even when tableHandle lacks dispose()",
+  );
+  warmupQueue.shift();
+  mountTableImpl = savedMountTable;
 
   // 6. Bounded LRU eviction (max 8 entries).
   for (let i = 0; i < 10; i += 1) {

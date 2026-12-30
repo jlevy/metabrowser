@@ -28,9 +28,26 @@ let _activeTreeHandle = null;
 // Bounded LRU cache of `/api/plugin/structured/parsed` payloads warmed during T2 idle while
 // `table` (`Values`) is mounted, so switching to `Tree` renders synchronously with 0 fetches.
 const PARSED_TREE_CACHE_MAX = 8;
-/** @type {Map<string, { data?: any, pending?: Promise<any> }>} */
+/**
+ * @typedef {{
+ *   controller: AbortController | null,
+ *   consumers: number,
+ *   settled: boolean,
+ *   invalidated: boolean,
+ *   promise: Promise<any>,
+ *   attach: (signal?: AbortSignal) => Promise<any>,
+ * }} ParsedTreeInFlight
+ */
+/** @typedef {{ path: string, data?: any, inFlight?: ParsedTreeInFlight }} ParsedTreeCacheEntry */
+/** @type {Map<string, ParsedTreeCacheEntry>} */
 const parsedTreeCache = new Map();
-let parsedTreeCacheGeneration = 0;
+
+/** @returns {Error} */
+function createAbortError() {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
 
 /** @param {unknown} raw @returns {string} */
 function readParsedRevision(raw) {
@@ -53,26 +70,51 @@ function parsedTreeCacheKey(path, revision = "") {
 }
 
 /**
+ * Check whether an invalidation path *changed* covers a cached file *entryPath*.
+ *
+ * @param {string} entryPath
+ * @param {string} changed
+ * @returns {boolean}
+ */
+function pathMatchesInvalidation(entryPath, changed) {
+  return changed === "" || entryPath === changed || entryPath.startsWith(`${changed}/`);
+}
+
+/**
  * Evict cached `/parsed` payloads for *target* path(s), or clear the entire cache when omitted.
+ * Marks only matching in-flight entries as invalidated so unrelated in-flight warmups continue.
  *
  * @param {string | readonly string[] | null} [target]
  */
 export function clearParsedTreeCache(target = null) {
-  parsedTreeCacheGeneration += 1;
   if (!target) {
+    for (const entry of parsedTreeCache.values()) {
+      if (entry.inFlight) {
+        entry.inFlight.invalidated = true;
+      }
+    }
     parsedTreeCache.clear();
     return;
   }
   const paths = typeof target === "string" ? [target] : Array.isArray(target) ? target : [];
   if (paths.length === 0) {
+    for (const entry of parsedTreeCache.values()) {
+      if (entry.inFlight) {
+        entry.inFlight.invalidated = true;
+      }
+    }
     parsedTreeCache.clear();
     return;
   }
-  const pathSet = new Set(paths);
-  for (const key of [...parsedTreeCache.keys()]) {
-    const sep = key.indexOf("\0");
-    const entryPath = sep === -1 ? key : key.slice(0, sep);
-    if (pathSet.has(entryPath)) {
+  for (const [key, entry] of [...parsedTreeCache.entries()]) {
+    if (
+      paths.some(
+        (changed) => typeof changed === "string" && pathMatchesInvalidation(entry.path, changed),
+      )
+    ) {
+      if (entry.inFlight) {
+        entry.inFlight.invalidated = true;
+      }
       parsedTreeCache.delete(key);
     }
   }
@@ -96,7 +138,7 @@ export function peekParsedTreeCache(path, revision = "") {
   return entry.data;
 }
 
-/** @param {string} key @param {{ data?: any, pending?: Promise<any> }} entry */
+/** @param {string} key @param {ParsedTreeCacheEntry} entry */
 function touchParsedTreeEntry(key, entry) {
   parsedTreeCache.delete(key);
   parsedTreeCache.set(key, entry);
@@ -110,7 +152,8 @@ function touchParsedTreeEntry(key, entry) {
 }
 
 /**
- * Fetch `/api/plugin/structured/parsed` into the bounded LRU cache with single-flight coalescing.
+ * Fetch `/api/plugin/structured/parsed` into the bounded LRU cache with ref-counted
+ * single-flight coalescing so T2 abort never cancels an interactive `Tree` click that joined.
  *
  * @param {string} path
  * @param {string} [revision]
@@ -125,34 +168,93 @@ export function prefetchParsedTree(path, revision = "", signal) {
     if (existing.data !== undefined) {
       return Promise.resolve(existing.data);
     }
-    if (existing.pending) {
-      return existing.pending;
+    if (existing.inFlight) {
+      return existing.inFlight.attach(signal);
     }
   }
-  const startedGen = parsedTreeCacheGeneration;
-  /** @type {{ data?: any, pending?: Promise<any> }} */
-  const entry = {};
-  const pending = Promise.resolve(
-    mb.fetchPluginData("structured", "parsed", { path }, signal ? { signal } : undefined),
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  /** @type {ParsedTreeInFlight} */
+  const inFlight = {
+    controller,
+    consumers: 0,
+    settled: false,
+    invalidated: false,
+    promise: Promise.resolve(undefined),
+    attach(consumerSignal) {
+      if (consumerSignal?.aborted) {
+        return Promise.reject(createAbortError());
+      }
+      inFlight.consumers += 1;
+      let released = false;
+      /** @type {(() => void) | null} */
+      let onAbort = null;
+      const release = () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        if (consumerSignal && onAbort) {
+          consumerSignal.removeEventListener("abort", onAbort);
+        }
+        inFlight.consumers = Math.max(0, inFlight.consumers - 1);
+        if (inFlight.consumers === 0 && !inFlight.settled) {
+          inFlight.controller?.abort();
+        }
+      };
+      if (!consumerSignal) {
+        return inFlight.promise.finally(release);
+      }
+      return new Promise((resolve, reject) => {
+        onAbort = () => {
+          release();
+          reject(createAbortError());
+        };
+        consumerSignal.addEventListener("abort", onAbort, { once: true });
+        inFlight.promise.then(
+          (val) => {
+            release();
+            resolve(val);
+          },
+          (err) => {
+            release();
+            reject(err);
+          },
+        );
+      });
+    },
+  };
+  /** @type {ParsedTreeCacheEntry} */
+  const entry = { path, inFlight };
+  inFlight.promise = Promise.resolve(
+    mb.fetchPluginData(
+      "structured",
+      "parsed",
+      { path },
+      controller ? { signal: controller.signal } : undefined,
+    ),
   )
     .then((data) => {
-      if (parsedTreeCacheGeneration === startedGen && parsedTreeCache.get(key) === entry) {
+      inFlight.settled = true;
+      if (!inFlight.invalidated && parsedTreeCache.get(key) === entry) {
         entry.data = data;
-        entry.pending = undefined;
+        entry.inFlight = undefined;
       } else if (parsedTreeCache.get(key) === entry) {
         parsedTreeCache.delete(key);
       }
       return data;
     })
     .catch((err) => {
+      inFlight.settled = true;
       if (parsedTreeCache.get(key) === entry) {
         parsedTreeCache.delete(key);
       }
       throw err;
     });
-  entry.pending = pending;
   touchParsedTreeEntry(key, entry);
-  return pending;
+  return inFlight.attach(signal);
 }
 
 /**
@@ -194,6 +296,12 @@ function scheduleParsedTreeWarmup(path, revision) {
   return null;
 }
 
+if (typeof mb.onInventoryChange === "function") {
+  mb.onInventoryChange((paths) => {
+    clearParsedTreeCache(paths);
+  });
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("metabrowser:file-cache-cleared", (event) => {
     const detail = /** @type {CustomEvent<{path?: string, paths?: string[]}>} */ (event).detail;
@@ -232,9 +340,9 @@ function renderTree(container, ctx) {
       try {
         const key = parsedTreeCacheKey(path, revision);
         const existing = parsedTreeCache.get(key);
-        if (existing?.pending) {
+        if (existing?.inFlight) {
           try {
-            data = await existing.pending;
+            data = await existing.inFlight.attach();
           } catch (err) {
             const errName =
               err && typeof err === "object"
@@ -249,7 +357,12 @@ function renderTree(container, ctx) {
           }
         }
         if (data === undefined) {
-          data = await prefetchParsedTree(path, revision);
+          // Only store a fresh miss in `parsedTreeCache` when the caller supplied a file
+          // revision; unversioned direct mounts (e.g. synthetic fixtures without `mtime_hash`)
+          // fetch cleanly without latching stale payloads across mounts.
+          data = revision
+            ? await prefetchParsedTree(path, revision)
+            : await mb.fetchPluginData("structured", "parsed", { path });
         }
       } catch (err) {
         // The fetch may resolve after the user has navigated away;
@@ -410,23 +523,51 @@ mb.registerView("structured", "table", {
         },
       },
     );
+    let disposed = false;
+    let suspended = false;
+    /** @type {(() => void) | null} */
     let cancelWarmup =
       container.isConnected !== false ? scheduleParsedTreeWarmup(path, revision) : null;
-    if (
-      tableHandle &&
-      typeof tableHandle === "object" &&
-      typeof tableHandle.dispose === "function"
-    ) {
-      const origDispose = tableHandle.dispose.bind(tableHandle);
-      return Object.assign(Object.create(Object.getPrototypeOf(tableHandle)), tableHandle, {
-        dispose() {
-          cancelWarmup?.();
-          cancelWarmup = null;
-          return origDispose();
-        },
-      });
+
+    function stopWarmup() {
+      cancelWarmup?.();
+      cancelWarmup = null;
     }
-    return tableHandle;
+
+    return Object.freeze({
+      ready: tableHandle?.ready,
+      suspend() {
+        if (disposed || suspended) {
+          return;
+        }
+        suspended = true;
+        stopWarmup();
+        tableHandle?.suspend?.();
+      },
+      resume() {
+        if (disposed || !suspended) {
+          return;
+        }
+        suspended = false;
+        tableHandle?.resume?.();
+        if (
+          container.isConnected !== false &&
+          !cancelWarmup &&
+          peekParsedTreeCache(path, revision) === undefined
+        ) {
+          cancelWarmup = scheduleParsedTreeWarmup(path, revision);
+        }
+      },
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        suspended = false;
+        stopWarmup();
+        tableHandle?.dispose?.();
+      },
+    });
   },
 });
 
