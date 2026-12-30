@@ -320,7 +320,9 @@ unified ownership machine**, not two competing ones:
     `null`, required for source-pin, trust-mode, and `savedGitHubData` resets) — and is
     re-entrancy-safe.
 - **Eliminate legacy conflicting ownership hooks:**
-  - Remove `retainedPullPageDispose` in `app.js`.
+  - Remove `retainedPullPageDispose` in `app.js` in Layer 4 once pull/stack surfaces are
+    retained by `MetabrowserSurfaceStore` (kept in Layer 2 so unmanaged PR pages retain
+    their existing handoff until Layer 4).
   - Replace the singleton `pluginViewLifecycle` in `app.js` / `view-composition.js` with
     per-`SurfaceEntry` disposer bags.
   - Key `view-composition.js`’s `installedViews` `WeakMap` by `.preview-surface-host`
@@ -394,18 +396,24 @@ suspended surfaces, suspended PR/Stack sub-tab panels, and `H99a` hidden view-ta
 all share **one** in-flow CSS primitive:
 
 - **Active surface host (`.preview-surface-host[data-surface-state="active"]`):**
-  `display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; min-width: 0;`
-  (preserves `position: sticky` headers/TOC over tall content AND satisfies
-  `height: 100%` children such as `.preview-empty` and Treemap).
+  `display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; min-width: 0;`
+  (constrains pane-bounded flex children such as `.table-view-host`, `.preview-empty`,
+  and Treemap to the `#preview-pane` height while keeping `position: sticky` headers and
+  TOC pinned to `#preview-pane`).
 - **Suspended Tier 1 host / panel (`[data-surface-state="suspended"]`,
-  `[data-subtab-state="suspended"]`, `.view-tab-panel-hidden`):**
-  `content-visibility: hidden; flex: 0 0 0; min-height: 0; overflow: hidden; margin: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none;`
-  plus `inert = true` and `aria-hidden = "true"`. Because CSS Containment L2’s
-  `content-visibility: hidden` applies `contain: size layout style paint`, the suspended
-  host collapses cleanly to `0 px` block height **in-flow** with zero `position` flip
-  and identical inline container width, contributing `0 px` to
-  `#preview-pane.scrollHeight`. Under `@media print`, suspended and staged hosts add
-  `display: none !important`.
+  `[data-subtab-state="suspended"]`):**
+  `content-visibility: hidden; flex: 0 0 0; min-height: 0; overflow: hidden; margin-block: 0; padding-block: 0; border-block-width: 0; pointer-events: none;`
+  plus `inert = true` and `aria-hidden = "true"`. Omitting inherited
+  `visibility: hidden` avoids an O(N) descendant style recalc on every switch, and
+  keeping inline padding untouched preserves `NGLayoutResult` inline width.
+  Because CSS Containment L2’s `content-visibility: hidden` applies
+  `contain: size layout style paint`, the suspended host collapses cleanly to `0 px`
+  block height **in-flow** with zero `position` flip and identical inline container
+  width, contributing `0 px` to `#preview-pane.scrollHeight`. Hidden view-tab panels
+  (`.view-tab-panel-hidden` on `[data-tab-content]`) use `display: none` so no selector
+  naming `[data-tab-content]` introduces a fixed-position containing block under
+  `tests/test_preview_frame_contract.py`. Under `@media print`, suspended and staged
+  hosts add `display: none !important`.
 - **Entry-gate micro-benchmark before locking Tier 1 / `H99a` / `H100` CSS:** Before
   merging Layer 2, measure Tier 1 (`content-visibility: hidden` in-flow) vs Tier 2
   (detached) and `H99a` vs `display: none` in both Chrome and macOS 26 `WKWebView`
@@ -544,19 +552,19 @@ Inside `pull-page.js` and `stack-page.js` (built on Layer 3’s proven
 
 - **`H100` (In-place staging without scrolled `scrollHeight` jump):** Stage a new
   preview inside its `.preview-surface-host` with `data-surface-state="staged"` using an
-  isolated sizing/visibility strategy measured in Chrome and WebKit (comparing in-flow
-  `height: 0; overflow: hidden; opacity: 0` vs overlay staging when `scrollTop === 0`,
-  and proving in Chrome DevTools / `transitions.mjs` that commit genuinely eliminates
-  the second layout pass without jumping `scrollHeight` or the scrollbar thumb while
-  `scrollTop > 0`). If in-place staging cannot beat offscreen stage-and-swap cleanly at
-  `scrollTop > 0`, retain the existing `.preview-file-stage` handoff and mount directly
-  into the new `.preview-surface-host`.
-- **`H99a` (Unified suspended view-tab primitive):** Reuse Section 4.1’s single in-flow
-  suspended-panel CSS primitive, `isHiddenInTree` predicate, and
-  `MetabrowserSurfaceStore` composite budget rather than a separate `position: absolute`
-  rule or ad-hoc node cap.
-  Verify empirically in Chrome + `WKWebView` that `H99a` beats `display: none` on
-  `views.*.revisit` before keeping it.
+  out-of-flow zero-height staging box
+  (`position: absolute; inset-block-start: 0; inset-inline: 0; height: 0; overflow: hidden; pointer-events: none;`)
+  paired with `.preview-file-stage` during mount so staging never jumps
+  `#preview-pane.scrollHeight` or the scrollbar thumb while `scrollTop > 0`, and commits
+  in place into the new `.preview-surface-host`.
+- **`H99a` (Suspended view-tab panels):** Keep mounted sibling view-tab panels inside
+  the active `.preview-surface-host` hidden via `.view-tab-panel-hidden`
+  (`display: none`, `inert`, `aria-hidden="true"`, paired with
+  `handle.suspend()`/`resume()` on tab switches and `isHiddenInTree` in shared
+  observers) rather than tearing them down on every tab switch.
+  This avoids adding `content-visibility` to `[data-tab-content]` (which
+  `tests/test_preview_frame_contract.py` prohibits for KPress fixed-drawer pinning)
+  while preserving mounted view DOM and state across tab switches.
 - **`H105` (Isolated optional Layer 5, strict zero-fetch allowlist):** Move `H105` out
   of Layer 2 into its own optional, independently measured Layer 5. Restrict
   pre-mounting to an **explicit allowlist of zero-fetch, non-canvas, non-iframe,
