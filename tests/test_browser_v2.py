@@ -778,9 +778,10 @@ def test_browser_perf_reports_large_file_render_phases() -> None:
     """Large-file diagnosis needs separate client timings for body parse,
     HTML generation/mounting, and syntax highlighting. The renderer-side
     perf labels migrated with the renderers into per-plugin index.js
-    files; the shell-level timings still live in app.js.
+    files; the shell-level timings live in app.js and view-composition.js.
     """
     app_js = proc_browser.STATIC_DIR.joinpath("app.js").read_text()
+    view_composition_js = proc_browser.STATIC_DIR.joinpath("view-composition.js").read_text()
     perf_js = proc_browser.STATIC_DIR.joinpath("perf.js").read_text()
     text_plugin = (
         proc_browser.STATIC_DIR.parent / "builtin_plugins" / "text" / "index.js"
@@ -792,8 +793,8 @@ def test_browser_perf_reports_large_file_render_phases() -> None:
     assert "renderFile:mount" in app_js
     assert "fileNavigation:activeView" in app_js
     assert "fileNavigation:paintReady" in app_js
-    assert "highlightCode" in app_js
-    assert "no-highlight" in app_js
+    assert "highlightCode" in view_composition_js
+    assert "no-highlight" in view_composition_js
     assert "loadMoreCurrentText" in app_js
     assert "TEXT_PREVIEW_CHUNK_BYTES" in app_js
     assert "filePerfMeta" in app_js

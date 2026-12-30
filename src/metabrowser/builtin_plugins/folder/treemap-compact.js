@@ -61,7 +61,7 @@ function treemapFolderOf(cell) {
  * @param {TreemapPalette} palette
  * @param {FolderRollupControls} rollupControls
  * @param {{signal?: AbortSignal, hover?: import("./distribution-hover.js").DistributionHover}} options
- * @returns {{dispose: () => void, follow: (snapshot: Record<string, any> | null) => void, refresh: () => Promise<void>}}
+ * @returns {{dispose: () => void, suspend: () => void, resume: () => void, follow: (snapshot: Record<string, any> | null) => void, refresh: () => Promise<void>}}
  *   `follow` takes each answer the section's breakdown gets (null when its
  *   request failed with nothing to show), and `refresh` reads the map again
  *   once its watch has started.
@@ -70,6 +70,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const path = context.path || "";
   let state = rollupControls.get();
   let disposed = false;
+  let suspended = false;
+  let needsRedrawOnResume = false;
   /** The breakdown's last answer; undefined until it has one. */
   /** @type {Record<string, any> | null | undefined} */
   let section;
@@ -122,7 +124,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     watch = mb.watchRollup(
       path,
       {
-        active: () => mb.viewState.isActive(activeContainer),
+        active: () => !suspended && mb.viewState.isActive(activeContainer),
         ...treemapRollupQuery(),
         encoding: "compact",
         /** @param {unknown} error */
@@ -173,6 +175,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     if (disposed) {
       return;
     }
+    if (suspended) {
+      needsRedrawOnResume = true;
+      return;
+    }
     const presentation = sectionPresentation();
     if (presentation === "hidden") {
       container.hidden = true;
@@ -205,11 +211,15 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const unsubscribeControls = rollupControls.subscribe((next) => {
     if (next.metric !== state.metric || next.includeIgnored !== state.includeIgnored) {
       state = next;
-      relayout();
+      if (suspended) {
+        needsRedrawOnResume = true;
+      } else {
+        relayout();
+      }
     }
   });
   const unsubscribeActive = mb.viewState.subscribeActive(activeContainer, (active) => {
-    if (active && watch?.stale()) {
+    if (active && !suspended && watch?.stale()) {
       void watch.refresh();
     }
   });
@@ -217,6 +227,9 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const resizeObserver =
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
+          if (suspended) {
+            return;
+          }
           const width = viewport.clientWidth;
           if (width !== lastWidth) {
             lastWidth = width;
@@ -229,11 +242,41 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const abort = () => dispose();
   options.signal?.addEventListener("abort", abort, { once: true });
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    resizeObserver?.disconnect();
+    backgroundLayout?.cancel();
+    map.suspend();
+    mb.tooltip.hide(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    resizeObserver?.observe(viewport);
+    const mapNeedsRedraw = map.resume({ redraw: false });
+    const widthChanged = viewport.clientWidth !== lastWidth;
+    const shouldRelayout = needsRedrawOnResume || mapNeedsRedraw || widthChanged;
+    needsRedrawOnResume = false;
+    if (shouldRelayout) {
+      relayout();
+    }
+    if (mb.viewState.isActive(activeContainer) && watch?.stale()) {
+      void watch.refresh();
+    }
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     options.signal?.removeEventListener("abort", abort);
     resizeObserver?.disconnect();
     watch?.dispose();
@@ -245,6 +288,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   }
   return Object.freeze({
     dispose,
+    suspend,
+    resume,
     /** @param {Record<string, any> | null} snapshot */
     follow(snapshot) {
       if (

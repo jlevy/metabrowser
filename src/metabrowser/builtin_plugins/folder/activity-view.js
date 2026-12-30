@@ -1062,7 +1062,7 @@ function ensureFeedObjectViews(mb) {
  *   useUtcDaySections?: boolean,
  *   initialWindow?: import("./activity-model.js").ActivityWindow,
  * }} [options]
- * @returns {Promise<Readonly<{ready: Promise<void>, refresh: () => Promise<boolean>, dispose: () => void}>>}
+ * @returns {Promise<Readonly<{ready: Promise<void>, refresh: () => Promise<boolean>, suspend: () => void, resume: () => void, dispose: () => void}>>}
  */
 export async function renderActivityView(container, _ctx, mb, options = {}) {
   const doc = container.ownerDocument ?? document;
@@ -2641,10 +2641,33 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       ? mb.viewState.subscribeActive(container, handleActiveChange)
       : () => {};
 
+  let suspended = false;
+  let pinChangedWhileSuspended = false;
+
+  function isHostSuspendedOrDetached() {
+    if (suspended || container.isConnected === false) {
+      return true;
+    }
+    if (typeof container.closest === "function") {
+      try {
+        if (
+          container.closest(
+            '[data-surface-state="suspended"], [data-surface-state="staged"], [inert]',
+          ) !== null
+        ) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support complex closest() selectors.
+      }
+    }
+    return false;
+  }
+
   // ── Live fragment handoff & pin-changed listener ──────────────────────
   /** @param {Event} event */
   const onNavigationFragment = (event) => {
-    if (disposed) {
+    if (disposed || isHostSuspendedOrDetached()) {
       return;
     }
     const detail = /** @type {CustomEvent<{target?: {path?: string, fragment?: string}}>} */ (event)
@@ -2664,6 +2687,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     }
   };
   const onPinChanged = () => {
+    if (disposed) {
+      return;
+    }
+    if (isHostSuspendedOrDetached()) {
+      pinChangedWhileSuspended = true;
+      return;
+    }
     pinChangedEventSeen = true;
     repaint();
   };
@@ -2758,6 +2788,27 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     mb.tooltip?.hide?.(container);
   }
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    mb.tooltip?.hide?.(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    if (pinChangedWhileSuspended) {
+      pinChangedWhileSuspended = false;
+      pinChangedEventSeen = true;
+      repaint();
+    }
+    paginationSentinel.sync();
+  }
+
   return Object.freeze({
     ready,
     async refresh() {
@@ -2787,6 +2838,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       }
       return true;
     },
+    suspend,
+    resume,
     dispose,
   });
 }

@@ -432,17 +432,90 @@
     };
   }
 
+  /**
+   * Wire the shell's issue page host from a narrow set of shell callbacks so `app.js`
+   * pays zero eager startup bytes for issue-route plumbing.
+   *
+   * @param {{
+   *   sdk: MetabrowserPublicSdk,
+   *   isCurrent(claim: number): boolean,
+   *   claim(): number,
+   *   renderHtml(html: string, claim: number): unknown,
+   *   renderNode(node: HTMLElement, claim: number): unknown,
+   *   beginNavigation(claim: number): boolean,
+   *   endNavigation(claim: number): void,
+   *   stageNode(node: HTMLElement, claim: number): (() => void) | null,
+   *   showLoadFailure(claim: number, what: string): void,
+   *   onNavigate(mode: "push" | "replace", href: string): void,
+   * }} shell
+   */
+  function createShellHost(shell) {
+    const mountView = createViewMount(shell);
+    return createIssuePageHost({
+      claim: shell.claim,
+      isCurrent: shell.isCurrent,
+      mount: (claim, route, open) => mountView(claim, "issue", { number: route.number, open }),
+      mountList: (claim) => mountView(claim, "issue-list", {}),
+      pathname: () => window.location.pathname,
+      pushHref: (href) => shell.onNavigate("push", href),
+      replaceHref: (href) => shell.onNavigate("replace", href),
+    });
+  }
+
+  /**
+   * Open an issue selected from Quick Search, revealing its row again if already shown.
+   *
+   * @param {number} number
+   * @param {ReturnType<typeof createIssuePageHost>} host
+   * @param {{ isStillCurrent: () => boolean, remember: () => void, revealAgain: () => void }} deps
+   */
+  async function openQuickSearch(number, host, deps) {
+    if (!deps.isStillCurrent()) {
+      return { status: "cancelled" };
+    }
+    deps.remember();
+    const naming = () => parseIssue(window.location.pathname)?.number ?? null;
+    const shown = naming() === number;
+    const outcome = await host.open({ number });
+    if (outcome.status === "opened" && shown && naming() === number) {
+      deps.revealAgain();
+    }
+    return outcome.status === "opened"
+      ? { ...outcome, focusTarget: document.getElementById("preview-pane") }
+      : outcome;
+  }
+
+  /**
+   * Show the issue detail page or issues list for *pathname* on *host*.
+   *
+   * @param {string} pathname
+   * @param {ReturnType<typeof createIssuePageHost>} host
+   */
+  function applyRoute(pathname, host) {
+    const issueRoute = parseIssue(pathname);
+    if (issueRoute) {
+      return host.show(issueRoute);
+    }
+    if (pathname === ISSUES_PATH) {
+      return host.showList();
+    }
+    return { status: "cancelled" };
+  }
+
   window.MetabrowserIssueRoute = Object.freeze({
     attachedHost: () => attached,
     onPageChange(listener) {
       pageListeners.add(listener);
       return () => pageListeners.delete(listener);
     },
+    applyRoute,
     createIssuePageHost,
+    createShellHost,
     createViewMount,
     issueHistoryAction,
     issueHref,
     issuesHref,
+    openQuickSearch,
     parseIssue,
     parseIssues,
   });

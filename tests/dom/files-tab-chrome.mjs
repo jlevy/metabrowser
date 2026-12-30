@@ -283,7 +283,10 @@ const TIP_REPAINTS = `(async () => {
   await until(tipShown, 5000);
   const up = tipShown();
   let drawn = 0;
-  const totalsRoot = document.querySelector(".folder-totals");
+  const totalsRoot =
+    document.querySelector(
+      '#preview-pane > .preview-surface-host[data-surface-state="active"] .folder-totals',
+    ) ?? document.querySelector(".folder-totals");
   const observer = new MutationObserver((records) => {
     drawn += records.length;
   });

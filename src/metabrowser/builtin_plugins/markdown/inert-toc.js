@@ -150,14 +150,14 @@ export function buildInertToc(doc, entries) {
  *   schedule?: (callback: FrameRequestCallback) => number,
  *   windowTarget?: Pick<Window, "addEventListener" | "removeEventListener" | "innerHeight" | "scrollY">,
  * }} [options]
- * @returns {() => void}
+ * @returns {(() => void) & {suspend(): void, resume(): void}}
  */
 export function wireInertToc(article, options = {}) {
   const nav = article.querySelector(".kpress-toc");
   const toggle = article.querySelector(".kpress-toc-toggle");
   const backdrop = article.querySelector(".kpress-toc-backdrop");
   if (!nav || !toggle) {
-    return () => {};
+    return Object.assign(() => {}, { suspend() {}, resume() {} });
   }
   const schedule = options.schedule ?? ((callback) => requestAnimationFrame(callback));
   const cancel = options.cancel ?? ((handle) => cancelAnimationFrame(handle));
@@ -265,23 +265,42 @@ export function wireInertToc(article, options = {}) {
   };
 
   let frame = 0;
-  on(
-    scroller,
-    "scroll",
-    () => {
-      if (!frame) {
-        frame = schedule(() => {
-          frame = 0;
+  let disposed = false;
+  let suspended = false;
+  const scrollOptions = { passive: true };
+  const onScroll = () => {
+    if (!frame) {
+      frame = schedule(() => {
+        frame = 0;
+        if (!disposed && !suspended) {
           update();
-        });
-      }
-    },
-    { passive: true },
-  );
+        }
+      });
+    }
+  };
+  const attachScroll = () => {
+    scroller.addEventListener("scroll", onScroll, scrollOptions);
+    if (!drawerResize) {
+      windowTarget.addEventListener("resize", closeDockedDrawer);
+    }
+  };
+  const detachScroll = () => {
+    scroller.removeEventListener(
+      "scroll",
+      onScroll,
+      /** @type {EventListenerOptions} */ (scrollOptions),
+    );
+    if (!drawerResize) {
+      windowTarget.removeEventListener("resize", closeDockedDrawer);
+    }
+    drawerResize?.disconnect();
+    if (frame) {
+      cancel(frame);
+      frame = 0;
+    }
+  };
+  attachScroll();
   on(toggle, "click", () => setExpanded(toggle.getAttribute("aria-expanded") !== "true"));
-  if (!drawerResize) {
-    on(windowTarget, "resize", closeDockedDrawer);
-  }
   if (backdrop) {
     on(backdrop, "click", () => setExpanded(false));
   }
@@ -305,15 +324,33 @@ export function wireInertToc(article, options = {}) {
   }
   nav.setAttribute("data-kpress-toc-bound", "true");
   update();
-  return () => {
-    drawerResize?.disconnect();
+  const suspend = () => {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    setExpanded(false);
+    detachScroll();
+  };
+  const resume = () => {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    attachScroll();
+    update();
+  };
+  const dispose = () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    suspended = false;
+    detachScroll();
     for (const cleanup of cleanups) {
       cleanup();
     }
-    if (frame) {
-      cancel(frame);
-      frame = 0;
-    }
     nav.removeAttribute("data-kpress-toc-bound");
   };
+  return Object.assign(dispose, { suspend, resume });
 }

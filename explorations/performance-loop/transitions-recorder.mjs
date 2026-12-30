@@ -26,29 +26,40 @@ export { sleep };
 // same row and its steps count, and a different path is a replacement, not a movement.
 // A `scroller` region is measured in that scroll container's content coordinates, so
 // scrolling it is not movement, as Layout Instability does not count scrolling either.
+const ACTIVE_HOST = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
+
 export const REGIONS = {
   navTabs: { selector: ".nav-tab-bar", track: ["x", "y", "w", "h"] },
   filterBar: { selector: "#nav-filter-bar", track: ["x", "y", "w", "h"] },
   treeContent: { selector: "#tree-content", track: ["x", "y", "w"] },
   previewPane: { selector: "#preview-pane", track: ["x", "y", "w", "h"] },
   fileHeader: {
-    selector: "#preview-pane > .file-header, #preview-pane > .folder-header",
+    selector: `${ACTIVE_HOST} > .file-header, ${ACTIVE_HOST} > .folder-header, #preview-pane > .file-header, #preview-pane > .folder-header`,
     track: ["x", "y", "w"],
   },
-  viewTabs: { selector: "#preview-pane > .tab-bar", track: ["x", "y", "w"] },
-  activeView: { selector: '#preview-pane > [data-active-view="true"]', track: ["x", "y", "w"] },
+  viewTabs: {
+    selector: `${ACTIVE_HOST} > .tab-bar, #preview-pane > .tab-bar`,
+    track: ["x", "y", "w"],
+  },
+  activeView: {
+    selector: `${ACTIVE_HOST} > [data-active-view="true"], #preview-pane > [data-active-view="true"]`,
+    track: ["x", "y", "w"],
+  },
   commitSummary: {
-    selector: "#preview-pane .git-commit-view > .git-commit-summary",
+    selector: `${ACTIVE_HOST} .git-commit-view > .git-commit-summary, #preview-pane > :not(.preview-surface-host) .git-commit-view > .git-commit-summary, #preview-pane > .git-commit-view > .git-commit-summary`,
     track: ["x", "y", "w"],
   },
   prHeader: {
-    selector: "#preview-pane > .pull-request-host > .github-pull-header",
+    selector: `${ACTIVE_HOST} > .pull-request-host > .github-pull-header, #preview-pane > .pull-request-host > .github-pull-header`,
     track: ["x", "y", "w"],
   },
-  prTabs: { selector: "#preview-pane > .pull-request-host .tab-bar", track: ["x", "y", "w"] },
+  prTabs: {
+    selector: `${ACTIVE_HOST} > .pull-request-host .tab-bar, #preview-pane > .pull-request-host .tab-bar`,
+    track: ["x", "y", "w"],
+  },
   // Changes is full width and Conversation a reading column, so only its top counts.
   prBody: {
-    selector: "#preview-pane > .pull-request-host > .github-pull-body",
+    selector: `${ACTIVE_HOST} > .pull-request-host > .github-pull-body, #preview-pane > .pull-request-host > .github-pull-body`,
     track: ["y"],
   },
   // The selected tree row, and the corpus's root folder below `src`, which every reveal
@@ -750,6 +761,10 @@ function recorderMain(config) {
     placeholders(root).some((item) => !ignored || !item.matches(ignored));
   R.rendered = (el) => !!el && rendered(el);
 
+  const activePreviewRoot = (pane) =>
+    pane?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') || pane;
+  R.activePreviewRoot = activePreviewRoot;
+
   // What the reader can see in the preview pane this frame. Letters: U useful content,
   // E a prompt (`.preview-empty` or `[data-preview-empty]`), P a visible placeholder, p a
   // mounted placeholder still inside its reveal delay, b the pending modifier, N a visible
@@ -763,11 +778,15 @@ function recorderMain(config) {
     if (!rendered(pane)) {
       return "H";
     }
-    const active = pane.querySelector(':scope > [data-active-view="true"]');
+    const root = activePreviewRoot(pane);
+    const active = root.querySelector(':scope > [data-active-view="true"]');
     const roots = active
       ? [active]
-      : [...pane.children].filter(
-          (c) => !c.classList.contains("preview-file-stage") && !c.classList.contains("sr-only"),
+      : [...root.children].filter(
+          (c) =>
+            !c.classList.contains("preview-file-stage") &&
+            !c.classList.contains("sr-only") &&
+            !(c.classList.contains("preview-surface-host") && c.dataset.surfaceState !== "active"),
         );
     let useful = false;
     let empty = false;
@@ -2296,7 +2315,9 @@ export function driver(browser) {
       await evaluate(`(() => {
         const R = window.__tr;
         const pane = document.getElementById("preview-pane");
-        for (const c of pane ? pane.children : []) { c.dataset.trMark = "1"; }
+        const root = R.activePreviewRoot(pane);
+        R.trMarked = [];
+        for (const c of root ? root.children : []) { c.dataset.trMark = "1"; R.trMarked.push(c); }
         R.frames.length = 0; R.regionLog.length = 0; R.muts.length = 0; R.navMuts.length = 0;
         R.shifts.length = 0; R.longtasks.length = 0; R.loafs.length = 0; R.events.length = 0;
         R.inputs.length = 0; R.alerts.length = 0; R.hiddenFrames = 0; R.frameCount = 0;
@@ -2348,7 +2369,10 @@ export function driver(browser) {
     const raw = await evaluate(`(() => {
       const R = window.__tr;
       const pane = document.getElementById("preview-pane");
-      const kept = !!(pane && pane.querySelector(":scope > [data-tr-mark]"));
+      const root = R.activePreviewRoot(pane);
+      const kept = !!(root && root.querySelector(":scope > [data-tr-mark]"));
+      for (const c of R.trMarked || []) { delete c.dataset.trMark; }
+      R.trMarked = [];
       for (const c of document.querySelectorAll("[data-tr-mark]")) { delete c.dataset.trMark; }
       let spans = [];
       try {

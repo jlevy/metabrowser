@@ -250,6 +250,14 @@ type MetabrowserViewRenderHandle = {
   ready?: Promise<void>;
   /** Reread a mounted view in place. Return false when a new mount is needed. */
   refresh?: (context: MetabrowserRenderContext) => boolean | Promise<boolean>;
+  /** Pause observers/timers/canvases while the surface is retained off-screen. */
+  suspend?: () => void;
+  /** Restore observers/timers/canvases when the retained surface returns. */
+  resume?: () => void;
+  /** Repo-relative embedded asset/transclusion paths that force re-render when edited. */
+  dependentPaths?: ReadonlySet<string>;
+  /** True when the rendered DOM holds document-global IDs and should demote to Tier 2. */
+  preferDetached?: boolean;
 };
 
 type MetabrowserViewSpec = {
@@ -375,14 +383,152 @@ type MetabrowserViewLifecycleStage = Readonly<{
 
 type MetabrowserViewCompositionRuntime = Readonly<{
   FACE_WAIT_MS: number;
+  /** Begin staging a file/folder preview inside a `.preview-surface-host`. */
+  beginFileStage(options: {
+    preview: HTMLElement;
+    store: MetabrowserSurfaceStore | null;
+    path: string;
+    kind: string;
+    claim: number;
+    activeFiles: { has(key: string): boolean };
+  }): {
+    stage: HTMLElement;
+    afterMarkup(initialViewId: string | null): void;
+    liveDisposers(): Array<() => void>;
+    cleanup(): void;
+    commit(options: {
+      store: MetabrowserSurfaceStore | null;
+      data: Record<string, unknown>;
+      etag: string | null;
+      isCurrent?: () => boolean;
+      previewPane?: { isCurrent?(claim: number): boolean } | null;
+      onStopFolderHeader: () => void;
+      onStartFolderHeader: (path: string) => void;
+      onClearUnmanaged?: (preview: HTMLElement) => void;
+      onAfterCommit: () => void;
+    }): boolean;
+  };
+  /** Build the file/folder view header HTML and select the initial active view. */
+  buildFileHeader(options: {
+    data: Record<string, unknown>;
+    composition: MetabrowserPreparedViewComposition;
+    refreshingFolder: boolean;
+    activePreviewView: string | undefined;
+    builders: Readonly<MetabrowserViewHeaderBuilders>;
+  }): { html: string; initialActiveView: MetabrowserViewDescriptor | null };
   /** Give every view tab under `root` its click. */
   bindTabs(root: ParentNode): void;
+  /** Collect retention metadata from every mounted view handle inside `host`. */
+  collectSurfaceMeta(host: HTMLElement): {
+    dependentPaths: Set<string>;
+    preferDetached: boolean;
+  };
+  /** Commit a staged file/folder surface host into the surface store or pending bootstrap slot. */
+  commitFileSurface(options: {
+    preview: HTMLElement;
+    stage: HTMLElement;
+    surfaceStage: SurfaceStage | null;
+    store: MetabrowserSurfaceStore | null;
+    key: string;
+    kind: string;
+    path: string;
+    claim: number;
+    data: Record<string, unknown>;
+    etag: string | null;
+    retainable: boolean;
+    disposersRef: { current: Array<() => void> };
+    isCurrent?: () => boolean;
+    previewPane?: { isCurrent?(claim: number): boolean } | null;
+    onStopFolderHeader: () => void;
+    onStartFolderHeader: (path: string) => void;
+    onClearUnmanaged?: (preview: HTMLElement) => void;
+    onAfterCommit: () => void;
+  }): boolean;
+  /** Create an inert, connected staging layer inside `preview`. */
+  createStage(preview: HTMLElement, options?: { surfaceHost?: boolean; key?: string }): HTMLElement;
+  /** Dispose any pre-store pending surface record cleanly. */
+  disposePendingSurface(onError?: (error: unknown) => void): void;
+  /** Build fallback markup when a file envelope has no views. */
+  emptyViewsHtml(
+    data: Record<string, unknown>,
+    formatSize: (bytes: number) => string,
+    previewErrorHtml: (summary: string, detail?: unknown) => string,
+  ): string;
+  /** Highlight unhighlighted code blocks under `root` when highlight.js is loaded. */
+  highlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
+  /** True when `el` is `#preview-pane` or its active `.preview-surface-host`. */
+  isActivePreviewHost(el: Element | null | undefined): boolean;
+  /** Prepare a file/folder render context and views, refreshing mounted folders in place when possible. */
+  prepareFileRender(options: {
+    data: Record<string, unknown>;
+    preview: HTMLElement;
+    preferredViewId: string | undefined;
+    refreshMounted: boolean;
+    store: MetabrowserSurfaceStore | null;
+    activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null;
+    measureAsync: <T>(
+      name: string,
+      fn: () => Promise<T>,
+      meta?: Record<string, unknown>,
+    ) => Promise<T>;
+    isCurrent: () => boolean;
+    onCommit?: () => void;
+  }): Promise<
+    | { status: "refreshed" | "cancelled" }
+    | {
+        status: "ready";
+        kind: string;
+        ctx: MetabrowserRenderContext;
+        composition: MetabrowserPreparedViewComposition;
+        refreshingFolder: boolean;
+      }
+  >;
+  /** Update the active surface entry's raw payload byte accounting after an in-place chunk append. */
+  recordChunkGrowth(host: Element | Document | null | undefined, appendedContent: unknown): void;
+  /** Restore active view state and reversible view handles inside `host`. */
+  resume(host: HTMLElement): void;
+  /** Resume a retained file/folder surface and reconcile shell state around it. */
+  resumeRetainedFile(options: Record<string, unknown>): boolean;
+  /** Schedule optional highlight.js pass under `root` after the next browser paint. */
+  scheduleHighlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
   /** Select one tab of a view tab bar; false when the bar lacks it. */
   selectTab(bar: HTMLElement, tabId: string): boolean;
   /** Say which of a host's views is in front, and its print state. */
   setActiveView(host: HTMLElement, viewId: string | null | undefined): void;
+  /** Register a shell hook invoked after a view tab changes on the active preview host. */
+  setOnTabSelected(callback: ((host: HTMLElement, tabId: string) => void) | null): void;
+  /** Show an accessible inline error when loading another text chunk fails. */
+  showTextChunkLoadError(message?: string): void;
   /** The stage of `path` in the pane, while that file holds its first paint. */
   stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
+  /** Subscribe the active folder header summary strip to live `folderContext` updates. */
+  subscribeFolderHeader(options: {
+    path: string;
+    getCurrentPath: () => string | null;
+    activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null;
+    getBuilders: () => Readonly<MetabrowserViewHeaderBuilders>;
+  }): (() => void) | null;
+  /** Pause active view state and reversible view handles inside `host`. */
+  suspend(host: HTMLElement): void;
+  /** True when an in-flight text chunk request still owns the active preview. */
+  textChunkRequestOwnsPreview(options: {
+    cached: unknown;
+    cachedForPath: unknown;
+    claim: number | null;
+    currentPath: string | null;
+    isClaimCurrent: (claim: number) => boolean;
+    path: string;
+  }): boolean;
+  /** Attempt an in-place refresh of a mounted folder host. */
+  tryRefreshFolder(options: {
+    host: HTMLElement | null;
+    views: MetabrowserPreparedViewComposition["views"];
+    ctx: MetabrowserRenderContext;
+    data: Record<string, unknown>;
+    isCurrent: () => boolean;
+    store: MetabrowserSurfaceStore | null;
+    onCommit?: () => void;
+  }): Promise<"refreshed" | "cancelled" | "rebuild">;
   /** Wait, at most FACE_WAIT_MS, for the faces a staged view's text is set in; `null` when they are there. */
   settleFaces(root: Element | null | undefined): Promise<void> | null;
   createLifecycle(options?: { onDisposeError?: (error: unknown) => void }): Readonly<{
@@ -1107,6 +1253,31 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     pageFor(number: number): Handle | null;
     shown(): number | "list" | null;
   }>;
+  applyRoute(
+    pathname: string,
+    host: ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>,
+  ): Promise<{ status: string }> | { status: string };
+  createShellHost(shell: {
+    sdk: MetabrowserSdk;
+    isCurrent(claim: number): boolean;
+    claim(): number;
+    renderHtml(html: string, claim: number): unknown;
+    renderNode(node: HTMLElement, claim: number): unknown;
+    beginNavigation(claim: number): boolean;
+    endNavigation(claim: number): void;
+    stageNode(node: HTMLElement, claim: number): (() => void) | null;
+    showLoadFailure(claim: number, what: string): void;
+    onNavigate(mode: "push" | "replace", href: string): void;
+  }): ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>;
+  openQuickSearch(
+    number: number,
+    host: ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>,
+    deps: {
+      isStillCurrent: () => boolean;
+      remember: () => void;
+      revealAgain: () => void;
+    },
+  ): Promise<{ status: string; focusTarget?: HTMLElement | null }>;
   createViewMount(shell: {
     sdk: MetabrowserSdk;
     isCurrent(claim: number): boolean;
@@ -1421,6 +1592,16 @@ type MetabrowserNavCollapseRuntime = Readonly<{
     pane: HTMLElement;
     reducedMotion?: () => boolean;
   }): MetabrowserNavCollapseController;
+  initResize?(
+    handleId: string,
+    paneSelector: string,
+    minWidth: number,
+    maxWidth: number | null,
+  ): void;
+  mountShell?(deps: {
+    onEarlyClick: (event: MouseEvent) => void;
+    onHide: () => void;
+  }): MetabrowserNavCollapseController | null;
 }>;
 
 /** static/revision-ages.js: the watch on a Git revision's file ages while they are read. */
@@ -6119,6 +6300,10 @@ declare global {
 
   type MetabrowserMainTabsDeps = {
     cancelPreview(): void;
+    /** Suspend the active preview surface on tab switch (preferred over cancelPreview). */
+    suspendPreview?(): void;
+    /** Clear per-tab surface retention pins and evict Home/list surfaces on `goHome()`. */
+    clearSurfacePins?(): void;
     flushPage(): void;
     /** The Files panel came to the front: what waited while it was hidden may run. */
     filesShown(): void;
@@ -6585,6 +6770,262 @@ declare global {
     config: Record<string, unknown>,
   ) => MetabrowserChartInstance;
 
+  type SurfaceMainTabId = "files" | "pulls" | "issues" | "git";
+  type SurfaceKind = string;
+  type SurfaceTier = "active" | "connected-hidden" | "detached";
+
+  type SurfaceWeight = {
+    domNodes: number;
+    rawPayloadBytes: number;
+    backingBytes: number;
+  };
+
+  type SurfaceValidator = {
+    etag?: string | null;
+    trustMode: "active" | "inert";
+    sourceScope: string;
+    themeEpoch: number;
+    fontEpoch: number;
+    headSha?: string | null;
+    recordRevision?: string | null;
+    historyGeneration?: number;
+    dependentPaths?: Set<string>;
+    revalidateFile: boolean;
+    rerenderRequired: boolean;
+  };
+
+  type SurfaceLifecycle = {
+    suspend?: (reason?: string) => void;
+    resume?: (context?: Record<string, unknown>) => void;
+    dispose?: () => void;
+    flush?: () => void;
+    refresh?: (context?: Record<string, unknown>) => unknown;
+  };
+
+  type SurfaceEntry = {
+    key: string;
+    tab: SurfaceMainTabId;
+    kind: SurfaceKind;
+    retainable: boolean;
+    preferDetached: boolean;
+    host: HTMLElement;
+    scrollTop: number;
+    activeViewId: string | null;
+    validator: SurfaceValidator;
+    weight: SurfaceWeight;
+    weightDirty?: boolean;
+    tier: SurfaceTier;
+    disposers: Array<() => void>;
+    lifecycle: SurfaceLifecycle;
+    lifecycleSuspended: boolean;
+    paneAttrs: Record<string, string | null>;
+    previewOwner: string | null;
+    disposed: boolean;
+    lastUsedSeq: number;
+  };
+
+  type SurfaceStage = {
+    readonly key: string;
+    readonly tab: SurfaceMainTabId;
+    readonly kind: SurfaceKind;
+    readonly claim: number;
+    readonly retainable: boolean;
+    preferDetached: boolean;
+    readonly host: HTMLElement;
+    readonly disposers: Array<() => void>;
+    cancelled: boolean;
+    committed: boolean;
+  };
+
+  type PendingSurfaceRecord = {
+    host: HTMLElement;
+    key: string;
+    tab: SurfaceMainTabId;
+    kind: SurfaceKind;
+    claim?: number;
+    retainable?: boolean;
+    preferDetached?: boolean;
+    validator?: Partial<SurfaceValidator>;
+    lifecycle?: SurfaceLifecycle;
+    disposers?: Array<() => void>;
+    activeViewId?: string | null;
+    paneAttrs?: Record<string, string | null>;
+    previewOwner?: string | null;
+    rawPayloadBytes?: number;
+  };
+
+  type SurfaceStoreBudgets = {
+    maxConnectedSurfaces: number;
+    maxConnectedDomNodes: number;
+    maxRetainedSurfaces: number;
+    maxRetainedDomNodes: number;
+    maxRetainedRawBytes: number;
+    maxRetainedBackingBytes: number;
+    maxSingleSurfaceDomNodes: number;
+    maxSingleSurfaceRawBytes: number;
+  };
+
+  type SurfaceStoreStats = Readonly<{
+    activeKey: string | null;
+    stagedKey: string | null;
+    totalSurfaces: number;
+    connectedSurfaces: number;
+    detachedSurfaces: number;
+    connectedDomNodes: number;
+    totalDomNodes: number;
+    totalRawPayloadBytes: number;
+    totalBackingBytes: number;
+    pinnedKeys: Readonly<Record<string, string>>;
+    budgets: Readonly<SurfaceStoreBudgets>;
+  }>;
+
+  type MetabrowserSurfaceStoreOptions = {
+    pane?: HTMLElement | null;
+    previewPane?: Pick<MetabrowserPreviewPaneLifecycle, "isCurrent" | "settle"> & {
+      snapshot?: () => Readonly<{
+        claim: number;
+        owner: string;
+        path: string | null;
+        phase: string;
+      }>;
+    };
+    budgets?: Partial<SurfaceStoreBudgets>;
+    preferDetachedAll?: boolean;
+    onActivated?: (entry: SurfaceEntry) => void;
+    onSyncPane?: () => void;
+    onDisposeError?: (error: unknown) => void;
+    getThemeEpoch?: () => number;
+    getFontEpoch?: () => number;
+    getDocument?: () => Document;
+  };
+
+  type MetabrowserSurfaceStore = Readonly<{
+    adopt(pending: PendingSurfaceRecord): SurfaceEntry | null;
+    acquire(key: string): SurfaceEntry | null;
+    /** Evict any scope/trust-mismatched file surfaces and return the retained entry for `path`. */
+    acquireValidFile(path: string): SurfaceEntry | null;
+    /** True iff `host` is the current uncommitted stage and its claim is still current. */
+    isStageCurrent(host: HTMLElement | null | undefined): boolean;
+    stage(spec: {
+      key: string;
+      tab: SurfaceMainTabId;
+      kind: SurfaceKind;
+      claim: number;
+      retainable?: boolean;
+      preferDetached?: boolean;
+      host?: HTMLElement;
+    }): SurfaceStage;
+    commit(
+      stage: SurfaceStage,
+      meta?: {
+        validator?: Partial<SurfaceValidator>;
+        lifecycle?: SurfaceLifecycle;
+        disposers?: Array<() => void>;
+        activeViewId?: string | null;
+        paneAttrs?: Record<string, string | null>;
+        previewOwner?: string | null;
+        rawPayloadBytes?: number;
+        retainable?: boolean;
+        preferDetached?: boolean;
+      },
+    ): SurfaceEntry | null;
+    cancelStage(stage?: SurfaceStage | null): boolean;
+    resume(
+      key: string,
+      options: {
+        claim: number;
+        restoreScroll?: boolean;
+        suppressScrollRestore?: boolean;
+        scrollTop?: number;
+        routeContext?: Record<string, unknown>;
+        paneAttrs?: Record<string, string | null>;
+        previewOwner?: string | null;
+        settleOutcome?: "content" | false;
+        onBeforeResume?: () => void;
+      },
+    ): SurfaceEntry | null;
+    /** Attempt a clean or 304 retained file/folder resume. */
+    resumeFile(
+      entry: SurfaceEntry | null,
+      options: {
+        mode: "clean" | "304";
+        preview: HTMLElement;
+        claim: number;
+        refreshMounted?: boolean;
+        active: boolean;
+        needsRevalidate?: boolean;
+        cached: boolean;
+        etag: string | null;
+        preferredViewId?: string;
+        hasFragment: boolean;
+        isCurrent: () => boolean;
+        onBeforeResume: () => void;
+        showTab: (tabId: string) => void;
+        onAfterResume?: () => void;
+      },
+    ): boolean;
+    suspendActive(reason?: string): void;
+    markDirty(
+      keyOrPredicate: string | ((entry: SurfaceEntry) => boolean),
+      flags?: { revalidateFile?: boolean; rerenderRequired?: boolean },
+    ): number;
+    /** Mark retained file/folder surfaces affected by `paths` (direct, folder subtree, or dependentPaths). */
+    markFilesDirty(paths: Iterable<string>): number;
+    /** Mark all retained file surfaces (or only folder surfaces) for revalidation and re-render. */
+    markAllFilesDirty(options?: { foldersOnly?: boolean }): number;
+    /** Apply a `metabrowser:file-cache-cleared` event detail to retained file surfaces. */
+    handleCacheCleared(detail: { path?: string; paths?: string[] } | null | undefined): number;
+    evict(keyOrPredicate?: string | ((entry: SurfaceEntry) => boolean)): number;
+    /** Evict a retained file surface by rendered path, or all file surfaces when omitted. */
+    evictFile(path?: string): number;
+    /** Suspend any active surface and mount non-retained content in an unmanaged active host. */
+    mountUnmanaged(pane: HTMLElement, content: HTMLElement | string, reason?: string): HTMLElement;
+    clearPins(): void;
+    /** Clear per-tab pins and evict root/list surfaces for `goHome()`. */
+    clearHomePins(): void;
+    active(): SurfaceEntry | null;
+    stats(): SurfaceStoreStats;
+    disposeAll(): void;
+    handlePageHide(persisted: boolean): void;
+    handlePageShow(persisted: boolean): void;
+    updateActivePaneAttrs(
+      paneAttrs: Record<string, string | null>,
+      activeViewId?: string | null,
+    ): void;
+    /** Update metadata on an active, suspended, or staged entry identified by `host`. */
+    updateEntryMeta(
+      host: HTMLElement | null | undefined,
+      meta: {
+        preferDetached?: boolean;
+        dependentPaths?: Iterable<string>;
+        rawPayloadBytes?: number;
+        deltaRawPayloadBytes?: number;
+      },
+    ): boolean;
+    reconfigure(options: Partial<MetabrowserSurfaceStoreOptions>): void;
+  }>;
+
+  type MetabrowserSurfaceStoreRuntime = Readonly<{
+    DEFAULT_BUDGETS: Readonly<SurfaceStoreBudgets>;
+    PREFER_DETACHED_KINDS: ReadonlySet<string>;
+    RETAINABLE_FILE_KINDS: ReadonlySet<string>;
+    create(options?: MetabrowserSurfaceStoreOptions): MetabrowserSurfaceStore;
+    shell(options?: MetabrowserSurfaceStoreOptions): MetabrowserSurfaceStore;
+    activePreviewRoot(pane: HTMLElement | null | undefined): HTMLElement | null;
+    clearUnmanagedHosts(pane: HTMLElement | null): void;
+    currentTrustMode(): "active" | "inert";
+    fileSurfaceKey(path: string): string;
+    fileSurfaceScope(): string;
+    isActivePreviewHost(el: Element | null | undefined): boolean;
+    isRetainableFile(
+      kind: string,
+      path?: string,
+      activeFiles?: { has(key: string): boolean } | null,
+    ): boolean;
+    isRetainedDetached(el: Element | null | undefined): boolean;
+    measureWeight(host: Element | null | undefined, rawPayloadBytes?: number): SurfaceWeight;
+  }>;
+
   interface Element {
     _metabrowserMount?: (() => void) | null;
   }
@@ -6593,7 +7034,12 @@ declare global {
     MetabrowserPageLabels?: Readonly<{
       addressChanged(): void;
       prepareHistoryTransition?(direction: "back" | "forward"): void;
+      surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;
+    MetabrowserSurfaceStore?: MetabrowserSurfaceStoreRuntime;
+    __metabrowserPendingSurface?: PendingSurfaceRecord | null;
+    __metabrowserFontEpoch?: number;
+    __metabrowserThemeEpoch?: number;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
 

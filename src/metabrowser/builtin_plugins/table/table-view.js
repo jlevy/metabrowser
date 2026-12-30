@@ -243,6 +243,8 @@ const CELL_PAD_PX = 20;
  * @typedef {{
  *   ready: Promise<void>,
  *   dispose(): void,
+ *   suspend(): void,
+ *   resume(): void,
  *   state(): TableState,
  *   refresh(options?: {generation?: string}): Promise<void>,
  * }} TableHandle
@@ -280,6 +282,12 @@ export function mountTable(container, ctx, host = {}) {
   const path = ctx.path;
   const abort = new AbortController();
   let disposed = false;
+  let suspended = false;
+  let suspendedScrollTop = 0;
+  let lastSuspendedWidth = -1;
+  let layoutDirtyWhileSuspended = false;
+  let lastObservedWidth = -1;
+  let lastObservedHeight = -1;
 
   // ── State ────────────────────────────────────────────────────
   /** @type {TableState} */
@@ -840,9 +848,9 @@ export function mountTable(container, ctx, host = {}) {
     scheduleLive();
   }
 
-  /** Whether the page is hidden, when nothing reads a refresh. */
+  /** Whether the page or retained surface is hidden, when nothing reads a refresh. */
   function pageHidden() {
-    return doc.visibilityState === "hidden";
+    return suspended || doc.visibilityState === "hidden";
   }
 
   function scheduleLive() {
@@ -1112,6 +1120,9 @@ export function mountTable(container, ctx, host = {}) {
     if (!page) {
       return;
     }
+    if (suspended) {
+      layoutDirtyWhileSuspended = true;
+    }
     // A place held for the last answer is not this one's; restorePlace holds this one's.
     releasePlace();
     // A header control the keyboard was on (a sort just pressed) keeps the keyboard there.
@@ -1250,13 +1261,16 @@ export function mountTable(container, ctx, host = {}) {
    * @param {boolean} [force]
    */
   function refit(force = false) {
+    const available = scroller.clientWidth || 0;
+    lastObservedWidth = available;
+    lastObservedHeight = scroller.clientHeight || 0;
     const next = fitColumns({
       columns,
       widths: Object.fromEntries(columns.map((name) => [name, columnPx(name)])),
       chPx: 1,
       fixedPx: positionPx() + measureCh().action,
       padPx: 0,
-      available: scroller.clientWidth || 0,
+      available,
       chosen: state.cols !== null,
     });
     const changed =
@@ -3219,8 +3233,19 @@ export function mountTable(container, ctx, host = {}) {
   let resize = null;
   if (typeof ResizeObserver === "function") {
     resize = new ResizeObserver(() => {
-      if (page && rows.length) {
+      if (suspended || !page || !rows.length) {
+        return;
+      }
+      const width = scroller.clientWidth || 0;
+      const height = scroller.clientHeight || 0;
+      if (width !== lastObservedWidth) {
+        lastObservedWidth = width;
+        lastObservedHeight = height;
         refit(false);
+        scheduleWindow();
+        applyPlace();
+      } else if (height !== lastObservedHeight) {
+        lastObservedHeight = height;
         scheduleWindow();
         applyPlace();
       }
@@ -3288,6 +3313,85 @@ export function mountTable(container, ctx, host = {}) {
   return {
     ready,
     state: () => state,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      // Save scroll and container width in closure state; never call flushPlace() here
+      // because navigation has already pushed the incoming URL onto history.state.
+      suspendedScrollTop = scroller.scrollTop;
+      lastSuspendedWidth = scroller.clientWidth || 0;
+      cancelPlace();
+      if (placeFrame) {
+        win.cancelAnimationFrame(placeFrame);
+        placeFrame = 0;
+      }
+      if (searchTimer) {
+        win.clearTimeout(searchTimer);
+        searchTimer = 0;
+      }
+      if (liveTimer) {
+        win.clearTimeout(liveTimer);
+        liveTimer = 0;
+        hiddenHeld = true;
+      }
+      if (flashTimer) {
+        win.clearTimeout(flashTimer);
+        flashTimer = 0;
+        flashing = new Set();
+      }
+      hideCard();
+      sdk.tooltip?.hide(root);
+      closeMenu(false);
+      if (frame) {
+        win.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      resize?.disconnect();
+      scroller.removeEventListener("scroll", onScroll);
+      win.removeEventListener("popstate", onPopState);
+      win.removeEventListener("beforeprint", onBeforePrint);
+      win.removeEventListener("afterprint", onAfterPrint);
+      doc.removeEventListener?.("visibilitychange", onVisibility);
+      win.removeEventListener("pagehide", onPageHide);
+      win.removeEventListener("visibilitychange", onVisibilityChange);
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      const scrollMoved = Math.abs(scroller.scrollTop - suspendedScrollTop) >= 1;
+      if (scrollMoved) {
+        scroller.scrollTop = suspendedScrollTop;
+      }
+      const currentWidth = scroller.clientWidth || 0;
+      const widthChanged = lastSuspendedWidth >= 0 && currentWidth !== lastSuspendedWidth;
+      const needsLayout = layoutDirtyWhileSuspended || widthChanged;
+      layoutDirtyWhileSuspended = false;
+      lastObservedWidth = currentWidth;
+      lastObservedHeight = scroller.clientHeight || 0;
+      resize?.observe(scroller);
+      scroller.addEventListener("scroll", onScroll, { passive: true });
+      win.addEventListener("popstate", onPopState);
+      win.addEventListener("beforeprint", onBeforePrint);
+      win.addEventListener("afterprint", onAfterPrint);
+      doc.addEventListener?.("visibilitychange", onVisibility);
+      win.addEventListener("pagehide", onPageHide);
+      win.addEventListener("visibilitychange", onVisibilityChange);
+      if (page && rows.length) {
+        if (needsLayout) {
+          refit(false);
+        }
+        if (needsLayout || scrollMoved) {
+          scheduleWindow();
+        }
+      }
+      if (hiddenHeld && !pageHidden()) {
+        onVisibility();
+      }
+    },
     /**
      * Ask the current question again and draw its new answer in place: the focused row,
      * the row at the top of the view, and the selection stay, by key, when the answer
@@ -3326,6 +3430,7 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       disposed = true;
+      suspended = false;
       liveEpoch += 1;
       liveLoading = null;
       userLoading = null;
@@ -3346,6 +3451,7 @@ export function mountTable(container, ctx, host = {}) {
       sdk.tooltip?.hide(root);
       closeMenu(false);
       dismissal?.dispose();
+      scroller.removeEventListener("scroll", onScroll);
       win.removeEventListener("popstate", onPopState);
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);

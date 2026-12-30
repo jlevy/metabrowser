@@ -231,6 +231,68 @@
   }
 
   /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (global)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
+  /**
+   * Scope DOM queries to the active preview surface host so Load more never appends
+   * chunks or updates banners/footers inside a suspended Tier 1 sibling host. An
+   * explicit `null` still refuses, while `undefined`, `document`, or `#preview-pane`
+   * resolves through `activePreviewRoot`.
+   *
+   * @param {ParentNode | null | undefined} root
+   * @returns {ParentNode | null}
+   */
+  function resolveSourceRoot(root) {
+    if (root === null) {
+      return null;
+    }
+    const doc = typeof document !== "undefined" ? document : null;
+    if (root === undefined) {
+      const pane =
+        typeof doc?.getElementById === "function" ? doc.getElementById("preview-pane") : null;
+      return activePreviewRoot(pane) ?? doc;
+    }
+    if (root === doc) {
+      const pane =
+        typeof doc.getElementById === "function" ? doc.getElementById("preview-pane") : null;
+      return activePreviewRoot(pane) ?? root;
+    }
+    if (/** @type {{ id?: string }} */ (root).id === "preview-pane") {
+      return activePreviewRoot(/** @type {HTMLElement} */ (root));
+    }
+    return root;
+  }
+
+  /**
    * Append text to a mounted source view without rebuilding it.
    *
    * Returns false when the view is not in the expected shape, so the caller
@@ -245,7 +307,7 @@
    * loaded too. Only its last character matters: after a CR, an LF that starts `text`
    * is the second half of a CRLF the last part showed as a line ending already.
    *
-   * @param {ParentNode | null} root
+   * @param {ParentNode | null | undefined} root
    * @param {string} text
    * @param {string} [before]
    * @returns {boolean}
@@ -254,7 +316,8 @@
     if (!text) {
       return true;
     }
-    if (!root) {
+    const scope = resolveSourceRoot(root);
+    if (!scope) {
       return false;
     }
     const anchors = /** @type {Window} */ (/** @type {unknown} */ (global))
@@ -262,7 +325,7 @@
     if (!anchors) {
       return false;
     }
-    const host = root.querySelector(".metabrowser-source-host");
+    const host = scope.querySelector(".metabrowser-source-host");
     const code = host ? host.querySelector("pre.code-block > code") : null;
     if (!code) {
       return false;
@@ -290,15 +353,16 @@
    * here. Reporting "showing 2.0 MB of 4.0 MB" over a fully loaded file is a
    * worse failure than the cost the append avoids.
    *
-   * @param {ParentNode | null} root
+   * @param {ParentNode | null | undefined} root
    * @param {string} markup Fresh banner markup, or "" when nothing remains.
    * @returns {boolean} Whether the banner now matches the loaded state.
    */
   function syncTruncationWarning(root, markup) {
-    if (!root) {
+    const scope = resolveSourceRoot(root);
+    if (!scope) {
       return false;
     }
-    const existing = root.querySelector(".metabrowser-source-truncation-warning");
+    const existing = scope.querySelector(".metabrowser-source-truncation-warning");
     if (!markup) {
       if (existing) {
         existing.remove();
@@ -309,7 +373,7 @@
       existing.outerHTML = markup;
       return true;
     }
-    const host = root.querySelector(".metabrowser-source-host");
+    const host = scope.querySelector(".metabrowser-source-host");
     if (!host) {
       return false;
     }
@@ -324,15 +388,16 @@
    * the footer is worse to leave stale, because it is the control the reader
    * just used. Removing it is how the view says "that was the last chunk".
    *
-   * @param {ParentNode | null} root
+   * @param {ParentNode | null | undefined} root
    * @param {string} markup Fresh control markup, or "" when nothing remains.
    * @returns {boolean} Whether the footer now matches the loaded state.
    */
   function syncLoadMoreFooter(root, markup) {
-    if (!root) {
+    const scope = resolveSourceRoot(root);
+    if (!scope) {
       return false;
     }
-    const existing = root.querySelector(".metabrowser-source-more-footer");
+    const existing = scope.querySelector(".metabrowser-source-more-footer");
     if (!markup) {
       if (existing) {
         existing.remove();
@@ -343,7 +408,7 @@
       existing.outerHTML = markup;
       return true;
     }
-    const host = root.querySelector(".metabrowser-source-host");
+    const host = scope.querySelector(".metabrowser-source-host");
     if (!host) {
       return false;
     }

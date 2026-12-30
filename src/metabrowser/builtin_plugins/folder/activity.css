@@ -2,7 +2,13 @@
    Loaded lazily on demand via `ensureActivityStyles` in `activity-view.js`
    (zero bytes on startup or on folders/tabs that never open Activity). */
 
-.preview-pane:has(> .folder-activity-host[data-active-view="true"]) > * {
+.preview-pane:has(> .folder-activity-host[data-active-view="true"]) > :not(.preview-surface-host),
+.preview-pane:has(
+    > .preview-surface-host[data-surface-state="active"]
+      > .folder-activity-host[data-active-view="true"]
+  )
+  > .preview-surface-host[data-surface-state="active"]
+  > * {
   --reading-unit: var(--content-wide-max-width);
 }
 

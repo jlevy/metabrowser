@@ -739,6 +739,18 @@ function isRefusal(error) {
   );
 }
 
+const DIAGRAMS_LIFECYCLE = Symbol.for("metabrowser.diagramsLifecycle");
+const DIAGRAMS_SUSPENDED = Symbol.for("metabrowser.diagramsSuspended");
+
+/** @param {HTMLElement} container */
+function diagramsLifecycleOf(container) {
+  const record = /** @type {Record<symbol, unknown>} */ (/** @type {unknown} */ (container));
+  const hook = record[DIAGRAMS_LIFECYCLE];
+  return hook && typeof hook === "object"
+    ? /** @type {{suspend?: () => void, resume?: () => void}} */ (hook)
+    : null;
+}
+
 /**
  * @param {HTMLElement} container
  * @param {{path?: string, raw?: unknown}} ctx
@@ -767,21 +779,99 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
     options.signal?.addEventListener("abort", abort, { once: true });
   }
   let disposed = false;
-  /** @type {(() => void) | null} */
+  let suspended = false;
+  /** @type {"none" | "inert" | "kpress"} */
+  let tocKind = "none";
+  /** @type {Set<string>} */
+  const dependentPaths = new Set();
+  /** @param {unknown} dep */
+  const addDependentPath = (dep) => {
+    if (typeof dep === "string" && dep) {
+      dependentPaths.add(dep.endsWith("/") ? dep.slice(0, -1) : dep);
+    }
+  };
+  /** @type {((() => void) & {suspend?: () => void, resume?: () => void}) | null} */
   let disposeToc = null;
+  /** @type {number | null} */
+  let resumeTocFrame = null;
+  const cancelResumeTocFrame = () => {
+    if (resumeTocFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(resumeTocFrame);
+    }
+    resumeTocFrame = null;
+  };
   /** @type {(() => void) | null} */
   let disposeLinks = null;
-  /** @type {(() => void) | null} */
+  /** @type {((() => void) & {suspend?: () => void, resume?: () => void}) | null} */
   let disposePrintIndicator = null;
-  /** @type {{dispose(): void, ready: Promise<void>} | null} */
+  /** @type {{dispose(): void, suspend?: () => void, resume?: () => void, ready: Promise<void>} | null} */
   let diagrams = null;
+  const containerRecord = /** @type {Record<symbol, unknown>} */ (
+    /** @type {unknown} */ (container)
+  );
   // A rendered document prints on light paper, whatever the app's theme.
   const releasePrintTheme = holdLightPrintTheme();
+  const suspend = () => {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    cancelResumeTocFrame();
+    releasePrintTheme.suspend();
+    disposePrintIndicator?.suspend?.();
+    if (tocKind === "inert") {
+      disposeToc?.suspend?.();
+    } else if (tocKind === "kpress") {
+      disposeToc?.();
+      disposeToc = null;
+    }
+    containerRecord[DIAGRAMS_SUSPENDED] = true;
+    if (diagrams?.suspend) {
+      diagrams.suspend();
+    } else {
+      diagramsLifecycleOf(container)?.suspend?.();
+    }
+  };
+  const resume = () => {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    releasePrintTheme.resume();
+    disposePrintIndicator?.resume?.();
+    if (tocKind === "inert") {
+      disposeToc?.resume?.();
+    } else if (tocKind === "kpress" && !disposeToc) {
+      cancelResumeTocFrame();
+      const initKpressToc = () => {
+        resumeTocFrame = null;
+        if (disposed || suspended || tocKind !== "kpress" || disposeToc) {
+          return;
+        }
+        disposeToc = mb.kpressInitToc(container, kpressTocConfig(container));
+      };
+      if (typeof requestAnimationFrame === "function") {
+        resumeTocFrame = requestAnimationFrame(initKpressToc);
+      } else {
+        initKpressToc();
+      }
+    }
+    delete containerRecord[DIAGRAMS_SUSPENDED];
+    if (diagrams?.resume) {
+      diagrams.resume();
+    } else {
+      diagramsLifecycleOf(container)?.resume?.();
+    }
+  };
   const dispose = () => {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
+    tocKind = "none";
+    cancelResumeTocFrame();
+    delete containerRecord[DIAGRAMS_SUSPENDED];
     releasePrintTheme();
     options.signal?.removeEventListener("abort", abort);
     controller.abort();
@@ -828,6 +918,11 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
       }
       const path = ctx.path;
       const pagePath = options.pagePath ?? path;
+      if (rendered.raw_versions && typeof rendered.raw_versions === "object") {
+        for (const embeddedPath of Object.keys(rendered.raw_versions)) {
+          addDependentPath(embeddedPath);
+        }
+      }
       const fences = rendered.structured_fences;
       const fenceRevision = rendered.fence_revision;
       const fencedViews =
@@ -847,6 +942,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
         path
           ? (root) =>
               enhanceRenderedLinks(root, path, mb, {
+                onDependency: addDependentPath,
                 pagePath,
                 repositoryLinks: linkRuntime,
                 rawVersions: rendered.raw_versions,
@@ -904,23 +1000,32 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
 
       // An inert render's table of contents is the page's own; a trusted one's is KPress's.
       const inert = inertRender?.inertArticle(container);
-      disposeToc =
-        inertRender && inert
-          ? inertRender.wireInertToc(inert, {
-              open: (fragment) => {
-                if (path && pagePath !== undefined) {
-                  void mb.navigation.open({ path: pagePath, fragment }).catch((error) => {
-                    console.warn("Could not open the table of contents entry", error);
-                  });
-                }
-              },
-            })
-          : mb.kpressInitToc(container, kpressTocConfig(container));
+      if (inertRender && inert) {
+        tocKind = "inert";
+        disposeToc = inertRender.wireInertToc(inert, {
+          open: (fragment) => {
+            if (path && pagePath !== undefined) {
+              void mb.navigation.open({ path: pagePath, fragment }).catch((error) => {
+                console.warn("Could not open the table of contents entry", error);
+              });
+            }
+          },
+        });
+        if (suspended) {
+          disposeToc?.suspend?.();
+        }
+      } else {
+        tocKind = "kpress";
+        disposeToc = suspended ? null : mb.kpressInitToc(container, kpressTocConfig(container));
+      }
       if (options.printIndicator === true) {
         // The button waits for the diagrams before it prints (print-ready.js).
         disposePrintIndicator = mountPrintIndicator(container, mb, {
           diagrams: () => diagrams?.ready,
         });
+        if (suspended) {
+          disposePrintIndicator?.suspend?.();
+        }
       }
       // Not awaited: the view's `ready`, which the shell's stage commit and the folder
       // Overview await, settles with the prose. Fetching Mermaid and laying out every
@@ -960,7 +1065,14 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
     }
   }
   const ready = render();
-  return Object.freeze({ dispose, ready });
+  return Object.freeze({
+    dependentPaths,
+    dispose,
+    preferDetached: true,
+    ready,
+    resume,
+    suspend,
+  });
 }
 
 /** @param {unknown} value @returns {value is PrimaryPreparation} */

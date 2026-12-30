@@ -86,14 +86,21 @@ export const SUBJECTS = {
 // (a retained file or commit view under another main tab) cannot satisfy it. It must be
 // false before the input; the recorder refuses a transition whose predicate already holds.
 
+const ACTIVE_HOST = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
+const activeRoot = (paneExpr) =>
+  `(${paneExpr}?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') || ${paneExpr})`;
+
 const fileRow = (p) => `#tab-files .tree-item[data-path=${J(p)}]`;
 const folderRow = (p) => `#tab-files .tree-item.tree-folder[data-path=${J(p)}]`;
 const navTab = (id) => `.nav-tab-bar .tab-btn[data-tab="${id}"]`;
-const viewTab = (v) => `#preview-pane > .tab-bar > .tab-btn[data-tab="${v}"]`;
+const viewTab = (v) =>
+  `${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="${v}"], #preview-pane > .tab-bar > .tab-btn[data-tab="${v}"]`;
 const commitRow = (rev) => `#tab-git .git-graph-row[data-revision="${rev}"]`;
 const pullRow = (n) => `#tab-pulls a.github-pulls-row[data-number="${n}"]`;
-const pullTab = (n, tab) =>
-  `#preview-pane > .pull-request-host .tab-bar a.tab-btn[href="/pull/${n}${tab ? `/${tab}` : ""}"]`;
+const pullTab = (n, tab) => {
+  const suffix = `.pull-request-host .tab-bar a.tab-btn[href="/pull/${n}${tab ? `/${tab}` : ""}"]`;
+  return `${ACTIVE_HOST} > ${suffix}, #preview-pane > ${suffix}`;
+};
 
 const activeNav = `(document.querySelector(".nav-tab-bar .tab-btn.active") || {}).dataset?.tab`;
 const fileRoute = (p, folder) => `/view/${p}${folder ? "/" : ""}`;
@@ -103,7 +110,8 @@ const fileReady = (p, folder = false) => `() => {
   if (!(${onRoute(fileRoute(p, folder))}) || ${activeNav} !== "files") { return false; }
   const pane = document.getElementById("preview-pane");
   if (!pane || pane.dataset.renderedPath !== ${J(p)} || !window.__tr.rendered(pane)) { return false; }
-  const a = pane.querySelector(':scope > [data-active-view="true"]');
+  const root = ${activeRoot("pane")};
+  const a = root.querySelector(':scope > [data-active-view="true"]');
   return !!a && window.__tr.rendered(a) && !window.__tr.hasPlaceholder(a) && window.__tr.hasUseful(a);
 }`;
 
@@ -118,9 +126,12 @@ const fileConverged = (p, folder = false) => `() => {
   const selected = Array.from(document.querySelectorAll("#tab-files .tree-item.selected")).map((r) => r.dataset.path);
   if (selected.length !== 1 || selected[0] !== ${J(p)}) { issues.push("selected " + selected.join(",")); }
   if (${activeNav} !== "files") { issues.push("main tab " + ${activeNav}); }
-  const owners = pane.querySelectorAll(':scope > [data-active-view="true"]').length;
+  const activeHosts = pane.querySelectorAll(':scope > .preview-surface-host[data-surface-state="active"]').length;
+  if (activeHosts > 1) { issues.push("active hosts " + activeHosts); }
+  const root = ${activeRoot("pane")};
+  const owners = root.querySelectorAll(':scope > [data-active-view="true"]').length;
   if (owners !== 1) { issues.push("active views " + owners); }
-  if (pane.querySelector(":scope > .preview-file-stage")) { issues.push("a staged surface remains"); }
+  if (pane.querySelector(':scope > .preview-file-stage, :scope > .preview-surface-host[data-surface-state="staged"]')) { issues.push("a staged surface remains"); }
   return issues.join("; ");
 }`;
 
@@ -128,7 +139,8 @@ const viewReady = (v, p, folder) => `() => {
   if (!(${onRoute(fileRoute(p, folder))}) || ${activeNav} !== "files") { return false; }
   const pane = document.getElementById("preview-pane");
   if (!pane || pane.dataset.renderedPath !== ${J(p)}) { return false; }
-  const a = pane.querySelector(':scope > [data-tab-content="${v}"]');
+  const root = ${activeRoot("pane")};
+  const a = root.querySelector(':scope > [data-tab-content="${v}"]');
   if (!a || a.dataset.activeView !== "true" || !window.__tr.rendered(a)) { return false; }
   return !window.__tr.hasPlaceholder(a) && window.__tr.hasUseful(a);
 }`;
@@ -140,7 +152,8 @@ const viewConverged = (v, p, folder) => `() => {
   if (pane.dataset.renderedPath !== ${J(p)}) { issues.push("rendered " + pane.dataset.renderedPath); }
   const btn = document.querySelector(${J(viewTab(v))});
   if (!btn || !btn.classList.contains("active")) { issues.push("tab button not active"); }
-  const shown = Array.from(pane.querySelectorAll(":scope > [data-tab-content]")).filter((c) => getComputedStyle(c).display !== "none").map((c) => c.dataset.tabContent);
+  const root = ${activeRoot("pane")};
+  const shown = Array.from(root.querySelectorAll(":scope > [data-tab-content]")).filter((c) => getComputedStyle(c).display !== "none").map((c) => c.dataset.tabContent);
   if (shown.length !== 1 || shown[0] !== ${J(v)}) { issues.push("shown views " + shown.join(",")); }
   return issues.join("; ");
 }`;
@@ -153,7 +166,8 @@ const listReady = (tab, rowSelector, promptSelector, ignored = null) => `() => {
   if (panel.querySelectorAll(${J(rowSelector)}).length === 0 || !window.__tr.hasUseful(panel)) { return false; }
   if (${activeNav} !== ${J(tab)}) { return false; }
   const pane = document.getElementById("preview-pane");
-  const prompt = pane && pane.querySelector(${J(promptSelector)});
+  const root = ${activeRoot("pane")};
+  const prompt = root && root.querySelector(${J(promptSelector)});
   return !!prompt && window.__tr.rendered(prompt) && !window.__tr.hasPlaceholder(panel, ${J(ignored)});
 }`;
 
@@ -175,14 +189,16 @@ const listConverged = (
   const issues = [];
   if (!(${listReady(tab, rowSelector, promptSelector, ignored)})()) { issues.push("list or prompt not shown"); }
   const pane = document.getElementById("preview-pane");
-  if (pane.querySelector(${J(subjectSelector)})) { issues.push("a subject is still mounted"); }
+  const root = ${activeRoot("pane")};
+  if (root && root.querySelector(${J(subjectSelector)})) { issues.push("a subject is still mounted"); }
   return issues.join("; ");
 }`;
 
 const commitReady = (rev) => `() => {
   if (location.pathname !== "/commit/" + ${J(rev)} || ${activeNav} !== "git") { return false; }
   const pane = document.getElementById("preview-pane");
-  const v = pane && pane.querySelector(":scope > .git-commit-stage > .git-commit-view");
+  const root = ${activeRoot("pane")};
+  const v = root && root.querySelector(":scope > .git-commit-stage > .git-commit-view");
   if (!v || v.dataset.revision !== ${J(rev)} || !window.__tr.rendered(v)) { return false; }
   // The commit's view is on screen, and its diff is mounted and laid out with content; a
   // long message can push the diff below the fold, so the diff need not be on screen.
@@ -201,7 +217,10 @@ const commitConverged = (rev) => `() => {
   const selected = Array.from(document.querySelectorAll("#tab-git .git-graph-row.selected")).map((r) => r.dataset.revision);
   if (selected.length !== 1 || selected[0] !== ${J(rev)}) { issues.push("selected " + selected.join(",").slice(0, 60)); }
   if (${activeNav} !== "git") { issues.push("main tab " + ${activeNav}); }
-  if (document.querySelectorAll("#preview-pane .git-commit-view").length !== 1) { issues.push("commit views " + document.querySelectorAll("#preview-pane .git-commit-view").length); }
+  const pane = document.getElementById("preview-pane");
+  const root = ${activeRoot("pane")};
+  const commitViews = root ? root.querySelectorAll(".git-commit-view").length : 0;
+  if (commitViews !== 1) { issues.push("commit views " + commitViews); }
   return issues.join("; ");
 }`;
 
@@ -210,7 +229,8 @@ const pullPath = (n, tab) => `/pull/${n}${tab ? `/${tab}` : ""}`;
 const activePullView = (n, tab) => `() => {
   if (location.pathname !== ${J(pullPath(n, tab))} || ${activeNav} !== "pulls") { return null; }
   const pane = document.getElementById("preview-pane");
-  const host = pane && pane.querySelector(":scope > .pull-request-host");
+  const root = ${activeRoot("pane")};
+  const host = root && root.querySelector(":scope > .pull-request-host");
   if (!host || host.dataset.corePreview !== "false" || !window.__tr.rendered(host)) { return null; }
   const title = host.querySelector(".github-pull-title");
   if (!title || !/#${n}\\b/.test(title.textContent || "")) { return null; }
@@ -234,7 +254,8 @@ const pullConverged = (n, tab = "") => `() => {
   if (!(${pullReady(n, tab)})()) { issues.push("pull request not ready"); }
   const pane = document.getElementById("preview-pane");
   if (pane.classList.contains("preview-navigation-pending")) { issues.push("pending"); }
-  const hosts = pane.querySelectorAll(":scope > .pull-request-host").length;
+  const root = ${activeRoot("pane")};
+  const hosts = root ? root.querySelectorAll(":scope > .pull-request-host").length : 0;
   if (hosts !== 1) { issues.push("hosts " + hosts); }
   if (${activeNav} !== "pulls") { issues.push("main tab " + ${activeNav}); }
   const selected = Array.from(document.querySelectorAll("#tab-pulls a.github-pulls-row.selected")).map((r) => r.dataset.number);
@@ -267,7 +288,9 @@ const shellToolsReady = `() => document.documentElement.dataset.shellToolsReady 
 // The Markdown view is shown and KPress's document stylesheets have loaded.
 const styledMarkdown = (p) => `() => {
   if (!(${fileReady(p)})()) { return false; }
-  const a = document.querySelector('#preview-pane > [data-active-view="true"]');
+  const pane = document.getElementById("preview-pane");
+  const root = ${activeRoot("pane")};
+  const a = root && root.querySelector(':scope > [data-active-view="true"]');
   if (!a || !a.classList.contains("metabrowser-kpress-host")) { return false; }
   const links = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/kpress-static/"]'));
   return ["/css/document.css", "/css/components.css", "/css/syntax.css"].every((n) => links.some((l) => l.href.includes(n) && l.sheet !== null));
@@ -281,7 +304,8 @@ const styledMarkdown = (p) => `() => {
 const sourceHighlighted = (p) => `() => {
   if (!(${onRoute(fileRoute(p, false))})) { return false; }
   const pane = document.getElementById("preview-pane");
-  const a = pane && pane.dataset.renderedPath === ${J(p)} && pane.querySelector(':scope > [data-active-view="true"]');
+  const root = ${activeRoot("pane")};
+  const a = pane && pane.dataset.renderedPath === ${J(p)} && root && root.querySelector(':scope > [data-active-view="true"]');
   if (!a) { return false; }
   const codes = a.querySelectorAll("pre code:not(.no-highlight)");
   if (codes.length === 0) { return false; }
@@ -291,7 +315,9 @@ const sourceHighlighted = (p) => `() => {
 const onScreen = `(el) => { if (!el) { return false; } const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; }`;
 const pullHost = (n) => `(() => {
   if (!location.pathname.startsWith("/pull/${n}")) { return null; }
-  const host = document.querySelector("#preview-pane > .pull-request-host");
+  const pane = document.getElementById("preview-pane");
+  const root = ${activeRoot("pane")};
+  const host = root && root.querySelector(":scope > .pull-request-host");
   const title = host && host.querySelector(".github-pull-title");
   return title && /#${n}\\b/.test(title.textContent || "") ? host : null;
 })()`;
@@ -605,7 +631,7 @@ async function keyboard(ctx) {
 async function views(ctx) {
   const tabs = () =>
     ctx.d.evaluate(
-      `Array.from(document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")).map((b) => b.dataset.tab)`,
+      `Array.from(document.querySelectorAll(${J(`${ACTIVE_HOST} > .tab-bar > .tab-btn, #preview-pane > .tab-bar > .tab-btn`)})).map((b) => b.dataset.tab)`,
     );
   const cycle = async (label, p, folder = false) => {
     const names = await tabs();
@@ -700,11 +726,12 @@ const commitSubjectLandingConverged = (rev, newest) =>
   );
 const landingKind = (newest, restored = null) => `() => {
   const pane = document.getElementById("preview-pane");
-  const prompt = pane && pane.querySelector(":scope > .preview-empty");
+  const root = ${activeRoot("pane")};
+  const prompt = root && root.querySelector(":scope > .preview-empty");
   if (prompt) {
     return location.pathname.startsWith("/commit/") ? "other " + location.pathname + ": " + prompt.textContent.trim().slice(0, 60) : "empty";
   }
-  const v = pane && pane.querySelector(":scope > .git-commit-stage > .git-commit-view");
+  const v = root && root.querySelector(":scope > .git-commit-stage > .git-commit-view");
   const rev = v ? v.dataset.revision : null;
   if (rev && rev === ${J(newest)}) { return "newest"; }
   if (rev && rev === ${J(restored)}) { return "restored"; }

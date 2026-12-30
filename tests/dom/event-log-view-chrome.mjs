@@ -182,7 +182,10 @@ async function main() {
     await chrome.send("Page.navigate", { url: `${base}/view/${file}` });
     await chrome.evaluate(`window.__v = () => {
       const body = [...document.querySelectorAll(".event-log-body")].find(
-        (candidate) => candidate.getClientRects().length > 0,
+        (candidate) =>
+          candidate.closest('[data-active-view="true"]') !== null &&
+          !candidate.closest(".view-tab-panel-hidden, .preview-surface-host[data-surface-state='suspended'], .preview-surface-host[data-surface-state='staged']") &&
+          candidate.getClientRects().length > 0,
       );
       const root = body?.closest(".content-body") ?? document;
       return {
@@ -466,8 +469,8 @@ async function main() {
     await shot("7-filtered");
 
     // Raw JSON is the JSONL renderer's.
-    const rawPane = `[...document.querySelectorAll(".content-body")].find(
-      (pane) => pane.getClientRects().length > 0 && pane.querySelector(".event-log-body") === null,
+    const rawPane = `[...document.querySelectorAll('.content-body[data-active-view="true"]')].find(
+      (pane) => !pane.classList.contains("view-tab-panel-hidden") && pane.querySelector(".event-log-body") === null,
     )`;
     await chrome.evaluate(
       `[...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn")].find((tab) => tab.textContent.trim().startsWith("Raw"))?.click()`,

@@ -7,6 +7,7 @@
 (function mountFontsetSwitcher() {
   const host = /** @type {Window & {
     __metabrowserFontsetSwitchMounted?: boolean;
+    __metabrowserFontEpoch?: number;
     getStoredInterfaceFont?(): string;
     applyInterfaceFont?(font: string, persist: boolean): void;
   }} */ (window);
@@ -14,6 +15,42 @@
     return;
   }
   host.__metabrowserFontsetSwitchMounted = true;
+
+  /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (window)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
+  function bumpFontEpoch() {
+    host.__metabrowserFontEpoch = (host.__metabrowserFontEpoch || 0) + 1;
+  }
 
   /**
    * @typedef {{
@@ -100,11 +137,16 @@
 
   /** @param {Promise<void>} cssReady */
   function refreshRenderedMath(cssReady) {
-    if (!document.querySelector(".kpress-math-render")) {
+    const scope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+    if (!scope.querySelector(".kpress-math-render")) {
       return;
     }
     void cssReady.then(() => {
-      void window.metabrowser?.kpressInitMath?.(document, { force: true });
+      const currentScope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+      if (!currentScope.querySelector(".kpress-math-render")) {
+        return;
+      }
+      void window.metabrowser?.kpressInitMath?.(currentScope, { force: true });
     });
   }
 
@@ -128,6 +170,7 @@
         if (data.fontset && typeof data.fontset.id === "string") {
           fontsets[data.fontset.id] = data.fontset;
           if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
+            bumpFontEpoch();
             const cssReady = updateStylesheet(data.fontset.id);
             updateFontsetDetails(data.fontset.id);
             refreshRenderedMath(cssReady);
@@ -154,11 +197,16 @@
   function applyInterfaceFont(font, persist) {
     const root = document.documentElement;
     const meta = fontsets[font];
+    const previousFont = root.getAttribute("data-app-font");
+    const previousMathText = root.getAttribute("data-kpress-math-text");
     root.setAttribute("data-app-font", font);
     if (meta?.delivery === "system" || font === "system") {
       root.setAttribute("data-kpress-math-text", "katex");
     } else {
       root.removeAttribute("data-kpress-math-text");
+    }
+    if (previousFont !== font || previousMathText !== root.getAttribute("data-kpress-math-text")) {
+      bumpFontEpoch();
     }
     if (persist) {
       writeCookie(INTERFACE_FONT_KEY, font);
@@ -222,4 +270,131 @@
   if (currentActive && fontsets[currentActive]?.status === "stale") {
     void pullFontset(currentActive);
   }
+
+  // Wire the #settings-menu interior controls (theme/font choosers, reading width
+  // input, menu placement, Tab focus handoff). Lives here in the `settings-menu` /
+  // `shell-tools` on-demand bundle rather than startup `app.js` because the menu is
+  // hidden at first paint.
+  const settingsHost = /** @type {Window & {
+    __metabrowserSettingsBridge?: {
+      applyThemeMode(mode: string, persist: boolean): void;
+      applyProseFont(font: string, persist: boolean): void;
+      applyDocMaxChars(chars: string | number, persist: boolean): unknown;
+      getStoredDocMaxChars(): number;
+      DOC_MAX_CHARS_DEFAULT: number;
+      ICONS: Record<string, string>;
+      markChooserSegments(selector: string, dataKey: string, value: string): void;
+      normalizeThemeMode(mode: string): string;
+      normalizeProseFont(font: string | null): string;
+    };
+    __metabrowserPositionSettingsMenu?: () => void;
+    __metabrowserSettingsMenuWired?: boolean;
+  }} */ (/** @type {unknown} */ (window));
+
+  function wireSettingsMenuControls() {
+    if (settingsHost.__metabrowserSettingsMenuWired) {
+      return;
+    }
+    const bridge = settingsHost.__metabrowserSettingsBridge;
+    const wrap = document.getElementById("settings-control");
+    const btn = document.getElementById("settings-btn");
+    const menu = document.getElementById("settings-menu");
+    if (!bridge || !wrap || !btn || !menu) {
+      return;
+    }
+    settingsHost.__metabrowserSettingsMenuWired = true;
+    const ICONS = bridge.ICONS || {};
+    /** @param {string | undefined} mode */
+    const themeIcon = (mode) =>
+      mode === "light" ? ICONS.sun || "" : mode === "dark" ? ICONS.moon || "" : ICONS.monitor || "";
+    /** @param {string | undefined} font */
+    const fontIcon = (font) => (font === "sans" ? ICONS.sans || "" : ICONS.serif || "");
+    /**
+     * @param {string} attr
+     * @param {string} key
+     * @param {(v: string | undefined) => string} icon
+     * @param {(v: string, persist: boolean) => void} apply
+     */
+    const wireChooser = (attr, key, icon, apply) => {
+      for (const seg of /** @type {NodeListOf<HTMLElement>} */ (
+        menu.querySelectorAll(`[${attr}]`)
+      )) {
+        const val = seg.dataset[key];
+        seg.innerHTML = icon(val);
+        seg.addEventListener("click", () => {
+          if (val !== undefined) {
+            apply(val, true);
+          }
+        });
+      }
+    };
+    wireChooser("data-theme-choice", "themeChoice", themeIcon, bridge.applyThemeMode);
+    wireChooser("data-font-choice", "fontChoice", fontIcon, bridge.applyProseFont);
+
+    const charsInput = /** @type {HTMLInputElement | null} */ (
+      document.getElementById("doc-max-chars-input")
+    );
+    if (charsInput) {
+      charsInput.value = String(bridge.getStoredDocMaxChars());
+      charsInput.addEventListener("input", (event) => {
+        const field = event.currentTarget;
+        if (field instanceof HTMLInputElement && field.value !== "") {
+          bridge.applyDocMaxChars(field.value, true);
+        }
+      });
+      charsInput.addEventListener("change", (event) => {
+        const field = event.currentTarget;
+        if (field instanceof HTMLInputElement) {
+          bridge.applyDocMaxChars(
+            field.value === "" ? bridge.DOC_MAX_CHARS_DEFAULT : field.value,
+            true,
+          );
+        }
+      });
+    }
+
+    const positionMenu = () => {
+      if (menu.hidden) {
+        return;
+      }
+      const r = btn.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const w = menu.offsetWidth || 190;
+      menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      menu.style.left = `${Math.round(Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8)))}px`;
+    };
+    settingsHost.__metabrowserPositionSettingsMenu = positionMenu;
+    window.addEventListener("resize", positionMenu);
+    if (!menu.hidden) {
+      positionMenu();
+    }
+
+    btn.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "Tab" && !event.shiftKey && wrap.getAttribute("aria-expanded") === "true") {
+        event.preventDefault();
+        const first = menu.querySelector("a,button,select,input");
+        if (first instanceof HTMLElement) {
+          first.focus();
+        }
+      }
+    });
+
+    bridge.markChooserSegments(
+      "#settings-menu [data-theme-choice]",
+      "themeChoice",
+      bridge.normalizeThemeMode(
+        document.documentElement.getAttribute("data-theme-mode") || "system",
+      ),
+    );
+    bridge.markChooserSegments(
+      "#settings-menu [data-font-choice]",
+      "fontChoice",
+      bridge.normalizeProseFont(document.documentElement.getAttribute("data-prose-font")),
+    );
+  }
+
+  wireSettingsMenuControls();
 })();

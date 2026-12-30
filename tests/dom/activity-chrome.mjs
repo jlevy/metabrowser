@@ -48,9 +48,10 @@ const COMMITTED_VIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
-  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane: host, tab, view } : null;
 })()`;
 
 const MEASURE_ACTIVITY = `(() => {
@@ -239,9 +240,9 @@ function reach(name, expression) {
       const diag = await d
         .evaluate(`(() => ({
           url: location.href,
-          activeTab: document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab ?? null,
-          tabs: [...document.querySelectorAll(".preview-pane > .tab-bar > .tab-btn")].map((b) => b.dataset.tab),
-          counterpart: document.querySelector(".preview-pane > .view-header .counterpart-open")?.getAttribute("href") ?? null,
+          activeTab: document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          tabs: [...document.querySelectorAll('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].map((b) => b.dataset.tab),
+          counterpart: document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .counterpart-open')?.getAttribute("href") ?? null,
           feedRows: document.querySelectorAll(".mb-object-item").length,
           notices: [...document.querySelectorAll(".notice")].map((n) => n.textContent?.trim()),
           measured: ${MEASURE_ACTIVITY},

@@ -243,14 +243,14 @@ const RHYTHM_SOURCE = `(scope) => {
 }`;
 // Up's paint once its transitions have run.
 const UP_LOOK = `(() => {
-  const up = document.querySelector('#preview-pane > .file-header .view-header-eyebrow > .folder-up');
+  const up = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-eyebrow > .folder-up');
   return Promise.all(up.getAnimations().map((animation) => animation.finished)).then(() => {
     const look = getComputedStyle(up);
     return { border: look.borderTopColor, ground: look.backgroundColor };
   });
 })()`;
 const UP_AT = `(() => {
-  const r = document.querySelector('#preview-pane > .file-header .view-header-eyebrow > .folder-up').getBoundingClientRect();
+  const r = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-eyebrow > .folder-up').getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 })()`;
 
@@ -260,8 +260,8 @@ const UP_AT = `(() => {
 const READ = `(() => {
   const BUTTON = ${BUTTON_SOURCE};
   const RHYTHM = ${RHYTHM_SOURCE};
-  const header = document.querySelector('#preview-pane > .file-header');
-  const bar = document.querySelector('#preview-pane > .tab-bar');
+  const header = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header');
+  const bar = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar');
   const round = (n) => Math.round(n * 100) / 100;
   const rect = (r) => ({ left: round(r.left), top: round(r.top), right: round(r.right), bottom: round(r.bottom), width: round(r.width), height: round(r.height) });
   const box = (el) => (el ? rect(el.getBoundingClientRect()) : null);
@@ -417,7 +417,7 @@ const READ = `(() => {
 // where it opens, what it holds, whether each item is the element at its own center, which
 // item has focus after each key, and where focus goes when it closes.
 const MENU_OPEN = `(() => {
-  const more = document.querySelector('#preview-pane > .file-header .counterpart-more');
+  const more = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .counterpart-more');
   const r = more.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 })()`;
@@ -433,7 +433,7 @@ const VIEW_SOURCE = `() => {
 }`;
 const MENU_READ = `(() => {
   const VIEW = ${VIEW_SOURCE};
-  const root = document.querySelector('#preview-pane > .file-header .counterpart');
+  const root = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .counterpart');
   const menu = root.querySelector('.counterpart-menu');
   const more = root.querySelector('.counterpart-more');
   const round = (n) => Math.round(n * 100) / 100;
@@ -493,7 +493,7 @@ const MENU_PLACED = `(() => {
 // A page whose answer says it has no counterpart: its slot, whether the answer has come,
 // and what the slot holds.
 const ABSENT_READ = `(() => {
-  const header = document.querySelector('#preview-pane > .file-header');
+  const header = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header');
   const slot = header && header.querySelector('.view-header-end');
   const eyebrow = header && header.querySelector('.view-header-eyebrow');
   return {
@@ -552,11 +552,11 @@ const RELABEL = (kind, step) => `(() => {
   const now = Date.now() / 1000;
   const mtime = ${step === "pending" ? "null" : step === "fresh" ? "now" : "now - 59 * 60"};
   if ('${kind}' === 'file' || '${kind}' === 'wrapped') {
-    const age = document.querySelector('#preview-pane > .file-header .view-header-age');
+    const age = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-age');
     age.outerHTML = viewHeaderBuilders().viewHeaderAgeHtml(mtime);
     return true;
   }
-  const summary = document.querySelector('#preview-pane > .file-header .folder-header-summary');
+  const summary = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .folder-header-summary');
   summary.innerHTML = viewHeaderBuilders().folderHeaderSummaryHtml(${
     step === "pending"
       ? "{ total_size: null, total_files: null, mtime: null }"
@@ -611,7 +611,7 @@ async function main() {
             "document.documentElement.style.setProperty('--tree-pane-width', '300px'), true",
           );
           await browser.waitFor(
-            "document.querySelector('#preview-pane > .file-header .view-header-age [class*=age-]') !== null && document.querySelector('#preview-pane > .tab-bar') !== null && document.querySelector('#preview-pane > .file-header .view-header-end > .counterpart') !== null",
+            `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-age [class*=age-]') !== null && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar') !== null && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-end > .counterpart') !== null`,
           );
           // Fonts, then two frames, so the boxes read are the painted ones.
           await browser.evaluate(
@@ -643,7 +643,7 @@ async function main() {
           "document.documentElement.style.setProperty('--tree-pane-width', '300px'), true",
         );
         await browser.waitFor(
-          "document.querySelector('#preview-pane > .file-header .view-header-end > .counterpart') !== null",
+          `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-end > .counterpart') !== null`,
         );
         await browser.evaluate(
           "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => true)",
@@ -660,7 +660,7 @@ async function main() {
       // and opened again from the keyboard with ArrowUp, then Tab.
       await browser.send("Page.navigate", { url: `${server.base}${PAGES[0].href}` });
       await browser.waitFor(
-        "document.querySelector('#preview-pane > .file-header .view-header-end > .counterpart') !== null",
+        `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-end > .counterpart') !== null`,
       );
       await browser.evaluate(
         "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => true)",
@@ -736,7 +736,7 @@ async function main() {
       // A file the checkout does not track: its slot gives its width back and draws nothing.
       await browser.send("Page.navigate", { url: `${server.base}${ABSENT}` });
       await browser.waitFor(
-        "document.querySelector('#preview-pane > .file-header .view-header-age [class*=age-]') !== null && performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/counterpart?'))",
+        `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-age [class*=age-]') !== null && performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/counterpart?'))`,
       );
       await browser.evaluate(frames);
       absent.push({ theme, ...(await browser.evaluate(ABSENT_READ)) });

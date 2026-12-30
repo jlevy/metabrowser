@@ -45,9 +45,10 @@ const SHOWN = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
-  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane: host, tab, view } : null;
 })()`;
 const TABS = `(() => {
   const shown = ${SHOWN};
@@ -134,7 +135,7 @@ async function checkLinks(chrome, label, minimum = 1) {
 
 const clickTab = (chrome, tab) =>
   chrome.evaluate(
-    `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="${tab}"]').click()`,
+    `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="${tab}"]').click()`,
   );
 
 const chrome = await launchChrome(process.env.CHROME_BIN, { profiles, width: 1280, height: 900 });

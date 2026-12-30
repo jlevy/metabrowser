@@ -321,7 +321,7 @@ try {
   await chrome.evaluate(`new Promise((resolve) => setTimeout(resolve, 500))`);
   /** @type {Record<string, any>} */
   const result = { compact: await chrome.evaluate(read(COMPACT)) };
-  const TAB = `document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')`;
+  const TAB = `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="treemap"]')`;
   await chrome.waitFor(`${TAB} !== null`, 30000);
   await chrome.evaluate(`${TAB}.click()`);
   // The map draws once the index has finished; the count settles when the last answer
@@ -457,7 +457,7 @@ try {
     mobile: false,
   });
   await chrome.evaluate(
-    `[...document.querySelectorAll("#preview-pane .folder-rollup-controls button")].find((b) => b.textContent.trim() === "Bytes" && b.offsetParent !== null).click()`,
+    `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-rollup-controls button')].find((b) => b.textContent.trim() === "Bytes").click()`,
   );
   await chrome.evaluate(`new Promise((resolve) => setTimeout(resolve, 800))`);
   result.bytes = await chrome.evaluate(read(FULL));

@@ -95,6 +95,11 @@ export function registerTreemap(mb, palette, rollupControls) {
     // is on says so until a tree with them arrives.
     let refreshFailed = false;
     let disposed = false;
+    let suspended = false;
+    let needsRedrawOnResume = false;
+    let resumeFrame = 0;
+    /** @type {TreemapState | null} */
+    let suspendedState = null;
     const parent = parentNavigation(ctx.path || "", mb.sourceKind());
     const parentControlHtml = parent
       ? '<div class="tm-parent-nav-row">' +
@@ -122,6 +127,12 @@ export function registerTreemap(mb, palette, rollupControls) {
         parentControl.addEventListener("click", openParent);
       }
       return Object.freeze({
+        suspend() {
+          if (!disposed) {
+            mb.tooltip.hide(container);
+          }
+        },
+        resume() {},
         dispose() {
           if (disposed) {
             return;
@@ -299,6 +310,10 @@ export function registerTreemap(mb, palette, rollupControls) {
       if (disposed || !viewport) {
         return;
       }
+      if (suspended) {
+        needsRedrawOnResume = true;
+        return;
+      }
       status.textContent =
         statusHtml(envelope) ||
         (refreshFailed && state.includeIgnored && !envelopeHasIgnored
@@ -348,6 +363,13 @@ export function registerTreemap(mb, palette, rollupControls) {
     const unsubscribeControls = rollupControls.subscribe((next) => {
       const metricChanged = next.metric !== state.metric;
       const populationChanged = next.includeIgnored !== state.includeIgnored;
+      if (suspended) {
+        state = next;
+        if (metricChanged || populationChanged) {
+          needsRedrawOnResume = true;
+        }
+        return;
+      }
       if (metricChanged) {
         totalsView.updateMetric(next.metric);
       }
@@ -370,7 +392,7 @@ export function registerTreemap(mb, palette, rollupControls) {
      * a map nobody can see. The stub-tolerant checks treat missing
      * properties (vm harness) as visible. */
     function isVisible() {
-      return mb.viewState.isActive(container);
+      return !suspended && mb.viewState.isActive(container);
     }
     /** @param {unknown} error */
     function onRollupError(error) {
@@ -461,7 +483,7 @@ export function registerTreemap(mb, palette, rollupControls) {
       }
     }
     const unsubscribeActive = mb.viewState.subscribeActive(container, (active) => {
-      if (!active) {
+      if (!active || suspended) {
         return;
       }
       const reread = rereadOnReveal;
@@ -475,6 +497,9 @@ export function registerTreemap(mb, palette, rollupControls) {
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
+            if (suspended || resumeFrame) {
+              return;
+            }
             // The container can resize without a window resize (pane
             // drag wraps the toolbar or breadcrumb above, moving this
             // viewport's top edge) — re-measure before laying out.
@@ -509,6 +534,10 @@ export function registerTreemap(mb, palette, rollupControls) {
     // then relayouts off the height change (directly where there is
     // no ResizeObserver, e.g. the vm harness).
     function onWindowResize() {
+      if (suspended) {
+        needsRedrawOnResume = true;
+        return;
+      }
       sizeViewport();
       if (!resizeObserver) {
         relayout();
@@ -516,11 +545,98 @@ export function registerTreemap(mb, palette, rollupControls) {
     }
     window.addEventListener("resize", onWindowResize);
 
+    /** Zero all HiDPI `<canvas>` backing stores inside *viewport* while suspended. */
+    function zeroViewportCanvases() {
+      for (const canvas of viewport.querySelectorAll("canvas")) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
+    function cancelResumeFrame() {
+      if (resumeFrame && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(resumeFrame);
+      }
+      resumeFrame = 0;
+    }
+
+    function suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      suspendedState = { ...state };
+      cancelResumeFrame();
+      window.removeEventListener("resize", onWindowResize);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
+      map.suspend();
+      mb.tooltip.hide(container);
+      zeroViewportCanvases();
+    }
+
+    function resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      const priorState = suspendedState ?? state;
+      suspendedState = null;
+      const metricChanged = state.metric !== priorState.metric;
+      const populationChanged = state.includeIgnored !== priorState.includeIgnored;
+      if (metricChanged) {
+        totalsView.updateMetric(state.metric);
+      }
+      if (metricChanged || populationChanged) {
+        updateTotalsComposition();
+        updateLegend();
+      }
+      window.addEventListener("resize", onWindowResize);
+      if (resizeObserver) {
+        resizeObserver.observe(viewport);
+        const legendRow = legendList.parentElement;
+        if (legendRow) {
+          resizeObserver.observe(legendRow);
+        }
+      }
+      const mapNeedsRedraw = map.resume({ redraw: false });
+      const shouldRedraw =
+        needsRedrawOnResume || mapNeedsRedraw || metricChanged || populationChanged;
+      needsRedrawOnResume = false;
+      const runResumePass = () => {
+        resumeFrame = 0;
+        if (disposed || suspended) {
+          return;
+        }
+        renderedGeometry = null;
+        relayout();
+      };
+      if (shouldRedraw) {
+        cancelResumeFrame();
+        if (typeof window.requestAnimationFrame === "function") {
+          resumeFrame = window.requestAnimationFrame(runResumePass);
+        } else {
+          runResumePass();
+        }
+      }
+      if (isVisible()) {
+        if (state.includeIgnored !== watchedIgnored) {
+          syncTreeWatch();
+        } else if (rereadOnReveal || watch.stale()) {
+          rereadOnReveal = false;
+          void watch.refresh();
+        }
+      }
+    }
+
     const dispose = () => {
       if (disposed) {
         return;
       }
       disposed = true;
+      suspended = false;
+      cancelResumeFrame();
       watch.dispose();
       unsubscribeActive();
       unsubscribeControls();
@@ -545,6 +661,8 @@ export function registerTreemap(mb, palette, rollupControls) {
     };
     return Object.freeze({
       dispose,
+      suspend,
+      resume,
       /** @param {MetabrowserPublicRenderContext} next */
       async refresh(next) {
         if (notIndexedStatement(next.raw)) {

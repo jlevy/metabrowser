@@ -433,7 +433,9 @@ try {
   // leading label pinned on `--pane-header-padding-x`.
   // `navigationController.start()` / `renderFile()` mounts `#preview-pane > .tab-bar`
   // asynchronously after `.tree-summary` lands, so wait for the main tab bar to commit.
-  await waitFor(`document.querySelector("#preview-pane > .tab-bar .tab-btn") !== null`);
+  await waitFor(
+    `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar .tab-btn') !== null`,
+  );
   const tabDensity = await evaluate(
     `(() => {
     const navPane = document.querySelector(".tree-pane");
@@ -469,7 +471,7 @@ try {
     const wide = sampleNav(520);
     navPane.style.width = savedNav[0];
     navPane.style.minWidth = savedNav[1];
-    const mainTab = document.querySelector("#preview-pane > .tab-bar .tab-btn");
+    const mainTab = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar .tab-btn');
     const mainWide = mainTab
       ? {
           paneWidth: previewPane.clientWidth,

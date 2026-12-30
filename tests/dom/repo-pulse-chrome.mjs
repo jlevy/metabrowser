@@ -63,9 +63,10 @@ const COMMITTED_OVERVIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
-  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane: host, scroller: pane, tab, view } : null;
 })()`;
 
 const MEASURE_GITHUB_LAYOUT = `(() => {
@@ -82,7 +83,7 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   };
   const shown = ${COMMITTED_OVERVIEW};
   if (!shown) return null;
-  const { pane, tab, view } = shown;
+  const { pane, scroller, tab, view } = shown;
   const standing = pane.querySelector(":scope > .view-header .view-header-standing");
   const headerHeading = pane.querySelector(":scope > .view-header .view-header-heading");
   const headerDesc = pane.querySelector(":scope > .view-header .view-header-description");
@@ -138,7 +139,7 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const rootStyle = getComputedStyle(document.documentElement);
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
-    paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    paneOverflowPx: scroller.scrollWidth - scroller.clientWidth,
     tabX: textX(tab),
     standingMode: standing?.getAttribute("data-standing-mode") ?? null,
     standingText: standing?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
@@ -410,7 +411,7 @@ function reach(name, expression) {
           hasLegend: Boolean(document.querySelector(".file-overview-body .file-type-summary-legend-item")),
           hasToc: Boolean(document.querySelector(".folder-overview-panel-document .kpress-toc")),
           hasDesc: Boolean(
-            document.querySelector(".preview-pane > .view-header .view-header-description:not([hidden])")
+            document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-description:not([hidden])')
               ?.textContent?.trim(),
           ),
           hasTopic: Boolean(
@@ -1132,7 +1133,7 @@ try {
   // Invariant (E1): `[hidden]` on `.repo-pulse-rail` and `.repo-pulse-digest` must compute
   // `display: none` with zero phantom flex-gap height shift on README when hidden -> shown.
   const hiddenInvariant = await d.evaluate(`(() => {
-    const view = document.querySelector('.preview-pane > [data-active-view="true"]');
+    const view = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]');
     const rail = view?.querySelector(".repo-pulse-body > .repo-pulse-rail");
     const digest = view?.querySelector(".repo-pulse-body .repo-pulse-digest");
     const readme = view?.querySelector(".folder-overview-panel-document .kpress-prose");
@@ -1286,15 +1287,15 @@ try {
   // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) and refreshes on Treemap ──
   await within("treemap_tab", budgets.interact, async () => {
     await d.evaluate(
-      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
+      `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
     );
     assert.ok(
       await d.waitFor(
         `(() => {
-          const active = document.querySelector(".preview-pane > .tab-bar > .tab-btn.active");
-          const standing = document.querySelector(".preview-pane > .view-header .view-header-standing");
-          const desc = document.querySelector(".preview-pane > .view-header .view-header-description");
-          const homepage = document.querySelector(".preview-pane > .view-header .view-header-homepage");
+          const active = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active');
+          const standing = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-standing');
+          const desc = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-description');
+          const homepage = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-homepage');
           return (
             active?.dataset.tab === "treemap" &&
             standing?.textContent?.includes("12.4k") &&
@@ -1328,11 +1329,11 @@ try {
       `expected shell Refresh on root Treemap to refresh repo-metadata (${postsBeforeTreemapRefresh} -> ${postsAfterTreemapRefresh})`,
     );
     await d.evaluate(
-      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,
+      `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,
     );
     assert.ok(
       await d.waitFor(
-        `document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab === "overview"`,
+        `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active')?.dataset.tab === "overview"`,
         budgets.interact * 1000,
       ),
       "did not switch back to Overview tab",
@@ -1473,15 +1474,24 @@ try {
 
   // ── 5a: Verb-first Recent Activity rows in light, dark, and narrow panes ──
   await within("recent_activity_highlights", budgets.interact, async () => {
+    const refreshMockUpdates = async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const revBefore = mockUpdatesRevision;
+        await d.evaluate(`(() => {
+          const h = window.metabrowser.objects.projection({
+            name: "updates",
+            params: { window: "30d", scope: "default" },
+          });
+          return h.refresh().finally(() => h.release());
+        })()`);
+        if (mockUpdatesRevision > revBefore) {
+          return;
+        }
+      }
+    };
     mockUpdatesHighlights = true;
     mockUpdatesCommentCount = 4;
-    await d.evaluate(`(() => {
-      const h = window.metabrowser.objects.projection({
-        name: "updates",
-        params: { window: "30d", scope: "default" },
-      });
-      return h.refresh().finally(() => h.release());
-    })()`);
+    await refreshMockUpdates();
     assert.ok(
       await d.waitFor(
         `(() => {
@@ -1609,13 +1619,7 @@ try {
       window.__recentActivityAvatarBefore = rows[1]?.querySelector(".repo-pulse-activity-actor img") ?? null;
     })()`);
     mockUpdatesCommentCount = 5;
-    await d.evaluate(`(() => {
-      const h = window.metabrowser.objects.projection({
-        name: "updates",
-        params: { window: "30d", scope: "default" },
-      });
-      return h.refresh().finally(() => h.release());
-    })()`);
+    await refreshMockUpdates();
     assert.ok(
       await d.waitFor(
         `document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")[1]?.querySelector(".pulse-digest-comment-tally-num")?.textContent?.trim() === "5"`,
@@ -1691,8 +1695,9 @@ try {
       await d.waitFor(
         `(() => {
           const pane = document.querySelector(".preview-pane");
-          const active = pane?.querySelector(":scope > .tab-bar > .tab-btn.active");
-          const view = pane?.querySelector(':scope > [data-active-view="true"]');
+          const activeHost = pane?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+          const active = activeHost?.querySelector(":scope > .tab-bar > .tab-btn.active");
+          const view = activeHost?.querySelector(':scope > [data-active-view="true"]');
           if (!active || active.dataset.tab !== "pulse" || !view) return false;
           const toggle = view.querySelector(".folder-pulse-releases .folder-pulse-section-toggle");
           const body = view.querySelector(".folder-pulse-releases .folder-pulse-section-body");

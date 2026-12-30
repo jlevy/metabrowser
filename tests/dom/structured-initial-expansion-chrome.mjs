@@ -57,7 +57,8 @@ try {
       badAssets.push(`${response.status} ${response.url}`);
     }
   });
-  const active = '#preview-pane > [data-active-view="true"]';
+  const active =
+    '#preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]';
   await page.send("Page.navigate", { url: `${base}/view/wide.json` });
   await page.waitFor(`document.querySelector('${active} .structured-node-grid')`);
   assert.equal(
@@ -65,7 +66,7 @@ try {
     18,
   );
   await page.evaluate(
-    `document.querySelector('#preview-pane > .tab-bar [data-tab="tree"]').click()`,
+    `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar [data-tab="tree"]').click()`,
   );
   await page.waitFor(`document.querySelector('${active} .tree-spacer .srow-container')`);
   assert.equal(await page.evaluate(`document.querySelectorAll('${active} .srow').length`), 1);
@@ -316,12 +317,17 @@ try {
   await key(" ", "Space", 32);
   await page.waitFor(`document.querySelector('${diagnostics}:not([open]) > summary')`);
   await openDocument("doc.md");
-  await page.waitFor(
-    `document.querySelector('${grid} th[scope="row"]')?.textContent === 'field-0'`,
-  );
+  await page.waitFor(`document.querySelector('${frontmatter}:not([open]) > summary')`);
   await openDocument("overflow.md");
+  await page.waitFor(`document.querySelectorAll('${grid} th[scope="row"]').length === 42`);
+  assert.deepEqual(
+    await fields(),
+    expectedFields,
+    "in-session navigation retains expanded rows on the retained surface",
+  );
+  await page.send("Page.navigate", { url: `${base}/view/overflow.md` });
   await page.waitFor(`document.querySelector('${more}')?.textContent === 'More…'`);
-  assert.deepEqual(await fields(), initial, "returning to the document resets expanded rows");
+  assert.deepEqual(await fields(), initial, "a fresh load resets expanded rows");
   assert.deepEqual(badAssets, []);
   console.log("structured expansion in served Chrome: passed");
 } finally {

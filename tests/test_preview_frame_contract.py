@@ -38,6 +38,7 @@ KPRESS_CSS = ("css/components.css", "css/document.css", "css/page-reset.css", "c
 # a trusted and a mirrored Markdown document render them (read in the browser,
 # 2026-09-24):
 #   div#preview-pane.preview-pane[data-kpress-viewport]
+#   > div.preview-surface-host[data-surface-state="active"]
 #   > div.content-body.metabrowser-kpress-host.md-body[data-tab-content][data-plugin-view]
 #   > article.kpress.kpress-doc (.kpress-print-surface trusted, .kpress-inert mirrored)
 #   > div.kpress-doc-layout.kpress-content-with-toc
@@ -46,6 +47,7 @@ KPRESS_CSS = ("css/components.css", "css/document.css", "css/page-reset.css", "c
 ANCESTOR_TOKENS = (
     "#preview-pane",
     ".preview-pane",
+    ".preview-surface-host",
     "[data-kpress-viewport",
     ".content-body",
     ".metabrowser-kpress-host",
@@ -60,6 +62,10 @@ ANCESTOR_TOKENS = (
     ".kpress-content-with-toc",
     "article",
 )
+# Suspended and staged `.preview-surface-host` boxes are hidden/inert and never display
+# a KPress TOC drawer, so containing-block properties (e.g. `content-visibility: hidden`)
+# on those two states cannot trap an active document's fixed-position UI.
+_INERT_SURFACE_STATE_RE = re.compile(r'\[data-surface-state=["\']?(?:suspended|staged)["\']?\]')
 
 # What makes an element the containing block for fixed-position descendants: CSS
 # Transforms 1 and 2 (transform, translate, rotate, scale, perspective,
@@ -125,6 +131,8 @@ def _subject(selector: str) -> str:
 
 def _names_ancestor(compound: str) -> bool:
     for token in ANCESTOR_TOKENS:
+        if token == ".preview-surface-host" and _INERT_SURFACE_STATE_RE.search(compound):
+            continue
         # A tag leads its compound; a class, id, or attribute may sit anywhere in it.
         pattern = rf"^{token}(?![\w-])" if token.isalpha() else rf"{re.escape(token)}(?![\w-])"
         if re.search(pattern, compound):
@@ -196,6 +204,16 @@ def test_the_frame_is_the_containing_block_and_does_not_scroll() -> None:
     ("css", "flagged"),
     [
         (".preview-pane { transform: translateZ(0); }", True),
+        (".preview-surface-host { content-visibility: hidden; }", True),
+        ('.preview-surface-host[data-surface-state="active"] { transform: translateZ(0); }', True),
+        (
+            '.preview-surface-host[data-surface-state="suspended"] { content-visibility: hidden; }',
+            False,
+        ),
+        (
+            '.preview-surface-host[data-surface-state="staged"] { content-visibility: hidden; }',
+            False,
+        ),
         ("#preview-pane:focus { translate: 0 1px; }", True),
         (".content-body.md-body { will-change: transform; }", True),
         ("main .metabrowser-kpress-host { contain: layout paint; }", True),

@@ -40,12 +40,19 @@ const STARTUP_SCRIPTS = [
 // reads an address with, the view header, and the pull-request page's routes and host.
 const ASSET_BUNDLES = {
   mustache: [{ src: "/static/vendor/mustache.min.js", provides: "Mustache" }],
+  "surface-store": [{ src: "/static/surface-store.js", provides: "MetabrowserSurfaceStore" }],
   "view-composition": [{ src: "/static/view-composition.js" }],
   "sdk-views": [{ src: "/static/plugin-sdk-views.js", provides: "MetabrowserSourceLineAnchors" }],
   "view-header": [{ src: "/static/view-header.js", provides: "MetabrowserViewHeader" }],
   "pull-route": [{ src: "/static/pull-route.js", provides: "MetabrowserPullRoute" }],
-  "main-tabs": [{ src: "/static/main-tabs.js", provides: "MetabrowserMainTabs" }],
-  "shell-tools": [{ src: "/static/main-tabs.js", provides: "MetabrowserMainTabs" }],
+  "main-tabs": [
+    { src: "/static/surface-store.js", provides: "MetabrowserSurfaceStore" },
+    { src: "/static/main-tabs.js", provides: "MetabrowserMainTabs" },
+  ],
+  "shell-tools": [
+    { src: "/static/surface-store.js", provides: "MetabrowserSurfaceStore" },
+    { src: "/static/main-tabs.js", provides: "MetabrowserMainTabs" },
+  ],
 };
 
 // Shared with every sandbox so `instanceof` agrees across the realm boundary.
@@ -359,6 +366,10 @@ const SHELL_FUNCTIONS = [
   "responseErrorDetail",
   "responseErrorSummary",
   "boundMapSize",
+  "activePreviewRoot",
+  "getSurfaceStore",
+  "mountUnmanagedPreviewHost",
+  "clearSurfacePins",
   "cancelPendingFilePreviewStage",
   "clearPreviewNavigationState",
   "claimPreview",
@@ -369,9 +380,8 @@ const SHELL_FUNCTIONS = [
   "finishRetainedPullPage",
   "startPreviewAtTop",
   "stagePreviewNode",
-  "createFilePreviewStage",
   "isGitHistoryLanding",
-  "cancelMainTabPreview",
+  "suspendMainTabPreview",
   "resumeRootSummaryRefresh",
   "closeFilterMenu",
   "attachMainTabs",
@@ -422,7 +432,8 @@ const shellSource = [
   appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull-request finalizer"),
   // The view asked for while its file loads; these renders are a double that reads none.
   appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
-  appDeclaration(/^var pluginViewLifecycle = null;$/m, "plugin view lifecycle"),
+  appDeclaration(/^var surfaceStore = null;$/m, "surface store"),
+  appDeclaration(/^var savedGitHubDataSubscribed = false;$/m, "saved GitHub data subscription"),
   // Showing Files resumes a root summary that waited; none of these states asks for one.
   appDeclaration(/^var _rootSummaryRefresh = null;$/m, "root summary refresh"),
   // Nor does any of them group the Files tree.

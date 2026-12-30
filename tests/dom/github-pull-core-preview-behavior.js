@@ -1291,6 +1291,20 @@ async function run() {
     },
     isPreviewClaimCurrent: (token) => token === generation,
     disposeActivePluginViews() {},
+    stopFolderHeaderSubscription() {},
+    getSurfaceStore: () => null,
+    mountUnmanagedPreviewHost(targetPane, content) {
+      if (typeof content === "string") {
+        targetPane.innerHTML = content;
+        return targetPane;
+      }
+      const host = new Element("div");
+      host.className = "preview-surface-host";
+      host.dataset.surfaceState = "active";
+      host.append(content);
+      targetPane.replaceChildren(host);
+      return host;
+    },
     animatePreviewContentArrival() {},
     // The keyboard infrastructure, which builds the shell keymap, is not part of this.
     shellKeymap: null,

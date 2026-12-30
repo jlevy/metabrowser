@@ -3165,6 +3165,10 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     if (disposed) {
       return;
     }
+    if (suspended) {
+      dirtyWhileSuspended = true;
+      return;
+    }
     const pinStale =
       pinChangedEventSeen || window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
     if (pinStale) {
@@ -3359,6 +3363,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     },
   );
 
+  let suspended = false;
+  let dirtyWhileSuspended = false;
+
   repaint();
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -3372,11 +3379,63 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     clearTimeout(readyTimer);
   });
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    inView = false;
+    if (cancelIdlePreload) {
+      cancelIdlePreload();
+      cancelIdlePreload = null;
+      if (!idlePreloadExecuted) {
+        idlePreloadScheduled = false;
+      }
+    }
+    if (cancelReleasesPreload) {
+      cancelReleasesPreload();
+      cancelReleasesPreload = null;
+      releasesPreloadScheduled = false;
+    }
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("metabrowser:pin-changed", onPinChanged);
+    }
+    mb.tooltip?.hide?.(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("metabrowser:pin-changed", onPinChanged);
+    }
+    if (window.MetabrowserSourcePinGuard?.hasChanged?.() === true) {
+      pinChangedEventSeen = true;
+      dirtyWhileSuspended = true;
+    }
+    const activeHost = /** @type {HTMLElement} */ (
+      container.closest("[data-tab-content]") ?? container
+    );
+    const active = mb.viewState.isActive(activeHost);
+    const cameIntoView = active && !inView;
+    inView = active;
+    if (cameIntoView) {
+      identityAsk?.forget();
+    }
+    if (dirtyWhileSuspended || cameIntoView) {
+      dirtyWhileSuspended = false;
+      repaint();
+    }
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     healthReporter.dispose();
     clearIdlePreload();
     clearTimeout(readyTimer);
@@ -3409,6 +3468,8 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
   return Object.freeze({
     dispose,
+    suspend,
+    resume,
     ready,
     update() {
       repaint();
@@ -3540,6 +3601,8 @@ export function mountRepoRecentActivityPanel(container, context, data, mb, optio
   const recentCache = new Map();
 
   let disposed = false;
+  let suspended = false;
+  let dirtyWhileSuspended = false;
   let lastStatusSig = "";
   let lastActivitySig = "";
   /** @type {() => void} */
@@ -3553,6 +3616,10 @@ export function mountRepoRecentActivityPanel(container, context, data, mb, optio
 
   function repaint() {
     if (disposed) {
+      return;
+    }
+    if (suspended) {
+      dirtyWhileSuspended = true;
       return;
     }
     const pinStale =
@@ -3737,11 +3804,41 @@ export function mountRepoRecentActivityPanel(container, context, data, mb, optio
     clearTimeout(readyTimer);
   });
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("metabrowser:pin-changed", onPinChanged);
+    }
+    mb.tooltip?.hide?.(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("metabrowser:pin-changed", onPinChanged);
+    }
+    if (window.MetabrowserSourcePinGuard?.hasChanged?.() === true) {
+      pinChangedEventSeen = true;
+      dirtyWhileSuspended = true;
+    }
+    if (dirtyWhileSuspended) {
+      dirtyWhileSuspended = false;
+      repaint();
+    }
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     clearTimeout(readyTimer);
     resolveInitial();
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -3771,6 +3868,8 @@ export function mountRepoRecentActivityPanel(container, context, data, mb, optio
 
   return Object.freeze({
     dispose,
+    suspend,
+    resume,
     ready,
     update() {
       repaint();

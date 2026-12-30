@@ -8,7 +8,13 @@
    GitHub Releases (`#pulse-releases`), and Band 3 collapsible two-column
    Branches | Tags (`#pulse-refs`). */
 
-.preview-pane:has(> .folder-pulse-host[data-active-view="true"]) > * {
+.preview-pane:has(> .folder-pulse-host[data-active-view="true"]) > :not(.preview-surface-host),
+.preview-pane:has(
+    > .preview-surface-host[data-surface-state="active"]
+      > .folder-pulse-host[data-active-view="true"]
+  )
+  > .preview-surface-host[data-surface-state="active"]
+  > * {
   --reading-unit: var(--content-wide-max-width);
 }
 

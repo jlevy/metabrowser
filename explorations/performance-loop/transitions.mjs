@@ -159,7 +159,17 @@ async function startServer({ metab, corpus, home, logPath }) {
     child = track(
       spawn(
         metab,
-        [corpus, "--no-open", "--port", String(port), "--cache-dir", cache, "--config-dir", config],
+        [
+          "serve",
+          corpus,
+          "--no-open",
+          "--port",
+          String(port),
+          "--cache-dir",
+          cache,
+          "--config-dir",
+          config,
+        ],
         {
           cwd: home,
           detached: true,

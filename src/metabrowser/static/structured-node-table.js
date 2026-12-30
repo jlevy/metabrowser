@@ -72,7 +72,7 @@ function total(node) {
  * @param {HTMLElement} host
  * @param {ReadPage} readPage
  * @param {{
- *   mountRecords?: (container: HTMLElement, createRowCopy?: CreateRowCopy) => Promise<{dispose: () => void}>,
+ *   mountRecords?: (container: HTMLElement, createRowCopy?: CreateRowCopy) => Promise<{dispose: () => void, suspend?: () => void, resume?: () => void}>,
  *   openSource?: (position: Position) => void,
  *   onSelect?: (position: Position) => void,
  *   copyRow?: (position: Position, signal: AbortSignal) => Promise<string>,
@@ -104,8 +104,9 @@ export function mountNodeTable(host, readPage, options = {}) {
   let position = { document: 0, path: [], offset: 0 };
   /** @type {AbortController | undefined} */
   let pending;
-  /** @type {{dispose: () => void} | undefined} */
+  /** @type {{dispose: () => void, suspend?: () => void, resume?: () => void} | undefined} */
   let records;
+  let suspended = false;
 
   /** @param {string} title @param {() => void} action */
   function button(title, action) {
@@ -723,6 +724,9 @@ export function mountNodeTable(host, readPage, options = {}) {
           mounted.dispose();
         } else {
           records = mounted;
+          if (suspended) {
+            records.suspend?.();
+          }
         }
         return;
       }
@@ -870,6 +874,20 @@ export function mountNodeTable(host, readPage, options = {}) {
 
   return {
     ready: show(),
+    suspend() {
+      if (suspended) {
+        return;
+      }
+      suspended = true;
+      records?.suspend?.();
+    },
+    resume() {
+      if (!suspended) {
+        return;
+      }
+      suspended = false;
+      records?.resume?.();
+    },
     dispose() {
       pending?.abort();
       records?.dispose();

@@ -90,7 +90,11 @@ def test_shell_appends_rather_than_rerendering() -> None:
     # The append is told what was loaded before the chunk, so a CRLF the chunk boundary
     # cut in two is one line ending (tests/dom/source-append-behavior.js).
     assert (
-        'sourceAppend.appendSourceText(document, chunk.content || "", cached.content || "")'
+        'const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;'
+        in load_more
+    )
+    assert (
+        'sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")'
         in load_more
     )
     assert "commitTextChunkCache(path, previewClaim, cached, nextCached, requested)" in load_more

@@ -2486,6 +2486,7 @@ _NOT_TOGGLES: dict[str, str] = {
     "shell-keymap.js": "reads which filter dropdown is open, for its rows' letters",
     "nav-collapse.js": "reflects aria-expanded on the chevron server.py writes and app.js draws",
     "health-status.js": "reflects aria-expanded on the Cloud Status trigger server.py writes",
+    "fontset-switch.js": "reflects aria-expanded on the Settings menu trigger server.py writes",
     "table/table-view.js": "the Columns button and a header's menu button open dialogs, not disclosures",
 }
 # Each chevron and `summary` a source builds, in source order, with the builder whose
@@ -3719,6 +3720,7 @@ _ALLOWED_PARTIAL_CONTENT_LOAD_MORE = frozenset(
         ("src/metabrowser/static/plugin-sdk-views.js", "loadMoreButtonHtml"),
         ("src/metabrowser/static/plugin-sdk-views.js", "describe"),
         ("src/metabrowser/static/app.js", "showTextChunkLoadError"),
+        ("src/metabrowser/static/view-composition.js", "showTextChunkLoadError"),
     }
 )
 
@@ -4333,6 +4335,7 @@ _KPRESS_INFRASTRUCTURE = frozenset(
         "static/inert-html.js",  # defines `kpressProse`
         "static/plugin-sdk.js",  # SDK doc comments naming KPress helpers
         "static/plugin-sdk-views.js",  # defines `loadKpressAssets` and `fetchKpressRender`
+        "static/view-composition.js",  # highlightCode skips `.closest(".metabrowser-kpress-host")`
         "builtin_plugins/markdown/frontmatter-view.js",  # queries `article.kpress-doc`
         "builtin_plugins/markdown/print-indicator.js",  # queries `article.kpress`
         "builtin_plugins/markdown/render-refusal.js",  # removes `metabrowser-kpress-host`

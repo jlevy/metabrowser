@@ -67,7 +67,13 @@ const INSTALL_PROBES = `(() => {
     const appHeader = document.querySelector(".app-header");
     const navBar = document.querySelector(".nav-tab-bar");
     const visibleChildren = [...(pane?.children ?? [])].filter((c) => {
-      if (c.classList.contains("preview-file-stage")) return false;
+      if (
+        c.classList.contains("preview-file-stage") ||
+        c.dataset?.surfaceState === "suspended" ||
+        c.dataset?.surfaceState === "staged"
+      ) {
+        return false;
+      }
       const st = getComputedStyle(c);
       return st.display !== "none" && Number.parseFloat(st.opacity) > 0.05;
     });
@@ -290,7 +296,7 @@ try {
   );
   assertChromeStable("zero-open Files -> Pulls (1st)", t1);
   await browser.waitFor(
-    `document.querySelector('.mb-object-empty') !== null && (document.querySelector('.view-header-line')?.innerText?.trim() ?? '') === '' && (document.querySelector('.view-header-tabs .github-pulls-filter-count')?.textContent?.trim() ?? '') === '0'`,
+    `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .mb-object-empty') !== null && (document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-line')?.innerText?.trim() ?? '') === '' && (document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-tabs .github-pulls-filter-count')?.textContent?.trim() ?? '') === '0'`,
     15000,
   );
   const pullsEmpty0 = await browser.evaluate(`window.__listSnapshot(0)`);
@@ -302,7 +308,7 @@ try {
   );
   assertChromeStable("zero-open Pulls -> Issues (1st)", t2, { sameListGeometry: true });
   await browser.waitFor(
-    `location.pathname === '/issues' && document.querySelector('.mb-object-empty') !== null && (document.querySelector('.view-header-line')?.innerText?.trim() ?? '') === '' && (document.querySelector('.view-header-tabs .github-pulls-filter-count')?.textContent?.trim() ?? '') === '0'`,
+    `location.pathname === '/issues' && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .mb-object-empty') !== null && (document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-line')?.innerText?.trim() ?? '') === '' && (document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-tabs .github-pulls-filter-count')?.textContent?.trim() ?? '') === '0'`,
     15000,
   );
   const issuesEmpty0 = await browser.evaluate(`window.__listSnapshot(0)`);
@@ -455,7 +461,7 @@ try {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await browser.waitFor(
-    `/matching issues?$/.test(document.querySelector('.view-header-line')?.innerText?.trim() ?? '')`,
+    `/matching issues?$/.test(document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-line')?.innerText?.trim() ?? '')`,
     10000,
   );
   const issuesFiltered = await browser.evaluate(`window.__listSnapshot(0)`);
@@ -473,7 +479,7 @@ try {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await browser.waitFor(
-    `(document.querySelector('.view-header-line')?.innerText?.trim() ?? '') === ''`,
+    `(document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-line')?.innerText?.trim() ?? '') === ''`,
     10000,
   );
 
@@ -496,7 +502,7 @@ try {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await browser.waitFor(
-    `/matching pull requests?$/.test(document.querySelector('.view-header-line')?.innerText?.trim() ?? '')`,
+    `/matching pull requests?$/.test(document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-line')?.innerText?.trim() ?? '')`,
     10000,
   );
   const pullsFiltered = await browser.evaluate(`window.__listSnapshot(0)`);
@@ -558,30 +564,31 @@ try {
 
   const overviewTitleY = await browser.evaluate(`window.__snap().headingBox?.y`);
   const overviewEyebrowH = await browser.evaluate(`window.__snap().eyebrowBox?.h`);
+  const ACTIVE_HOST = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
   const popSteps = [
     {
       label: "populated Overview -> Treemap",
-      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]', 'Overview -> Treemap')`,
+      action: `() => window.__clickVisible('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="treemap"]', 'Overview -> Treemap')`,
       ms: 450,
       verify: `(() => ({
-        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.classList.contains('active') === true &&
-          document.querySelector('#preview-pane > [data-tab-content="treemap"][data-active-view="true"]') !== null,
+        ok: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="treemap"]')?.classList.contains('active') === true &&
+          document.querySelector('${ACTIVE_HOST} > [data-tab-content="treemap"][data-active-view="true"]') !== null,
         detail: {
-          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
-          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+          activeBtn: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('${ACTIVE_HOST} > [data-active-view="true"]')?.dataset.tabContent ?? null,
         },
       }))()`,
     },
     {
       label: "populated Treemap -> Overview",
-      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="overview"]', 'Treemap -> Overview')`,
+      action: `() => window.__clickVisible('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="overview"]', 'Treemap -> Overview')`,
       ms: 450,
       verify: `(() => ({
-        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.classList.contains('active') === true &&
-          document.querySelector('#preview-pane > [data-tab-content="overview"][data-active-view="true"]') !== null,
+        ok: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="overview"]')?.classList.contains('active') === true &&
+          document.querySelector('${ACTIVE_HOST} > [data-tab-content="overview"][data-active-view="true"]') !== null,
         detail: {
-          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
-          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+          activeBtn: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('${ACTIVE_HOST} > [data-active-view="true"]')?.dataset.tabContent ?? null,
         },
       }))()`,
     },
@@ -591,36 +598,36 @@ try {
       ms: 500,
       verify: `(() => ({
         ok: location.pathname.endsWith('/README.md') &&
-          document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true,
+          document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true,
         detail: {
           path: location.pathname,
-          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeBtn: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
         },
       }))()`,
     },
     {
       label: "populated README Document -> Source",
-      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="source"]', 'README Document -> Source')`,
+      action: `() => window.__clickVisible('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="source"]', 'README Document -> Source')`,
       ms: 450,
       verify: `(() => ({
-        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="source"]')?.classList.contains('active') === true &&
-          document.querySelector('#preview-pane > [data-tab-content="source"][data-active-view="true"]') !== null,
+        ok: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="source"]')?.classList.contains('active') === true &&
+          document.querySelector('${ACTIVE_HOST} > [data-tab-content="source"][data-active-view="true"]') !== null,
         detail: {
-          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
-          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+          activeBtn: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('${ACTIVE_HOST} > [data-active-view="true"]')?.dataset.tabContent ?? null,
         },
       }))()`,
     },
     {
       label: "populated README Source -> Document",
-      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]', 'README Source -> Document')`,
+      action: `() => window.__clickVisible('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="rendered"]', 'README Source -> Document')`,
       ms: 450,
       verify: `(() => ({
-        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true &&
-          document.querySelector('#preview-pane > [data-tab-content="rendered"][data-active-view="true"]') !== null,
+        ok: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true &&
+          document.querySelector('${ACTIVE_HOST} > [data-tab-content="rendered"][data-active-view="true"]') !== null,
         detail: {
-          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
-          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+          activeBtn: document.querySelector('${ACTIVE_HOST} > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('${ACTIVE_HOST} > [data-active-view="true"]')?.dataset.tabContent ?? null,
         },
       }))()`,
     },
@@ -886,7 +893,7 @@ try {
     `window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'open issue for U key')`,
   );
   await browser.waitFor(
-    `/^\\/issue\\/\\d+$/.test(location.pathname) && !document.getElementById('preview-pane')?.classList.contains('preview-navigation-pending') && document.querySelector('#preview-pane > .issue-host > .github-detail-eyebrow .folder-up[data-nav-route="/issues"]') !== null`,
+    `/^\\/issue\\/\\d+$/.test(location.pathname) && !document.getElementById('preview-pane')?.classList.contains('preview-navigation-pending') && document.querySelector('${ACTIVE_HOST} > .issue-host > .github-detail-eyebrow .folder-up[data-nav-route="/issues"]') !== null`,
     10000,
   );
   await browser.evaluate(`document.activeElement?.blur?.()`);

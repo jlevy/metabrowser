@@ -4152,7 +4152,11 @@ html.theme-anim .menu {
   inherits: true;
   initial-value: 0px;
 }
-.container[data-nav-collapsed] .preview-pane > * {
+.container[data-nav-collapsed]
+  :is(
+    .preview-pane > :not(.preview-surface-host),
+    .preview-pane > .preview-surface-host[data-surface-state="active"] > *
+  ) {
   --reading-inset: max(0px, (100cqi - var(--reading-unit, 100cqi)) / 2 - var(--content-padding-x));
 }
 
@@ -4300,7 +4304,31 @@ html[data-prose-font="sans"] .kpress-prose h2,
   pointer-events: none;
   z-index: var(--z-overlay);
 }
-.preview-file-stage {
+.preview-surface-host[data-surface-state="active"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+}
+.preview-pane > .preview-surface-host[data-surface-state="suspended"],
+[data-subtab-state="suspended"] {
+  content-visibility: hidden;
+  flex: 0 0 0;
+  min-height: 0;
+  overflow: hidden;
+  margin-block: 0;
+  padding-block: 0;
+  border-block-width: 0;
+  pointer-events: none;
+}
+.preview-pane [data-tab-content].view-tab-panel-hidden,
+.view-tab-panel-hidden {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden view-tab panels stay out of flow without creating a fixed-position containing block. */
+  display: none !important;
+}
+.preview-file-stage,
+.preview-surface-host[data-surface-state="staged"] {
   position: absolute;
   inset: 0;
   display: flex;
@@ -4837,7 +4865,11 @@ a.tab-btn {
    before inheriting as a resolved length into nested containers. Typical main
    views (>= 480 px) and wide nav columns keep the full --file-tab-padding-x. */
 @container tab-host (width < 480px) {
-  :is(.tree-pane, .preview-pane) > * {
+  :is(
+    .tree-pane > *,
+    .preview-pane > :not(.preview-surface-host),
+    .preview-pane > .preview-surface-host[data-surface-state="active"] > *
+  ) {
     --tab-padding-x: clamp(var(--tab-compact-padding-x), 2.5cqi, var(--file-tab-padding-x));
   }
 }
@@ -9154,6 +9186,21 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
      needs its container queries on paper. */
   .preview-pane {
     container-type: normal;
+  }
+
+  .preview-surface-host[data-surface-state="active"] {
+    display: block;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .preview-surface-host[data-surface-state="suspended"],
+  .preview-surface-host[data-surface-state="staged"],
+  .view-tab-panel-hidden {
+    /* biome-ignore lint/complexity/noImportantStyles: suspended/staged hosts and hidden view-tab panels must never print regardless of view-specific print rules. */
+    display: none !important;
   }
 
   .preview-pane [data-tab-content] {

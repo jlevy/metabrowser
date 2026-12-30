@@ -41,9 +41,10 @@ const SHELL_FUNCTIONS = [
   "queryHtml",
   "queryHtmlAll",
   "filePerfMeta",
+  "activePreviewRoot",
+  "getSurfaceStore",
   "isPreviewClaimCurrent",
   "cancelPendingFilePreviewStage",
-  "createFilePreviewStage",
   "renderFile",
   "takeAwaitedPreviewView",
   "showPreviewTab",
@@ -53,6 +54,7 @@ const SHELL_FUNCTIONS = [
 const shellSource = [
   appDeclaration(/^var previewPane = [^\n]*;$/m, "preview pane"),
   appDeclaration(/^var pendingFilePreviewStageCleanup = null;$/m, "pending stage cleanup"),
+  appDeclaration(/^var surfaceStore = null;$/m, "surface store"),
   appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
   appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
   appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
@@ -146,6 +148,8 @@ function createShell() {
     startFolderHeaderSubscription() {},
     stopFolderHeaderSubscription() {},
     finishRetainedPullPage() {},
+    activeFiles: new Set(),
+    fileETags: new Map(),
     // view-header.js's builders, which draw the header over the bar and decide nothing
     // about the tabs.
     viewHeaderBuilders: () => ({
@@ -170,11 +174,11 @@ function createShell() {
   const composition = sandbox.MetabrowserViewComposition;
   const viewComposition = Promise.resolve({
     status: "ready",
-    value: Object.freeze({
-      composition,
-      lifecycle: composition.createLifecycle({ onDisposeError() {} }),
-    }),
+    value: Object.freeze({ composition }),
   });
+
+  const activeHost = () =>
+    preview.querySelector(':scope > .preview-surface-host[data-surface-state="active"]');
 
   /**
    * A tab bar's state. The tab marked in front, the tab selected, the content shown, the
@@ -187,14 +191,13 @@ function createShell() {
     }
     const ids = (selector, read) => host.querySelectorAll(selector).map(read).join(",");
     const tab = ids(":scope > .tab-bar > .tab-btn.active", (button) => button.dataset.tab);
-    // The stand-in keeps an element's `style` attribute and its style object apart: the
-    // markup hides a view with the first and a tab switch writes the second.
     const shown = host
       .querySelectorAll(":scope > [data-tab-content]")
-      .filter((content) =>
-        content.style.properties.has("display")
-          ? content.style.display !== "none"
-          : !/display:none/.test(content.getAttribute("style") ?? ""),
+      .filter(
+        (content) =>
+          !content.classList.contains("view-tab-panel-hidden") &&
+          !content.inert &&
+          content.getAttribute("aria-hidden") !== "true",
       )
       .map((content) => content.dataset.tabContent)
       .join(",");
@@ -231,9 +234,10 @@ function createShell() {
       return sandbox.renderFile(data, preferredViewId, claim, { viewComposition, refreshMounted });
     },
     releaseRefresh: () => releaseRefresh(),
-    mountedView: () => preview.querySelector(':scope > [data-active-view="true"]'),
+    mountedView: () => activeHost()?.querySelector(':scope > [data-active-view="true"]') ?? null,
     tabLabel: (viewId) =>
-      preview.querySelector(`:scope > .tab-bar > .tab-btn[data-tab="${viewId}"]`)?.textContent,
+      activeHost()?.querySelector(`:scope > .tab-bar > .tab-btn[data-tab="${viewId}"]`)
+        ?.textContent,
     /** The selection settled with content, as openedFileOutcome records it. */
     opened(claim) {
       sandbox.previewPane.settle(claim, "content");
@@ -250,7 +254,7 @@ function createShell() {
     },
     /** A click on a tab: the staged bar's, out of sight, or the bar the pane shows. */
     click(where, tabId) {
-      const host = where === "staged" ? stage() : preview;
+      const host = where === "staged" ? stage() : activeHost();
       host.querySelector(`:scope > .tab-bar > .tab-btn[data-tab="${tabId}"]`).click();
     },
     name(filePath, tabId) {
@@ -258,10 +262,11 @@ function createShell() {
     },
     state() {
       const staged = stage();
+      const active = activeHost();
       return {
         // Staged content is out of sight and inert until its commit.
         staged: staged ? (staged.inert ? barState(staged) : "a stage that is not inert") : null,
-        pane: preview.dataset.renderedPath === undefined ? null : barState(preview),
+        pane: preview.dataset.renderedPath === undefined || !active ? null : barState(active),
         mounts: Object.entries(mounts)
           .map(([viewId, count]) => `${viewId} ${count}`)
           .join(", "),

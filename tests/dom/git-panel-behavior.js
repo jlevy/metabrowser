@@ -3178,6 +3178,21 @@ async function run() {
     };
     sandbox.isPreviewClaimCurrent = (claim) => claim === previewClaim;
     sandbox.disposeActivePluginViews = () => {};
+    sandbox.stopFolderHeaderSubscription = () => {};
+    sandbox.getSurfaceStore = () => null;
+    sandbox.mountUnmanagedPreviewHost = (pane, content) => {
+      if (typeof content === "string") {
+        pane.innerHTML = content;
+      } else {
+        const host = document.createElement("div");
+        host.className = "preview-surface-host";
+        host.dataset.surfaceState = "active";
+        host.appendChild(content);
+        pane.replaceChildren(host);
+        return host;
+      }
+      return pane;
+    };
     sandbox.animatePreviewContentArrival = () => {};
     vm.runInContext(lifted.join("\n"), sandbox, { filename: "app.js (lifted)" });
     shell.claimPreview = sandbox.claimPreview;

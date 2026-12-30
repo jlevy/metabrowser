@@ -2553,13 +2553,20 @@ async def index(
     # eager loading measured ~374 ms of every document's load event whether or
     # not that view was ever opened. See docs/project/architecture/arch-browser-shell.md,
     # "Asset Loading Tiers", and the load-time plan for the measurement.
+    surface_store_asset = {
+        "src": _static_asset_url("surface-store.js"),
+        "provides": "MetabrowserSurfaceStore",
+    }
     main_tabs_asset = {"src": _static_asset_url("main-tabs.js"), "provides": "MetabrowserMainTabs"}
     on_demand_script_bundles = {
         # Idle prefetch and plugin demand share this loader. A plugin may call
         # synchronous mb.render() while its module evaluates, before idle runs.
         "mustache": [{"src": _static_asset_url("vendor/mustache.min.js"), "provides": "Mustache"}],
+        # Unified preview surface retention store. Loaded on demand before main-tabs.js
+        # and inside shell-tools, adding 0 bytes to eager startup scripts.
+        "surface-store": [surface_store_asset],
         # A main tab click can arrive before the initial tree request settles.
-        "main-tabs": [main_tabs_asset],
+        "main-tabs": [surface_store_asset, main_tabs_asset],
         # Navigation, search, Help, and Git controls are application-lifetime
         # tools, but none is needed to paint or fetch the first tree. Keeping
         # their ordered classic scripts behind that usable-state boundary
@@ -2567,6 +2574,7 @@ async def index(
         # begin immediately after loadTree settles, before inventory delivery
         # continues in the background.
         "shell-tools": [
+            surface_store_asset,
             main_tabs_asset,
             {"src": menus_url, "provides": "MetabrowserMenus"},
             {"src": known_file_catalog_url},

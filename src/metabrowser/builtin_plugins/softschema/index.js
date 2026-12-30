@@ -163,7 +163,7 @@ mb.registerView("folder", "table", {
         shown = "";
         if (view.tables.length) {
           const { renderTableCatalog } = await loadTable();
-          if (seq !== revision || abort.signal.aborted) {
+          if (seq !== revision || abort.signal.aborted || suspended) {
             return;
           }
           list(view, renderTableCatalog);
@@ -179,7 +179,7 @@ mb.registerView("folder", "table", {
         renderRecordValue = structured.renderRecordValue;
       }
       const { mountTable } = await tablePromise;
-      if (seq !== revision || abort.signal.aborted) {
+      if (seq !== revision || abort.signal.aborted || suspended) {
         return;
       }
       mounted?.dispose();
@@ -217,14 +217,18 @@ mb.registerView("folder", "table", {
       }
     }
 
+    let suspended = false;
+    let pollGeneration = 0;
+
     async function refresh() {
+      const gen = pollGeneration;
       try {
         const answer = /** @type {CollectionAnswer} */ (
           /** @type {unknown} */ (
             await mb.fetchPluginData("softschema", "collection", { path }, { signal: abort.signal })
           )
         );
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted || suspended || gen !== pollGeneration) {
           return;
         }
         current = answer;
@@ -252,30 +256,65 @@ mb.registerView("folder", "table", {
         }
         const previousMount = mounted;
         await show();
+        if (abort.signal.aborted || suspended || gen !== pollGeneration) {
+          return;
+        }
         if (generation && generation !== answer.generation && mounted === previousMount) {
           await mounted?.refresh({ generation: answer.generation });
         }
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted || suspended || gen !== pollGeneration) {
           return;
         }
         generation = answer.generation;
+        clearTimeout(timer);
         timer = setTimeout(
           () => void refresh(),
           answer.state === "indexing" ? INDEX_POLL_MS : REFRESH_POLL_MS,
         );
       } catch {
-        showFailure();
+        if (!suspended && !abort.signal.aborted && gen === pollGeneration) {
+          showFailure();
+        }
       }
     }
 
-    const onPopState = () => void show().catch(showFailure);
+    const onPopState = () => {
+      if (!suspended) {
+        void show().catch(showFailure);
+      }
+    };
     window.addEventListener("popstate", onPopState);
     void refresh();
     return {
+      suspend() {
+        if (suspended || abort.signal.aborted) {
+          return;
+        }
+        suspended = true;
+        pollGeneration += 1;
+        revision += 1;
+        clearTimeout(timer);
+        timer = undefined;
+        window.removeEventListener("popstate", onPopState);
+        mounted?.suspend?.();
+      },
+      resume() {
+        if (!suspended || abort.signal.aborted) {
+          return;
+        }
+        suspended = false;
+        pollGeneration += 1;
+        window.addEventListener("popstate", onPopState);
+        mounted?.resume?.();
+        void refresh();
+      },
       dispose() {
+        suspended = false;
+        pollGeneration += 1;
         abort.abort();
         revision += 1;
         clearTimeout(timer);
+        timer = undefined;
         window.removeEventListener("popstate", onPopState);
         mounted?.dispose();
       },
