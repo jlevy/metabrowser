@@ -13,7 +13,7 @@ A server’s root, and whether it is a folder or a mirror, are fixed for its lif
 ([Open Modes](arch-open-modes.md)). Its **subject** is the view it shows now: a folder’s
 working tree, or one revision.
 Where the subject’s Git objects come from is the
-[repository cache](arch-repository-cache.md), and how a mirror is fetched and refreshed
+[repository cache](arch-repository-stores.md), and how a mirror is fetched and refreshed
 is in [mirror acquisition and refresh](arch-mirror-acquisition-and-refresh.md).
 [Git Reading and History](arch-git.md) covers the Git commands a subject’s routes run.
 
@@ -598,7 +598,7 @@ holds the naming rule, the exception, and the test that guards it.
 - [Open Modes](arch-open-modes.md)
 - [Git Reading and History](arch-git.md)
 - [Diff Pipeline](arch-diff-pipeline.md)
-- [Repository cache](arch-repository-cache.md)
+- [Repository cache](arch-repository-stores.md)
 - [Mirror acquisition and refresh](arch-mirror-acquisition-and-refresh.md)
 - [Views, models, and routes](arch-views-models-routes.md)
 

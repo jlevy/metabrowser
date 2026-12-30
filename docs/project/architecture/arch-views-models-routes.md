@@ -143,9 +143,9 @@ Both are tool-neutral: nothing in a document references Metabrowser.
 
 The repository cache’s record contracts are an internal format: their installed
 inventory is maintained by `devtools/check_artifact_contracts.py`, described in
-[Repository Cache](arch-repository-cache.md), and this map registers no kind or view for
-them. The list of [recent targets](arch-recent-targets.md), `recent-targets.yml` in the
-configuration directory, is an internal format as well, read only through `metab`.
+[Repository Cache](arch-repository-stores.md), and this map registers no kind or view
+for them. The list of [recent targets](arch-recent-targets.md), `recent-targets.yml` in
+the configuration directory, is an internal format as well, read only through `metab`.
 Everything else travels as an envelope on `/api/*`, versioned with the shell and the
 built-in plugins as one artifact: an internal contract, not a standard.
 The table routes’ envelopes are one such contract, defined in one module,
@@ -263,7 +263,7 @@ counts is missing here; the asset routes are not counted.
 | `/api/source/refresh` | `POST`: start or join a background refresh of the served mirror, or of the store a repository folder keeps of its origin; with `{"for": "commit"}`, the fetch a commit the mirror lacks waits for; with `{"for": "page"}`, a visible page’s own ask, which probes the served branch at its origin and fetches when it moved; with `{"for": "refs"}`, a chooser’s explicit fetch of branches and tags alone, regardless of freshness or companion state | [Refresh Cadence](arch-mirror-acquisition-and-refresh.md#refresh-cadence) |
 | `/api/source/link` | `POST`: open a link into the served mirror’s repository: start a refresh, switch the pin to the revision a branch, folder, or file link names, and answer the page to go to, a pull request’s or a commit’s with no switch | [GitHub Links](arch-macos-app.md#github-links), [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
 | `/api/source/connectivity` | `POST`: apply or inspect upstream reachability hints (`hint`, `constrained`, `manual_offline`, `reason`) in the app-scoped `ConnectivityCoordinator` across every server mode, triggering single-canary recovery on `online` | [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) |
-| `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, `/api/cache/stores` | Read-only logical state of the repository cache (`cache/wire.py`) | [Repository Cache](arch-repository-cache.md) |
+| `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, `/api/cache/stores` | Read-only logical state of the repository cache (`cache/wire.py`) | [Repository Cache](arch-repository-stores.md) |
 | `/api/fonts/fontsets`, `/api/fonts/fontsets/<id>.css`, `/api/fonts/fontsets/<id>/pull`, `/api/fonts/blobs/<sha256>.woff2` | Configurable fontset metadata, deterministic compiled CSS with live-reload ETags, on-demand `.woff2` pulls, and immutable content-addressed font blobs (`fonts/routes.py`) | [Font Themes Plan](../specs/active/plan-2026-12-28-font-themes-and-cache.md) |
 | `/api/plugin/<plugin>/<route>` | A plugin’s `[[data_hook]]` | [Plugin System](arch-plugin-system.md) |
 

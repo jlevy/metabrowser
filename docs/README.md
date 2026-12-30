@@ -60,7 +60,9 @@ highlighting.
 through the code and links to the
 [subsystem and plugin architecture references](project/README.md#architecture).
 Start with [Performance Engineering and Testing Architecture](arch-performance.md) for
-the end-to-end backend, frontend, and measurement design, which links to
+the end-to-end backend, frontend, and measurement design, and
+[Caching and Prefetching Architecture](arch-caching.md) for the five-tier caching,
+prefetching, concurrency, and invalidation model; together they link to
 [Rendering Large Content](arch-large-content-rendering.md),
 [Web Performance](arch-web-performance.md), and the
 [Engine Performance Model](arch-engine-performance-model.md).

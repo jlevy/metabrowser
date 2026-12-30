@@ -152,8 +152,9 @@ the Files tree on a revision counts with too.
 `cli-api-diff-type-filter.tryscript.md` pins the answers.
 In the browser, `builtin_plugins/diff/diff-type-filter.js` keeps the whole comparison
 and mounts each choice’s `types=` answer in its place, so going back to every type, or a
-jump to a file the choice hides, asks for nothing; a served folder’s comparison is not
-cached, so there each choice reruns the listing (bead mb-no6c records the cost).
+jump to a file the choice hides, asks for nothing; on the server, narrowed answers are
+cached in `ComparisonCache` under their narrowed key for both stores and local folders
+(whose token hashes verified Git config and attributes).
 
 **In the page**, `builtin_plugins/diff/diff-view.js` keeps every file’s bar in the page
 and draws rows only near the viewport:
@@ -253,19 +254,24 @@ Only the repository store must be kept; every comparison kept beside it, on disk
 memory, can be computed again:
 
 - **The repository store** holds Git objects across sessions; see the
-  [repository cache](arch-repository-cache.md).
+  [repository cache](arch-repository-stores.md).
 - **The pull request’s manifest bank** (`builtin_plugins/github/pull_manifest.py`) keeps
   a prepared manifest beside the store after each fetch, one for each pull request, so a
   fresh server skips the costly listing.
   A missing, stale, or corrupt manifest is recomputed.
-- **The server’s comparison cache** (`builtin_plugins/diff/comparison_cache.py`) keeps a
-  store comparison’s resolution and manifest, and each encoded answer, in memory, keyed
-  by the commit IDs and every request input the answer reads.
-  Its entity tags are scoped to the build and the store, so a browser’s HTTP cache keeps
-  them too. It keeps nothing for a served folder, whose answer can change with its
-  working tree’s `.gitattributes`, `.git/config`, the reader’s Git configuration, or a
-  replace ref; the module docstring lists what a store’s answer depends on and why each
-  is covered.
+- **The server’s comparison cache** (`builtin_plugins/diff/comparison_cache.py`, mounted
+  as `_COMPARISONS` in `builtin_plugins/diff/sidekick.py`) keeps each comparison’s
+  resolution and manifest, and each encoded answer, in memory, keyed by the commit IDs,
+  every request input the answer reads, and a target token.
+  For a repository store, the token is `http_caching.store_tag`, and scoped entity tags
+  let the browser’s HTTP cache keep the answers too.
+  For a served local folder, `_folder_comparison_token` computes a stat-based
+  fingerprint covering verified Git configuration (`textconv.folder_config_stamp`),
+  tracked `.gitattributes` (`_TRACKED_GITATTRIBUTES_CACHE`), `info/attributes`, grafts,
+  shallow boundaries, and bounded `refs/replace` entries—failing closed to uncached
+  computation whenever inputs cannot be proven complete, and clearing folder entries on
+  root switch via `register_root_callback(_clear_folder_caches)`. Loopback responses
+  store and serve uncompressed bodies without blocking `gzip.compress`.
 - **The Commits panel’s cache** (`static/git-panel.js`) keeps each answered comparison
   whose revision is a full commit ID, so a revisited commit’s diff mounts with no
   request. It is bounded by `GIT_COMPARISON_CACHE_BYTES` of JSON, with a quarter for one
@@ -282,6 +288,8 @@ memory, can be computed again:
   [The Comparison Keep](arch-plugin-github.md#the-comparison-keep).
 
 A refusal is never kept, since a fetch can answer it.
+See [Caching and Prefetching Architecture](../../arch-caching.md) for how comparison
+caches and keeps fit into the full five-tier caching and invalidation model.
 
 ## Rendered Projections
 

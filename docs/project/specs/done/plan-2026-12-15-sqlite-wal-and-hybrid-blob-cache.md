@@ -695,7 +695,7 @@ optional orthogonal phase.
 - [x] Update `clear_pulls` to close pooled connections and clear `pulls/` under the
   per-source maintenance `DirLock`, update
   [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) and
-  [Repository Cache](../../architecture/arch-repository-cache.md), and update affected
+  [Repository Cache](../../architecture/arch-repository-stores.md), and update affected
   tests (`tests/test_github_drawn_from_disk.py`, `tests/test_github_pulls.py`,
   `tests/test_github_pull_snapshot.py`, `tests/test_github_checkout.py`,
   `tests/test_github_comparison_recovery.py`, `tests/test_cli_github_labels_golden.py`).
@@ -853,7 +853,7 @@ goldens, dependency audits, and wheel smoke tests) before merge.
 - [Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md)
 - [Tabular Data and Live SQLite](plan-2026-11-19-tabular-data-and-live-sqlite.md)
 - [Cache Cleanup CLI](plan-2026-12-01-cache-cleanup-cli.md)
-- [Repository Cache](../../architecture/arch-repository-cache.md)
+- [Repository Cache](../../architecture/arch-repository-stores.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md)
 - [Recent Targets](../../architecture/arch-recent-targets.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)

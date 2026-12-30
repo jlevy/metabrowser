@@ -299,7 +299,7 @@ Another account wants to plant a store, a record, or a `metab` that Metabrowser 
   without following links.
   Writes are atomic. The app refuses a `metab` another account could change.
 - **Evidence.** `tests/test_cache_layout.py`, `tests/test_cache_atomic.py`,
-  `tests/test_cache_routes.py`; [Repository Cache](arch-repository-cache.md).
+  `tests/test_cache_routes.py`; [Repository Cache](arch-repository-stores.md).
 - **Residual.** None known beyond the platform’s own.
 
 ## Accepted Risks

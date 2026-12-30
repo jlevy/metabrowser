@@ -65,6 +65,7 @@ FOOTER = "This document follows common-doc-guidelines.md."
 ARCHITECTURE_IN_DOCS = (
     "docs/metabrowser-architecture.md",
     "docs/arch-performance.md",
+    "docs/arch-caching.md",
     "docs/arch-large-content-rendering.md",
     "docs/arch-web-performance.md",
     "docs/dev-realtime-debugging.md",
