@@ -269,6 +269,10 @@ html[data-theme="dark"] {
   background: var(--highlight-bg);
 }
 
+.ca-table tbody tr.ca-row-clickable {
+  cursor: pointer;
+}
+
 .ca-table tbody tr.ca-total-row > td {
   border-top: 1px solid var(--viz-border-strong);
   font-weight: var(--weight-bold);
@@ -357,6 +361,7 @@ a.ca-path-link:focus-visible {
   width: var(--swatch-size);
   height: var(--swatch-size);
   border-radius: var(--swatch-radius);
+  background: var(--mb-distribution-color, var(--mb-distribution-other));
 }
 
 @media (forced-colors: active) {
@@ -372,7 +377,8 @@ a.ca-path-link:focus-visible {
   gap: 8px;
 }
 
-/* Distribution bars reuse host --mb-distribution-* track, height, and inset hairline gap
+/* Distribution bars reuse host --mb-distribution-* track, height, theme-reactive
+   .mb-distribution-mark/.mb-distribution-other colors, and inset hairline gap
    (docs/design-system.md, "Aggregate Distributions"). */
 .ca-inline-bar {
   display: inline-block;
@@ -386,6 +392,7 @@ a.ca-path-link:focus-visible {
 .ca-inline-bar-fill {
   display: block;
   height: 100%;
+  background: var(--mb-distribution-color, var(--mb-distribution-other));
 }
 
 .ca-mix-bar {
@@ -401,6 +408,7 @@ a.ca-path-link:focus-visible {
 .ca-mix-seg {
   display: block;
   height: 100%;
+  background: var(--mb-distribution-color, var(--mb-distribution-other));
   box-shadow: inset calc(-1 * var(--mb-distribution-segment-gap)) 0 0 var(--viz-surface);
 }
 

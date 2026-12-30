@@ -447,6 +447,184 @@ export function buildKpiCards(report, graph, state) {
 /**
  * Project `views.code` rows for the Code by Language table.
  *
+/**
+ * Map `fdu` lowercase type/language identifiers whose names differ from Metabrowser's
+ * canonical `FILE_TYPE_REGISTRY` family IDs so Code tab colors match Folder Overview and
+ * Treemap 1-for-1 (`docs/design-system.md`, "File-Type Colors").
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const FDU_TO_METABROWSER_FAMILY = Object.freeze({
+  c: "c-cpp",
+  cpp: "c-cpp",
+  "c++": "c-cpp",
+  objc: "c-cpp",
+  "objective-c": "c-cpp",
+  header: "c-cpp",
+  "c#": "csharp",
+  text: "plain-text",
+  plain: "plain-text",
+  plaintext: "plain-text",
+  txt: "plain-text",
+  rst: "restructured-text",
+  restructuredtext: "restructured-text",
+  rtf: "rich-text",
+  odt: "open-document",
+  opendocument: "open-document",
+  csv: "delimited-text",
+  tsv: "delimited-text",
+  psv: "delimited-text",
+  proto: "protocol-buffers",
+  protobuf: "protocol-buffers",
+  archive: "archives",
+  image: "images",
+  svg: "images",
+  video: "videos",
+  font: "fonts",
+  log: "log-files",
+  jsonl: "log-files",
+  ndjson: "log-files",
+  jsx: "javascript",
+  tsx: "typescript",
+  scss: "css",
+  sass: "css",
+  less: "css",
+  bash: "shell",
+  zsh: "shell",
+  sh: "shell",
+  fish: "shell",
+  yml: "yaml",
+  lean4: "lean",
+});
+
+/** Broad category or unknown buckets stay neutral (`--mb-distribution-other`). */
+const NEUTRAL_DISTRIBUTION_KEYS = new Set([
+  "",
+  "unknown",
+  "other",
+  "binary",
+  "(none)",
+  "code",
+  "prose",
+  "data",
+  "markup",
+]);
+
+/**
+ * Resolve an `fdu` language, file type, or extension identifier to the exact canonical
+ * Metabrowser distribution key (`"family:<id>"`, extension key, or `""` for neutral
+ * Other) so Code tab swatches, bars, and Canvas2D plates share Folder Overview's colors.
+ *
+ * @param {MetabrowserPublicSdk | null | undefined} mb
+ * @param {unknown} rawKey
+ * @returns {string}
+ */
+export function resolveDistributionKey(mb, rawKey) {
+  const k = String(rawKey ?? "")
+    .trim()
+    .toLowerCase();
+  if (NEUTRAL_DISTRIBUTION_KEYS.has(k)) {
+    return "";
+  }
+  if (k.startsWith("family:")) {
+    return k;
+  }
+  const ft = mb?.fileTypes;
+  if (k.startsWith("unknown:.")) {
+    const ext = k.slice("unknown:".length);
+    const mapped =
+      typeof ft?.distributionKeyForExtension === "function"
+        ? ft.distributionKeyForExtension(ext)
+        : "";
+    return typeof mapped === "string" && mapped.startsWith("family:") ? mapped : "";
+  }
+  if (k.startsWith(".")) {
+    if (typeof ft?.distributionKeyForExtension === "function") {
+      return ft.distributionKeyForExtension(k) || "";
+    }
+    return k;
+  }
+  const alias = FDU_TO_METABROWSER_FAMILY[k] ?? k;
+  const families = ft?.families;
+  if (Array.isArray(families) && families.length > 0) {
+    for (const fam of families) {
+      if (fam?.id === alias || (typeof fam?.label === "string" && fam.label.toLowerCase() === k)) {
+        return `family:${fam.id}`;
+      }
+    }
+    return k;
+  }
+  return `family:${alias}`;
+}
+
+/**
+ * Resolve a `{ key, light, dark }` entry from Metabrowser's shared file-type taxonomy,
+ * returning `null` for neutral buckets (`""`).
+ *
+ * @param {MetabrowserPublicSdk | null | undefined} mb
+ * @param {unknown} rawKey
+ * @returns {{ key: string, light: string, dark: string } | null}
+ */
+export function resolveDistributionColorEntry(mb, rawKey) {
+  const canonicalKey = resolveDistributionKey(mb, rawKey);
+  if (!canonicalKey) {
+    return null;
+  }
+  const fn = mb?.fileTypes?.distributionColor;
+  if (typeof fn !== "function") {
+    return null;
+  }
+  const entry = fn(canonicalKey);
+  if (
+    entry &&
+    typeof entry === "object" &&
+    typeof entry.light === "string" &&
+    typeof entry.dark === "string"
+  ) {
+    return { key: canonicalKey, light: entry.light, dark: entry.dark };
+  }
+  return null;
+}
+
+/**
+ * Extract nonzero detection flag counts (`generated`, `vendored`, `documentation`) from
+ * an `fdu.report/14` row or classification object.
+ *
+ * @param {Record<string, any> | null} rawFlags
+ * @returns {string[]}
+ */
+function formatFlagParts(rawFlags) {
+  if (!rawFlags) {
+    return [];
+  }
+  /** @type {string[]} */
+  const parts = [];
+  for (const [flagKey, label] of [
+    ["generated", "generated"],
+    ["vendored", "vendored"],
+    ["documentation", "documentation"],
+  ]) {
+    const v = rawFlags[flagKey];
+    if (typeof v === "number" && v > 0) {
+      parts.push(`${formatCount(v)} ${label}`);
+    } else if (v === true) {
+      parts.push(label);
+    }
+  }
+  return parts;
+}
+
+/**
+ * @typedef {{
+ *   title: string,
+ *   lines: string[],
+ *   actionHint?: string | null,
+ * }} RowDetailPopover
+ */
+
+/**
+ * Project `views.code` rows for the Code by Language table.
+ *
  * @param {Record<string, any> | null} report
  * @param {CodeAnalysisState} state
  */
@@ -467,10 +645,13 @@ export function buildCodeLanguageRows(report, state) {
       language: String(r.language ?? "unknown"),
       sourceFiles: num(sel.source_files),
       analyzedFiles: num(sel.analyzed_files),
+      missingRecords: num(sel.missing_records),
       codeLines,
       commentLines,
       blankLines,
+      totalLines,
       commentRatio: totalLines > 0 ? commentLines / totalLines : 0,
+      blankRatio: totalLines > 0 ? blankLines / totalLines : 0,
       share: ratioFromShare(r.share, codeLines, totalCode),
     };
   });
@@ -485,6 +666,106 @@ export function buildCodeLanguageRows(report, state) {
       commentLines: num(selected?.comment_lines),
       blankLines: num(selected?.blank_lines),
     },
+  };
+}
+
+/**
+ * Build rich analytics popover lines for a **Code by Language** row by joining
+ * `views.code`, `views.languages` (size + detection flags), and `graph.files` (symbols,
+ * cycles, top hotspot). Always returns extra analytics beyond the visible columns.
+ *
+ * @param {Record<string, any> | null} report
+ * @param {Record<string, any> | null} graph
+ * @param {ReturnType<typeof buildCodeLanguageRows>["rows"][number]} row
+ * @param {boolean} isFiltered
+ * @returns {RowDetailPopover}
+ */
+export function buildLanguageDetail(report, graph, row, isFiltered) {
+  /** @type {string[]} */
+  const lines = [];
+  const avgSloc = row.sourceFiles > 0 ? Math.round(row.codeLines / row.sourceFiles) : 0;
+  lines.push(
+    `${formatCount(row.totalLines)} total lines · ${formatPercent(row.commentRatio)} comments · ${formatPercent(row.blankRatio)} blank · ~${formatCount(avgSloc)} SLOC/file`,
+  );
+  if (row.analyzedFiles !== row.sourceFiles || row.missingRecords > 0) {
+    const missing =
+      row.missingRecords > 0 ? ` · ${formatCount(row.missingRecords)} missing records` : "";
+    lines.push(
+      `${formatCount(row.analyzedFiles)} of ${formatCount(row.sourceFiles)} source files analyzed${missing}`,
+    );
+  }
+
+  // Enrich with size & detection flags from `views.languages`.
+  const rawLangMetrics = rec(rec(rec(report?.views)?.languages)?.metrics)?.rows;
+  if (Array.isArray(rawLangMetrics)) {
+    const match = rawLangMetrics.find((item) => rec(item)?.id === row.language);
+    const r = rec(match);
+    if (r) {
+      const bytes = pickSize(r);
+      const flags = formatFlagParts(rec(rec(r.detection)?.flags));
+      const sizeParts = bytes > 0 ? [formatBytes(bytes)] : [];
+      if (flags.length) {
+        sizeParts.push(flags.join(" · "));
+      }
+      if (sizeParts.length) {
+        lines.push(sizeParts.join(" · "));
+      }
+    }
+  }
+
+  // Enrich with code-structure graph analytics for this language when loaded.
+  const graphFiles = Array.isArray(graph?.files) ? graph.files : [];
+  if (graphFiles.length) {
+    let langFiles = 0;
+    let symbols = 0;
+    let cycleFiles = 0;
+    /** @type {{ path: string, blast: number, coupling: number, sloc: number } | null} */
+    let topFile = null;
+    for (const raw of graphFiles) {
+      const gf = rec(raw);
+      if (!gf || String(gf.language ?? "") !== row.language) {
+        continue;
+      }
+      langFiles += 1;
+      symbols += num(gf.symbol_count);
+      if (typeof gf.scc_id === "number") {
+        cycleFiles += 1;
+      }
+      const blast = num(gf.blast_radius);
+      const coupling = num(gf.coupling ?? num(gf.in_degree) + num(gf.out_degree));
+      const sloc = num(gf.code_lines);
+      if (
+        !topFile ||
+        blast > topFile.blast ||
+        (blast === topFile.blast && coupling > topFile.coupling) ||
+        (blast === topFile.blast && coupling === topFile.coupling && sloc > topFile.sloc)
+      ) {
+        topFile = { path: String(gf.path ?? ""), blast, coupling, sloc };
+      }
+    }
+    if (langFiles > 0) {
+      const cyclePart = cycleFiles > 0 ? ` · ${formatCount(cycleFiles)} in cycles` : "";
+      lines.push(
+        `Graph: ${formatCount(langFiles)} ${langFiles === 1 ? "file" : "files"} · ${formatCount(symbols)} ${symbols === 1 ? "symbol" : "symbols"}${cyclePart}`,
+      );
+      if (topFile?.path) {
+        const topMetric =
+          topFile.blast > 0
+            ? `blast ${formatCount(topFile.blast)}`
+            : topFile.coupling > 0
+              ? `coupling ${formatCount(topFile.coupling)}`
+              : `${formatCount(topFile.sloc)} SLOC`;
+        lines.push(`Top hotspot: ${topFile.path} (${topMetric})`);
+      }
+    }
+  }
+
+  return {
+    title: `${row.language} · ${formatPercent(row.share)} of code`,
+    lines,
+    actionHint: isFiltered
+      ? "Click row to clear language filter"
+      : "Click row to filter visualizations and files",
   };
 }
 
@@ -514,6 +795,10 @@ export function buildDocumentRows(report, state) {
       paragraphs: num(m.paragraphs),
       pages: optNum(p.pages) ?? 0,
       share: ratioFromShare(r.share, words, totalWords),
+      physicalLines: optNum(m.physical_lines),
+      nonblankLines: optNum(m.nonblank_lines),
+      rawWords: optNum(m.raw_words),
+      flags: formatFlagParts(rec(rec(r.detection)?.flags)),
     };
   });
 
@@ -522,6 +807,42 @@ export function buildDocumentRows(report, state) {
     totalWords,
     totalPages: optNum(rec(total?.pages)?.pages) ?? 0,
     totalFiles: num(total?.files),
+  };
+}
+
+/**
+ * Build extra document analytics popover lines when `fdu` supplied fields beyond the
+ * table columns; returns `null` when nothing extra exists so the row stays static.
+ *
+ * @param {ReturnType<typeof buildDocumentRows>["rows"][number]} row
+ * @returns {RowDetailPopover | null}
+ */
+export function buildDocumentDetail(row) {
+  /** @type {string[]} */
+  const lines = [];
+  if (row.physicalLines !== null && row.physicalLines > 0) {
+    const nonblank =
+      row.nonblankLines !== null ? ` (${formatCount(row.nonblankLines)} non-blank)` : "";
+    lines.push(`${formatCount(row.physicalLines)} physical lines${nonblank}`);
+  }
+  if (row.rawWords !== null && row.rawWords > row.words && row.words > 0) {
+    lines.push(
+      `${formatCount(row.rawWords)} raw words · ${formatCount(row.words)} visible prose words`,
+    );
+  }
+  if (row.files > 1 && row.words > 0) {
+    const avgWords = Math.round(row.words / row.files);
+    lines.push(`~${formatCount(avgWords)} words/file · ${formatPercent(row.share)} of prose`);
+  }
+  if (row.flags.length) {
+    lines.push(`Flags: ${row.flags.join(" · ")}`);
+  }
+  if (!lines.length) {
+    return null;
+  }
+  return {
+    title: row.id,
+    lines,
   };
 }
 
@@ -548,6 +869,10 @@ export function buildTreeRows(report) {
    *   size: number,
    *   share: number,
    *   codeLines: number | null,
+   *   physicalLines: number | null,
+   *   commentLines: number | null,
+   *   visibleWords: number | null,
+   *   ignoredFiles: number,
    *   ageSeconds: number | null,
    *   timeAt: string | null,
    *   typeMix: Array<{ fileType: string, family: string, files: number, size: number, share: number }>,
@@ -562,6 +887,7 @@ export function buildTreeRows(report) {
     const relPath = String(node.path ?? "");
     const nodeSize = pickSize(node);
     const allMetrics = rec(rec(node.metrics)?.all);
+    const ignoredObj = rec(node.ignored);
     const rawMix = Array.isArray(rec(node.type_mix)?.types) ? rec(node.type_mix)?.types : [];
     const mixDenom = Math.max(
       1,
@@ -594,6 +920,10 @@ export function buildTreeRows(report) {
       size: nodeSize,
       share: nodeSize / rootSize,
       codeLines: optNum(allMetrics?.code_lines),
+      physicalLines: optNum(allMetrics?.physical_lines),
+      commentLines: optNum(allMetrics?.comment_lines),
+      visibleWords: optNum(allMetrics?.visible_words),
+      ignoredFiles: num(ignoredObj?.files),
       ageSeconds: optNum(node.age_s),
       timeAt: typeof node.time_at === "string" ? node.time_at : null,
       typeMix,
@@ -610,6 +940,46 @@ export function buildTreeRows(report) {
 
   visit(rootNode, 0);
   return out;
+}
+
+/**
+ * Build extra directory analytics popover lines for a **Directory Tree** row; returns
+ * `null` when nothing beyond the visible columns exists.
+ *
+ * @param {ReturnType<typeof buildTreeRows>[number]} row
+ * @returns {RowDetailPopover | null}
+ */
+export function buildTreeRowDetail(row) {
+  /** @type {string[]} */
+  const lines = [];
+  const metaParts = [`${formatPercent(row.share)} of total size`];
+  if (row.dirs > 0) {
+    metaParts.push(`${formatCount(row.dirs)} ${row.dirs === 1 ? "subdir" : "subdirs"}`);
+  }
+  if (row.ignoredFiles > 0) {
+    metaParts.push(`${formatCount(row.ignoredFiles)} ignored`);
+  }
+  if (row.dirs > 0 || row.ignoredFiles > 0 || row.path) {
+    lines.push(metaParts.join(" · "));
+  }
+  if (row.physicalLines !== null && row.physicalLines > 0) {
+    const cmt =
+      row.commentLines !== null && row.commentLines > 0
+        ? ` · ${formatCount(row.commentLines)} comments`
+        : "";
+    lines.push(`${formatCount(row.physicalLines)} physical lines${cmt}`);
+  }
+  if (row.visibleWords !== null && row.visibleWords > 0) {
+    lines.push(`${formatCount(row.visibleWords)} prose words`);
+  }
+  if (!lines.length) {
+    return null;
+  }
+  return {
+    title: row.path ? `${row.path}/` : ".",
+    lines,
+    actionHint: row.path ? "Click row to open folder" : null,
+  };
 }
 
 /**
@@ -643,10 +1013,23 @@ export function buildClassificationRows(report, state) {
         size: sz,
         codeLines: /** @type {number | null} */ (null),
         share: sz / totalSize,
+        physicalLines: /** @type {number | null} */ (null),
+        commentLines: /** @type {number | null} */ (null),
+        documentWords: /** @type {number | null} */ (null),
+        paragraphs: /** @type {number | null} */ (null),
+        flags: /** @type {string[]} */ ([]),
+        filterableLanguage: false,
       };
     });
     return sortRows(rows, state.sortBy.classification ?? { key: "size", dir: "desc" });
   }
+
+  const rawCodeLangs = rec(rec(views?.code)?.code)?.languages;
+  const codeLangSet = new Set(
+    (Array.isArray(rawCodeLangs) ? rawCodeLangs : []).map((/** @type {any} */ entry) =>
+      String(rec(entry)?.language ?? ""),
+    ),
+  );
 
   const metricsView = rec(rec(views?.[tab])?.metrics);
   const rawRows = Array.isArray(metricsView?.rows) ? metricsView.rows : [];
@@ -670,9 +1053,57 @@ export function buildClassificationRows(report, state) {
       size: sz,
       codeLines: optNum(m?.code_lines),
       share: ratioFromShare(r.share, sz, totalSize),
+      physicalLines: optNum(m?.physical_lines),
+      commentLines: optNum(m?.comment_lines),
+      documentWords: optNum(m?.document_words),
+      paragraphs: optNum(m?.paragraphs),
+      flags: formatFlagParts(rec(rec(r.detection)?.flags)),
+      filterableLanguage: tab === "languages" && codeLangSet.has(id),
     };
   });
   return sortRows(rows, state.sortBy.classification ?? { key: "size", dir: "desc" });
+}
+
+/**
+ * Build extra analytics popover lines for a **Classification** row; returns `null` when
+ * nothing beyond the visible columns exists (e.g. `Extensions`), keeping static rows calm.
+ *
+ * @param {ReturnType<typeof buildClassificationRows>[number]} row
+ * @param {boolean} isFiltered
+ * @returns {RowDetailPopover | null}
+ */
+export function buildClassificationDetail(row, isFiltered) {
+  /** @type {string[]} */
+  const lines = [];
+  if (row.physicalLines !== null && row.physicalLines > 0) {
+    const cmt =
+      row.commentLines !== null && row.commentLines > 0
+        ? ` · ${formatCount(row.commentLines)} comments`
+        : "";
+    lines.push(`${formatCount(row.physicalLines)} physical lines${cmt}`);
+  }
+  if (row.documentWords !== null && row.documentWords > 0) {
+    const para =
+      row.paragraphs !== null && row.paragraphs > 0
+        ? ` · ${formatCount(row.paragraphs)} paragraphs`
+        : "";
+    lines.push(`${formatCount(row.documentWords)} prose words${para}`);
+  }
+  if (row.flags.length) {
+    lines.push(`Flags: ${row.flags.join(" · ")}`);
+  }
+  if (!lines.length && !row.filterableLanguage) {
+    return null;
+  }
+  return {
+    title: row.family && row.family !== row.label ? `${row.label} (${row.family})` : row.label,
+    lines,
+    actionHint: row.filterableLanguage
+      ? isFiltered
+        ? "Click row to clear language filter"
+        : "Click row to filter visualizations and files"
+      : null,
+  };
 }
 
 /**
@@ -701,6 +1132,10 @@ export function buildRankedFileRows(report, state) {
         family,
         size: pickSize(r),
         codeLines: optNum(allMetrics?.code_lines),
+        physicalLines: optNum(allMetrics?.physical_lines),
+        commentLines: optNum(allMetrics?.comment_lines),
+        visibleWords: optNum(allMetrics?.visible_words),
+        flags: formatFlagParts(rec(cls?.flags)),
         ageSeconds: optNum(r.age_s),
         timeAt: typeof r.time_at === "string" ? r.time_at : null,
         ignored: Boolean(r.ignored),
@@ -729,6 +1164,53 @@ export function buildRankedFileRows(report, state) {
   return {
     rows: sortRows(rows, state.sortBy.files ?? defaultSort),
     bound: rec(viewObj?.bound),
+  };
+}
+
+/**
+ * Build extra file analytics popover lines for a **Largest & Recent Files** row, joining
+ * `fdu` metrics and `graph.files` coupling/symbol metrics when present.
+ *
+ * @param {ReturnType<typeof buildRankedFileRows>["rows"][number]} row
+ * @param {Record<string, any> | null} graph
+ * @returns {RowDetailPopover | null}
+ */
+export function buildFileRowDetail(row, graph) {
+  /** @type {string[]} */
+  const lines = [];
+  if (row.physicalLines !== null && row.physicalLines > 0) {
+    const cmt =
+      row.commentLines !== null && row.commentLines > 0
+        ? ` · ${formatCount(row.commentLines)} comments`
+        : "";
+    lines.push(`${formatCount(row.physicalLines)} physical lines${cmt}`);
+  }
+  if (row.visibleWords !== null && row.visibleWords > 0) {
+    lines.push(`${formatCount(row.visibleWords)} prose words`);
+  }
+  if (row.flags.length) {
+    lines.push(`Flags: ${row.flags.join(" · ")}`);
+  }
+
+  const graphFiles = Array.isArray(graph?.files) ? graph.files : [];
+  const gf = rec(graphFiles.find((item) => rec(item)?.path === row.path));
+  if (gf) {
+    const inDeg = num(gf.in_degree);
+    const outDeg = num(gf.out_degree);
+    const syms = num(gf.symbol_count);
+    const blast = num(gf.blast_radius);
+    const cycle = typeof gf.scc_id === "number" ? ` · cycle #${gf.scc_id + 1}` : "";
+    lines.push(
+      `Graph: ${formatCount(syms)} ${syms === 1 ? "symbol" : "symbols"} · ${inDeg} in · ${outDeg} out · blast ${formatCount(blast)}${cycle}`,
+    );
+  }
+  if (!lines.length) {
+    return null;
+  }
+  return {
+    title: row.path,
+    lines,
+    actionHint: "Click row to open file",
   };
 }
 

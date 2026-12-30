@@ -13,12 +13,17 @@
 
 import {
   buildAgeBandRows,
+  buildClassificationDetail,
   buildClassificationRows,
   buildCodeLanguageRows,
   buildDiagnosticsModel,
+  buildDocumentDetail,
   buildDocumentRows,
+  buildFileRowDetail,
   buildKpiCards,
+  buildLanguageDetail,
   buildRankedFileRows,
+  buildTreeRowDetail,
   buildTreeRows,
   CLASSIFICATION_TABS,
   createInitialState,
@@ -30,6 +35,7 @@ import {
   graphParams,
   normalizeFolderPath,
   reportParams,
+  resolveDistributionColorEntry,
   withControl,
   withDirFilter,
   withLanguageFilter,
@@ -102,24 +108,61 @@ function el(doc, tag, attrs = {}, ...children) {
   return node;
 }
 
+/** @param {string} text */
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 /**
- * Look up a theme-consistent OKLCH swatch color via the public SDK.
+ * Apply Metabrowser's theme-reactive `.mb-distribution-mark` / `.mb-distribution-other`
+ * color tokens directly onto a swatch or bar segment so language colors match Folder
+ * Overview's file bars identically in both light and dark themes.
  *
+ * @param {HTMLElement} node
  * @param {MetabrowserPublicSdk} mb
- * @param {string} key
- * @param {Document} doc
+ * @param {string} rawKey
+ */
+function applyDistributionColor(node, mb, rawKey) {
+  const entry = resolveDistributionColorEntry(mb, rawKey);
+  if (entry) {
+    node.classList?.add?.("mb-distribution-mark");
+    node.setAttribute("data-distribution-key", entry.key);
+    if (typeof node.style?.setProperty === "function") {
+      node.style.setProperty("--mb-distribution-color-light", entry.light);
+      node.style.setProperty("--mb-distribution-color-dark", entry.dark);
+    } else if (node.style) {
+      /** @type {Record<string, string>} */ (/** @type {unknown} */ (node.style))[
+        "--mb-distribution-color-light"
+      ] = entry.light;
+      /** @type {Record<string, string>} */ (/** @type {unknown} */ (node.style))[
+        "--mb-distribution-color-dark"
+      ] = entry.dark;
+    }
+    return;
+  }
+  node.classList?.add?.("mb-distribution-other");
+}
+
+/**
+ * Format a pure row detail model into calm `.tip-name` / `.tip-detail` HTML for
+ * Metabrowser's single shared tooltip (`mb.tooltip.show`).
+ *
+ * @param {import("./code-analysis-model.js").RowDetailPopover} detail
  * @returns {string}
  */
-function swatchColor(mb, key, doc) {
-  const fn = mb?.fileTypes?.distributionColor;
-  if (typeof fn === "function") {
-    const entry = fn(key);
-    if (entry && typeof entry === "object") {
-      const isDark = doc?.documentElement?.getAttribute?.("data-theme") === "dark";
-      return isDark ? entry.dark : entry.light;
-    }
+function formatRowDetailHtml(detail) {
+  const parts = [`<div class="tip-name">${escapeHtml(detail.title)}</div>`];
+  for (const line of detail.lines) {
+    parts.push(`<div class="tip-detail">${escapeHtml(line)}</div>`);
   }
-  return "var(--muted)";
+  if (detail.actionHint) {
+    parts.push(`<div class="tip-detail">${escapeHtml(detail.actionHint)}</div>`);
+  }
+  return parts.join("");
 }
 
 /**
@@ -440,7 +483,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   /** @param {string} colorKey @param {string} labelText */
   function swatchLabel(colorKey, labelText) {
     const swatch = el(doc, "span", { class: "ca-swatch", "aria-hidden": "true" });
-    swatch.style.backgroundColor = swatchColor(mb, colorKey, doc);
+    applyDistributionColor(swatch, mb, colorKey);
     return el(
       doc,
       "span",
@@ -448,6 +491,78 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       swatch,
       el(doc, "span", { text: labelText }),
     );
+  }
+
+  /**
+   * Opt a `.data-grid` table row into hover highlighting ONLY when clicking the row acts
+   * or hovering reveals extra analytics via `mb.tooltip.show`
+   * (`docs/design-system.md`, "Hover Answers Only an Action").
+   *
+   * @param {HTMLElement} tr
+   * @param {HTMLElement} anchor
+   * @param {{
+   *   detail?: import("./code-analysis-model.js").RowDetailPopover | null,
+   *   onClick?: (() => void) | null,
+   * }} opts
+   */
+  function decorateInteractiveRow(tr, anchor, opts) {
+    const { detail, onClick } = opts;
+    if (!detail && !onClick) {
+      return;
+    }
+    tr.classList?.add?.("data-grid-row-interactive");
+    if (onClick) {
+      tr.classList?.add?.("ca-row-clickable");
+      tr.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (
+          mouse.defaultPrevented ||
+          (mouse.button !== undefined && mouse.button !== 0) ||
+          mouse.metaKey ||
+          mouse.ctrlKey ||
+          mouse.shiftKey ||
+          mouse.altKey
+        ) {
+          return;
+        }
+        for (let cur = /** @type {any} */ (mouse.target); cur && cur !== tr; cur = cur.parentNode) {
+          const tag = String(cur.localName ?? cur.tagName ?? "").toLowerCase();
+          if (tag === "a" || tag === "button") {
+            return;
+          }
+        }
+        const selectedText = doc.defaultView?.getSelection?.()?.toString?.() ?? "";
+        if (selectedText.length > 0) {
+          return;
+        }
+        onClick();
+      });
+    }
+    if (detail) {
+      const html = formatRowDetailHtml(detail);
+      let showingRowTip = false;
+      tr.addEventListener("mouseover", (event) => {
+        for (let cur = /** @type {any} */ (event.target); cur && cur !== tr; cur = cur.parentNode) {
+          if (typeof cur.hasAttribute === "function" && cur.hasAttribute("data-tip-text")) {
+            if (showingRowTip) {
+              mb?.tooltip?.hide?.(tr);
+              showingRowTip = false;
+            }
+            return;
+          }
+        }
+        if (!showingRowTip) {
+          mb?.tooltip?.show?.(html, anchor);
+          showingRowTip = true;
+        }
+      });
+      tr.addEventListener("mouseleave", () => {
+        if (showingRowTip) {
+          mb?.tooltip?.hide?.(tr);
+          showingRowTip = false;
+        }
+      });
+    }
   }
 
   /** @param {HTMLElement} table */
@@ -582,6 +697,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       const tbody = el(doc, "tbody");
       for (const row of codeModel.rows) {
         const active = state.filterLanguage === row.language;
+        const toggleLang = () => {
+          state = withLanguageFilter(state, row.language);
+          renderBody();
+        };
         const langBtn = el(
           doc,
           "button",
@@ -592,35 +711,36 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           },
           swatchLabel(row.language, row.language),
         );
-        langBtn.addEventListener("click", () => {
-          state = withLanguageFilter(state, row.language);
-          renderBody();
-        });
+        langBtn.addEventListener("click", toggleLang);
         const shareBar = el(doc, "span", { class: "ca-inline-bar", "aria-hidden": "true" });
         const fill = el(doc, "span", { class: "ca-inline-bar-fill" });
         fill.style.width = `${Math.max(0, Math.min(100, row.share * 100)).toFixed(1)}%`;
-        fill.style.backgroundColor = swatchColor(mb, row.language, doc);
+        applyDistributionColor(fill, mb, row.language);
         shareBar.append(fill);
 
-        tbody.append(
+        const langCell = el(doc, "td", {}, langBtn);
+        const tr = el(
+          doc,
+          "tr",
+          { class: active ? "is-selected" : undefined },
+          langCell,
+          el(doc, "td", { class: "data-num", text: formatCount(row.sourceFiles) }),
+          el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.codeLines) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.commentLines) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.blankLines) }),
           el(
             doc,
-            "tr",
-            { class: active ? "is-selected" : undefined },
-            el(doc, "td", {}, langBtn),
-            el(doc, "td", { class: "data-num", text: formatCount(row.sourceFiles) }),
-            el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.commentLines) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.blankLines) }),
-            el(
-              doc,
-              "td",
-              { class: "data-num ca-share-cell" },
-              shareBar,
-              el(doc, "span", { text: formatPercent(row.share) }),
-            ),
+            "td",
+            { class: "data-num ca-share-cell" },
+            shareBar,
+            el(doc, "span", { text: formatPercent(row.share) }),
           ),
         );
+        decorateInteractiveRow(tr, langCell, {
+          detail: buildLanguageDetail(report, graph, row, active),
+          onClick: toggleLang,
+        });
+        tbody.append(tr);
       }
       tbody.append(
         el(
@@ -674,19 +794,22 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       );
       const tbody = el(doc, "tbody");
       for (const row of docsModel.rows) {
-        tbody.append(
-          el(
-            doc,
-            "tr",
-            {},
-            el(doc, "td", {}, swatchLabel(row.id, row.id)),
-            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.words) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.paragraphs) }),
-            el(doc, "td", { class: "data-num", text: row.pages.toFixed(1) }),
-            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
-          ),
+        const formatCell = el(doc, "td", {}, swatchLabel(row.id, row.id));
+        const tr = el(
+          doc,
+          "tr",
+          {},
+          formatCell,
+          el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+          el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.words) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.paragraphs) }),
+          el(doc, "td", { class: "data-num", text: row.pages.toFixed(1) }),
+          el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
         );
+        decorateInteractiveRow(tr, formatCell, {
+          detail: buildDocumentDetail(row),
+        });
+        tbody.append(tr);
       }
       table.append(tbody);
       docsSection.append(wrapTable(table));
@@ -742,23 +865,26 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "data-tip-text": `${seg.fileType}: ${formatCount(seg.files)} files (${formatPercent(seg.share)})`,
           });
           part.style.width = `${Math.max(2, seg.share * 100).toFixed(1)}%`;
-          part.style.backgroundColor = swatchColor(mb, seg.fileType, doc);
+          applyDistributionColor(part, mb, seg.fileType);
           mixBar.append(part);
         }
 
-        tbody.append(
-          el(
-            doc,
-            "tr",
-            {},
-            nameCell,
-            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
-            ageCell(row.timeAt, row.ageSeconds),
-            el(doc, "td", {}, mixBar),
-          ),
+        const tr = el(
+          doc,
+          "tr",
+          {},
+          nameCell,
+          el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+          el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+          ageCell(row.timeAt, row.ageSeconds),
+          el(doc, "td", {}, mixBar),
         );
+        decorateInteractiveRow(tr, nameCell, {
+          detail: buildTreeRowDetail(row),
+          onClick: row.path ? () => openServedPath(row.servedPath) : null,
+        });
+        tbody.append(tr);
       }
       table.append(tbody);
       treeSection.append(wrapTable(table));
@@ -810,18 +936,28 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       );
       const tbody = el(doc, "tbody");
       for (const row of clsRows) {
-        tbody.append(
-          el(
-            doc,
-            "tr",
-            {},
-            el(doc, "td", {}, swatchLabel(row.id, row.label)),
-            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "data-num", text: formatPercent(row.share) }),
-          ),
+        const active = row.filterableLanguage && state.filterLanguage === row.id;
+        const catCell = el(doc, "td", {}, swatchLabel(row.id, row.label));
+        const tr = el(
+          doc,
+          "tr",
+          { class: active ? "is-selected" : undefined },
+          catCell,
+          el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+          el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+          el(doc, "td", { class: "data-num", text: formatPercent(row.share) }),
         );
+        decorateInteractiveRow(tr, catCell, {
+          detail: buildClassificationDetail(row, active),
+          onClick: row.filterableLanguage
+            ? () => {
+                state = withLanguageFilter(state, row.id);
+                renderBody();
+              }
+            : null,
+        });
+        tbody.append(tr);
       }
       table.append(tbody);
       clsSection.append(wrapTable(table));
@@ -868,18 +1004,22 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       );
       const tbody = el(doc, "tbody");
       for (const row of rankedModel.rows) {
-        tbody.append(
-          el(
-            doc,
-            "tr",
-            {},
-            el(doc, "td", {}, pathLink(row.servedPath, row.path)),
-            el(doc, "td", {}, swatchLabel(row.fileType, row.fileType)),
-            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
-            ageCell(row.timeAt, row.ageSeconds),
-          ),
+        const pathCell = el(doc, "td", {}, pathLink(row.servedPath, row.path));
+        const tr = el(
+          doc,
+          "tr",
+          {},
+          pathCell,
+          el(doc, "td", {}, swatchLabel(row.fileType, row.fileType)),
+          el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+          el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+          ageCell(row.timeAt, row.ageSeconds),
         );
+        decorateInteractiveRow(tr, pathCell, {
+          detail: buildFileRowDetail(row, graph),
+          onClick: () => openServedPath(row.servedPath),
+        });
+        tbody.append(tr);
       }
       table.append(tbody);
       filesSection.append(wrapTable(table));

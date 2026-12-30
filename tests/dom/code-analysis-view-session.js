@@ -126,6 +126,7 @@ async function main() {
   // 2. Mount the production view against recorded answers.
   const requests = [];
   const opened = [];
+  const tooltips = [];
   let inventoryListener = null;
   let forceReportError = false;
 
@@ -160,6 +161,20 @@ async function main() {
       },
     },
     fileTypes: {
+      families: [
+        { id: "python", label: "Python" },
+        { id: "javascript", label: "JavaScript" },
+        { id: "markdown", label: "Markdown" },
+        { id: "plain-text", label: "Plain text" },
+      ],
+      distributionKeyForExtension(ext) {
+        const map = {
+          ".py": "family:python",
+          ".js": "family:javascript",
+          ".md": "family:markdown",
+        };
+        return map[ext] ?? ext;
+      },
       distributionColor: (key) => ({
         key,
         light: `oklch(55% 0.14 ${(key.length * 37) % 360})`,
@@ -172,7 +187,12 @@ async function main() {
         return Promise.resolve();
       },
     },
-    tooltip: { hide() {} },
+    tooltip: {
+      show(html, anchor) {
+        tooltips.push({ html, anchor });
+      },
+      hide() {},
+    },
     onInventoryChange(cb) {
       inventoryListener = cb;
       return () => {
@@ -229,6 +249,36 @@ async function main() {
   );
   assert.deepEqual(sectionIds, ["code", "documents", "tree", "classification", "files", "ages"]);
 
+  // Verify official family distribution key mapping (matches Overview file bars).
+  assert.equal(model.resolveDistributionKey(sdk, "python"), "family:python");
+  assert.equal(model.resolveDistributionKey(sdk, "text"), "family:plain-text");
+  assert.equal(model.resolveDistributionKey(sdk, ".py"), "family:python");
+  assert.equal(model.resolveDistributionKey(sdk, "unknown"), "");
+
+  // Verify interactive vs static row hover opt-in (`Hover Answers Only an Action`).
+  const codeSectionEl = findAll(container, (n) => n.dataset.section === "code")[0];
+  const codeTrs = findAll(codeSectionEl, (n) => n.localName === "tr").slice(1);
+  assert.ok(codeTrs[0].classes.has("data-grid-row-interactive"), "python row is interactive");
+  assert.ok(
+    !codeTrs[codeTrs.length - 1].classes.has("data-grid-row-interactive"),
+    "Total row must stay static (no hover highlight)",
+  );
+  // Hovering the Python language row emits its rich analytics popover via mb.tooltip.show.
+  codeTrs[0].listeners.get("mouseover")?.({ target: codeTrs[0] });
+  assert.ok(
+    tooltips.length >= 1 &&
+      tooltips[0].html.includes("python") &&
+      tooltips[0].html.includes("Graph:"),
+    "Python row hover popover includes line + graph analytics",
+  );
+  // Age Distribution rows are purely static (no hover opt-in).
+  const agesSectionEl = findAll(container, (n) => n.dataset.section === "ages")[0];
+  const ageTrs = findAll(agesSectionEl, (n) => n.localName === "tr").slice(1);
+  assert.ok(
+    ageTrs.every((tr) => !tr.classes.has("data-grid-row-interactive")),
+    "Age Distribution rows must stay static",
+  );
+
   // 3. Switch classification tab to "extensions".
   const extBtn = findAll(
     container,
@@ -243,9 +293,12 @@ async function main() {
     findAll(container, (n) => n.dataset.section === "classification")[0],
     (n) => n.localName === "tbody",
   )[0];
-  const extensionLabels = findAll(extRows, (n) => n.localName === "tr").map(
-    (tr) => tr.childNodes[0].textContent,
+  const extTrs = findAll(extRows, (n) => n.localName === "tr");
+  assert.ok(
+    extTrs.every((tr) => !tr.classes.has("data-grid-row-interactive")),
+    "Classification > Extensions rows must stay static",
   );
+  const extensionLabels = extTrs.map((tr) => tr.childNodes[0].textContent);
 
   // 4. Language cross-filter narrows Largest & Recent Files and shows filter chip.
   const jsLangBtn = findAll(

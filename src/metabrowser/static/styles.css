@@ -7764,7 +7764,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   background: var(--bg);
   white-space: nowrap;
 }
-.data-grid tbody tr:hover {
+.data-grid tbody tr.data-grid-row-interactive:hover {
   background: var(--hover-bg);
 }
 .data-grid tbody tr:is(:hover, :has(:focus-visible)) .data-grid-row-action .icon-btn-reveal,
@@ -7886,9 +7886,6 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .structured-node-grid tbody th[scope="row"] {
   color: var(--muted);
   font-weight: var(--weight-normal);
-}
-.structured-node-grid tbody tr:hover {
-  background: transparent;
 }
 .structured-node-grid .structured-node-cell {
   position: relative;

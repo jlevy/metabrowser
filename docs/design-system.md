@@ -2309,6 +2309,29 @@ ground from the page’s pixels, and each ink’s contrast on the ground under t
 `test_the_clickable_chip_rules_name_one_list_of_atoms` that every rule of the block
 names the same atoms.
 
+### Hover Answers Only an Action
+
+**An element changes under the pointer only when pointing or clicking does something on
+that element.** A hover fill, ink shift, border change, or pointer cursor is a promise
+of interaction. Elements that are static readouts — summary cards, total rows, key/value
+metadata rows, or read-only distribution rows — must stay steady on `--bg` under the
+pointer.
+
+- **Clickable rows and controls** carry `cursor: pointer` and a hover ground
+  (`--hover-bg`) when clicking anywhere on the row navigates, filters, selects, or
+  toggles it. When only a link inside one cell is clickable and the rest of the row does
+  nothing, style the link on hover rather than painting the whole row.
+- **Detail-popover rows** earn `--hover-bg` (with the default cursor unless also
+  clickable) only when hovering the row reveals genuine additional analytics through the
+  shared tooltip (`mb.tooltip.show`) that are not already visible in the row’s cells.
+  When a row has no extra fields to reveal and no click action, leave it static.
+- **Data tables opt rows in.** `.data-grid` keeps rows steady on `--bg` by default;
+  interactive rows opt in via `.data-grid-row-interactive` (or a view’s own clickable
+  row rule, as `.table-view .data-grid tbody tr:not(.table-spacer)` does), so total
+  rows, key/value summaries, and read-only tables never paint false hover grounds.
+  `test_data_grid_hovers_only_interactive_rows` in `tests/test_design_vocabulary.py`
+  holds `.data-grid` to opt-in row hover.
+
 ### Status Text Inks
 
 A status color set as text takes a themed ink, `--status-success-text`,
@@ -6101,7 +6124,7 @@ These rows have a steady background while their controls appear.
 
 | Class | Rule |
 | --- | --- |
-| `.data-grid` | The table: chrome in `--font-sans` at the body size, a hairline in `--border` under each row, the header in the resting label type and on `--bg`, staying at the top of its scroll box, and `--hover-bg` under the pointer |
+| `.data-grid` | The table: chrome in `--font-sans` at the body size, a hairline in `--border` under each row, and the header in the resting label type on `--bg`, staying at the top of its scroll box. Rows stay steady on `--bg` unless they opt into `--hover-bg` via `.data-grid-row-interactive` ([Hover Answers Only an Action](#hover-answers-only-an-action)) |
 | `.data-num` | A number, or a numeric column’s cell or header: right-aligned, in `--tabular-numerals`, never wrapped |
 | `.data-literal` | A literal value, a key, timestamp, hex, JSON, or `null`, in `--font-mono` at `--mono-block-font-size` with `--mono-block-font-size-adjust` |
 | `.data-label` | The resting label type a header has, for a heading that is not a `.data-grid` header, as a Distribution group’s is |

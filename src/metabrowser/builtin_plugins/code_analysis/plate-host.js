@@ -10,6 +10,8 @@
 // - surface retention lifecycle: `suspend()` disconnects observers, hides tooltips, and
 //   releases GPU backing stores (`width = height = 0`); `resume()` restores and repaints.
 
+import { resolveDistributionColorEntry } from "./code-analysis-model.js";
+
 /**
  * @typedef {{
  *   id: string,
@@ -101,12 +103,9 @@ export function readPlatePalette(host, doc, mb) {
 
   /** @param {string} key */
   const fileColor = (key) => {
-    const fn = mb?.fileTypes?.distributionColor;
-    if (typeof fn === "function") {
-      const entry = fn(key);
-      if (entry && typeof entry === "object") {
-        return isDark ? entry.dark : entry.light;
-      }
+    const entry = resolveDistributionColorEntry(mb, key);
+    if (entry) {
+      return isDark ? entry.dark : entry.light;
     }
     return textMuted;
   };

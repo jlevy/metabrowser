@@ -156,6 +156,22 @@ try {
       width: Math.round(el.getBoundingClientRect().width),
       borderBottomWidth: getComputedStyle(el).borderBottomWidth,
     }));
+    const pythonSwatch = document.querySelector('[data-section="code"] tbody tr:first-child .ca-swatch');
+    const probe = document.createElement("span");
+    const officialPy = window.metabrowser.fileTypes.distributionColor("family:python");
+    probe.style.backgroundColor = officialPy.light;
+    document.body.append(probe);
+    const expectedPyLightBg = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const totalRowInteractive = document
+      .querySelector('[data-section="code"] tbody tr.ca-total-row')
+      ?.classList.contains("data-grid-row-interactive");
+    const ageRowsInteractive = [
+      ...document.querySelectorAll('[data-section="ages"] tbody tr'),
+    ].some((tr) => tr.classList.contains("data-grid-row-interactive"));
+    const firstLangRowInteractive = document
+      .querySelector('[data-section="code"] tbody tr:first-child')
+      ?.classList.contains("data-grid-row-interactive");
     return {
       showIgnoredPresent: showIgnored !== null,
       showIgnoredChecked: showIgnored?.checked === true,
@@ -165,6 +181,12 @@ try {
       rootWidth: Math.round(rootWidth),
       headingRows,
       standaloneHeadings,
+      pythonDistributionKey: pythonSwatch?.getAttribute("data-distribution-key") ?? null,
+      pythonSwatchLightBg: pythonSwatch ? getComputedStyle(pythonSwatch).backgroundColor : null,
+      expectedPyLightBg,
+      totalRowInteractive: Boolean(totalRowInteractive),
+      ageRowsInteractive,
+      firstLangRowInteractive: Boolean(firstLangRowInteractive),
     };
   })()`);
   const terrainLight = await chrome.evaluate(sampleCanvas);

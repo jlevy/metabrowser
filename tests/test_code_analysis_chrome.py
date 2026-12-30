@@ -120,6 +120,12 @@ def test_code_analysis_paints_plates_themes_retention_and_symbol_jump_in_chrome(
     for heading in measured["tabMeta"]["standaloneHeadings"]:
         assert heading["borderBottomWidth"] == "1px", heading
         assert abs(heading["width"] - root_width) <= 2, (heading, root_width)
+    # Official Metabrowser family:<id> colors match Overview file bars, and static rows stay unhoverable.
+    assert measured["tabMeta"]["pythonDistributionKey"] == "family:python"
+    assert measured["tabMeta"]["pythonSwatchLightBg"] == measured["tabMeta"]["expectedPyLightBg"]
+    assert measured["tabMeta"]["firstLangRowInteractive"] is True
+    assert measured["tabMeta"]["totalRowInteractive"] is False
+    assert measured["tabMeta"]["ageRowsInteractive"] is False
     assert measured["terrainLight"]["plateId"] == "terrain"
     assert measured["terrainLight"]["dpr"] == 2
     assert measured["terrainLight"]["backingWidth"] > 400

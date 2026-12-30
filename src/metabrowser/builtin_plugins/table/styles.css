@@ -313,6 +313,9 @@
 .table-view .data-grid tbody tr {
   cursor: pointer;
 }
+.table-view .data-grid tbody tr:not(.table-spacer):hover {
+  background: var(--hover-bg);
+}
 /* The focused row: the hover ground and a bar at its start. The bar is on the row's first
    cell, not the row, since WebKit has not painted a box shadow on a table row; it is
    below, after the pinned column's rules. */
