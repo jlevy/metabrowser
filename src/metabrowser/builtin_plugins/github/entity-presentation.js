@@ -11,7 +11,7 @@
 //   `Review` bodies, never raw `len(reviews)`).
 // - `formatCommentBreakdown`: plain-English count label with constituent GitHub object
 //   breakdown when multiple comment kinds contribute.
-// - `renderCommentTally` / `createCommentTallyElement` / `createDetailCommentAnchor`: one
+// - `renderCommentTally` / `createDetailCommentAnchor`: one
 //   Lucide `message-square` + tabular-numeral primitive honoring the per-density zero/label
 //   policy (`detail` always shows `[💬 N comments]`; `nav`/`overview`/`event` show
 //   compact `[💬 N]` only when `N > 0`).
@@ -595,22 +595,6 @@ export function renderCommentTally(host, count, options = {}) {
   children.push(num);
   host.replaceChildren(...children);
   return true;
-}
-
-/**
- * Create a standalone `<span class="github-comment-count">` element for *density* (for
- * example, `"sticky"` or `"event"`). Returns `null` when the density policy hides zero.
- *
- * @param {number} count
- * @param {CommentTallyOptions} [options]
- * @returns {HTMLElement | null}
- */
-export function createCommentTallyElement(count, options = {}) {
-  const doc = options.doc ?? document;
-  const host = doc.createElement("span");
-  host.className = "github-comment-count";
-  const shown = renderCommentTally(host, count, { ...options, doc });
-  return shown ? host : null;
 }
 
 /**

@@ -2,8 +2,8 @@
 //
 // Owns DOM helpers, relative age & label chip builders, avatar validation, safe external
 // links, header chrome shared across PR/Issue/Stack pages, and GitHub parity badges/bars:
-// author-association & bot pills, reactions bar, minimized-comment disclosure, sticky scroll
-// header bar, 7-character commit references, and unified entity cross-reference mentions.
+// author-association & bot pills, reactions bar, minimized-comment disclosure, 7-character
+// commit references, and unified entity cross-reference mentions.
 //
 // Loaded on demand inside `builtin_plugins/github/` (zero eager startup bytes).
 
@@ -700,7 +700,7 @@ export const statusLine = Object.freeze({
   failed: (line, failed) => line.classList.toggle("github-pull-status-failed", failed),
 });
 
-// ── GitHub parity badges, reactions, disclosures, sticky bar, mentions ──────────────────
+// ── GitHub parity badges, reactions, disclosures, mentions ──────────────────────────────
 
 /** @type {Readonly<Record<string, string>>} */
 const ASSOCIATION_LABELS = Object.freeze({

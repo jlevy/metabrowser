@@ -371,6 +371,7 @@ const mb = {
   ageLabel: (epoch, opts = {}) => {
     const s = doc.createElement("span");
     s.className = opts.className ? `age ${opts.className}` : "age";
+    if (opts.tip) s.setAttribute("data-tip-text", opts.tip);
     s.textContent = epoch ? "2h" : "";
     return s;
   },
@@ -882,6 +883,7 @@ const mb = {
   ageLabel: (_epoch, opts = {}) => {
     const s = doc.createElement("span");
     s.className = opts.className || "age";
+    if (opts.tip) s.setAttribute("data-tip-text", opts.tip);
     s.textContent = "2h ago";
     return s;
   },
@@ -948,15 +950,35 @@ const settle = async () => {
     created_at: "2026-12-28T00:00:00Z",
   });
   const issuePainted = issuesPageMod.paintIssueWideRow(issueFrame, issueDesc5, mb);
+  const issueAgeHost = issueFrame.slots.meta.querySelector(".github-pull-wide-age");
+  const issueAgeSpan = issueAgeHost?.querySelector(".age");
   const issueOverviewVisible = {
     hidden: issueFrame.slots.meta.querySelector(".github-comment-count").hidden,
     text: textOf(issueFrame.slots.meta.querySelector(".github-comment-count")),
     svg: issueFrame.slots.meta.querySelector(".github-comment-count").querySelector("svg")?.getAttribute("data-glyph") === "message-square",
     numberInTrail: issueFrame.slots.trail.querySelector(".github-issue-wide-number")?.textContent ?? null,
     numberInTitle: issueFrame.slots.title.querySelector(".github-issue-wide-number") !== null,
+    hasAgeVerb: issueFrame.slots.meta.querySelector(".github-age-verb") !== null,
+    ageText: textOf(issueAgeHost),
+    openAgeTip: issueAgeSpan?.getAttribute("data-tip-text") ?? null,
   };
-  issuePainted.update({ ...issueDesc5, commentsCount: 0 });
+  const closedIssueDesc = issuesPageMod.describeIssueWideRow({
+    number: 11,
+    title: "Closed wide issue",
+    state: "closed",
+    labels: [],
+    comments_count: 0,
+    actor: { name: "Ada Lovelace", login: "ada" },
+    created_at: "2026-12-28T00:00:00Z",
+    closed_at: "2026-12-29T00:00:00Z",
+  });
+  issuePainted.update(closedIssueDesc);
   const issueOverviewZeroHidden = issueFrame.slots.meta.querySelector(".github-comment-count").hidden;
+  const issueOverviewClosedAge = {
+    hasAgeVerb: issueFrame.slots.meta.querySelector(".github-age-verb") !== null,
+    ageText: textOf(issueAgeHost),
+    closedAgeTip: issueAgeHost?.querySelector(".age")?.getAttribute("data-tip-text") ?? null,
+  };
   issuePainted.dispose();
 
   const pullFrame = makeFrame();
@@ -985,7 +1007,7 @@ const settle = async () => {
   const pullOverviewZeroHidden = pullFrame.slots.meta.querySelector(".github-comment-count").hidden;
   pullPainted.dispose();
 
-  // --- 2. `/issue/<N>` detail header & sticky bar (`issue-page.js`) ---
+  // --- 2. `/issue/<N>` detail header (`issue-page.js`) ---
   const mountIssueWithCount = async (count) => {
     const comments = Array.from({ length: count }, (_, idx) => ({
       id: 500 + idx,
@@ -1261,6 +1283,7 @@ const settle = async () => {
   console.log(JSON.stringify({
     issueOverviewVisible,
     issueOverviewZeroHidden,
+    issueOverviewClosedAge,
     pullOverviewVisible,
     pullOverviewZeroHidden,
     issue0,
@@ -1282,8 +1305,16 @@ const settle = async () => {
         "svg": True,
         "numberInTrail": "#10",
         "numberInTitle": False,
+        "hasAgeVerb": False,
+        "ageText": "2h ago",
+        "openAgeTip": "Opened 2026-12-28T00:00:00.000Z",
     }
     assert out["issueOverviewZeroHidden"] is True
+    assert out["issueOverviewClosedAge"] == {
+        "hasAgeVerb": False,
+        "ageText": "2h ago",
+        "closedAgeTip": "Closed 2026-12-29T00:00:00.000Z",
+    }
     assert out["pullOverviewVisible"] == {
         "hidden": False,
         "text": "3",

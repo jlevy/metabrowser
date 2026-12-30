@@ -117,8 +117,13 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
     number.setAttribute("aria-hidden", "true");
     by.setAttribute("aria-hidden", "true");
     place.classList.add("sr-only");
+    end.append(number);
+  } else {
+    // Non-sidebar member rows keep a leading space inside the flex container so
+    // `link.textContent` separates `#N` from the preceding author/place/title without
+    // generating a visual flex item (CSS Flexbox ignores whitespace-only text nodes).
+    end.append(" ", number);
   }
-  end.append(number);
   link.replaceChildren(icon, copy, end);
 
   const spoken = make("sr-only github-pull-readiness-said");

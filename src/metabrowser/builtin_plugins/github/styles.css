@@ -75,9 +75,9 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
-/* Anchor the split button to the title's last line's x-height centerline via a title-font
-   zero-width strut and `vertical-align: middle`, matching `.view-header-title-group` across
-   Clean and System fonts with no hardcoded line-height pixel arithmetic. */
+/* Anchor the split button to line 1's x-height centerline via a title-font zero-width
+   strut and `vertical-align: middle`, matching `.view-header-title-group` across Clean and
+   System fonts with no hardcoded line-height pixel arithmetic. */
 .github-pull-title-row > .view-header-end {
   display: inline-block;
   block-size: auto;
@@ -116,8 +116,8 @@
     opacity: 0;
   }
 }
-/* The icon, the title cut short at two lines, and the number at the content edge, level
-   with the title's last line: the number is outside the clamp, so a title cut short keeps
+/* The icon, the title cut short at two lines, and the number at the upper-right content
+   edge, aligned with line 1: the number is outside the clamp, so a title cut short keeps
    it. The text's track takes the spare width, so the icon and the text start at the
    header's left edge and the number ends on its right edge, over the end of the row of
    ages, which the stack chip ends (mb-z416, mb-646g, mb-ablv), whatever the title's
@@ -1644,9 +1644,11 @@
 .github-pulls-row > .github-pulls-tail {
   display: flex;
   align-items: center;
+  min-width: 0;
   height: var(--github-pulls-change-line);
   padding-inline-start: var(--github-pull-row-text-column);
   gap: var(--tree-inline-age-gap);
+  overflow-x: clip;
   line-height: var(--github-pulls-change-line);
   white-space: nowrap;
 }
@@ -1669,8 +1671,12 @@
   cursor: pointer;
 }
 .github-pulls-tail > .github-pulls-change {
-  flex: 0 1 auto;
+  flex: 0 100 auto;
+  min-width: calc(var(--tree-icon-slot) + 0.25em);
   margin-inline-start: auto;
+}
+.github-pulls-tail > .github-pulls-change:has(> .github-pulls-change-line:empty) {
+  min-width: var(--tree-icon-slot);
 }
 .github-pulls-change > .github-pulls-change-line {
   min-width: 0;
@@ -1685,6 +1691,9 @@
   /* The slot's square, which the hover's plate fills (below). */
   height: var(--tree-icon-slot);
   margin-inline-start: 0.25em;
+}
+.github-pulls-change > .github-pulls-change-line:empty + .github-pulls-toggle {
+  margin-inline-start: 0;
 }
 /* The toggle's own hover, inside the item's: under the pointer, its chevron stands on a plate
    one step past the item's hover ground and takes the text's ink, as an icon button does on
@@ -2235,6 +2244,14 @@
 }
 .github-pulls-comments {
   gap: 3px;
+}
+/* Comment tally yields only after `.github-pulls-change-line` shrinks to 0 on extreme narrow
+   indented stack rows (180 px minimum nav pane), keeping the diff toggle inside the row and
+   preventing horizontal scroll (`mb-2zu1`). */
+.github-pulls-tail > .github-pulls-comments {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .github-pull-guided-review [hidden] {

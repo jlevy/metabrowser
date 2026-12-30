@@ -320,8 +320,7 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     link.children
       .filter((node) => !String(node.getAttribute?.("class") ?? "").includes("sr-only"))
       .map((node) => node.textContent)
-      .filter((text) => text.length > 0)
-      .join(" ");
+      .join("");
   assert.deepEqual(
     memberLinks().map((link) => shownText(link).replaceAll("\u00a0", " ")),
     [

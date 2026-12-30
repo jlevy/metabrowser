@@ -3900,7 +3900,7 @@ async function main() {
           verb: "merged",
           subject: { type: "pull-request", id: "40" },
           actor: { name: "alice-laptop", contributor_id: "git:aaaaaaaaaaaa" },
-          detail: { number: 40, merge_commit_short: "a08df25" },
+          detail: { number: 40, merge_commit_short: "a08df25", comments_count: 3 },
         },
         {
           type: "event",
@@ -4285,11 +4285,41 @@ async function main() {
     stackDisclosure?.click();
     await turn();
     const itemCallsAfterInlineExpand = itemEventCalls;
-    const stackPrTitles = (
-      stackItem.querySelector(".folder-activity-associated-list")?.children ?? []
-    )
+    const stackPrItems =
+      stackItem.querySelector(".folder-activity-associated-list")?.children ?? [];
+    const stackPrTitles = stackPrItems
       .map((li) => li.querySelector(".folder-activity-child-title")?.textContent.trim() ?? "")
       .filter(Boolean);
+    // Associated PR child row #40 carries `[Actor] -> [Age] -> [💬 3] -> [#40]` (`mb-2zu1`).
+    const pr40ChildRow = stackPrItems[0]?.querySelector(".folder-activity-associated-row");
+    const pr40ChildParts = pr40ChildRow?.children ?? [];
+    const pr40ChildActorIdx = pr40ChildParts.findIndex((el) =>
+      el.classList?.contains("folder-activity-child-actor"),
+    );
+    const pr40ChildAgeIdx = pr40ChildParts.findIndex((el) =>
+      el.classList?.contains("folder-activity-child-age"),
+    );
+    const pr40ChildCommentIdx = pr40ChildParts.findIndex((el) =>
+      el.classList?.contains("folder-activity-comment-tally"),
+    );
+    const pr40ChildRefIdx = pr40ChildParts.findIndex((el) =>
+      el.classList?.contains("folder-activity-child-entity-ref"),
+    );
+    assert.ok(
+      pr40ChildActorIdx >= 0 &&
+        pr40ChildAgeIdx > pr40ChildActorIdx &&
+        pr40ChildCommentIdx > pr40ChildAgeIdx &&
+        pr40ChildRefIdx > pr40ChildCommentIdx,
+      `expected [Actor] -> [Age] -> [💬 N] -> [#N] on associated PR row (got ${pr40ChildActorIdx}, ${pr40ChildAgeIdx}, ${pr40ChildCommentIdx}, ${pr40ChildRefIdx})`,
+    );
+    assert.equal(pr40ChildParts[pr40ChildCommentIdx]?.textContent.trim(), "3");
+    assert.equal(pr40ChildParts[pr40ChildRefIdx]?.textContent.trim(), "#40");
+    // Clicking `[💬 3]` on the associated child row navigates to `/pull/40#conversation`
+    // without triggering parent row navigation; verify and restore `p2NavigatedRoutes`.
+    const routesBeforeChildClick = p2NavigatedRoutes.length;
+    pr40ChildParts[pr40ChildCommentIdx]?.click();
+    assert.deepEqual(p2NavigatedRoutes.slice(routesBeforeChildClick), ["/pull/40#conversation"]);
+    p2NavigatedRoutes.length = routesBeforeChildClick;
     const stackSubToggle = stackItem.querySelector(".folder-activity-sub-disclosure");
     const stackSubLabel = stackSubToggle?.textContent.trim() ?? null;
     const stackSubHasAriaControls = Boolean(stackSubToggle?.getAttribute("aria-controls"));

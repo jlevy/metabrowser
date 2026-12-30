@@ -640,6 +640,54 @@ const LONG_AGE = `(() => {
   return read;
 })()`;
 
+// An indented stack member at the 180 px minimum nav pane with a long age and 3-digit
+// comment tally keeps Row 2 inside the row without horizontal scroll or clipping the chevron.
+const NARROW_COMMENTED_MEMBER = `(() => {
+  const pane = document.getElementById("pane");
+  const item = document.querySelector('li.github-pulls-item[data-number="106"]');
+  const copy = item.cloneNode(true);
+  copy.removeAttribute("data-number");
+  copy.classList.add("github-pulls-stack-member");
+  copy.style.setProperty("--github-pulls-indent", "20px");
+  const age = copy.querySelector(".github-pulls-age");
+  age.textContent = "12mo";
+  let comments = copy.querySelector(".github-pulls-comments");
+  if (!comments) {
+    comments = document.createElement("span");
+    comments.className = "github-comment-count github-pulls-comments";
+    const icon = document.createElement("span");
+    icon.className = "github-inline-meta-icon";
+    const num = document.createElement("span");
+    num.className = "github-comment-count-num";
+    num.textContent = "999";
+    comments.append(icon, num);
+    age.after(comments);
+  } else {
+    comments.hidden = false;
+  }
+  item.parentElement.append(copy);
+  const tail = copy.querySelector(".github-pulls-tail");
+  const tailBox = tail.getBoundingClientRect();
+  const tailEnd = tailBox.right - parseFloat(getComputedStyle(tail).paddingInlineEnd);
+  const byBox = copy.querySelector(".github-pulls-by").getBoundingClientRect();
+  const ageBox = age.getBoundingClientRect();
+  const commentsBox = comments.getBoundingClientRect();
+  const toggleBox = copy.querySelector(".github-pulls-toggle").getBoundingClientRect();
+  const read = {
+    noScroll: pane.scrollWidth <= pane.clientWidth,
+    toggleInside: toggleBox.right <= tailEnd + 0.5 && toggleBox.width >= 12,
+    ordered:
+      ageBox.left >= byBox.right - 0.5 &&
+      commentsBox.left >= ageBox.right - 0.5 &&
+      toggleBox.left >= commentsBox.right - 0.5,
+    scroll: [pane.scrollWidth, pane.clientWidth],
+    tailEnd,
+    toggleRight: toggleBox.right,
+  };
+  copy.remove();
+  return read;
+})()`;
+
 // In the page: how wide each real pull request's lines changed are in the run's type, whole,
 // as the row draws them, its totals alone.
 const REAL = `((lines) => {
@@ -955,6 +1003,12 @@ async function main() {
           `${at}: the longest age fits beside the change summary`,
           long.ageWhole && long.beforeEnd && near(long.measuredGap, long.gap),
           JSON.stringify(long),
+        );
+        const narrowCommented = await browser.evaluate(NARROW_COMMENTED_MEMBER);
+        check(
+          `${at}: indented stack member with comment tally and 12mo age fits inside Row 2 without scroll`,
+          narrowCommented.noScroll && narrowCommented.toggleInside && narrowCommented.ordered,
+          JSON.stringify(narrowCommented),
         );
         if (theme === THEMES[0]) {
           measured[at].realTitles = await browser.evaluate(

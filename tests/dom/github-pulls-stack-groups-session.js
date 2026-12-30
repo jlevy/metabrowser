@@ -1316,7 +1316,7 @@ async function mountStory() {
       .map((child) => (typeof child === "string" ? child : child.textContent))
       .join("");
     const endText = end ? end.textContent : "";
-    return `${icon.dataset.state ?? "(state unknown)"} ${copyText}${endText ? ` ${endText}` : ""}`;
+    return `${icon.dataset.state ?? "(state unknown)"} ${copyText}${endText}`;
   });
   const memberLayouts = new Set(
     links.map((link) =>
