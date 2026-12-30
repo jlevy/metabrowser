@@ -31,6 +31,11 @@ priority = 0
 
 [[kind]]
 id = "agent-log"
+match = { ext = ".jsonl", adapter = "antigravity" }
+priority = 0
+
+[[kind]]
+id = "agent-log"
 match = { ext = ".jsonl", adapter = "gemini" }
 priority = 0
 
@@ -47,6 +52,14 @@ id = "agent-thread"
 binary = true
 match = { path_glob = "**/sessions/**/rollout-*.jsonl.zst" }
 priority = 0
+
+# A Gemini CLI single-document JSON chat (`~/.gemini/tmp/<slug>/chats/session-*.json`).
+# Claimed above generic `structured` JSON so opening a chat opens its Session and Log
+# views through the `session` and `records` routes (agents/gemini.py).
+[[kind]]
+id = "agent-thread"
+match = { path_glob = "**/tmp/*/chats/session-*.json" }
+priority = 10
 
 [[data_hook]]
 route = "charts"

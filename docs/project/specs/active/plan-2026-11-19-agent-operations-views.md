@@ -91,8 +91,8 @@ The work ships in phases:
 - **Phase 2 (shipped and hardened):** Basic surfaces work end to end: catalog, home
   page, session list, session page, live strip, security/containment hardening, and
   Claude Code `2.1.358+` / Codex `0.180+` schema parity.
-- **Phase 2B (next):** Refactor provider dispatch to a `PROVIDERS` registry and add
-  first-class Gemini support (Antigravity `~/.gemini/antigravity` and Gemini CLI
+- **Phase 2B (shipped):** Refactored provider dispatch onto a `PROVIDERS` registry and
+  added first-class Gemini support (Antigravity `~/.gemini/antigravity` and Gemini CLI
   `~/.gemini`).
 - **Phases 3A and 3B:** Resumable follow reads (`log-tail`), paged live Conversation
   with nested subagents, cross-session Timeline, and live events tail.
@@ -560,23 +560,25 @@ Every phase is usable on its own and lands as focused, reviewable pull requests 
     locking and root reset, and JS prototype-key safety, null count display, empty-page
     offset clamping, abort handling, and visibility-aware polling.
 
-### Phase 2B: Gemini Support (Antigravity and Gemini CLI)
+### Phase 2B: Gemini Support (Antigravity and Gemini CLI) (Shipped)
 
-- [ ] Refactor `homes.py`, `store.py`, `catalog.py`, `routes.py`, and views from binary
-  `claude`/`codex` branching onto a `PROVIDERS` registry.
-- [ ] Add `AntigravityLogParser` and `ANTIGRAVITY_RULES` (with mapping golden) so
+- [x] Refactor `homes.py`, `store.py`, `catalog.py`, `routes.py`, and views from binary
+  `claude`/`codex` branching onto a `PROVIDERS` registry (`providers.py`).
+- [x] Add `AntigravityLogParser` and `ANTIGRAVITY_RULES` (with mapping goldens for
+  Antigravity and Gemini CLI) so
   `brain/<uuid>/.system_generated/logs/transcript_full.jsonl` and `transcript.jsonl`
   classify as `agent-log` instead of `unknown`.
-- [ ] Add the Antigravity provider (`~/.gemini/antigravity`): read
+- [x] Add the Antigravity provider (`~/.gemini/antigravity`): read
   `conversation_summaries.db` (hardened read-only) for fast discovery, parent/child
   nesting (`parent_conversation_id`, `nesting_depth`), and workspace URIs; read
   `transcript_full.jsonl` (falling back to `transcript.jsonl`) for summaries and
-  streaming; check `presence/<uuid>.lock` via non-blocking `flock` probe for liveness.
-- [ ] Add Gemini CLI home discovery (`~/.gemini`): discover single-document JSON chats
-  under `tmp/<slug>/chats/session-*.json`, tolerate dangling symlinks safely inside the
-  home root, and exclude/mask `oauth_creds.json` and Antigravity `daemon/hub_*.json`
-  (`csrfToken`).
-- [ ] Extend `tests/agents_synthetic_home.py` with synthetic `.gemini` / Antigravity
+  streaming; check `presence/<uuid>.lock` via non-blocking shared `flock` probe for
+  liveness.
+- [x] Add Gemini CLI home discovery (`~/.gemini`): discover single-document JSON chats
+  under `tmp/<slug>/chats/session-*.json`, classify them as `agent-thread`, tolerate
+  dangling symlinks safely inside the home root, and exclude `oauth_creds.json` and
+  Antigravity `daemon/hub_*.json` (`csrfToken`).
+- [x] Extend `tests/agents_synthetic_home.py` with synthetic `.gemini` / Antigravity
   fixtures and add `metab api` goldens and Parity Registry rows.
 
 **Done when:** serving `~`, `~/.gemini`, or `~/.gemini/antigravity` surfaces Gemini and

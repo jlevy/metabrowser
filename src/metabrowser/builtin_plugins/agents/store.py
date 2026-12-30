@@ -35,8 +35,8 @@ from typing import Final
 
 from metabrowser.plugin_api import PluginCacheUnavailableError, plugin_cache_directory
 
-from . import claude, codex
 from .model import Agent, DriftSummary, SessionSummary
+from .providers import PROVIDERS, provider_for
 from .readers import as_dict, as_int, as_list, as_str
 
 PLUGIN_NAME: Final = "agents"
@@ -81,17 +81,17 @@ def session_key(summary: SessionSummary, home: Path) -> str:
     the transcript invalidate the cached entry.
     """
 
-    families = claude.FAMILY_VERSIONS if summary.agent == "claude" else codex.FAMILY_VERSIONS
+    provider = PROVIDERS[summary.agent]
+    families = provider.family_versions()
     files: list[list[object]] = []
     for raw in summary.source_paths:
         path = Path(raw)
         size, mtime_ns = _regular_stat(path)
         files.append([_home_relative(path, home), size, mtime_ns])
-        if summary.agent == "claude" and path.parent.name == "subagents":
-            stem = path.name.removesuffix(".zst").removesuffix(".jsonl")
-            meta_path = path.parent / f"{stem}.meta.json"
-            msize, mmtime_ns = _regular_stat(meta_path)
-            files.append([_home_relative(meta_path, home), msize, mmtime_ns])
+        if provider.extra_key_files is not None:
+            for extra in provider.extra_key_files(path):
+                esize, emtime_ns = _regular_stat(extra)
+                files.append([_home_relative(extra, home), esize, emtime_ns])
     blob = json.dumps(
         [
             summary.agent,
@@ -242,11 +242,12 @@ class SummaryStore:
 def _summary_from_json(data: dict[str, object] | None, home: Path) -> SessionSummary | None:
     if data is None:
         return None
-    agent = as_str(data.get("agent"))
+    provider = provider_for(as_str(data.get("agent")))
     session_id = as_str(data.get("session_id"))
     status = as_str(data.get("status"))
-    if agent not in ("claude", "codex") or session_id is None or status not in _STATUSES:
+    if provider is None or session_id is None or status not in _STATUSES:
         return None
+    agent = provider.agent
     versions = as_dict(data.get("family_versions")) or {}
     sources: list[str] = []
     for raw in as_list(data.get("source_paths")):

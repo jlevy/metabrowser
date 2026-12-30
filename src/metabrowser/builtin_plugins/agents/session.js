@@ -530,9 +530,7 @@ export function mountSession(container, ctx, mb, withHeader) {
           return true;
         }
         if (failed.code && NOT_A_SESSION.includes(failed.code)) {
-          await fallback(
-            "This file is not in a Claude Code or Codex home, so there is no session to show.",
-          );
+          await fallback("This file is not in an agent home, so there is no session to show.");
         } else {
           showFailure(failed.message);
         }

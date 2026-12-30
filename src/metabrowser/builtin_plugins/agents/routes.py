@@ -45,8 +45,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
-from . import claude, codex
-from .homes import home_of, homes_in, is_within
+from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
     ORIGINS,
@@ -58,6 +57,7 @@ from .model import (
     merge_drift,
     parse_timestamp,
 )
+from .providers import AGENTS, PROVIDERS
 from .readers import clip
 
 # The limits below were set from the measurements recorded in :mod:`.catalog`.
@@ -110,7 +110,6 @@ SORTS: Final = (
     "model",
 )
 STATUSES: Final = ("running", "finished", "failed", "unknown")
-AGENTS: Final = ("claude", "codex")
 
 # Which measure families each engine computes. Only the built-in engine exists yet.
 ENGINES: Final = {"session": "builtin", "drift": "builtin"}
@@ -291,7 +290,10 @@ def _resolve_homes(folder_param: str) -> tuple[str, list[Home]]:
     homes = list(homes_in(resolved))
     if not homes:
         raise _Refusal(
-            404, "no_agent_homes", "This folder holds no Claude Code or Codex home", "folder"
+            404,
+            "no_agent_homes",
+            "This folder holds no Claude Code, Codex, or Gemini home",
+            "folder",
         )
     folder = _relative(resolved)
     return ("" if folder is None else folder), homes
@@ -460,6 +462,8 @@ def catalog_handler(request: Request) -> dict[str, object]:
         mine = scope.rows(snap)
         rows.extend(mine)
         times = [s.last_activity for s, _, _ in mine if s.last_activity is not None]
+        provider = PROVIDERS[snap.home.agent]
+        discover_limit = provider.discover_limit() if provider.discover_limit is not None else None
         homes.append(
             {
                 "agent": snap.home.agent,
@@ -471,8 +475,8 @@ def catalog_handler(request: Request) -> dict[str, object]:
                 "size_bytes": sum(s.size_bytes for s, _, _ in mine),
                 "oldest_activity": min(times) if times else None,
                 "newest_activity": max(times) if times else None,
-                "discover_limit_reached": snap.home.agent == "codex"
-                and snap.total >= codex.DISCOVER_LIMIT,
+                "discover_limit_reached": discover_limit is not None
+                and snap.total >= discover_limit,
             }
         )
     sessions = [session for session, _, _ in rows]
@@ -710,23 +714,20 @@ def _locate(request: Request, *, include_live: bool = True) -> _Located:
         scope = _scope(
             request, homes=[home], folder=_relative(home.path) or "", include_live=include_live
         )
-        stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
         for snap in scope.snapshots:
             for entry in snap.entries:
                 if str(target) in entry.summary.source_paths:
                     return replace(_located(scope, snap, entry), source=target)
-        # Two files can carry one session id, and the catalog keeps one of them; the
-        # request still streams the file it named. A Codex thread's database records its
-        # rollout's path as Codex wrote it, which need not spell the file the way the
-        # request does (a relative path, a link, or a moved home), so a rollout is also
-        # found by the thread id in its name.
-        thread = codex.rollout_thread_id(target.name)
+        # Two files can carry one session id (for example Antigravity's compact and full
+        # transcripts, or a moved/differently-spelled Codex rollout), so each provider
+        # supplies its fallback path matcher; the request still streams the file it named.
         for snap in scope.snapshots:
-            for entry in snap.entries:
-                if snap.home.agent == "claude" and entry.summary.session_id == stem:
-                    return replace(_located(scope, snap, entry), source=target)
-                if snap.home.agent == "codex" and entry.summary.session_id == thread:
-                    return replace(_located(scope, snap, entry), source=target)
+            locator = PROVIDERS[snap.home.agent].locate_by_path
+            if locator is None:
+                continue
+            matched = locator(target, snap.entries)
+            if matched is not None:
+                return replace(_located(scope, snap, matched), source=target)
         raise _not_found(scope, "No session in the catalog has that file", "path")
     agent = _choice(request, "agent", AGENTS)
     identifier = _text(request, "id")
@@ -823,17 +824,7 @@ def records_handler(request: Request) -> dict[str, object]:
 def _open_stream(found: _Located) -> Iterator[Event]:
     """The session's events from the file the catalog located, never a rescan of the home."""
 
-    session = found.session
-    if found.home.agent == "codex":
-        return codex.stream_paths(found.home, session.session_id, session.source_paths)
-    source = found.source
-    if source is None and session.source_paths:
-        source = Path(session.source_paths[0])
-    if source is None or source.is_symlink() or not is_within(source, found.home.path):
-        return iter(())
-    return claude.stream_file(
-        source, session.session_id, subagent=source.parent.name == "subagents"
-    )
+    return PROVIDERS[found.home.agent].stream(found.home, found.session, found.source)
 
 
 @_guarded

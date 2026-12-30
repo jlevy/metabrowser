@@ -320,7 +320,7 @@ export function mountHome(container, ctx, mb) {
         heading.textContent = "Active sessions";
         const note = document.createElement("p");
         note.className = "agents-muted agents-live-note";
-        note.textContent = "Claude Code processes and recent Codex activity.";
+        note.textContent = "Verified agent processes, presence locks, and recent activity.";
         const empty = document.createElement("div");
         empty.className = "agents-empty";
         empty.append(livePending);
@@ -332,7 +332,7 @@ export function mountHome(container, ctx, mb) {
     const emptyText = liveTotal === 0 ? "No active sessions detected." : "Activity unavailable.";
     element.innerHTML =
       '<h3 class="section-heading agents-heading">Active sessions</h3>' +
-      '<p class="agents-muted agents-live-note">Claude Code processes and recent Codex activity.</p>' +
+      '<p class="agents-muted agents-live-note">Verified agent processes, presence locks, and recent activity.</p>' +
       (live.length === 0 ? `<p class="agents-empty">${emptyText}</p>` : rows);
     reorder();
   }

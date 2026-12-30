@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-Agent = Literal["claude", "codex"]
+Agent = Literal["claude", "codex", "antigravity", "gemini"]
 Status = Literal["running", "finished", "failed", "unknown"]
 
 # The origins a session can have; a provider picks the one its files support.
@@ -35,7 +35,7 @@ _MAX_PID: Final = 2**31 - 1
 
 @dataclass(frozen=True, slots=True)
 class Home:
-    """An agent's home directory: ``~/.claude`` or ``~/.codex``."""
+    """An agent's home directory: ``~/.claude``, ``~/.codex``, ``~/.gemini/antigravity``, or ``~/.gemini``."""
 
     agent: Agent
     path: Path
@@ -225,8 +225,8 @@ class LiveSession:
     """A session something currently vouches for, and what vouched.
 
     ``source`` is ``pid-file`` (Claude Code, pid alive), ``active-chat-turn`` (Codex
-    desktop store, observed recently), or ``recent-update`` (Codex thread updated within
-    the recent window).
+    desktop store, observed recently), ``recent-update`` (Codex thread updated within
+    the recent window), or ``presence-lock`` (Antigravity, advisory flock held).
     """
 
     agent: Agent

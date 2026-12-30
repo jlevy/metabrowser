@@ -1,12 +1,22 @@
 // What the agents home, the session list, and the Session view share: labels, the one
 // stylesheet they load on demand, route errors, and opening a session's file.
 
+/** The canonical agent ordering shared with `providers.py`. */
+export const AGENTS = Object.freeze(["claude", "codex", "antigravity", "gemini"]);
+
 /** The agents, as people name them. An agent is a label, never a color. */
-const AGENT_LABELS = Object.freeze({ claude: "Claude Code", codex: "Codex" });
+const AGENT_LABELS = Object.freeze({
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  gemini: "Gemini CLI",
+});
 
 /** @param {string} agent */
 export function agentLabel(agent) {
-  return /** @type {Record<string, string>} */ (AGENT_LABELS)[agent] ?? agent;
+  return Object.hasOwn(AGENT_LABELS, agent)
+    ? /** @type {Record<string, string>} */ (AGENT_LABELS)[agent]
+    : agent;
 }
 
 /**

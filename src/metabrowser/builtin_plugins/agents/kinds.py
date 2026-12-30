@@ -196,6 +196,40 @@ CODEX_RULES: Final = _rules(
     ("thread_turn", "error", "*", "error"),
 )
 
+# Antigravity JSONL transcripts (`brain/<uuid>/.system_generated/logs/transcript*.jsonl`).
+# Each line is a step whose `type` is the raw type; `PLANNER_RESPONSE` emits synthetic
+# blocks for `thinking`, `text`, `tool_call`, and `usage`, and `GENERIC` carries its step
+# `status` (or `ERROR` when `error` is populated) as subtype.
+ANTIGRAVITY_RULES: Final = _rules(
+    ("USER_INPUT", "*", "*", "prompt"),
+    ("PLANNER_RESPONSE", "*", "thinking", "thinking"),
+    ("PLANNER_RESPONSE", "*", "text", "text"),
+    ("PLANNER_RESPONSE", "*", "tool_call", "tool-call"),
+    ("PLANNER_RESPONSE", "*", "usage", "metering"),
+    ("GENERIC", "ERROR", "*", "error"),
+    ("GENERIC", "*", "*", "tool-result"),
+    ("CHECKPOINT", "*", "usage", "metering"),
+    ("CHECKPOINT", "*", "*", "context"),
+    ("SYSTEM_MESSAGE", "*", "*", "context"),
+    ("ERROR_MESSAGE", "*", "*", "error"),
+)
+
+# Gemini CLI single-document JSON chats (`tmp/<slug>/chats/session-*.json`). Each item in
+# `messages[]` has `type` as raw type; `gemini` messages emit synthetic blocks for
+# `thought`, `text`, `tool_call`, `tool_result`, and `tokens`.
+GEMINI_RULES: Final = _rules(
+    ("user", "*", "*", "prompt"),
+    ("gemini", "*", "thought", "thinking"),
+    ("gemini", "*", "text", "text"),
+    ("gemini", "*", "tool_call", "tool-call"),
+    ("gemini", "error", "tool_result", "error"),
+    ("gemini", "*", "tool_result", "tool-result"),
+    ("gemini", "*", "tokens", "metering"),
+    ("info", "*", "*", "context"),
+    ("warning", "*", "*", "context"),
+    ("error", "*", "*", "error"),
+)
+
 # Every raw type the research brief lists, as (raw type, subtype, block), for the golden
 # that classifies them. Claude Code first, then Codex.
 CLAUDE_BRIEF_TYPES: Final[tuple[tuple[str, str, str], ...]] = (
@@ -295,6 +329,34 @@ CODEX_BRIEF_TYPES: Final[tuple[tuple[str, str, str], ...]] = (
     ("thread_turn", "error", ""),
 )
 
+ANTIGRAVITY_BRIEF_TYPES: Final[tuple[tuple[str, str, str], ...]] = (
+    ("USER_INPUT", "USER_EXPLICIT", ""),
+    ("PLANNER_RESPONSE", "", "thinking"),
+    ("PLANNER_RESPONSE", "", "text"),
+    ("PLANNER_RESPONSE", "", "tool_call"),
+    ("PLANNER_RESPONSE", "", "usage"),
+    ("GENERIC", "DONE", ""),
+    ("GENERIC", "ERROR", ""),
+    ("CHECKPOINT", "", ""),
+    ("CHECKPOINT", "", "usage"),
+    ("SYSTEM_MESSAGE", "SYSTEM", ""),
+    ("SYSTEM_MESSAGE", "SYSTEM_SDK", ""),
+    ("ERROR_MESSAGE", "", ""),
+)
+
+GEMINI_BRIEF_TYPES: Final[tuple[tuple[str, str, str], ...]] = (
+    ("user", "", ""),
+    ("gemini", "", "thought"),
+    ("gemini", "", "text"),
+    ("gemini", "", "tool_call"),
+    ("gemini", "success", "tool_result"),
+    ("gemini", "error", "tool_result"),
+    ("gemini", "", "tokens"),
+    ("info", "", ""),
+    ("warning", "", ""),
+    ("error", "", ""),
+)
+
 
 class _ToolTable(NamedTuple):
     """Ordered (pattern, family) rows; the first matching pattern wins."""
@@ -355,7 +417,46 @@ CODEX_TOOL_FAMILIES: Final = _ToolTable(
     )
 )
 
-_TOOL_TABLES: Final = {"claude": CLAUDE_TOOL_FAMILIES, "codex": CODEX_TOOL_FAMILIES}
+ANTIGRAVITY_TOOL_FAMILIES: Final = _ToolTable(
+    (
+        ("run_command", "shell"),
+        ("manage_task", "shell"),
+        ("read_file", "read"),
+        ("edit_file", "edit"),
+        ("write_file", "edit"),
+        ("search_web", "web"),
+        ("webview_browser", "web"),
+        ("invoke_subagent", "subagent"),
+        ("manage_subagents", "subagent"),
+        ("send_message", "subagent"),
+        ("run_workflow", "subagent"),
+        ("define_subagent", "subagent"),
+    )
+)
+
+GEMINI_TOOL_FAMILIES: Final = _ToolTable(
+    (
+        ("run_shell_command", "shell"),
+        ("read_file", "read"),
+        ("read_many_files", "read"),
+        ("write_file", "edit"),
+        ("replace", "edit"),
+        ("edit", "edit"),
+        ("grep", "search"),
+        ("search_file_content", "search"),
+        ("glob", "search"),
+        ("list_directory", "search"),
+        ("web_fetch", "web"),
+        ("google_web_search", "web"),
+    )
+)
+
+_TOOL_TABLES: Final = {
+    "claude": CLAUDE_TOOL_FAMILIES,
+    "codex": CODEX_TOOL_FAMILIES,
+    "antigravity": ANTIGRAVITY_TOOL_FAMILIES,
+    "gemini": GEMINI_TOOL_FAMILIES,
+}
 
 
 def mcp_label(server: str, tool: str) -> str:
@@ -363,14 +464,23 @@ def mcp_label(server: str, tool: str) -> str:
 
 
 def tool_family(agent: str, name: str) -> tuple[str, str]:
-    """The (family, label) of a tool name: ``mcp__server__tool`` becomes an MCP label."""
+    """The (family, label) of a tool name.
+
+    Normalizes ``mcp__server__tool`` (Claude Code / Codex) and ``mcp_server_tool``
+    (Antigravity) into ``("mcp", "mcp:server.tool")``.
+    """
 
     if name.startswith("mcp__"):
         server, _, tool = name[len("mcp__") :].partition("__")
-        return "mcp", mcp_label(server, tool or "?")
-    for pattern, family in _TOOL_TABLES[agent].rows:
-        if pattern == name:
-            return family, name
+        return "mcp", mcp_label(server or "?", tool or "?")
+    if name.startswith("mcp_"):
+        server, _, tool = name[len("mcp_") :].partition("_")
+        return "mcp", mcp_label(server or "?", tool or "?")
+    table = _TOOL_TABLES.get(agent)
+    if table is not None:
+        for pattern, family in table.rows:
+            if pattern == name:
+                return family, name
     return "other", name
 
 

@@ -61,6 +61,36 @@ T7: Final = "00000000-0000-4000-8000-000000000007"
 T8: Final = "00000000-0000-4000-8000-000000000008"
 H4: Final = "00000000-0000-4000-8000-0000000000a4"
 
+AG1: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+AG2: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"
+AG3: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3"
+G1: Final = "session-2026-11-18T10-00-gemini1"
+G2: Final = "session-2026-11-18T11-00-gemini2"
+
+ANTIGRAVITY_SUMMARIES_SCHEMA: Final = (
+    ("conversation_id", "TEXT PRIMARY KEY"),
+    ("title", "TEXT NOT NULL DEFAULT ''"),
+    ("preview", "TEXT NOT NULL DEFAULT ''"),
+    ("step_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_modified_time", "TEXT NOT NULL"),
+    ("workspace_uris", "TEXT NOT NULL"),
+    ("status", "TEXT NOT NULL DEFAULT ''"),
+    ("source", "TEXT NOT NULL DEFAULT ''"),
+    ("project_id", "TEXT NOT NULL DEFAULT ''"),
+    ("agent_name", "TEXT NOT NULL DEFAULT ''"),
+    ("parent_conversation_id", "TEXT NOT NULL DEFAULT ''"),
+    ("nesting_depth", "INTEGER NOT NULL DEFAULT 0"),
+    ("battle_id", "TEXT NOT NULL DEFAULT ''"),
+    ("winning_conversation_id", "TEXT NOT NULL DEFAULT ''"),
+    ("not_fully_idle", "NUMERIC NOT NULL DEFAULT 0"),
+    ("killed", "NUMERIC NOT NULL DEFAULT 0"),
+    ("last_user_input_time", "TEXT NOT NULL DEFAULT ''"),
+    ("last_user_input_step_index", "INTEGER NOT NULL DEFAULT -1"),
+    ("app_data_dir", "TEXT NOT NULL DEFAULT ''"),
+    ("raw_summary", "BLOB"),
+    ("group_id", "TEXT NOT NULL DEFAULT ''"),
+)
+
 # The columns of `threads` as the research survey saw them, in order.
 THREADS_SCHEMA: Final = (
     ("id", "TEXT PRIMARY KEY"),
@@ -161,6 +191,13 @@ class SyntheticHomes:
     root: Path
     claude: Home
     codex: Home
+
+
+@dataclass(frozen=True, slots=True)
+class SyntheticGeminiHomes:
+    root: Path
+    antigravity: Home
+    gemini: Home
 
 
 def _write_jsonl(path: Path, lines: Iterable[object], *, mtime: float | None = None) -> None:
@@ -606,6 +643,257 @@ def _build_codex(home: Path, omit_thread_columns: tuple[str, ...]) -> None:
         conn.commit()
 
 
+def _build_antigravity(home: Path) -> None:
+    def step(
+        idx: int,
+        stype: str,
+        offset: float,
+        *,
+        source: str = "MODEL",
+        status: str = "DONE",
+        **extra: object,
+    ) -> dict[str, object]:
+        return {
+            "step_index": idx,
+            "type": stype,
+            "source": source,
+            "status": status,
+            "created_at": iso(T0 + offset),
+            **extra,
+        }
+
+    ag1_logs = home / "brain" / AG1 / ".system_generated" / "logs"
+    ag1_full = [
+        step(0, "SYSTEM_MESSAGE", 100, source="SYSTEM", content="Workspace ready"),
+        step(1, "USER_INPUT", 105, source="USER_EXPLICIT", content="Inspect the auth module"),
+        step(
+            2,
+            "PLANNER_RESPONSE",
+            108,
+            model="gemini-test-pro",
+            thinking="Check auth files first",
+            content="Reading auth.py now.",
+            tool_calls=[
+                {"name": "read_file", "args": {"Path": "/work/delta/auth.py"}},
+                {"name": "mcp_docs_search", "args": {"query": "oauth"}},
+            ],
+            input_tokens=120,
+            output_tokens=45,
+            cache_read_tokens=60,
+        ),
+        step(3, "GENERIC", 110, content="def verify(): return True", exit_code=0),
+        step(
+            4,
+            "PLANNER_RESPONSE",
+            112,
+            model="gemini-test-pro",
+            tool_calls=[{"name": "invoke_subagent", "args": {"Role": "Security Reviewer"}}],
+            input_tokens=180,
+            output_tokens=20,
+        ),
+        step(5, "CHECKPOINT", 115, content="Checkpoint saved", input_tokens=50, output_tokens=10),
+        step(6, "FUTURE_STEP_TYPE", 118, content="unknown shape"),
+    ]
+    _write_jsonl(ag1_logs / "transcript_full.jsonl", ag1_full, mtime=T0 + 120)
+    # Compact copy alongside full copy: must never double-count.
+    _write_jsonl(
+        ag1_logs / "transcript.jsonl",
+        [{**ag1_full[1], "truncated_fields": ["content"]}],
+        mtime=T0 + 119,
+    )
+
+    ag2_logs = home / "brain" / AG2 / ".system_generated" / "logs"
+    _write_jsonl(
+        ag2_logs / "transcript_full.jsonl",
+        [
+            step(0, "USER_INPUT", 113, source="USER_EXPLICIT", content="Audit auth.py"),
+            step(
+                1,
+                "PLANNER_RESPONSE",
+                114,
+                model="gemini-test-flash",
+                content="Found token expiry bug.",
+                input_tokens=40,
+                output_tokens=12,
+            ),
+        ],
+        mtime=T0 + 115,
+    )
+
+    # AG3 has only compact `transcript.jsonl` and ends with an error step.
+    ag3_logs = home / "brain" / AG3 / ".system_generated" / "logs"
+    _write_jsonl(
+        ag3_logs / "transcript.jsonl",
+        [
+            step(0, "USER_INPUT", 200, source="USER_EXPLICIT", content="Run deploy script"),
+            step(
+                1,
+                "GENERIC",
+                205,
+                status="ERROR",
+                error="command exited with code 2",
+                exit_code=2,
+            ),
+        ],
+        mtime=T0 + 210,
+    )
+
+    with _db(home / "conversation_summaries.db") as conn:
+        _create(conn, "conversation_summaries", ANTIGRAVITY_SUMMARIES_SCHEMA)
+        _insert(
+            conn,
+            "conversation_summaries",
+            {
+                "conversation_id": AG1,
+                "title": "Auth inspection",
+                "preview": "Inspect the auth module",
+                "step_count": 7,
+                "last_modified_time": "2027-01-14 08:02:00+00:00",
+                "workspace_uris": json.dumps(["file:///work/delta"]),
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "parent_conversation_id": "",
+                "nesting_depth": 0,
+            },
+        )
+        _insert(
+            conn,
+            "conversation_summaries",
+            {
+                "conversation_id": AG2,
+                "title": "Security Reviewer",
+                "preview": "Audit auth.py",
+                "step_count": 2,
+                "last_modified_time": "2027-01-14 08:01:55+00:00",
+                "workspace_uris": json.dumps(["file:///work/delta"]),
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "parent_conversation_id": AG1,
+                "nesting_depth": 1,
+            },
+        )
+        _insert(
+            conn,
+            "conversation_summaries",
+            {
+                "conversation_id": AG3,
+                "title": "Deploy check",
+                "preview": "Run deploy script",
+                "step_count": 2,
+                "last_modified_time": "2027-01-14 08:03:30+00:00",
+                "workspace_uris": json.dumps(["file:///work/epsilon"]),
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "parent_conversation_id": "",
+                "nesting_depth": 0,
+            },
+        )
+        conn.commit()
+
+    # Stale unlocked presence lock file (must not report live).
+    (home / "presence").mkdir(parents=True, exist_ok=True)
+    stale_lock = home / "presence" / f"{AG3}.lock"
+    stale_lock.write_bytes(b"")
+    os.utime(stale_lock, (T0 + 210, T0 + 210))
+
+    # Secret daemon metadata file: must never be read or leaked in any response.
+    _write_json(
+        home / "daemon" / "hub_9999.json",
+        {"pid": 9999, "csrfToken": "ag-secret-csrf-0123456789abcdef0123456789"},
+    )
+
+
+def _build_gemini_cli(home: Path) -> None:
+    _write_json(home / "settings.json", {"ui": {"theme": "default"}})
+    _write_json(home / "projects.json", {"projects": {"/work/zeta": "proj-zeta"}})
+    # Secret OAuth credentials file: must never be read or leaked in any response.
+    _write_json(
+        home / "oauth_creds.json",
+        {"access_token": "ya29.gemini-secret-token-0123456789abcdef0123456789"},
+    )
+    chats = home / "tmp" / "proj-zeta" / "chats"
+    g1_path = chats / f"{G1}.json"
+    _write_json(
+        g1_path,
+        {
+            "sessionId": G1,
+            "projectHash": "proj-zeta",
+            "startTime": iso(T0 + 500),
+            "lastUpdated": iso(T0 + 540),
+            "messages": [
+                {
+                    "id": "m1",
+                    "timestamp": iso(T0 + 500),
+                    "type": "user",
+                    "content": "Summarize the build scripts",
+                },
+                {
+                    "id": "m2",
+                    "timestamp": iso(T0 + 520),
+                    "type": "gemini",
+                    "model": "gemini-cli-2.5",
+                    "thoughts": [{"subject": "Plan", "description": "Read Makefile first"}],
+                    "content": "The Makefile drives formatting and tests.",
+                    "toolCalls": [
+                        {
+                            "id": "tc1",
+                            "name": "read_file",
+                            "args": {"file_path": "Makefile"},
+                            "status": "success",
+                            "resultDisplay": "all: test",
+                        }
+                    ],
+                    "tokens": {"input": 90, "output": 30, "cached": 10},
+                },
+                {
+                    "id": "m3",
+                    "timestamp": iso(T0 + 530),
+                    "type": "info",
+                    "content": "Context compacted",
+                },
+            ],
+        },
+    )
+    os.utime(g1_path, (T0 + 540, T0 + 540))
+
+    g2_path = chats / f"{G2}.json"
+    _write_json(
+        g2_path,
+        {
+            "sessionId": G2,
+            "projectHash": "proj-zeta",
+            "startTime": iso(T0 + 600),
+            "lastUpdated": iso(T0 + 610),
+            "messages": [
+                {
+                    "id": "m1",
+                    "timestamp": iso(T0 + 600),
+                    "type": "user",
+                    "content": "Run failing shell command",
+                },
+                {
+                    "id": "m2",
+                    "timestamp": iso(T0 + 610),
+                    "type": "error",
+                    "content": "Quota exceeded",
+                },
+            ],
+        },
+    )
+    os.utime(g2_path, (T0 + 610, T0 + 610))
+
+    # Dangling symlink inside tmp/ must be tolerated cleanly.
+    (home / "tmp" / "dangling-project").symlink_to(home / "nonexistent-mount-target")
+
+
+def build_gemini(root: Path) -> SyntheticGeminiHomes:
+    """Write synthetic ``.gemini`` (Gemini CLI) and ``.gemini/antigravity`` homes under *root*."""
+
+    gem = root / ".gemini"
+    ag = gem / "antigravity"
+    ag.mkdir(parents=True, exist_ok=True)
+    _build_antigravity(ag)
+    _build_gemini_cli(gem)
+    return SyntheticGeminiHomes(root, Home("antigravity", ag), Home("gemini", gem))
+
+
 def build(root: Path, *, omit_thread_columns: tuple[str, ...] = ()) -> SyntheticHomes:
     """Write both homes under *root* and return them.
 
@@ -622,8 +910,14 @@ def build(root: Path, *, omit_thread_columns: tuple[str, ...] = ()) -> Synthetic
 
 
 if __name__ == "__main__":
-    # `python tests/agents_synthetic_home.py DIR` writes both homes under DIR; the goldens'
-    # `before` step uses it, so a golden serves the same homes the unit tests read.
+    # `python tests/agents_synthetic_home.py DIR [--with-gemini | --gemini-only]`
     import sys
 
-    build(Path(sys.argv[1]).resolve())
+    target = Path(sys.argv[1]).resolve()
+    flags = set(sys.argv[2:])
+    if "--gemini-only" in flags:
+        build_gemini(target)
+    else:
+        build(target)
+        if "--with-gemini" in flags:
+            build_gemini(target)

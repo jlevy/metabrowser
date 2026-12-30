@@ -70,11 +70,11 @@ registered, any other status, and a golden that never runs the route.
 | `/api/kpress/render` | covered | `api`, `api --data` | `cli-api-shell.tryscript.md`, `cli-api-untrusted-markdown.tryscript.md`, `cli-api-render-diagnostics.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-api-pin-frontmatter.tryscript.md` |
 | `/api/kpress/export` | covered | `api --data` | `cli-api-export.tryscript.md` |
 | `/api/plugin/agents/charts` | covered | `api` | `cli-api-agent-logs.tryscript.md`, `cli-api-plugins.tryscript.md` |
-| `/api/plugin/agents/catalog` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |
-| `/api/plugin/agents/sessions` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |
-| `/api/plugin/agents/session` | covered | `api` | `cli-api-agents-sessions.tryscript.md` |
-| `/api/plugin/agents/records` | covered | `api` | `cli-api-agents-sessions.tryscript.md` |
-| `/api/plugin/agents/live` | covered | `api` | `cli-api-agents-sessions.tryscript.md` |
+| `/api/plugin/agents/catalog` | covered | `api` | `cli-api-agents-catalog.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
+| `/api/plugin/agents/sessions` | covered | `api` | `cli-api-agents-catalog.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
+| `/api/plugin/agents/session` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
+| `/api/plugin/agents/records` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
+| `/api/plugin/agents/live` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
 | `/api/plugin/binary/chunk` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/code-analysis/status` | covered | `api` | `cli-code-analysis-status.tryscript.md` |
 | `/api/plugin/code-analysis/report` | covered | `api` | `cli-code-analysis-api.tryscript.md` |

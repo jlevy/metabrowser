@@ -1,6 +1,6 @@
-"""The JSONL log adapters for coding-agent logs: Claude Code, Codex, Pi, and Gemini.
+"""The JSONL log adapters for coding-agent logs: Claude Code, Codex, Antigravity, Pi, and Gemini.
 
-Importing this module registers the five adapters with Metabrowser's log-adapter
+Importing this module registers the six adapters with Metabrowser's log-adapter
 registry, in detection order. The ``agents`` manifest names it as ``[plugin] register``,
 so plugin discovery imports it once; a process that parses agent logs without discovery
 (a test, a script) imports it directly. It reaches Metabrowser only through
@@ -1612,6 +1612,212 @@ class CodexRolloutParser:
         return [self._event("system", f"[item:{itype}]", ts, event)]
 
 
+# ── Antigravity transcript parser ────────────────────────────────
+
+_ANTIGRAVITY_RECORD_TYPES = frozenset(
+    {
+        "USER_INPUT",
+        "PLANNER_RESPONSE",
+        "GENERIC",
+        "SYSTEM_MESSAGE",
+        "CHECKPOINT",
+        "ERROR_MESSAGE",
+    }
+)
+
+
+class AntigravityLogParser:
+    """Parser for Antigravity JSONL transcripts (``transcript.jsonl`` / ``transcript_full.jsonl``)."""
+
+    adapter_name: str = "antigravity"
+
+    def parse_line(self, line: str) -> list[LogEvent]:
+        event = _parse_json(line)
+        if event is None:
+            return [
+                LogEvent(
+                    kind="raw",
+                    summary=f"[raw] {line.strip()}",
+                    adapter=self.adapter_name,
+                    raw=line,
+                )
+            ]
+
+        raw_etype = event.get("type", "unknown")
+        etype = raw_etype if isinstance(raw_etype, str) and raw_etype else "unknown"
+        raw_ts = event.get("created_at")
+        ts = raw_ts if isinstance(raw_ts, str) else None
+        raw_status = event.get("status")
+        status = raw_status if isinstance(raw_status, str) else ""
+
+        if etype == "USER_INPUT":
+            content = event.get("content")
+            text = content if isinstance(content, str) else ""
+            return [
+                LogEvent(
+                    kind="text",
+                    adapter=self.adapter_name,
+                    timestamp=ts,
+                    summary=f"[user] {text}",
+                    raw=event,
+                )
+            ]
+
+        if etype == "PLANNER_RESPONSE":
+            events: list[LogEvent] = []
+            thinking = event.get("thinking")
+            if isinstance(thinking, str) and thinking.strip():
+                events.append(
+                    LogEvent(
+                        kind="thinking",
+                        adapter=self.adapter_name,
+                        timestamp=ts,
+                        summary=f"[thinking] {thinking}",
+                        raw=event,
+                    )
+                )
+            content = event.get("content")
+            if isinstance(content, str) and content.strip():
+                events.append(
+                    LogEvent(
+                        kind="text",
+                        adapter=self.adapter_name,
+                        timestamp=ts,
+                        summary=f"[text] {content}",
+                        raw=event,
+                    )
+                )
+            raw_calls = event.get("tool_calls")
+            if isinstance(raw_calls, list):
+                for raw_tc in cast(list[Any], raw_calls):
+                    if not isinstance(raw_tc, dict):
+                        continue
+                    tc = cast(dict[str, Any], raw_tc)
+                    raw_name = tc.get("name")
+                    tool_name = raw_name if isinstance(raw_name, str) and raw_name else "?"
+                    raw_args = tc.get("args")
+                    args_dict = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
+                    param_str = _format_tool_params(args_dict)
+                    parts = _tool_call_summary_parts(tool_name, args_dict)
+                    events.append(
+                        LogEvent(
+                            kind="tool_call",
+                            adapter=self.adapter_name,
+                            timestamp=ts,
+                            summary=f"[call:{tool_name}] {param_str}".rstrip(),
+                            summary_parts=parts,
+                            raw=event,
+                        )
+                    )
+            inp = _number_from_mapping(event, "input_tokens")
+            out = _number_from_mapping(event, "output_tokens")
+            cache_read = _number_from_mapping(event, "cache_read_tokens")
+            if inp or out or cache_read:
+                model = event.get("model")
+                model_prefix = f"model={model} " if isinstance(model, str) and model else ""
+                events.append(
+                    LogEvent(
+                        kind="usage",
+                        adapter=self.adapter_name,
+                        provider="google",
+                        timestamp=ts,
+                        summary=f"[usage] {model_prefix}in={inp} out={out} cache={cache_read}",
+                        raw=event,
+                    )
+                )
+            if not events:
+                events.append(
+                    LogEvent(
+                        kind="text",
+                        adapter=self.adapter_name,
+                        timestamp=ts,
+                        summary="[planner]",
+                        raw=event,
+                    )
+                )
+            return events
+
+        if etype == "GENERIC":
+            err = event.get("error")
+            content = event.get("content")
+            exit_code = event.get("exit_code")
+            is_error = status == "ERROR" or (isinstance(err, str) and bool(err))
+            preview = _tool_result_preview(err if isinstance(err, str) and err else (content or ""))
+            suffix = (
+                f" exit={exit_code}"
+                if isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0
+                else ""
+            )
+            error_str = " ERROR" if is_error else ""
+            size = len(content) if isinstance(content, str) else len(preview)
+            return [
+                LogEvent(
+                    kind="tool_result",
+                    adapter=self.adapter_name,
+                    timestamp=ts,
+                    summary=f"[result]{error_str}{suffix} {preview}".rstrip(),
+                    summary_parts=[
+                        {"type": "label", "text": f"[result]{error_str}{suffix}"},
+                        {"type": "value", "text": f" {preview}"},
+                        {"type": "omitted", "text": f" ({size} chars)"},
+                    ],
+                    is_error=is_error,
+                    raw=event,
+                )
+            ]
+
+        if etype == "ERROR_MESSAGE":
+            err = event.get("error") or event.get("content") or ""
+            return [
+                LogEvent(
+                    kind="result",
+                    adapter=self.adapter_name,
+                    timestamp=ts,
+                    summary=f"[ERROR] {err!s}",
+                    is_error=True,
+                    raw=event,
+                )
+            ]
+
+        if etype in ("SYSTEM_MESSAGE", "CHECKPOINT"):
+            content = event.get("content")
+            preview = _tool_result_preview(content) if isinstance(content, str) else ""
+            label = f"[{etype.lower()}]"
+            return [
+                LogEvent(
+                    kind="system",
+                    adapter=self.adapter_name,
+                    timestamp=ts,
+                    summary=f"{label} {preview}".rstrip(),
+                    raw=event,
+                )
+            ]
+
+        return [
+            LogEvent(
+                kind=etype,
+                adapter=self.adapter_name,
+                timestamp=ts,
+                summary=f"[{etype}]",
+                raw=event,
+            )
+        ]
+
+    def flush(self) -> list[LogEvent]:
+        return []
+
+
+def _is_antigravity_event(event: dict[str, Any]) -> bool:
+    """An Antigravity step record (``transcript.jsonl`` / ``transcript_full.jsonl``)."""
+    step_index = event.get("step_index")
+    if isinstance(step_index, bool) or not isinstance(step_index, int):
+        return False
+    etype = event.get("type")
+    if not isinstance(etype, str) or etype not in _ANTIGRAVITY_RECORD_TYPES:
+        return False
+    return isinstance(event.get("source"), str)
+
+
 # ── Auto-detection ───────────────────────────────────────────────
 
 
@@ -1674,6 +1880,9 @@ register_log_adapter(
     "codex-rollout", detector=_is_codex_rollout_record, parser_factory=CodexRolloutParser
 )
 register_log_adapter("codex", detector=_is_codex_exec_event, parser_factory=CodexLogParser)
+register_log_adapter(
+    "antigravity", detector=_is_antigravity_event, parser_factory=AntigravityLogParser
+)
 register_log_adapter("pi", detector=_is_pi_event, parser_factory=PiLogParser)
 register_log_adapter(
     "gemini",

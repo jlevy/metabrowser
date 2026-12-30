@@ -40,7 +40,6 @@ from typing import Final, Literal
 
 from metabrowser.plugin_api import bound_cache_worker, register_root_callback
 
-from . import claude, codex
 from .model import (
     DriftCollector,
     DriftSummary,
@@ -51,6 +50,7 @@ from .model import (
     default_pid_probe,
     merge_drift,
 )
+from .providers import PROVIDERS
 from .readers import clip
 from .store import SummaryStore, session_key
 
@@ -298,12 +298,9 @@ class HomeCatalog:
         against *now* without reading or replacing the shared live cache.
         """
 
+        provider = PROVIDERS[self.home.agent]
         if not cache:
-            return (
-                claude.live(self.home, now, PROBE)
-                if self.home.agent == "claude"
-                else codex.live(self.home, now)
-            )
+            return provider.live(self.home, now, PROBE)
         with self._lock:
             cached = self._live
         if cached is not None and time.monotonic() - cached[0] < LIVE_TTL_SECONDS:
@@ -313,10 +310,7 @@ class HomeCatalog:
                 cached = self._live
             if cached is not None and time.monotonic() - cached[0] < LIVE_TTL_SECONDS:
                 return cached[1]
-            if self.home.agent == "claude":
-                found = claude.live(self.home, now, PROBE)
-            else:
-                found = codex.live(self.home, now)
+            found = provider.live(self.home, now, PROBE)
             with self._lock:
                 self._live = (time.monotonic(), found)
             return found
@@ -400,11 +394,7 @@ class HomeCatalog:
             self._cache = "ok" if self._store is not None else "unavailable"
         drift = DriftCollector()
         began = time.monotonic()
-        found = (
-            claude.discover(self.home)
-            if self.home.agent == "claude"
-            else codex.discover(self.home, codex.DISCOVER_LIMIT, drift)
-        )
+        found = PROVIDERS[self.home.agent].discover(self.home, drift)
         keyed = [(s, session_key(s, self.home.path)) for s in map(_bounded, found)]
         with self._lock:
             self._fast_seconds = time.monotonic() - began
@@ -469,9 +459,7 @@ class HomeCatalog:
             else:
                 from_cache = False
                 try:
-                    summary, drift = (claude if fast.agent == "claude" else codex).summarize(
-                        self.home, fast
-                    )
+                    summary, drift = PROVIDERS[fast.agent].summarize(self.home, fast)
                 except (OSError, sqlite3.Error):
                     _LOG.exception("agents summary failed for one session")
                     self._record(session_id, key, None, DriftSummary(), False)
