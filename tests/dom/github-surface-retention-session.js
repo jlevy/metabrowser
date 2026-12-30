@@ -1534,6 +1534,14 @@ async function runIssuePageStep(issuePageMod, listMod) {
   handle.suspend();
   handle.dispose();
   handle.dispose();
+  const savedDataSubsAfterFirstDispose = savedDataB.subscriberCount();
+
+  // Mounting and disposing a second page against the same savedGitHubData leaks 0 subscriptions:
+  // only the single WeakSet-deduped persistent `issueKeep` listener remains bound.
+  const host2 = doc.createElement("div");
+  const handle2 = issuePageMod.mountIssuePage(host2, { number: 42 }, mb);
+  handle2.dispose();
+  const savedDataSubsAfterSecondDispose = savedDataB.subscriberCount();
 
   return {
     step: "issue-page suspend, resume, savedGitHubData reset, and single disposal",
@@ -1570,7 +1578,8 @@ async function runIssuePageStep(issuePageMod, listMod) {
       themeResumeEvents,
       scrolledAnchorId,
       diagramsBalancedAfterDispose: diagramDraws === diagramDisposes && diagramDraws === 2,
-      savedDataSubsAfterDispose: savedDataB.subscriberCount(),
+      savedDataSubsAfterDispose: savedDataSubsAfterFirstDispose,
+      savedDataSubsAfterSecondDispose,
       hashchangeAfterDispose: winEvents.count("hashchange"),
     },
   };

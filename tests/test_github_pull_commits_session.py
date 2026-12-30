@@ -197,3 +197,196 @@ def test_nothing_is_read_while_nobody_looks_or_nothing_is_awaited(
         assert len(_sent(story["shown"], "read")) == 1, story
         assert story["shown"]["rows"] == 3, story
     assert unanswered["nothing is awaited"]["ten_minutes"]["asked"] == []
+
+
+def test_pull_commits_prefetch_hydrates_zero_fetch_and_evicts_on_reload_or_reset() -> None:
+    """prefetchPullCommits caches into pullCommitsCache so mountPullCommitsView renders
+    immediately with 0 fetches, and reload() / savedGitHubData reset evict it cleanly."""
+    import subprocess
+
+    from tests.required_tools import require_node
+
+    repo_root = Path(__file__).resolve().parents[1]
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { FakeElement } = require("./tests/dom/pulls-test-dom.js");
+
+(async () => {
+  const doc = {
+    hidden: false,
+    createElement: (tag) => new FakeElement(tag),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+  };
+  globalThis.document = doc;
+  globalThis.window = {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    location: { pathname: "/pull/77/commits" },
+  };
+  globalThis.Element = FakeElement;
+
+  const mod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/pull-commits-view.js")).href
+  );
+
+  const subs = new Set();
+  const savedGitHubData = {
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    reset() {
+      for (const fn of [...subs]) fn();
+    },
+  };
+  const mb = {
+    ...require("./tests/dom/sdk-ref-fixture.js").refHelpers(doc),
+    savedGitHubData,
+    errors: { withRequestDeadline: (fn, opts) => fn(opts?.owner) },
+    titleNodes: (t) => [String(t)],
+    formatInteger: String,
+    formatFileCount: (n) => `${n} files`,
+    formatTimestamp: String,
+    actorIdentity: () => new FakeElement("span"),
+    ageLabel: () => new FakeElement("span"),
+    createLoadingProgress: () => new FakeElement("div"),
+  };
+
+  const headSha = "a".repeat(40);
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => '"c-etag"' },
+      json: async () => ({
+        source: "https://github.com/octo/demo",
+        number: 77,
+        state: "current",
+        reason: null,
+        commit_source: "local",
+        head: headSha,
+        base: "b".repeat(40),
+        base_ref: "main",
+        comparison_available: true,
+        refreshing: false,
+        capped: false,
+        head_checks: null,
+        commits: [
+          {
+            sha: headSha,
+            short_sha: "aaaaaaa",
+            subject: "Warm commit",
+            body: "",
+            body_truncated: false,
+            trailers: [],
+            author_name: "Alice",
+            author_login: "alice",
+            author_avatar_url: null,
+            author_is_bot: false,
+            committer_name: "Alice",
+            committer_login: "alice",
+            authored_at: "2026-12-24T12:00:00Z",
+            committed_at: "2026-12-24T12:00:00Z",
+            parents: [],
+            additions: 1,
+            deletions: 0,
+            changed_files: 1,
+            verified: true,
+            href: `/pull/77/commits/${headSha}`,
+            html_url: null,
+          },
+        ],
+      }),
+    };
+  };
+
+  // 1. T3 prefetch warms commits into cache and binds savedGitHubData persistently (WeakSet-deduped).
+  const prefetched = await mod.prefetchPullCommits(77, headSha, undefined, mb);
+  assert.ok(prefetched !== null && prefetched.commits.length === 1);
+  assert.equal(requests.length, 1);
+  assert.equal(subs.size, 1, "prefetchPullCommits must bind savedGitHubData persistently");
+
+  // 2. Mounting Commits tab consumes cache with 0 post-click fetches and does not duplicate subscription!
+  const host = new FakeElement("div");
+  const view = mod.mountPullCommitsView(host, { number: 77, headSha, mb });
+  await view.settled();
+  assert.equal(requests.length, 1, "mountPullCommitsView must consume pullCommitsCache with 0 fetches");
+  assert.equal(view.state().state, "current");
+  assert.equal(subs.size, 1, "savedGitHubData binding must stay WeakSet-deduped at 1");
+
+  // 3. Explicit reload() evicts cache and fetches fresh.
+  await view.reload();
+  assert.equal(requests.length, 2, "explicit reload() must bypass and refresh cache");
+
+  // 4. Disposing view preserves persistent savedGitHubData binding so later resets still evict cache!
+  view.dispose();
+  assert.equal(subs.size, 1, "persistent savedGitHubData binding must survive view.dispose()");
+  savedGitHubData.reset();
+
+  const host2 = new FakeElement("div");
+  const view2 = mod.mountPullCommitsView(host2, { number: 77, headSha, mb });
+  await view2.settled();
+  assert.equal(requests.length, 3, "after post-dispose savedGitHubData reset, mount must fetch fresh");
+  view2.dispose();
+  assert.equal(subs.size, 1);
+
+  // 5. Freshness TTL expiry: entries older than PULL_COMMITS_CACHE_FRESH_MS revalidate via fetchCommits().
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + mod.PULL_COMMITS_CACHE_FRESH_MS + 1000;
+    const host3 = new FakeElement("div");
+    const view3 = mod.mountPullCommitsView(host3, { number: 77, headSha, mb });
+    await view3.settled();
+    assert.equal(requests.length, 4, "expired commits cache entry must trigger fetchCommits()");
+    view3.dispose();
+  } finally {
+    Date.now = realNow;
+  }
+
+  // 6. Per-SDK scoped inflightCommitsPrefetch: two independent SDKs do not share in-flight prefetches.
+  const mbOther = { ...mb, savedGitHubData: { subscribe: () => () => {} } };
+  let releaseFirst = null;
+  let concurrentFetches = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    concurrentFetches += 1;
+    const p = new Promise((resolve) => {
+      if (releaseFirst === null) {
+        releaseFirst = resolve;
+      } else {
+        resolve(undefined);
+      }
+    });
+    await p;
+    return origFetch(url);
+  };
+  const p1 = mod.prefetchPullCommits(88, headSha, undefined, mb);
+  const p2 = mod.prefetchPullCommits(88, headSha, undefined, mbOther);
+  assert.equal(concurrentFetches, 2, "inflightCommitsPrefetch must be scoped per SDK instance");
+  releaseFirst?.(undefined);
+  await Promise.all([p1, p2]);
+  globalThis.fetch = origFetch;
+
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

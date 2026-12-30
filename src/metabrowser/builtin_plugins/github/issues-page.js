@@ -25,6 +25,7 @@ import {
   renderMilestonePill,
   renderSubIssuesCue,
 } from "./github-list-chrome.js";
+import { issueKeep, prefetchIssueBundle } from "./issue-page.js";
 import { issueStateIcon } from "./issue-state.js";
 import {
   createIssuesController,
@@ -562,6 +563,122 @@ export function mountIssuesPage(container, _ctx, mb) {
   const listening = new AbortController();
   const { signal } = listening;
   let sessionAbort = new AbortController();
+  const ISSUE_HOVER_PREFETCH_MS = 60;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let hoverPrefetchTimer = null;
+  let topWarmKey = "";
+  /** @type {(() => void) | null} */
+  let cancelTopWarmup = null;
+
+  const warmup = /** @type {{
+    registerWarmup?: (
+      tier: "T1" | "T2" | "T3",
+      id: string,
+      fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+      options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+    ) => () => void,
+    pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
+    cancelScope?: (scope: string) => void,
+  } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
+
+  const unsubSavedWarm = mb.savedGitHubData?.subscribe(() => {
+    issueKeep.clear();
+    topWarmKey = "";
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+  });
+
+  function clearHoverPrefetch() {
+    if (hoverPrefetchTimer !== null) {
+      clearTimeout(hoverPrefetchTimer);
+      hoverPrefetchTimer = null;
+    }
+  }
+
+  /** @param {EventTarget | null} target */
+  function issueNumberFromTarget(target) {
+    if (!(target instanceof Element)) {
+      return null;
+    }
+    const item = target.closest(".mb-object-item[data-object-id], [data-issue-number]");
+    if (!item) {
+      return null;
+    }
+    const raw = item.getAttribute("data-object-id") ?? item.getAttribute("data-issue-number");
+    const num = Number(raw);
+    return Number.isSafeInteger(num) && num >= 1 ? num : null;
+  }
+
+  /** @param {number[]} ordered */
+  function schedulePageIssuesWarmup(ordered) {
+    if (suspended || stopped || disposed) {
+      return;
+    }
+    /** @type {number[]} */
+    const topNums = [];
+    for (const num of ordered) {
+      if (Number.isSafeInteger(num) && num >= 1 && !topNums.includes(num)) {
+        topNums.push(num);
+        if (topNums.length >= ISSUE_PREFETCH_TOP_ROWS) {
+          break;
+        }
+      }
+    }
+    if (topNums.length === 0) {
+      return;
+    }
+    const key = topNums.join(",");
+    if (key === topWarmKey) {
+      return;
+    }
+    topWarmKey = key;
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      for (const num of topNums) {
+        if (suspended || stopped || disposed || warmSignal?.aborted) {
+          return;
+        }
+        await prefetchIssueBundle(num, mb, warmSignal ?? sessionAbort.signal);
+      }
+    };
+
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelTopWarmup = warmup.registerWarmup(
+        "T2",
+        "issues-page:top-rows",
+        ({ signal: s }) => run(s),
+        { scope: "page:issues" },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(
+        () => {
+          void run(ac.signal);
+        },
+        { timeout: 2000 },
+      );
+      cancelTopWarmup = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
+  }
   const scrollRoot =
     /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
@@ -986,6 +1103,7 @@ export function mountIssuesPage(container, _ctx, mb) {
       }
     }
     currentController()?.prefetchVisible(ordered);
+    schedulePageIssuesWarmup(ordered);
   }
 
   /**
@@ -1157,6 +1275,48 @@ export function mountIssuesPage(container, _ctx, mb) {
         { passive: true, signal: sessionSignal },
       );
     }
+    if (typeof listHost.addEventListener === "function") {
+      listHost.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (suspended || stopped || disposed) {
+            return;
+          }
+          const num = issueNumberFromTarget(event.target);
+          if (num === null) {
+            return;
+          }
+          clearHoverPrefetch();
+          void prefetchIssueBundle(num, mb, sessionSignal);
+          warmup?.pauseForNavigation?.("issues-page-row-intent");
+        },
+        { passive: true, signal: sessionSignal },
+      );
+      listHost.addEventListener(
+        "pointerover",
+        (event) => {
+          if (suspended || stopped || disposed) {
+            return;
+          }
+          const num = issueNumberFromTarget(event.target);
+          if (num === null) {
+            return;
+          }
+          clearHoverPrefetch();
+          hoverPrefetchTimer = setTimeout(() => {
+            hoverPrefetchTimer = null;
+            if (!suspended && !stopped && !disposed) {
+              void prefetchIssueBundle(num, mb, sessionSignal);
+            }
+          }, ISSUE_HOVER_PREFETCH_MS);
+        },
+        { passive: true, signal: sessionSignal },
+      );
+      listHost.addEventListener("pointerout", clearHoverPrefetch, {
+        passive: true,
+        signal: sessionSignal,
+      });
+    }
   }
 
   attachSessionListeners();
@@ -1283,6 +1443,7 @@ export function mountIssuesPage(container, _ctx, mb) {
               if (suspended || stopped || disposed) {
                 return;
               }
+              warmup?.pauseForNavigation?.("issues-page-row-open");
               const number =
                 typeof object.number === "number" && Number.isInteger(object.number)
                   ? object.number
@@ -1334,7 +1495,11 @@ export function mountIssuesPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  const ready = Promise.all([headerReady, listReady]).then(() => {});
+  const ready = Promise.all([headerReady, listReady]).then(() => {
+    if (!suspended && !stopped && !disposed) {
+      resumeWarmupIfCurrent(mountWarmupGen);
+    }
+  });
 
   /** Whether `window.location.search` differs from the retained `pageQuery`. */
   function queryChanged() {
@@ -1352,6 +1517,11 @@ export function mountIssuesPage(container, _ctx, mb) {
     }
     suspended = true;
     sessionAbort.abort();
+    clearHoverPrefetch();
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+    topWarmKey = "";
+    warmup?.cancelScope?.("page:issues");
     clearAgeTimer();
     toolbar.suspend();
     releaseRefresh();
@@ -1429,6 +1599,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     }
     suspend();
     stopped = true;
+    unsubSavedWarm?.();
     sessionAbort.abort();
     clearAgeTimer();
     listening.abort();

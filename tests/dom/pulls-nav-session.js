@@ -967,6 +967,9 @@ function twoTreesPage() {
     getElementById: (id) => document.body.querySelector(`#${id}`),
     // The tab bar the host reads which tab is in front from.
     querySelector: (selector) => {
+      if (selector === '.nav-tab-bar .tab-btn[data-tab="pulls"]') {
+        return null;
+      }
       if (selector !== ".nav-tab-bar .tab-btn.active") {
         throw new Error(`the stand-in DOM does not read the selector ${selector}`);
       }
