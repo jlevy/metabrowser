@@ -11,31 +11,40 @@
   }
 
   /**
-   * Default surface retention budgets.
-   *
-   * Starting defaults chosen to keep DOM layout cost and WebContent/Chrome RSS
-   * bounded across long sessions; refine from paired `transitions.mjs` +
-   * `memory_guard.py` / `wkprobe.mjs` measurements in Chrome and WKWebView.
+   * Default surface retention budgets sized from Chrome `transitions.mjs`
+   * measurements on the metabrowser repository corpus (2026-12-30, Chrome 159
+   * headless, 1440×900, `.bench/perf-review-corpus`):
+   * - Before bounding: retaining a 14,701-node highlighted `<pre><code>`
+   *   (`files.revisit.source_large`) took 228 ms (214 ms synchronous layout)
+   *   and pushed `files` journey `domNodes` to 82,225 (26,029 connected
+   *   elements, 34.3 MB embedder heap).
+   * - After setting `maxSingleSurfaceDomNodes` and `maxConnectedDomNodes` to
+   *   10,000, `maxRetainedDomNodes` to 30,000, and `maxRetainedSurfaces` to 8
+   *   (with weight invalidation after async `highlightCode()` and `mount()`):
+   *   `files.revisit.source_large` dropped to 93 ms, `files` `domNodes` dropped
+   *   57% to 35,099 (10,439 connected elements, 25.3 MB embedder heap), while
+   *   6,527-node large Markdown (224 ms revisit), JSON (44 ms, 0 LoAF), small
+   *   Markdown (33 ms, 0 LoAF), and history back (22 ms, 0 LoAF) stay retained.
    *
    * @type {Readonly<SurfaceStoreBudgets>}
    */
   const DEFAULT_BUDGETS = Object.freeze({
     /** Maximum Tier 1 connected-hidden surfaces alongside the active surface. */
-    maxConnectedSurfaces: 4,
+    maxConnectedSurfaces: 3,
     /** Maximum aggregate DOM nodes across Tier 1 connected-hidden surfaces. */
-    maxConnectedDomNodes: 25_000,
+    maxConnectedDomNodes: 10_000,
     /** Maximum total retained surfaces across active + Tier 1 + Tier 2. */
-    maxRetainedSurfaces: 12,
+    maxRetainedSurfaces: 8,
     /** Maximum aggregate DOM nodes across all retained surfaces. */
-    maxRetainedDomNodes: 80_000,
-    /** Maximum aggregate raw payload bytes across all retained surfaces (16 MiB). */
-    maxRetainedRawBytes: 16 * 1024 * 1024,
-    /** Maximum aggregate decoded image + canvas backing bytes (64 MiB). */
-    maxRetainedBackingBytes: 64 * 1024 * 1024,
+    maxRetainedDomNodes: 30_000,
+    /** Maximum aggregate raw payload bytes across all retained surfaces (8 MiB). */
+    maxRetainedRawBytes: 8 * 1024 * 1024,
+    /** Maximum aggregate decoded image + canvas backing bytes (32 MiB). */
+    maxRetainedBackingBytes: 32 * 1024 * 1024,
     /** Single-surface DOM node ceiling above which a surface disposes on leave. */
-    maxSingleSurfaceDomNodes: 40_000,
-    /** Single-surface raw payload ceiling above which a surface disposes on leave (8 MiB). */
-    maxSingleSurfaceRawBytes: 8 * 1024 * 1024,
+    maxSingleSurfaceDomNodes: 10_000,
+    /** Single-surface raw payload ceiling above which a surface disposes on leave (4 MiB). */
+    maxSingleSurfaceRawBytes: 4 * 1024 * 1024,
   });
 
   /**
@@ -51,15 +60,26 @@
   );
 
   /**
-   * Kinds that must dispose on leave (viewer processes or sandboxed iframes that
-   * reload on detach/reattach).
+   * Audited file and folder kinds that are safe to retain across navigations by
+   * default. Kinds not in this allowlist (`pdf`, `html`, `agent-log`,
+   * `event-log`, `binary`, `softschema`, and third-party plugins) dispose on
+   * leave unless they explicitly opt in via `retainable: true`.
    *
    * @type {ReadonlySet<string>}
    */
-  const NON_RETAINABLE_KINDS = Object.freeze(new Set(["pdf", "html"]));
+  const RETAINABLE_FILE_KINDS = Object.freeze(
+    new Set(["markdown", "source", "text", "image", "folder", "table", "structured"]),
+  );
 
   /** Dataset keys mirrored onto `#preview-pane` when a surface activates. */
-  const MIRRORED_PANE_KEYS = ["activeView", "renderedPath", "printable", "printProfile"];
+  const MIRRORED_PANE_KEYS = [
+    "activeView",
+    "renderedPath",
+    "printable",
+    "printProfile",
+    "renderRuntime",
+    "kpressEnabled",
+  ];
 
   /**
    * Return the active surface host inside `pane` if present, else fall back to
@@ -155,24 +175,15 @@
   }
 
   /**
-   * Estimate a surface host's composite memory weight: DOM node count, retained
-   * raw payload bytes, and decoded image + canvas backing-store bytes.
+   * Measure image backing-store bytes under `host`, also tracking whether any
+   * `<img>` element still has zero natural dimensions (e.g. still decoding).
    *
-   * @param {Element | null | undefined} host
-   * @param {number} [rawPayloadBytes]
-   * @returns {SurfaceWeight}
+   * @param {Element} host
+   * @returns {{ backingBytes: number; hasUnmeasuredImages: boolean }}
    */
-  function measureWeight(host, rawPayloadBytes = 0) {
-    const safeRaw =
-      typeof rawPayloadBytes === "number" && Number.isFinite(rawPayloadBytes) && rawPayloadBytes > 0
-        ? Math.floor(rawPayloadBytes)
-        : 0;
-    if (!host || typeof host.getElementsByTagName !== "function") {
-      return { domNodes: 0, rawPayloadBytes: safeRaw, backingBytes: 0 };
-    }
-    const all = host.getElementsByTagName("*");
-    const domNodes = typeof all?.length === "number" ? all.length : 0;
+  function measureImageBacking(host) {
     let backingBytes = 0;
+    let hasUnmeasuredImages = false;
     const images = host.getElementsByTagName("img");
     if (images && typeof images.length === "number") {
       for (let i = 0; i < images.length; i += 1) {
@@ -181,11 +192,28 @@
           typeof img.naturalWidth === "number" && img.naturalWidth > 0 ? img.naturalWidth : 0;
         const h =
           typeof img.naturalHeight === "number" && img.naturalHeight > 0 ? img.naturalHeight : 0;
+        if (w === 0 || h === 0) {
+          hasUnmeasuredImages = true;
+        }
         backingBytes += w * h * 4;
       }
     }
+    return { backingBytes, hasUnmeasuredImages };
+  }
+
+  /**
+   * Measure canvas backing-store bytes under `host`.
+   *
+   * @param {Element} host
+   * @returns {{ backingBytes: number; hasCanvases: boolean }}
+   */
+  function measureCanvasBacking(host) {
+    let backingBytes = 0;
     const canvases = host.getElementsByTagName("canvas");
-    if (canvases && typeof canvases.length === "number") {
+    const hasCanvases = Boolean(
+      canvases && typeof canvases.length === "number" && canvases.length > 0,
+    );
+    if (hasCanvases) {
       for (let i = 0; i < canvases.length; i += 1) {
         const canvas = /** @type {HTMLCanvasElement} */ (canvases[i]);
         const w = typeof canvas.width === "number" && canvas.width > 0 ? canvas.width : 0;
@@ -193,7 +221,77 @@
         backingBytes += w * h * 4;
       }
     }
-    return { domNodes, rawPayloadBytes: safeRaw, backingBytes };
+    return { backingBytes, hasCanvases };
+  }
+
+  /**
+   * Measure full composite weight and cache hints for a surface host.
+   *
+   * @param {Element | null | undefined} host
+   * @param {number} [rawPayloadBytes]
+   * @returns {{
+   *   weight: SurfaceWeight;
+   *   hasCanvases: boolean;
+   *   hasUnmeasuredImages: boolean;
+   *   imageBackingBytes: number;
+   *   canvasBackingBytes: number;
+   * }}
+   */
+  function measureHostWeight(host, rawPayloadBytes = 0) {
+    const safeRaw =
+      typeof rawPayloadBytes === "number" && Number.isFinite(rawPayloadBytes) && rawPayloadBytes > 0
+        ? Math.floor(rawPayloadBytes)
+        : 0;
+    if (!host || typeof host.getElementsByTagName !== "function") {
+      return {
+        weight: { domNodes: 0, rawPayloadBytes: safeRaw, backingBytes: 0 },
+        hasCanvases: false,
+        hasUnmeasuredImages: false,
+        imageBackingBytes: 0,
+        canvasBackingBytes: 0,
+      };
+    }
+    const all = host.getElementsByTagName("*");
+    const domNodes = typeof all?.length === "number" ? all.length : 0;
+    const imgInfo = measureImageBacking(host);
+    const canvasInfo = measureCanvasBacking(host);
+    return {
+      weight: {
+        domNodes,
+        rawPayloadBytes: safeRaw,
+        backingBytes: imgInfo.backingBytes + canvasInfo.backingBytes,
+      },
+      hasCanvases: canvasInfo.hasCanvases,
+      hasUnmeasuredImages: imgInfo.hasUnmeasuredImages,
+      imageBackingBytes: imgInfo.backingBytes,
+      canvasBackingBytes: canvasInfo.backingBytes,
+    };
+  }
+
+  /**
+   * Estimate a surface host's composite memory weight: DOM node count, retained
+   * raw payload bytes, and decoded image + canvas backing-store bytes.
+   *
+   * @param {Element | null | undefined} host
+   * @param {number} [rawPayloadBytes]
+   * @returns {SurfaceWeight}
+   */
+  function measureWeight(host, rawPayloadBytes = 0) {
+    return measureHostWeight(host, rawPayloadBytes).weight;
+  }
+
+  /**
+   * Clear all mirrored surface dataset attributes on `#preview-pane`.
+   *
+   * @param {HTMLElement | null} pane
+   */
+  function clearMirroredPaneAttrs(pane) {
+    if (!pane?.dataset) {
+      return;
+    }
+    for (const key of MIRRORED_PANE_KEYS) {
+      delete pane.dataset[key];
+    }
   }
 
   /**
@@ -304,15 +402,30 @@
 
   /**
    * @param {string} kind
-   * @param {string} path
+   * @param {string} [path]
    * @param {{ has(key: string): boolean } | null | undefined} [activeFiles]
    * @returns {boolean}
    */
   function isRetainableFile(kind, path, activeFiles) {
-    if (!kind || kind === "error" || NON_RETAINABLE_KINDS.has(kind)) {
+    if (!kind || !RETAINABLE_FILE_KINDS.has(kind)) {
       return false;
     }
-    return !activeFiles?.has(path);
+    return !(typeof path === "string" && activeFiles?.has(path));
+  }
+
+  /**
+   * Default retention policy when a caller does not pass an explicit `retainable` boolean.
+   * File-tab kinds use the explicit `RETAINABLE_FILE_KINDS` allowlist.
+   *
+   * @param {SurfaceMainTabId} tab
+   * @param {string} kind
+   * @returns {boolean}
+   */
+  function defaultRetainable(tab, kind) {
+    if (tab === "files") {
+      return RETAINABLE_FILE_KINDS.has(kind);
+    }
+    return Boolean(kind) && kind !== "pdf" && kind !== "html" && kind !== "error";
   }
 
   /**
@@ -468,6 +581,28 @@
     const surfaces = new Map();
     /** @type {Map<SurfaceMainTabId, string>} */
     const tabPinned = new Map();
+    /**
+     * Per-entry cached weight metadata so `suspendEntry()` avoids re-walking
+     * static DOM trees on every navigation.
+     *
+     * @type {WeakMap<SurfaceEntry, {
+     *   hasCanvases: boolean;
+     *   hasUnmeasuredImages: boolean;
+     *   imageBackingBytes: number;
+     *   canvasBackingBytes: number;
+     * }>}
+     */
+    const weightCache = new WeakMap();
+    /**
+     * Metadata updates recorded via `updateEntryMeta()` while a surface is still staged.
+     *
+     * @type {WeakMap<SurfaceStage, {
+     *   dependentPaths: Set<string>;
+     *   rawPayloadBytes: number | null;
+     *   deltaRawPayloadBytes: number;
+     * }>}
+     */
+    const stageMeta = new WeakMap();
     /** @type {SurfaceEntry | null} */
     let activeEntry = null;
     /** @type {SurfaceStage | null} */
@@ -543,6 +678,63 @@
     }
 
     /**
+     * Measure and cache full weight for `entry` (called on adopt, commit, or
+     * when `entry.weightDirty` is set).
+     *
+     * @param {SurfaceEntry} entry
+     * @param {number} [rawPayloadBytes]
+     */
+    function refreshEntryWeightFull(entry, rawPayloadBytes) {
+      const raw = rawPayloadBytes ?? entry.weight?.rawPayloadBytes ?? 0;
+      const measured = measureHostWeight(entry.host, raw);
+      entry.weight = measured.weight;
+      entry.weightDirty = false;
+      weightCache.set(entry, {
+        hasCanvases: measured.hasCanvases,
+        hasUnmeasuredImages: measured.hasUnmeasuredImages,
+        imageBackingBytes: measured.imageBackingBytes,
+        canvasBackingBytes: measured.canvasBackingBytes,
+      });
+    }
+
+    /**
+     * Incrementally refresh `entry.weight` on suspend without re-walking static
+     * DOM trees: only re-walks the full tree if `entry.weightDirty` is set, and
+     * otherwise only scans `<canvas>` when canvases are present (e.g. treemap
+     * `zeroCanvas()`) or `<img>` when images were still decoding at commit time.
+     *
+     * @param {SurfaceEntry} entry
+     */
+    function refreshEntryWeightOnSuspend(entry) {
+      const cached = weightCache.get(entry);
+      if (entry.weightDirty || !cached) {
+        refreshEntryWeightFull(entry, entry.weight.rawPayloadBytes);
+        return;
+      }
+      if (!cached.hasCanvases && !cached.hasUnmeasuredImages) {
+        return;
+      }
+      if (!entry.host || typeof entry.host.getElementsByTagName !== "function") {
+        return;
+      }
+      if (cached.hasUnmeasuredImages) {
+        const imgInfo = measureImageBacking(entry.host);
+        cached.imageBackingBytes = imgInfo.backingBytes;
+        cached.hasUnmeasuredImages = imgInfo.hasUnmeasuredImages;
+      }
+      if (cached.hasCanvases) {
+        const canvasInfo = measureCanvasBacking(entry.host);
+        cached.canvasBackingBytes = canvasInfo.backingBytes;
+        cached.hasCanvases = canvasInfo.hasCanvases;
+      }
+      entry.weight = {
+        domNodes: entry.weight.domNodes,
+        rawPayloadBytes: entry.weight.rawPayloadBytes,
+        backingBytes: cached.imageBackingBytes + cached.canvasBackingBytes,
+      };
+    }
+
+    /**
      * Dispose a surface entry at most once. Re-entrancy safe.
      *
      * @param {SurfaceEntry} entry
@@ -551,6 +743,7 @@
       if (entry.disposed) {
         return;
       }
+      const wasActive = activeEntry === entry;
       entry.disposed = true;
       if (surfaces.get(entry.key) === entry) {
         surfaces.delete(entry.key);
@@ -558,7 +751,7 @@
       if (tabPinned.get(entry.tab) === entry.key) {
         tabPinned.delete(entry.tab);
       }
-      if (activeEntry === entry) {
+      if (wasActive) {
         activeEntry = null;
       }
       if (bfcacheSuspendedKey === entry.key) {
@@ -580,6 +773,9 @@
         runDisposers(entry.disposers, onDisposeError);
       } finally {
         removeHost(entry.host);
+        if (wasActive) {
+          clearMirroredPaneAttrs(resolvePane());
+        }
       }
     }
 
@@ -722,22 +918,25 @@
         disposeEntry(entry);
         return;
       }
-      if (typeof entry.lifecycle.suspend === "function") {
-        try {
-          entry.lifecycle.suspend(reason);
-        } catch (error) {
-          onDisposeError(error);
-          entry.retainable = false;
-          disposeEntry(entry);
-          return;
+      if (!entry.lifecycleSuspended) {
+        entry.lifecycleSuspended = true;
+        if (typeof entry.lifecycle.suspend === "function") {
+          try {
+            entry.lifecycle.suspend(reason);
+          } catch (error) {
+            onDisposeError(error);
+            entry.retainable = false;
+            disposeEntry(entry);
+            return;
+          }
         }
       }
       if (entry.disposed) {
         return;
       }
-      // Re-measure after suspend() so views like treemap that zero canvases
-      // on suspend reflect ~0 backing bytes in the retained pool.
-      entry.weight = measureWeight(entry.host, entry.weight.rawPayloadBytes);
+      // Refresh cached weight after suspend() without re-walking unchanged static trees
+      // (while still capturing zeroCanvas() on canvas surfaces and dirty-tree updates).
+      refreshEntryWeightOnSuspend(entry);
       if (
         entry.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
         entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
@@ -801,12 +1000,13 @@
       const retainable =
         typeof pending.retainable === "boolean"
           ? pending.retainable
-          : !NON_RETAINABLE_KINDS.has(pending.kind);
+          : defaultRetainable(pending.tab, pending.kind);
       const preferDetached =
         typeof pending.preferDetached === "boolean"
           ? pending.preferDetached
           : PREFER_DETACHED_KINDS.has(pending.kind);
 
+      const measured = measureHostWeight(pending.host, pending.rawPayloadBytes ?? 0);
       seq += 1;
       /** @type {SurfaceEntry} */
       const entry = {
@@ -819,15 +1019,23 @@
         scrollTop: 0,
         activeViewId: pending.activeViewId ?? null,
         validator: normalizeValidator(pending.validator, getThemeEpoch, getFontEpoch),
-        weight: measureWeight(pending.host, pending.rawPayloadBytes ?? 0),
+        weight: measured.weight,
+        weightDirty: false,
         tier: "active",
         disposers: Array.isArray(pending.disposers) ? [...pending.disposers] : [],
         lifecycle: pending.lifecycle ?? {},
+        lifecycleSuspended: false,
         paneAttrs: pending.paneAttrs ? { ...pending.paneAttrs } : {},
         previewOwner: pending.previewOwner ?? null,
         disposed: false,
         lastUsedSeq: seq,
       };
+      weightCache.set(entry, {
+        hasCanvases: measured.hasCanvases,
+        hasUnmeasuredImages: measured.hasUnmeasuredImages,
+        imageBackingBytes: measured.imageBackingBytes,
+        canvasBackingBytes: measured.canvasBackingBytes,
+      });
 
       surfaces.set(entry.key, entry);
       activeEntry = entry;
@@ -837,6 +1045,11 @@
       }
       enforceBudgets();
       onSyncPane?.();
+      if (onActivated) {
+        onActivated(entry);
+      } else {
+        window.MetabrowserPageLabels?.surfaceActivated?.(entry.host);
+      }
       return entry;
     }
 
@@ -844,6 +1057,23 @@
     function acquire(key) {
       const entry = surfaces.get(key);
       return entry && !entry.disposed ? entry : null;
+    }
+
+    /** @type {MetabrowserSurfaceStore["isStageCurrent"]} */
+    function isStageCurrent(host) {
+      if (
+        !host ||
+        !pendingStage ||
+        pendingStage.cancelled ||
+        pendingStage.committed ||
+        pendingStage.host !== host
+      ) {
+        return false;
+      }
+      if (previewPane && !previewPane.isCurrent(pendingStage.claim)) {
+        return false;
+      }
+      return true;
     }
 
     /** @type {MetabrowserSurfaceStore["stage"]} */
@@ -863,7 +1093,7 @@
       const retainable =
         typeof spec.retainable === "boolean"
           ? spec.retainable
-          : !NON_RETAINABLE_KINDS.has(spec.kind);
+          : defaultRetainable(spec.tab, spec.kind);
       const preferDetached =
         typeof spec.preferDetached === "boolean"
           ? spec.preferDetached
@@ -934,6 +1164,22 @@
         typeof meta.retainable === "boolean" ? meta.retainable : targetStage.retainable;
       const preferDetached =
         typeof meta.preferDetached === "boolean" ? meta.preferDetached : targetStage.preferDetached;
+      const extra = stageMeta.get(targetStage);
+      const validator = normalizeValidator(meta.validator, getThemeEpoch, getFontEpoch);
+      if (extra) {
+        if (!validator.dependentPaths) {
+          validator.dependentPaths = new Set();
+        }
+        for (const dep of extra.dependentPaths) {
+          validator.dependentPaths.add(dep);
+        }
+      }
+      const baseRawBytes =
+        extra && extra.rawPayloadBytes !== null
+          ? extra.rawPayloadBytes
+          : (meta.rawPayloadBytes ?? 0);
+      const effectiveRawBytes = Math.max(0, baseRawBytes + (extra?.deltaRawPayloadBytes ?? 0));
+      const measured = measureHostWeight(targetStage.host, effectiveRawBytes);
 
       seq += 1;
       /** @type {SurfaceEntry} */
@@ -946,16 +1192,24 @@
         host: targetStage.host,
         scrollTop: 0,
         activeViewId: meta.activeViewId ?? null,
-        validator: normalizeValidator(meta.validator, getThemeEpoch, getFontEpoch),
-        weight: measureWeight(targetStage.host, meta.rawPayloadBytes ?? 0),
+        validator,
+        weight: measured.weight,
+        weightDirty: false,
         tier: "active",
         disposers: [...stageDisposers, ...metaDisposers],
         lifecycle: meta.lifecycle ?? {},
+        lifecycleSuspended: false,
         paneAttrs: meta.paneAttrs ? { ...meta.paneAttrs } : {},
         previewOwner: meta.previewOwner ?? null,
         disposed: false,
         lastUsedSeq: seq,
       };
+      weightCache.set(entry, {
+        hasCanvases: measured.hasCanvases,
+        hasUnmeasuredImages: measured.hasUnmeasuredImages,
+        imageBackingBytes: measured.imageBackingBytes,
+        canvasBackingBytes: measured.canvasBackingBytes,
+      });
 
       surfaces.set(entry.key, entry);
       activeEntry = entry;
@@ -983,17 +1237,105 @@
       }
 
       cancelStage();
+
+      const currentPane = resolvePane();
+      // Same-entry resume is an idempotent no-op for scrollTop & lifecycle.resume():
+      // never overwrite live scrollTop with stale entry.scrollTop or double-resume.
+      if (activeEntry === entry) {
+        if (currentPane && entry.host.parentElement !== currentPane) {
+          currentPane.appendChild(entry.host);
+        }
+        clearPanePlaceholders(currentPane);
+        setHostState(entry.host, "active");
+
+        seq += 1;
+        entry.tier = "active";
+        entry.lastUsedSeq = seq;
+        tabPinned.set(entry.tab, entry.key);
+
+        if (resumeOptions.paneAttrs) {
+          entry.paneAttrs = { ...entry.paneAttrs, ...resumeOptions.paneAttrs };
+        }
+        if (resumeOptions.previewOwner !== undefined) {
+          entry.previewOwner = resumeOptions.previewOwner;
+        }
+        applyPaneAttrs(currentPane, entry.paneAttrs, entry.previewOwner);
+
+        resumeOptions.onBeforeResume?.();
+        if (entry.disposed || (previewPane && !previewPane.isCurrent(claim))) {
+          return null;
+        }
+
+        if (entry.lifecycleSuspended) {
+          bfcacheSuspended = false;
+          bfcacheSuspendedKey = null;
+          const currentThemeEpoch = getThemeEpoch();
+          const currentFontEpoch = getFontEpoch();
+          const themeEpochChanged = entry.validator.themeEpoch !== currentThemeEpoch;
+          const fontEpochChanged = entry.validator.fontEpoch !== currentFontEpoch;
+          entry.validator.themeEpoch = currentThemeEpoch;
+          entry.validator.fontEpoch = currentFontEpoch;
+          entry.lifecycleSuspended = false;
+          if (typeof entry.lifecycle.resume === "function") {
+            try {
+              entry.lifecycle.resume({
+                ...(resumeOptions.routeContext ?? {}),
+                themeEpochChanged,
+                fontEpochChanged,
+                themeEpoch: currentThemeEpoch,
+                fontEpoch: currentFontEpoch,
+              });
+            } catch (error) {
+              onDisposeError(error);
+              disposeEntry(entry);
+              clearMirroredPaneAttrs(currentPane);
+              if (currentPane?.dataset) {
+                delete currentPane.dataset.previewOwner;
+              }
+              if (currentPane && typeof currentPane.scrollTop === "number") {
+                currentPane.scrollTop = 0;
+              }
+              return null;
+            }
+          }
+          if (entry.disposed) {
+            clearMirroredPaneAttrs(currentPane);
+            if (currentPane?.dataset) {
+              delete currentPane.dataset.previewOwner;
+            }
+            if (currentPane && typeof currentPane.scrollTop === "number") {
+              currentPane.scrollTop = 0;
+            }
+            return null;
+          }
+        }
+
+        if (previewPane && resumeOptions.settleOutcome !== false) {
+          previewPane.settle(claim, "content");
+        }
+        enforceBudgets();
+        onSyncPane?.();
+        onActivated?.(entry);
+        return entry;
+      }
+
       bfcacheSuspended = false;
       bfcacheSuspendedKey = null;
 
-      if (activeEntry && activeEntry !== entry) {
+      // Snapshot and suspend outgoing activeEntry BEFORE invoking onBeforeResume so
+      // outgoing scrollTop is captured before callers mutate pane state or URL.
+      if (activeEntry) {
         suspendEntry(activeEntry, "resume");
       }
       if (entry.disposed) {
         return null;
       }
 
-      const currentPane = resolvePane();
+      resumeOptions.onBeforeResume?.();
+      if (entry.disposed || (previewPane && !previewPane.isCurrent(claim))) {
+        return null;
+      }
+
       if (currentPane && entry.host.parentElement !== currentPane) {
         currentPane.appendChild(entry.host);
       }
@@ -1014,8 +1356,13 @@
       }
       applyPaneAttrs(currentPane, entry.paneAttrs, entry.previewOwner);
 
-      if (previewPane && resumeOptions.settleOutcome !== false) {
-        previewPane.settle(claim, "content");
+      // Restore scrollTop BEFORE lifecycle.resume() so scroll-spy / TOC hooks see
+      // the restored scroll position rather than 0.
+      const shouldRestoreScroll =
+        resumeOptions.suppressScrollRestore !== true && resumeOptions.restoreScroll !== false;
+      if (currentPane && shouldRestoreScroll) {
+        currentPane.scrollTop =
+          typeof resumeOptions.scrollTop === "number" ? resumeOptions.scrollTop : entry.scrollTop;
       }
 
       const currentThemeEpoch = getThemeEpoch();
@@ -1024,6 +1371,7 @@
       const fontEpochChanged = entry.validator.fontEpoch !== currentFontEpoch;
       entry.validator.themeEpoch = currentThemeEpoch;
       entry.validator.fontEpoch = currentFontEpoch;
+      entry.lifecycleSuspended = false;
 
       if (typeof entry.lifecycle.resume === "function") {
         try {
@@ -1037,16 +1385,30 @@
         } catch (error) {
           onDisposeError(error);
           disposeEntry(entry);
+          clearMirroredPaneAttrs(currentPane);
+          if (currentPane?.dataset) {
+            delete currentPane.dataset.previewOwner;
+          }
+          if (currentPane && typeof currentPane.scrollTop === "number") {
+            currentPane.scrollTop = 0;
+          }
           return null;
         }
       }
       if (entry.disposed) {
+        clearMirroredPaneAttrs(currentPane);
+        if (currentPane?.dataset) {
+          delete currentPane.dataset.previewOwner;
+        }
+        if (currentPane && typeof currentPane.scrollTop === "number") {
+          currentPane.scrollTop = 0;
+        }
         return null;
       }
 
-      if (currentPane && resumeOptions.restoreScroll !== false) {
-        currentPane.scrollTop =
-          typeof resumeOptions.scrollTop === "number" ? resumeOptions.scrollTop : entry.scrollTop;
+      // Settle previewPane ONLY after lifecycle.resume() succeeded cleanly.
+      if (previewPane && resumeOptions.settleOutcome !== false) {
+        previewPane.settle(claim, "content");
       }
 
       enforceBudgets();
@@ -1060,14 +1422,14 @@
       cancelStage();
       bfcacheSuspended = false;
       bfcacheSuspendedKey = null;
-      if (!activeEntry) {
-        return;
+      if (activeEntry) {
+        suspendEntry(activeEntry, reason);
       }
-      suspendEntry(activeEntry, reason);
+      clearMirroredPaneAttrs(resolvePane());
     }
 
     /** @type {MetabrowserSurfaceStore["markDirty"]} */
-    function markDirty(keyOrPredicate, flags) {
+    function markDirty(keyOrPredicate, flags = { revalidateFile: true, rerenderRequired: true }) {
       let count = 0;
       /** @param {SurfaceEntry} entry */
       function applyFlags(entry) {
@@ -1142,8 +1504,19 @@
         const deps = entry.validator.dependentPaths;
         if (deps && deps.size > 0) {
           for (const p of changed) {
-            if (deps.has(p)) {
+            if (!p || deps.has(p)) {
               depHit = true;
+              break;
+            }
+            const dirPrefix = `${p}/`;
+            for (const dep of deps) {
+              const normalizedDep = dep.endsWith("/") ? dep.slice(0, -1) : dep;
+              if (normalizedDep === p || normalizedDep.startsWith(dirPrefix)) {
+                depHit = true;
+                break;
+              }
+            }
+            if (depHit) {
               break;
             }
           }
@@ -1198,8 +1571,12 @@
 
     /** @type {MetabrowserSurfaceStore["evictFile"]} */
     function evictFile(path) {
-      if (path) {
-        return evict((entry) => entry.tab === "files" && entry.host.dataset.renderedPath === path);
+      if (typeof path === "string" && path.length > 0) {
+        return evict(
+          (entry) =>
+            entry.tab === "files" &&
+            (entry.host.dataset?.renderedPath === path || entry.paneAttrs?.renderedPath === path),
+        );
       }
       return evict((entry) => entry.tab === "files");
     }
@@ -1207,6 +1584,7 @@
     /** @type {MetabrowserSurfaceStore["mountUnmanaged"]} */
     function mountUnmanaged(targetPane, content, reason = "handoff") {
       suspendActive(reason);
+      clearMirroredPaneAttrs(targetPane);
       if (!targetPane.children || typeof targetPane.appendChild !== "function") {
         if (typeof content === "string") {
           targetPane.innerHTML = content;
@@ -1264,18 +1642,27 @@
       ) {
         return false;
       }
-      if (options.mode === "304") {
-        entry.validator.revalidateFile = false;
+      if (
+        surfaces.get(entry.key) !== entry ||
+        (previewPane && !previewPane.isCurrent(options.claim))
+      ) {
+        return false;
       }
-      options.onBeforeResume();
-      clearUnmanagedHosts(options.preview);
       const resumed = resume(entry.key, {
         claim: options.claim,
         restoreScroll: !options.hasFragment,
+        suppressScrollRestore: options.hasFragment,
         previewOwner: "file",
+        onBeforeResume: () => {
+          options.onBeforeResume?.();
+          clearUnmanagedHosts(options.preview);
+        },
       });
       if (!resumed) {
         return false;
+      }
+      if (options.mode === "304") {
+        resumed.validator.revalidateFile = false;
       }
       if (options.preferredViewId && options.preferredViewId !== resumed.activeViewId) {
         options.showTab(options.preferredViewId);
@@ -1408,11 +1795,14 @@
       }
       bfcacheSuspended = true;
       bfcacheSuspendedKey = activeEntry.key;
-      if (typeof activeEntry.lifecycle.suspend === "function") {
-        try {
-          activeEntry.lifecycle.suspend("bfcache");
-        } catch (error) {
-          onDisposeError(error);
+      if (!activeEntry.lifecycleSuspended) {
+        activeEntry.lifecycleSuspended = true;
+        if (typeof activeEntry.lifecycle.suspend === "function") {
+          try {
+            activeEntry.lifecycle.suspend("bfcache");
+          } catch (error) {
+            onDisposeError(error);
+          }
         }
       }
     }
@@ -1434,17 +1824,20 @@
       const fontEpochChanged = activeEntry.validator.fontEpoch !== currentFontEpoch;
       activeEntry.validator.themeEpoch = currentThemeEpoch;
       activeEntry.validator.fontEpoch = currentFontEpoch;
-      if (typeof activeEntry.lifecycle.resume === "function") {
-        try {
-          activeEntry.lifecycle.resume({
-            reason: "bfcache",
-            themeEpochChanged,
-            fontEpochChanged,
-            themeEpoch: currentThemeEpoch,
-            fontEpoch: currentFontEpoch,
-          });
-        } catch (error) {
-          onDisposeError(error);
+      if (activeEntry.lifecycleSuspended) {
+        activeEntry.lifecycleSuspended = false;
+        if (typeof activeEntry.lifecycle.resume === "function") {
+          try {
+            activeEntry.lifecycle.resume({
+              reason: "bfcache",
+              themeEpochChanged,
+              fontEpochChanged,
+              themeEpoch: currentThemeEpoch,
+              fontEpoch: currentFontEpoch,
+            });
+          } catch (error) {
+            onDisposeError(error);
+          }
         }
       }
     }
@@ -1456,9 +1849,115 @@
       }
       activeEntry.paneAttrs = { ...activeEntry.paneAttrs, ...paneAttrs };
       if (activeViewId !== undefined) {
+        if (activeViewId !== activeEntry.activeViewId) {
+          activeEntry.weightDirty = true;
+        }
         activeEntry.activeViewId = activeViewId;
       }
       applyPaneAttrs(resolvePane(), activeEntry.paneAttrs, activeEntry.previewOwner);
+    }
+
+    /** @type {MetabrowserSurfaceStore["updateEntryMeta"]} */
+    function updateEntryMeta(host, meta) {
+      if (!host || !meta) {
+        return false;
+      }
+      if (
+        pendingStage &&
+        !pendingStage.cancelled &&
+        !pendingStage.committed &&
+        pendingStage.host === host
+      ) {
+        if (typeof meta.preferDetached === "boolean") {
+          pendingStage.preferDetached = meta.preferDetached;
+        }
+        let extra = stageMeta.get(pendingStage);
+        if (!extra) {
+          extra = { dependentPaths: new Set(), rawPayloadBytes: null, deltaRawPayloadBytes: 0 };
+          stageMeta.set(pendingStage, extra);
+        }
+        if (meta.dependentPaths) {
+          for (const dep of meta.dependentPaths) {
+            if (typeof dep === "string") {
+              extra.dependentPaths.add(dep);
+            }
+          }
+        }
+        if (
+          typeof meta.rawPayloadBytes === "number" &&
+          Number.isFinite(meta.rawPayloadBytes) &&
+          meta.rawPayloadBytes >= 0
+        ) {
+          extra.rawPayloadBytes = Math.floor(meta.rawPayloadBytes);
+          extra.deltaRawPayloadBytes = 0;
+        }
+        if (
+          typeof meta.deltaRawPayloadBytes === "number" &&
+          Number.isFinite(meta.deltaRawPayloadBytes)
+        ) {
+          extra.deltaRawPayloadBytes += Math.floor(meta.deltaRawPayloadBytes);
+        }
+        return true;
+      }
+
+      /** @type {SurfaceEntry | null} */
+      let target = null;
+      for (const entry of surfaces.values()) {
+        if (!entry.disposed && entry.host === host) {
+          target = entry;
+          break;
+        }
+      }
+      if (!target) {
+        return false;
+      }
+      if (typeof meta.preferDetached === "boolean") {
+        target.preferDetached = meta.preferDetached;
+      }
+      if (meta.dependentPaths) {
+        if (!target.validator.dependentPaths) {
+          target.validator.dependentPaths = new Set();
+        }
+        for (const dep of meta.dependentPaths) {
+          if (typeof dep === "string") {
+            target.validator.dependentPaths.add(dep);
+          }
+        }
+      }
+      if (
+        typeof meta.rawPayloadBytes === "number" &&
+        Number.isFinite(meta.rawPayloadBytes) &&
+        meta.rawPayloadBytes >= 0
+      ) {
+        target.weight.rawPayloadBytes = Math.floor(meta.rawPayloadBytes);
+      }
+      if (
+        typeof meta.deltaRawPayloadBytes === "number" &&
+        Number.isFinite(meta.deltaRawPayloadBytes)
+      ) {
+        target.weight.rawPayloadBytes = Math.max(
+          0,
+          target.weight.rawPayloadBytes + Math.floor(meta.deltaRawPayloadBytes),
+        );
+      }
+      target.weightDirty = true;
+      if (target !== activeEntry) {
+        refreshEntryWeightFull(target, target.weight.rawPayloadBytes);
+        if (target.preferDetached && target.tier === "connected-hidden") {
+          demoteToDetached(target);
+        }
+        if (
+          target.weight.domNodes > budgets.maxSingleSurfaceDomNodes ||
+          target.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes ||
+          target.weight.backingBytes > budgets.maxRetainedBackingBytes
+        ) {
+          target.retainable = false;
+          disposeEntry(target);
+          return true;
+        }
+      }
+      enforceBudgets();
+      return true;
     }
 
     /** @type {MetabrowserSurfaceStore["reconfigure"]} */
@@ -1500,6 +1999,7 @@
       adopt,
       acquire,
       acquireValidFile,
+      isStageCurrent,
       stage,
       commit,
       cancelStage,
@@ -1521,6 +2021,7 @@
       handlePageHide,
       handlePageShow,
       updateActivePaneAttrs,
+      updateEntryMeta,
       reconfigure,
     });
   }
@@ -1579,7 +2080,7 @@
   window.MetabrowserSurfaceStore = Object.freeze({
     DEFAULT_BUDGETS,
     PREFER_DETACHED_KINDS,
-    NON_RETAINABLE_KINDS,
+    RETAINABLE_FILE_KINDS,
     create,
     shell,
     activePreviewRoot,

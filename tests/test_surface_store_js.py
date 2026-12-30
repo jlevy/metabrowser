@@ -35,6 +35,11 @@ def test_surface_store_state_machine_and_invariants() -> None:
     assert report["twoTierBudgets"]["ok"] is True
     assert report["markDirtyDependentPaths"]["ok"] is True
     assert report["coldBootAndBfcache"]["ok"] is True
+    assert report["resumeSameEntryAndThrowRecovery"]["ok"] is True
+    assert report["mountUnmanagedAndEvictFile"]["ok"] is True
+    assert report["resumeScrollOrdering"]["ok"] is True
+    assert report["allowlistStageAndMeta"]["ok"] is True
+    assert report["bfcacheAncestorAndWeightCache"]["ok"] is True
 
 
 def test_file_surface_retention_shell_integration() -> None:

@@ -283,6 +283,11 @@ export function mountTable(container, ctx, host = {}) {
   const abort = new AbortController();
   let disposed = false;
   let suspended = false;
+  let suspendedScrollTop = 0;
+  let lastSuspendedWidth = -1;
+  let layoutDirtyWhileSuspended = false;
+  let lastObservedWidth = -1;
+  let lastObservedHeight = -1;
 
   // ── State ────────────────────────────────────────────────────
   /** @type {TableState} */
@@ -1115,6 +1120,9 @@ export function mountTable(container, ctx, host = {}) {
     if (!page) {
       return;
     }
+    if (suspended) {
+      layoutDirtyWhileSuspended = true;
+    }
     // A place held for the last answer is not this one's; restorePlace holds this one's.
     releasePlace();
     // A header control the keyboard was on (a sort just pressed) keeps the keyboard there.
@@ -1253,13 +1261,16 @@ export function mountTable(container, ctx, host = {}) {
    * @param {boolean} [force]
    */
   function refit(force = false) {
+    const available = scroller.clientWidth || 0;
+    lastObservedWidth = available;
+    lastObservedHeight = scroller.clientHeight || 0;
     const next = fitColumns({
       columns,
       widths: Object.fromEntries(columns.map((name) => [name, columnPx(name)])),
       chPx: 1,
       fixedPx: positionPx() + measureCh().action,
       padPx: 0,
-      available: scroller.clientWidth || 0,
+      available,
       chosen: state.cols !== null,
     });
     const changed =
@@ -3222,8 +3233,19 @@ export function mountTable(container, ctx, host = {}) {
   let resize = null;
   if (typeof ResizeObserver === "function") {
     resize = new ResizeObserver(() => {
-      if (page && rows.length) {
+      if (suspended || !page || !rows.length) {
+        return;
+      }
+      const width = scroller.clientWidth || 0;
+      const height = scroller.clientHeight || 0;
+      if (width !== lastObservedWidth) {
+        lastObservedWidth = width;
+        lastObservedHeight = height;
         refit(false);
+        scheduleWindow();
+        applyPlace();
+      } else if (height !== lastObservedHeight) {
+        lastObservedHeight = height;
         scheduleWindow();
         applyPlace();
       }
@@ -3296,7 +3318,29 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       suspended = true;
-      flushPlace();
+      // Save scroll and container width in closure state; never call flushPlace() here
+      // because navigation has already pushed the incoming URL onto history.state.
+      suspendedScrollTop = scroller.scrollTop;
+      lastSuspendedWidth = scroller.clientWidth || 0;
+      cancelPlace();
+      if (placeFrame) {
+        win.cancelAnimationFrame(placeFrame);
+        placeFrame = 0;
+      }
+      if (searchTimer) {
+        win.clearTimeout(searchTimer);
+        searchTimer = 0;
+      }
+      if (liveTimer) {
+        win.clearTimeout(liveTimer);
+        liveTimer = 0;
+        hiddenHeld = true;
+      }
+      if (flashTimer) {
+        win.clearTimeout(flashTimer);
+        flashTimer = 0;
+        flashing = new Set();
+      }
       hideCard();
       sdk.tooltip?.hide(root);
       closeMenu(false);
@@ -3310,6 +3354,7 @@ export function mountTable(container, ctx, host = {}) {
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);
       doc.removeEventListener?.("visibilitychange", onVisibility);
+      win.removeEventListener("pagehide", onPageHide);
       win.removeEventListener("visibilitychange", onVisibilityChange);
     },
     resume() {
@@ -3317,16 +3362,31 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       suspended = false;
+      const scrollMoved = Math.abs(scroller.scrollTop - suspendedScrollTop) >= 1;
+      if (scrollMoved) {
+        scroller.scrollTop = suspendedScrollTop;
+      }
+      const currentWidth = scroller.clientWidth || 0;
+      const widthChanged = lastSuspendedWidth >= 0 && currentWidth !== lastSuspendedWidth;
+      const needsLayout = layoutDirtyWhileSuspended || widthChanged;
+      layoutDirtyWhileSuspended = false;
+      lastObservedWidth = currentWidth;
+      lastObservedHeight = scroller.clientHeight || 0;
       resize?.observe(scroller);
       scroller.addEventListener("scroll", onScroll, { passive: true });
       win.addEventListener("popstate", onPopState);
       win.addEventListener("beforeprint", onBeforePrint);
       win.addEventListener("afterprint", onAfterPrint);
       doc.addEventListener?.("visibilitychange", onVisibility);
+      win.addEventListener("pagehide", onPageHide);
       win.addEventListener("visibilitychange", onVisibilityChange);
       if (page && rows.length) {
-        refit(false);
-        scheduleWindow();
+        if (needsLayout) {
+          refit(false);
+        }
+        if (needsLayout || scrollMoved) {
+          scheduleWindow();
+        }
       }
       if (hiddenHeld && !pageHidden()) {
         onVisibility();

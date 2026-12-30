@@ -353,6 +353,8 @@
 
   /**
    * Restore active view state and reversible view handles inside `host`.
+   * Only the active, non-hidden view container is resumed so hidden tabs keep
+   * their observers, canvases, and theme holds suspended (B3).
    *
    * @param {HTMLElement} host
    */
@@ -368,7 +370,13 @@
       window.MetabrowserViewState.setActive(content, isActive);
     }
     for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
-      if (!(container instanceof HTMLElement)) {
+      if (
+        !(container instanceof HTMLElement) ||
+        container.classList.contains("view-tab-panel-hidden")
+      ) {
+        continue;
+      }
+      if (activeId && container.dataset.tabContent && container.dataset.tabContent !== activeId) {
         continue;
       }
       mountedHandles.get(container)?.resume?.();
@@ -443,6 +451,53 @@
   }
 
   /**
+   * Estimate retained raw payload bytes for a file/folder envelope without
+   * expensive re-serialization of large trees (C6).
+   *
+   * @param {Record<string, any> | null | undefined} data
+   * @returns {number}
+   */
+  function estimateRawPayloadBytes(data) {
+    if (!data || typeof data !== "object") {
+      return 0;
+    }
+    let bytes = 0;
+    if (typeof data.content === "string") {
+      bytes += data.content.length * 2;
+    } else if (typeof data.body === "string") {
+      bytes += data.body.length * 2;
+    }
+    if (typeof data.pretty_yaml === "string") {
+      bytes += data.pretty_yaml.length * 2;
+    }
+    if (bytes > 0) {
+      return bytes;
+    }
+    if (typeof data.bytes_read === "number" && data.bytes_read > 0) {
+      return Math.floor(data.bytes_read);
+    }
+    const kind = data.kind || data.type;
+    if (kind === "structured" || kind === "table" || kind === "csv" || kind === "tsv") {
+      if (typeof data.size === "number" && data.size > 0) {
+        return Math.min(Math.floor(data.size), 4 * 1024 * 1024);
+      }
+      if (Array.isArray(data.rows)) {
+        return data.rows.length * 256;
+      }
+      if (typeof data.node_count === "number" && data.node_count > 0) {
+        return data.node_count * 128;
+      }
+    }
+    if (Array.isArray(data.events) && data.events.length > 0) {
+      return data.events.length * 512;
+    }
+    if (Array.isArray(data.rows) && data.rows.length > 0) {
+      return data.rows.length * 256;
+    }
+    return 0;
+  }
+
+  /**
    * Commit a staged file/folder `.preview-surface-host` into `MetabrowserSurfaceStore`
    * (or into `window.__metabrowserPendingSurface` before `surface-store.js` loads).
    *
@@ -459,6 +514,8 @@
    *   etag: string | null,
    *   retainable: boolean,
    *   disposersRef: { current: Array<() => void> },
+   *   isCurrent?: () => boolean,
+   *   previewPane?: { isCurrent?: (claim: number) => boolean } | null,
    *   onStopFolderHeader: () => void,
    *   onStartFolderHeader: (path: string) => void,
    *   onClearUnmanaged?: (preview: HTMLElement) => void,
@@ -468,6 +525,33 @@
    */
   function commitFileSurface(options) {
     const { preview, stage, surfaceStage, store, key, kind, path, claim, data } = options;
+    // B5: Verify claim and stage currency BEFORE stopping folder header subscriptions,
+    // clearing unmanaged hosts, or stripping `.preview-file-stage` so a stale/superseded
+    // commit never destroys a visible unmanaged surface.
+    if (typeof options.isCurrent === "function" && !options.isCurrent()) {
+      return false;
+    }
+    if (
+      options.previewPane &&
+      typeof options.previewPane.isCurrent === "function" &&
+      !options.previewPane.isCurrent(claim)
+    ) {
+      return false;
+    }
+    if (store && surfaceStage) {
+      if (surfaceStage.cancelled || surfaceStage.committed) {
+        return false;
+      }
+      const isStageCurrent = /** @type {{ isStageCurrent?: (target: unknown) => boolean }} */ (
+        /** @type {unknown} */ (store)
+      ).isStageCurrent;
+      if (
+        typeof isStageCurrent === "function" &&
+        !(isStageCurrent(surfaceStage) || isStageCurrent(stage))
+      ) {
+        return false;
+      }
+    }
     const frontViewId = stage.dataset.activeView || null;
     const surfaceMeta = collectSurfaceMeta(stage);
     /** @type {Record<string, string | null>} */
@@ -509,12 +593,7 @@
       revalidateFile: false,
       rerenderRequired: false,
     };
-    const rawPayloadBytes =
-      typeof data.content === "string"
-        ? data.content.length * 2
-        : typeof data.body === "string"
-          ? data.body.length * 2
-          : 0;
+    const rawPayloadBytes = estimateRawPayloadBytes(data);
     options.onStopFolderHeader();
     if (typeof options.onClearUnmanaged === "function") {
       options.onClearUnmanaged(preview);
@@ -522,7 +601,6 @@
       clearUnmanagedHosts(preview);
     }
     if (store && surfaceStage) {
-      stage.classList.remove("preview-file-stage");
       const committed = store.commit(surfaceStage, {
         validator,
         lifecycle: surfaceLifecycle,
@@ -564,14 +642,21 @@
       rawPayloadBytes,
     };
     window.__metabrowserPendingSurface = pending;
+    let adopted = null;
     if (store) {
-      const adopted = store.adopt(pending);
+      adopted = store.adopt(pending);
       window.__metabrowserPendingSurface = null;
       if (adopted) {
         options.disposersRef.current = adopted.disposers;
       }
     }
     setActiveView(stage, frontViewId);
+    // B8: Notify page labels / Back-Forward transition handler identically on the
+    // pre-store commit path before surface-store.js loads (when adopted into the
+    // store, adopt() already triggers onActivated).
+    if (!adopted && window.__metabrowserPendingSurface === pending) {
+      window.MetabrowserPageLabels?.surfaceActivated?.(stage);
+    }
     options.onAfterCommit();
     return true;
   }
@@ -701,6 +786,8 @@
        *   store: MetabrowserSurfaceStore | null,
        *   data: Record<string, any>,
        *   etag: string | null,
+       *   isCurrent?: () => boolean,
+       *   previewPane?: { isCurrent?: (claim: number) => boolean } | null,
        *   onStopFolderHeader: () => void,
        *   onStartFolderHeader: (path: string) => void,
        *   onClearUnmanaged?: (preview: HTMLElement) => void,
@@ -725,6 +812,8 @@
           etag: commitOptions.etag,
           retainable: retainOnLeave,
           disposersRef,
+          isCurrent: commitOptions.isCurrent,
+          previewPane: commitOptions.previewPane,
           onStopFolderHeader: commitOptions.onStopFolderHeader,
           onStartFolderHeader: commitOptions.onStartFolderHeader,
           onClearUnmanaged: commitOptions.onClearUnmanaged,
@@ -732,6 +821,261 @@
         });
       },
     };
+  }
+
+  /**
+   * Resume a retained file surface via `store.resumeFile` (moved out of startup
+   * `app.js` into this on-demand bundle; any retained file surface was created
+   * after `view-composition.js` loaded).
+   *
+   * @param {{
+   *   store: MetabrowserSurfaceStore | null,
+   *   entry: SurfaceEntry | null,
+   *   mode: "clean" | "304",
+   *   preview: HTMLElement,
+   *   path: string,
+   *   claim: number,
+   *   refreshMounted: boolean,
+   *   active: boolean,
+   *   needsRevalidate: boolean,
+   *   cached: unknown,
+   *   etag: string | null,
+   *   preferredViewId: string | undefined,
+   *   hasFragment: boolean,
+   *   isCurrent: () => boolean,
+   *   onClearLoadingTimer: () => void,
+   *   onCanonicalizePath: (path: string, isFolder: boolean) => void,
+   *   onFinishRetainedPullPage: (opts: { resetScroll: boolean, syncPane: boolean }) => void,
+   *   showTab: (tabId: string) => void,
+   *   onAfterResume: () => void,
+   * }} options
+   * @returns {boolean}
+   */
+  function resumeRetainedFile(options) {
+    if (!options.store || !options.entry) {
+      return false;
+    }
+    return Boolean(
+      options.store.resumeFile(options.entry, {
+        mode: options.mode,
+        preview: options.preview,
+        claim: options.claim,
+        refreshMounted: options.refreshMounted,
+        active: options.active,
+        needsRevalidate: options.needsRevalidate,
+        cached: Boolean(options.cached),
+        etag: options.etag,
+        preferredViewId: options.preferredViewId,
+        hasFragment: options.hasFragment,
+        isCurrent: options.isCurrent,
+        onBeforeResume: () => {
+          options.onClearLoadingTimer();
+          options.onCanonicalizePath(options.path, options.entry?.kind === "folder");
+          // B1 & C3: Dispose any retired pull/issue page without resetting scrollTop
+          // or issuing a duplicate shellKeymap.syncPane() before store.resume().
+          options.onFinishRetainedPullPage({ resetScroll: false, syncPane: false });
+          options.preview.dataset.scrollAddress = window.location.pathname;
+        },
+        showTab: options.showTab,
+        onAfterResume: options.onAfterResume,
+      }),
+    );
+  }
+
+  /**
+   * Update the active surface entry's raw payload byte accounting after an
+   * in-place text chunk append (C6).
+   *
+   * @param {Element | Document | null | undefined} host
+   * @param {unknown} appendedContent
+   */
+  function recordChunkGrowth(host, appendedContent) {
+    const bytes = typeof appendedContent === "string" ? appendedContent.length * 2 : 0;
+    if (bytes > 0 && typeof HTMLElement !== "undefined" && host instanceof HTMLElement) {
+      const store =
+        /** @type {{ updateEntryMeta?: (h: Element, p: { deltaRawPayloadBytes: number }) => unknown } | null} */ (
+          /** @type {unknown} */ (window.MetabrowserSurfaceStore?.shell?.())
+        );
+      store?.updateEntryMeta?.(host, { deltaRawPayloadBytes: bytes });
+    }
+  }
+
+  /**
+   * Build the file/folder view header HTML and select the initial active view.
+   *
+   * @param {{
+   *   data: Record<string, any>,
+   *   composition: MetabrowserPublicPreparedViewComposition,
+   *   refreshingFolder: boolean,
+   *   activePreviewView: string | undefined,
+   *   builders: Readonly<MetabrowserViewHeaderBuilders>,
+   * }} options
+   */
+  function buildFileHeader(options) {
+    const { data, composition, refreshingFolder, activePreviewView, builders } = options;
+    let html = "";
+    if (data.kind === "folder") {
+      const folderData =
+        /** @type {Parameters<Window["metabrowser"]["folderContext"]["seed"]>[1]} */ (data);
+      html = builders.renderFolderHeader(folderData);
+      window.metabrowser?.folderContext?.seed(data.path, folderData);
+    } else {
+      html = builders.renderFileHeader(/** @type {MetabrowserViewHeaderFile} */ (data));
+    }
+    const initialActiveView =
+      (refreshingFolder
+        ? composition.views.find(({ view }) => view.id === activePreviewView)?.view
+        : undefined) ?? composition.initialView;
+    return { html, initialActiveView };
+  }
+
+  /**
+   * Prepare a file/folder render context and views, attempting an in-place folder
+   * refresh when the same folder is already mounted.
+   *
+   * @param {{
+   *   data: Record<string, any>,
+   *   preview: HTMLElement,
+   *   preferredViewId: string | undefined,
+   *   refreshMounted: boolean,
+   *   store: MetabrowserSurfaceStore | null,
+   *   activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null,
+   *   measureAsync: <T>(name: string, fn: () => Promise<T>, meta?: Record<string, unknown>) => Promise<T>,
+   *   isCurrent: () => boolean,
+   *   onCommit?: () => void,
+   * }} options
+   */
+  async function prepareFileRender(options) {
+    const { data, preview } = options;
+    const kind = data.kind || data.type || "unknown";
+    const ctx = {
+      path: data.path,
+      kind,
+      ext: data.ext,
+      size: data.size,
+      frontmatter: data.frontmatter || {},
+      body: typeof data.content === "string" ? data.content : data.body || "",
+      raw: data,
+      fetchPluginData: window.metabrowser ? window.metabrowser.fetchPluginData : null,
+    };
+    const composition = await prepare({
+      kind,
+      views: Array.isArray(data.views) ? data.views : [],
+      preferredViewId: options.preferredViewId,
+      ensureKindAssets(k) {
+        return options.measureAsync(
+          "fileNavigation:assets",
+          () => window.metabrowser.ensureKindAssets(k),
+          { kind: k },
+        );
+      },
+      getRegisteredView(k, viewId) {
+        return window.metabrowser.getRegisteredView(k, viewId);
+      },
+      isCurrent: options.isCurrent,
+    });
+    if (composition.status === "cancelled") {
+      return { status: /** @type {"cancelled"} */ ("cancelled") };
+    }
+    const activeHost = options.activePreviewRoot(preview);
+    const refreshingFolder = Boolean(
+      options.refreshMounted &&
+        kind === "folder" &&
+        activeHost &&
+        (activeHost.dataset.renderedPath ?? preview.dataset.renderedPath) === data.path,
+    );
+    if (refreshingFolder) {
+      const outcome = await tryRefreshFolder({
+        host: activeHost,
+        views: composition.views,
+        ctx,
+        data,
+        isCurrent: options.isCurrent,
+        store: options.store,
+        onCommit: options.onCommit,
+      });
+      if (outcome !== "rebuild") {
+        return {
+          status: /** @type {"refreshed" | "cancelled"} */ (
+            outcome === "refreshed" ? "refreshed" : "cancelled"
+          ),
+        };
+      }
+    }
+    return {
+      status: /** @type {"ready"} */ ("ready"),
+      kind,
+      ctx,
+      composition,
+      refreshingFolder,
+    };
+  }
+
+  /**
+   * Check whether an in-flight text chunk load still owns `#preview-pane`.
+   *
+   * @param {{
+   *   cached: Record<string, unknown>,
+   *   cachedForPath: Record<string, unknown> | undefined,
+   *   claim: number | null,
+   *   currentPath: string | null,
+   *   isClaimCurrent: (claim: number) => boolean,
+   *   path: string,
+   * }} options
+   */
+  function textChunkRequestOwnsPreview(options) {
+    const sourceAppend = window.MetabrowserSourceAppend;
+    if (sourceAppend) {
+      return sourceAppend.requestOwnsPreview(options);
+    }
+    return (
+      options.currentPath === options.path &&
+      options.claim !== null &&
+      options.isClaimCurrent(options.claim) &&
+      options.cachedForPath === options.cached
+    );
+  }
+
+  /** @param {string} [message] */
+  function showTextChunkLoadError(message) {
+    const warning = document.querySelector(".metabrowser-source-truncation-warning");
+    if (!warning) {
+      return;
+    }
+    warning.setAttribute("role", "alert");
+    warning.innerHTML =
+      message || "<strong>Could not load more content.</strong> Select Load more to try again.";
+  }
+
+  /**
+   * Subscribe the active folder header summary strip to live `folderContext` updates.
+   *
+   * @param {{
+   *   path: string,
+   *   getCurrentPath: () => string | null,
+   *   activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null,
+   *   getBuilders: () => Readonly<MetabrowserViewHeaderBuilders>,
+   * }} options
+   * @returns {(() => void) | null}
+   */
+  function subscribeFolderHeader(options) {
+    const folderContext = window.metabrowser?.folderContext;
+    if (!folderContext) {
+      return null;
+    }
+    return folderContext.subscribe(options.path, (data) => {
+      if (options.getCurrentPath() !== options.path || data?.kind !== "folder") {
+        return;
+      }
+      const summaryEl =
+        options
+          .activePreviewRoot(document.getElementById("preview-pane"))
+          ?.querySelector(".folder-header-summary") ?? null;
+      if (summaryEl) {
+        const dir = data.dir && typeof data.dir === "object" ? data.dir : null;
+        summaryEl.innerHTML = dir ? options.getBuilders().folderHeaderSummaryHtml(dir) : "";
+      }
+    });
   }
 
   /** @param {((host: HTMLElement, tabId: string) => void) | null} callback */
@@ -884,21 +1228,60 @@
         mountedHandles.delete(container);
         return "cancelled";
       }
-      // Propagate metadata from lazily mounted tabs (e.g., clicking Rendered after Source)
-      // onto the owning surface entry so embedded asset edits invalidate it.
-      if (handle) {
-        const host = container.parentElement;
-        const activeEntry = window.MetabrowserSurfaceStore?.shell()?.active();
-        if (host && activeEntry && activeEntry.host === host) {
-          if (handle.preferDetached === true) {
-            activeEntry.preferDetached = true;
-          }
-          if (handle.dependentPaths instanceof Set) {
-            activeEntry.validator.dependentPaths ??= new Set();
-            for (const dep of handle.dependentPaths) {
-              if (typeof dep === "string" && dep) {
-                activeEntry.validator.dependentPaths.add(dep);
+      // A9: Propagate metadata from lazily mounted tabs (e.g., clicking Rendered after Source)
+      // onto the owning surface entry matched by `host` across active, suspended, and staged
+      // entries (or onto `__metabrowserPendingSurface` before surface-store.js loads), and
+      // mark the host's cached DOM weight dirty after async mount finishes.
+      const host = container.parentElement;
+      if (host) {
+        const store = window.MetabrowserSurfaceStore?.shell();
+        const deps =
+          handle && (handle.dependentPaths instanceof Set || Array.isArray(handle.dependentPaths))
+            ? handle.dependentPaths
+            : null;
+        const preferDetached = Boolean(handle && handle.preferDetached === true);
+        if (store && typeof store.updateEntryMeta === "function") {
+          store.updateEntryMeta(host, {
+            ...(preferDetached ? { preferDetached: true } : {}),
+            ...(deps ? { dependentPaths: deps } : {}),
+          });
+        } else if (handle && (preferDetached || deps)) {
+          if (store) {
+            const activeEntry = store.active();
+            if (activeEntry && activeEntry.host === host) {
+              if (preferDetached) {
+                activeEntry.preferDetached = true;
               }
+              if (deps) {
+                activeEntry.validator.dependentPaths ??= new Set();
+                for (const dep of deps) {
+                  if (typeof dep === "string" && dep) {
+                    activeEntry.validator.dependentPaths.add(dep);
+                  }
+                }
+              }
+            }
+          } else if (window.__metabrowserPendingSurface?.host === host) {
+            const pending = window.__metabrowserPendingSurface;
+            if (preferDetached) {
+              pending.preferDetached = true;
+            }
+            if (deps) {
+              pending.validator ??= {};
+              const merged =
+                pending.validator.dependentPaths instanceof Set
+                  ? pending.validator.dependentPaths
+                  : new Set(
+                      Array.isArray(pending.validator.dependentPaths)
+                        ? pending.validator.dependentPaths
+                        : [],
+                    );
+              for (const dep of deps) {
+                if (typeof dep === "string" && dep) {
+                  merged.add(dep);
+                }
+              }
+              pending.validator.dependentPaths = merged;
             }
           }
         }
@@ -906,6 +1289,24 @@
       options.afterMount?.(container);
       if (typeof handle?.refresh === "function") {
         refreshers.set(container, handle.refresh.bind(handle));
+      }
+      // B2: If the host was suspended or the user switched away from this view tab
+      // while async render() or handle.ready was in flight, immediately suspend the
+      // settled handle so listeners, observers, canvases, and print theme holds never
+      // leak inside a suspended host or hidden tab.
+      if (handle) {
+        const hostState =
+          host && typeof host === "object" && "dataset" in host
+            ? /** @type {{ dataset?: DOMStringMap }} */ (host).dataset?.surfaceState
+            : undefined;
+        const hostSuspended =
+          typeof hostState === "string" &&
+          hostState !== "" &&
+          hostState !== "active" &&
+          hostState !== "staged";
+        if (hostSuspended || Boolean(container.classList?.contains?.("view-tab-panel-hidden"))) {
+          handle.suspend?.();
+        }
       }
       return "mounted";
     } catch (error) {
@@ -1183,17 +1584,25 @@
     }
     /** @type {HTMLElement | null} */
     let chosen = null;
+    let chosenWasHidden = false;
+    /** @type {HTMLElement[]} */
+    const outgoing = [];
     for (const content of /** @type {NodeListOf<HTMLElement>} */ (
       host.querySelectorAll(":scope > [data-tab-content]")
     )) {
+      const wasHidden = content.classList.contains("view-tab-panel-hidden");
       const on = content.dataset.tabContent === tabId;
       content.classList.toggle("view-tab-panel-hidden", !on);
       content.inert = !on;
       if (on) {
         content.removeAttribute("aria-hidden");
         chosen = content;
+        chosenWasHidden = wasHidden;
       } else {
         content.setAttribute("aria-hidden", "true");
+        if (!wasHidden) {
+          outgoing.push(content);
+        }
       }
     }
     const inPane = isActivePreviewHost(host);
@@ -1202,10 +1611,17 @@
     if (inPane || isStaged) {
       setActiveView(host, tabId);
     }
+    // B3: Suspend outgoing visible view handles before resuming/mounting the incoming
+    // view so shared resources (observers, canvases, print theme holds) release cleanly.
+    for (const content of outgoing) {
+      mountedHandles.get(content)?.suspend?.();
+    }
     const mountChosen = chosen?._metabrowserMount;
     if (chosen && typeof mountChosen === "function") {
       chosen._metabrowserMount = null;
       mountChosen();
+    } else if (chosen && chosenWasHidden && host.dataset?.surfaceState !== "suspended") {
+      mountedHandles.get(chosen)?.resume?.();
     }
     const pane = inPane ? previewPaneOf(host) : null;
     const again = pane
@@ -1237,6 +1653,8 @@
     const nodes = root.querySelectorAll("pre code:not(.hljs)");
     /** @type {Record<string, number>} */
     const meta = { blocks: nodes.length, skipped_collapsed_log_blocks: 0 };
+    /** @type {Set<HTMLElement>} */
+    const highlightedHosts = new Set();
     const run = () => {
       for (const el of nodes) {
         const rawLogHost = el.closest(".log-event-raw");
@@ -1253,6 +1671,16 @@
           continue;
         }
         hljs.highlightElement(el);
+        const surfaceHost = el.closest?.(".preview-surface-host");
+        if (surfaceHost instanceof HTMLElement) {
+          highlightedHosts.add(surfaceHost);
+        }
+      }
+      if (highlightedHosts.size > 0) {
+        const store = window.MetabrowserSurfaceStore?.shell?.();
+        for (const surfaceHost of highlightedHosts) {
+          store?.updateEntryMeta?.(surfaceHost, {});
+        }
       }
     };
     if (perf && typeof perf.measure === "function") {
@@ -1332,31 +1760,62 @@
     });
   }
 
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("metabrowser:view-print-state", () => {
+      const preview = document.getElementById("preview-pane");
+      if (!preview?.dataset.activeView) {
+        return;
+      }
+      const rt = window.MetabrowserSurfaceStore;
+      const root =
+        typeof rt?.activePreviewRoot === "function"
+          ? rt.activePreviewRoot(preview)
+          : /** @type {HTMLElement | null} */ (
+              Array.from(preview.children ?? []).find(
+                (el) =>
+                  el.classList?.contains("preview-surface-host") &&
+                  /** @type {HTMLElement} */ (el).dataset?.surfaceState === "active",
+              ) ?? preview
+            );
+      if (root) {
+        setActiveView(root, preview.dataset.activeView);
+      }
+    });
+  }
+
   window.MetabrowserViewComposition = Object.freeze({
     FACE_WAIT_MS,
     beginFileStage,
     bindTabs,
+    buildFileHeader,
     collectSurfaceMeta,
     commitFileSurface,
     createLifecycle,
     createStage,
     disposePendingSurface,
     emptyViewsHtml,
+    estimateRawPayloadBytes,
     highlightCode,
     isActivePreviewHost,
     mount,
     prepare,
+    prepareFileRender,
+    recordChunkGrowth,
     refresh,
     renderTabs,
     resume,
+    resumeRetainedFile,
     retain,
     scheduleHighlightCode,
     selectTab,
     setActiveView,
     setOnTabSelected,
     settleFaces,
+    showTextChunkLoadError,
     stagedFile,
+    subscribeFolderHeader,
     suspend,
+    textChunkRequestOwnsPreview,
     tryRefreshFolder,
   });
 })();

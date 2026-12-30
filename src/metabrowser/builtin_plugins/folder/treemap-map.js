@@ -324,6 +324,11 @@ export function createTreemapMap(mb, palette, viewport, options) {
   let remainderNotes = new Map();
   let focusPos = 0;
   let disposed = false;
+  let suspended = false;
+  let needsRedrawOnResume = false;
+  /** @type {string | null} */
+  let suspendedTheme = null;
+  let suspendedDpr = 1;
   /** @type {import("./treemap-hit.js").HitGrid | null} */
   let hitGrid = null;
   /** @type {{w: number, h: number}} */
@@ -1395,7 +1400,14 @@ export function createTreemapMap(mb, palette, viewport, options) {
     styleCache.clear();
     iconColors.clear();
     dropIconSprites();
-    if (lastRender && !disposed) {
+    if (disposed) {
+      return;
+    }
+    if (suspended) {
+      needsRedrawOnResume = true;
+      return;
+    }
+    if (lastRender) {
       render(lastRender.node, lastRender.content);
     }
   }
@@ -1433,6 +1445,11 @@ export function createTreemapMap(mb, palette, viewport, options) {
    */
   function render(node, content) {
     if (disposed) {
+      return 0;
+    }
+    if (suspended) {
+      lastRender = { node, content: content ?? {} };
+      needsRedrawOnResume = true;
       return 0;
     }
     if (
@@ -1591,11 +1608,84 @@ export function createTreemapMap(mb, palette, viewport, options) {
     }),
   );
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    suspendedTheme = doc.documentElement?.getAttribute("data-theme") ?? null;
+    suspendedDpr = devicePixelRatio();
+    options.backgroundLayout?.cancel();
+    if (pointerFrame && win?.cancelAnimationFrame) {
+      win.cancelAnimationFrame(pointerFrame);
+    }
+    pointerFrame = 0;
+    pointer = null;
+    if (iconFrame) {
+      if (win?.cancelAnimationFrame) {
+        win.cancelAnimationFrame(iconFrame);
+      } else {
+        clearTimeout(iconFrame);
+      }
+    }
+    iconFrame = 0;
+    clearPointerCell();
+    themeObserver?.disconnect();
+    resolutionQuery?.removeEventListener?.("change", onResolutionChange);
+    if (layers) {
+      zeroCanvas(layers.paint);
+      zeroCanvas(layers.icons);
+      for (const canvas of layers.marks) {
+        zeroCanvas(canvas);
+      }
+      needsRedrawOnResume = true;
+    }
+  }
+
+  /**
+   * Restore observers and return whether the map requires a redraw on resume.
+   * When `redraw` is true (default), repaints immediately using `lastRender`.
+   * @param {{redraw?: boolean}} [opts]
+   * @returns {boolean}
+   */
+  function resume(opts = {}) {
+    if (disposed || !suspended) {
+      return false;
+    }
+    suspended = false;
+    if (doc.documentElement) {
+      themeObserver?.observe(doc.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
+    const nextTheme = doc.documentElement?.getAttribute("data-theme") ?? null;
+    const nextDpr = devicePixelRatio();
+    const visualChanged = nextTheme !== suspendedTheme || nextDpr !== suspendedDpr;
+    if (nextDpr !== dpr) {
+      dpr = nextDpr;
+    }
+    watchResolution();
+    if (visualChanged) {
+      styleCache.clear();
+      iconColors.clear();
+      dropIconSprites();
+      needsRedrawOnResume = true;
+    }
+    const shouldRedraw = needsRedrawOnResume;
+    needsRedrawOnResume = false;
+    if (shouldRedraw && opts.redraw !== false && lastRender) {
+      render(lastRender.node, lastRender.content);
+    }
+    return shouldRedraw;
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     options.backgroundLayout?.dispose();
     if (pointerFrame && win?.cancelAnimationFrame) {
       win.cancelAnimationFrame(pointerFrame);
@@ -1646,6 +1736,8 @@ export function createTreemapMap(mb, palette, viewport, options) {
     render,
     /** Let go of the cell hover, as the host's own disposal begins. */
     releaseHover: releaseCellHover,
+    suspend,
+    resume,
     dispose,
   });
 }

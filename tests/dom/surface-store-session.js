@@ -707,13 +707,17 @@ function testColdBootAutoAdoptAndBfcache() {
     },
   };
 
-  const { sandbox, pane, SurfaceStore, NavigationRoute } = createHarness({ pendingSurface });
+  const { sandbox, pane, pageLabelEvents, SurfaceStore, NavigationRoute } = createHarness({
+    pendingSurface,
+  });
   // Global slot was auto-adopted and cleared on script load!
   assert.equal(sandbox.__metabrowserPendingSurface, null);
 
   const shellStore = SurfaceStore.shell();
   assert.equal(shellStore.active()?.key, "file:fs:README.md");
   assert.equal(pane.dataset.renderedPath, "README.md");
+  // B8: cold-boot adopt() invokes MetabrowserPageLabels.surfaceActivated(host)
+  assert.deepEqual(pageLabelEvents, ["file:fs:README.md"]);
   assertInvariants(pane, shellStore);
 
   // Stage and commit a second surface so README.md becomes a retained non-active entry
@@ -760,6 +764,511 @@ function testColdBootAutoAdoptAndBfcache() {
   return { ok: true, coldEvents, mainEvents };
 }
 
+function testResumeSameEntryAndThrowRecovery() {
+  const { pane, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const disposeErrors = [];
+  let syncCalls = 0;
+
+  const store = SurfaceStore.create({
+    pane,
+    previewPane,
+    onSyncPane: () => {
+      syncCalls += 1;
+    },
+    onDisposeError: (err) => disposeErrors.push(String(err)),
+  });
+
+  // A4a: Same-entry resume preserves live scrollTop and does NOT re-invoke lifecycle.resume()
+  const c1 = previewPane.claim("file", { folder: false, path: "doc.md" });
+  const s1 = store.stage({ key: "file:fs:doc.md", tab: "files", kind: "markdown", claim: c1 });
+  let resumeCalls = 0;
+  const entryA = store.commit(s1, {
+    paneAttrs: {
+      activeView: "rendered",
+      renderedPath: "doc.md",
+      printable: "true",
+      printProfile: "doc",
+      renderRuntime: "kpress",
+      kpressEnabled: "true",
+    },
+    previewOwner: "file",
+    lifecycle: {
+      resume: () => {
+        resumeCalls += 1;
+      },
+    },
+  });
+  assert.equal(syncCalls, 1);
+  // Seed a stale saved scrollTop, then scroll live pane to a different position
+  entryA.scrollTop = 120;
+  pane.scrollTop = 640;
+
+  const c1Again = previewPane.claim("file", { folder: false, path: "doc.md" });
+  const sameResumed = store.resume("file:fs:doc.md", { claim: c1Again });
+  assert.equal(sameResumed, entryA);
+  assert.equal(pane.scrollTop, 640, "same-entry resume must not overwrite live scrollTop");
+  assert.equal(resumeCalls, 0, "same-entry resume must not re-invoke lifecycle.resume()");
+  assert.equal(previewPane.snapshot().phase, "content");
+  assert.equal(syncCalls, 2);
+  assertInvariants(pane, store);
+
+  // A4b: Throwing lifecycle.resume() evicts entry, clears ALL mirrored paneAttrs,
+  // and leaves #preview-pane empty & unsettled (NOT "content") for clean fallback.
+  const c2 = previewPane.claim("file", { folder: false, path: "broken.md" });
+  const s2 = store.stage({ key: "file:fs:broken.md", tab: "files", kind: "markdown", claim: c2 });
+  let brokenDisposed = 0;
+  store.commit(s2, {
+    paneAttrs: {
+      activeView: "rendered",
+      renderedPath: "broken.md",
+      printable: "false",
+      printProfile: "doc",
+      renderRuntime: "kpress",
+      kpressEnabled: "true",
+    },
+    previewOwner: "file",
+    lifecycle: {
+      resume: () => {
+        throw new Error("resume explosion");
+      },
+      dispose: () => {
+        brokenDisposed += 1;
+      },
+    },
+  });
+  pane.scrollTop = 310;
+  // Suspend broken.md by switching back to doc.md
+  const cBack = previewPane.claim("file", { folder: false, path: "doc.md" });
+  store.resume("file:fs:doc.md", { claim: cBack });
+  assert.equal(store.acquire("file:fs:broken.md").scrollTop, 310);
+
+  // Now attempt to resume broken.md -> throws in lifecycle.resume()
+  const cBrokenResume = previewPane.claim("file", { folder: false, path: "broken.md" });
+  assert.equal(previewPane.snapshot().phase, "loading");
+  const failed = store.resume("file:fs:broken.md", { claim: cBrokenResume });
+  assert.equal(failed, null);
+  assert.equal(brokenDisposed, 1);
+  assert.equal(disposeErrors.length, 1);
+  assert.equal(store.acquire("file:fs:broken.md"), null);
+  assert.equal(store.active(), null);
+  assert.equal(
+    previewPane.snapshot().phase,
+    "loading",
+    "throwing resume must NOT leave previewPane settled as content",
+  );
+  assert.equal(previewPane.isCurrent(cBrokenResume), true);
+  assert.equal(pane.dataset.renderedPath, undefined);
+  assert.equal(pane.dataset.printable, undefined);
+  assert.equal(pane.dataset.printProfile, undefined);
+  assert.equal(pane.dataset.activeView, undefined);
+  assert.equal(pane.dataset.renderRuntime, undefined);
+  assert.equal(pane.dataset.kpressEnabled, undefined);
+  assert.equal(pane.dataset.previewOwner, undefined);
+  assert.equal(pane.scrollTop, 0);
+  assertInvariants(pane, store);
+
+  return { ok: true };
+}
+
+function testMountUnmanagedClearsAllMirroredAttrsAndEvictFile() {
+  const { pane, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const store = SurfaceStore.create({ pane, previewPane });
+
+  // A5: Mount a non-printable file with all 6 mirrored dataset attrs, then mountUnmanaged()
+  const c1 = previewPane.claim("file", { folder: false, path: "chart.md" });
+  const s1 = store.stage({ key: "file:fs:chart.md", tab: "files", kind: "markdown", claim: c1 });
+  store.commit(s1, {
+    paneAttrs: {
+      activeView: "rendered",
+      renderedPath: "chart.md",
+      printable: "false",
+      printProfile: "plain",
+      renderRuntime: "kpress",
+      kpressEnabled: "true",
+    },
+    previewOwner: "file",
+  });
+  assert.equal(pane.dataset.printable, "false");
+  assert.equal(pane.dataset.printProfile, "plain");
+  assert.equal(pane.dataset.activeView, "rendered");
+  assert.equal(pane.dataset.renderRuntime, "kpress");
+  assert.equal(pane.dataset.kpressEnabled, "true");
+  assert.equal(pane.dataset.renderedPath, "chart.md");
+
+  const prNode = new FakeElement("section");
+  store.mountUnmanaged(pane, prNode, "tab-switch");
+  assert.equal(pane.dataset.renderedPath, undefined);
+  assert.equal(pane.dataset.printable, undefined);
+  assert.equal(pane.dataset.printProfile, undefined);
+  assert.equal(pane.dataset.activeView, undefined);
+  assert.equal(pane.dataset.renderRuntime, undefined);
+  assert.equal(pane.dataset.kpressEnabled, undefined);
+
+  // Even with no active managed entry, mountUnmanaged clears leaked pane attrs
+  pane.dataset.printable = "false";
+  pane.dataset.kpressEnabled = "true";
+  store.mountUnmanaged(pane, new FakeElement("div"), "handoff");
+  assert.equal(pane.dataset.printable, undefined);
+  assert.equal(pane.dataset.kpressEnabled, undefined);
+
+  // A12: evictFile(path) matches paneAttrs.renderedPath even when host.dataset.renderedPath is absent
+  const c2 = previewPane.claim("file", { folder: false, path: "only-pane-attr.txt" });
+  const s2 = store.stage({
+    key: "file:fs:only-pane-attr.txt",
+    tab: "files",
+    kind: "text",
+    claim: c2,
+  });
+  store.commit(s2, {
+    paneAttrs: { renderedPath: "only-pane-attr.txt" },
+  });
+  assert.equal(s2.host.dataset.renderedPath, undefined);
+  assert.equal(store.evictFile("only-pane-attr.txt"), 1);
+  assert.equal(store.acquire("file:fs:only-pane-attr.txt"), null);
+
+  return { ok: true };
+}
+
+function testResumeScrollOrderingAndSyncOnce() {
+  const { pane, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const order = [];
+  let syncCalls = 0;
+
+  const store = SurfaceStore.create({
+    pane,
+    previewPane,
+    onSyncPane: () => {
+      syncCalls += 1;
+    },
+  });
+
+  // Mount file A and scroll to 480
+  const cA = previewPane.claim("file", { folder: false, path: "a.md" });
+  const sA = store.stage({ key: "file:fs:a.md", tab: "files", kind: "markdown", claim: cA });
+  const entryA = store.commit(sA, {
+    validator: { etag: '"a1"', sourceScope: "fs", trustMode: "active" },
+    paneAttrs: { renderedPath: "a.md", activeView: "rendered" },
+    lifecycle: {
+      suspend: () => order.push(`suspend:a:scroll=${pane.scrollTop}`),
+      resume: () => order.push(`resume:a:scroll=${pane.scrollTop}`),
+    },
+  });
+  pane.scrollTop = 480;
+
+  // Mount file B (suspends A at scrollTop=480) and scroll B to 720
+  const cB = previewPane.claim("file", { folder: false, path: "b.md" });
+  const sB = store.stage({ key: "file:fs:b.md", tab: "files", kind: "markdown", claim: cB });
+  const entryB = store.commit(sB, {
+    validator: { etag: '"b1"', sourceScope: "fs", trustMode: "active" },
+    paneAttrs: { renderedPath: "b.md", activeView: "rendered" },
+    lifecycle: {
+      suspend: () => order.push(`suspend:b:scroll=${pane.scrollTop}`),
+      resume: () => order.push(`resume:b:scroll=${pane.scrollTop}`),
+    },
+  });
+  assert.equal(entryA.scrollTop, 480);
+  pane.scrollTop = 720;
+
+  // B1 & C3: Resume file A via resumeFile where onBeforeResume clobbers pane.scrollTop = 0!
+  // Outgoing B MUST snapshot scrollTop=720 & suspend BEFORE onBeforeResume runs,
+  // and incoming A MUST restore scrollTop=480 BEFORE lifecycle.resume() runs!
+  order.length = 0;
+  syncCalls = 0;
+  const cA2 = previewPane.claim("file", { folder: false, path: "a.md" });
+  const resumed = store.resumeFile(entryA, {
+    mode: "clean",
+    preview: pane,
+    claim: cA2,
+    active: false,
+    cached: true,
+    etag: '"a1"',
+    hasFragment: false,
+    isCurrent: () => previewPane.isCurrent(cA2),
+    onBeforeResume: () => {
+      order.push(`beforeResume:bSaved=${entryB.scrollTop}`);
+      pane.scrollTop = 0;
+    },
+    showTab: () => {},
+  });
+  assert.equal(resumed, true);
+  assert.equal(entryB.scrollTop, 720, "outgoing scrollTop captured before onBeforeResume");
+  assert.equal(pane.scrollTop, 480, "incoming scrollTop restored");
+  assert.deepEqual(order, [
+    "suspend:b:scroll=720",
+    "beforeResume:bSaved=720",
+    "resume:a:scroll=480",
+  ]);
+  assert.equal(syncCalls, 1, "onSyncPane called once per resumeFile activation");
+
+  // suppressScrollRestore: true preserves current scrollTop
+  const cB2 = previewPane.claim("file", { folder: false, path: "b.md" });
+  pane.scrollTop = 99;
+  store.resume("file:fs:b.md", { claim: cB2, suppressScrollRestore: true });
+  assert.equal(pane.scrollTop, 99);
+
+  return { ok: true, order };
+}
+
+function testRetainableAllowlistStageCurrentAndUpdateMeta() {
+  const { pane, pageLabelEvents, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const store = SurfaceStore.create({ pane, previewPane });
+
+  // B4: Explicit RETAINABLE_FILE_KINDS allowlist
+  for (const allowed of ["markdown", "source", "text", "image", "folder", "table", "structured"]) {
+    assert.equal(SurfaceStore.RETAINABLE_FILE_KINDS.has(allowed), true, `${allowed} allowed`);
+    assert.equal(SurfaceStore.isRetainableFile(allowed), true, `isRetainableFile(${allowed})`);
+  }
+  for (const rejected of [
+    "pdf",
+    "html",
+    "agent-log",
+    "event-log",
+    "binary",
+    "softschema",
+    "custom-third-party",
+    "error",
+    "",
+  ]) {
+    assert.equal(SurfaceStore.RETAINABLE_FILE_KINDS.has(rejected), false, `${rejected} rejected`);
+    assert.equal(SurfaceStore.isRetainableFile(rejected), false, `isRetainableFile(${rejected})`);
+  }
+  // activeFiles still blocks retention even for allowlisted kinds
+  assert.equal(SurfaceStore.isRetainableFile("text", "live.log", new Set(["live.log"])), false);
+
+  // Stage a non-allowlisted file kind -> retainable defaults to false unless opted in
+  const cLog = previewPane.claim("file", { folder: false, path: "run.jsonl" });
+  const sLog = store.stage({
+    key: "file:fs:run.jsonl",
+    tab: "files",
+    kind: "agent-log",
+    claim: cLog,
+  });
+  assert.equal(sLog.retainable, false);
+  store.cancelStage(sLog);
+
+  const cOptIn = previewPane.claim("file", { folder: false, path: "custom.x" });
+  const sOptIn = store.stage({
+    key: "file:fs:custom.x",
+    tab: "files",
+    kind: "custom-third-party",
+    claim: cOptIn,
+    retainable: true,
+  });
+  assert.equal(sOptIn.retainable, true);
+  store.cancelStage(sOptIn);
+
+  // B5: isStageCurrent(host) checks exact stage host & claim currency
+  const cSt = previewPane.claim("file", { folder: false, path: "notes.md" });
+  const st = store.stage({ key: "file:fs:notes.md", tab: "files", kind: "markdown", claim: cSt });
+  assert.equal(store.isStageCurrent(st.host), true);
+  assert.equal(store.isStageCurrent(new FakeElement("div")), false);
+  assert.equal(store.isStageCurrent(null), false);
+
+  // C6: updateEntryMeta works on staged host and carries through commit()!
+  assert.equal(
+    store.updateEntryMeta(st.host, {
+      preferDetached: true,
+      dependentPaths: ["assets/a.png"],
+      rawPayloadBytes: 2048,
+      deltaRawPayloadBytes: 512,
+    }),
+    true,
+  );
+  const entry = store.commit(st, {
+    validator: { dependentPaths: new Set(["assets/b.png"]) },
+  });
+  assert.equal(store.isStageCurrent(st.host), false, "committed stage is no longer current");
+  assert.equal(entry.preferDetached, true);
+  assert.equal(entry.weight.rawPayloadBytes, 2560);
+  assert.equal(entry.validator.dependentPaths.has("assets/a.png"), true);
+  assert.equal(entry.validator.dependentPaths.has("assets/b.png"), true);
+
+  // Superseded claim makes isStageCurrent return false
+  const cSt2 = previewPane.claim("file", { folder: false, path: "x.txt" });
+  const st2 = store.stage({ key: "file:fs:x.txt", tab: "files", kind: "text", claim: cSt2 });
+  assert.equal(store.isStageCurrent(st2.host), true);
+  const cSupersede = previewPane.claim("file", { folder: false, path: "y.txt" });
+  assert.equal(store.isStageCurrent(st2.host), false, "superseded claim -> isStageCurrent false");
+
+  // Commit y.txt (text, starts Tier 1 when suspended) and test updateEntryMeta on active & suspended hosts
+  const stY = store.stage({ key: "file:fs:y.txt", tab: "files", kind: "text", claim: cSupersede });
+  const entryY = store.commit(stY, { rawPayloadBytes: 100 });
+  // Update active entry via deltaRawPayloadBytes (like loadMoreCurrentText)
+  assert.equal(store.updateEntryMeta(entryY.host, { deltaRawPayloadBytes: 400 }), true);
+  assert.equal(entryY.weight.rawPayloadBytes, 500);
+  // Suspend y.txt -> enters Tier 1 connected-hidden
+  store.suspendActive("leave-y");
+  assert.equal(entryY.tier, "connected-hidden");
+  // Update SUSPENDED entry: adding preferDetached: true immediately demotes Tier 1 -> Tier 2 detached!
+  assert.equal(
+    store.updateEntryMeta(entryY.host, {
+      preferDetached: true,
+      dependentPaths: ["sub/dep.svg"],
+      deltaRawPayloadBytes: 250,
+    }),
+    true,
+  );
+  assert.equal(entryY.tier, "detached", "suspended entry demoted when preferDetached becomes true");
+  assert.equal(entryY.weight.rawPayloadBytes, 750);
+  assert.equal(entryY.validator.dependentPaths.has("sub/dep.svg"), true);
+  // Unknown host returns false
+  assert.equal(store.updateEntryMeta(new FakeElement("div"), { rawPayloadBytes: 10 }), false);
+
+  // A7: markDirty(predicate) with omitted flags defaults to marking dirty
+  assert.equal(
+    store.markDirty((e) => e.key === "file:fs:y.txt"),
+    1,
+  );
+  assert.equal(entryY.validator.revalidateFile, true);
+  assert.equal(entryY.validator.rerenderRequired, true);
+
+  // B8: standalone create().adopt() also calls MetabrowserPageLabels.surfaceActivated(host)
+  const adoptHost = new FakeElement("div");
+  store.adopt({
+    host: adoptHost,
+    key: "file:fs:adopted.txt",
+    tab: "files",
+    kind: "text",
+  });
+  assert.ok(pageLabelEvents.includes("file:fs:adopted.txt"));
+
+  return { ok: true };
+}
+
+function testBfcacheSingleSuspendAncestorDirtyAndWeightCache() {
+  const { pane, SurfaceStore, NavigationRoute } = createHarness();
+  const previewPane = NavigationRoute.createPreviewPaneLifecycle();
+  const store = SurfaceStore.create({ pane, previewPane });
+
+  // B7a: handlePageHide(true) + suspendActive() calls lifecycle.suspend() only ONCE
+  const c1 = previewPane.claim("file", { folder: false, path: "guide.md" });
+  const s1 = store.stage({ key: "file:fs:guide.md", tab: "files", kind: "markdown", claim: c1 });
+  let suspendCount = 0;
+  let resumeCount = 0;
+  const e1 = store.commit(s1, {
+    validator: {
+      dependentPaths: new Set(["docs/images/hero.png"]),
+    },
+    paneAttrs: { renderedPath: "guide.md" },
+    lifecycle: {
+      suspend: () => {
+        suspendCount += 1;
+      },
+      resume: () => {
+        resumeCount += 1;
+      },
+    },
+  });
+  store.handlePageHide(true);
+  assert.equal(suspendCount, 1);
+  assert.equal(e1.lifecycleSuspended, true);
+  store.suspendActive("tab-switch");
+  assert.equal(suspendCount, 1, "pagehide + suspendActive must NOT double-suspend");
+
+  // Subsequent resume() clears lifecycleSuspended so future suspend invokes suspend() again
+  const c1Resume = previewPane.claim("file", { folder: false, path: "guide.md" });
+  store.resume("file:fs:guide.md", { claim: c1Resume });
+  assert.equal(resumeCount, 1);
+  assert.equal(e1.lifecycleSuspended, false);
+  store.suspendActive("second-leave");
+  assert.equal(suspendCount, 2);
+
+  // B7b: markFilesDirty checks ancestor directories for dependentPaths without false prefix match
+  e1.validator.revalidateFile = false;
+  e1.validator.rerenderRequired = false;
+  // Sibling prefix must NOT match
+  assert.equal(store.markFilesDirty(["docs/img"]), 0);
+  assert.equal(e1.validator.rerenderRequired, false);
+  // Ancestor directory DOES match
+  assert.equal(store.markFilesDirty(["docs/images"]), 1);
+  assert.equal(e1.validator.revalidateFile, true);
+  assert.equal(e1.validator.rerenderRequired, true);
+  // Top-level ancestor with trailing slash matches
+  e1.validator.revalidateFile = false;
+  e1.validator.rerenderRequired = false;
+  assert.equal(store.markFilesDirty(["docs/"]), 1);
+  assert.equal(e1.validator.rerenderRequired, true);
+  // Root path "" matches
+  e1.validator.revalidateFile = false;
+  e1.validator.rerenderRequired = false;
+  assert.equal(store.markFilesDirty([""]), 1);
+  assert.equal(e1.validator.rerenderRequired, true);
+
+  // C7: measureWeight caches domNodes and avoids full-DOM walks on unchanged static suspend
+  const cStatic = previewPane.claim("file", { folder: false, path: "static.txt" });
+  const sStatic = store.stage({
+    key: "file:fs:static.txt",
+    tab: "files",
+    kind: "text",
+    claim: cStatic,
+  });
+  populateDomNodes(sStatic.host, 12);
+  const tagCallsStatic = [];
+  const origGetByTagStatic = sStatic.host.getElementsByTagName.bind(sStatic.host);
+  sStatic.host.getElementsByTagName = (tag) => {
+    tagCallsStatic.push(tag);
+    return origGetByTagStatic(tag);
+  };
+  const eStatic = store.commit(sStatic, {});
+  assert.equal(eStatic.weight.domNodes, 12);
+  tagCallsStatic.length = 0;
+
+  store.suspendActive("leave-static");
+  assert.deepEqual(
+    tagCallsStatic,
+    [],
+    "unchanged static surface performs 0 getElementsByTagName scans on suspend",
+  );
+
+  // When updateEntryMeta marks weightDirty, DOM is re-measured on next suspend
+  const cStatic2 = previewPane.claim("file", { folder: false, path: "static.txt" });
+  store.resume("file:fs:static.txt", { claim: cStatic2 });
+  populateDomNodes(sStatic.host, 5);
+  store.updateEntryMeta(sStatic.host, { deltaRawPayloadBytes: 64 });
+  tagCallsStatic.length = 0;
+  store.suspendActive("leave-dirty");
+  assert.equal(eStatic.weight.domNodes, 17);
+  assert.ok(tagCallsStatic.includes("*"));
+
+  // Canvas surface scans ONLY "canvas" (not "*" or "img") on suspend and catches zeroCanvas()
+  const cCanvas = previewPane.claim("file", { folder: true, path: "tree" });
+  const sCanvas = store.stage({
+    key: "file:fs:tree",
+    tab: "files",
+    kind: "folder",
+    claim: cCanvas,
+  });
+  const canvas = new FakeElement("canvas");
+  canvas.width = 50;
+  canvas.height = 50;
+  sCanvas.host.appendChild(canvas);
+  const tagCallsCanvas = [];
+  const origGetByTagCanvas = sCanvas.host.getElementsByTagName.bind(sCanvas.host);
+  sCanvas.host.getElementsByTagName = (tag) => {
+    tagCallsCanvas.push(tag);
+    return origGetByTagCanvas(tag);
+  };
+  const eCanvas = store.commit(sCanvas, {
+    lifecycle: {
+      suspend: () => {
+        canvas.width = 0;
+        canvas.height = 0;
+      },
+    },
+  });
+  assert.equal(eCanvas.weight.backingBytes, 50 * 50 * 4);
+  tagCallsCanvas.length = 0;
+  store.suspendActive("leave-canvas");
+  assert.deepEqual(tagCallsCanvas, ["canvas"], "canvas surface scans only canvas on suspend");
+  assert.equal(eCanvas.weight.backingBytes, 0);
+
+  return { ok: true };
+}
+
 function main() {
   const report = {
     helpersAndWeight: testHelpersAndWeight(),
@@ -768,6 +1277,11 @@ function main() {
     twoTierBudgets: testTwoTierBudgetsPinsAndTreemapZeroCanvas(),
     markDirtyDependentPaths: testMarkDirtyDependentPaths(),
     coldBootAndBfcache: testColdBootAutoAdoptAndBfcache(),
+    resumeSameEntryAndThrowRecovery: testResumeSameEntryAndThrowRecovery(),
+    mountUnmanagedAndEvictFile: testMountUnmanagedClearsAllMirroredAttrsAndEvictFile(),
+    resumeScrollOrdering: testResumeScrollOrderingAndSyncOnce(),
+    allowlistStageAndMeta: testRetainableAllowlistStageCurrentAndUpdateMeta(),
+    bfcacheAncestorAndWeightCache: testBfcacheSingleSuspendAncestorDirtyAndWeightCache(),
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

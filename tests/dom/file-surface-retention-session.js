@@ -37,6 +37,7 @@ const SHELL_FUNCTIONS = [
   "boundMapSize",
   "activePreviewRoot",
   "getSurfaceStore",
+  "ensureSavedGitHubDataSubscription",
   "mountUnmanagedPreviewHost",
   "clearSurfacePins",
   "cancelPendingFilePreviewStage",
@@ -149,6 +150,10 @@ function createShell(fetchHandler) {
   const mathRefreshCalls = [];
   const folderSubCalls = [];
   const surfaceActivatedHosts = [];
+  /** @type {Array<() => void>} */
+  const savedGitHubDataListeners = [];
+  /** @type {(() => void) | null} */
+  let resolveAsyncLazyTab = null;
 
   const renderers = {
     markdown: {
@@ -217,6 +222,24 @@ function createShell(fetchHandler) {
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
+        },
+      },
+      asyncLazy: {
+        render(container, ctx) {
+          const key = `folder:asyncLazy:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          return new Promise((resolve) => {
+            resolveAsyncLazyTab = () => {
+              container.textContent = `asyncLazy:${ctx.path}#${renderCounts[key]}`;
+              resolve({
+                preferDetached: true,
+                dependentPaths: new Set(["docs/async-dep.png"]),
+                suspend: () => lifecycleEvents.push(`suspend:${key}`),
+                resume: () => lifecycleEvents.push(`resume:${key}`),
+                dispose: () => lifecycleEvents.push(`dispose:${key}`),
+              });
+            };
+          });
         },
       },
     },
@@ -361,6 +384,12 @@ function createShell(fetchHandler) {
       kpressInitMath(root, opts) {
         mathRefreshCalls.push({ root, force: Boolean(opts?.force) });
       },
+      savedGitHubData: {
+        subscribe(fn) {
+          savedGitHubDataListeners.push(fn);
+          return () => {};
+        },
+      },
     },
     navigationController: {
       current: () => currentRouteTarget,
@@ -438,6 +467,17 @@ function createShell(fetchHandler) {
     mathRefreshCalls,
     folderSubCalls,
     surfaceActivatedHosts,
+    fireSavedGitHubDataReset() {
+      for (const fn of savedGitHubDataListeners) {
+        fn();
+      }
+    },
+    resolvePendingAsyncLazyTab() {
+      const fn = resolveAsyncLazyTab;
+      resolveAsyncLazyTab = null;
+      assert.ok(fn, "expected a pending async lazy tab render");
+      fn();
+    },
     setRouteTarget(target) {
       currentRouteTarget = target;
       location.pathname = sandbox.MetabrowserNavigationRoute.href(target).split(/[?#]/)[0];
@@ -467,6 +507,7 @@ async function runAllScenarios() {
           views: [
             { id: "overview", label: "Overview", default: true },
             { id: "treemap", label: "Treemap" },
+            { id: "asyncLazy", label: "Async Lazy" },
           ],
         }),
     ],
@@ -670,6 +711,189 @@ async function runAllScenarios() {
   assert.notEqual(store.active().host, rootHost1, "fresh root host created by goHome()");
   assert.equal(store.active().activeViewId, "overview", "goHome() resets root to default view");
   assert.ok(lifecycleEvents.includes("dispose:folder:overview:"), "old root surface disposed");
+
+  // 7. B3: selectTab suspends outgoing visible view & resumes already-mounted incoming view;
+  //        view-composition.resume(host) skips hidden (.view-tab-panel-hidden) view containers!
+  lifecycleEvents.length = 0;
+  sandbox.showPreviewTab("", "treemap");
+  await new Promise((r) => setImmediate(r));
+  assert.ok(
+    lifecycleEvents.includes("suspend:folder:overview:"),
+    "B3: switching to treemap suspends outgoing overview handle",
+  );
+  assert.ok(
+    !lifecycleEvents.includes("resume:folder:treemap:"),
+    "B3: first mount of lazy treemap does not double-call resume()",
+  );
+  lifecycleEvents.length = 0;
+  sandbox.showPreviewTab("", "overview");
+  assert.ok(
+    lifecycleEvents.includes("suspend:folder:treemap:"),
+    "B3: switching back to overview suspends outgoing treemap handle",
+  );
+  assert.ok(
+    lifecycleEvents.includes("resume:folder:overview:"),
+    "B3: switching back to already-mounted overview calls incoming resume()",
+  );
+  // Suspend the folder surface and resume it -> ONLY active overview resumes, NOT hidden treemap!
+  lifecycleEvents.length = 0;
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  lifecycleEvents.length = 0;
+  shell.setRouteTarget({ path: "" });
+  await sandbox.selectFile("");
+  assert.ok(
+    lifecycleEvents.includes("resume:folder:overview:"),
+    "B3: resuming surface resumes active overview view",
+  );
+  assert.ok(
+    !lifecycleEvents.includes("resume:folder:treemap:"),
+    "B3: resuming surface skips hidden (.view-tab-panel-hidden) treemap view",
+  );
+
+  // 8. B2: async lazy tab resolving AFTER host suspension immediately calls handle.suspend()!
+  lifecycleEvents.length = 0;
+  sandbox.showPreviewTab("", "asyncLazy");
+  // Navigate away while asyncLazy's render() promise is still pending -> folder host suspends!
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  assert.equal(store.acquire("file:fs:").host.dataset.surfaceState, "suspended");
+  // Now resolve the in-flight asyncLazy render on the suspended host!
+  shell.resolvePendingAsyncLazyTab();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(
+    lifecycleEvents.includes("suspend:folder:asyncLazy:"),
+    "B2: async lazy view resolving after host suspension immediately suspends",
+  );
+
+  // 9. B5: stale/superseded commitFileSurface does NOT destroy an active unmanaged host
+  //        or stop active folder header subscriptions or strip .preview-file-stage!
+  const staleClaim = sandbox.claimPreview("file", { folder: false, path: "src/app.py" });
+  const staleStage = sandbox.MetabrowserViewComposition.beginFileStage({
+    preview,
+    store,
+    path: "src/app.py",
+    kind: "text",
+    claim: staleClaim,
+    activeFiles: sandbox.activeFiles,
+  });
+  // Supersede with an unmanaged Pulls host!
+  const unmanagedClaim = sandbox.claimPreview("pull-request");
+  const unmanagedNode = element(shell.document, "section", { class: "pull-request-list-host" });
+  unmanagedNode.textContent = "Visible Pulls";
+  sandbox.renderPreviewNode(unmanagedNode, unmanagedClaim);
+  const activeUnmanaged = sandbox.activePreviewRoot(preview);
+  let stopFolderCalled = 0;
+  const committedStale = staleStage.commit({
+    store,
+    data: { kind: "text", path: "src/app.py", content: "stale" },
+    etag: '"py-v1"',
+    isCurrent: () => sandbox.isPreviewClaimCurrent(staleClaim),
+    previewPane: sandbox.previewPane,
+    onStopFolderHeader: () => {
+      stopFolderCalled += 1;
+    },
+    onStartFolderHeader: () => {},
+    onAfterCommit: () => {},
+  });
+  assert.equal(committedStale, false, "B5: stale commit returns false");
+  assert.equal(stopFolderCalled, 0, "B5: stale commit does not stop active folder header");
+  assert.equal(
+    sandbox.activePreviewRoot(preview),
+    activeUnmanaged,
+    "B5: stale commit leaves visible unmanaged host untouched",
+  );
+  assert.ok(
+    unmanagedNode.parentElement === activeUnmanaged,
+    "B5: visible unmanaged host content survives stale commit",
+  );
+
+  // 10. B1 & C3: clean resume preserves scrollTop without zeroing & invokes syncPane once!
+  let syncPaneCount = 0;
+  sandbox.shellKeymap = {
+    syncPane() {
+      syncPaneCount += 1;
+    },
+    commitViewTabs() {},
+    committedBar() {
+      return null;
+    },
+  };
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  preview.scrollTop = 275;
+  shell.setRouteTarget({ path: "docs/guide.md" });
+  await sandbox.selectFile("docs/guide.md");
+  preview.scrollTop = 420;
+  syncPaneCount = 0;
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  assert.equal(preview.scrollTop, 275, "B1: clean resume restores incoming scrollTop");
+  assert.equal(
+    store.acquire("file:fs:docs/guide.md").scrollTop,
+    420,
+    "B1: outgoing scrollTop saved before resume without startPreviewAtTop zeroing it",
+  );
+  // 1 call from surface-store resume onSyncPane + 1 from selectFile.finally endPreviewNavigation
+  // (no extra duplicate call inside onBeforeResume's finishRetainedPullPage).
+  assert.equal(syncPaneCount, 2, "C3: no duplicate syncPane call inside tryResumeRetained");
+
+  // 11. A7: savedGitHubData reset marks active folder dirty without blanking it!
+  shell.setRouteTarget({ path: "" });
+  await sandbox.selectFile("");
+  const activeFolderHost = store.active().host;
+  assert.equal(store.active().kind, "folder");
+  shell.fireSavedGitHubDataReset();
+  assert.equal(
+    store.active()?.host,
+    activeFolderHost,
+    "A7: savedGitHubData reset does not blank or dispose the active folder surface",
+  );
+  assert.equal(
+    store.active().validator.rerenderRequired,
+    true,
+    "A7: active folder is marked dirty so next navigation re-renders cleanly",
+  );
+
+  // 12. B8: pre-store commit notifies MetabrowserPageLabels.surfaceActivated!
+  const savedSurfaceStoreGlobal = sandbox.MetabrowserSurfaceStore;
+  sandbox.MetabrowserSurfaceStore = undefined;
+  try {
+    const preStoreStage = sandbox.MetabrowserViewComposition.createStage(preview, {
+      surfaceHost: true,
+      key: "file:fs:prestore.txt",
+    });
+    preStoreStage.dataset.renderedPath = "prestore.txt";
+    const activatedBefore = shell.surfaceActivatedHosts.length;
+    const preStoreCommitted = sandbox.MetabrowserViewComposition.commitFileSurface({
+      preview,
+      stage: preStoreStage,
+      surfaceStage: null,
+      store: null,
+      key: "file:fs:prestore.txt",
+      kind: "text",
+      path: "prestore.txt",
+      claim: sandbox.claimPreview("file", { folder: false, path: "prestore.txt" }),
+      data: { kind: "text", path: "prestore.txt", content: "hi" },
+      etag: null,
+      retainable: true,
+      disposersRef: { current: [] },
+      onStopFolderHeader: () => {},
+      onStartFolderHeader: () => {},
+      onAfterCommit: () => {},
+    });
+    assert.equal(preStoreCommitted, true);
+    assert.equal(
+      shell.surfaceActivatedHosts.length,
+      activatedBefore + 1,
+      "B8: pre-store commit invokes MetabrowserPageLabels.surfaceActivated",
+    );
+    assert.equal(shell.surfaceActivatedHosts.at(-1), "file:fs:prestore.txt");
+    sandbox.MetabrowserViewComposition.disposePendingSurface();
+  } finally {
+    sandbox.MetabrowserSurfaceStore = savedSurfaceStoreGlobal;
+  }
 
   return {
     ok: true,

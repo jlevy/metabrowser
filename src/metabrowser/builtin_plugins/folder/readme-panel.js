@@ -27,15 +27,58 @@ export function createReadmePanel(mb) {
       if (options.signal?.aborted) {
         return undefined;
       }
-      return markdown.mountRendered(
-        container,
-        { ...context, kind: "markdown", path: value.path },
-        // The README is this page's document, so it keeps its table of contents and
-        // its print button as when it is opened as a file, and its fragments are
-        // places on the folder's page: an entry scrolls the Overview rather than
-        // opening the file. The Overview prints its printable panels, the README.
-        { signal: options.signal, pagePath: context.path, printIndicator: true },
+      const rendered = /**
+        @type {{
+          dispose?: () => void,
+          ready?: Promise<void>,
+          suspend?: () => void,
+          resume?: () => void,
+          preferDetached?: boolean,
+          dependentPaths?: Iterable<string>,
+        } | undefined}
+      */ (
+        markdown.mountRendered(
+          container,
+          { ...context, kind: "markdown", path: value.path },
+          // The README is this page's document, so it keeps its table of contents and
+          // its print button as when it is opened as a file, and its fragments are
+          // places on the folder's page: an entry scrolls the Overview rather than
+          // opening the file. The Overview prints its printable panels, the README.
+          { signal: options.signal, pagePath: context.path, printIndicator: true },
+        )
       );
+      /** @type {Set<string>} */
+      const dependentPaths = new Set();
+      if (typeof value.path === "string" && value.path) {
+        dependentPaths.add(value.path.endsWith("/") ? value.path.slice(0, -1) : value.path);
+      }
+      const syncDeps = () => {
+        if (rendered?.dependentPaths) {
+          for (const dep of rendered.dependentPaths) {
+            if (typeof dep === "string" && dep) {
+              dependentPaths.add(dep);
+            }
+          }
+        }
+      };
+      syncDeps();
+      const ready = Promise.resolve(rendered?.ready).then(() => {
+        syncDeps();
+      });
+      return Object.freeze({
+        ready,
+        dependentPaths,
+        preferDetached: true,
+        suspend() {
+          rendered?.suspend?.();
+        },
+        resume() {
+          rendered?.resume?.();
+        },
+        dispose() {
+          rendered?.dispose?.();
+        },
+      });
     },
   });
 }

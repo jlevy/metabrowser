@@ -792,6 +792,14 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
   };
   /** @type {((() => void) & {suspend?: () => void, resume?: () => void}) | null} */
   let disposeToc = null;
+  /** @type {number | null} */
+  let resumeTocFrame = null;
+  const cancelResumeTocFrame = () => {
+    if (resumeTocFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(resumeTocFrame);
+    }
+    resumeTocFrame = null;
+  };
   /** @type {(() => void) | null} */
   let disposeLinks = null;
   /** @type {((() => void) & {suspend?: () => void, resume?: () => void}) | null} */
@@ -808,6 +816,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
       return;
     }
     suspended = true;
+    cancelResumeTocFrame();
     releasePrintTheme.suspend();
     disposePrintIndicator?.suspend?.();
     if (tocKind === "inert") {
@@ -833,7 +842,19 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
     if (tocKind === "inert") {
       disposeToc?.resume?.();
     } else if (tocKind === "kpress" && !disposeToc) {
-      disposeToc = mb.kpressInitToc(container, kpressTocConfig(container));
+      cancelResumeTocFrame();
+      const initKpressToc = () => {
+        resumeTocFrame = null;
+        if (disposed || suspended || tocKind !== "kpress" || disposeToc) {
+          return;
+        }
+        disposeToc = mb.kpressInitToc(container, kpressTocConfig(container));
+      };
+      if (typeof requestAnimationFrame === "function") {
+        resumeTocFrame = requestAnimationFrame(initKpressToc);
+      } else {
+        initKpressToc();
+      }
     }
     delete containerRecord[DIAGRAMS_SUSPENDED];
     if (diagrams?.resume) {
@@ -849,6 +870,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
     disposed = true;
     suspended = false;
     tocKind = "none";
+    cancelResumeTocFrame();
     delete containerRecord[DIAGRAMS_SUSPENDED];
     releasePrintTheme();
     options.signal?.removeEventListener("abort", abort);

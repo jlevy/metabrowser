@@ -469,19 +469,7 @@ function resolveTheme(mode) {
 }
 
 function getStoredThemeMode() {
-  // The cookie is the only store; it has been since before the first
-  // release, so there is no prior localStorage value to carry forward.
   return normalizeThemeMode(readPrefCookie(THEME_MODE_KEY) || "system");
-}
-
-function themeModeIcon(mode) {
-  if (mode === "light") {
-    return ICONS.sun || "";
-  }
-  if (mode === "dark") {
-    return ICONS.moon || "";
-  }
-  return ICONS.monitor || "";
 }
 
 // Reading-font preference: "serif" keeps KPress's vendored PT Serif; "sans"
@@ -495,10 +483,6 @@ function normalizeProseFont(font) {
 
 function getStoredProseFont() {
   return normalizeProseFont(readPrefCookie(PROSE_FONT_KEY));
-}
-
-function proseFontIcon(font) {
-  return font === "sans" ? ICONS.sans || "" : ICONS.serif || "";
 }
 
 // Reading width, in characters. Drives --doc-max-chars on <html>; styles.css
@@ -575,62 +559,36 @@ function initSettingsControl() {
   applyProseFont(getStoredProseFont(), false);
   applyDocMaxChars(getStoredDocMaxChars(), false);
 
+  /** @type {Window & { __metabrowserSettingsBridge?: unknown, __metabrowserPositionSettingsMenu?: () => void }} */ (
+    window
+  ).__metabrowserSettingsBridge = {
+    applyThemeMode,
+    applyProseFont,
+    applyDocMaxChars,
+    getStoredDocMaxChars,
+    DOC_MAX_CHARS_DEFAULT,
+    ICONS,
+    markChooserSegments,
+    normalizeThemeMode,
+    normalizeProseFont,
+  };
+
   const wrap = document.getElementById("settings-control");
   const btn = document.getElementById("settings-btn");
   const menu = document.getElementById("settings-menu");
   if (wrap && btn && menu) {
     btn.innerHTML = ICONS.gear || "";
-
-    const wireChooser = (attr, key, icon, apply) => {
-      for (const seg of queryHtmlAll(`[${attr}]`, menu)) {
-        seg.innerHTML = icon(seg.dataset[key]);
-        seg.addEventListener("click", () => apply(seg.dataset[key], true));
-      }
-    };
-    wireChooser("data-theme-choice", "themeChoice", themeModeIcon, applyThemeMode);
-    wireChooser("data-font-choice", "fontChoice", proseFontIcon, applyProseFont);
-
-    var charsInput = /** @type {HTMLInputElement | null} */ (
-      document.getElementById("doc-max-chars-input")
-    );
-    if (charsInput) {
-      charsInput.value = String(getStoredDocMaxChars());
-      charsInput.addEventListener("input", (event) => {
-        var field = event.currentTarget;
-        if (field instanceof HTMLInputElement && field.value !== "") {
-          applyDocMaxChars(field.value, true);
-        }
-      });
-      charsInput.addEventListener("change", (event) => {
-        var field = event.currentTarget;
-        if (field instanceof HTMLInputElement) {
-          applyDocMaxChars(field.value === "" ? DOC_MAX_CHARS_DEFAULT : field.value, true);
-        }
-      });
-    }
-
-    var positionMenu = () => {
-      if (menu.hidden) {
-        return;
-      }
-      var r = btn.getBoundingClientRect();
-      var vw = window.innerWidth || 1024;
-      var w = menu.offsetWidth || 190;
-      menu.style.top = `${Math.round(r.bottom + 4)}px`;
-      menu.style.left = `${Math.round(Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8)))}px`;
-    };
-    var isOpen = () => wrap.getAttribute("aria-expanded") === "true";
-    var setOpen = (open) => {
+    const isOpen = () => wrap.getAttribute("aria-expanded") === "true";
+    const setOpen = (open) => {
       wrap.setAttribute("aria-expanded", open ? "true" : "false");
       menu.hidden = !open;
       if (open) {
-        positionMenu();
-        window.addEventListener("resize", positionMenu);
-      } else {
-        window.removeEventListener("resize", positionMenu);
+        /** @type {Window & { __metabrowserPositionSettingsMenu?: () => void }} */ (
+          window
+        ).__metabrowserPositionSettingsMenu?.();
       }
     };
-    var dismissal = window.metabrowser.menus?.dismissible({
+    const dismissal = window.metabrowser.menus?.dismissible({
       name: "settings-menu",
       trigger: btn,
       inside: (node) => wrap.contains(node) || menu.contains(node),
@@ -642,38 +600,15 @@ function initSettingsControl() {
       setOpen(!isOpen());
       dismissal?.[isOpen() ? "opened" : "closed"]();
     });
-    btn.addEventListener("keydown", (event) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
-      if (event.key === "Tab" && !event.shiftKey && isOpen()) {
-        event.preventDefault();
-        var first = menu.querySelector("a,button,select,input");
-        if (first instanceof HTMLElement) {
-          first.focus();
-        }
-      }
-    });
-
-    markChooserSegments(
-      "#settings-menu [data-theme-choice]",
-      "themeChoice",
-      normalizeThemeMode(document.documentElement.getAttribute("data-theme-mode") || "system"),
-    );
-    markChooserSegments(
-      "#settings-menu [data-font-choice]",
-      "fontChoice",
-      normalizeProseFont(document.documentElement.getAttribute("data-prose-font")),
-    );
   }
 
   if (window.matchMedia) {
     var media = window.matchMedia("(prefers-color-scheme: dark)");
     var onChange = () => {
-      var mode = normalizeThemeMode(
-        document.documentElement.getAttribute("data-theme-mode") || "system",
-      );
-      if (mode === "system") {
+      if (
+        normalizeThemeMode(document.documentElement.getAttribute("data-theme-mode") || "system") ===
+        "system"
+      ) {
         applyThemeMode("system", false);
       }
     };
@@ -684,9 +619,6 @@ function initSettingsControl() {
     }
   }
 
-  // Enable the crossfade only after first paint (already in the correct theme
-  // from the head boot script), so initial load never animates — only user
-  // switches do. Double rAF guarantees we're past that first frame.
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -1644,99 +1576,31 @@ async function fetchReopenedFolders(sections, owns) {
   }
 }
 
-/**
- * Refresh the sections on screen in place, after files changed: each kept section's tree
- * is rebuilt with the folders the reader had open put back from the answer and from cached
- * subtrees (tree-filter-model.js, graftOpenedFolders; fetchReopenedFolders filled the
- * cache first), its count updated, new sections added in order and emptied ones removed,
- * and the scroll position and the focused row kept, all in one frame.
- *
- * @param {MetabrowserPublicTreeSection[]} sections
- * @param {string} truncationHtml
- */
+/** @param {MetabrowserPublicTreeSection[]} sections @param {string} truncationHtml */
 function refreshGroupedSections(sections, truncationHtml) {
-  var panel = document.getElementById("tab-files");
-  if (!panel) {
+  const refresh = /** @type {Window & { __metabrowserRefreshGroupedSections?: Function }} */ (
+    window
+  ).__metabrowserRefreshGroupedSections;
+  if (typeof refresh !== "function") {
+    renderGroupedSections(sections, truncationHtml);
     return;
   }
-  var scroller = document.getElementById("tree-content");
-  var scrollTop = scroller ? scroller.scrollTop : 0;
-  var focused = /** @type {HTMLElement | null} */ (document.activeElement);
-  var focusedId = focused?.closest?.("#tab-files .tree-section") ? focused.dataset.treeId : "";
-  var opened = openedSectionFolders();
-  treeKeyboard?.prepareForMutation();
-  var mounted = new Map(
-    Array.from(panel.querySelectorAll(":scope > .tree-section")).map((element) => [
-      /** @type {HTMLElement} */ (element).dataset.treeGroup || "",
-      /** @type {HTMLElement} */ (element),
-    ]),
-  );
-  /** @type {HTMLElement | null} */
-  var previous = null;
-  for (const section of sections) {
-    var graft = treeFilterModel.graftOpenedFolders(
-      section.tree,
-      opened.get(section.key) || [],
-      (path) => subtreeCache.get(subtreeCacheKey(path, section.key)),
-    );
-    var element = mounted.get(section.key);
-    mounted.delete(section.key);
-    if (element) {
-      var heading = element.querySelector(":scope > .tree-section-heading");
-      if (heading) {
-        heading.innerHTML = treeSectionHeadingHtml(section);
-      }
-      var tree = element.querySelector(':scope > [role="tree"]');
-      var template = document.createElement("template");
-      template.innerHTML = treeSectionTreeHtml(section, graft.tree, new Set(graft.expanded));
-      if (tree) {
-        tree.replaceWith(template.content);
-      } else {
-        element.append(template.content);
-      }
-    } else {
-      var added = document.createElement("template");
-      added.innerHTML = treeSectionHtml(section, graft.tree, new Set(graft.expanded));
-      element = /** @type {HTMLElement} */ (added.content.firstElementChild);
-      if (previous) {
-        previous.after(element);
-      } else {
-        var lead = panel.querySelector(":scope > .tree-section");
-        if (lead) {
-          lead.before(element);
-        } else {
-          panel.append(element);
-        }
-      }
-    }
-    previous = element;
-  }
-  for (const gone of mounted.values()) {
-    gone.remove();
-  }
-  panel.querySelector(":scope > .recent-empty")?.remove();
-  if (sections.length === 0) {
-    panel.insertAdjacentHTML(
-      "beforeend",
-      '<div class="recent-empty">No files match the filters.</div>',
-    );
-  }
-  panel.querySelector(":scope > .tree-truncation-note")?.remove();
-  if (truncationHtml) {
-    panel.insertAdjacentHTML("afterbegin", truncationHtml);
-  }
-  if (scroller) {
-    scroller.scrollTop = scrollTop;
-  }
-  if (focusedId) {
-    queryHtml(`#tab-files [data-tree-id="${escapePathForSelector(focusedId)}"]`)?.focus({
-      preventScroll: true,
-    });
-  }
-  applyTreeFilters();
-  reconcilePendingTallyDiagnostics();
-  synchronizeTreeNow();
-  scheduleSubtreePrefetch();
+  refresh(sections, truncationHtml, {
+    openedSectionFolders,
+    prepareForMutation: () => treeKeyboard?.prepareForMutation(),
+    graftOpenedFolders: treeFilterModel.graftOpenedFolders,
+    getSubtree: (p, key) => subtreeCache.get(subtreeCacheKey(p, key)),
+    treeSectionHeadingHtml,
+    treeSectionTreeHtml,
+    treeSectionHtml,
+    escapePathForSelector,
+    afterRefresh: () => {
+      applyTreeFilters();
+      reconcilePendingTallyDiagnostics();
+      synchronizeTreeNow();
+      scheduleSubtreePrefetch();
+    },
+  });
 }
 
 /** The folders open in each section now. */
@@ -3640,10 +3504,41 @@ var hoverPrefetchController = null;
 var hoverPrefetchPromise = null;
 var hoverPrefetchInFlight = 0;
 
+function hasCleanRetainedFile(path) {
+  const rt = window.MetabrowserSurfaceStore;
+  if (!rt || !path || activeFiles.has(path) || fileNeedsRevalidate.has(path)) {
+    return false;
+  }
+  const e = getSurfaceStore()?.acquire(rt.fileSurfaceKey(path));
+  return Boolean(
+    e &&
+      !e.validator.revalidateFile &&
+      !e.validator.rerenderRequired &&
+      e.validator.sourceScope === rt.fileSurfaceScope() &&
+      e.validator.trustMode === rt.currentTrustMode() &&
+      (fileCache.has(path)
+        ? e.validator.etag === (fileETags.get(path) ?? null)
+        : e.kind === "folder"),
+  );
+}
+
 async function settleHoverPrefetchForSelection(path) {
   clearTimeout(hoverPrefetchTimer);
   hoverPrefetchTimer = null;
-  if (hoverPrefetchPath !== path) {
+  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
+  const e =
+    rt && path && !activeFiles.has(path) && !fileNeedsRevalidate.has(path)
+      ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path))
+      : null;
+  const clean = Boolean(
+    e &&
+      !e.validator?.revalidateFile &&
+      !e.validator?.rerenderRequired &&
+      (fileCache.has(path)
+        ? e.validator.etag === (fileETags.get(path) ?? null)
+        : e.kind === "folder"),
+  );
+  if (clean || hoverPrefetchPath !== path) {
     abortHoverPrefetch();
     return;
   }
@@ -3660,6 +3555,11 @@ async function settleHoverPrefetchForSelection(path) {
 function shouldPrefetchFile(item) {
   var path = item.dataset.path;
   if (!path || fileCache.has(path) || activeFiles.has(path)) {
+    return false;
+  }
+  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
+  const retained = rt?.shell?.()?.acquire?.(rt.fileSurfaceKey(path));
+  if (retained && !retained.validator?.revalidateFile && !retained.validator?.rerenderRequired) {
     return false;
   }
   if (+(item.dataset.tipSize || 0) > FILE_PREFETCH_MAX_BYTES) {
@@ -3711,6 +3611,17 @@ function warmMarkdownHoverRender(path, data, controller) {
 
 function startHoverPrefetch(path) {
   if (!path || activeFiles.has(path) || path === currentPath) {
+    return;
+  }
+  const rt = typeof window !== "undefined" ? window.MetabrowserSurfaceStore : null;
+  const e =
+    rt && !fileNeedsRevalidate.has(path) ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path)) : null;
+  if (
+    e &&
+    !e.validator?.revalidateFile &&
+    !e.validator?.rerenderRequired &&
+    (fileCache.has(path) ? e.validator.etag === (fileETags.get(path) ?? null) : e.kind === "folder")
+  ) {
     return;
   }
   var cached = fileCache.get(path);
@@ -3779,7 +3690,13 @@ treePane.addEventListener(
     var target = eventTargetElement(e);
     var item = /** @type {HTMLElement | null} */ (target?.closest(".tree-item.tree-file"));
     var path = item?.dataset.path;
-    if (!item || !path || path === currentPath || activeFiles.has(path)) {
+    if (
+      !item ||
+      !path ||
+      path === currentPath ||
+      activeFiles.has(path) ||
+      hasCleanRetainedFile(path)
+    ) {
       return;
     }
     var cached = fileCache.get(path);
@@ -4298,138 +4215,43 @@ var indexProgressEtag = null;
 var indexProgressErrored = false;
 var pendingTallyDiagnosticSequence = 0;
 
-function compactTallyEntry(entry) {
-  if (!entry) {
-    return null;
-  }
-  return {
-    type: entry.type || null,
-    total_files: entry.total_files === undefined ? null : entry.total_files,
-    total_size: entry.total_size === undefined ? null : entry.total_size,
-    size: entry.size === undefined ? null : entry.size,
-    mtime: entry.mtime === undefined ? null : entry.mtime,
-    mtime_ns: entry.mtime_ns === undefined ? null : entry.mtime_ns,
-    newest_mtime_ns: entry.newest_mtime_ns === undefined ? null : entry.newest_mtime_ns,
-    empty: entry.empty === undefined ? null : entry.empty,
-    gitignored: !!entry.gitignored,
-  };
-}
-
-function cachedTallyEntries(paths) {
-  var wanted = new Set(paths);
-  var found = new Map();
-  var stack = _lastTreeRender?.tree ? Array.from(_lastTreeRender.tree) : [];
-  while (stack.length > 0 && wanted.size > 0) {
-    var node = stack.pop();
-    if (!node) {
-      continue;
-    }
-    if (wanted.has(node.path)) {
-      found.set(node.path, compactTallyEntry(node));
-      wanted.delete(node.path);
-    }
-    if (Array.isArray(node.children)) {
-      for (var i = 0; i < node.children.length; i++) {
-        stack.push(node.children[i]);
-      }
-    }
-  }
-  return found;
-}
-
 function collectPendingTallyDiagnostic(context) {
-  var cells = Array.from(queryHtmlAll("#tab-files .tally-pending"));
-  var fieldCounts = { age: 0, count: 0, other: 0, size: 0 };
-  var rowsByPath = new Map();
-  var visibleCells = 0;
-  var withoutPath = 0;
-  for (var i = 0; i < cells.length; i++) {
-    var cell = cells[i];
-    if (cell.classList.contains("size")) {
-      fieldCounts.size += 1;
-    } else if (cell.classList.contains("count")) {
-      fieldCounts.count += 1;
-    } else if (cell.classList.contains("tally-pending-narrow")) {
-      fieldCounts.age += 1;
-    } else {
-      fieldCounts.other += 1;
-    }
-    var row = /** @type {HTMLElement | null} */ (cell.closest(".tree-item"));
-    var hidden = !!row?.classList.contains("tree-item-filter-hidden");
-    if (!hidden) {
-      visibleCells += 1;
-    }
-    if (!row?.dataset.path) {
-      withoutPath += 1;
-      continue;
-    }
-    var path = row.dataset.path;
-    if (!rowsByPath.has(path)) {
-      rowsByPath.set(path, {
-        path,
-        hidden,
-        row_type: row.classList.contains("tree-folder")
-          ? "dir"
-          : row.classList.contains("tree-symlink")
-            ? "symlink"
-            : "file",
-        dom: {
-          tip_files: row.dataset.tipFiles ?? null,
-          tip_mtime: row.dataset.tipMtime ?? null,
-          tip_size: row.dataset.tipSize ?? null,
-        },
-      });
-    }
+  const diagnosticId = `pending-tally-${Date.now()}-${++pendingTallyDiagnosticSequence}`;
+  const collect =
+    /** @type {Window & { __metabrowserCollectPendingTallyDiagnostic?: Function }} */ (window)
+      .__metabrowserCollectPendingTallyDiagnostic;
+  if (typeof collect !== "function") {
+    return {
+      diagnostic_id: diagnosticId,
+      kind: "pending-folder-tallies",
+      elapsed_ms: context.elapsedMs,
+    };
   }
-
-  var allPaths = Array.from(rowsByPath.keys());
-  var sampledPaths = allPaths.slice(0, PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT);
-  var cachedEntries = cachedTallyEntries(sampledPaths);
-  var samples = sampledPaths.map((path) => {
-    var sample = rowsByPath.get(path);
-    sample.file_store = compactTallyEntry(fileStore?.get?.(path));
-    sample.cached_tree = cachedEntries.get(path) || null;
-    return sample;
-  });
-  var filter = filterState?.get ? filterState.get() : null;
-  var readyState = inventoryEventSource?.readyState;
-  return {
-    diagnostic_id: `pending-tally-${Date.now()}-${++pendingTallyDiagnosticSequence}`,
-    kind: "pending-folder-tallies",
-    captured_at: new Date().toISOString(),
-    elapsed_ms: context.elapsedMs,
-    episode: context.episode,
-    current_path: currentPath,
+  return collect(context, {
+    diagnosticId,
+    sampleLimit: PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT,
+    lastTreeRender: _lastTreeRender,
+    fileStore,
+    currentPath,
     source: filesPanelUsesRecentSource() ? "recent" : "tree",
-    filter: filter,
-    pending: {
-      cells: cells.length,
-      visible_cells: visibleCells,
-      paths: allPaths.length,
-      without_path: withoutPath,
-      fields: fieldCounts,
-      sample: samples,
-      sample_truncated: allPaths.length > samples.length,
-    },
-    cached_tree: {
-      root_nodes: _lastTreeRender?.tree?.length || 0,
-      tally_cache_status: _lastTreeRender?.tallyCacheStatus || null,
-    },
+    filter: filterState?.get?.() ?? null,
     progress: {
       in_flight: indexProgressInFlight,
       polling: indexProgressTimer !== null,
       completion_refresh_in_flight: indexProgressCompletionRefreshInFlight,
       last_rendered: indexProgressLastRendered,
     },
-    event_stream: {
-      ready_state: typeof readyState === "number" ? readyState : null,
+    eventStream: {
+      ready_state:
+        typeof inventoryEventSource?.readyState === "number"
+          ? inventoryEventSource.readyState
+          : null,
       consecutive_errors: _esConsecutiveErrors,
       reconnect_scheduled: _esReconnectTimer !== null,
       reconnect_backoff_ms: _esBackoffMs,
       file_store_entries: fileStore?.size || 0,
     },
-    document_visibility: document.visibilityState || null,
-  };
+  });
 }
 
 async function refreshAfterPendingTallyDiagnostic(serverDiagnostic) {
@@ -4719,7 +4541,35 @@ function getSurfaceStore() {
     onActivated: (e) => window.MetabrowserPageLabels?.surfaceActivated?.(e.host),
     onSyncPane: () => shellKeymap?.syncPane(),
   });
+  if (typeof ensureSavedGitHubDataSubscription === "function") {
+    ensureSavedGitHubDataSubscription();
+  }
   return surfaceStore;
+}
+
+// A7: Register savedGitHubData reset handling outside loadViewComposition() so direct
+// entry on /pulls or /issues never misses it, and never blank an active folder surface.
+function ensureSavedGitHubDataSubscription() {
+  if (savedGitHubDataSubscribed || !window.metabrowser?.savedGitHubData?.subscribe) {
+    return;
+  }
+  savedGitHubDataSubscribed = true;
+  window.metabrowser.savedGitHubData.subscribe(() => {
+    const store = getSurfaceStore();
+    if (!store) {
+      return;
+    }
+    const active = store.active();
+    store.evict(
+      (entry) =>
+        entry !== active &&
+        (entry.tab === "pulls" || entry.tab === "issues" || entry.kind === "folder"),
+    );
+    store.markDirty(
+      (entry) => entry.kind === "folder" || entry.tab === "pulls" || entry.tab === "issues",
+      { revalidateFile: true, rerenderRequired: true },
+    );
+  });
 }
 
 /** @param {HTMLElement} preview @param {HTMLElement | string} content @param {string} [reason] */
@@ -5133,15 +4983,23 @@ function shellKeymapShell() {
   });
 }
 
-/** Finalize the retired page only after a new owner's content has been installed. */
-function finishRetainedPullPage() {
+/**
+ * Finalize the retired page only after a new owner's content has been installed.
+ *
+ * @param {{ resetScroll?: boolean, syncPane?: boolean }} [options]
+ */
+function finishRetainedPullPage(options) {
   const dispose = retainedPullPageDispose;
   retainedPullPageDispose = null;
   dispose?.();
-  startPreviewAtTop();
-  // Every install of new main-pane content ends here, so the keys that act on it follow:
-  // the view tab letters of the bar now committed, or none, and the header's Up and Copy.
-  shellKeymap?.syncPane();
+  if (options?.resetScroll !== false) {
+    startPreviewAtTop();
+  }
+  if (options?.syncPane !== false) {
+    // Every install of new main-pane content ends here, so the keys that act on it follow:
+    // the view tab letters of the bar now committed, or none, and the header's Up and Copy.
+    shellKeymap?.syncPane();
+  }
 }
 
 /**
@@ -6499,31 +6357,16 @@ function resetTextChunkGrowth() {
   textChunkNextBytes = TEXT_PREVIEW_CHUNK_BYTES;
 }
 
-/**
- * A path can leave and return while an earlier chunk request is pending. The
- * preview claim distinguishes that ABA sequence, and the cache identity keeps
- * a background replacement from accepting a chunk based on its predecessor.
- */
 function textChunkRequestOwnsPreview(path, previewClaim, cached) {
-  const sourceAppend = window.MetabrowserSourceAppend;
-  if (sourceAppend) {
-    return sourceAppend.requestOwnsPreview({
+  return Boolean(
+    window.MetabrowserViewComposition?.textChunkRequestOwnsPreview?.({
       cached,
       cachedForPath: fileCache.get(path),
       claim: previewClaim,
       currentPath,
       isClaimCurrent: isPreviewClaimCurrent,
       path,
-    });
-  }
-  // The only pre-module path is a failed lazy asset load. Preserve the same
-  // owned error behavior even though the production transaction could not
-  // initialize.
-  return (
-    currentPath === path &&
-    previewClaim !== null &&
-    isPreviewClaimCurrent(previewClaim) &&
-    fileCache.get(path) === cached
+    }),
   );
 }
 
@@ -6548,13 +6391,9 @@ function commitTextChunkCache(path, previewClaim, cached, nextCached, requested)
 }
 
 function showTextChunkLoadError() {
-  var warning = document.querySelector(".metabrowser-source-truncation-warning");
-  if (!warning) {
-    return;
-  }
-  warning.setAttribute("role", "alert");
-  warning.innerHTML =
-    "<strong>Could not load more content.</strong> Select Load more to try again.";
+  window.MetabrowserViewComposition?.showTextChunkLoadError?.(
+    "<strong>Could not load more content.</strong> Select Load more to try again.",
+  );
 }
 
 // The partial-content notice's Load more, registered by name with the SDK below.
@@ -6612,9 +6451,7 @@ async function loadMoreCurrentText() {
     const nextCached = sourceAppend.nextCacheValue(cached, chunk);
     const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
     if (sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")) {
-      // The append skipped the plugin's render, so the banner it emitted still
-      // reports the byte counts from the previous chunk. Sync it rather than
-      // leaving a "content truncated" notice over a fully loaded file.
+      // Sync the truncation banner/footer in place since the plugin render was skipped.
       sourceAppend.syncTruncationWarning(
         previewRoot,
         window.metabrowser?.renderTextTruncationWarning?.(nextCached) || "",
@@ -6625,9 +6462,9 @@ async function loadMoreCurrentText() {
       );
       window.MetabrowserSourceLineAnchors?.refresh(previewRoot, nextCached);
       commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
+      window.MetabrowserViewComposition?.recordChunkGrowth?.(previewRoot, chunk.content);
     } else {
-      // The render replaces the whole file view; it keeps the tab the reader is on,
-      // such as a Markdown file's Source tab that Load more is filling.
+      // Fallback full render keeps the active tab (e.g., Markdown Source).
       var activeView = document.getElementById("preview-pane")?.dataset.activeView;
       await renderFile(nextCached, activeView || undefined, previewClaim, {
         isCurrent: () => textChunkRequestOwnsPreview(path, previewClaim, cached),
@@ -6776,32 +6613,36 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
         /** @param {"clean" | "304"} mode */
         const tryResumeRetained = (mode) =>
           Boolean(
-            store?.resumeFile(retainedEntry, {
-              mode,
-              preview,
-              claim: previewClaim,
-              refreshMounted,
-              active: activeFiles.has(path),
-              needsRevalidate,
-              cached: Boolean(cached),
-              etag: fileETags.get(path) ?? null,
-              preferredViewId,
-              hasFragment: Boolean(
-                navigationController.current()?.fragment || window.location.hash,
-              ),
-              isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
-              onBeforeResume: () => {
-                if (loadingIndicatorTimer) {
-                  clearTimeout(loadingIndicatorTimer);
-                  loadingIndicatorTimer = null;
-                }
-                navigationController.canonicalizePath(path, retainedEntry?.kind === "folder");
-                finishRetainedPullPage();
-                preview.dataset.scrollAddress = window.location.pathname;
-              },
-              showTab: (tabId) => showPreviewTab(path, tabId),
-              onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
-            }),
+            retainedEntry &&
+              window.MetabrowserViewComposition?.resumeRetainedFile({
+                store,
+                entry: retainedEntry,
+                mode,
+                preview,
+                path,
+                claim: previewClaim,
+                refreshMounted,
+                active: activeFiles.has(path),
+                needsRevalidate,
+                cached,
+                etag: fileETags.get(path) ?? null,
+                preferredViewId,
+                hasFragment: Boolean(
+                  navigationController.current()?.fragment || window.location.hash,
+                ),
+                isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
+                onClearLoadingTimer: () => {
+                  if (loadingIndicatorTimer) {
+                    clearTimeout(loadingIndicatorTimer);
+                    loadingIndicatorTimer = null;
+                  }
+                },
+                onCanonicalizePath: (p, isFolder) =>
+                  navigationController.canonicalizePath(p, isFolder),
+                onFinishRetainedPullPage: (opts) => finishRetainedPullPage(opts),
+                showTab: (tabId) => showPreviewTab(path, tabId),
+                onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
+              }),
           );
         if (retainedEntry && tryResumeRetained("clean")) {
           return openedFileOutcome(
@@ -7069,35 +6910,17 @@ function stopFolderHeaderSubscription() {
 
 function startFolderHeaderSubscription(path) {
   stopFolderHeaderSubscription();
-  var folderContext = window.metabrowser?.folderContext;
-  if (!folderContext) {
-    return;
-  }
-  activeFolderHeaderSubscription = folderContext.subscribe(path, (data) => {
-    if (currentPath !== path || data?.kind !== "folder") {
-      return;
-    }
-    var summaryEl =
-      activePreviewRoot(document.getElementById("preview-pane"))?.querySelector(
-        ".folder-header-summary",
-      ) ?? null;
-    if (summaryEl) {
-      var dir = data.dir && typeof data.dir === "object" ? data.dir : null;
-      summaryEl.innerHTML = dir ? viewHeaderBuilders().folderHeaderSummaryHtml(dir) : "";
-    }
-  });
+  activeFolderHeaderSubscription =
+    window.MetabrowserViewComposition?.subscribeFolderHeader?.({
+      path,
+      getCurrentPath: () => currentPath,
+      activePreviewRoot,
+      getBuilders: viewHeaderBuilders,
+    }) ?? null;
 }
 
 // The partial-content notice's Load more runs the shell's text loader by name.
 window.MetabrowserPluginHost?.registerLoadMoreAction?.("loadMoreCurrentText", loadMoreCurrentText);
-
-document.addEventListener("metabrowser:view-print-state", () => {
-  var preview = document.getElementById("preview-pane");
-  var root = activePreviewRoot(preview);
-  if (root && preview?.dataset.activeView) {
-    window.MetabrowserViewComposition.setActiveView(root, preview.dataset.activeView);
-  }
-});
 
 /** @type {Readonly<MetabrowserViewHeaderBuilders> | null} */
 var viewHeader = null;
@@ -7151,13 +6974,8 @@ async function loadViewComposition() {
     throw new Error("Metabrowser view compositor is unavailable");
   }
   composition.setOnTabSelected(() => shellKeymap?.syncPane());
-  if (!savedGitHubDataSubscribed && window.metabrowser?.savedGitHubData?.subscribe) {
-    savedGitHubDataSubscribed = true;
-    window.metabrowser.savedGitHubData.subscribe(() => {
-      getSurfaceStore()?.evict(
-        (entry) => entry.tab === "pulls" || entry.tab === "issues" || entry.kind === "folder",
-      );
-    });
+  if (typeof ensureSavedGitHubDataSubscription === "function") {
+    ensureSavedGitHubDataSubscription();
   }
   return Object.freeze({ composition });
 }
@@ -7203,63 +7021,26 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       if (!renderIsCurrent()) {
         return false;
       }
-      const compositionKind = data.kind || data.type || "unknown";
       const preview = document.getElementById("preview-pane");
       if (!preview) {
         return false;
       }
       const path = data.path || "";
-      const ctx = {
-        path: data.path,
-        kind: compositionKind,
-        ext: data.ext,
-        size: data.size,
-        frontmatter: data.frontmatter || {},
-        body: typeof data.content === "string" ? data.content : data.body || "",
-        raw: data,
-        fetchPluginData: window.metabrowser ? window.metabrowser.fetchPluginData : null,
-      };
-      var composition = await viewComposition.composition.prepare({
-        kind: compositionKind,
-        views: Array.isArray(data.views) ? data.views : [],
+      const prepared = await viewComposition.composition.prepareFileRender({
+        data,
+        preview,
         preferredViewId: takeAwaitedPreviewView(path) ?? preferredViewId,
-        ensureKindAssets(kind) {
-          return _perf.measureAsync(
-            "fileNavigation:assets",
-            () => window.metabrowser.ensureKindAssets(kind),
-            { kind: kind },
-          );
-        },
-        getRegisteredView(kind, viewId) {
-          return window.metabrowser.getRegisteredView(kind, viewId);
-        },
-        isCurrent() {
-          return renderIsCurrent();
-        },
+        refreshMounted: Boolean(options.refreshMounted),
+        store: getSurfaceStore(),
+        activePreviewRoot,
+        measureAsync: (name, fn, meta) => _perf.measureAsync(name, fn, meta),
+        isCurrent: renderIsCurrent,
+        onCommit: options.onCommit,
       });
-      if (composition.status === "cancelled") {
-        return false;
+      if (prepared.status !== "ready") {
+        return prepared.status === "refreshed";
       }
-      const activeHost = activePreviewRoot(preview);
-      const refreshingFolder =
-        options.refreshMounted &&
-        compositionKind === "folder" &&
-        activeHost &&
-        (activeHost.dataset.renderedPath ?? preview.dataset.renderedPath) === data.path;
-      if (refreshingFolder) {
-        const outcome = await viewComposition.composition.tryRefreshFolder({
-          host: activeHost,
-          views: composition.views,
-          ctx,
-          data,
-          isCurrent: renderIsCurrent,
-          store: getSurfaceStore(),
-          onCommit: options.onCommit,
-        });
-        if (outcome !== "rebuild") {
-          return outcome === "refreshed";
-        }
-      }
+      const { kind: compositionKind, ctx, composition, refreshingFolder } = prepared;
       /** @type {{current: MetabrowserPublicRenderContext}} */
       const viewContext = { current: ctx };
       const staged = viewComposition.composition.beginFileStage({
@@ -7276,29 +7057,17 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       cancelPendingFilePreviewStage();
       pendingFilePreviewStageCleanup = cleanupStage;
       try {
-        // The view header: a folder's or a file's, one structure (view-header.js).
-        let html = "";
-        if (data.kind === "folder") {
-          const folderData =
-            /** @type {Parameters<Window["metabrowser"]["folderContext"]["seed"]>[1]} */ (data);
-          html = viewHeaderBuilders().renderFolderHeader(folderData);
-          window.metabrowser?.folderContext?.seed(data.path, folderData);
-        } else {
-          html = viewHeaderBuilders().renderFileHeader(
-            /** @type {MetabrowserViewHeaderFile} */ (data),
-          );
-        }
-
-        // Keep a surviving active tab when rereading a mounted folder.
-        const initialActiveView =
-          (refreshingFolder
-            ? composition.views.find(({ view }) => view.id === preview.dataset.activeView)?.view
-            : undefined) ?? composition.initialView;
-        html += viewComposition.composition.renderTabs(
-          composition.views,
-          initialActiveView?.id,
-          esc,
-        );
+        const header = viewComposition.composition.buildFileHeader({
+          data,
+          composition,
+          refreshingFolder: Boolean(refreshingFolder),
+          activePreviewView: preview.dataset.activeView,
+          builders: viewHeaderBuilders(),
+        });
+        const initialActiveView = header.initialActiveView;
+        let html =
+          header.html +
+          viewComposition.composition.renderTabs(composition.views, initialActiveView?.id, esc);
         if (composition.views.length === 0) {
           html += viewComposition.composition.emptyViewsHtml(data, formatSize, previewErrorHtml);
         }
@@ -7375,6 +7144,8 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
             store: getSurfaceStore(),
             data,
             etag: fileETags.get(path) ?? null,
+            isCurrent: renderIsCurrent,
+            previewPane,
             onStopFolderHeader: stopFolderHeaderSubscription,
             onStartFolderHeader: startFolderHeaderSubscription,
             onAfterCommit: () => {
@@ -7695,7 +7466,11 @@ function appendLiveEvents(path, batch) {
 }
 
 function flagRunEndedBadge(clean) {
-  var root = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+  var preview = document.getElementById("preview-pane");
+  var root =
+    preview?.querySelector?.(':scope > .preview-surface-host[data-surface-state="active"]') ||
+    preview ||
+    document;
   var badge = root.querySelector(".file-header-badge.badge-live");
   if (badge) {
     if (clean === false) {
@@ -7934,14 +7709,15 @@ function invalidateFilePreviews(ops) {
     }
   }
   if (changed.size > 0) {
-    window.MetabrowserSurfaceStore?.shell()?.markFilesDirty(changed);
-  }
-  if (changed.size > 0 && typeof CustomEvent === "function") {
-    window.dispatchEvent(
-      new CustomEvent("metabrowser:file-cache-cleared", {
-        detail: { paths: Array.from(changed) },
-      }),
-    );
+    if (typeof CustomEvent === "function") {
+      window.dispatchEvent(
+        new CustomEvent("metabrowser:file-cache-cleared", {
+          detail: { paths: Array.from(changed) },
+        }),
+      );
+    } else {
+      window.MetabrowserSurfaceStore?.shell()?.markFilesDirty(changed);
+    }
   }
 }
 
@@ -10310,7 +10086,10 @@ if (typeof window !== "undefined") {
     selectFile: selectFile,
   });
 
+  ensureSavedGitHubDataSubscription();
+
   function enhanceCurrentFileAfterOptionalAsset() {
+    ensureSavedGitHubDataSubscription();
     scheduleHighlightCode(activePreviewRoot(document.getElementById("preview-pane")) ?? document);
   }
 

@@ -567,6 +567,240 @@
   window.addEventListener("pageshow", restore);
   window.addEventListener("hashchange", handleHashChange);
   window.addEventListener("metabrowser:navigation-fragment", addressChanged);
+
+  /** @param {Record<string, any> | null | undefined} entry */
+  function compactTallyEntry(entry) {
+    if (!entry) {
+      return null;
+    }
+    return {
+      type: entry.type || null,
+      total_files: entry.total_files === undefined ? null : entry.total_files,
+      total_size: entry.total_size === undefined ? null : entry.total_size,
+      size: entry.size === undefined ? null : entry.size,
+      mtime: entry.mtime === undefined ? null : entry.mtime,
+      mtime_ns: entry.mtime_ns === undefined ? null : entry.mtime_ns,
+      newest_mtime_ns: entry.newest_mtime_ns === undefined ? null : entry.newest_mtime_ns,
+      empty: entry.empty === undefined ? null : entry.empty,
+      gitignored: !!entry.gitignored,
+    };
+  }
+
+  /** @param {string[]} paths @param {Array<Record<string, any>> | null | undefined} tree */
+  function cachedTallyEntries(paths, tree) {
+    const wanted = new Set(paths);
+    /** @type {Map<string, ReturnType<typeof compactTallyEntry>>} */
+    const found = new Map();
+    const stack = Array.isArray(tree) ? Array.from(tree) : [];
+    while (stack.length > 0 && wanted.size > 0) {
+      const node = stack.pop();
+      if (!node) {
+        continue;
+      }
+      if (wanted.has(node.path)) {
+        found.set(node.path, compactTallyEntry(node));
+        wanted.delete(node.path);
+      }
+      if (Array.isArray(node.children)) {
+        for (let i = 0; i < node.children.length; i += 1) {
+          stack.push(node.children[i]);
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Collect pending folder-tally watchdog diagnostics. Lives in the deferred
+   * `shell-tools` bundle rather than startup `app.js` because the watchdog only
+   * fires after `PENDING_TALLY_DIAGNOSTIC_DELAY_MS` (seconds after first paint).
+   *
+   * @param {{ elapsedMs: number, episode: number }} context
+   * @param {Record<string, any>} env
+   */
+  function collectPendingTallyDiagnostic(context, env) {
+    const cells = Array.from(document.querySelectorAll("#tab-files .tally-pending"));
+    const fieldCounts = { age: 0, count: 0, other: 0, size: 0 };
+    /** @type {Map<string, Record<string, any>>} */
+    const rowsByPath = new Map();
+    let visibleCells = 0;
+    let withoutPath = 0;
+    for (let i = 0; i < cells.length; i += 1) {
+      const cell = cells[i];
+      if (cell.classList.contains("size")) {
+        fieldCounts.size += 1;
+      } else if (cell.classList.contains("count")) {
+        fieldCounts.count += 1;
+      } else if (cell.classList.contains("tally-pending-narrow")) {
+        fieldCounts.age += 1;
+      } else {
+        fieldCounts.other += 1;
+      }
+      const row = /** @type {HTMLElement | null} */ (cell.closest(".tree-item"));
+      const hidden = !!row?.classList.contains("tree-item-filter-hidden");
+      if (!hidden) {
+        visibleCells += 1;
+      }
+      if (!row?.dataset.path) {
+        withoutPath += 1;
+        continue;
+      }
+      const rowPath = row.dataset.path;
+      if (!rowsByPath.has(rowPath)) {
+        rowsByPath.set(rowPath, {
+          path: rowPath,
+          hidden,
+          row_type: row.classList.contains("tree-folder")
+            ? "dir"
+            : row.classList.contains("tree-symlink")
+              ? "symlink"
+              : "file",
+          dom: {
+            tip_files: row.dataset.tipFiles ?? null,
+            tip_mtime: row.dataset.tipMtime ?? null,
+            tip_size: row.dataset.tipSize ?? null,
+          },
+        });
+      }
+    }
+    const allPaths = Array.from(rowsByPath.keys());
+    const sampledPaths = allPaths.slice(0, env.sampleLimit || 20);
+    const cachedEntries = cachedTallyEntries(sampledPaths, env.lastTreeRender?.tree);
+    const samples = sampledPaths.map((samplePath) => {
+      const sample = /** @type {Record<string, any>} */ (rowsByPath.get(samplePath));
+      sample.file_store = compactTallyEntry(env.fileStore?.get?.(samplePath));
+      sample.cached_tree = cachedEntries.get(samplePath) || null;
+      return sample;
+    });
+    return {
+      diagnostic_id: env.diagnosticId,
+      kind: "pending-folder-tallies",
+      captured_at: new Date().toISOString(),
+      elapsed_ms: context.elapsedMs,
+      episode: context.episode,
+      current_path: env.currentPath,
+      source: env.source,
+      filter: env.filter,
+      pending: {
+        cells: cells.length,
+        visible_cells: visibleCells,
+        paths: allPaths.length,
+        without_path: withoutPath,
+        fields: fieldCounts,
+        sample: samples,
+        sample_truncated: allPaths.length > samples.length,
+      },
+      cached_tree: {
+        root_nodes: env.lastTreeRender?.tree?.length || 0,
+        tally_cache_status: env.lastTreeRender?.tallyCacheStatus || null,
+      },
+      progress: env.progress,
+      event_stream: env.eventStream,
+      document_visibility: document.visibilityState || null,
+    };
+  }
+
+  /**
+   * Refresh grouped tree sections in place on live updates. Lives in the deferred
+   * `shell-tools` bundle rather than startup `app.js` because live section refreshes
+   * never run at first paint.
+   *
+   * @param {Array<Record<string, any>>} sections
+   * @param {string} truncationHtml
+   * @param {Record<string, any>} deps
+   */
+  function refreshGroupedSectionsInPlace(sections, truncationHtml, deps) {
+    const panel = document.getElementById("tab-files");
+    if (!panel) {
+      return;
+    }
+    const scroller = document.getElementById("tree-content");
+    const scrollTop = scroller ? scroller.scrollTop : 0;
+    const focused = /** @type {HTMLElement | null} */ (document.activeElement);
+    const focusedId = focused?.closest?.("#tab-files .tree-section") ? focused.dataset.treeId : "";
+    const opened = deps.openedSectionFolders();
+    deps.prepareForMutation();
+    const mounted = new Map(
+      Array.from(panel.querySelectorAll(":scope > .tree-section")).map((el) => [
+        /** @type {HTMLElement} */ (el).dataset.treeGroup || "",
+        /** @type {HTMLElement} */ (el),
+      ]),
+    );
+    /** @type {HTMLElement | null} */
+    let previous = null;
+    for (const section of sections) {
+      const graft = deps.graftOpenedFolders(
+        section.tree,
+        opened.get(section.key) || [],
+        (/** @type {string} */ p) => deps.getSubtree(p, section.key),
+      );
+      let el = mounted.get(section.key);
+      mounted.delete(section.key);
+      if (el) {
+        const heading = el.querySelector(":scope > .tree-section-heading");
+        if (heading) {
+          heading.innerHTML = deps.treeSectionHeadingHtml(section);
+        }
+        const tree = el.querySelector(':scope > [role="tree"]');
+        const template = document.createElement("template");
+        template.innerHTML = deps.treeSectionTreeHtml(section, graft.tree, new Set(graft.expanded));
+        if (tree) {
+          tree.replaceWith(template.content);
+        } else {
+          el.append(template.content);
+        }
+      } else {
+        const added = document.createElement("template");
+        added.innerHTML = deps.treeSectionHtml(section, graft.tree, new Set(graft.expanded));
+        el = /** @type {HTMLElement} */ (added.content.firstElementChild);
+        if (previous) {
+          previous.after(el);
+        } else {
+          const lead = panel.querySelector(":scope > .tree-section");
+          if (lead) {
+            lead.before(el);
+          } else {
+            panel.append(el);
+          }
+        }
+      }
+      previous = el;
+    }
+    for (const gone of mounted.values()) {
+      gone.remove();
+    }
+    panel.querySelector(":scope > .recent-empty")?.remove();
+    if (sections.length === 0) {
+      panel.insertAdjacentHTML(
+        "beforeend",
+        '<div class="recent-empty">No files match the filters.</div>',
+      );
+    }
+    panel.querySelector(":scope > .tree-truncation-note")?.remove();
+    if (truncationHtml) {
+      panel.insertAdjacentHTML("afterbegin", truncationHtml);
+    }
+    if (scroller) {
+      scroller.scrollTop = scrollTop;
+    }
+    if (focusedId) {
+      /** @type {HTMLElement | null} */ (
+        document.querySelector(
+          `#tab-files [data-tree-id="${deps.escapePathForSelector(focusedId)}"]`,
+        )
+      )?.focus({ preventScroll: true });
+    }
+    deps.afterRefresh();
+  }
+
+  /** @type {Window & {
+    __metabrowserCollectPendingTallyDiagnostic?: typeof collectPendingTallyDiagnostic;
+    __metabrowserRefreshGroupedSections?: typeof refreshGroupedSectionsInPlace;
+  }} */ (window).__metabrowserCollectPendingTallyDiagnostic = collectPendingTallyDiagnostic;
+  /** @type {Window & {
+    __metabrowserRefreshGroupedSections?: typeof refreshGroupedSectionsInPlace;
+  }} */ (window).__metabrowserRefreshGroupedSections = refreshGroupedSectionsInPlace;
+
   window.MetabrowserPageLabels = Object.freeze({
     addressChanged,
     prepareHistoryTransition,

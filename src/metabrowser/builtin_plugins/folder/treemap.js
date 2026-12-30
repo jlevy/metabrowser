@@ -96,6 +96,10 @@ export function registerTreemap(mb, palette, rollupControls) {
     let refreshFailed = false;
     let disposed = false;
     let suspended = false;
+    let needsRedrawOnResume = false;
+    let resumeFrame = 0;
+    /** @type {TreemapState | null} */
+    let suspendedState = null;
     const parent = parentNavigation(ctx.path || "", mb.sourceKind());
     const parentControlHtml = parent
       ? '<div class="tm-parent-nav-row">' +
@@ -306,6 +310,10 @@ export function registerTreemap(mb, palette, rollupControls) {
       if (disposed || !viewport) {
         return;
       }
+      if (suspended) {
+        needsRedrawOnResume = true;
+        return;
+      }
       status.textContent =
         statusHtml(envelope) ||
         (refreshFailed && state.includeIgnored && !envelopeHasIgnored
@@ -355,6 +363,13 @@ export function registerTreemap(mb, palette, rollupControls) {
     const unsubscribeControls = rollupControls.subscribe((next) => {
       const metricChanged = next.metric !== state.metric;
       const populationChanged = next.includeIgnored !== state.includeIgnored;
+      if (suspended) {
+        state = next;
+        if (metricChanged || populationChanged) {
+          needsRedrawOnResume = true;
+        }
+        return;
+      }
       if (metricChanged) {
         totalsView.updateMetric(next.metric);
       }
@@ -468,7 +483,7 @@ export function registerTreemap(mb, palette, rollupControls) {
       }
     }
     const unsubscribeActive = mb.viewState.subscribeActive(container, (active) => {
-      if (!active) {
+      if (!active || suspended) {
         return;
       }
       const reread = rereadOnReveal;
@@ -482,6 +497,9 @@ export function registerTreemap(mb, palette, rollupControls) {
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
+            if (suspended || resumeFrame) {
+              return;
+            }
             // The container can resize without a window resize (pane
             // drag wraps the toolbar or breadcrumb above, moving this
             // viewport's top edge) — re-measure before laying out.
@@ -516,6 +534,10 @@ export function registerTreemap(mb, palette, rollupControls) {
     // then relayouts off the height change (directly where there is
     // no ResizeObserver, e.g. the vm harness).
     function onWindowResize() {
+      if (suspended) {
+        needsRedrawOnResume = true;
+        return;
+      }
       sizeViewport();
       if (!resizeObserver) {
         relayout();
@@ -531,16 +553,25 @@ export function registerTreemap(mb, palette, rollupControls) {
       }
     }
 
+    function cancelResumeFrame() {
+      if (resumeFrame && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(resumeFrame);
+      }
+      resumeFrame = 0;
+    }
+
     function suspend() {
       if (disposed || suspended) {
         return;
       }
       suspended = true;
+      suspendedState = { ...state };
+      cancelResumeFrame();
       window.removeEventListener("resize", onWindowResize);
       if (resizeObserver) {
         resizeObserver.disconnect();
       }
-      map.releaseHover();
+      map.suspend();
       mb.tooltip.hide(container);
       zeroViewportCanvases();
     }
@@ -550,6 +581,17 @@ export function registerTreemap(mb, palette, rollupControls) {
         return;
       }
       suspended = false;
+      const priorState = suspendedState ?? state;
+      suspendedState = null;
+      const metricChanged = state.metric !== priorState.metric;
+      const populationChanged = state.includeIgnored !== priorState.includeIgnored;
+      if (metricChanged) {
+        totalsView.updateMetric(state.metric);
+      }
+      if (metricChanged || populationChanged) {
+        updateTotalsComposition();
+        updateLegend();
+      }
       window.addEventListener("resize", onWindowResize);
       if (resizeObserver) {
         resizeObserver.observe(viewport);
@@ -558,8 +600,26 @@ export function registerTreemap(mb, palette, rollupControls) {
           resizeObserver.observe(legendRow);
         }
       }
-      renderedGeometry = null;
-      relayout();
+      const mapNeedsRedraw = map.resume({ redraw: false });
+      const shouldRedraw =
+        needsRedrawOnResume || mapNeedsRedraw || metricChanged || populationChanged;
+      needsRedrawOnResume = false;
+      const runResumePass = () => {
+        resumeFrame = 0;
+        if (disposed || suspended) {
+          return;
+        }
+        renderedGeometry = null;
+        relayout();
+      };
+      if (shouldRedraw) {
+        cancelResumeFrame();
+        if (typeof window.requestAnimationFrame === "function") {
+          resumeFrame = window.requestAnimationFrame(runResumePass);
+        } else {
+          runResumePass();
+        }
+      }
       if (isVisible()) {
         if (state.includeIgnored !== watchedIgnored) {
           syncTreeWatch();
@@ -576,6 +636,7 @@ export function registerTreemap(mb, palette, rollupControls) {
       }
       disposed = true;
       suspended = false;
+      cancelResumeFrame();
       watch.dispose();
       unsubscribeActive();
       unsubscribeControls();
