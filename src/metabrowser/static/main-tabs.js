@@ -1192,124 +1192,6 @@
     });
   }
 
-  /** @type {WeakMap<HTMLElement, { toggle: () => void }>} */
-  const mountedRootDetails = new WeakMap();
-
-  /**
-   * Mount the root-details info popover (non-eager shell-tools helper, 0 startup bytes).
-   *
-   * @param {{
-   *   details: HTMLElement,
-   *   trigger: HTMLElement,
-   *   icons: Record<string, string>,
-   *   hideTooltipWithin: (el: Element) => void,
-   *   externalLinkMenuItems: (url: string, opts: { onCopyResult: (result: string) => void }) => HTMLElement[],
-   * }} opts
-   * @returns {{ toggle: () => void } | null}
-   */
-  function mountRootDetails(opts) {
-    const existing = mountedRootDetails.get(opts.details);
-    if (existing) {
-      return existing;
-    }
-    const { details, trigger, icons, hideTooltipWithin, externalLinkMenuItems } = opts;
-    const panel = /** @type {HTMLElement | null} */ (document.querySelector("#root-details-panel"));
-    const status = /** @type {HTMLElement | null} */ (
-      details.querySelector(".root-details-status")
-    );
-    if (!panel || !status) {
-      return null;
-    }
-    const actions = details.querySelector(".root-details-actions");
-    const revision = details.querySelector(".git-commit-revision[data-revision]");
-    const tips = [document.getElementById("header-root-kind"), trigger].map((element) => ({
-      element,
-      text: element?.dataset.tipText,
-    }));
-    /** @param {boolean} open */
-    const setOpen = async (open) => {
-      if (open === !panel.hidden) {
-        return;
-      }
-      panel.hidden = !open;
-      trigger.ariaExpanded = String(open);
-      for (const { element, text } of tips) {
-        if (element && text) {
-          if (open) {
-            delete element.dataset.tipText;
-            hideTooltipWithin(element);
-          } else {
-            element.dataset.tipText = text;
-          }
-        }
-      }
-      const url = details.dataset.repositoryUrl;
-      if (!open) {
-        status.textContent = "";
-        return;
-      }
-      if (
-        !(url && actions && !actions.childElementCount) &&
-        !revision?.hasAttribute("data-revision")
-      ) {
-        return;
-      }
-      try {
-        await window.MetabrowserAssets?.ensureAsset("sdk-views");
-        if (panel.hidden) {
-          return;
-        }
-        const commit = revision?.getAttribute("data-revision");
-        if (revision && commit) {
-          const copy = document.createElement("button");
-          copy.className = "icon-btn icon-btn-reveal git-commit-revision-copy";
-          copy.type = "button";
-          copy.dataset.mbCopy = "text";
-          copy.dataset.mbCopyText = commit;
-          copy.dataset.mbCopyLabel = copy.dataset.tipText = "Copy revision";
-          copy.setAttribute("aria-label", "Copy revision");
-          copy.innerHTML = icons.copy ?? "";
-          window.metabrowser.ownDelegate(copy);
-          revision.append(copy);
-          revision.removeAttribute("data-revision");
-        }
-        if (!url || !actions || actions.childElementCount) {
-          return;
-        }
-        const items = externalLinkMenuItems(url, {
-          onCopyResult: (result) => {
-            status.textContent = result === "copied" ? "Link copied" : "Copy failed";
-          },
-        });
-        for (const item of items) {
-          item.removeAttribute("role");
-          item.removeAttribute("tabindex");
-          item.setAttribute("aria-describedby", "root-repository-url");
-        }
-        actions.append(...items);
-        actions.removeAttribute("hidden");
-      } catch (error) {
-        console.warn("Could not load repository link actions", error);
-        status.textContent = "Repository link actions are unavailable.";
-      }
-    };
-    const dismissal = window.metabrowser.menus?.dismissible({
-      name: "root-details-panel",
-      trigger,
-      inside: (node) => panel.contains(node),
-      isOpen: () => !panel.hidden,
-      close: () => void setOpen(false),
-    });
-    const toggle = () => {
-      void setOpen(Boolean(panel.hidden));
-      dismissal?.[panel.hidden ? "closed" : "opened"]();
-    };
-    trigger.addEventListener("click", toggle);
-    const handle = { toggle };
-    mountedRootDetails.set(details, handle);
-    return handle;
-  }
-
   /**
    * Check whether *path* has a clean retained surface in `MetabrowserSurfaceStore`
    * (non-eager shell-tools helper, 0 startup bytes).
@@ -1416,70 +1298,6 @@
     }
   }
 
-  /** @type {WeakSet<HTMLElement>} */
-  const mountedSettingsMenus = new WeakSet();
-
-  /**
-   * Wire the settings gear menu popover (non-eager shell-tools helper, 0 startup bytes).
-   *
-   * @param {boolean} [openImmediately]
-   */
-  function mountSettingsMenu(openImmediately = false) {
-    const wrap = document.getElementById("settings-control");
-    const btn = document.getElementById("settings-btn");
-    const menu = document.getElementById("settings-menu");
-    if (!wrap || !btn || !menu) {
-      return;
-    }
-    if (mountedSettingsMenus.has(wrap)) {
-      if (openImmediately) {
-        btn.click();
-      }
-      return;
-    }
-    mountedSettingsMenus.add(wrap);
-    const isOpen = () => wrap.getAttribute("aria-expanded") === "true";
-    /** @param {boolean} open */
-    const setOpen = (open) => {
-      wrap.setAttribute("aria-expanded", open ? "true" : "false");
-      menu.hidden = !open;
-      if (open) {
-        /** @type {any} */ (window).__metabrowserPositionSettingsMenu?.();
-      }
-    };
-    const dismissal = window.metabrowser.menus?.dismissible({
-      name: "settings-menu",
-      trigger: btn,
-      inside: (node) => wrap.contains(node) || menu.contains(node),
-      isOpen,
-      close: () => setOpen(false),
-    });
-    const toggle = () => {
-      if (isOpen()) {
-        setOpen(false);
-        dismissal?.closed();
-        return;
-      }
-      // E1: Always trigger ensureAsset("settings-menu") so sibling assets
-      // (remote-images.js, diff-settings.js) load even when shell-tools
-      // already loaded fontset-switch.js.
-      const load = window.MetabrowserAssets?.ensureAsset("settings-menu");
-      const openMenu = () => {
-        setOpen(true);
-        dismissal?.opened();
-      };
-      if (/** @type {any} */ (window).__metabrowserSettingsMenuWired || !load) {
-        openMenu();
-      } else {
-        void Promise.resolve(load).then(openMenu, openMenu);
-      }
-    };
-    btn.addEventListener("click", toggle);
-    if (openImmediately) {
-      toggle();
-    }
-  }
-
   /**
    * Create the shell's issue-page host (non-eager shell-tools helper, 0 startup bytes).
    *
@@ -1525,7 +1343,6 @@
    * }} opts
    */
   async function finishShellToolsInit(opts) {
-    mountSettingsMenu(false);
     window.MetabrowserPullsNav?.init().catch((error) => {
       console.error("metabrowser pulls tab: init failed", error);
     });
@@ -1649,16 +1466,15 @@
    *
    * @param {(event: MouseEvent) => void} onEarlyClick
    * @param {() => void} closeFilterMenu
+   * @param {() => void} [closeRootDetails]
    */
-  function mountNavCollapse(onEarlyClick, closeFilterMenu) {
+  function mountNavCollapse(onEarlyClick, closeFilterMenu, closeRootDetails) {
     return (
       window.MetabrowserNavCollapse?.mountShell?.({
         onEarlyClick,
         onHide: () => {
           closeFilterMenu();
-          /** @type {HTMLElement | null} */ (
-            document.querySelector(".root-details-trigger[aria-expanded=true]")
-          )?.click();
+          closeRootDetails?.();
           window.MetabrowserSourceRefSelector?.mounted()?.close();
         },
       }) ?? null
@@ -1678,11 +1494,9 @@
       collectPendingTallyDiagnostic,
       wireTreePointerPrefetch,
       openQuickSearchIssue,
-      mountRootDetails,
       hasCleanRetainedFile,
       isFilesTreeCleanHome,
       selectPreviewTabWithWarmup,
-      mountSettingsMenu,
       createIssuePageHost,
       finishShellToolsInit,
       prefetchPendingSubtrees,

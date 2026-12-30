@@ -579,23 +579,52 @@ function initSettingsControl() {
     normalizeProseFont,
   };
 
+  const wrap = document.getElementById("settings-control");
   const btn = document.getElementById("settings-btn");
-  if (btn) {
+  const menu = document.getElementById("settings-menu");
+  if (wrap && btn && menu) {
     btn.innerHTML = ICONS.gear || "";
-    btn.addEventListener(
-      "click",
-      () => {
-        const tabs = /** @type {any} */ (window.MetabrowserMainTabs);
-        if (tabs?.mountSettingsMenu) {
-          tabs.mountSettingsMenu(true);
-          return;
-        }
-        void window.MetabrowserAssets?.ensureAsset("shell-tools").then(() =>
-          /** @type {any} */ (window.MetabrowserMainTabs)?.mountSettingsMenu?.(true),
-        );
-      },
-      { once: true },
-    );
+    const isOpen = () => wrap.getAttribute("aria-expanded") === "true";
+    const setOpen = (open) => {
+      wrap.setAttribute("aria-expanded", open ? "true" : "false");
+      menu.hidden = !open;
+      if (open) {
+        /** @type {Window & { __metabrowserPositionSettingsMenu?: () => void }} */ (
+          window
+        ).__metabrowserPositionSettingsMenu?.();
+      }
+    };
+    const dismissal = window.metabrowser.menus?.dismissible({
+      name: "settings-menu",
+      trigger: btn,
+      inside: (node) => wrap.contains(node) || menu.contains(node),
+      isOpen,
+      close: () => setOpen(false),
+    });
+    btn.addEventListener("click", () => {
+      if (isOpen()) {
+        setOpen(false);
+        dismissal?.closed();
+        return;
+      }
+      // E1: Always trigger ensureAsset("settings-menu") so sibling assets
+      // (remote-images.js, diff-settings.js) load even when shell-tools
+      // already loaded fontset-switch.js.
+      const load = window.MetabrowserAssets?.ensureAsset("settings-menu");
+      const openMenu = () => {
+        setOpen(true);
+        dismissal?.opened();
+      };
+      if (
+        /** @type {Window & { __metabrowserSettingsMenuWired?: boolean }} */ (window)
+          .__metabrowserSettingsMenuWired ||
+        !load
+      ) {
+        openMenu();
+      } else {
+        void Promise.resolve(load).then(openMenu, openMenu);
+      }
+    });
   }
 
   if (window.matchMedia) {
@@ -1960,7 +1989,9 @@ function updateRootDetailsStats() {
 function initRootDetails() {
   const details = document.getElementById("root-details");
   const trigger = details?.querySelector("button");
-  if (!details || !trigger) {
+  const panel = /** @type {HTMLElement | null} */ (document.querySelector("#root-details-panel"));
+  const status = details?.querySelector(".root-details-status");
+  if (!details || !trigger || !panel || !status) {
     return;
   }
   trigger.innerHTML = `<span aria-hidden="true">${ICONS.info ?? ""}</span>`;
@@ -1969,28 +2000,90 @@ function initRootDetails() {
   if (location && mirrorLocation) {
     location.textContent = mirrorLocation;
   }
-  const mountDetails = () =>
-    /** @type {any} */ (window.MetabrowserMainTabs)?.mountRootDetails?.({
-      details,
-      trigger,
-      icons: ICONS,
-      hideTooltipWithin,
-      externalLinkMenuItems: (url, opts) => window.metabrowser.externalLinkMenuItems(url, opts),
-    });
-  trigger.addEventListener(
-    "click",
-    () => {
-      const mounted = mountDetails();
-      if (mounted) {
-        mounted.toggle();
+  const actions = details.querySelector(".root-details-actions");
+  const revision = details.querySelector(".git-commit-revision[data-revision]");
+  const tips = [document.getElementById("header-root-kind"), trigger].map((element) => ({
+    element,
+    text: element?.dataset.tipText,
+  }));
+  /** @param {boolean} open */
+  const setOpen = async (open) => {
+    if (open === !panel.hidden) {
+      return;
+    }
+    panel.hidden = !open;
+    trigger.ariaExpanded = String(open);
+    for (const { element, text } of tips) {
+      if (element && text) {
+        if (open) {
+          delete element.dataset.tipText;
+          hideTooltipWithin(element);
+        } else {
+          element.dataset.tipText = text;
+        }
+      }
+    }
+    const url = details.dataset.repositoryUrl;
+    if (!open) {
+      status.textContent = "";
+      return;
+    }
+    if (
+      !(url && actions && !actions.childElementCount) &&
+      !revision?.hasAttribute("data-revision")
+    ) {
+      return;
+    }
+    try {
+      await window.MetabrowserAssets?.ensureAsset("sdk-views");
+      if (panel.hidden) {
         return;
       }
-      void window.MetabrowserAssets?.ensureAsset("shell-tools").then(() =>
-        mountDetails()?.toggle(),
-      );
-    },
-    { once: true },
-  );
+      const commit = revision?.getAttribute("data-revision");
+      if (revision && commit) {
+        const copy = document.createElement("button");
+        copy.className = "icon-btn icon-btn-reveal git-commit-revision-copy";
+        copy.type = "button";
+        copy.dataset.mbCopy = "text";
+        copy.dataset.mbCopyText = commit;
+        copy.dataset.mbCopyLabel = copy.dataset.tipText = "Copy revision";
+        copy.setAttribute("aria-label", "Copy revision");
+        copy.innerHTML = ICONS.copy ?? "";
+        window.metabrowser.ownDelegate(copy);
+        revision.append(copy);
+        revision.removeAttribute("data-revision");
+      }
+      if (!url || !actions || actions.childElementCount) {
+        return;
+      }
+      const items = window.metabrowser.externalLinkMenuItems(url, {
+        onCopyResult: (result) => {
+          status.textContent = result === "copied" ? "Link copied" : "Copy failed";
+        },
+      });
+      for (const item of items) {
+        item.removeAttribute("role");
+        item.removeAttribute("tabindex");
+        item.setAttribute("aria-describedby", "root-repository-url");
+      }
+      actions.append(...items);
+      actions.removeAttribute("hidden");
+    } catch (error) {
+      console.warn("Could not load repository link actions", error);
+      status.textContent = "Repository link actions are unavailable.";
+    }
+  };
+  const dismissal = window.metabrowser.menus?.dismissible({
+    name: "root-details-panel",
+    trigger,
+    inside: (node) => panel.contains(node),
+    isOpen: () => !panel.hidden,
+    close: () => void setOpen(false),
+  });
+  trigger.addEventListener("click", () => {
+    void setOpen(Boolean(panel.hidden));
+    dismissal?.[panel.hidden ? "closed" : "opened"]();
+  });
 }
 
 // Lookup table from "page-more" sentinel id to the deferred slice.
@@ -8870,7 +8963,7 @@ function _createInventoryEventSource() {
     try {
       var data = JSON.parse(e.data);
       const ops = data.ops || [];
-      if (ops.length > 0) {
+      if (ops.length > 0 && typeof invalidateFilesWarmup === "function") {
         invalidateFilesWarmup();
       }
       fileStoreApplyChange(ops);
@@ -10349,6 +10442,11 @@ function startNavCollapse() {
     /** @type {any} */ (window.MetabrowserMainTabs)?.mountNavCollapse?.(
       onEarlyNavCollapseClick,
       closeFilterMenu,
+      () => {
+        /** @type {HTMLElement | null} */ (
+          document.querySelector(".root-details-trigger[aria-expanded=true]")
+        )?.click();
+      },
     ) ?? null;
   return navCollapse;
 }

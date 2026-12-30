@@ -2788,8 +2788,11 @@
    * @returns {Promise<void>}
    */
   async function prefetchRefs(kinds = ["branch", "tag"], signal) {
+    if (mountedSelector?.snapshot?.()?.open === true) {
+      return;
+    }
     for (const kind of kinds) {
-      if (signal?.aborted) {
+      if (signal?.aborted || mountedSelector?.snapshot?.()?.open === true) {
         return;
       }
       if (kind !== "branch" && kind !== "tag") {

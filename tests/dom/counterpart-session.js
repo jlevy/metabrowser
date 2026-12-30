@@ -638,7 +638,7 @@ async function mountSteps() {
   });
   // Mutable negative null counterparts (`untracked`, `not_on_origin`, etc.) must NOT be
   // cached as fresh: a new slot at the same revision revalidates without `{ revalidate: true }`
-  // so `git add` / `git push` immediately surfaces View on GitHub.
+  // so staging or pushing changes immediately surfaces View on GitHub.
   answers.set("/view/notes.txt", { status: 200, body: { counterpart: null, reason: "untracked" } });
   const nullSlot = document.createElement("span");
   nullSlot.className = "view-header-end";
