@@ -3752,6 +3752,7 @@
       return;
     }
     prepareRevision(revision, true);
+    sdk()?.warmup?.pauseForNavigation?.("git-commit-intent");
     void fetchCommitSize(revision);
   }
 
@@ -4862,7 +4863,23 @@
         state.selectedId === revision &&
         lastSelection?.revision === revision &&
         shell()?.isPreviewClaimCurrent(lastSelection.claim);
+      const warmup = sdk()?.warmup;
+      const hoverPauseGen = selectedHere
+        ? undefined
+        : warmup?.pauseForNavigation?.("git-commit-intent");
       const preparation = selectedHere ? null : prepareRevision(revision, true);
+      if (hoverPauseGen !== undefined) {
+        const resumeHover = () => {
+          if (warmup?.generation?.() === hoverPauseGen) {
+            warmup.resumeWhenIdle?.();
+          }
+        };
+        if (preparation) {
+          void preparationSettled(preparation).finally(resumeHover);
+        } else {
+          resumeHover();
+        }
+      }
       // The size is asked beside the detail, so the card shows it when it is in by then; the
       // card is shown once and never redrawn for it, and a later hover has it kept.
       void fetchCommitSize(revision);
@@ -5179,6 +5196,9 @@
     let selectedRowForAnchor = null;
     /** @type {RevisionPreparation | null} */
     let selectedPreparation = null;
+    /** @type {number | undefined} */
+    let warmupPauseGen;
+    const warmup = sdk()?.warmup;
     return measureAsync(
       "gitRevision:selectToReady",
       async () => {
@@ -5306,6 +5326,7 @@
               if (pendingPreviewClaim === previewClaim) {
                 clearPendingState();
               }
+              warmupPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
               cancelActiveWarmup();
               scheduleAdjacentCommitWarmup(revision, historyGeneration);
               return;
@@ -5325,6 +5346,7 @@
         // Preempt background warmup AFTER `prepareRevision` joins any shared in-flight
         // comparison fetch for `revision`, so clicking a commit already being warmed
         // inherits its in-flight fetch while aborting any unrelated background work.
+        warmupPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
         cancelActiveWarmup();
         selectedPreparation = preparation;
         if (!preparation) {
@@ -5407,6 +5429,9 @@
       }
       if (preparationSlot === selectedPreparation && !preparationSlot?.speculative) {
         preparationSlot = null;
+      }
+      if (warmupPauseGen !== undefined && warmup?.generation?.() === warmupPauseGen) {
+        warmup.resumeWhenIdle?.();
       }
     });
   }
@@ -5976,6 +6001,7 @@
     cancelIdleWarmup = null;
     cancelAdjacentWarmup?.();
     cancelAdjacentWarmup = null;
+    sdk()?.warmup?.cancelScope?.("panel:git");
     cancelActiveWarmup();
   }
 
@@ -7182,14 +7208,16 @@
    *
    * @param {string[]} revisions
    * @param {number} generation
+   * @param {AbortSignal | undefined} [externalSignal]
    * @returns {Promise<void>}
    */
-  async function warmCommitsSequentially(revisions, generation) {
+  async function warmCommitsSequentially(revisions, generation, externalSignal) {
     if (
       revisions.length === 0 ||
       !started ||
       generation !== historyGeneration ||
       historyAbortController.signal.aborted ||
+      externalSignal?.aborted ||
       isDocumentHidden()
     ) {
       return;
@@ -7198,7 +7226,16 @@
     const runGen = warmupRunGeneration;
     const controller = typeof AbortController === "undefined" ? null : new AbortController();
     warmupAbortController = controller;
-    const signal = controller?.signal;
+    /** @type {(() => void) | null} */
+    let detachExternalAbort = null;
+    if (controller && externalSignal && typeof externalSignal.addEventListener === "function") {
+      const onExternalAbort = () => controller.abort();
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      detachExternalAbort = () => {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      };
+    }
+    const signal = controller?.signal ?? externalSignal;
     try {
       for (let i = 0; i < revisions.length; i += 1) {
         const revision = revisions[i];
@@ -7208,6 +7245,7 @@
           generation !== historyGeneration ||
           historyAbortController.signal.aborted ||
           signal?.aborted ||
+          externalSignal?.aborted ||
           isDocumentHidden()
         ) {
           return;
@@ -7229,6 +7267,7 @@
           generation !== historyGeneration ||
           historyAbortController.signal.aborted ||
           signal?.aborted ||
+          externalSignal?.aborted ||
           isDocumentHidden()
         ) {
           return;
@@ -7241,10 +7280,62 @@
         }
       }
     } finally {
+      detachExternalAbort?.();
       if (warmupAbortController === controller) {
         warmupAbortController = null;
       }
     }
+  }
+
+  /**
+   * Register a T2 commits warmup batch with the warmup coordinator when available,
+   * falling back to `pluginSdk.whenIdle` in standalone DOM sessions.
+   *
+   * @param {string[]} revisions
+   * @param {number} generation
+   */
+  function scheduleCommitsBatchWarmup(revisions, generation) {
+    if (revisions.length === 0 || isDocumentHidden()) {
+      return;
+    }
+    const pluginSdk = sdk();
+    const warmup = pluginSdk?.warmup;
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelAdjacentWarmup?.();
+      cancelActiveWarmup();
+      cancelAdjacentWarmup = warmup.registerWarmup(
+        "T2",
+        "git:commits-batch",
+        ({ signal }) => {
+          cancelAdjacentWarmup = null;
+          if (
+            !started ||
+            generation !== historyGeneration ||
+            signal.aborted ||
+            isDocumentHidden()
+          ) {
+            return;
+          }
+          return warmCommitsSequentially(revisions, generation, signal);
+        },
+        { scope: "panel:git", timeoutMs: 200 },
+      );
+      return;
+    }
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return;
+    }
+    cancelAdjacentWarmup?.();
+    cancelActiveWarmup();
+    cancelAdjacentWarmup = pluginSdk.whenIdle(
+      () => {
+        cancelAdjacentWarmup = null;
+        if (started && generation === historyGeneration && !isDocumentHidden()) {
+          void warmCommitsSequentially(revisions, generation);
+        }
+      },
+      { timeout: 200 },
+    );
   }
 
   /**
@@ -7255,7 +7346,11 @@
    */
   function scheduleTopCommitsWarmup(generation) {
     const pluginSdk = sdk();
-    if (typeof pluginSdk?.whenIdle !== "function" || isDocumentHidden()) {
+    if (
+      (typeof pluginSdk?.warmup?.registerWarmup !== "function" &&
+        typeof pluginSdk?.whenIdle !== "function") ||
+      isDocumentHidden()
+    ) {
       return;
     }
     const page0 = state.pageCache.peek(0);
@@ -7266,17 +7361,7 @@
     if (candidates.length === 0) {
       return;
     }
-    cancelAdjacentWarmup?.();
-    cancelActiveWarmup();
-    cancelAdjacentWarmup = pluginSdk.whenIdle(
-      () => {
-        cancelAdjacentWarmup = null;
-        if (started && generation === historyGeneration && !isDocumentHidden()) {
-          void warmCommitsSequentially(candidates, generation);
-        }
-      },
-      { timeout: 200 },
-    );
+    scheduleCommitsBatchWarmup(candidates, generation);
   }
 
   /**
@@ -7288,7 +7373,11 @@
    */
   function scheduleAdjacentCommitWarmup(revision, generation) {
     const pluginSdk = sdk();
-    if (typeof pluginSdk?.whenIdle !== "function" || isDocumentHidden()) {
+    if (
+      (typeof pluginSdk?.warmup?.registerWarmup !== "function" &&
+        typeof pluginSdk?.whenIdle !== "function") ||
+      isDocumentHidden()
+    ) {
       return;
     }
     const ordinal = loadedOrdinalOf(revision);
@@ -7320,29 +7409,22 @@
     if (neighbors.length === 0) {
       return;
     }
-    cancelAdjacentWarmup?.();
-    cancelActiveWarmup();
-    cancelAdjacentWarmup = pluginSdk.whenIdle(
-      () => {
-        cancelAdjacentWarmup = null;
-        if (started && generation === historyGeneration && !isDocumentHidden()) {
-          void warmCommitsSequentially(neighbors, generation);
-        }
-      },
-      { timeout: 200 },
-    );
+    scheduleCommitsBatchWarmup(neighbors, generation);
   }
 
   /**
    * Schedule post-paint idle warm-up for Commits history and the newest commits' diffs
    * so clicking Commits after Files settles paints rows and the newest commit immediately.
-   * Uses `metabrowser.whenIdle` (never raw `requestIdleCallback`).
+   * Coordinates under `metabrowser.warmup` (T1 `"git:head-and-log"`) when present, with
+   * `metabrowser.whenIdle` fallback for standalone DOM tests.
    *
    * @param {number} generation
    */
   function scheduleIdleWarmup(generation) {
     const pluginSdk = sdk();
-    if (typeof pluginSdk?.whenIdle !== "function") {
+    const warmup = pluginSdk?.warmup;
+    const hasCoordinator = typeof warmup?.registerWarmup === "function";
+    if (!hasCoordinator && typeof pluginSdk?.whenIdle !== "function") {
       return;
     }
     cancelPendingIdleWarmup();
@@ -7352,7 +7434,8 @@
     /** @type {(() => void) | null} */
     let removeSettledListener = null;
 
-    const run = () => {
+    /** @param {AbortSignal | undefined} [signal] */
+    const run = (signal) => {
       if (!active) {
         return;
       }
@@ -7361,12 +7444,26 @@
       removeSettledListener?.();
       removeSettledListener = null;
       cancelIdleWarmup = null;
-      runIdleWarmup(generation);
+      return runIdleWarmup(generation, signal);
     };
 
     const scheduleWithTimeout = (/** @type {number} */ timeout) => {
       cancelScheduled?.();
-      cancelScheduled = pluginSdk.whenIdle(run, { timeout });
+      if (hasCoordinator && warmup) {
+        cancelScheduled = warmup.registerWarmup(
+          "T1",
+          "git:head-and-log",
+          ({ signal }) => run(signal),
+          { scope: "panel:git", timeoutMs: timeout },
+        );
+      } else if (typeof pluginSdk?.whenIdle === "function") {
+        cancelScheduled = pluginSdk.whenIdle(
+          () => {
+            void run();
+          },
+          { timeout },
+        );
+      }
     };
 
     if (firstViewSettled) {
@@ -7444,12 +7541,15 @@
    * the panel is hidden.
    *
    * @param {number} generation
+   * @param {AbortSignal | undefined} [warmupSignal]
+   * @returns {Promise<void>}
    */
-  function runIdleWarmup(generation) {
+  async function runIdleWarmup(generation, warmupSignal) {
     if (
       !started ||
       generation !== historyGeneration ||
       panelInFront() ||
+      warmupSignal?.aborted ||
       isDocumentHidden() ||
       state.rowCount > 0 ||
       state.loading ||
@@ -7477,7 +7577,7 @@
       void fetchCommitSize(warmedHead);
     }
     const page0Loaded = loadPage(null, 0, { initial: true, background: true });
-    void Promise.all([page0Loaded, helpersReady]).then(([loaded, ready]) => {
+    const renderReady = Promise.all([page0Loaded, helpersReady]).then(([loaded, ready]) => {
       if (!started || generation !== historyGeneration) {
         return;
       }
@@ -7493,34 +7593,49 @@
         renderPanel();
       }
     });
-    void page0Loaded.then(async (loaded) => {
-      if (!loaded || !started || generation !== historyGeneration || isDocumentHidden()) {
-        return;
-      }
-      const page0 = state.pageCache.peek(0);
-      const topIds = (page0?.commits ?? [])
-        .slice(0, IDLE_WARMUP_COMMIT_COUNT)
-        .map((commit) => commit.id)
-        .filter((id) => FULL_COMMIT_ID.test(id));
-      if (topIds.length === 0) {
-        return;
-      }
-      if (topIds[0] !== warmedHead) {
-        topPreparation = prepareRevision(topIds[0], true);
-        trackIdleTopPreparation(topIds[0], topPreparation, generation);
-        void fetchCommitSize(topIds[0]);
-      }
-      if (topPreparation) {
-        await topPreparation.assets.catch(() => {});
-      }
-      if (!started || generation !== historyGeneration || isDocumentHidden()) {
-        return;
-      }
-      const rest = topIds.slice(1);
-      if (rest.length > 0) {
+    const loaded = await page0Loaded;
+    await renderReady;
+    if (
+      !loaded ||
+      !started ||
+      generation !== historyGeneration ||
+      warmupSignal?.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const page0 = state.pageCache.peek(0);
+    const topIds = (page0?.commits ?? [])
+      .slice(0, IDLE_WARMUP_COMMIT_COUNT)
+      .map((commit) => commit.id)
+      .filter((id) => FULL_COMMIT_ID.test(id));
+    if (topIds.length === 0) {
+      return;
+    }
+    if (topIds[0] !== warmedHead) {
+      topPreparation = prepareRevision(topIds[0], true);
+      trackIdleTopPreparation(topIds[0], topPreparation, generation);
+      void fetchCommitSize(topIds[0]);
+    }
+    if (topPreparation) {
+      await topPreparation.assets.catch(() => {});
+    }
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      warmupSignal?.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const rest = topIds.slice(1);
+    if (rest.length > 0) {
+      if (typeof sdk()?.warmup?.registerWarmup === "function") {
+        scheduleCommitsBatchWarmup(rest, generation);
+      } else {
         void warmCommitsSequentially(rest, generation);
       }
-    });
+    }
   }
 
   /**
