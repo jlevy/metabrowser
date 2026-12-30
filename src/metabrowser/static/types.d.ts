@@ -7204,6 +7204,57 @@ declare global {
 
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
+    /** Stamped optional syntax script URLs published by the shell's prefetch chain. */
+    METABROWSER_OPTIONAL_SCRIPT_ASSETS?: Array<{ src: string; requires?: string }>;
+    /** Shared off-main-thread Highlight.js worker client (`static/plugin-sdk-views.js`). */
+    MetabrowserSyntaxWorker?: {
+      readonly MIN_BYTES: number;
+      readonly TIMEOUT_MS: number;
+      isAvailable(): boolean;
+      shouldUseWorker(source: string, inputBytes?: number): boolean;
+      highlightTokens(
+        source: string,
+        language: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; lines: MetabrowserSyntaxTokenLines }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      highlightHtml(
+        source: string,
+        classNames: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; html: string; language: string }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      createClient(options?: {
+        workerUrl?: string;
+        scriptUrls?: ReadonlyArray<string>;
+        WorkerConstructor?: typeof Worker;
+        timeoutMs?: number;
+      }): {
+        isAvailable(): boolean;
+        failed(): boolean;
+        dispose(): void;
+        highlightTokens(
+          source: string,
+          language: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; lines: MetabrowserSyntaxTokenLines }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+        highlightHtml(
+          source: string,
+          classNames: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; html: string; language: string }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+      };
+    };
     METABROWSER_ASSET_BUNDLES?: Record<
       string,
       Array<{ src: string; requires?: string; provides?: string }>

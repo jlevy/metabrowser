@@ -2686,6 +2686,10 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
+        # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
+        # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
+        "syntax-worker": [{"src": _static_asset_url("syntax-worker.js")}],
         # The shared object list host (`mb.objects.mountList`, static/object-list.js):
         # variable-height windowing, compact Overview slices, both keyboard contracts, and
         # automatic in-place updates. On-demand ES module, idle-prefetched once a list
@@ -2843,6 +2847,7 @@ async def index(
     optional_assets_block = f"""<script>
   (function () {{
     var assets = {_json.dumps(optional_script_assets)};
+    window.METABROWSER_OPTIONAL_SCRIPT_ASSETS = assets;
     function notifyLoaded(src) {{
       window.dispatchEvent(new CustomEvent("metabrowser:optional-asset-loaded", {{
         detail: {{ src: src }}

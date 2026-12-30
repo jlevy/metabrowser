@@ -7434,6 +7434,10 @@ pre.code-block.metabrowser-source-lines > code {
   position: relative;
   grid-column: 1;
   grid-row: 1 / span var(--mb-source-parts, 1);
+  /* Reserve expected max line-number digits for truncated files so clicking
+     "Load more" past 99,999 lines never widens the gutter and triggers a
+     full-file WebKit reflow. */
+  min-width: calc(var(--mb-gutter-digits, 0) * 1ch + 2ch);
   padding-right: 2ch;
   color: var(--muted);
   font-family: var(--font-mono);

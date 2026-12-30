@@ -2815,7 +2815,444 @@
   }
 
   /**
+   * Minimum UTF-8 byte size for routing syntax highlighting to the shared classic
+   * Web Worker (`static/syntax-worker.js`). Below 4 KiB main-thread Highlight.js
+   * completes in < 2 ms without postMessage overhead; above it (up to the 512 KiB
+   * highlight cutoff, where `static/app.js` measured 233–245 ms synchronously),
+   * highlighting runs completely off the main thread.
+   */
+  const SYNTAX_WORKER_MIN_BYTES = 4 * 1024;
+  /** Safety timeout per active worker highlight so a stalled worker never blocks the queue. */
+  const SYNTAX_WORKER_TIMEOUT_MS = 10_000;
+  /** Minimum reserved gutter digits for truncated files (covers up to 999,999 lines). */
+  const MIN_TRUNCATED_GUTTER_DIGITS = 6;
+  /** Maximum reserved gutter digits (matches the 9-digit `#L` anchor grammar). */
+  const MAX_GUTTER_DIGITS = 9;
+
+  /**
+   * Validate a same-origin `/static/` asset URL for the syntax worker.
+   * @param {unknown} rawUrl
+   * @returns {string}
+   */
+  function validatedStaticWorkerUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl) {
+      return "";
+    }
+    const origin =
+      typeof global.location?.origin === "string" && global.location.origin !== "null"
+        ? global.location.origin
+        : "";
+    const base =
+      typeof global.location?.href === "string" && global.location.href
+        ? global.location.href
+        : origin
+          ? `${origin}/`
+          : "http://localhost/";
+    let parsed;
+    try {
+      parsed = new global.URL(rawUrl, base);
+    } catch {
+      return "";
+    }
+    if (origin && parsed.origin !== origin) {
+      return "";
+    }
+    if (!parsed.pathname.startsWith("/static/")) {
+      return "";
+    }
+    return origin ? parsed.href : `${parsed.pathname}${parsed.search}`;
+  }
+
+  /**
+   * Resolve the shell-published stamped script URLs for `syntax-worker.js`.
+   * @returns {string[]}
+   */
+  function defaultSyntaxWorkerScriptUrls() {
+    const assets = global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
+    if (!Array.isArray(assets)) {
+      return [];
+    }
+    /** @type {string[]} */
+    const urls = [];
+    for (const entry of assets) {
+      const src =
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object" && typeof entry.src === "string"
+            ? entry.src
+            : "";
+      const valid = validatedStaticWorkerUrl(src);
+      if (valid) {
+        urls.push(valid);
+      }
+    }
+    return urls;
+  }
+
+  /**
+   * @typedef {
+   *   | { ok: true, lines: MetabrowserSyntaxTokenLines }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerTokensOutcome
+   * @typedef {
+   *   | { ok: true, html: string, language: string }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerHtmlOutcome
+   * @typedef {{
+   *   abort: () => void,
+   *   id: number,
+   *   op: "highlight-tokens" | "highlight-html",
+   *   payload: unknown,
+   *   reject: (reason: unknown) => void,
+   *   resolve: (value: unknown) => void,
+   *   signal?: AbortSignal,
+   * }} SyntaxWorkerRequest
+   */
+
+  /**
+   * Create a lazy single-in-flight classic Web Worker client for Highlight.js.
+   *
+   * Mirrors `markdown-worker-client.js`: lazy construction on the first request,
+   * FIFO dispatch, generation-checked event handlers, abort-by-termination for an
+   * active synchronous highlight, per-request timeout protection, and fatal
+   * failure latching so callers fall back cleanly to main-thread Highlight.js.
+   *
+   * @param {{
+   *   workerUrl?: string,
+   *   scriptUrls?: ReadonlyArray<string>,
+   *   WorkerConstructor?: typeof Worker,
+   *   timeoutMs?: number,
+   * }=} options
+   */
+  function createSyntaxWorkerClient(options = {}) {
+    const rawWorkerUrl =
+      options.workerUrl ?? global.METABROWSER_ASSET_BUNDLES?.["syntax-worker"]?.[0]?.src ?? "";
+    const workerUrl = validatedStaticWorkerUrl(rawWorkerUrl);
+    const scriptUrls = (options.scriptUrls ?? defaultSyntaxWorkerScriptUrls())
+      .map((entry) => validatedStaticWorkerUrl(entry))
+      .filter(Boolean);
+    const WorkerCtor = options.WorkerConstructor ?? global.Worker;
+    const timeoutMs =
+      typeof options.timeoutMs === "number" &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? options.timeoutMs
+        : SYNTAX_WORKER_TIMEOUT_MS;
+
+    let sequence = 0;
+    let disposed = false;
+    /** @type {Error | null} */
+    let fatalError = null;
+    /** @type {Worker | null} */
+    let worker = null;
+    let workerGeneration = 0;
+    /** @type {SyntaxWorkerRequest | null} */
+    let active = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let activeTimer = null;
+    /** @type {SyntaxWorkerRequest[]} */
+    const queue = [];
+
+    function clearActiveTimer() {
+      if (activeTimer !== null) {
+        global.clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function detachAbort(request) {
+      request.signal?.removeEventListener("abort", request.abort);
+    }
+
+    function drainRequests() {
+      const requests = [...(active ? [active] : []), ...queue];
+      active = null;
+      queue.length = 0;
+      clearActiveTimer();
+      return requests;
+    }
+
+    function terminateWorker() {
+      workerGeneration += 1;
+      const current = worker;
+      worker = null;
+      try {
+        current?.terminate();
+      } catch {
+        // Ignore termination failures on an already-closed worker.
+      }
+    }
+
+    /** @param {Error} error */
+    function fail(error) {
+      if (fatalError || disposed) {
+        return;
+      }
+      fatalError = error;
+      terminateWorker();
+      for (const request of drainRequests()) {
+        detachAbort(request);
+        request.reject(error);
+      }
+    }
+
+    function ensureWorker() {
+      if (worker) {
+        return worker;
+      }
+      if (typeof WorkerCtor !== "function" || !workerUrl || scriptUrls.length === 0) {
+        throw new Error("Syntax worker unavailable");
+      }
+      let created;
+      try {
+        created = new WorkerCtor(workerUrl);
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("Syntax worker init failed");
+        fail(failure);
+        throw failure;
+      }
+      worker = created;
+      workerGeneration += 1;
+      const generation = workerGeneration;
+      created.onmessage = (event) => {
+        if (worker === created && workerGeneration === generation) {
+          handleMessage(event);
+        }
+      };
+      created.onerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker failed"));
+        }
+      };
+      created.onmessageerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker message error"));
+        }
+      };
+      created.postMessage({ id: 0, op: "init", payload: { scripts: scriptUrls } });
+      return created;
+    }
+
+    /** @param {MessageEvent} event */
+    function handleMessage(event) {
+      const message = event?.data;
+      if (!message || typeof message !== "object") {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      if (message.fatal === true) {
+        fail(new Error("Syntax worker fatal error"));
+        return;
+      }
+      if (!active || message.id !== active.id || !("result" in message)) {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      const request = active;
+      active = null;
+      clearActiveTimer();
+      detachAbort(request);
+      request.resolve(message.result);
+      pump();
+    }
+
+    function pump() {
+      if (disposed || fatalError || active) {
+        return;
+      }
+      const request = queue.shift();
+      if (!request) {
+        return;
+      }
+      if (request.signal?.aborted) {
+        detachAbort(request);
+        request.reject(syntaxAbortError());
+        pump();
+        return;
+      }
+      active = request;
+      activeTimer = global.setTimeout(() => {
+        if (active !== request || disposed) {
+          return;
+        }
+        active = null;
+        clearActiveTimer();
+        detachAbort(request);
+        terminateWorker();
+        request.reject(new Error("Syntax worker timed out"));
+        pump();
+      }, timeoutMs);
+      try {
+        const currentWorker = ensureWorker();
+        currentWorker.postMessage({ id: request.id, op: request.op, payload: request.payload });
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("Syntax worker post failed");
+        if (!fatalError) {
+          fail(failure);
+        }
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function abortRequest(request) {
+      if (active === request) {
+        active = null;
+        clearActiveTimer();
+        detachAbort(request);
+        request.reject(syntaxAbortError());
+        terminateWorker();
+        pump();
+        return;
+      }
+      const index = queue.indexOf(request);
+      if (index === -1) {
+        return;
+      }
+      queue.splice(index, 1);
+      detachAbort(request);
+      request.reject(syntaxAbortError());
+    }
+
+    function isAvailable() {
+      return (
+        !disposed &&
+        fatalError === null &&
+        typeof WorkerCtor === "function" &&
+        workerUrl.length > 0 &&
+        scriptUrls.length > 0
+      );
+    }
+
+    /**
+     * @param {"highlight-tokens" | "highlight-html"} op
+     * @param {unknown} payload
+     * @param {{ signal?: AbortSignal }=} requestOptions
+     * @returns {Promise<unknown>}
+     */
+    function run(op, payload, requestOptions = {}) {
+      if (requestOptions.signal?.aborted) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (disposed) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (fatalError) {
+        return Promise.reject(fatalError);
+      }
+      if (!isAvailable()) {
+        return Promise.reject(new Error("Syntax worker unavailable"));
+      }
+      sequence += 1;
+      return new Promise((resolve, reject) => {
+        /** @type {SyntaxWorkerRequest} */
+        const request = {
+          abort: () => abortRequest(request),
+          id: sequence,
+          op,
+          payload,
+          reject,
+          resolve,
+          signal: requestOptions.signal,
+        };
+        request.signal?.addEventListener("abort", request.abort, { once: true });
+        queue.push(request);
+        pump();
+      });
+    }
+
+    return Object.freeze({
+      isAvailable,
+      failed() {
+        return fatalError !== null;
+      },
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        terminateWorker();
+        const reason = syntaxAbortError();
+        for (const request of drainRequests()) {
+          detachAbort(request);
+          request.reject(reason);
+        }
+      },
+      /**
+       * @param {string} source
+       * @param {string} language
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerTokensOutcome>}
+       */
+      highlightTokens(source, language, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerTokensOutcome>} */ (
+          run("highlight-tokens", { source, language }, requestOptions)
+        );
+      },
+      /**
+       * @param {string} source
+       * @param {string} classNames
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerHtmlOutcome>}
+       */
+      highlightHtml(source, classNames, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerHtmlOutcome>} */ (
+          run("highlight-html", { source, classNames }, requestOptions)
+        );
+      },
+    });
+  }
+
+  /** @type {ReturnType<typeof createSyntaxWorkerClient> | null} */
+  let sharedSyntaxWorkerClient = null;
+
+  function sharedSyntaxWorker() {
+    if (!sharedSyntaxWorkerClient) {
+      sharedSyntaxWorkerClient = createSyntaxWorkerClient();
+    }
+    return sharedSyntaxWorkerClient;
+  }
+
+  /**
+   * Whether *source* should be routed to the shared syntax worker.
+   * Uses UTF-16 length as an O(1) lower bound before encoding multibyte strings.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function shouldUseSyntaxWorker(source, inputBytes) {
+    if (!sharedSyntaxWorker().isAvailable()) {
+      return false;
+    }
+    if (typeof inputBytes === "number") {
+      return inputBytes >= SYNTAX_WORKER_MIN_BYTES;
+    }
+    if (source.length >= SYNTAX_WORKER_MIN_BYTES) {
+      return true;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 < SYNTAX_WORKER_MIN_BYTES) {
+      return false;
+    }
+    return utf8ByteLength(source) >= SYNTAX_WORKER_MIN_BYTES;
+  }
+
+  global.MetabrowserSyntaxWorker = Object.freeze({
+    MIN_BYTES: SYNTAX_WORKER_MIN_BYTES,
+    TIMEOUT_MS: SYNTAX_WORKER_TIMEOUT_MS,
+    createClient: createSyntaxWorkerClient,
+    isAvailable: () => sharedSyntaxWorker().isAvailable(),
+    shouldUseWorker: shouldUseSyntaxWorker,
+    highlightTokens: (source, language, requestOptions) =>
+      sharedSyntaxWorker().highlightTokens(source, language, requestOptions),
+    highlightHtml: (source, classNames, requestOptions) =>
+      sharedSyntaxWorker().highlightHtml(source, classNames, requestOptions),
+  });
+
+  /**
    * Highlight source through the host grammar registry and return DOM-free token lines.
+   * Large inputs (>= SYNTAX_WORKER_MIN_BYTES) run off the main thread in the shared
+   * classic syntax worker when available, with transparent main-thread fallback.
    * @param {string} source
    * @param {string} language
    * @param {{signal?: AbortSignal}} [options]
@@ -2829,6 +3266,31 @@
     if (inputBytes > syntaxHighlightMaxBytes()) {
       recordSyntaxFallback("over_limit", language, inputBytes);
       return null;
+    }
+    if (shouldUseSyntaxWorker(source, inputBytes)) {
+      try {
+        const outcome = await sharedSyntaxWorker().highlightTokens(source, language, {
+          signal: options.signal,
+        });
+        if (options.signal?.aborted) {
+          throw syntaxAbortError();
+        }
+        if (outcome && outcome.ok === true && Array.isArray(outcome.lines)) {
+          return outcome.lines;
+        }
+        if (outcome && outcome.ok === false && outcome.reason) {
+          recordSyntaxFallback(outcome.reason, language, inputBytes);
+          return null;
+        }
+      } catch (error) {
+        if (
+          options.signal?.aborted ||
+          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
+        ) {
+          throw syntaxAbortError();
+        }
+        // Worker unavailable, timed out, or failed: fall through to main-thread hljs.
+      }
     }
     if (!(await waitForSyntaxAssets(language, options.signal))) {
       recordSyntaxFallback("no_grammar", language, inputBytes);
@@ -3126,6 +3588,46 @@
   }
 
   /**
+   * Estimate the maximum line-number digit count for a truncated Source view so
+   * `.source-line-numbers` can reserve its width up front via `--mb-gutter-digits`
+   * and avoid a full-file WebKit reflow when Load more crosses 99,999 lines.
+   *
+   * @param {string} normalizedText
+   * @param {Record<string, unknown>} data
+   * @returns {number | null}
+   */
+  function expectedSourceGutterDigits(normalizedText, data) {
+    const truncated = Boolean(data.content_truncated) || textPreviewProgress(data) !== null;
+    if (!truncated) {
+      return null;
+    }
+    const loadedLines = lineAnchors.countLines(normalizedText);
+    let estimatedTotalLines = Math.max(1, loadedLines);
+    const declaredLines = Number(data.total_lines);
+    if (Number.isFinite(declaredLines) && declaredLines > estimatedTotalLines) {
+      estimatedTotalLines = Math.ceil(declaredLines);
+    }
+    const totalBytes = Number(data.size_uncompressed || data.logical_size || data.size || 0);
+    const bytesRead = Number(data.bytes_read || data.content_bytes || 0);
+    if (
+      Number.isFinite(totalBytes) &&
+      Number.isFinite(bytesRead) &&
+      totalBytes > bytesRead &&
+      bytesRead > 0 &&
+      loadedLines > 0
+    ) {
+      const extrapolated = Math.ceil(loadedLines * (totalBytes / bytesRead));
+      if (Number.isFinite(extrapolated) && extrapolated > estimatedTotalLines) {
+        estimatedTotalLines = extrapolated;
+      }
+    }
+    return Math.min(
+      MAX_GUTTER_DIGITS,
+      Math.max(String(estimatedTotalLines).length, MIN_TRUNCATED_GUTTER_DIGITS),
+    );
+  }
+
+  /**
    * Render the shared bounded Source surface used by generic text-like views.
    *
    * `options.parts` shows the text in consecutive code blocks under one gutter, each
@@ -3207,6 +3709,12 @@
         ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
         : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
+    const gutterDigits = lineStart === undefined ? expectedSourceGutterDigits(text, data) : null;
+    if (gutterDigits !== null) {
+      container.style?.setProperty("--mb-gutter-digits", String(gutterDigits));
+    } else {
+      container.style?.removeProperty("--mb-gutter-digits");
+    }
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
     if (lineStart !== undefined) {
       const exact = container.ownerDocument.createElement("code");

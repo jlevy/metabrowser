@@ -158,10 +158,19 @@ async function main() {
   check(ready.metabrowser.langForPath("Makefile.gz") === "makefile", "compressed names resolve");
   check(ready.metabrowser.langForPath("nested/example.rs") === "rust", "paths infer extensions");
 
+  const sourceStyle = new Map();
   const sourceContainer = {
     classList: {
       add(name) {
         this.added = name;
+      },
+    },
+    style: {
+      setProperty(name, value) {
+        sourceStyle.set(name, value);
+      },
+      removeProperty(name) {
+        sourceStyle.delete(name);
       },
     },
     innerHTML: "",
@@ -221,6 +230,40 @@ async function main() {
   check(
     sourceContainer.innerHTML.includes('class="language-makefile"'),
     "shared source renderer should highlight extensionless source names",
+  );
+  check(
+    !sourceStyle.has("--mb-gutter-digits"),
+    "untruncated source view must not force a reserved gutter width",
+  );
+  ready.metabrowser.renderSourceView(sourceContainer, {
+    content: "line 1\nline 2\n",
+    ext: ".txt",
+    content_truncated: true,
+    bytes_read: 14,
+    size: 20_000,
+  });
+  check(
+    sourceStyle.get("--mb-gutter-digits") === "6",
+    "truncated source view must reserve at least 6 gutter digits",
+  );
+  ready.metabrowser.renderSourceView(sourceContainer, {
+    content: "x\n".repeat(100),
+    ext: ".txt",
+    content_truncated: true,
+    bytes_read: 200,
+    size: 4_000_000,
+  });
+  check(
+    sourceStyle.get("--mb-gutter-digits") === "7",
+    "truncated source view should scale reserved gutter digits for 1M+ estimated lines",
+  );
+  ready.metabrowser.renderSourceView(sourceContainer, {
+    content: "short\n",
+    ext: ".txt",
+  });
+  check(
+    !sourceStyle.has("--mb-gutter-digits"),
+    "re-rendering an untruncated file into the same host must clear --mb-gutter-digits",
   );
 
   // Code that is not highlighted is written `no-highlight`, as a child of the gridded
