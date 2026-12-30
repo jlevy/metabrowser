@@ -256,8 +256,8 @@ def test_a_file_past_the_parse_cap_shows_its_leading_rows(
 def test_quoted_byte_cap_truncation_preserves_complete_rows_and_header(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Cut inside a quoted field on row 1: csv.Error fires before row 1 yields, so the
-    # header must remain intact instead of being popped.
+    # Cut inside a quoted field on row 1: csv.reader yields the partial trailing row
+    # under has_more=True, so _read_records pops only that partial row and keeps the header.
     monkeypatch.setattr(delimited, "DELIMITED_PARSE_MAX_BYTES", 16)
     (tmp_path / "row1.csv").write_text('a,b\n"unterminated quoted field\nstill going"\n')
     first = _rows(client, "row1.csv")
@@ -269,8 +269,8 @@ def test_quoted_byte_cap_truncation_preserves_complete_rows_and_header(
         "source_truncated",
     )
 
-    # Cut inside a quoted field on row 3: rows 1 and 2 were complete before csv.Error,
-    # so neither may be dropped.
+    # Cut inside a quoted field on row 3: csv.reader yields the partial row 3, which
+    # _read_records pops while leaving complete rows 1 and 2 intact.
     content = 'a,b\n1,ok\n2,good\n3,"very long quoted text that overflows"\n'
     cut_at = content.index("overflows")
     monkeypatch.setattr(delimited, "DELIMITED_PARSE_MAX_BYTES", cut_at)
@@ -283,6 +283,33 @@ def test_quoted_byte_cap_truncation_preserves_complete_rows_and_header(
         "source_truncated",
     )
     assert (body["count"], body["count_complete"]) == (2, False)
+
+
+def test_read_records_csv_error_under_has_more_preserves_prior_records() -> None:
+    previous_limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(10)
+        # csv.Error after yielding only the header must not pop the header.
+        records_hdr, rows_cut, _, cells = delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+            'a,b\n"123456789012345"\n', delimiter=",", has_more=True
+        )
+        assert records_hdr == [["a", "b"]]
+        assert (rows_cut, cells) == (True, 2)
+
+        # csv.Error after yielding complete rows must not pop the last complete row.
+        records_rows, rows_cut, _, cells = delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+            'a,b\n1,ok\n2,good\n3,"123456789012345"\n', delimiter=",", has_more=True
+        )
+        assert records_rows == [["a", "b"], ["1", "ok"], ["2", "good"]]
+        assert (rows_cut, cells) == (True, 6)
+
+        # Without has_more, csv.Error still refuses the file as unreadable.
+        with pytest.raises(table_source.SourceUnreadableError):
+            delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+                'a,b\n"123456789012345"\n', delimiter=",", has_more=False
+            )
+    finally:
+        csv.field_size_limit(previous_limit)
 
 
 def test_extra_record_bytes_are_bounded_in_total(

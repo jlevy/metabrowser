@@ -490,7 +490,7 @@ def _text_of(value: Any) -> str:
             return "NaN"
         if math.isinf(value):
             return "Infinity" if value > 0 else "-Infinity"
-        return json.dumps(value)
+        return repr(value)
     if isinstance(value, int):
         return str(value)
     if isinstance(value, (date, datetime)):
@@ -596,7 +596,7 @@ class _Records:
 
     def text(self, index: int, column: int) -> str | None:
         value = self.raw(index, column)
-        return None if value is _ABSENT or value is None else _text_of(value)
+        return None if value is _ABSENT or value is None or _is_nan(value) else _text_of(value)
 
     def operand_key(self, column: int, raw: str) -> SortKey:
         found = self.columns[column]

@@ -195,7 +195,7 @@ def _estimated_bytes(payload: StructuredPayload) -> int:
     return max(
         1,
         payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
-        + payload.node_count * _HELD_BYTES_PER_NODE
+        + min(payload.node_count, payload.source_bytes) * _HELD_BYTES_PER_NODE
         + sys.getsizeof(payload.pretty_yaml)
         + len(payload.parse_error or ""),
     )
@@ -276,20 +276,26 @@ register_root_callback(_clear_payload_cache)
 
 
 def lookup_structured_payload(
-    identity: str, ext: str, fingerprint: str
+    identity: str, ext: str, fingerprint: str, *, scope: str | None = None
 ) -> StructuredPayload | None:
     """A payload parsed earlier for content that has not changed since.
 
-    Keyed by the active subject and the content reader's own fingerprint -- an mtime
-    hash under an attached folder, a blob object id on a pinned revision -- so one cache
-    serves both source kinds and a hit costs no read.
+    Keyed by the captured subject/storage scope and the content reader's own fingerprint
+    -- an mtime hash under an attached folder, a blob object id on a pinned revision -- so
+    one cache serves both source kinds and a hit costs no read.
     """
 
-    return _PAYLOAD_CACHE.get((_subject_scope(), identity, ext, fingerprint))
+    resolved_scope = _subject_scope() if scope is None else scope
+    return _PAYLOAD_CACHE.get((resolved_scope, identity, ext, fingerprint))
 
 
 def remember_structured_payload(
-    identity: str, ext: str, fingerprint: str, payload: StructuredPayload
+    identity: str,
+    ext: str,
+    fingerprint: str,
+    payload: StructuredPayload,
+    *,
+    scope: str | None = None,
 ) -> None:
     """Keep *payload* for the next request, when the cache holds anything at all.
 
@@ -300,7 +306,8 @@ def remember_structured_payload(
 
     if _PAYLOAD_CACHE.maxsize < 1:
         return
-    _PAYLOAD_CACHE[(_subject_scope(), identity, ext, fingerprint)] = payload
+    resolved_scope = _subject_scope() if scope is None else scope
+    _PAYLOAD_CACHE[(resolved_scope, identity, ext, fingerprint)] = payload
 
 
 def truncated_payload() -> StructuredPayload:

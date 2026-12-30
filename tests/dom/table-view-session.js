@@ -2930,9 +2930,9 @@ async function tableErgonomicsAndResilienceInvariants() {
       text(find(scanView.container, hasClass("table-scan-count"))),
       /8,192 rows checked/,
     );
-    tick(10);
+    tick(20);
     await settle();
-    tick(10);
+    tick(20);
     await settle();
     assert.equal(sliceCount, 3, "auto-scan automatically continues until matches arrive");
     assert.equal(rowsOf(scanView).length, 1);
@@ -3101,6 +3101,351 @@ async function tableErgonomicsAndResilienceInvariants() {
     );
     colView.handle.dispose();
     colView.container.remove();
+
+    // 2e. Direct ?record= resolves before rows: Prev/Next appear once rows finish;
+    // live inserts update Prev/Next targets & disabled state; body_markdown/diagnostics edits redraw;
+    // in-record ref navigation clears pushedRecord; unpreviewed field hides Copy button.
+    let releaseDirectRows = null;
+    let liveRowsList = [
+      { key: "k1", cells: { name: "Ada" } },
+      { key: "k2", cells: { name: "Bob" } },
+      { key: "k3", cells: { name: "Cy" } },
+    ];
+    let liveBody = "Original body";
+    let onRecNavChange = null;
+    sdk.watchFile = (_file, opts) => {
+      onRecNavChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        onRecNavChange = null;
+      };
+    };
+    sdk.fetchPluginData = async (_p, route, params) => {
+      if (route === "schema") {
+        return {
+          generation: "RN1",
+          fields: [
+            { name: "name", type: "text", filterable: true },
+            { name: "huge", type: "blob", filterable: false },
+          ],
+        };
+      }
+      if (route === "rows") {
+        if (releaseDirectRows === null) {
+          await new Promise((resolve) => {
+            releaseDirectRows = resolve;
+          });
+        }
+        return {
+          generation: liveRowsList.length > 3 ? "RN2" : "RN1",
+          columns: ["name", "huge"],
+          rows: liveRowsList,
+          count: liveRowsList.length,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        };
+      }
+      if (route === "record") {
+        return {
+          generation: liveRowsList.length > 3 ? "RN2" : "RN1",
+          key: params.key,
+          positional: false,
+          label: params.key,
+          cells: {
+            name: liveRowsList.find((r) => r.key === params.key)?.cells.name ?? params.key,
+            huge: { preview: false, length: 1048576 },
+          },
+          body_markdown: liveBody,
+          field_diagnostics: { name: [liveBody] },
+          referenced_by: [],
+        };
+      }
+      throw new Error(route);
+    };
+    const directView = mount("recnav.db/people", "record=k2");
+    await settle();
+    const directPane = find(directView.container, hasClass("table-record"));
+    assert.equal(directPane.hidden, false, "record renders before slow rows finish");
+    assert.equal(
+      findAll(directPane, hasClass("table-record-copy-field")).length,
+      1,
+      "unpreviewed blob field omits per-field Copy button",
+    );
+    releaseDirectRows();
+    await ready(directView);
+    assert.ok(
+      find(directPane, hasClass("table-record-prev")),
+      "Prev button syncs into open record once initial rows finish loading",
+    );
+    assert.ok(find(directPane, hasClass("table-record-next")));
+
+    // Prepend k0 and update body_markdown while cells stay identical: live refresh must
+    // redraw body_markdown and dynamically resolve Next from k2 -> k3 (not stale index).
+    liveRowsList = [{ key: "k0", cells: { name: "Zero" } }, ...liveRowsList];
+    liveBody = "Edited prose body";
+    onRecNavChange?.({ path: "recnav.db/people", generation: "RN2" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.match(
+      text(find(directPane, hasClass("table-record-body"))),
+      /Edited prose body/,
+      "live refresh redraws when body_markdown or field_diagnostics changes with identical cells",
+    );
+    click(find(directPane, hasClass("table-record-next")));
+    await settle();
+    assert.equal(
+      directView.handle.state().record,
+      "k3",
+      "Next resolves live row index after prepend",
+    );
+    assert.ok(
+      find(directPane, hasClass("table-record-next")).attributes.get("disabled"),
+      "Next disables on last row",
+    );
+    directView.handle.dispose();
+    directView.container.remove();
+
+    // 2f. pushedRecord clears when in-record navigation changes the URL before Next,
+    // so Back-to-table returns to the grid rather than history.back() to an earlier record.
+    let historyBacks = 0;
+    const origBack = history.back;
+    history.back = () => {
+      historyBacks += 1;
+      origBack.call(history);
+    };
+    try {
+      sdk.watchFile = () => () => {};
+      sdk.fetchPluginData = async (_p, route, params) => {
+        if (route === "schema") {
+          return {
+            generation: "NAV1",
+            fields: [{ name: "name", type: "text", filterable: true }],
+          };
+        }
+        if (route === "rows") {
+          return {
+            generation: "NAV1",
+            columns: ["name"],
+            rows: [
+              { key: "k1", cells: { name: "A" } },
+              { key: "k2", cells: { name: "B" } },
+              { key: "k3", cells: { name: "C" } },
+              { key: "k4", cells: { name: "D" } },
+            ],
+            count: 4,
+            count_complete: true,
+            complete: true,
+            next_after: null,
+          };
+        }
+        return {
+          generation: "NAV1",
+          key: params.key,
+          positional: false,
+          label: params.key,
+          cells: { name: params.key },
+          referenced_by: [],
+        };
+      };
+      const prView = mount("prnav.db/people", "", { live: "external" });
+      await ready(prView);
+      // Open k1 from grid (pushes record=k1).
+      click(rowsOf(prView)[0]);
+      await settle();
+      assert.equal(prView.handle.state().record, "k1");
+      // Simulate in-record link navigating to k3 (pushes record=k3 while pushedRecord is k1).
+      await sdk.navigation.open({ path: "prnav.db/people", query: "record=k3" });
+      emit("popstate");
+      await settle();
+      assert.equal(prView.handle.state().record, "k3");
+      const prPane = find(prView.container, hasClass("table-record"));
+      click(find(prPane, hasClass("table-record-next")));
+      await settle();
+      assert.equal(prView.handle.state().record, "k4");
+      // Clicking Back-to-table must replace to grid, NOT history.back() onto k1.
+      const backsBefore = historyBacks;
+      click(find(prPane, hasClass("table-back")));
+      await settle();
+      assert.equal(
+        historyBacks,
+        backsBefore,
+        "Back-to-table must not history.back() to prior record",
+      );
+      assert.equal(prView.handle.state().record, null);
+      prView.handle.dispose();
+      prView.container.remove();
+    } finally {
+      history.back = origBack;
+    }
+
+    // 2g. Auto-scan zero-match exhaustion (count===0 && count_complete===true) fires 0 extra slices;
+    // Pause during liveRefresh clears scan progress; suspend/resume during slice 16 finishes cleanly.
+    let zeroSlices = 0;
+    sdk.fetchPluginData = async (_p, route) => {
+      if (route === "schema") {
+        return { generation: "Z1", fields: [{ name: "txt", type: "text", filterable: true }] };
+      }
+      zeroSlices += 1;
+      return {
+        generation: "Z1",
+        columns: ["txt"],
+        rows: [],
+        next_after: "c.futile",
+        complete: false,
+        truncated: false,
+        reason: "budget",
+        count: 0,
+        count_complete: true,
+        examined: 8192,
+      };
+    };
+    const zeroView = mount("zero.db/notes", "q=none", { live: "external" });
+    await ready(zeroView);
+    tick(200);
+    await settle();
+    assert.equal(zeroSlices, 1, "count===0 && count_complete===true fires 0 auto-scan slices");
+    assert.equal(find(zeroView.container, hasClass("table-stop-scan")), null);
+    assert.equal(find(zeroView.container, hasClass("table-continue")), null);
+    assert.match(text(zeroView.container), /No rows match\./);
+    zeroView.handle.dispose();
+    zeroView.container.remove();
+
+    // Pause during liveRefresh while auto-scan is active must not leave progress bar stuck.
+    let onPauseScanChange = null;
+    let holdLiveFetch = false;
+    let liveFetchCount = 0;
+    sdk.watchFile = (_file, opts) => {
+      onPauseScanChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        onPauseScanChange = null;
+      };
+    };
+    sdk.fetchPluginData = async (_p, route, params, opts) => {
+      if (route === "schema") {
+        return { generation: "PS1", fields: [{ name: "txt", type: "text", filterable: true }] };
+      }
+      if (holdLiveFetch && !params.after) {
+        liveFetchCount += 1;
+        return await new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          );
+        });
+      }
+      return {
+        generation: "PS1",
+        columns: ["txt"],
+        rows: [],
+        next_after: "c.next",
+        complete: false,
+        truncated: false,
+        reason: "budget",
+        count: 0,
+        count_complete: false,
+        examined: 8192,
+      };
+    };
+    const pauseScanView = mount("pausescan.db/notes", "q=missing");
+    await ready(pauseScanView);
+    assert.ok(find(pauseScanView.container, hasClass("table-scan-progress")));
+    holdLiveFetch = true;
+    onPauseScanChange?.({ path: "pausescan.db/notes", generation: "PS2" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(liveFetchCount, 1);
+    click(find(pauseScanView.container, hasClass("table-live-pill")));
+    await settle();
+    assert.equal(
+      find(pauseScanView.container, hasClass("table-scan-progress")),
+      null,
+      "Pause during liveRefresh clears scan progress bar",
+    );
+    assert.ok(
+      find(pauseScanView.container, hasClass("table-continue")),
+      "Pause during liveRefresh restores Continue search button",
+    );
+    pauseScanView.handle.dispose();
+    pauseScanView.container.remove();
+
+    // suspend/resume while the 16th auto-scan slice is in flight must retry slice 16 and clear progress.
+    let sliceAttempt = 0;
+    let slice16Pending = false;
+    sdk.watchFile = () => () => {};
+    sdk.fetchPluginData = async (_p, route, params, opts) => {
+      if (route === "schema") {
+        return { generation: "S16", fields: [{ name: "txt", type: "text", filterable: true }] };
+      }
+      if (!params.after) {
+        return {
+          generation: "S16",
+          columns: ["txt"],
+          rows: [],
+          next_after: "c1",
+          complete: false,
+          truncated: false,
+          reason: "budget",
+          count: 0,
+          count_complete: false,
+          examined: 8192,
+        };
+      }
+      sliceAttempt += 1;
+      if (sliceAttempt === 16 && !slice16Pending) {
+        slice16Pending = true;
+        return await new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          );
+        });
+      }
+      return {
+        generation: "S16",
+        columns: ["txt"],
+        rows: [],
+        next_after: `c${sliceAttempt + 1}`,
+        complete: false,
+        truncated: false,
+        reason: "budget",
+        count: 0,
+        count_complete: false,
+        examined: (sliceAttempt + 1) * 8192,
+      };
+    };
+    const s16View = mount("s16.db/notes", "q=missing", { live: "external" });
+    await ready(s16View);
+    for (let i = 0; i < 16; i += 1) {
+      tick(20);
+      await settle();
+    }
+    assert.equal(sliceAttempt, 16, "reached in-flight 16th slice");
+    s16View.handle.suspend();
+    await settle();
+    s16View.handle.resume();
+    await settle();
+    tick(20);
+    await settle();
+    assert.equal(sliceAttempt, 17, "aborted 16th slice was not charged against SEARCH_AUTO_SLICES");
+    assert.equal(
+      find(s16View.container, hasClass("table-scan-progress")),
+      null,
+      "scan progress clears once 16 completed slices finish",
+    );
+    assert.ok(find(s16View.container, hasClass("table-continue")));
+    s16View.handle.dispose();
+    s16View.container.remove();
+
+    // 2h. columnWidths single-pass expansion computes rowLines against expanded widths.
+    const expandedWidths = model.columnWidths(
+      ["name"],
+      [{ key: "@1", cells: { name: "123456789012345678" } }],
+      [{ name: "name", type: "text" }],
+      { name: 10 },
+      { expandMargin: 4 },
+    );
+    assert.equal(expandedWidths.widths.name, 18);
+    assert.equal(expandedWidths.lines, 1, "rowLines stays 1 when column expands to fit value");
   } finally {
     sdk.fetchPluginData = originalFetch;
     if (originalWatch) {

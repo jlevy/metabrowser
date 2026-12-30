@@ -235,3 +235,48 @@ def test_table_fields_use_only_schemas_bound_to_its_records(tmp_path: Path, boun
         assert fields["name"]["type"] == "text"
         assert fields["name"]["title"] == ("Bound name" if bound else None)
         assert fields["note"]["title"] == ("Bound note" if bound else None)
+
+
+def test_quick_search_matches_numeric_boolean_and_date_fields(tmp_path: Path) -> None:
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(
+        contracts,
+        "Metric",
+        {
+            "name": {"type": "string"},
+            "score": {"type": "integer"},
+            "ratio": {"type": "number"},
+            "active": {"type": "boolean"},
+        },
+    )
+    _record(
+        tmp_path,
+        "metrics",
+        "Metric",
+        "ada",
+        {"name": "Ada", "score": 42, "ratio": 3.5, "active": True},
+    )
+    _record(
+        tmp_path,
+        "metrics",
+        "Metric",
+        "bob",
+        {"name": "Bob", "score": 7, "ratio": 1.25, "active": False},
+    )
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    base = {"path": "metrics", "table": "test.collection:Metric/v1", "wait": "1"}
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        for query, expected_names in (
+            ("42", ["Ada"]),
+            ("1.25", ["Bob"]),
+            ("true", ["Ada"]),
+            ("false", ["Bob"]),
+            ("Ada", ["Ada"]),
+        ):
+            answer = client.get("/api/plugin/table/rows", params={**base, "q": query})
+            assert answer.status_code == 200, answer.text
+            body = answer.json()
+            assert {"name", "score", "ratio", "active"} <= set(body["searched"])
+            assert [row["cells"]["name"] for row in body["rows"]] == expected_names

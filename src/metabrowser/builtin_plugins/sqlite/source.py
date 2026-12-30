@@ -457,6 +457,15 @@ class SqliteSource:
         reached = served + (examined if examined is not None else len(found))
         if point is not None and (answer["more"] or stopped):
             next_after = _next_cursor(query, point, reached, generation)
+        if (
+            filtered
+            and query.after is None
+            and counted is not None
+            and counted["complete"]
+            and len(found) >= counted["count"]
+        ):
+            next_after = None
+            stopped = False
         if filtered and counted is None and query.after is None:
             count = len(found)
             count_complete = not stopped and next_after is None
@@ -877,7 +886,10 @@ def _filters(
             else:
                 typed = coerce_filter_value(target, item.value)
                 value = int(typed) if isinstance(typed, bool) else typed
-        out.append({"field": item.field, "op": item.op, "value": value})
+        entry: dict[str, Any] = {"field": item.field, "op": item.op, "value": value}
+        if item.op == "contains" and target.type == "boolean":
+            entry["boolean"] = True
+        out.append(entry)
     return out
 
 

@@ -358,6 +358,8 @@ export function mountTable(container, ctx, host = {}) {
   let autoScanSlices = 0;
   /** @type {ReturnType<typeof setTimeout> | 0} */
   let autoScanTimer = 0;
+  let autoScanFrame = 0;
+  let metricsFrame = 0;
   /** Whether reading the next page failed, so scrolling does not ask again. */
   let moreFailed = false;
   let printing = false;
@@ -407,8 +409,10 @@ export function mountTable(container, ctx, host = {}) {
   let liveNotice = null;
   /** @type {HTMLElement | null} */
   let stateNotice = null;
-  /** The open record's cells as last drawn, and whether it may now be another row. */
-  let shownRecord = { key: "", cells: "", moved: false };
+  /** The open record's cells and details as last drawn, and whether it may now be another row. */
+  let shownRecord = { key: "", cells: "", details: "", moved: false };
+  /** The open record header's actions container for Prev/Next sync. @type {HTMLElement | null} */
+  let recordActionsEl = null;
   /** How long the last live refresh took, in ms: the next is spaced by it. */
   let liveCost = 0;
   /** A change arrived while the page was hidden: one refresh when it is shown. */
@@ -681,7 +685,21 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
+  /** Whether *answer* paused an empty bounded scan that can still find matches. @param {TablePage} answer */
+  function canContinueEmptyScan(answer) {
+    return (
+      answer.reason === "budget" &&
+      answer.rows.length === 0 &&
+      Boolean(answer.next_after) &&
+      !(answer.count_complete && answer.count === 0)
+    );
+  }
+
   function cancelAutoScan() {
+    if (autoScanFrame) {
+      win.cancelAnimationFrame?.(autoScanFrame);
+      autoScanFrame = 0;
+    }
     if (autoScanTimer) {
       win.clearTimeout(autoScanTimer);
       autoScanTimer = 0;
@@ -697,7 +715,13 @@ export function mountTable(container, ctx, host = {}) {
   function startAutoScan(seq) {
     autoScanStopped = false;
     autoScanSlices = 0;
-    if (!scanPaused || rows.length > 0 || !page?.next_after || pageHidden()) {
+    if (
+      !scanPaused ||
+      rows.length > 0 ||
+      !page?.next_after ||
+      (page.count_complete && page.count === 0) ||
+      pageHidden()
+    ) {
       autoScanActive = false;
       return;
     }
@@ -709,6 +733,7 @@ export function mountTable(container, ctx, host = {}) {
   /** @param {number} seq */
   function scheduleAutoScan(seq) {
     if (
+      autoScanFrame ||
       autoScanTimer ||
       disposed ||
       autoScanStopped ||
@@ -719,11 +744,13 @@ export function mountTable(container, ctx, host = {}) {
       !scanPaused ||
       rows.length > 0 ||
       !page?.next_after ||
+      (page.count_complete && page.count === 0) ||
       !sameRows(answered, state)
     ) {
       return;
     }
-    autoScanTimer = win.setTimeout(() => {
+    const runSlice = () => {
+      autoScanFrame = 0;
       autoScanTimer = 0;
       if (
         disposed ||
@@ -734,12 +761,18 @@ export function mountTable(container, ctx, host = {}) {
         !scanPaused ||
         rows.length > 0 ||
         !page?.next_after ||
+        (page.count_complete && page.count === 0) ||
         !sameRows(answered, state)
       ) {
         return;
       }
       void readMore({ auto: true, seq });
-    }, 0);
+    };
+    if (typeof win.requestAnimationFrame === "function") {
+      autoScanFrame = win.requestAnimationFrame(runSlice);
+    } else {
+      autoScanTimer = win.setTimeout(runSlice, 16);
+    }
   }
 
   /**
@@ -790,10 +823,13 @@ export function mountTable(container, ctx, host = {}) {
         )
       );
       let held = { ...first, rows: [...first.rows] };
+      if (held.count_complete && held.count === 0 && held.rows.length === 0) {
+        held = { ...held, next_after: null, complete: true, reason: null };
+      }
       const whole =
-        first.count_complete && first.count !== null && first.count <= WHOLE_TABLE_MAX_ROWS;
+        held.count_complete && held.count !== null && held.count <= WHOLE_TABLE_MAX_ROWS;
       const wanted = whole ? WHOLE_TABLE_MAX_ROWS : reached;
-      let paused = first.reason === "budget" && first.rows.length === 0;
+      let paused = canContinueEmptyScan(held);
       while (held.next_after && held.rows.length < wanted && !paused) {
         const next = /** @type {TablePage} */ (
           /** @type {unknown} */ (
@@ -804,10 +840,20 @@ export function mountTable(container, ctx, host = {}) {
             )
           )
         );
-        paused = next.reason === "budget" && next.rows.length === 0;
+        paused = canContinueEmptyScan(next);
         held = joinPage(held, next);
+        if (held.count_complete && held.count === 0 && held.rows.length === 0) {
+          held = { ...held, next_after: null, complete: true, reason: null };
+          paused = false;
+        }
       }
-      if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
+      if (seq !== loadSeq || disposed) {
+        return;
+      }
+      if (how.canCommit && !how.canCommit()) {
+        if (!suspended) {
+          drawNotes();
+        }
         return;
       }
       if (how.live && !how.rechecked && refresh && held.columns.join("\n") !== columns.join("\n")) {
@@ -817,6 +863,9 @@ export function mountTable(container, ctx, host = {}) {
           return;
         }
         if (how.canCommit && !how.canCommit()) {
+          if (!suspended) {
+            drawNotes();
+          }
           return;
         }
       }
@@ -824,7 +873,7 @@ export function mountTable(container, ctx, host = {}) {
         cards.clear();
         ctx.onGenerationChange?.(held.generation);
       }
-      scanPaused = paused;
+      scanPaused = held.rows.length === 0 ? canContinueEmptyScan(held) : paused;
       const kept = refresh ? keptPlace() : null;
       if (how.live && kept) {
         liveNotice = null;
@@ -837,6 +886,7 @@ export function mountTable(container, ctx, host = {}) {
           rows = held.rows;
           page = held;
           windowed = !whole || Boolean(held.next_after);
+          syncRecordNav();
           return;
         }
         held = { ...held, rows: merged };
@@ -846,19 +896,26 @@ export function mountTable(container, ctx, host = {}) {
       answered = question;
       windowed = !whole || Boolean(held.next_after);
       drawTable(kept);
+      syncRecordNav();
       watchFile();
       if (scanPaused && rows.length === 0 && page.next_after && !pageHidden() && !autoScanStopped) {
         startAutoScan(seq);
       }
     } catch (error) {
-      if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
-        if (!how.live) {
-          failed(error);
-        } else if (
-          how.rechecked ||
-          !(await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit }))
-        ) {
-          throw error;
+      if (seq === loadSeq && !disposed) {
+        if (isAbort(error)) {
+          if (!suspended) {
+            drawNotes();
+          }
+        } else if (!how.canCommit || how.canCommit()) {
+          if (!how.live) {
+            failed(error);
+          } else if (
+            how.rechecked ||
+            !(await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit }))
+          ) {
+            throw error;
+          }
         }
       }
     } finally {
@@ -895,9 +952,6 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     readingMore = true;
-    if (how.auto) {
-      autoScanSlices += 1;
-    }
     const wasEmpty = rows.length === 0;
     const seq = loadSeq;
     const sliceController = new AbortController();
@@ -923,10 +977,19 @@ export function mountTable(container, ctx, host = {}) {
       if (seq !== loadSeq || disposed || !page) {
         return;
       }
-      scanPaused = next.reason === "budget" && next.rows.length === 0;
       page = joinPage(page, next);
+      if (page.count_complete && page.count === 0 && page.rows.length === 0) {
+        page = { ...page, next_after: null, complete: true, reason: null };
+        scanPaused = false;
+      } else {
+        scanPaused =
+          page.rows.length === 0 ? canContinueEmptyScan(page) : canContinueEmptyScan(next);
+      }
       rows = page.rows;
       read = true;
+      if (how.auto) {
+        autoScanSlices += 1;
+      }
     } catch (error) {
       if (seq === loadSeq && !disposed && !isAbort(error)) {
         // Said once; the next question, or a reload, asks again.
@@ -1069,17 +1132,24 @@ export function mountTable(container, ctx, host = {}) {
     }
     if (
       !pageHidden() &&
-      !moreFailed &&
+      !autoScanActive &&
       scanPaused &&
       rows.length === 0 &&
-      page?.next_after &&
-      !autoScanStopped &&
-      autoScanSlices < SEARCH_AUTO_SLICES &&
       sameRows(answered, state)
     ) {
-      autoScanActive = true;
-      drawNotes();
-      scheduleAutoScan(loadSeq);
+      if (
+        !moreFailed &&
+        page?.next_after &&
+        !(page.count_complete && page.count === 0) &&
+        !autoScanStopped &&
+        autoScanSlices < SEARCH_AUTO_SLICES
+      ) {
+        autoScanActive = true;
+        drawNotes();
+        scheduleAutoScan(loadSeq);
+      } else {
+        drawNotes();
+      }
     }
   }
 
@@ -1378,23 +1448,14 @@ export function mountTable(container, ctx, host = {}) {
       widthsFiltered = false;
     }
     const baseWidths = !kept && widthsFiltered ? {} : widths;
-    const measured = columnWidths(columns, sample, fields, baseWidths);
+    const expand =
+      sample.length > 0 && !kept && !widthsFiltered && Object.keys(baseWidths).length > 0
+        ? { expandMargin: 4 }
+        : undefined;
+    const measured = columnWidths(columns, sample, fields, baseWidths, expand);
     rowLines = measured.lines;
     if (sample.length) {
-      if (!kept && !widthsFiltered && Object.keys(widths).length > 0) {
-        const natural = columnWidths(columns, sample, fields, {});
-        /** @type {Record<string, number>} */
-        const expanded = { ...measured.widths };
-        for (const name of columns) {
-          if ((natural.widths[name] ?? 0) > (expanded[name] ?? 0) + 4) {
-            expanded[name] = natural.widths[name];
-          }
-        }
-        widths = expanded;
-        rowLines = Math.max(measured.lines, natural.lines) === 2 ? 2 : 1;
-      } else {
-        widths = measured.widths;
-      }
+      widths = measured.widths;
       if (Object.keys(baseWidths).length === 0) {
         widthsFiltered = filteredNow;
       }
@@ -1567,53 +1628,94 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  /** One character's width in the table's face, and in a literal value's, and a cell's padding. @type {{sans: number, mono: number, pad: number, action: number} | null} */
+  /** One character's width in the table's face, and in a literal value's, and a cell's padding. @type {{sans: number, mono: number, pad: number, action: number, lineHeightPx: number} | null} */
   let chPx = null;
+  let appliedLineHeightPx = 0;
+
   function measureCh() {
     if (chPx) {
       return chPx;
     }
-    /** @param {string} className */
-    const width = (className) => {
-      const probe = el(
-        "span",
-        { class: `table-ch-probe ${className}`, "aria-hidden": "true" },
-        "0000000000",
-      );
-      table.append(probe);
-      const measured = probe.getBoundingClientRect?.().width ?? 0;
-      probe.remove();
-      return measured > 0 ? measured / 10 : 8;
-    };
     const lineProbe = el("span", { class: "table-line-probe", "aria-hidden": "true" }, "Ag");
-    table.append(lineProbe);
-    const measuredLine = lineProbe.getBoundingClientRect?.().height ?? 0;
-    lineProbe.remove();
-    if (measuredLine > 0) {
-      root.style.setProperty("--table-line-height", `${Math.max(16, Math.round(measuredLine))}px`);
-    }
     // A cell's padding, both sides: a probe carrying it and nothing else is that wide.
     const padProbe = el("span", { class: "table-pad-probe", "aria-hidden": "true" });
-    table.append(padProbe);
+    const sansProbe = el("span", { class: "table-ch-probe ", "aria-hidden": "true" }, "0000000000");
+    const monoProbe = el(
+      "span",
+      { class: "table-ch-probe data-literal", "aria-hidden": "true" },
+      "0000000000",
+    );
+    const actionProbe = ctx.rowAction
+      ? el("span", { class: "table-ch-probe icon-btn", "aria-hidden": "true" })
+      : null;
+    if (actionProbe) {
+      table.append(lineProbe, padProbe, sansProbe, monoProbe, actionProbe);
+    } else {
+      table.append(lineProbe, padProbe, sansProbe, monoProbe);
+    }
+    const measuredLine = lineProbe.getBoundingClientRect?.().height ?? 0;
     const pad = padProbe.getBoundingClientRect?.().width ?? 0;
-    padProbe.remove();
+    const sansWidth = sansProbe.getBoundingClientRect?.().width ?? 0;
+    const monoWidth = monoProbe.getBoundingClientRect?.().width ?? 0;
     let action = 0;
-    if (ctx.rowAction) {
-      const probe = el("span", { class: "table-ch-probe icon-btn", "aria-hidden": "true" });
-      table.append(probe);
-      const token = doc.defaultView
-        ?.getComputedStyle(doc.documentElement)
-        .getPropertyValue("--icon-btn-size");
-      action = (probe.getBoundingClientRect?.().width || Number.parseFloat(token || "") || 0) + pad;
-      probe.remove();
+    if (actionProbe) {
+      const actionWidth = actionProbe.getBoundingClientRect?.().width ?? 0;
+      const token = actionWidth
+        ? ""
+        : (doc.defaultView
+            ?.getComputedStyle(doc.documentElement)
+            .getPropertyValue("--icon-btn-size") ?? "");
+      action = (actionWidth || Number.parseFloat(token) || 0) + pad;
+    }
+    lineProbe.remove();
+    padProbe.remove();
+    sansProbe.remove();
+    monoProbe.remove();
+    actionProbe?.remove();
+    const lineHeightPx = measuredLine > 0 ? Math.max(16, Math.round(measuredLine)) : 0;
+    if (lineHeightPx > 0 && lineHeightPx !== appliedLineHeightPx) {
+      appliedLineHeightPx = lineHeightPx;
+      root.style.setProperty("--table-line-height", `${lineHeightPx}px`);
     }
     chPx = {
       action,
-      sans: width(""),
-      mono: width("data-literal"),
+      sans: sansWidth > 0 ? sansWidth / 10 : 8,
+      mono: monoWidth > 0 ? monoWidth / 10 : 8,
       pad: pad > 0 ? pad : CELL_PAD_PX,
+      lineHeightPx,
     };
     return chPx;
+  }
+
+  function cancelMetricsFrame() {
+    if (metricsFrame) {
+      win.cancelAnimationFrame?.(metricsFrame);
+      metricsFrame = 0;
+    }
+  }
+
+  /** Coalesce font/metric invalidation bursts onto one animation frame. */
+  function scheduleInvalidateMetrics() {
+    if (disposed) {
+      return;
+    }
+    if (suspended) {
+      chPx = null;
+      rowHeightMeasured = false;
+      layoutDirtyWhileSuspended = true;
+      return;
+    }
+    if (metricsFrame) {
+      return;
+    }
+    if (typeof win.requestAnimationFrame === "function") {
+      metricsFrame = win.requestAnimationFrame(() => {
+        metricsFrame = 0;
+        invalidateMetrics();
+      });
+    } else {
+      invalidateMetrics();
+    }
   }
 
   /** Re-measure font-sensitive character, line-height, and row-height metrics. */
@@ -1621,16 +1723,29 @@ export function mountTable(container, ctx, host = {}) {
     if (disposed) {
       return;
     }
+    const previous = chPx;
     chPx = null;
-    rowHeightMeasured = false;
     if (suspended) {
+      rowHeightMeasured = false;
       layoutDirtyWhileSuspended = true;
       return;
     }
     if (!page || rows.length === 0 || table.hidden) {
+      rowHeightMeasured = false;
       return;
     }
-    measureCh();
+    const next = measureCh();
+    const unchanged =
+      previous !== null &&
+      Math.abs(next.sans - previous.sans) < 0.05 &&
+      Math.abs(next.mono - previous.mono) < 0.05 &&
+      Math.abs(next.pad - previous.pad) < 0.05 &&
+      Math.abs(next.action - previous.action) < 0.05 &&
+      Math.abs(next.lineHeightPx - previous.lineHeightPx) < 1;
+    if (unchanged) {
+      return;
+    }
+    rowHeightMeasured = false;
     refit(true);
     if (measureRowHeight()) {
       drawWindow(true);
@@ -1985,7 +2100,7 @@ export function mountTable(container, ctx, host = {}) {
         ),
       );
     } else if (view.kind === "list" && view.items && view.items.length > 0) {
-      const filterable = Boolean(field && field.filterable !== false && field.filterable);
+      const filterable = Boolean(field?.filterable);
       view.items.forEach((item, idx) => {
         if (idx > 0) {
           box.append(" ");
@@ -3323,23 +3438,32 @@ export function mountTable(container, ctx, host = {}) {
       // says so for a key read under an older generation, and the view when a live
       // refresh finds other cells at the position.
       const cells = JSON.stringify(record.cells);
+      const details = JSON.stringify([
+        record.label ?? null,
+        record.source_path ?? null,
+        record.body_markdown ?? null,
+        record.diagnostics ?? null,
+        record.field_diagnostics ?? null,
+        record.referenced_by ?? null,
+      ]);
       const shown = shownRecord;
       if (shownRecord.key !== key) {
-        shownRecord = { key, cells, moved: false };
+        shownRecord = { key, cells, details, moved: false };
       } else if (again && record.positional && cells !== shownRecord.cells) {
-        shownRecord = { key, cells, moved: true };
+        shownRecord = { key, cells, details, moved: true };
       } else if (again) {
-        shownRecord = { ...shownRecord, cells };
+        shownRecord = { ...shownRecord, cells, details };
       }
       if (
         again &&
         !metadataChanged &&
         shown.key === key &&
         shown.cells === cells &&
+        shown.details === details &&
         shown.moved === shownRecord.moved
       ) {
-        // Read again and the same: the pane, its focus, its scroll, and any text selected
-        // in it stay as they are.
+        // Read again and the same: keep pane focus/scroll, only sync Prev/Next against rows.
+        syncRecordNav();
         return;
       }
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
@@ -3397,10 +3521,81 @@ export function mountTable(container, ctx, host = {}) {
 
   /** Dispose of what the open record's JSON values drew. */
   function releaseRecord() {
+    recordActionsEl = null;
     const mounts = recordMounts;
     recordMounts = [];
     for (const mount of mounts) {
       mount.dispose?.();
+    }
+  }
+
+  /** @param {-1 | 1} delta */
+  function stepRecord(delta) {
+    if (!shownRecord.key) {
+      return;
+    }
+    const currentIndex = rows.findIndex((item) => item.key === shownRecord.key);
+    const targetIndex = currentIndex + delta;
+    if (currentIndex < 0 || targetIndex < 0 || targetIndex >= rows.length) {
+      return;
+    }
+    const target = rows[targetIndex];
+    if (!target) {
+      return;
+    }
+    focus = { row: targetIndex, col: -1 };
+    const nextState = withRecord(state, target.key);
+    if (pushedRecord !== null && addressQuery() === pushedRecord) {
+      pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
+    } else {
+      pushedRecord = null;
+    }
+    go(nextState, { replace: true });
+  }
+
+  /** Synchronize Previous/Next buttons in the open record inspector with current `rows`. */
+  function syncRecordNav() {
+    if (recordPane.hidden || !recordActionsEl || !shownRecord.key) {
+      return;
+    }
+    const rowIndex = rows.findIndex((item) => item.key === shownRecord.key);
+    let prev = /** @type {HTMLButtonElement | null} */ (recordControls.get("prev") ?? null);
+    let nextBtn = /** @type {HTMLButtonElement | null} */ (recordControls.get("next") ?? null);
+    if (rowIndex < 0 || rows.length <= 1) {
+      prev?.remove();
+      nextBtn?.remove();
+      recordControls.delete("prev");
+      recordControls.delete("next");
+      return;
+    }
+    if (!prev || !nextBtn) {
+      prev = /** @type {HTMLButtonElement} */ (
+        el("button", { type: "button", class: "btn table-record-prev" }, "Previous")
+      );
+      prev.addEventListener("click", () => stepRecord(-1));
+      nextBtn = /** @type {HTMLButtonElement} */ (
+        el("button", { type: "button", class: "btn table-record-next" }, "Next")
+      );
+      nextBtn.addEventListener("click", () => stepRecord(1));
+      recordControls.set("prev", prev);
+      recordControls.set("next", nextBtn);
+      const firstChild = recordActionsEl.firstChild;
+      if (firstChild) {
+        recordActionsEl.insertBefore(prev, firstChild);
+        recordActionsEl.insertBefore(nextBtn, firstChild);
+      } else {
+        recordActionsEl.append(prev, nextBtn);
+      }
+    }
+    if (rowIndex === 0) {
+      prev.setAttribute("disabled", "disabled");
+    } else {
+      prev.removeAttribute("disabled");
+    }
+    if (rowIndex >= rows.length - 1) {
+      nextBtn.setAttribute("disabled", "disabled");
+    } else {
+      nextBtn.removeAttribute("disabled");
     }
   }
 
@@ -3448,44 +3643,7 @@ export function mountTable(container, ctx, host = {}) {
     recordControls.set("back", back);
     recordControls.set("live", recordPill);
     const actions = el("div", { class: "table-record-actions" });
-    const rowIndex = rows.findIndex((item) => item.key === record.key);
-    if (rowIndex >= 0 && rows.length > 1) {
-      const prev = el("button", { type: "button", class: "btn table-record-prev" }, "Previous");
-      if (rowIndex === 0) {
-        prev.setAttribute("disabled", "disabled");
-      } else {
-        prev.addEventListener("click", () => {
-          const target = rows[rowIndex - 1];
-          if (target) {
-            focus = { row: rowIndex - 1, col: -1 };
-            const nextState = withRecord(state, target.key);
-            if (pushedRecord !== null) {
-              pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
-            }
-            go(nextState, { replace: true });
-          }
-        });
-      }
-      const nextBtn = el("button", { type: "button", class: "btn table-record-next" }, "Next");
-      if (rowIndex >= rows.length - 1) {
-        nextBtn.setAttribute("disabled", "disabled");
-      } else {
-        nextBtn.addEventListener("click", () => {
-          const target = rows[rowIndex + 1];
-          if (target) {
-            focus = { row: rowIndex + 1, col: -1 };
-            const nextState = withRecord(state, target.key);
-            if (pushedRecord !== null) {
-              pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
-            }
-            go(nextState, { replace: true });
-          }
-        });
-      }
-      recordControls.set("prev", prev);
-      recordControls.set("next", nextBtn);
-      actions.append(prev, nextBtn);
-    }
+    recordActionsEl = actions;
     const copyRecordBtn = el(
       "button",
       {
@@ -3523,6 +3681,7 @@ export function mountTable(container, ctx, host = {}) {
     });
     recordControls.set("copy-record", copyRecordBtn);
     actions.append(copyRecordBtn, recordPill);
+    syncRecordNav();
     const head = el("div", { class: "table-record-head" }, back, heading, actions);
     const parts = [head];
     if (record.source_path) {
@@ -3605,7 +3764,7 @@ export function mountTable(container, ctx, host = {}) {
         recordControls.set(`field:${field.name}`, link);
         value.append(link);
       } else if (view.kind === "list" && view.items && view.items.length > 0) {
-        const filterable = Boolean(field.filterable !== false && field.filterable);
+        const filterable = Boolean(field?.filterable);
         view.items.forEach((item, idx) => {
           if (idx > 0) {
             value.append(" ");
@@ -3656,7 +3815,11 @@ export function mountTable(container, ctx, host = {}) {
       } else {
         value.append(view.kind === "absent" ? `${ABSENT_TEXT}.` : view.text);
       }
-      const canCopyField = view.kind !== "absent" && view.kind !== "empty" && view.kind !== "error";
+      const canCopyField =
+        view.kind !== "absent" &&
+        view.kind !== "empty" &&
+        view.kind !== "error" &&
+        view.kind !== "unpreviewed";
       if (canCopyField) {
         const copyLabel = `Copy ${fieldTitle}`;
         const copyBtn = el("button", {
@@ -3841,7 +4004,7 @@ export function mountTable(container, ctx, host = {}) {
 
   function showGrid() {
     recordSeq += 1;
-    shownRecord = { key: "", cells: "", moved: false };
+    shownRecord = { key: "", cells: "", details: "", moved: false };
     releaseRecord();
     // The keyboard was in the record: it goes back to the row the record was opened from.
     const refocus = recordPane.contains(doc.activeElement);
@@ -3923,7 +4086,11 @@ export function mountTable(container, ctx, host = {}) {
         },
         { signal: abort.signal },
       );
-      asked.catch(() => cards.delete(cacheKey));
+      asked.catch(() => {
+        if (cards.get(cacheKey) === asked) {
+          cards.delete(cacheKey);
+        }
+      });
       if (cards.size >= CARDS_MAX_ENTRIES) {
         const oldest = cards.keys().next().value;
         if (oldest !== undefined) {
@@ -4175,8 +4342,6 @@ export function mountTable(container, ctx, host = {}) {
       if (width !== lastObservedWidth) {
         lastObservedWidth = width;
         lastObservedHeight = height;
-        chPx = null;
-        rowHeightMeasured = false;
         refit(false);
         scheduleWindow();
         applyPlace();
@@ -4192,23 +4357,24 @@ export function mountTable(container, ctx, host = {}) {
   let fontObserver = null;
   if (typeof MutationObserver === "function" && doc.documentElement) {
     fontObserver = new MutationObserver(() => {
-      invalidateMetrics();
       const sheet = doc.getElementById?.("app-fontset-css");
       if (sheet) {
         sheet.addEventListener(
           "load",
           () => {
-            invalidateMetrics();
+            scheduleInvalidateMetrics();
             void doc.fonts?.ready?.then(() => {
-              invalidateMetrics();
+              scheduleInvalidateMetrics();
             });
           },
           { once: true },
         );
+      } else {
+        void doc.fonts?.ready?.then(() => {
+          scheduleInvalidateMetrics();
+        });
       }
-      void doc.fonts?.ready?.then(() => {
-        invalidateMetrics();
-      });
+      scheduleInvalidateMetrics();
     });
     fontObserver.observe(doc.documentElement, {
       attributes: true,
@@ -4216,7 +4382,7 @@ export function mountTable(container, ctx, host = {}) {
     });
   }
   void doc.fonts?.ready?.then(() => {
-    invalidateMetrics();
+    scheduleInvalidateMetrics();
   });
   root.addEventListener("click", onClick);
   root.addEventListener("keydown", onKeyDown);
@@ -4304,6 +4470,7 @@ export function mountTable(container, ctx, host = {}) {
         hiddenHeld = true;
       }
       cancelAutoScan();
+      cancelMetricsFrame();
       if (flashTimer) {
         win.clearTimeout(flashTimer);
         flashTimer = 0;
@@ -4336,7 +4503,8 @@ export function mountTable(container, ctx, host = {}) {
       }
       const currentWidth = scroller.clientWidth || 0;
       const widthChanged = lastSuspendedWidth >= 0 && currentWidth !== lastSuspendedWidth;
-      const needsLayout = layoutDirtyWhileSuspended || widthChanged;
+      const metricsDirty = layoutDirtyWhileSuspended;
+      const needsLayout = metricsDirty || widthChanged;
       layoutDirtyWhileSuspended = false;
       lastObservedWidth = currentWidth;
       lastObservedHeight = scroller.clientHeight || 0;
@@ -4350,8 +4518,12 @@ export function mountTable(container, ctx, host = {}) {
       win.addEventListener("visibilitychange", onVisibilityChange);
       if (page && rows.length) {
         if (needsLayout) {
+          if (metricsDirty) {
+            chPx = null;
+            rowHeightMeasured = false;
+          }
           measureCh();
-          refit(false);
+          refit(metricsDirty);
           measureRowHeight();
         }
         if (needsLayout || scrollMoved) {
@@ -4407,6 +4579,7 @@ export function mountTable(container, ctx, host = {}) {
       liveRecordLoading = null;
       userLoading = null;
       cancelAutoScan();
+      cancelMetricsFrame();
       abort.abort();
       loading?.abort();
       resize?.disconnect();

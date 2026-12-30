@@ -35,8 +35,8 @@ function withSqlite(container, sdk, mount) {
   let inner = null;
   let disposed = false;
   let suspended = false;
-  const ready = /** @type {Promise<SqliteExports>} */ (sdk.plugins.load("sqlite")).then(
-    async (sqlite) => {
+  const ready = /** @type {Promise<SqliteExports>} */ (sdk.plugins.load("sqlite"))
+    .then(async (sqlite) => {
       if (disposed) {
         return;
       }
@@ -50,8 +50,8 @@ function withSqlite(container, sdk, mount) {
         mounted.suspend?.();
       }
       await mounted.ready;
-    },
-    () => {
+    })
+    .catch(() => {
       if (!disposed) {
         const notice = document.createElement("p");
         notice.className = "notice sqlite-error";
@@ -60,8 +60,7 @@ function withSqlite(container, sdk, mount) {
         notice.textContent = "Could not load this view. Reload the page to try again.";
         container.replaceChildren(notice);
       }
-    },
-  );
+    });
   return {
     ready,
     suspend() {

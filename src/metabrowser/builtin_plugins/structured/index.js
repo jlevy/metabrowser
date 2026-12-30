@@ -165,7 +165,6 @@ mb.registerView("structured", "table", {
     let revision = /** @type {{mtime_hash?: string} | undefined} */ (ctx.raw)?.mtime_hash;
     /** @type {ReturnType<typeof mb.createStructuredPageReader> | undefined} */
     let reader;
-    let recordsMounted = false;
     const pages = () => (reader ??= mb.createStructuredPageReader(path, { revision }));
     const resetReader = () => {
       revision = undefined;
@@ -177,24 +176,9 @@ mb.registerView("structured", "table", {
       {
         initialExpansion: "standalone",
         openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
-        copyRow: async (...args) => {
-          try {
-            return await (await pages()).copyRow(...args);
-          } catch (error) {
-            const status =
-              error && typeof error === "object" && "status" in error ? error.status : null;
-            if (recordsMounted && status === 409) {
-              // The live record grid refreshed past the initial revision; drop the stale
-              // reader and copy against the current file revision.
-              resetReader();
-              return await (await pages()).copyRow(...args);
-            }
-            throw error;
-          }
-        },
+        copyRow: async (...args) => (await pages()).copyRow(...args),
         loadMore: async (...args) => (await pages()).loadMore(...args),
         async mountRecords(host, createRowCopy) {
-          recordsMounted = true;
           table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
           const { mountTable } = await table;
           return mountTable(host, {

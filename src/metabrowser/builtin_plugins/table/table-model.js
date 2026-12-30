@@ -538,7 +538,7 @@ function isUrlField(field) {
 
 /** @param {TableField | undefined} field */
 function isFilterableField(field) {
-  return Boolean(field && field.filterable !== false && field.filterable);
+  return Boolean(field?.filterable);
 }
 
 /**
@@ -1045,14 +1045,16 @@ const HEADER_EXTRA_CH = 3;
  * @param {ReadonlyArray<TableRow>} rows
  * @param {ReadonlyArray<TableField>} fields
  * @param {Readonly<Record<string, number>>} [known]
+ * @param {{expandMargin?: number}} [options]
  * @returns {{widths: Record<string, number>, lines: 1 | 2}}
  */
-export function columnWidths(columns, rows, fields, known = {}) {
+export function columnWidths(columns, rows, fields, known = {}, options = {}) {
   const byName = new Map(fields.map((field) => [field.name, field]));
   /** @type {Record<string, number>} */
   const widths = {};
   /** @type {1 | 2} */
   let lines = 1;
+  const expandMargin = options.expandMargin;
   for (const name of columns) {
     const field = byName.get(name);
     const header = (field?.title || name).length + HEADER_EXTRA_CH;
@@ -1078,8 +1080,12 @@ export function columnWidths(columns, rows, fields, known = {}) {
         lines = 2;
       }
     }
+    const natural = Math.max(COLUMN_MIN_CH, Math.min(COLUMN_MAX_CH, Math.max(header, longest)));
+    const prev = known[name];
     const width =
-      known[name] ?? Math.max(COLUMN_MIN_CH, Math.min(COLUMN_MAX_CH, Math.max(header, longest)));
+      prev !== undefined && !(expandMargin !== undefined && natural > prev + expandMargin)
+        ? prev
+        : natural;
     if (longest > width) {
       lines = 2;
     }

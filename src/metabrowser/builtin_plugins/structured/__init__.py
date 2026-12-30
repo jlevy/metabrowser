@@ -156,14 +156,16 @@ async def load_structured_payload(ref: ContentRef, *, serialize: bool = True) ->
     """
 
     ext = ref.logical_ext
-    payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint)
+    scope = structured_ref_scope(ref)
+    payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint, scope=scope)
     if payload is None:
         payload = await _parse(ref, ext, serialize=serialize)
     elif serialize and not payload.serialized:
         payload = await asyncio.to_thread(serialize_structured_payload, payload)
     else:
         return payload
-    remember_structured_payload(ref.identity, ext, ref.fingerprint, payload)
+    if structured_ref_scope(ref) == scope and (ref.lease is None or ref.lease.held):
+        remember_structured_payload(ref.identity, ext, ref.fingerprint, payload, scope=scope)
     return payload
 
 

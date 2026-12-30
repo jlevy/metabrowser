@@ -180,7 +180,7 @@ def column_number(table: MemoryTable, name: str, param: str) -> int:
 
 
 def _sorted_order(keys: list[SortKey]) -> list[int]:
-    return sorted(range(len(keys)), key=lambda index: (keys[index], index))
+    return sorted(range(len(keys)), key=keys.__getitem__)
 
 
 def _build_sort_index(table: MemoryTable, column: int, budget: Budget) -> array[int] | None:

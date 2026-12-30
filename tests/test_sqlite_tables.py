@@ -657,11 +657,12 @@ def test_exact_filter_scan_boundary_does_not_falsely_report_budget(
     assert (exact["complete"], exact["reason"], exact["next_after"]) == (True, None, None)
     assert (exact["count"], exact["count_complete"]) == (0, True)
 
-    # One row past FILTER_SCAN_ROWS stops with reason="budget" and continues cleanly.
+    # One row past FILTER_SCAN_ROWS with a match at row 5 stops with reason="budget"
+    # and continues cleanly to find the match on page 2.
     build(
         root / "over.sqlite",
         "CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT);"
-        "INSERT INTO item VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');",
+        "INSERT INTO item VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'missing');",
     )
     over = _get(client, "rows", path="over.sqlite/item", q="missing", limit=10)
     assert (over["complete"], over["reason"], over["examined"]) == (False, "budget", 4)
@@ -670,6 +671,13 @@ def test_exact_filter_scan_boundary_does_not_falsely_report_budget(
         client, "rows", path="over.sqlite/item", q="missing", limit=10, after=over["next_after"]
     )
     assert (tail["complete"], tail["reason"], tail["next_after"]) == (True, None, None)
+    assert [row["cells"]["id"] for row in tail["rows"]] == [5]
+
+    # When page 1's exact count already proves zero matches across the whole table,
+    # no futile continuation cursor is emitted.
+    zero = _get(client, "rows", path="over.sqlite/item", q="nowhere", limit=10)
+    assert (zero["complete"], zero["reason"], zero["next_after"]) == (True, None, None)
+    assert (zero["count"], zero["count_complete"]) == (0, True)
 
 
 def test_search_short_circuits_when_table_has_no_searchable_columns(
@@ -1104,3 +1112,82 @@ def test_a_column_named_like_the_position_shows_its_value(
         page = _get(test_client, "rows", path="p.db/v", **params)
         values = [row["cells"]["__metabrowser_position"] for row in page["rows"]]
         assert sorted(values) == [10, 20, 30], page
+
+
+def test_sqlite_skipped_counts_oversized_values_with_null_sibling_columns(
+    tmp_path: Path,
+) -> None:
+    database = build(
+        tmp_path / "skip.db",
+        "CREATE TABLE docs (id INTEGER PRIMARY KEY, title TEXT, body TEXT, note TEXT, active BOOLEAN);",
+    )
+    huge = "x" * 1_100_000
+    with closing(sqlite3.connect(database)) as writer, writer:
+        writer.executemany(
+            "INSERT INTO docs VALUES (?, ?, ?, ?, ?)",
+            [
+                (1, "match_me", "short", "ok", 1),
+                (2, "other", huge, None, 0),
+                (3, "other", huge, "present", None),
+            ],
+        )
+    os.utime(database, (FIXED_MTIME, FIXED_MTIME))
+    reset_source_session()
+    server._set_root_dir(tmp_path)  # pyright: ignore[reportPrivateUsage]
+    with TestClient(server.app) as test_client:
+        searched = _get(test_client, "rows", path="skip.db/docs", q="match_me")
+        assert searched["_status"] == 200, searched
+        assert [row["cells"]["id"] for row in searched["rows"]] == [1]
+        assert searched["skipped"] == 2
+
+        multi = _get(
+            test_client,
+            "rows",
+            path="skip.db/docs",
+            **{"f.body": "contains:needle", "f.note": "ne:foo"},
+        )
+        assert multi["_status"] == 200, multi
+        assert multi["skipped"] == 2
+
+        bool_true = _get(test_client, "rows", path="skip.db/docs", **{"f.active": "contains:true"})
+        assert [row["cells"]["id"] for row in bool_true["rows"]] == [1]
+        bool_false = _get(
+            test_client, "rows", path="skip.db/docs", **{"f.active": "contains:false"}
+        )
+        assert [row["cells"]["id"] for row in bool_false["rows"]] == [2]
+
+
+def test_filtered_page_stops_after_limit_without_burning_scan_budget(tmp_path: Path) -> None:
+    database = build(
+        tmp_path / "clustered.db",
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, cat TEXT, body TEXT);",
+    )
+    with closing(sqlite3.connect(database)) as writer, writer:
+        writer.executemany(
+            "INSERT INTO items VALUES (?, ?, ?)",
+            [(i, "hot" if i <= 5 else "cold", f"row-{i}") for i in range(1, 501)],
+        )
+    with closing(sqlite3.connect(database)) as conn:
+        conn.text_factory = bytes
+        spec = {
+            "table": "items",
+            "key": ["id"],
+            "rowid": "id",
+            "columns": ["id", "cat", "body"],
+            "sort": None,
+            "order": "asc",
+            "filters": [{"field": "cat", "op": "eq", "value": "hot"}],
+            "limit": 3,
+            "scan_rows": reader.FILTER_SCAN_ROWS,
+            "inline": reader.PAGE_INLINE_BYTES,
+            "preview": {"text": 2048, "blob": 64},
+            "token_bytes": 128,
+            "encoding": "UTF-8",
+            "refs": [],
+        }
+        page = reader._page(conn, spec, time.monotonic() + 5.0)  # pyright: ignore[reportPrivateUsage]
+        assert len(page["rows"]) == 3
+        assert page["examined"] == 3
+        assert page["more"] is True
+        assert page["stopped"] is False
+        assert [row["cells"]["id"][2] for row in page["rows"]] == [1, 2, 3]
