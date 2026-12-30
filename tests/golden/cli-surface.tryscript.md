@@ -54,7 +54,7 @@ Inspecting Data:
 State & Extensions:
   config   Manage global settings (show, get, set, reset).
   cache    Manage the repository cache (list, clean).
-  font     Manage font themes and local cache (list, show, pull, validate, remove).
+  font     Manage font themes (list, show, pull, validate, export, remove).
   recent   Manage recent targets (list, add, forget, clear).
   plugins  Inspect discovered plugins (list, show).
   logs     Inspect or open Metabrowser's own event log.

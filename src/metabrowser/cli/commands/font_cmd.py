@@ -1,4 +1,4 @@
-"""`metab font`: inspect, download, validate, and clean configurable fontsets."""
+"""`metab font`: inspect, download, validate, export, and clean configurable fontsets."""
 
 from __future__ import annotations
 
@@ -85,6 +85,18 @@ def _font_validate(
     validate_fontset_command(target, output=OutputManager(context))
 
 
+def _font_export(ctx: typer.Context) -> None:
+    """Export curated built-in fontset definitions as deterministic JSON (or YAML)."""
+    context = prepare_command_context(ctx)
+    if context.has_explicit_format() and context.output_format == "text":
+        ctx.fail("--format text is not supported by `metab font export` (use json or yaml)")
+    if not context.has_explicit_format():
+        context.output_format = "json"
+    from metabrowser.cli.fonts import export_fontsets
+
+    export_fontsets(output=OutputManager(context))
+
+
 def _font_remove(
     ctx: typer.Context,
     fontset_id: str = typer.Argument(..., metavar="ID", help="Fontset id to remove from cache."),
@@ -99,12 +111,13 @@ def _font_remove(
 def build_font_command() -> Any:
     return build_resource_group(
         "font",
-        help="Manage font themes and local font cache (list, show, pull, validate, remove).",
+        help="Manage font themes and local font cache (list, show, pull, validate, export, remove).",
         subcommands=(
             ("list", _font_list, True),
             ("show", _font_show, True),
             ("pull", _font_pull, True),
             ("validate", _font_validate, True),
+            ("export", _font_export, True),
             ("remove", _font_remove, True),
         ),
     )

@@ -1,4 +1,4 @@
-"""CLI handlers for `metab font` (list, show, pull, validate, remove)."""
+"""CLI handlers for `metab font` (list, show, pull, validate, export, remove)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from metabrowser.fonts import (
     FontDownloadError,
     FontsetEntry,
     FontsetRegistry,
+    export_builtin_fontsets,
     font_cache_root,
     load_builtin_fontset,
     load_builtin_fontset_text,
@@ -521,6 +522,22 @@ def validate_fontset_command(
     for err in errors:
         typer.echo(f"  - {safe(err)}", err=True)
     raise typer.Exit(code=1)
+
+
+def export_fontsets(
+    *,
+    output: OutputManager | None = None,
+) -> None:
+    """Export all validated curated built-in fontset definitions as deterministic JSON or YAML."""
+
+    out = output if output is not None else OutputManager(CommandContext(output_format="json"))
+    if not out.is_structured:
+        raise CLIError("font export requires a structured output format (json or yaml)")
+    try:
+        payload = export_builtin_fontsets()
+    except (OSError, ValueError) as error:
+        raise CLIError(f"failed to export built-in fontsets: {error}") from error
+    out.structured_data(payload)
 
 
 def remove_fontset_command(

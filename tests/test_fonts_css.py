@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+
+import pytest
 
 from metabrowser.fonts import (
     FontsetManifest,
     ResolvedFontFace,
+    compile_fontset_base_css,
     compile_fontset_css,
     load_builtin_fontset,
 )
@@ -68,6 +72,7 @@ def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() 
     public = load_builtin_fontset("public")
     offline_public = compile_fontset_css(public, None)
     assert '--font-sans: "Source Sans 3 Variable",' in offline_public
+    assert '--font-serif: "PT Serif",' in offline_public
     assert '--kpress-host-font-serif: "PT Serif",' in offline_public
     assert '--font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);' in offline_public
     assert "--font-sans-ex-height: 0.486;" in offline_public
@@ -78,6 +83,8 @@ def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() 
         public, _dummy_manifest("public", ("sans", "serif", "mono"))
     )
     assert '--font-sans: "Public Sans (mb cache)",' in cached_public
+    assert '--font-serif: "Gelasio (mb cache)",' in cached_public
+    assert '--kpress-host-font-serif: "Gelasio (mb cache)",' in cached_public
     assert "--font-sans-ex-height: 0.517;" in cached_public
     assert "--label-caps-scale: 0.91;" in cached_public
     assert "--kpress-line-height-normal: 1.58;" in cached_public
@@ -91,6 +98,8 @@ def test_system_compiled_css_has_zero_font_faces() -> None:
     assert "/api/fonts/blobs/" not in css
     assert 'html[data-app-font="system"]' in css
     assert "--font-sans: system-ui" in css
+    assert "--font-serif: ui-serif" in css
+    assert "--kpress-host-font-serif: ui-serif" in css
 
 
 def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder() -> None:
@@ -232,3 +241,158 @@ def test_css_compiler_prevents_label_breakout_and_wires_prose_bold_headings_and_
     noto_css = compile_fontset_css(noto, None)
     assert '[data-prose-font="sans"] .kpress .kpress-doc-header h1' in noto_css
     assert '[data-prose-font="sans"] .kpress .kpress-source-header h1' in noto_css
+
+
+def test_compile_fontset_base_css_supports_http_and_inline_data_uris_without_shell_rules() -> None:
+    public = load_builtin_fontset("public")
+    manifest = _dummy_manifest("public", ("sans", "serif", "mono"))
+    manifest.faces.append(
+        ResolvedFontFace(
+            role="sans",
+            override_index=0,
+            weight="400 700",
+            style="normal",
+            unicode_range="U+0030-0039",
+            sha256=hashlib.sha256(b"public:sans:override:0").hexdigest(),
+            size_bytes=16_000,
+            source_url="https://fonts.gstatic.com/arimo.woff2",
+        )
+    )
+
+    # 1. HTTP same-origin blob delivery on a custom root selector.
+    http_css = compile_fontset_base_css(
+        public,
+        manifest,
+        face_src_fn=lambda face: f"/api/fonts/blobs/{face.sha256}.woff2",
+        family_tag="mb cache",
+        root_selector='html[data-app-font="public"]',
+        font_display="swap",
+    )
+    assert 'html[data-app-font="public"] {' in http_css
+    assert 'src: url("/api/fonts/blobs/' in http_css
+    assert 'font-family: "Arimo (mb cache, sans override)";' in http_css
+    assert 'font-family: "Public Sans (mb cache)";' in http_css
+    assert '--font-sans: "Arimo (mb cache, sans override)", "Public Sans (mb cache)",' in http_css
+    assert '--font-serif: "Gelasio (mb cache)",' in http_css
+    assert '--kpress-host-font-serif: "Gelasio (mb cache)",' in http_css
+    assert '--font-mono: "Google Sans Code (mb cache)",' in http_css
+    assert "--weight-medium: 550;" in http_css
+    assert "--mono-block-font-size-adjust:" in http_css
+    assert "--label-font-size:" in http_css
+    # Base layer stays host-neutral: no Metabrowser shell or KPress math selectors.
+    assert ".tree-pane" not in http_css
+    assert ".kpress-prose" not in http_css
+    assert "MB Math Text" not in http_css
+    assert "sidebar)" not in http_css
+
+    # 2. Standalone inline base64 data: URI delivery on :root with font-display: block.
+    payload_b64 = base64.b64encode(b"wOF2inline-test").decode("ascii")
+    inline_css = compile_fontset_base_css(
+        public,
+        manifest,
+        face_src_fn=lambda _face: f"data:font/woff2;base64,{payload_b64}",
+        family_tag="embedded",
+        root_selector=":root",
+        font_display="block",
+    )
+    assert ":root {" in inline_css
+    assert f'src: url("data:font/woff2;base64,{payload_b64}") format("woff2");' in inline_css
+    assert "font-display: block;" in inline_css
+    assert 'font-family: "Arimo (embedded, sans override)";' in inline_css
+    assert 'font-family: "Public Sans (embedded)";' in inline_css
+    assert 'font-family: "Gelasio (embedded)";' in inline_css
+    assert 'font-family: "Google Sans Code (embedded)";' in inline_css
+    assert '--font-serif: "Gelasio (embedded)",' in inline_css
+
+    # 3. System fontset and omitted face_src_fn emit zero @font-face rules cleanly.
+    system_css = compile_fontset_base_css(load_builtin_fontset("system"))
+    assert "@font-face" not in system_css
+    assert ":root {" in system_css
+    assert "--font-sans: system-ui" in system_css
+    assert "--font-serif: ui-serif" in system_css
+    assert "--kpress-host-font-serif: ui-serif" in system_css
+
+    no_src_css = compile_fontset_base_css(public, manifest, face_src_fn=None)
+    assert "@font-face" not in no_src_css
+    assert "--font-sans: system-ui" in no_src_css
+
+    # 4. Unsafe inputs are rejected cleanly before emitting CSS.
+    with pytest.raises(ValueError, match="unsafe CSS URL"):
+        compile_fontset_base_css(public, manifest, face_src_fn=lambda _f: 'x") ; } body {')
+    with pytest.raises(ValueError, match="root_selector"):
+        compile_fontset_base_css(public, root_selector=":root { color: red }")
+    with pytest.raises(ValueError, match="family_tag"):
+        compile_fontset_base_css(public, family_tag='bad"tag')
+    with pytest.raises(ValueError, match="font_display"):
+        compile_fontset_base_css(public, font_display="bogus")  # type: ignore[arg-type]
+
+
+def test_css_validators_reject_control_chars_html_breakout_and_unsafe_schemes() -> None:
+    public = load_builtin_fontset("public")
+    manifest = _dummy_manifest("public", ("sans",))
+
+    for bad_url in (
+        "/fonts/a\x0cb.woff2",
+        "/fonts/a\x00b.woff2",
+        "/fonts/</style><script>alert(1)</script>",
+        "javascript:alert(1)",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "data:font/woff2;base64,not valid!",
+        "//evil.example/font.woff2",
+        "/fonts/with space.woff2",
+    ):
+        with pytest.raises(ValueError, match="unsafe CSS URL"):
+            compile_fontset_base_css(public, manifest, face_src_fn=lambda _f, u=bad_url: u)
+
+    for bad_sel in (
+        ":root\x0c",
+        ":root</style><script>",
+        r"html\7b color:red\7d",
+        "@import",
+        'html[data-app-font="unclosed]',
+        "html]a[",
+    ):
+        with pytest.raises(ValueError, match="root_selector"):
+            compile_fontset_base_css(public, root_selector=bad_sel)
+
+    for bad_tag in ("tag\x0c", "tag</style>", "bad(tag)"):
+        with pytest.raises(ValueError, match="family_tag"):
+            compile_fontset_base_css(public, family_tag=bad_tag)
+
+
+def test_css_compiler_offline_fallback_base_url_and_role_stretch_invariants() -> None:
+    public = load_builtin_fontset("public").model_copy(deep=True)
+    public.roles.sans.stretch = "95%"
+    public.roles.sans.feature_settings = '"ss01" 1'
+    public.roles.serif.feature_settings = '"onum" 1'
+    full_manifest = _dummy_manifest("public", ("sans", "serif", "mono"))
+
+    # Trailing slash on base_url="/" never emits scheme-relative "//api/fonts/blobs/".
+    slash_css = compile_fontset_css(public, full_manifest, base_url="/")
+    assert 'src: url("/api/fonts/blobs/' in slash_css
+    assert "//api/fonts/blobs/" not in slash_css
+    # Primary and sidebar @font-face blocks both carry role.stretch.
+    assert slash_css.count("font-stretch: 95%;") >= 2
+
+    # Cached fontset whose manifest intentionally omits sans faces does not override .tree-pane
+    # with KPress's bundled Source Sans 3 offline alias.
+    no_sans_css = compile_fontset_css(public, _dummy_manifest("public", ("serif", "mono")))
+    assert "Metabrowser Sidebar Sans" not in no_sans_css
+
+    # Passing manifest with face_src_fn=None + offline_bundled_fallback=True falls back to
+    # bundled offline metrics and faces rather than keeping unemitted webfont metrics.
+    no_src_offline = compile_fontset_base_css(
+        public,
+        full_manifest,
+        face_src_fn=None,
+        offline_bundled_fallback=True,
+    )
+    assert "@font-face" not in no_src_offline
+    assert '--font-sans: "Source Sans 3 Variable",' in no_src_offline
+    assert "--font-sans-ex-height: 0.486;" in no_src_offline
+
+    # Offline fallback for a non-KPress fontset omits fontset-specific sans/serif extras so
+    # they are not misapplied to the substituted bundled Source Sans 3 / PT Serif faces.
+    offline_public = compile_fontset_css(public, None)
+    assert "font-stretch: 95%;" not in offline_public
+    assert 'font-feature-settings: "onum" 1;' not in offline_public

@@ -596,26 +596,42 @@ export function switchFontsetExpr(fontId) {
   const id = JSON.stringify(fontId);
   return `(async () => {
     const id = ${id};
+    const root = document.documentElement;
     const link = document.getElementById("app-fontset-css");
     const nextHref =
       window.METABROWSER_SETTINGS?.FONTSETS?.[id]?.cssUrl ||
       "/api/fonts/fontsets/" + encodeURIComponent(id) + ".css";
-    const loaded =
-      link && link.getAttribute("href") !== nextHref
+    if (typeof window.applyInterfaceFont === "function") {
+      const needsSwitch =
+        root.getAttribute("data-app-font") !== id ||
+        (link && link.getAttribute("href") !== nextHref);
+      const settled = needsSwitch
         ? new Promise((resolve) => {
-            link.addEventListener("load", () => resolve(), { once: true });
-            link.addEventListener("error", () => resolve(), { once: true });
+            const onChange = (event) => {
+              if (event?.detail?.id === id) {
+                window.removeEventListener("metabrowser:fontset-change", onChange);
+                resolve();
+              }
+            };
+            window.addEventListener("metabrowser:fontset-change", onChange);
           })
         : Promise.resolve();
-    if (typeof window.applyInterfaceFont === "function") {
       window.applyInterfaceFont(id, false);
+      await settled;
     } else {
-      document.documentElement.setAttribute("data-app-font", id);
+      const loaded =
+        link && link.getAttribute("href") !== nextHref
+          ? new Promise((resolve) => {
+              link.addEventListener("load", () => resolve(), { once: true });
+              link.addEventListener("error", () => resolve(), { once: true });
+            })
+          : Promise.resolve();
+      root.setAttribute("data-app-font", id);
       if (link && link.getAttribute("href") !== nextHref) {
         link.setAttribute("href", nextHref);
       }
+      await loaded;
     }
-    await loaded;
     await document.fonts.ready;
     return true;
   })()`;

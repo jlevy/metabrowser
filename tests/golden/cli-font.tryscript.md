@@ -90,3 +90,39 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab font validate invalid.fontset.yml --jso
 }
 ? 1
 ```
+
+## Test: `metab font export --format json` exports deterministic curated catalog
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab font export --format json > export.json
+? 0
+```
+
+```console
+$ python3 -c 'import json; d=json.load(open("export.json")); print(json.dumps({"contract": d["contract"], "default": d["default"], "schema_sha256_len": len(d["schema_sha256"]), "builtin_order": d["builtin_order"], "ids": [f["id"] for f in d["fontsets"]], "has_digests": all(len(f["sources_digest"]) == 64 and isinstance(f["fontset"], dict) for f in d["fontsets"])}, indent=2))'
+{
+  "contract": "metabrowser.fonts:Fontset/v1",
+  "default": "public",
+  "schema_sha256_len": 64,
+  "builtin_order": [
+    "kpress",
+    "public",
+    "hanken",
+    "hyperlegible",
+    "noto",
+    "plex",
+    "system"
+  ],
+  "ids": [
+    "kpress",
+    "public",
+    "hanken",
+    "hyperlegible",
+    "noto",
+    "plex",
+    "system"
+  ],
+  "has_digests": true
+}
+? 0
+```

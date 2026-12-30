@@ -80,6 +80,8 @@ async function main() {
       const tabLabelEl = document.querySelector(".nav-tab-bar .tab-btn, .group-heading");
       return {
         appFont: root.getAttribute("data-app-font"),
+        fontSerif: style.getPropertyValue("--font-serif").trim(),
+        kpressHostFontSerif: style.getPropertyValue("--kpress-host-font-serif").trim(),
         rowLabel,
         options: Array.from(sel?.options ?? []).map((o) => [o.value, o.textContent]),
         cssHref: link?.getAttribute("href") ?? "",
@@ -100,6 +102,15 @@ async function main() {
     })()`);
 
     assert.equal(initial.appFont, "public", "default fontset is public");
+    assert(
+      initial.fontSerif.includes("Gelasio (mb cache)"),
+      `expected --font-serif to resolve to Gelasio, got ${initial.fontSerif}`,
+    );
+    assert.equal(
+      initial.fontSerif,
+      initial.kpressHostFontSerif,
+      "--font-serif must stay aligned with --kpress-host-font-serif",
+    );
     assert.equal(initial.rowLabel, "Fontset", "Settings chooser is labeled Fontset");
     assert.deepEqual(
       initial.options.slice(0, 7),
@@ -143,8 +154,13 @@ async function main() {
       `muted fontset details (${initial.detailsFontSize}) must match menu version footer (${initial.versionFontSize})`,
     );
 
-    // 2. Switch to Noto via Settings dropdown (#app-font-select) -> updates DOM, cookie, CSS, ss01!
+    // 2. Switch to Noto via Settings dropdown (#app-font-select) -> updates DOM, cookie, CSS, ss01,
+    //    and dispatches `metabrowser:fontset-change` after CSS reload!
     await browser.evaluate(`(() => {
+      window.__observedFontsetChanges = [];
+      window.addEventListener("metabrowser:fontset-change", (ev) => {
+        window.__observedFontsetChanges.push(ev.detail);
+      });
       const sel = document.getElementById("app-font-select");
       sel.value = "noto";
       sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -207,6 +223,9 @@ async function main() {
       const tableKatex = document.querySelector(".kpress-table .katex");
       return {
         appFont: root.getAttribute("data-app-font"),
+        fontSerif: style.getPropertyValue("--font-serif").trim(),
+        kpressHostFontSerif: style.getPropertyValue("--kpress-host-font-serif").trim(),
+        observedFontsetChanges: window.__observedFontsetChanges ?? [],
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
         proseBodyWeight: style.getPropertyValue("--mb-prose-body-weight").trim(),
@@ -235,6 +254,15 @@ async function main() {
     })()`);
 
     assert.equal(notoState.appFont, "noto");
+    assert(
+      notoState.fontSerif.includes("Noto Serif (mb cache)"),
+      `expected --font-serif to resolve to Noto Serif, got ${notoState.fontSerif}`,
+    );
+    assert.equal(notoState.fontSerif, notoState.kpressHostFontSerif);
+    assert(
+      notoState.observedFontsetChanges.some((d) => d?.id === "noto" && typeof d.epoch === "number"),
+      `expected metabrowser:fontset-change for noto, got ${JSON.stringify(notoState.observedFontsetChanges)}`,
+    );
     assert(notoState.cssHref.startsWith("/api/fonts/fontsets/noto.css?v="), notoState.cssHref);
     assert.equal(notoState.weightMedium, "500");
     assert.equal(notoState.proseBodyWeight, "380");

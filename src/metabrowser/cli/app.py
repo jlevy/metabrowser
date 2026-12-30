@@ -90,7 +90,7 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
     "font": LazyCommandSpec(
         "metabrowser.cli.commands.font_cmd",
         "build_font_command",
-        "Manage font themes and local cache (list, show, pull, validate, remove).",
+        "Manage font themes (list, show, pull, validate, export, remove).",
     ),
     "recent": LazyCommandSpec(
         "metabrowser.cli.commands.recent_cmd",

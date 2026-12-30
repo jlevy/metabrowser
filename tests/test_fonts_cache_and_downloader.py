@@ -16,11 +16,15 @@ import pytest
 import yaml
 
 from metabrowser.fonts import (
+    DEFAULT_FONT_CACHE_STORAGE,
     WOFF2_MAGIC,
+    FontCacheStorage,
     FontDownloadError,
     FontsetManifest,
     FontsetRegistry,
+    MetaBrowserFontCacheStorage,
     ResolvedFontFace,
+    StdlibFontCacheStorage,
     blob_path,
     compile_fontset_css,
     load_builtin_fontset,
@@ -37,7 +41,7 @@ from metabrowser.fonts.cache import (
     manifest_path,
     write_font_cache_file,
 )
-from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
+from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH, CACHEDIR_TAG_SIGNATURE
 
 
 def _fake_woff2(tag: bytes) -> bytes:
@@ -773,3 +777,331 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
         overwrite_installed=False,
     )
     assert "sans_medium: 605" in inst.read_text(encoding="utf-8")
+
+
+def test_font_cache_storage_protocol_supports_stdlib_and_custom_injection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert isinstance(DEFAULT_FONT_CACHE_STORAGE, MetaBrowserFontCacheStorage)
+    assert isinstance(DEFAULT_FONT_CACHE_STORAGE, FontCacheStorage)
+
+    stdlib_root = tmp_path / "stdlib-cache"
+    stdlib_storage = StdlibFontCacheStorage(default_root=stdlib_root)
+    assert isinstance(stdlib_storage, FontCacheStorage)
+    assert stdlib_storage.default_cache_root() == stdlib_root
+
+    # Recording spy wrapping StdlibFontCacheStorage verifies every cache/registry op
+    # routes through the injected FontCacheStorage without touching metabrowser.home.
+    calls: list[str] = []
+
+    class RecordingDirectory:
+        def __init__(self, rel: str, inner: Any) -> None:
+            self._rel = rel
+            self._inner = inner
+
+        def open(self, name: str, flags: int) -> int:
+            calls.append(f"dir.open:{self._rel}/{name}")
+            return int(self._inner.open(name, flags))
+
+        def list_regular_names(self) -> list[str]:
+            calls.append(f"dir.list_regular_names:{self._rel}")
+            return list(self._inner.list_regular_names())
+
+        def unlink_regular(self, name: str) -> bool:
+            calls.append(f"dir.unlink_regular:{self._rel}/{name}")
+            return bool(self._inner.unlink_regular(name))
+
+        def stat_entry(self, name: str) -> Any:
+            calls.append(f"dir.stat_entry:{self._rel}/{name}")
+            return self._inner.stat_entry(name)
+
+    class RecordingStorage(StdlibFontCacheStorage):
+        def ensure_directory(self, base: Path, relative_path: str = "") -> Path:
+            calls.append(f"ensure_directory:{relative_path}")
+            return super().ensure_directory(base, relative_path)
+
+        @contextmanager
+        def open_directory(
+            self, base: Path, relative_path: str, *, shared: Any = "repair"
+        ) -> Generator[Any]:
+            calls.append(f"open_directory:{relative_path}")
+            with super().open_directory(base, relative_path, shared=shared) as handle:
+                yield RecordingDirectory(relative_path, handle)
+
+        def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
+            calls.append(f"write_file_atomic:{relative_path}")
+            super().write_file_atomic(base, relative_path, data)
+
+        def read_file_bounded(
+            self, base: Path, relative_path: str, *, max_bytes: int, shared: Any = "repair"
+        ) -> bytes:
+            calls.append(f"read_file_bounded:{relative_path}")
+            return super().read_file_bounded(
+                base, relative_path, max_bytes=max_bytes, shared=shared
+            )
+
+        def ensure_cachedir_tag(self, base: Path) -> None:
+            calls.append("ensure_cachedir_tag")
+            super().ensure_cachedir_tag(base)
+
+    # Poison metabrowser.home primitives (both on home and bound in fonts.cache)
+    # to prove the injected backend never calls them.
+    import metabrowser.fonts.cache as fonts_cache_mod
+    import metabrowser.home as mb_home
+
+    def _forbidden(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError(
+            "metabrowser.home should not be called when custom storage is injected"
+        )
+
+    for attr in (
+        "application_cache",
+        "ensure_private_directory",
+        "write_private_file_atomic",
+        "read_private_file_bounded",
+        "open_private_file",
+        "private_directory",
+    ):
+        monkeypatch.setattr(mb_home, attr, _forbidden)
+        monkeypatch.setattr(fonts_cache_mod, attr, _forbidden)
+
+    spy = RecordingStorage(default_root=stdlib_root)
+    assert isinstance(spy, FontCacheStorage)
+
+    sans_blob = _fake_woff2(b"stdlib-sans")
+    mono_blob = _fake_woff2(b"stdlib-mono")
+    routes = {
+        "/css2/sans": (
+            200,
+            {"Content-Type": "text/css"},
+            b"/* latin */\n@font-face { font-family: 'S'; font-weight: 400; src: url(/s.woff2) format('woff2'); }\n",
+        ),
+        "/s.woff2": (200, {"Content-Type": "font/woff2"}, sans_blob),
+        "/mono-v1.woff2": (200, {"Content-Type": "font/woff2"}, mono_blob),
+    }
+
+    with _serve(routes) as srv:
+        raw_yaml = _loopback_fontset_yaml(fontset_id="stdlib-set", base_url=srv.base_url)
+        fs = parse_fontset_text(raw_yaml, allow_loopback=True)
+        pulled = pull_fontset(
+            fs,
+            source_yaml_text=raw_yaml,
+            allow_loopback=True,
+            storage=spy,
+        )
+    assert pulled.status == "cached"
+    assert pulled.face_count == 2
+    assert (stdlib_root / CACHEDIR_TAG_PATH).read_bytes() == CACHEDIR_TAG_CONTENT
+    assert "ensure_cachedir_tag" in calls
+    assert any(c.startswith("write_file_atomic:fonts/blobs/") for c in calls)
+
+    registry = FontsetRegistry(allow_loopback=True, storage=spy)
+    assert registry.cache_root == stdlib_root
+    entry = registry.get("stdlib-set")
+    assert entry is not None
+    assert entry.status == "cached"
+    assert entry.manifest is not None
+    assert len(entry.manifest.faces) == 2
+
+    # StdlibFontCacheStorage enforces traversal, symlink, and bounded-read guards.
+    with pytest.raises(ValueError, match="relative path"):
+        spy.read_file_bounded(stdlib_root, "../escape", max_bytes=64)
+    with pytest.raises(ValueError, match="larger than its reader allows"):
+        spy.read_file_bounded(stdlib_root, "fonts/manifests/stdlib-set.yml", max_bytes=4)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (stdlib_root / "fonts/installed/sym.fontset.yml").symlink_to(outside)
+    assert registry.get("sym") is None
+
+    # Removal through the injected backend cleans manifest, installed YAML, and blobs.
+    removed = remove_fontset("stdlib-set", storage=spy)
+    assert removed.removed_manifest is True
+    assert removed.removed_installed is True
+    assert len(removed.swept_blobs) == 2
+    assert registry.get("stdlib-set") is None
+    # Verify directory enumeration, stat, lock verification, and unlink all went through
+    # FontCacheDirectory rather than raw filesystem bypasses.
+    assert "dir.list_regular_names:fonts/installed" in calls
+    assert "dir.list_regular_names:fonts/blobs" in calls
+    assert any(c.startswith("dir.stat_entry:fonts/locks/") for c in calls)
+    assert any(c.startswith("dir.stat_entry:fonts/installed/") for c in calls)
+    assert any(c.startswith("dir.unlink_regular:fonts/blobs/") for c in calls)
+
+
+def test_stdlib_storage_hardening_cachedir_tag_parity_and_digest_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from metabrowser.fonts import packaged_yaml_digest
+
+    storage = StdlibFontCacheStorage()
+
+    # 1. Intermediate symlink traversal is refused on every StdlibFontCacheStorage operation.
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir(mode=0o700)
+    (outside_dir / "leak.txt").write_bytes(b"secret")
+    sym_root = tmp_path / "sym-cache"
+    sym_root.mkdir(mode=0o700)
+    (sym_root / "fonts").symlink_to(outside_dir)
+
+    with pytest.raises(OSError), storage.open_directory(sym_root, "fonts", shared="keep"):
+        pass
+    with pytest.raises(OSError):
+        storage.read_file_bounded(sym_root, "fonts/leak.txt", max_bytes=64, shared="keep")
+    with pytest.raises(OSError):
+        storage.write_file_atomic(sym_root, "fonts/new.txt", b"x")
+    with pytest.raises(OSError):
+        storage.ensure_directory(sym_root, "fonts/sub")
+
+    # 2. Directory handle cannot be used after exiting its context manager.
+    real_root = tmp_path / "real-cache"
+    storage.ensure_directory(real_root, "fonts/blobs")
+    storage.write_file_atomic(real_root, "fonts/blobs/sample.woff2", _fake_woff2(b"ok"))
+    with storage.open_directory(real_root, "fonts/blobs", shared="keep") as escaped:
+        assert escaped.list_regular_names() == ["sample.woff2"]
+    with pytest.raises(ValueError, match="after its context exited"):
+        escaped.list_regular_names()
+    with pytest.raises(ValueError, match="after its context exited"):
+        escaped.stat_entry("sample.woff2")
+    with pytest.raises(ValueError, match="after its context exited"):
+        escaped.unlink_regular("sample.woff2")
+    with pytest.raises(ValueError, match="after its context exited"):
+        escaped.open("sample.woff2", os.O_RDONLY)
+
+    # 3. Permissive pre-existing directories are refused under shared="refuse" and tightened
+    #    under ensure_directory / shared="repair".
+    if os.name == "posix":
+        perm_dir = real_root / "fonts" / "perm"
+        perm_dir.mkdir(mode=0o755)
+        perm_dir.chmod(0o755)
+        with (
+            pytest.raises(PermissionError),
+            storage.open_directory(real_root, "fonts/perm", shared="refuse"),
+        ):
+            pass
+        storage.ensure_directory(real_root, "fonts/perm")
+        assert stat.S_IMODE(perm_dir.stat().st_mode) & (stat.S_IRWXG | stat.S_IRWXO) == 0
+
+    # 4. ensure_cachedir_tag repairs corrupted tags and preserves valid >64-byte third-party tags
+    #    identically on both MetaBrowserFontCacheStorage and StdlibFontCacheStorage.
+    long_valid_tag = CACHEDIR_TAG_SIGNATURE + b"\n# " + (b"comment-" * 20) + b"\n"
+    assert len(long_valid_tag) > 64
+    for idx, backend in enumerate((MetaBrowserFontCacheStorage(), StdlibFontCacheStorage())):
+        tag_root = tmp_path / f"tag-root-{idx}"
+        tag_file = tag_root / CACHEDIR_TAG_PATH
+        backend.ensure_cachedir_tag(tag_root)
+        assert tag_file.read_bytes() == CACHEDIR_TAG_CONTENT
+
+        tag_file.write_bytes(b"corrupted-tag")
+        backend.ensure_cachedir_tag(tag_root)
+        assert tag_file.read_bytes() == CACHEDIR_TAG_CONTENT
+
+        tag_file.write_bytes(long_valid_tag)
+        backend.ensure_cachedir_tag(tag_root)
+        assert tag_file.read_bytes() == long_valid_tag
+
+    # 5. StdlibFontCacheStorage.default_cache_root validates env paths against relative/'..' values.
+    monkeypatch.delenv("METABROWSER_CACHE_DIR", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    for bad in ("", "relative/cache", "/tmp/../escape"):
+        monkeypatch.setenv("METABROWSER_CACHE_DIR", bad)
+        with pytest.raises(ValueError, match="METABROWSER_CACHE_DIR"):
+            storage.default_cache_root()
+    monkeypatch.delenv("METABROWSER_CACHE_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", "relative/xdg")
+    with pytest.raises(ValueError, match="XDG_CACHE_HOME"):
+        storage.default_cache_root()
+
+    # 6. packaged_yaml_digest normalizes CRLF / CR / LF across bytes and str inputs.
+    lf_text = "id: public\nlabel: Public\n"
+    crlf_bytes = b"id: public\r\nlabel: Public\r\n"
+    assert packaged_yaml_digest(lf_text) == packaged_yaml_digest(crlf_bytes)
+    assert packaged_yaml_digest(lf_text) == packaged_yaml_digest("id: public\r\nlabel: Public\r\n")
+
+    # 7. Registry and manifest_blobs_present retry PrivateStorageError(replaced=True) on
+    #    concurrent atomic replacement instead of degrading to invalid/missing.
+    from metabrowser.fonts.cache import manifest_blobs_present
+    from metabrowser.home import (
+        PrivateStorageError,
+        PrivateStorageLocation,
+        PrivateStorageViolation,
+    )
+
+    retry_root = tmp_path / "retry-cache"
+    storage.ensure_directory(retry_root, "fonts/installed")
+    storage.ensure_directory(retry_root, "fonts/blobs")
+    storage.ensure_directory(retry_root, "fonts/manifests")
+    blob_bytes = _fake_woff2(b"retry-blob")
+    blob_sha = hashlib.sha256(blob_bytes).hexdigest()
+    storage.write_file_atomic(retry_root, f"fonts/blobs/{blob_sha}.woff2", blob_bytes)
+    storage.write_file_atomic(
+        retry_root,
+        "fonts/installed/public.fontset.yml",
+        load_builtin_fontset_text("public").encode("utf-8"),
+    )
+    retry_manifest = FontsetManifest(
+        fontset_id="public",
+        sources_digest=load_builtin_fontset("public").sources_digest(),
+        pulled_at="2026-12-30T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="400",
+                style="normal",
+                sha256=blob_sha,
+                size_bytes=len(blob_bytes),
+                source_url="https://fonts.gstatic.com/public.woff2",
+            )
+        ],
+    )
+    storage.write_file_atomic(
+        retry_root,
+        "fonts/manifests/public.yml",
+        _dump_manifest_yaml(retry_manifest).encode("utf-8"),
+    )
+
+    injected_races: dict[str, int] = {}
+
+    class FlakyReplaceDirectory:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def open(self, name: str, flags: int) -> int:
+            count = injected_races.get(name, 0)
+            injected_races[name] = count + 1
+            if count == 0:
+                raise PrivateStorageError(
+                    PrivateStorageViolation.UNVERIFIABLE,
+                    PrivateStorageLocation.ENTRY,
+                    retry_root / name,
+                    replaced=True,
+                )
+            return int(self._inner.open(name, flags))
+
+        def list_regular_names(self) -> list[str]:
+            return list(self._inner.list_regular_names())
+
+        def unlink_regular(self, name: str) -> bool:
+            return bool(self._inner.unlink_regular(name))
+
+        def stat_entry(self, name: str) -> Any:
+            return self._inner.stat_entry(name)
+
+    class FlakyReplaceStorage(StdlibFontCacheStorage):
+        @contextmanager
+        def open_directory(
+            self, base: Path, relative_path: str, *, shared: Any = "repair"
+        ) -> Generator[Any]:
+            with super().open_directory(base, relative_path, shared=shared) as inner:
+                yield FlakyReplaceDirectory(inner)
+
+    flaky = FlakyReplaceStorage(default_root=retry_root)
+    assert manifest_blobs_present(retry_root, retry_manifest, storage=flaky) is True
+    assert injected_races[f"{blob_sha}.woff2"] == 2
+    retry_reg = FontsetRegistry(cache_root=retry_root, storage=flaky)
+    retry_entry = retry_reg.get("public")
+    assert retry_entry is not None
+    assert retry_entry.status == "cached"
+    assert injected_races["public.fontset.yml"] == 2
