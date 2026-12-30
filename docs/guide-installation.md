@@ -98,13 +98,20 @@ Metabrowser installs KPress, its Markdown renderer, at the exact version that
 Do not install a second KPress beside it or override it with a workspace source.
 No Node.js, npm, or database is needed to run Metabrowser.
 
-Check the installation before adding GitHub access or the Mac app:
+Check the installation before adding GitHub access or the Mac app, and optionally warm
+the local font cache so curated font themes (`kpress`, `public`, `hanken`,
+`hyperlegible`, `noto`, and `plex`) render offline from disk:
 
 ```shell
 metab --version
 metab doctor
+metab font pull --all
 metab docs
 ```
+
+The macOS app also runs `metab font pull --all` quietly in the background once it adopts
+a compatible `metab` runtime.
+In a source checkout, `make fonts-pull` runs the same command.
 
 Doctor can report missing optional tools while local files still work.
 Read the affected capability and remedy in each row;

@@ -190,6 +190,12 @@ shown = [
 note = "Settings > Check Setup, which Help > Check Setup… opens: one row of the report per entry of `checks`, the plugins and `open_in` among them, then GitHub CLI, each with its step from a `remedy` object; `problems` is read only from a report without `checks`, and a check's `id` names its row. A report with a problem exits 1 and is still a report. It runs with a server's environment (`ChildEnvironment`, the behavior python-environment) and no working directory, so a folder's `.env` never reaches it, and it names the app's bundle in METABROWSER_DOCTOR_APP."
 
 [[command]]
+id = "font-pull-all"
+argv = ["font", "pull", "--all"]
+source = "Sources/ShellCore/Setup/FontWarmup.swift"
+note = "Warms the local font cache asynchronously once a runtime is adopted so Clean and Noto render offline from local blobs. Only the exit status is observed; offline or older-runtime failures are silent."
+
+[[command]]
 id = "acquire"
 argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
@@ -569,6 +575,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/EventLogLocation.swift" = { sites = 1, runs = ["event-log"] }
 "Sources/ShellCore/Folders/RepositoryCache.swift" = { sites = 1, runs = ["cache-sources", "cache-sources-future-format"] }
 "Sources/ShellCore/Setup/DoctorReport.swift" = { sites = 1, runs = ["doctor"] }
+"Sources/ShellCore/Setup/FontWarmup.swift" = { sites = 1, runs = ["font-pull-all"] }
 
 # In a file that reads one of the contract's answers, every key it names in a subscript
 # or as a coding key's raw value is one the answer's entry declares. A subscript of

@@ -635,6 +635,12 @@ exit: 0
 --- stderr ---
 --- contract ---
 event-log/empty
+# metab font pull --all
+exit: 0
+--- stdout ---
+--- stderr ---
+--- contract ---
+font-pull-all
 # metab doctor --json
 exit: 0
 --- stdout ---

@@ -559,9 +559,51 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             "event-log/empty", {"folder": support}, env={"METABROWSER_STATE_DIR": str(quiet.parent)}
         )
     )
+    blocks.append(_font_pull_all(sandbox))
     blocks += _doctor(sandbox)
     assert app_contract.GOLDEN_NAME == "app-contract.txt"
     check_golden("app-contract.txt", "".join(blocks))
+
+
+def _font_pull_all(sandbox: _Sandbox) -> str:
+    """Background font cache warmup (`FontWarmup`): runs offline against a pre-seeded cache."""
+
+    import hashlib
+
+    from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset
+    from metabrowser.fonts.cache import _dump_manifest_yaml, write_font_cache_file
+    from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
+    from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
+
+    font_cache = sandbox.root / "font-cache"
+    font_cache.mkdir(mode=0o700)
+    write_font_cache_file(font_cache, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    for fontset_id in ("kpress", "public", "hanken", "hyperlegible", "noto", "plex"):
+        fs = load_builtin_fontset(fontset_id)
+        raw = WOFF2_MAGIC + f"contract-{fontset_id}".encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        write_font_cache_file(font_cache, f"fonts/blobs/{digest}.woff2", raw)
+        manifest = FontsetManifest(
+            fontset_id=fontset_id,
+            sources_digest=fs.sources_digest(),
+            pulled_at="2026-12-28T00:00:00Z",
+            faces=[
+                ResolvedFontFace(
+                    role="sans",
+                    weight="400",
+                    style="normal",
+                    sha256=digest,
+                    size_bytes=len(raw),
+                    source_url=f"https://fonts.gstatic.com/{fontset_id}.woff2",
+                )
+            ],
+        )
+        write_font_cache_file(
+            font_cache,
+            f"fonts/manifests/{fontset_id}.yml",
+            _dump_manifest_yaml(manifest).encode("utf-8"),
+        )
+    return sandbox.run("font-pull-all", cache=font_cache)
 
 
 def _doctor(sandbox: _Sandbox) -> list[str]:

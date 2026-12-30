@@ -33,7 +33,7 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check playground test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
 
 ENV_STAMP := .venv/.metab-env.stamp
 PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
@@ -110,6 +110,10 @@ vendor-assets: install
 # Launch the interactive Design System Playground on loopback.
 playground: | $(ENV_STAMP)
 	$(UV_RUN) python -m devtools.design_playground
+
+# Download curated built-in fontsets into the local font cache.
+fonts-pull: | $(ENV_STAMP)
+	$(UV_RUN) metab font pull --all
 
 # Check-only lint, matching CI (does not modify files).
 # devtools.lint --check --repo-checks runs the independent checks concurrently alongside

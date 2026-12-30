@@ -302,13 +302,212 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
-The shell’s font preload follows the saved interface font set.
-Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+The shell’s font preload, Settings `Fontset` chooser (with its muted three-line
+Sans/Serif/Mono role and customization summary directly below, sized to match the menu’s
+`Default diff layout` chooser), and compiled stylesheet follow the active interface
+fontset (`src/metabrowser/fonts/routes.py`, `src/metabrowser/fonts/css.py`, and
+`src/metabrowser/static/fontset-switch.js`). Metabrowser ships seven curated fontsets in
+fixed menu order (`kpress`, `public` as the default, `hanken`, `hyperlegible`, `noto`,
+`plex`, and `system`), compiled deterministically into
+`/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
+from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
+the typeface’s original family name with an explicit cache tag — `"<Family> (mb cache)"`
+for primary roles, `"<Family> (mb cache, sidebar)"` for `font-display: optional` sidebar
+faces, and `"<Family> (mb cache, <role> override)"` for role glyph overrides — with
+automatic role disambiguation when two roles share a family, so DevTools font inspection
+always identifies both the real typeface and its local cache origin.
+A role may declare optional `size_adjust`, `stretch`, `feature_settings`, and
+`overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`, and
+`feature_settings`) emitted directly onto its compiled `@font-face` rules: `public`
+pairs Public Sans, Gelasio (`8.3°` italic matching Public Sans’s `8.1°` within `Δ0.2°`),
+and Google Sans Code (native two-story `g` matching Public Sans) with an `Arimo`
+`U+0030-0039` override to tighten Public Sans’s wide tabular numerals without
+introducing a slashed zero; `hanken` pairs Hanken Grotesk, Charis SIL, and Google Sans
+Code (native two-story `g` matching Hanken Grotesk); `hyperlegible` pairs Atkinson
+Hyperlegible Next, Gelasio, and Google Sans Code (`ss01` single-story `g` matching
+Atkinson) with a `Radio Canada` `U+0030-0039` override so its wide unslashed `0`
+harmonizes with Google Sans Code instead of Atkinson’s reverse-slashed zero; `noto`
+pulls Noto Sans, Noto Serif, and Google Sans Code (`ss01` single-story `g` matching Noto
+Sans); and `plex` pairs the complete IBM Plex superfamily (IBM Plex Sans VF, IBM Plex
+Serif, and IBM Plex Mono, sharing identical cap-height, x-height, and `2a/2g` anatomy
+across all three roles).
+`kpress` preserves stock KPress defaults, and every `delivery: cached` fontset preloads
+its cached primary sans face (or falls back offline to bundled same-origin Source Sans 3
+and PT Serif with matching baseline metrics and preload until pulled), while `system`
+uses platform-native faces with no preload or network requests.
+
+Rendered KPress math follows the active fontset and reading mode uniformly through
+KPress’s Math Text contract (`src/metabrowser/fonts/css.py` and the on-demand module
+`src/metabrowser/static/kpress-math.js`, loaded only when a rendered document contains
+`.kpress-math-render` nodes so non-math pages pay zero startup bytes): `kpress` uses
+KPress’s native PT Serif and Source Sans 3 math composites and tables; `system` sets
+`data-kpress-math-text="katex"` on `<html>` so math uses stock KaTeX Computer Modern
+without overriding Metabrowser’s host prose font stack; and every other cached fontset
+compiles scoped `"MB Math Text - <id>"` and `"MB Math Text Sans - <id>"` composites
+(preserving role `size_adjust`, OpenType features, and numeral overrides) paired at
+runtime with offscreen-canvas KaTeX glyph measurements and cap-height/x-height scaled
+KaTeX Greek `@font-face` rules.
 A preload fetches a face even when the selected CSS stack never uses it, so the shell
 reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
-The optional sidebar faces stay registered for a later in-page change to Clean.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, Clean, System, and unrecognized preferences.
+head for default, KPress, Public, Hanken, Hyperlegible, Noto, Plex, System, and
+unrecognized preferences.
+
+### Optical Fontset Calibration
+
+Mixing independent sans, serif, and monospace typefaces at identical nominal CSS sizes
+and numeric weights (`400`, `500`, `700`) produces three predictable visual defects:
+toggling between Serif and Sans reading modes makes letters jump in height; inline
+`<code>` feels too light or too tall beside heavier sans faces; and CSS bold weights
+produce inconsistent contrast across typefaces whose `wght` axes have different slopes.
+Every non-baseline curated fontset
+(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable
+seven-step optical calibration procedure anchored to its own sans face (`kpress` keeps
+stock KPress values unchanged as the reference default, aside from optically balancing
+`mono_bold`):
+
+1. **Fix the Sans anchor (`100%`, `sans_regular: 400`).** Measure the cached regular
+   `.woff2` outlines directly from the font file: actual inked uppercase height (`A`,
+   flat `H`), lowercase height (`s`, flat `x`), vertical stem thickness (mean mid-stem
+   width of `n` and `I` in `em`), and average ink density (`ink/em²` on a mixed prose
+   sample). Every other role in the fontset calibrates against these four anchor numbers.
+
+2. **Balance uppercase (`A`) and lowercase (`s`) heights via geometric-mean scale.**
+   Because one uniform scale factor multiplies both uppers and lowers, solve the
+   log-least-squares optimum against the sans anchor for Serif and for standalone Mono:
+
+   $$s_{\text{role}}^* = \sqrt{\frac{A_{\text{sans}}}{A_{\text{role}}} \cdot
+   \frac{s_{\text{sans}}}{s_{\text{role}}}}$$
+
+   Emit `roles.<role>.size_adjust` (percentage) on the compiled `@font-face` whenever
+   $s_{\text{role}}^*$ departs from `100%` by more than `0.5%`, and scale
+   `metrics.serif_char_advance` by $s_{\text{serif}}^*$ so document column measure
+   tracks the scaled serif face.
+   For inline `<code>` (where `styles.css` locks `font-size-adjust: 0.5` onto the
+   parent’s `1ex`, canceling `@font-face` `size-adjust`), choose
+   `sizes.inline_code_scale` so inline monospace’s geometric-mean `(A, s)` height lands
+   uniformly around `0.935×` of the sans anchor — quiet enough for wider fixed-pitch
+   glyphs inside a pill border yet visually identical whether enclosed in Serif or Sans
+   prose:
+
+   $$\text{inline\_code\_scale} = 0.935 \cdot s_{\text{mono}}^* \cdot
+   \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+
+3. **Match regular optical weight after scaling.** Scaling a role by $s$ also scales its
+   rendered stroke thickness by $s$:
+   - **Variable Serif (`prose_regular`):** Because serif faces pair thick vertical stems
+     with thin horizontal hairlines, solve `wght` (rounded to the nearest `10` within
+     the face’s axis range) minimizing the equal blend of scaled vertical-stem error and
+     scaled ink-density error against the sans `400` anchor (for example, `Noto Serif`
+     steps down slightly to match `Noto Sans`, while `Gelasio` starts at `400` and lands
+     within ~2% of its paired sans ink density after `size_adjust`).
+   - **Variable Mono (`mono_regular`):** Match monospace vertical stem thickness to the
+     sans `400` anchor in **`em`-relative** proportion ($\text{stem}_{\text{mono}}(w)
+     \approx \text{stem}_{\text{sans}}(400)$) rather than dividing by
+     `inline_code_scale`. Dividing by `~0.92` forces a scaled-down inline glyph inside a
+     shaded pill to carry the same absolute pixel stroke width as full-size prose,
+     raising its stroke-to-counter ratio and ink density (~10% darker on fixed-pitch
+     faces with wide bowls and terminal serifs like `Google Sans Code`) so inline code
+     reads heavier than surrounding sans text.
+     Matching `em`-relative stem proportion keeps inline code airy and optically
+     balanced with prose while also leaving standalone code blocks evenly weighted.
+   - **Static-weight roles** (such as `Charis SIL` `400/700` or `IBM Plex Serif` /
+     `IBM Plex Mono` `400/500/600/700`): keep `400` as regular and rely on `size_adjust`
+     for height alignment; note that the Settings role summary surfaces non-400 regular
+     weights (`w<weight>`) and `size_adjust` percentages directly beneath the `Fontset`
+     chooser.
+
+4. **Apply consistent emboldening multipliers.** Rather than reusing raw CSS weight
+   numbers across unrelated variable axes, target one consistent vertical-stem ratio
+   relative to the anchored sans regular stem across every variable role:
+   - **Light (`sans_light`):** `0.90×`
+   - **Regular (`sans_regular`, `prose_regular`, `mono_regular`):** `1.00×`
+   - **Medium (`sans_medium`):** `1.22×` (matching `Source Sans 3`’s baseline `500`
+     step)
+   - **Bold (`sans_bold`, `prose_bold`):** `1.58×` (matching `Source Sans 3` and hitting
+     `600` cleanly across the static `IBM Plex` superfamily)
+   - **Bold inline and block monospace (`mono_bold`) and heading code:** Fixed-pitch
+     glyphs inside a tinted inline `<code>` pill read noticeably darker than
+     proportional bold prose at the same numeric weight (and Menlo or SF Mono snaps
+     weights above `600` directly to `700` bold).
+     Target a calmer `mono_bold` (`580`–`600`, matching `IBM Plex Mono`’s semibold
+     `600`) so bold inline code balances visually beside both bold Serif
+     (`--mb-prose-bold-weight`) and bold Sans (`--weight-bold`, which
+     `html[data-prose-font="sans"]` applies explicitly to `<strong>`/`<b>` instead of
+     inheriting serif `prose_bold`). Inline `<code>` inside headings (`h1`–`h4`, `h6`,
+     and `dt`) inherits the enclosing heading’s weight (`font-weight: inherit`) and
+     stays upright and literal-case (`font-style: normal; text-transform: none`) across
+     every fontset.
+
+   Round each variable weight to the nearest `10` inside its `wght` axis bounds, and
+   snap static-weight roles to the closest available static weight (`600` on `IBM Plex`,
+   `700` on `Charis SIL` and `PT Serif`). Set `prose_headings` equal to `prose_regular`
+   by default so document headings share the calibrated prose anchor unless a theme
+   intentionally lifts them.
+
+5. **Normalize all-caps weighted UI labels (`sizes.label_caps_scale`).** Every all-caps
+   weighted label across the shell and built-in plugins — navigation tabs, menu group
+   headings, table headers, section and visualization headers, and KPress’s embedded
+   eyebrow titles (`--kpress-caps-label-size`) — consumes one semantic token:
+   `--label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale))`.
+   Because sans typefaces vary by nearly 10% in uppercase cap height at the same nominal
+   `12px` (`Source Sans 3` `0.660em` versus `Public Sans` `0.723em`), calibrate
+   `sizes.label_caps_scale` as the cap-height ratio against the `KPress` reference
+   baseline:
+
+   $$\text{label\_caps\_scale} = \frac{C_{\text{ref}}}{C_{\text{sans}}}, \quad
+   C_{\text{ref}} = 0.660\text{ em}$$
+
+   This keeps all-caps weighted labels visually consistent (`~7.9px` cap height) across
+   every fontset without hard-coding rules for individual tabs or panels.
+
+6. **Tune prose leading and verify wrapped inline-code clearance.** Tall-em-box webfont
+   monospaces (`hhea` line height `1.25–1.30em`, versus `SF Mono`’s compact macOS box)
+   can cause consecutive wrapped `<code>` pill borders to nearly touch at
+   `line-height: 1.5`. Combine tightened inline `<code>` `padding-block` in
+   `static/styles.css` with a per-fontset `sizes.prose_line_height` (emitted onto
+   `--kpress-line-height-normal` on both `:root` and `.kpress` hosts), and verify in
+   headless Chrome (`tests/test_fonts_chrome.py`) and the Design System Playground
+   (`make playground`) that wrapped inline-code borders maintain at least `2.0px`
+   vertical clearance in both Serif and Sans prose and that uppercase `A` / lowercase
+   `s` baselines read harmoniously before finalizing minor optical tweaks by eye.
+
+7. **Curate `U+0030-0039` numeral overrides when native digits break tabular layout or
+   zero harmony.** Leave sans families with clean native tabular digits unoverridden
+   (`Source Sans 3`, `Noto Sans`, `Hanken Grotesk`, and `IBM Plex Sans`). Add a
+   `roles.sans.overrides[]` entry only when native `tnum` digits are prohibitively wide
+   (`Public Sans` at `0.700em`) or carry a permanent zero glyph clash with the paired
+   monospace (`Atkinson Hyperlegible Next`’s un-toggleable reverse-slashed `0`). Select
+   the donor face by measuring candidate `.woff2` outlines (`fontTools` and HarfBuzz
+   shaping across light, regular, medium, bold, and italic) on five criteria:
+   - **Zero bold width shift:** `400 → 700` tabular advance delta must equal `0.000em`
+     so bold column totals remain vertically aligned.
+   - **Plain `0` and uniform tabular digits:** Unslashed zero and uniform `0`–`9`
+     advance box.
+   - **Cap-height `size_adjust` and matched stem density:** Scale the donor by
+     $C_{\text{host}} / C_{\text{donor}}$, then minimize scaled vertical-stem delta
+     against the host’s `H`/`O` stems and internal sidebearing air so digits do not look
+     spindly or loose (for example, `public` uses `Arimo` at `size_adjust: 105.1%`,
+     matching Public Sans’s neo-grotesque stems within `−3%/0%/−4%` across `400/550/700`
+     with `16.1%` air; `hyperlegible` uses `Radio Canada` at `size_adjust: 96.8%`,
+     matching Atkinson’s stems within `−1%/−2%/+2%` with wide `0.74` hyperlegible
+     ovals).
+   - **Weight range and true italic slant:** Cover the fontset’s `sans_light` through
+     `sans_bold` weights and match the host’s italic angle with a true italic face
+     (`Radio Canada` covers `300..700` and matches Atkinson’s `12.0°` italic exactly).
+   - **Keep `,` and `.` native to the host font:** Scope overrides strictly to
+     `U+0030-0039`. Because CSS `unicode-range` is context-blind, overriding commas or
+     periods replaces every prose comma and full stop, breaking 18–23
+     letter-to-punctuation GPOS kerning pairs (`T.`, `V.`, `W.`, `Y.`, `F.`, `P.`, `r,`)
+     per font and disrupting dot-shape harmony (square dots in `Public Sans` versus
+     round dots in `Atkinson Hyperlegible Next`).
+
+**Design System Playground parity:** Whenever a new primary or numeral-override typeface
+is added to a built-in fontset (`src/metabrowser/data/fontsets/builtin/*.fontset.yml`),
+add it to `devtools/design_playground/fonts.py` with Chrome-measured optical, numeral,
+and glyph-geometry profiles in `devtools/design_playground/profiles.py` so the
+Playground’s Font Matrix, Tuner, and `.fontset.yml` round-trip stay consistent with the
+shipped fontsets.
 
 ### Serif Is for Documents
 
@@ -1043,7 +1242,7 @@ Document tokens live on `:root`.
 | --- | --- |
 | `--doc-max-chars` | the reader’s setting; the menu writes it, the pre-paint script seeds it |
 | `--doc-char-advance` | average glyph advance per em for the current reading face |
-| `--sans-char-advance` | the calibrated advance of the clean sans |
+| `--sans-char-advance` | the calibrated advance of the KPress sans |
 | `--doc-measure` | the resolved length: base × chars × advance |
 
 `--doc-measure` converts the character setting to a length once.
@@ -3270,7 +3469,7 @@ adjacent text trims with `var(--text-box-trim)` so icon ink center and text capi
 center coincide. `tests/test_text_icons_chrome.py` and
 `tests/test_badge_alignment_chrome.py` verify true `getBBox()` SVG ink centers against
 text capital centers (and x-height centers in untrimmed prose) in Chrome across both
-themes and both font sets (`clean` and `system`). In the sidebar header (`.app-header`),
+themes and both fontsets (`kpress` and `system`). In the sidebar header (`.app-header`),
 the source mark’s ink, the Info button, the Settings gear (grouped on the left beside
 Info), Refresh, and Cloud Status (grouped on the right) all share the header’s single
 flex centerline with no per-kind CSS translates, because each source-kind glyph carries
