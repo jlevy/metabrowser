@@ -46,8 +46,11 @@
     ".view-tab",
     ".tree-item",
     ".header-path",
+    ".mb-object-item",
     ".github-pulls-row",
     ".github-issues-row",
+    ".github-stack-row",
+    "[data-stack]",
     ".git-commit-row",
     ".git-graph-row",
     "#settings-btn",
@@ -289,8 +292,18 @@
           return;
         }
       }
+      let ranSynchronously = false;
       scheduledTimeoutMs = next.timeoutMs;
-      cancelScheduledIdle = scheduleViaWhenIdle(drainOne, { timeout: next.timeoutMs });
+      const cancel = scheduleViaWhenIdle(
+        () => {
+          ranSynchronously = true;
+          void drainOne();
+        },
+        { timeout: next.timeoutMs },
+      );
+      if (!ranSynchronously) {
+        cancelScheduledIdle = cancel;
+      }
     }
 
     /**
@@ -472,11 +485,12 @@
     }
 
     /**
-     * @param {string} [_reason]
-     * @param {{ hard?: boolean; settleMs?: number }} [options]
+     * @param {string | undefined} _reason
+     * @param {{ hard?: boolean; settleMs?: number }} options
+     * @param {boolean} deferAbort
      * @returns {number}
      */
-    function pauseForNavigation(_reason, options = {}) {
+    function applyPause(_reason, options, deferAbort) {
       gen += 1;
       if (disposed) {
         return gen;
@@ -488,7 +502,21 @@
       if (running !== null) {
         const shouldAbortRunning = running.tier !== "T1" || options.hard === true;
         if (shouldAbortRunning) {
-          running.controller?.abort();
+          if (deferAbort) {
+            const target = running;
+            const abortDeferred = () => {
+              if (!disposed && paused && running === target) {
+                target.controller?.abort();
+              }
+            };
+            if (typeof queueMicrotask === "function") {
+              queueMicrotask(abortDeferred);
+            } else {
+              Promise.resolve().then(abortDeferred);
+            }
+          } else {
+            running.controller?.abort();
+          }
         }
       }
 
@@ -507,6 +535,15 @@
       }, watchdogMs);
 
       return gen;
+    }
+
+    /**
+     * @param {string} [_reason]
+     * @param {{ hard?: boolean; settleMs?: number }} [options]
+     * @returns {number}
+     */
+    function pauseForNavigation(_reason, options = {}) {
+      return applyPause(_reason, options, false);
     }
 
     function resumeWhenIdle() {
@@ -580,6 +617,7 @@
     }
 
     function reset() {
+      gen += 1;
       clearIdleSchedule();
       clearPauseWatchdog();
       paused = false;
@@ -618,6 +656,9 @@
       }
       if (isDocumentHidden()) {
         clearIdleSchedule();
+        if (running !== null && running.tier !== "T1") {
+          running.controller?.abort();
+        }
       } else if (!paused) {
         scheduleDrain();
       }
@@ -633,21 +674,23 @@
         return;
       }
       if (targetsInteractiveNav(event)) {
-        pauseForNavigation("t4:pointerdown");
+        applyPause("t4:pointerdown", {}, true);
       }
     }
 
-    /** @param {Event} event */
+    /** @param {KeyboardEvent} event */
     function onKeyDown(event) {
       if (disposed) {
         return;
       }
-      const keyboard = /** @type {{ key?: string }} */ (/** @type {unknown} */ (event));
-      if (typeof keyboard.key === "string" && MODIFIER_KEYS.has(keyboard.key)) {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (typeof event.key === "string" && MODIFIER_KEYS.has(event.key)) {
         return;
       }
       if (targetsInteractiveNav(event)) {
-        pauseForNavigation("t4:keydown");
+        applyPause("t4:keydown", {}, true);
       }
     }
 

@@ -617,6 +617,8 @@
   let cancelIdleWarmup = null;
   /** @type {(() => void) | null} */
   let cancelAdjacentWarmup = null;
+  /** @type {(() => void) | null} */
+  let clearPointerPauseListeners = null;
   let warmupRunGeneration = 0;
   /** @type {AbortController | null} */
   let warmupAbortController = null;
@@ -3752,7 +3754,43 @@
       return;
     }
     prepareRevision(revision, true);
-    sdk()?.warmup?.pauseForNavigation?.("git-commit-intent");
+    clearPointerPauseListeners?.();
+    clearPointerPauseListeners = null;
+    const warmup = sdk()?.warmup;
+    const pointerPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
+    if (pointerPauseGen !== undefined && typeof window.addEventListener === "function") {
+      const cleanup = () => {
+        window.removeEventListener("pointercancel", onPointerCancel, true);
+        window.removeEventListener("pointerup", onPointerUp, true);
+        if (clearPointerPauseListeners === cleanup) {
+          clearPointerPauseListeners = null;
+        }
+      };
+      const resumeIfStale = () => {
+        if (warmup?.generation?.() === pointerPauseGen) {
+          warmup.resumeWhenIdle?.();
+        }
+      };
+      const onPointerCancel = () => {
+        cleanup();
+        resumeIfStale();
+      };
+      /** @param {Event} upEvent */
+      const onPointerUp = (upEvent) => {
+        cleanup();
+        const upTarget = upEvent.target;
+        const stillOnRow =
+          upTarget instanceof Element &&
+          typeof upTarget.closest === "function" &&
+          upTarget.closest(".git-graph-row") === row;
+        if (!stillOnRow) {
+          resumeIfStale();
+        }
+      };
+      clearPointerPauseListeners = cleanup;
+      window.addEventListener("pointercancel", onPointerCancel, { capture: true, once: true });
+      window.addEventListener("pointerup", onPointerUp, { capture: true, once: true });
+    }
     void fetchCommitSize(revision);
   }
 
@@ -4863,11 +4901,14 @@
         state.selectedId === revision &&
         lastSelection?.revision === revision &&
         shell()?.isPreviewClaimCurrent(lastSelection.claim);
+      // Join any in-flight shared comparison/detail fetch for `revision` BEFORE
+      // preempting background warmup so a T2 flight for the hovered commit is
+      // inherited rather than aborted.
+      const preparation = selectedHere ? null : prepareRevision(revision, true);
       const warmup = sdk()?.warmup;
       const hoverPauseGen = selectedHere
         ? undefined
         : warmup?.pauseForNavigation?.("git-commit-intent");
-      const preparation = selectedHere ? null : prepareRevision(revision, true);
       if (hoverPauseGen !== undefined) {
         const resumeHover = () => {
           if (warmup?.generation?.() === hoverPauseGen) {
@@ -6639,6 +6680,8 @@
 
   function teardown() {
     cancelDiscoveryRetry();
+    clearPointerPauseListeners?.();
+    clearPointerPauseListeners = null;
     cancelPendingIdleWarmup();
     cancelPendingScrollFrame();
     resetHistoryRequests();
@@ -7571,10 +7614,12 @@
     const warmedHead = head && FULL_COMMIT_ID.test(head) ? head : null;
     /** @type {RevisionPreparation | null} */
     let topPreparation = null;
+    /** @type {Promise<unknown> | null} */
+    let topSizePromise = null;
     if (warmedHead) {
       topPreparation = prepareRevision(warmedHead, true);
       trackIdleTopPreparation(warmedHead, topPreparation, generation);
-      void fetchCommitSize(warmedHead);
+      topSizePromise = fetchCommitSize(warmedHead);
     }
     const page0Loaded = loadPage(null, 0, { initial: true, background: true });
     const renderReady = Promise.all([page0Loaded, helpersReady]).then(([loaded, ready]) => {
@@ -7615,16 +7660,24 @@
     if (topIds[0] !== warmedHead) {
       topPreparation = prepareRevision(topIds[0], true);
       trackIdleTopPreparation(topIds[0], topPreparation, generation);
-      void fetchCommitSize(topIds[0]);
+      topSizePromise = fetchCommitSize(topIds[0]);
     }
-    if (topPreparation) {
-      await topPreparation.assets.catch(() => {});
-    }
+    // Hold the warmup coordinator's single execution slot until HEAD's detail,
+    // assets, comparison, and size requests have all settled.
+    await Promise.allSettled([
+      topPreparation ? preparationSettled(topPreparation) : Promise.resolve(),
+      topSizePromise ?? Promise.resolve(),
+    ]);
+    // Re-check panel visibility and commit selection after awaiting so a user who
+    // opened Commits or selected a commit mid-warmup never has their adjacent
+    // warmup clobbered by the background batch.
     if (
       !started ||
       generation !== historyGeneration ||
       warmupSignal?.aborted ||
-      isDocumentHidden()
+      isDocumentHidden() ||
+      panelInFront() ||
+      state.selectedId
     ) {
       return;
     }

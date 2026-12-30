@@ -172,6 +172,7 @@ function loadRuntime(initialMetabrowser = undefined) {
     window: windowObj,
     document: doc,
     AbortController,
+    queueMicrotask,
     setTimeout,
     clearTimeout,
     console,
@@ -562,8 +563,139 @@ async function testVisibilityGating() {
   await idle.drainAll();
   assert.deepEqual(ran, ["hidden-t1", "hidden-t2"]);
 
+  // Transitioning to hidden aborts a running T2 task immediately.
+  let hiddenT2Aborted = false;
+  let releaseHiddenT2 = () => {};
+  scheduler.registerWarmup("T2", "running-t2", ({ signal }) => {
+    signal.addEventListener("abort", () => {
+      hiddenT2Aborted = true;
+    });
+    return new Promise((resolve) => {
+      releaseHiddenT2 = resolve;
+    });
+  });
+  assert.equal(idle.runNext(), true);
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.equal(hiddenT2Aborted, true);
+  releaseHiddenT2();
+  await flushMicrotasks();
+
+  // Transitioning to hidden aborts a running T3 task immediately.
+  doc.visibilityState = "visible";
+  doc.dispatch("visibilitychange");
+  let hiddenT3Aborted = false;
+  let releaseHiddenT3 = () => {};
+  scheduler.registerWarmup("T3", "running-t3", ({ signal }) => {
+    signal.addEventListener("abort", () => {
+      hiddenT3Aborted = true;
+    });
+    return new Promise((resolve) => {
+      releaseHiddenT3 = resolve;
+    });
+  });
+  assert.equal(idle.runNext(), true);
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.equal(hiddenT3Aborted, true);
+  releaseHiddenT3();
+  await flushMicrotasks();
+
+  // Transitioning to hidden leaves an in-flight T1 task alone, pausing only subsequent dispatch.
+  doc.visibilityState = "visible";
+  doc.dispatch("visibilitychange");
+  let hiddenT1Aborted = false;
+  let queuedT1AfterHideRan = false;
+  let releaseHiddenT1 = () => {};
+  scheduler.registerWarmup("T1", "running-t1", ({ signal }) => {
+    signal.addEventListener("abort", () => {
+      hiddenT1Aborted = true;
+    });
+    return new Promise((resolve) => {
+      releaseHiddenT1 = resolve;
+    });
+  });
+  scheduler.registerWarmup("T1", "queued-t1-after-hide", () => {
+    queuedT1AfterHideRan = true;
+  });
+  assert.equal(idle.runNext(), true);
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.equal(hiddenT1Aborted, false);
+  releaseHiddenT1();
+  await flushMicrotasks();
+  assert.equal(queuedT1AfterHideRan, false);
+  assert.equal(idle.pending().length, 0);
+
+  doc.visibilityState = "visible";
+  doc.dispatch("visibilitychange");
+  await idle.drainAll();
+  assert.equal(queuedT1AfterHideRan, true);
+
   scheduler.dispose();
-  return { ok: true, ran };
+  return { ok: true, ran, hiddenT2Aborted, hiddenT3Aborted, hiddenT1Aborted };
+}
+
+async function testSyncWhenIdleReentrancy() {
+  const { runtime } = loadRuntime();
+  const doc = createFakeDocument("visible");
+  let syncCalls = 0;
+  let cancelCalls = 0;
+  const scheduler = runtime.createWarmupScheduler({
+    whenIdle(callback) {
+      syncCalls += 1;
+      callback();
+      return () => {
+        cancelCalls += 1;
+      };
+    },
+    document: doc,
+  });
+
+  let active = 0;
+  let maxActive = 0;
+  const ran = [];
+  /** @type {Array<() => void>} */
+  const releases = [];
+
+  for (const [tier, id] of [
+    ["T1", "sync-1"],
+    ["T2", "sync-2"],
+    ["T3", "sync-3"],
+  ]) {
+    scheduler.registerWarmup(tier, id, () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      ran.push(id);
+      return new Promise((resolve) => {
+        releases.push(() => {
+          active -= 1;
+          resolve();
+        });
+      });
+    });
+  }
+
+  // First task started synchronously on registration; remaining two stay queued until it settles.
+  assert.deepEqual(ran, ["sync-1"]);
+  assert.equal(scheduler.snapshot().running, "sync-1");
+  assert.deepEqual(plain(scheduler.snapshot().queued), {
+    T1: [],
+    T2: ["sync-2"],
+    T3: ["sync-3"],
+  });
+
+  while (releases.length > 0) {
+    releases.shift()();
+    await flushMicrotasks();
+  }
+
+  assert.deepEqual(ran, ["sync-1", "sync-2", "sync-3"]);
+  assert.equal(maxActive, 1);
+  assert.equal(scheduler.snapshot().running, null);
+  assert.equal(cancelCalls, 0);
+  scheduler.dispose();
+  return { ok: true, ran, maxActive, syncCalls, cancelCalls };
 }
 
 async function testCancelScope() {
@@ -706,8 +838,11 @@ async function testT4InteractivePreemptionAndListeners() {
   assert.equal(scheduler.isPaused(), false);
   assert.equal(scheduler.generation(), 0);
 
-  // Modifier-only keydown on interactive target does not pause.
+  // Modifier-only keydown and modified chords on interactive target do not pause.
   doc.dispatch("keydown", { key: "Shift", target: makeTarget(".tree-item") });
+  doc.dispatch("keydown", { key: "r", metaKey: true, target: makeTarget(".tree-item") });
+  doc.dispatch("keydown", { key: "n", ctrlKey: true, target: makeTarget(".git-graph-row") });
+  doc.dispatch("keydown", { key: "ArrowDown", altKey: true, target: makeTarget(".tab-btn") });
   assert.equal(scheduler.isPaused(), false);
   assert.equal(scheduler.generation(), 0);
 
@@ -717,8 +852,11 @@ async function testT4InteractivePreemptionAndListeners() {
     ".view-tab",
     ".tree-item",
     ".header-path",
+    ".mb-object-item",
     ".github-pulls-row",
     ".github-issues-row",
+    ".github-stack-row",
+    "[data-stack]",
     ".git-commit-row",
     ".git-graph-row",
     "#settings-btn",
@@ -732,7 +870,63 @@ async function testT4InteractivePreemptionAndListeners() {
     assert.equal(scheduler.isPaused(), false);
   }
 
-  // Interactive keydown preempts an in-flight T2 task.
+  // Capture-phase pointerdown pauses synchronously but defers T2 abort via microtask
+  // so element-level bubble handlers can join a ref-counted SharedFlight before abort.
+  let sharedFlightWaiters = 0;
+  let sharedFlightAborted = false;
+  let t2SignalAborted = false;
+  let releaseJoinedT2 = () => {};
+  scheduler.registerWarmup("T2", "t2-shared-flight", ({ signal }) => {
+    sharedFlightWaiters += 1;
+    signal.addEventListener("abort", () => {
+      t2SignalAborted = true;
+      sharedFlightWaiters -= 1;
+      if (sharedFlightWaiters === 0) {
+        sharedFlightAborted = true;
+      }
+    });
+    return new Promise((resolve) => {
+      releaseJoinedT2 = resolve;
+    });
+  });
+  assert.equal(idle.runNext(), true);
+  doc.dispatch("pointerdown", { button: 0, target: makeTarget(".git-graph-row") });
+  // Immediately after capture listener: paused is true, but abort is deferred!
+  assert.equal(scheduler.isPaused(), true);
+  assert.equal(t2SignalAborted, false, "capture pointerdown must defer abort to a microtask");
+  // Bubble handler runs synchronously during the same event dispatch and joins the flight.
+  sharedFlightWaiters += 1;
+  await flushMicrotasks();
+  // After microtask flush: T2 signal aborted (dropping warmup waiter), but SharedFlight survived!
+  assert.equal(t2SignalAborted, true);
+  assert.equal(sharedFlightWaiters, 1);
+  assert.equal(sharedFlightAborted, false);
+  releaseJoinedT2();
+  await flushMicrotasks();
+  scheduler.resumeWhenIdle();
+
+  // If a bubble handler resumes synchronously before the microtask, abort does not fire.
+  let resumedBeforeMicrotaskAborted = false;
+  let releaseResumedT2 = () => {};
+  scheduler.registerWarmup("T2", "t2-resumed", ({ signal }) => {
+    signal.addEventListener("abort", () => {
+      resumedBeforeMicrotaskAborted = true;
+    });
+    return new Promise((resolve) => {
+      releaseResumedT2 = resolve;
+    });
+  });
+  assert.equal(idle.runNext(), true);
+  doc.dispatch("pointerdown", { button: 0, target: makeTarget(".mb-object-item") });
+  assert.equal(scheduler.isPaused(), true);
+  assert.equal(resumedBeforeMicrotaskAborted, false);
+  scheduler.resumeWhenIdle();
+  await flushMicrotasks();
+  assert.equal(resumedBeforeMicrotaskAborted, false);
+  releaseResumedT2();
+  await flushMicrotasks();
+
+  // Interactive keydown preempts an in-flight T2 task after microtask deferral.
   let abortedByKey = false;
   let release = () => {};
   scheduler.registerWarmup("T2", "t2-key", ({ signal }) => {
@@ -746,6 +940,8 @@ async function testT4InteractivePreemptionAndListeners() {
   assert.equal(idle.runNext(), true);
   doc.dispatch("keydown", { key: "Enter", target: makeTarget(".git-graph-row") });
   assert.equal(scheduler.isPaused(), true);
+  assert.equal(abortedByKey, false, "capture keydown must defer abort to a microtask");
+  await flushMicrotasks();
   assert.equal(abortedByKey, true);
   release();
   await flushMicrotasks();
@@ -753,7 +949,13 @@ async function testT4InteractivePreemptionAndListeners() {
   // dispose() removes all 3 listeners cleanly.
   scheduler.dispose();
   assert.equal(doc.listeners.length, 0);
-  return { ok: true, checkedSelectors: requiredSelectors.length, abortedByKey };
+  return {
+    ok: true,
+    checkedSelectors: requiredSelectors.length,
+    abortedByKey,
+    sharedFlightAborted,
+    resumedBeforeMicrotaskAborted,
+  };
 }
 
 async function testRetriesAndSingletonAttachment() {
@@ -805,7 +1007,9 @@ async function testRetriesAndSingletonAttachment() {
   await idle.drainAll();
   assert.equal(abortAttempts, 1);
 
+  const genBeforeReset = scheduler.generation();
   scheduler.reset();
+  assert.equal(scheduler.generation(), genBeforeReset + 1);
   assert.deepEqual(plain(scheduler.snapshot().queued), { T1: [], T2: [], T3: [] });
   scheduler.dispose();
 
@@ -884,10 +1088,15 @@ async function testGitPanelWarmupIntegration() {
 
   const idle = createFakeIdleQueue();
   const detailFetchCounts = new Map();
+  let sha1SizeDeferred = null;
+  let sha1ComparisonDeferred = null;
   let sha2DetailDeferred = null;
   let sha2ComparisonSignal = null;
   let releaseSha2Comparison = null;
   let sha2ComparisonCall = 0;
+  let sha3ComparisonSignal = null;
+  let releaseSha3Comparison = null;
+  let sha3ComparisonCall = 0;
 
   const listeners = new Map();
   const sandbox = {
@@ -923,6 +1132,7 @@ async function testGitPanelWarmupIntegration() {
       href: "http://localhost/view/",
     },
     performance: { now: () => Date.now() },
+    queueMicrotask,
     setTimeout,
     addEventListener(type, fn) {
       if (!listeners.has(type)) {
@@ -934,13 +1144,16 @@ async function testGitPanelWarmupIntegration() {
       listeners.get(type)?.delete(fn);
     },
     dispatchEvent(event) {
-      for (const fn of listeners.get(event.type) ?? []) {
+      for (const fn of [...(listeners.get(event.type) ?? [])]) {
         fn(event);
       }
       return true;
     },
     METABROWSER_SOURCE_KIND: "filesystem",
-    METABROWSER_SETTINGS: { CAPABILITIES: { active_content: false, mutations: false } },
+    METABROWSER_SETTINGS: {
+      CAPABILITIES: { active_content: false, mutations: false },
+      GIT_HOVER_DEBOUNCE_MS: 0,
+    },
     fetch: async (url) => {
       const parsed = new URL(String(url), "http://localhost");
       const p = parsed.pathname;
@@ -998,6 +1211,10 @@ async function testGitPanelWarmupIntegration() {
         };
       }
       if (p.startsWith("/api/git/commit-size/")) {
+        const rev = p.slice("/api/git/commit-size/".length);
+        if (rev === SHA_1 && sha1SizeDeferred) {
+          await sha1SizeDeferred.promise;
+        }
         return {
           ok: true,
           status: 200,
@@ -1041,12 +1258,30 @@ async function testGitPanelWarmupIntegration() {
       preloadChanges: async () => {},
     }),
     fetchPluginData: async (_plugin, _route, params, opts) => {
+      if (params?.revision === SHA_1 && sha1ComparisonDeferred) {
+        await sha1ComparisonDeferred.promise;
+        return { files: [] };
+      }
       if (params?.revision === SHA_2) {
         sha2ComparisonCall += 1;
         if (sha2ComparisonCall === 1) {
           sha2ComparisonSignal = opts?.signal ?? null;
           return new Promise((resolve, reject) => {
             releaseSha2Comparison = () => resolve({ files: [] });
+            opts?.signal?.addEventListener("abort", () => {
+              const err = new Error("aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          });
+        }
+      }
+      if (params?.revision === SHA_3) {
+        sha3ComparisonCall += 1;
+        if (sha3ComparisonCall === 1) {
+          sha3ComparisonSignal = opts?.signal ?? null;
+          return new Promise((resolve, reject) => {
+            releaseSha3Comparison = () => resolve({ files: [] });
             opts?.signal?.addEventListener("abort", () => {
               const err = new Error("aborted");
               err.name = "AbortError";
@@ -1124,9 +1359,41 @@ async function testGitPanelWarmupIntegration() {
     T3: [],
   });
 
-  // Drain T1 -> loads page 0 + HEAD, then registers T2 "git:commits-batch" for commits[1..2].
+  // Defer SHA_1 comparison and size to verify runIdleWarmup holds T1 slot until settled.
+  let resolveSha1Comparison = () => {};
+  sha1ComparisonDeferred = {
+    promise: new Promise((resolve) => {
+      resolveSha1Comparison = resolve;
+    }),
+  };
+  let resolveSha1Size = () => {};
+  sha1SizeDeferred = {
+    promise: new Promise((resolve) => {
+      resolveSha1Size = resolve;
+    }),
+  };
+
+  // Drain T1 -> must hold single concurrency slot while HEAD comparison & size are pending.
   assert.equal(idle.runNext(), true);
   await flushMicrotasks(12);
+  assert.equal(
+    warmup.snapshot().running,
+    "git:head-and-log",
+    "T1 runIdleWarmup must hold single-slot concurrency while HEAD comparison & size are in flight",
+  );
+  assert.deepEqual(plain(warmup.snapshot().queued), { T1: [], T2: [], T3: [] });
+
+  resolveSha1Comparison();
+  await flushMicrotasks(8);
+  assert.equal(
+    warmup.snapshot().running,
+    "git:head-and-log",
+    "T1 runIdleWarmup must still hold slot while HEAD commit-size fetch is in flight",
+  );
+
+  resolveSha1Size();
+  await flushMicrotasks(12);
+  assert.equal(warmup.snapshot().running, null);
   assert.deepEqual(plain(warmup.snapshot().queued), {
     T1: [],
     T2: ["git:commits-batch"],
@@ -1168,11 +1435,58 @@ async function testGitPanelWarmupIntegration() {
   releaseSha2Comparison?.();
   await selectPromise;
   await flushMicrotasks(8);
+  warmup.resumeWhenIdle();
+
+  // Verify scheduleHover joins an in-flight T2 SharedComparisonFlight BEFORE pausing warmup!
+  const rows = tabGit.querySelectorAll(".git-graph-row");
+  const row2 = rows.find((el) => el.dataset?.revision === SHA_2);
+  const row3 = rows.find((el) => el.dataset?.revision === SHA_3);
+  assert.ok(row2, "expected rendered commit row for SHA_2");
+  assert.ok(row3, "expected rendered commit row for SHA_3");
+  // Select SHA_2 so git-panel schedules adjacent neighbor SHA_3 in T2 "git:commits-batch".
+  warmup.cancelScope("panel:git");
+  row2.dispatchEvent({ type: "click" });
+  await flushMicrotasks(12);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await flushMicrotasks(8);
+  assert.equal(warmup.isPaused(), false);
+  // Drain T2 "git:commits-batch" scheduled for neighbor SHA_3.
+  assert.equal(idle.runNext(), true);
+  await flushMicrotasks(8);
+  assert.equal(warmup.snapshot().running, "git:commits-batch");
+  assert.equal(sha3ComparisonCall, 1);
+  assert.ok(sha3ComparisonSignal, "T2 SHA_3 comparison must be in flight");
+  assert.equal(sha3ComparisonSignal.aborted, false);
+
+  // Hover row3 -> scheduleHover joins SHA_3's SharedComparisonFlight BEFORE pausing warmup!
+  const genBeforeHover = warmup.generation();
+  row3.dispatchEvent({ type: "mouseenter" });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await flushMicrotasks(8);
+  assert.ok(warmup.generation() > genBeforeHover, "hover must pause warmup");
+  assert.equal(
+    sha3ComparisonSignal.aborted,
+    false,
+    "scheduleHover must join in-flight T2 SharedComparisonFlight BEFORE pauseForNavigation",
+  );
+  assert.equal(sha3ComparisonCall, 1, "hover must reuse single shared comparison flight");
+  releaseSha3Comparison?.();
+  await flushMicrotasks(12);
+  assert.equal(warmup.isPaused(), false, "warmup must resume after hover preparation settles");
+
+  // Pointerdown on row3 cancelled via pointercancel must resume warmup immediately.
+  const listEl = tabGit.querySelector(".git-graph-list");
+  assert.ok(listEl, "expected .git-graph-list");
+  listEl.dispatchEvent({ type: "pointerdown", button: 0, target: row3 });
+  assert.equal(warmup.isPaused(), true, "pointerdown on commit row must pause warmup");
+  sandbox.dispatchEvent({ type: "pointercancel" });
+  assert.equal(
+    warmup.isPaused(),
+    false,
+    "pointercancel must resume warmup without waiting for safety watchdog",
+  );
 
   // Clicking a rendered commit row pauses warmup for navigation and resumes once settled.
-  const rows = tabGit.querySelectorAll(".git-graph-row");
-  const row3 = rows.find((el) => el.dataset?.revision === SHA_3);
-  assert.ok(row3, "expected rendered commit row for SHA_3");
   const genBeforeClick = warmup.generation();
   row3.dispatchEvent({ type: "click" });
   await flushMicrotasks(12);
@@ -1190,11 +1504,257 @@ async function testGitPanelWarmupIntegration() {
   return {
     ok: true,
     t1Queued: true,
+    t1HeldSlotUntilSettled: true,
     t2QueuedAfterT1: true,
     t2ComparisonAbortedOnT4: sha2ComparisonSignal.aborted,
     sha2DetailFetchCount: detailFetchCounts.get(SHA_2),
+    hoverJoinedInFlightComparison: !sha3ComparisonSignal.aborted && sha3ComparisonCall === 1,
+    pointerCancelResumed: true,
     commitClickPausedAndResumed: true,
   };
+}
+
+async function testGitPanelIdleWarmupSkipsBatchWhenPanelOpenedMidFlight() {
+  const SHA_1 = "aa".repeat(20);
+  const SHA_2 = "bb".repeat(20);
+  const commits = [
+    {
+      id: SHA_1,
+      short_id: SHA_1.slice(0, 7),
+      parent_ids: [SHA_2],
+      subject: "feat: head",
+      author: { name: "Ada", email: "ada@example.com" },
+      committed_at: 1_700_000_002,
+      refs: [{ name: "main", kind: "head", is_head: true, id: SHA_1 }],
+    },
+    {
+      id: SHA_2,
+      short_id: SHA_2.slice(0, 7),
+      parent_ids: [],
+      subject: "fix: second",
+      author: { name: "Ada", email: "ada@example.com" },
+      committed_at: 1_700_000_001,
+      refs: [],
+    },
+  ];
+  const document = new FakeDocument();
+  document.visibilityState = "visible";
+  document.createElementNS = (_ns, tag) => document.createElement(tag);
+  const treeContent = element(document, "div", { id: "tree-content" });
+  treeContent.scrollTop = 0;
+  treeContent.clientHeight = 600;
+  const tabGit = element(document, "div", { id: "tab-git", "data-tab-content": "git" });
+  tabGit.style.display = "none";
+  const preview = element(document, "div", { id: "preview-pane", class: "preview-pane" });
+  treeContent.append(tabGit);
+  document.body.append(treeContent, preview);
+
+  const idle = createFakeIdleQueue();
+  let resolveHeadComparison = () => {};
+  const headComparisonPromise = new Promise((resolve) => {
+    resolveHeadComparison = resolve;
+  });
+
+  const sandbox = {
+    AbortController,
+    Array,
+    CustomEvent: class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    },
+    Date,
+    Element: FakeElement,
+    Error,
+    HTMLElement: FakeElement,
+    Map,
+    Number,
+    Object,
+    Promise,
+    Set,
+    String,
+    TypeError,
+    URL,
+    URLSearchParams,
+    clearTimeout,
+    console,
+    document,
+    history: { state: null, pushState() {}, replaceState() {} },
+    location: { pathname: "/view/", search: "", hash: "", href: "http://localhost/view/" },
+    performance: { now: () => Date.now() },
+    queueMicrotask,
+    setTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return true;
+    },
+    METABROWSER_SOURCE_KIND: "filesystem",
+    METABROWSER_SETTINGS: { CAPABILITIES: { active_content: false, mutations: false } },
+    fetch: async (url) => {
+      const p = new URL(String(url), "http://localhost").pathname;
+      if (p === "/api/git/repo") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            is_repo: true,
+            head: { revision: SHA_1, ref: "main", unborn: false },
+          }),
+        };
+      }
+      if (p === "/api/git/refs") {
+        return { ok: true, status: 200, json: async () => ({ refs: [] }) };
+      }
+      if (p === "/api/git/summary") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ is_repo: true, commit_count: 2, first_commit_at: 1_700_000_000 }),
+        };
+      }
+      if (p === "/api/git/contributors") {
+        return { ok: true, status: 200, json: async () => ({ contributors: [] }) };
+      }
+      if (p === "/api/git/log") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            is_repo: true,
+            page: 0,
+            commits,
+            cursor: null,
+            scope_fingerprint: "scope-2",
+            graph_checkpoint: {
+              version: 1,
+              scope_fingerprint: "scope-2",
+              head_revision: SHA_1,
+              color_index: 0,
+              prior_swimlanes: [],
+            },
+          }),
+        };
+      }
+      if (p.startsWith("/api/git/commit-size/")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            is_repo: true,
+            size: { state: "measured", pushed_bytes: 10, diff_bytes: 20, commits: 1 },
+          }),
+        };
+      }
+      if (p.startsWith("/api/git/commit/")) {
+        const rev = p.slice("/api/git/commit/".length);
+        const commit = commits.find((c) => c.id === rev) ?? commits[0];
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            is_repo: true,
+            commit,
+            body: "",
+            stats: {
+              files_changed: 1,
+              files_added: 0,
+              files_deleted: 0,
+              files_modified: 1,
+              additions: 1,
+              deletions: 0,
+            },
+            files: [],
+            files_truncated: false,
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  sandbox.metabrowser = {
+    whenIdle: idle.whenIdle,
+    icons: { copy: "<svg></svg>" },
+    delegateOwnerAttribute: () => "",
+    ensureAsset: async () => {},
+    ensureKindAssets: async () => {},
+    loadKpressAssets: async () => {},
+    loadRepositoryLinks: async () => null,
+    previewLink() {},
+    disposePreviews() {},
+    decorateExternalLink() {},
+    actorIdentityHtml: (name) => `<span>${name}</span>`,
+    getRegisteredView: () => ({
+      render: async () => ({ dispose() {} }),
+      preloadChanges: async () => {},
+    }),
+    fetchPluginData: async (_plugin, _route, params) => {
+      if (params?.revision === SHA_1) {
+        await headComparisonPromise;
+      }
+      return { files: [] };
+    },
+    mountRefMenus: () => () => {},
+    refChipHtml: (name) => `<span>${name}</span>`,
+    mountCounterpart: () => Promise.resolve(),
+    titleNodes: (title) => [title],
+    shortCommit: (sha) => sha.slice(0, 7),
+    changeLine: () => ({ parts: [] }),
+    changeLineNodes: () => [],
+    changeSizeLine: () => ({}),
+    changeSizeLineNodes: () => [],
+    changeSizeLineHtml: () => "<span></span>",
+    escapeHtml: (s) => String(s),
+    tooltip: { show() {}, hide() {} },
+  };
+  vm.runInContext(navigationSource, sandbox, { filename: "navigation.js" });
+  vm.runInContext(formattersSource, sandbox, { filename: "formatters.js" });
+  vm.runInContext(schedulerSource, sandbox, { filename: "warmup-scheduler.js" });
+  vm.runInContext(gitGraphSource, sandbox, { filename: "git-graph.js" });
+  vm.runInContext(gitHistoryWindowSource, sandbox, { filename: "git-history-window.js" });
+  vm.runInContext(gitPanelSource, sandbox, { filename: "git-panel.js" });
+  sandbox.MetabrowserShell = {
+    registerNavPanel() {},
+    removeNavPanel() {},
+    activateNavPanel() {},
+    rememberMainTabAddress() {},
+    isGitHistoryLanding: () => false,
+    rereadFiles: async () => {},
+    sourceFreshness: async () => null,
+    claimPreview: () => 1,
+    isPreviewClaimCurrent: () => true,
+    beginPreviewNavigation() {},
+    endPreviewNavigation() {},
+    renderPreviewHtml: () => true,
+    renderPreviewNode: () => true,
+    stagePreviewNode: () => () => {},
+    escapeHtml: (s) => String(s),
+  };
+
+  const warmup = sandbox.metabrowser.warmup;
+  await sandbox.MetabrowserGitPanel.init();
+  await flushMicrotasks();
+
+  // Start T1 runIdleWarmup while HEAD comparison is still pending.
+  assert.equal(idle.runNext(), true);
+  await flushMicrotasks(10);
+  assert.equal(warmup.snapshot().running, "git:head-and-log");
+
+  // User switches to the Commits tab mid-flight!
+  tabGit.style.display = "";
+  resolveHeadComparison();
+  await flushMicrotasks(12);
+
+  // Because panelInFront() is now true, runIdleWarmup must NOT schedule T2 "git:commits-batch".
+  assert.deepEqual(plain(warmup.snapshot().queued), { T1: [], T2: [], T3: [] });
+
+  warmup.dispose();
+  sandbox.MetabrowserGitPanel._internals.teardown();
+  return { ok: true, skippedBatchWhenPanelOpened: true };
 }
 
 async function main() {
@@ -1204,11 +1764,14 @@ async function main() {
     idempotentReplacementAndCancelHandles: await testIdempotentReplacementAndCancelHandles(),
     pausePreemptionGenerationAndHardFlag: await testPausePreemptionGenerationAndHardFlag(),
     visibilityGating: await testVisibilityGating(),
+    syncWhenIdleReentrancy: await testSyncWhenIdleReentrancy(),
     cancelScope: await testCancelScope(),
     pauseSafetyWatchdog: await testPauseSafetyWatchdog(),
     t4InteractivePreemptionAndListeners: await testT4InteractivePreemptionAndListeners(),
     retriesAndSingletonAttachment: await testRetriesAndSingletonAttachment(),
     gitPanelWarmupIntegration: await testGitPanelWarmupIntegration(),
+    gitPanelIdleWarmupSkipsBatchWhenPanelOpenedMidFlight:
+      await testGitPanelIdleWarmupSkipsBatchWhenPanelOpenedMidFlight(),
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

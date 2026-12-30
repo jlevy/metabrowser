@@ -33,13 +33,23 @@ def test_warmup_scheduler_state_machine_and_invariants() -> None:
     assert report["idempotentReplacementAndCancelHandles"]["ok"] is True
     assert report["pausePreemptionGenerationAndHardFlag"]["ok"] is True
     assert report["visibilityGating"]["ok"] is True
+    assert report["visibilityGating"]["hiddenT2Aborted"] is True
+    assert report["visibilityGating"]["hiddenT3Aborted"] is True
+    assert report["visibilityGating"]["hiddenT1Aborted"] is False
+    assert report["syncWhenIdleReentrancy"]["ok"] is True
     assert report["cancelScope"]["ok"] is True
     assert report["pauseSafetyWatchdog"]["ok"] is True
     assert report["t4InteractivePreemptionAndListeners"]["ok"] is True
+    assert report["t4InteractivePreemptionAndListeners"]["sharedFlightAborted"] is False
+    assert report["t4InteractivePreemptionAndListeners"]["resumedBeforeMicrotaskAborted"] is False
     assert report["retriesAndSingletonAttachment"]["ok"] is True
     assert report["gitPanelWarmupIntegration"]["ok"] is True
+    assert report["gitPanelWarmupIntegration"]["t1HeldSlotUntilSettled"] is True
     assert report["gitPanelWarmupIntegration"]["t2ComparisonAbortedOnT4"] is True
     assert report["gitPanelWarmupIntegration"]["sha2DetailFetchCount"] == 1
+    assert report["gitPanelWarmupIntegration"]["hoverJoinedInFlightComparison"] is True
+    assert report["gitPanelWarmupIntegration"]["pointerCancelResumed"] is True
+    assert report["gitPanelIdleWarmupSkipsBatchWhenPanelOpenedMidFlight"]["ok"] is True
 
 
 def test_warmup_scheduler_bundle_registration_and_zero_startup_cost() -> None:
