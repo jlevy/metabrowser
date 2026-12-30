@@ -28,8 +28,9 @@ sandbox.document = globalThis.document;
 const { createLoadingProgress, filterControls: realFilterControls } = sandbox.metabrowser;
 
 /**
- * Parse the HTML returned by production `mb.filterControls.groupHtml(...)` into
- * FakeElement chip buttons so the browserless session clicks real `.chip` elements.
+ * Parse the HTML returned by production `mb.filterControls.groupHtml(...)` and
+ * `checkHtml(...)` into FakeElement buttons and checkbox inputs so the browserless
+ * session interacts with real `.chip` and `.filter-check` elements.
  */
 Object.defineProperty(FakeElement.prototype, "innerHTML", {
   get() {
@@ -47,6 +48,16 @@ Object.defineProperty(FakeElement.prototype, "innerHTML", {
       }
       btn.textContent = match[2];
       this.append(btn);
+    }
+    const inputRe = /<input\b([^>]*)\/?>/g;
+    for (const match of this._rawHtml.matchAll(inputRe)) {
+      const input = new FakeElement("input");
+      const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+      for (const attr of match[1].matchAll(attrRe)) {
+        input.setAttribute(attr[1], attr[2]);
+      }
+      input.checked = /\bchecked\b/.test(match[1]);
+      this.append(input);
     }
   },
 });
@@ -76,6 +87,17 @@ function click(btn) {
   }
 }
 
+/** @param {any} input @param {boolean} checked */
+function toggleCheckbox(input, checked) {
+  input.checked = checked;
+  for (let node = input; node; node = node.parentNode) {
+    const fn = node.listeners?.get("change");
+    if (typeof fn === "function") {
+      fn({ target: input, currentTarget: node, preventDefault() {} });
+    }
+  }
+}
+
 async function flushMicrotasks(turns = 6) {
   for (let i = 0; i < turns; i += 1) {
     await Promise.resolve();
@@ -86,14 +108,14 @@ async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const view = await import(pathToFileURL(path.join(pluginDir, "code-analysis-view.js")).href);
 
-  // 1. Default state invariant: ignored defaults strictly to "exclude".
+  // 1. Default state invariant: ignored defaults strictly to "exclude", apparent bytes, modified time.
   const init = model.createInitialState();
   assert.equal(init.ignored, "exclude");
   assert.deepEqual(model.reportParams("", init), {
     path: "",
     ignored: "exclude",
-    size: "allocated",
-    time: "changed",
+    size: "apparent",
+    time: "modified",
     include_files: "0",
   });
   assert.deepEqual(model.graphParams("", init), {
@@ -111,17 +133,28 @@ async function main() {
     createLoadingProgress,
     filterControls: {
       groupHtml: (spec) => realFilterControls.groupHtml(spec),
+      checkHtml: (spec) => realFilterControls.checkHtml(spec),
       bind(rootEl, handlers) {
-        const listener = (event) => {
+        const onClick = (event) => {
           const btn = event.target;
           if (btn?.dataset?.chipKey && btn?.dataset?.chipValue !== undefined) {
             handlers.onChange?.(btn.dataset.chipKey, btn.dataset.chipValue, "one");
           }
         };
-        rootEl.addEventListener("click", listener);
+        const onChange = (event) => {
+          const input = event.target;
+          if (input?.dataset?.chipCheck) {
+            handlers.onToggle?.(input.dataset.chipCheck, Boolean(input.checked));
+          }
+        };
+        rootEl.addEventListener("click", onClick);
+        rootEl.addEventListener("change", onChange);
         return () => {
-          if (rootEl.listeners.get("click") === listener) {
+          if (rootEl.listeners.get("click") === onClick) {
             rootEl.listeners.delete("click");
+          }
+          if (rootEl.listeners.get("change") === onChange) {
+            rootEl.listeners.delete("change");
           }
         };
       },
@@ -234,23 +267,23 @@ async function main() {
   // Clear filter again.
   click(findAll(container, (n) => n.classes.has("ca-filter-chip"))[0]);
 
-  // 5. Click-to-open navigates to the selected file path.
-  const firstFileBtn = findAll(findAll(container, (n) => n.dataset.section === "files")[0], (n) =>
-    n.classes.has("ca-link-btn"),
+  // 5. Click-to-open navigates to the selected file path via real <a class="ca-path-link">.
+  const firstFileLink = findAll(
+    findAll(container, (n) => n.dataset.section === "files")[0],
+    (n) => n.localName === "a" && n.classes.has("ca-path-link"),
   )[0];
-  assert.ok(firstFileBtn, "file open button present");
-  click(firstFileBtn);
+  assert.ok(firstFileLink, "file open link present");
+  click(firstFileLink);
   assert.equal(opened.length, 1);
 
-  // 6. Toggle Ignored mode to "include" -> re-fetches with ignored=include and updates KPIs.
-  const includeBtn = findAll(
+  // 6. Toggle Show ignored checkbox -> re-fetches with ignored=include and updates KPIs.
+  const showIgnoredInput = findAll(
     container,
-    (n) =>
-      n.localName === "button" &&
-      n.dataset.chipKey === "ca-ignored" &&
-      n.dataset.chipValue === "include",
+    (n) => n.localName === "input" && n.dataset.chipCheck === "ca-include-ignored",
   )[0];
-  click(includeBtn);
+  assert.ok(showIgnoredInput, "Show ignored checkbox present");
+  assert.equal(showIgnoredInput.checked, false, "Show ignored unchecked by default");
+  toggleCheckbox(showIgnoredInput, true);
   await flushMicrotasks();
   const kpisInclude = findAll(container, (n) => n.classes.has("ca-kpi-card")).map((card) => ({
     id: card.dataset.kpi,
@@ -267,11 +300,21 @@ async function main() {
   await flushMicrotasks();
   assert.ok(requests.length > countBeforeSuspend, "must fetch deferred refresh on resume");
 
-  // 8. Error + remedy fallback via /status when /report fails.
+  // 8. Error + remedy fallback via /status when /report fails (with Retry .btn).
   forceReportError = true;
   await handle.refresh({ path: "" });
   await flushMicrotasks();
-  const notices = findAll(container, (n) => n.classes.has("notice")).map((n) => n.textContent);
+  const noticeNodes = findAll(container, (n) => n.classes.has("notice"));
+  assert.ok(
+    findAll(noticeNodes[0], (n) => n.localName === "button" && n.textContent === "Retry").length ===
+      1,
+    "error notice includes Retry button",
+  );
+  const notices = noticeNodes.map((n) =>
+    findAll(n, (p) => p.localName === "p")
+      .map((p) => p.textContent)
+      .join(" "),
+  );
 
   // 9. Dispose tears down inventory subscription cleanly.
   handle.dispose();

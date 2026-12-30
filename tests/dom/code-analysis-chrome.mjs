@@ -141,11 +141,30 @@ try {
   );
 
   const tabMeta = await chrome.evaluate(`(() => {
-    const excludeChip = document.querySelector('[data-chip-key="ca-ignored"][data-chip-value="exclude"]');
+    const root = document.querySelector(".ca-root");
+    const rootWidth = root ? root.getBoundingClientRect().width : 0;
+    const showIgnored = document.querySelector('input[data-chip-check="ca-include-ignored"]');
+    const headingRows = [...document.querySelectorAll(".ca-section-head")].map((el) => ({
+      text: el.querySelector(".section-heading")?.textContent?.trim() ?? "",
+      width: Math.round(el.getBoundingClientRect().width),
+      borderBottomWidth: getComputedStyle(el).borderBottomWidth,
+    }));
+    const standaloneHeadings = [
+      ...document.querySelectorAll(".ca-section > .section-heading:not(.ca-diagnostics-heading)"),
+    ].map((el) => ({
+      text: el.textContent?.trim() ?? "",
+      width: Math.round(el.getBoundingClientRect().width),
+      borderBottomWidth: getComputedStyle(el).borderBottomWidth,
+    }));
     return {
-      excludeChecked: excludeChip?.getAttribute("aria-checked") === "true",
+      showIgnoredPresent: showIgnored !== null,
+      showIgnoredChecked: showIgnored?.checked === true,
+      droppedChoosersCount: document.querySelectorAll('[data-chip-key="ca-size"], [data-chip-key="ca-time"], [data-chip-key="ca-ignored"]').length,
       kpis: document.querySelectorAll(".ca-kpi-card").length,
       sections: [...document.querySelectorAll(".ca-tables-region > section[data-section]")].map((s) => s.dataset.section),
+      rootWidth: Math.round(rootWidth),
+      headingRows,
+      standaloneHeadings,
     };
   })()`);
   const terrainLight = await chrome.evaluate(sampleCanvas);

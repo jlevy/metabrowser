@@ -1,13 +1,11 @@
 // Pure, browserless state and data-projection model for the Code Analysis folder tab.
 //
-// Owns default control choices (`ignored: "exclude"`), query-parameter assembly for
-// `/api/plugin/code-analysis/report` and `/graph`, sorting and cross-filtering, KPI
-// ribbon derivation, and row projections for all 11 `fdu.report/14` views. Runs in Node
-// without a DOM via `tests/dom/code-analysis-view-session.js`.
+// Owns default control choices (`ignored: "exclude"`, apparent byte sizes, modified time),
+// query-parameter assembly for `/api/plugin/code-analysis/report` and `/graph`, sorting and
+// cross-filtering, KPI ribbon derivation, and row projections for all 11 `fdu.report/14`
+// views. Runs in Node without a DOM via `tests/dom/code-analysis-view-session.js`.
 
-/** @typedef {"exclude" | "include" | "only"} IgnoredMode */
-/** @typedef {"allocated" | "apparent"} SizeMode */
-/** @typedef {"changed" | "modified"} TimeMode */
+/** @typedef {"exclude" | "include"} IgnoredMode */
 /** @typedef {"languages" | "families" | "types" | "extensions"} ClassificationTab */
 /** @typedef {"largest" | "recent"} FilesTab */
 /** @typedef {"terrain" | "bowtie" | "karyotype"} VizMode */
@@ -16,8 +14,6 @@
 /**
  * @typedef {{
  *   ignored: IgnoredMode,
- *   size: SizeMode,
- *   time: TimeMode,
  *   classificationTab: ClassificationTab,
  *   filesTab: FilesTab,
  *   vizMode: VizMode,
@@ -31,8 +27,6 @@
 /** @type {Readonly<CodeAnalysisState>} */
 export const DEFAULT_STATE = Object.freeze({
   ignored: "exclude",
-  size: "allocated",
-  time: "changed",
   classificationTab: "languages",
   filesTab: "largest",
   vizMode: "terrain",
@@ -42,24 +36,9 @@ export const DEFAULT_STATE = Object.freeze({
   sortBy: Object.freeze({}),
 });
 
-/** @type {ReadonlyArray<{ value: IgnoredMode, label: string }>} */
-export const IGNORED_OPTIONS = Object.freeze([
-  Object.freeze({ value: "exclude", label: "Exclude ignored" }),
-  Object.freeze({ value: "include", label: "Include ignored" }),
-  Object.freeze({ value: "only", label: "Ignored only" }),
-]);
-
-/** @type {ReadonlyArray<{ value: SizeMode, label: string }>} */
-export const SIZE_OPTIONS = Object.freeze([
-  Object.freeze({ value: "allocated", label: "Allocated" }),
-  Object.freeze({ value: "apparent", label: "Apparent" }),
-]);
-
-/** @type {ReadonlyArray<{ value: TimeMode, label: string }>} */
-export const TIME_OPTIONS = Object.freeze([
-  Object.freeze({ value: "changed", label: "Changed" }),
-  Object.freeze({ value: "modified", label: "Modified" }),
-]);
+/** Fixed UI size & time bases matching Metabrowser Files, Overview, and Treemap. */
+export const UI_SIZE_MODE = "apparent";
+export const UI_TIME_MODE = "modified";
 
 /** @type {ReadonlyArray<{ value: ClassificationTab, label: string }>} */
 export const CLASSIFICATION_TABS = Object.freeze([
@@ -79,8 +58,6 @@ export const FILES_TABS = Object.freeze([
 export function createInitialState() {
   return {
     ignored: DEFAULT_STATE.ignored,
-    size: DEFAULT_STATE.size,
-    time: DEFAULT_STATE.time,
     classificationTab: DEFAULT_STATE.classificationTab,
     filesTab: DEFAULT_STATE.filesTab,
     vizMode: DEFAULT_STATE.vizMode,
@@ -176,8 +153,8 @@ export function reportParams(path, state, opts = {}) {
   const params = {
     path: normalizeFolderPath(path),
     ignored: state.ignored,
-    size: state.size,
-    time: state.time,
+    size: UI_SIZE_MODE,
+    time: UI_TIME_MODE,
     include_files: opts.includeFiles ? "1" : "0",
   };
   if (opts.fresh) {
@@ -354,20 +331,16 @@ export function sortRows(rows, sort) {
 }
 
 /**
- * Compute byte count according to the active size basis (`allocated` | `apparent`).
+ * Read apparent byte size from an `fdu.report/14` row (matching Files, Overview, and Treemap).
  *
  * @param {Record<string, any> | null} row
- * @param {SizeMode} sizeMode
  * @returns {number}
  */
-export function pickSize(row, sizeMode) {
+export function pickSize(row) {
   if (!row) {
     return 0;
   }
-  if (sizeMode === "apparent") {
-    return num(row.bytes);
-  }
-  return num(row.allocated ?? row.allocated_bytes ?? row.bytes);
+  return num(row.bytes ?? row.allocated ?? row.allocated_bytes);
 }
 
 /**
@@ -410,15 +383,11 @@ export function buildKpiCards(report, graph, state) {
 
   const filesCount = num(summary?.files ?? report?.selected?.files);
   const dirsCount = num(summary?.dirs ?? report?.selected?.dirs);
-  const sizeBytes = pickSize(summary ?? rec(report?.selected), state.size);
+  const sizeBytes = pickSize(summary ?? rec(report?.selected));
   const ignoredSummary = rec(summary?.ignored);
   const ignoredFiles = num(ignoredSummary?.files);
   const ignoredLabel =
-    state.ignored === "exclude"
-      ? "gitignored excluded"
-      : state.ignored === "only"
-        ? "gitignored only"
-        : `${formatCount(ignoredFiles)} gitignored`;
+    state.ignored === "exclude" ? "gitignored excluded" : `${formatCount(ignoredFiles)} gitignored`;
 
   const docWords = num(docsMetrics?.document_words);
   const docPages = optNum(docsPages?.pages);
@@ -433,34 +402,43 @@ export function buildKpiCards(report, graph, state) {
       id: "sloc",
       label: "Source lines",
       value: formatCount(codeLines),
-      detail: `${formatCount(commentLines)} comments · ${formatCount(blankLines)} blank · ${formatCount(analyzedLangs)} languages`,
+      detail: `${formatCount(commentLines)} comments · ${formatCount(blankLines)} blank · ${formatCount(analyzedLangs)} ${analyzedLangs === 1 ? "language" : "languages"}`,
+      warningText: null,
       tone: "neutral",
     },
     {
       id: "files",
       label: "Files & size",
-      value: `${formatCount(filesCount)} files`,
-      detail: `${formatBytes(sizeBytes)} (${state.size}) · ${formatCount(dirsCount)} dirs · ${ignoredLabel}`,
+      value: `${formatCount(filesCount)} ${filesCount === 1 ? "file" : "files"}`,
+      detail: `${formatBytes(sizeBytes)} · ${formatCount(dirsCount)} ${dirsCount === 1 ? "dir" : "dirs"} · ${ignoredLabel}`,
+      warningText: null,
       tone: "neutral",
     },
     {
       id: "docs",
       label: "Prose & docs",
-      value: docWords > 0 ? `${formatCount(docWords)} words` : "0 words",
+      value:
+        docWords > 0 ? `${formatCount(docWords)} ${docWords === 1 ? "word" : "words"}` : "0 words",
       detail:
         docFiles > 0 && docPages !== null
-          ? `${docPages.toFixed(1)} pages · ${formatCount(docFiles)} doc files`
+          ? `${docPages.toFixed(1)} pages · ${formatCount(docFiles)} ${docFiles === 1 ? "doc file" : "doc files"}`
           : "No prose documents in selection",
+      warningText: null,
       tone: "neutral",
     },
     {
       id: "graph",
       label: "Code structure",
-      value: symbols !== null ? `${formatCount(symbols)} symbols` : "—",
+      value:
+        symbols !== null ? `${formatCount(symbols)} ${symbols === 1 ? "symbol" : "symbols"}` : "—",
       detail:
         edges !== null && cycles !== null
-          ? `${formatCount(edges)} internal deps · ${formatCount(cycles)} cycle${cycles === 1 ? "" : "s"}`
+          ? `${formatCount(edges)} internal ${edges === 1 ? "dep" : "deps"} · ${formatCount(cycles)} ${cycles === 1 ? "cycle" : "cycles"}`
           : "Graph not loaded",
+      warningText:
+        cycles !== null && cycles > 0
+          ? `${formatCount(cycles)} ${cycles === 1 ? "cycle" : "cycles"}`
+          : null,
       tone: cycles !== null && cycles > 0 ? "warning" : "neutral",
     },
   ];
@@ -531,7 +509,7 @@ export function buildDocumentRows(report, state) {
       id: String(r.id ?? "unknown"),
       family: String(r.family ?? "prose"),
       files: num(r.files),
-      size: pickSize(r, state.size),
+      size: pickSize(r),
       words,
       paragraphs: num(m.paragraphs),
       pages: optNum(p.pages) ?? 0,
@@ -551,15 +529,14 @@ export function buildDocumentRows(report, state) {
  * Flatten `views.tree` recursively into indented directory rows with top `type_mix` slices.
  *
  * @param {Record<string, any> | null} report
- * @param {CodeAnalysisState} state
  */
-export function buildTreeRows(report, state) {
+export function buildTreeRows(report) {
   const rootPath = normalizeFolderPath(report?.path);
   const rootNode = rec(rec(rec(report?.views)?.tree)?.tree);
   if (!rootNode) {
     return [];
   }
-  const rootSize = Math.max(1, pickSize(rootNode, state.size));
+  const rootSize = Math.max(1, pickSize(rootNode));
   /** @type {Array<{
    *   name: string,
    *   path: string,
@@ -572,6 +549,7 @@ export function buildTreeRows(report, state) {
    *   share: number,
    *   codeLines: number | null,
    *   ageSeconds: number | null,
+   *   timeAt: string | null,
    *   typeMix: Array<{ fileType: string, family: string, files: number, size: number, share: number }>,
    * }>} */
   const out = [];
@@ -582,20 +560,20 @@ export function buildTreeRows(report, state) {
    */
   function visit(node, depth) {
     const relPath = String(node.path ?? "");
-    const nodeSize = pickSize(node, state.size);
+    const nodeSize = pickSize(node);
     const allMetrics = rec(rec(node.metrics)?.all);
     const rawMix = Array.isArray(rec(node.type_mix)?.types) ? rec(node.type_mix)?.types : [];
     const mixDenom = Math.max(
       1,
       rawMix.reduce(
         (/** @type {number} */ acc, /** @type {any} */ item) =>
-          acc + pickSize(rec(rec(item?.metrics)?.all), state.size),
+          acc + pickSize(rec(rec(item?.metrics)?.all)),
         0,
       ),
     );
     const typeMix = rawMix.slice(0, 6).map((/** @type {any} */ item) => {
       const m = rec(rec(item?.metrics)?.all);
-      const sz = pickSize(m, state.size);
+      const sz = pickSize(m);
       return {
         fileType: String(item?.file_type ?? "unknown"),
         family: String(item?.family ?? "unknown"),
@@ -617,6 +595,7 @@ export function buildTreeRows(report, state) {
       share: nodeSize / rootSize,
       codeLines: optNum(allMetrics?.code_lines),
       ageSeconds: optNum(node.age_s),
+      timeAt: typeof node.time_at === "string" ? node.time_at : null,
       typeMix,
     });
 
@@ -649,14 +628,13 @@ export function buildClassificationRows(report, state) {
     const totalSize = Math.max(
       1,
       rawExts.reduce(
-        (/** @type {number} */ acc, /** @type {any} */ item) =>
-          acc + pickSize(rec(item), state.size),
+        (/** @type {number} */ acc, /** @type {any} */ item) => acc + pickSize(rec(item)),
         0,
       ),
     );
     const rows = rawExts.map((entry) => {
       const r = rec(entry) ?? {};
-      const sz = pickSize(r, state.size);
+      const sz = pickSize(r);
       return {
         id: String(r.extension ?? "(none)"),
         label: String(r.extension ?? "(none)"),
@@ -675,14 +653,14 @@ export function buildClassificationRows(report, state) {
   const totalSize = Math.max(
     1,
     rawRows.reduce(
-      (/** @type {number} */ acc, /** @type {any} */ item) => acc + pickSize(rec(item), state.size),
+      (/** @type {number} */ acc, /** @type {any} */ item) => acc + pickSize(rec(item)),
       0,
     ),
   );
   const rows = rawRows.map((entry) => {
     const r = rec(entry) ?? {};
     const m = rec(r.metrics);
-    const sz = pickSize(r, state.size);
+    const sz = pickSize(r);
     const id = String(r.id ?? "unknown");
     return {
       id,
@@ -721,7 +699,7 @@ export function buildRankedFileRows(report, state) {
         servedPath: joinServedPath(rootPath, relPath),
         fileType,
         family,
-        size: pickSize(r, state.size),
+        size: pickSize(r),
         codeLines: optNum(allMetrics?.code_lines),
         ageSeconds: optNum(r.age_s),
         timeAt: typeof r.time_at === "string" ? r.time_at : null,
@@ -758,20 +736,19 @@ export function buildRankedFileRows(report, state) {
  * Project `views.ages` bands with direct and cumulative share ratios.
  *
  * @param {Record<string, any> | null} report
- * @param {CodeAnalysisState} state
  */
-export function buildAgeBandRows(report, state) {
+export function buildAgeBandRows(report) {
   const agesView = rec(rec(report?.views)?.ages);
   const bands = Array.isArray(agesView?.bands) ? agesView.bands : [];
   const totalObj = rec(agesView?.total);
-  const totalSize = Math.max(1, pickSize(totalObj, state.size));
+  const totalSize = Math.max(1, pickSize(totalObj));
   const totalFiles = Math.max(1, num(totalObj?.files));
 
   return bands.map((entry) => {
     const r = rec(entry) ?? {};
     const cum = rec(r.cumulative);
-    const sz = pickSize(r, state.size);
-    const cumSize = pickSize(cum, state.size);
+    const sz = pickSize(r);
+    const cumSize = pickSize(cum);
     return {
       band: String(r.band ?? "unknown"),
       files: num(r.files),

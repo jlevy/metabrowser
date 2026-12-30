@@ -688,7 +688,7 @@ export function paintTerrainBase(ctx, L, pal) {
 
   // Quadrant captions anchored cleanly inside top and bottom gutters (zero glyph collision).
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `600 10px ${pal.fontSans}`;
+  ctx.font = `600 11px ${pal.fontSans}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   ctx.fillText(
@@ -734,7 +734,7 @@ export function paintTerrainBase(ctx, L, pal) {
   }
 
   // Focal callout labels.
-  ctx.font = `500 10px ${pal.fontSans}`;
+  ctx.font = `500 11px ${pal.fontSans}`;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = pal.text;
   for (const lbl of L.focalLabels) {
@@ -750,7 +750,7 @@ export function paintTerrainBase(ctx, L, pal) {
 
   // Axis tick labels & titles.
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `500 10px ${pal.fontSans}`;
+  ctx.font = `500 11px ${pal.fontSans}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const tk of L.xTicks) {
@@ -881,8 +881,8 @@ export function terrainTooltipHtml(hit, esc) {
       ? `${f.inDegree} in · ${f.outDegree} out · blast ${f.blastRadius} · ${f.symbolCount} symbols${cycleTag}`
       : `${formatBytes(f.bytes)} · ${(f.commentRatio * 100).toFixed(0)}% comments`;
   return (
-    `<div><strong>${esc(f.path)}</strong></div>` +
-    `<div>${esc(f.fileType)} · ${esc(formatCount(f.codeLines))} SLOC</div>` +
-    `<div>${esc(couplingLine)}</div>`
+    `<div class="tip-name">${esc(f.path)}</div>` +
+    `<div class="tip-detail">${esc(f.fileType)} · ${esc(formatCount(f.codeLines))} SLOC</div>` +
+    `<div class="tip-detail">${esc(couplingLine)}</div>`
   );
 }

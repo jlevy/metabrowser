@@ -69,32 +69,32 @@ export function readPlatePalette(host, doc, mb) {
 
   const bg = token("--bg", isDark ? "oklch(18% 0.008 255)" : "oklch(100% 0 0)");
   const surface = token(
-    "--ca-plate-surface",
-    isDark ? "oklch(21% 0.01 255)" : "oklch(98.5% 0.004 250)",
+    "--viz-surface-raised",
+    isDark ? "oklch(21% 0.01 255)" : "oklch(98.5% 0 89.9)",
   );
-  const border = token("--border", isDark ? "oklch(34% 0.012 255)" : "oklch(86% 0.008 250)");
+  const border = token("--viz-border", isDark ? "oklch(34% 0.012 255)" : "oklch(91.6% 0 89.9)");
   const borderSubtle = token(
-    "--ca-plate-grid",
-    isDark ? "oklch(28% 0.01 255)" : "oklch(92% 0.006 250)",
+    "--viz-border-subtle",
+    isDark ? "oklch(28% 0.01 255)" : "oklch(92.8% 0.006 264.5)",
   );
   const text = token("--text", isDark ? "oklch(92% 0.006 250)" : "oklch(22% 0.01 255)");
   const textMuted = token("--muted", isDark ? "oklch(70% 0.01 250)" : "oklch(48% 0.012 255)");
   const link = token("--link", isDark ? "oklch(72% 0.14 245)" : "oklch(50% 0.16 248)");
-  const cycle = token("--ca-viz-cycle", isDark ? "oklch(72% 0.16 32)" : "oklch(55% 0.19 28)");
-  const contour = token("--ca-viz-contour", isDark ? "oklch(68% 0.10 235)" : "oklch(55% 0.11 235)");
+  const cycle = token("--ca-viz-cycle", isDark ? "oklch(72% 0.16 28)" : "oklch(55% 0.19 28)");
+  const contour = token("--ca-viz-contour", isDark ? "oklch(68% 0.1 235)" : "oklch(55% 0.11 235)");
   const upstream = token(
     "--ca-viz-upstream",
     isDark ? "oklch(74% 0.14 158)" : "oklch(50% 0.14 158)",
   );
   const downstream = token(
     "--ca-viz-downstream",
-    isDark ? "oklch(74% 0.14 245)" : "oklch(52% 0.15 248)",
+    isDark ? "oklch(74% 0.14 248)" : "oklch(52% 0.15 248)",
   );
   const dnaColors = {
     1: token("--ca-dna-type", isDark ? "oklch(76% 0.14 285)" : "oklch(52% 0.16 285)"),
     2: token("--ca-dna-fn", isDark ? "oklch(74% 0.14 240)" : "oklch(50% 0.15 240)"),
     3: token("--ca-dna-method", isDark ? "oklch(75% 0.13 175)" : "oklch(48% 0.13 175)"),
-    4: token("--ca-dna-const", isDark ? "oklch(78% 0.13 78)" : "oklch(56% 0.14 75)"),
+    4: token("--ca-dna-const", isDark ? "oklch(78% 0.13 75)" : "oklch(56% 0.14 75)"),
     5: token("--ca-dna-other", isDark ? "oklch(72% 0.11 335)" : "oklch(52% 0.13 335)"),
   };
   const fontSans = token("--font-sans", "system-ui, sans-serif");

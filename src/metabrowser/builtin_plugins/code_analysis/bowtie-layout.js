@@ -708,7 +708,7 @@ export function paintBowtieBase(ctx, L, pal) {
     sx += sw;
   }
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `500 10px ${pal.fontSans}`;
+  ctx.font = `500 11px ${pal.fontSans}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   const cycleText = c.cycle > 0 ? ` (${c.cycle} in cycles)` : "";
@@ -774,7 +774,7 @@ export function paintBowtieBase(ctx, L, pal) {
     ctx.setLineDash([]);
     ctx.globalAlpha = 0.9;
     ctx.fillStyle = pal.cycle;
-    ctx.font = `600 9px ${pal.fontSans}`;
+    ctx.font = `600 10px ${pal.fontSans}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     ctx.fillText("CYCLE RING", L.cx, L.cy - L.cycleRingR - 3);
@@ -796,7 +796,7 @@ export function paintBowtieBase(ctx, L, pal) {
 
   // Region captions.
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `600 10px ${pal.fontSans}`;
+  ctx.font = `600 11px ${pal.fontSans}`;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   ctx.fillText("ENTRY CONSUMERS", 14, L.ribbonH + 10);
@@ -944,7 +944,7 @@ export function paintBowtieOverlay(ctx, L, hover, pal) {
 
   // Impact readout caption in bottom-right corner.
   const caption = `${focus.file.name} · ${trace.upstreamHops.size} upstream blast · ${trace.downstreamHops.size} downstream reach`;
-  ctx.font = `600 10px ${pal.fontSans}`;
+  ctx.font = `600 11px ${pal.fontSans}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "bottom";
   ctx.fillStyle = pal.text;
@@ -1000,8 +1000,8 @@ export function bowtieTooltipHtml(hit, esc) {
   const f = hit.file;
   const cycleTag = f.sccId !== null ? ` · cycle #${f.sccId + 1}` : "";
   return (
-    `<div><strong>${esc(f.path)}</strong></div>` +
-    `<div>${esc(f.region)} · ${esc(f.language)} · ${esc(formatCount(f.codeLines))} SLOC${esc(cycleTag)}</div>` +
-    `<div>${f.inDegree} in · ${f.outDegree} out · blast radius ${f.blastRadius} · reach ${f.downstreamReach}</div>`
+    `<div class="tip-name">${esc(f.path)}</div>` +
+    `<div class="tip-detail">${esc(f.region)} · ${esc(f.language)} · ${esc(formatCount(f.codeLines))} SLOC${esc(cycleTag)}</div>` +
+    `<div class="tip-detail">${f.inDegree} in · ${f.outDegree} out · blast radius ${f.blastRadius} · reach ${f.downstreamReach}</div>`
   );
 }

@@ -101,7 +101,7 @@ export function createCodeAnalysisVizBridge(mb) {
       host.textContent = "";
 
       const header = doc.createElement("div");
-      header.className = "ca-section-head";
+      header.className = "section-heading-row ca-section-head";
       const heading = doc.createElement("h2");
       heading.className = "section-heading";
       heading.textContent = "Visualizations";

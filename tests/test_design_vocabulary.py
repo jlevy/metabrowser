@@ -2438,6 +2438,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/activity-view.js": (
         '"section-disclosure-trigger disclosure-toggle folder-activity-sub-disclosure"',
     ),
+    "code_analysis/code-analysis-view.js": ('"section-disclosure-trigger disclosure-toggle"',),
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',

@@ -97,8 +97,11 @@ def test_code_analysis_paints_plates_themes_retention_and_symbol_jump_in_chrome(
     # 1. Zero lazy Code tab assets fetched on plain Overview load.
     assert measured["eagerLoaded"] == [], measured["eagerLoaded"]
 
-    # 2. Default ignored=exclude, 4 KPIs, 6 breakdown sections, DPR-2 Terrain canvas painted.
-    assert measured["tabMeta"]["excludeChecked"] is True
+    # 2. Simplified Show ignored checkbox (unchecked by default), no size/time choosers,
+    #    full-width section heading rules, 4 KPIs, 6 breakdown sections, DPR-2 Terrain painted.
+    assert measured["tabMeta"]["showIgnoredPresent"] is True
+    assert measured["tabMeta"]["showIgnoredChecked"] is False
+    assert measured["tabMeta"]["droppedChoosersCount"] == 0
     assert measured["tabMeta"]["kpis"] == 4
     assert measured["tabMeta"]["sections"] == [
         "code",
@@ -108,6 +111,15 @@ def test_code_analysis_paints_plates_themes_retention_and_symbol_jump_in_chrome(
         "files",
         "ages",
     ]
+    root_width = measured["tabMeta"]["rootWidth"]
+    assert root_width > 400
+    assert len(measured["tabMeta"]["headingRows"]) == 3
+    for row in measured["tabMeta"]["headingRows"]:
+        assert row["borderBottomWidth"] == "1px", row
+        assert abs(row["width"] - root_width) <= 2, (row, root_width)
+    for heading in measured["tabMeta"]["standaloneHeadings"]:
+        assert heading["borderBottomWidth"] == "1px", heading
+        assert abs(heading["width"] - root_width) <= 2, (heading, root_width)
     assert measured["terrainLight"]["plateId"] == "terrain"
     assert measured["terrainLight"]["dpr"] == 2
     assert measured["terrainLight"]["backingWidth"] > 400

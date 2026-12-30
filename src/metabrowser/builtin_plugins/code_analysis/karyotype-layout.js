@@ -529,18 +529,18 @@ function paintMicroLocusStrip(ctx, L, file, blocks, hoveredSym, pal) {
   ctx.fillRect(st.x, st.y, 3, st.h);
 
   ctx.fillStyle = pal.text;
-  ctx.font = `600 10px ${pal.fontSans}`;
+  ctx.font = `600 11px ${pal.fontSans}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText(`MICRO-LOCUS · ${file.path}`, st.x + 10, st.y + 6);
+  ctx.fillText(`MICRO-LOCUS · ${file.path}`, st.x + 10, st.y + 5);
 
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `500 9.5px ${pal.fontSans}`;
+  ctx.font = `500 10.5px ${pal.fontSans}`;
   ctx.textAlign = "right";
   ctx.fillText(
     `L1..L${maxLine} · ${formatCount(file.codeLines)} SLOC · ${blocks.length} sym · ${file.inDegree} in · ${file.outDegree} out`,
     st.x + st.w - 10,
-    st.y + 6,
+    st.y + 5,
   );
 
   ctx.fillStyle = pal.borderSubtle;
@@ -566,19 +566,19 @@ function paintMicroLocusStrip(ctx, L, file, blocks, hoveredSym, pal) {
       ctx.globalAlpha = 1;
       ctx.fillStyle = col;
       ctx.fillRect(b.x, b.y, b.w, 2.5);
-      if (b.w >= 30) {
+      if (b.w >= 34) {
         ctx.beginPath();
         ctx.rect(b.x + 3, b.y + 3, Math.max(1, b.w - 6), Math.max(1, b.h - 5));
         ctx.clip();
         ctx.fillStyle = pal.text;
-        ctx.font = `${isHov ? 600 : 500} 9.5px ${pal.fontSans}`;
+        ctx.font = `${isHov ? 600 : 500} 11px ${pal.fontSans}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         ctx.fillText(b.symbol.name, b.x + 4, b.y + 6);
         if (b.h >= 34) {
           ctx.fillStyle = pal.textMuted;
-          ctx.font = `400 8.5px ${pal.fontSans}`;
-          ctx.fillText(`L${b.symbol.startLine} · ${b.symbol.kind}`, b.x + 4, b.y + 20);
+          ctx.font = `400 10px ${pal.fontSans}`;
+          ctx.fillText(`L${b.symbol.startLine} · ${b.symbol.kind}`, b.x + 4, b.y + 21);
         }
       }
       ctx.restore();
@@ -600,7 +600,7 @@ function paintMicroLocusStrip(ctx, L, file, blocks, hoveredSym, pal) {
     ctx.lineWidth = 0.8;
     ctx.strokeRect(innerX + 0.5, bodyY + 4.5, innerW - 1, bodyH - 9);
     ctx.fillStyle = pal.textMuted;
-    ctx.font = `500 10px ${pal.fontSans}`;
+    ctx.font = `500 11px ${pal.fontSans}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(
@@ -611,11 +611,11 @@ function paintMicroLocusStrip(ctx, L, file, blocks, hoveredSym, pal) {
   }
 
   // Bottom line-number ruler (0 / 25 / 50 / 75 / 100%).
-  const rulerY = st.y + st.h - 13;
+  const rulerY = st.y + st.h - 14;
   ctx.fillStyle = pal.borderSubtle;
   ctx.fillRect(innerX, rulerY, innerW, 1);
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `500 8.5px ${pal.fontSans}`;
+  ctx.font = `500 10px ${pal.fontSans}`;
   ctx.textBaseline = "top";
   for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
     const tx = innerX + frac * innerW;
@@ -656,29 +656,29 @@ export function paintKaryotypeBase(ctx, L, pal) {
 
   // Header caption & 5-code Symbol-DNA legend.
   ctx.fillStyle = pal.textMuted;
-  ctx.font = `600 9.5px ${pal.fontSans}`;
+  ctx.font = `600 11px ${pal.fontSans}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.fillText(
     `CODEBASE KARYOTYPE · ${L.tracks.length} TRACKS · ${L.bands.length} FILE LOCI`,
     10,
-    7,
+    6,
   );
 
   let lx = L.w - 10;
   for (let i = DNA_LEGEND.length - 1; i >= 0; i -= 1) {
     const item = DNA_LEGEND[i];
-    const tw = item.label.length * 5.8 + 16;
+    const tw = item.label.length * 6.5 + 18;
     lx -= tw;
     if (lx < L.w * 0.45) {
       break;
     }
     ctx.fillStyle = dnaColor(item.code);
-    ctx.fillRect(lx, 8.5, 7, 7);
+    ctx.fillRect(lx, 8, 8, 8);
     ctx.fillStyle = pal.textMuted;
-    ctx.font = `500 9px ${pal.fontSans}`;
+    ctx.font = `500 10.5px ${pal.fontSans}`;
     ctx.textAlign = "left";
-    ctx.fillText(item.label, lx + 10, 7);
+    ctx.fillText(item.label, lx + 11, 6);
   }
 
   // Subdirectory chromosome tracks.
@@ -691,14 +691,14 @@ export function paintKaryotypeBase(ctx, L, pal) {
     ctx.rect(16, t.bandY, t.labelW - 8, t.bandH + 4);
     ctx.clip();
     ctx.fillStyle = pal.text;
-    ctx.font = `600 9.5px ${pal.fontSans}`;
+    ctx.font = `600 11px ${pal.fontSans}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText(t.label, 16, t.bandY + 1);
-    if (t.bandH >= 20) {
+    if (t.bandH >= 24) {
       ctx.fillStyle = pal.textMuted;
-      ctx.font = `400 8.5px ${pal.fontSans}`;
-      ctx.fillText(`${t.fileCount}f · ${formatCount(t.loc)} SLOC`, 16, t.bandY + 13);
+      ctx.font = `400 10px ${pal.fontSans}`;
+      ctx.fillText(`${t.fileCount}f · ${formatCount(t.loc)} SLOC`, 16, t.bandY + 14);
     }
     ctx.restore();
 
@@ -772,19 +772,19 @@ export function paintKaryotypeBase(ctx, L, pal) {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(b.x + b.w - 0.8, b.y, 0.8, b.h);
 
-      if (b.w >= 48 && b.h >= 16) {
+      if (b.w >= 54 && b.h >= 18) {
         ctx.fillStyle = pal.surface;
-        ctx.globalAlpha = 0.86;
-        ctx.fillRect(b.x + 1, b.y + b.h - 12, b.w - 2, 11);
+        ctx.globalAlpha = 0.88;
+        ctx.fillRect(b.x + 1, b.y + b.h - 14, b.w - 2, 13);
         ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.rect(b.x + 2, b.y + b.h - 12, b.w - 4, 11);
+        ctx.rect(b.x + 2, b.y + b.h - 14, b.w - 4, 13);
         ctx.clip();
         ctx.fillStyle = pal.text;
-        ctx.font = `500 8.5px ${pal.fontSans}`;
+        ctx.font = `500 10px ${pal.fontSans}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.fillText(b.file.name, b.x + 3, b.y + b.h - 11);
+        ctx.fillText(b.file.name, b.x + 3, b.y + b.h - 13);
       }
       ctx.restore();
     }
@@ -945,14 +945,14 @@ export function karyotypeTooltipHtml(hit, esc) {
     const s = hit.symbol;
     const span = s.endLine > s.startLine ? `L${s.startLine}–L${s.endLine}` : `L${s.startLine}`;
     return (
-      `<div><strong>${esc(s.name)}</strong> (${esc(s.kind)})</div>` +
-      `<div>${esc(hit.file.path)} · ${esc(span)} — click to open in Source</div>`
+      `<div class="tip-name">${esc(s.name)} (${esc(s.kind)})</div>` +
+      `<div class="tip-detail">${esc(hit.file.path)} · ${esc(span)} — click to open in Source</div>`
     );
   }
   const f = hit.file;
   return (
-    `<div><strong>${esc(f.path)}</strong></div>` +
-    `<div>${esc(f.fileType)} · ${esc(formatCount(f.codeLines))} SLOC · ${f.symbolCount} symbols</div>` +
-    `<div>${f.inDegree} in · ${f.outDegree} out</div>`
+    `<div class="tip-name">${esc(f.path)}</div>` +
+    `<div class="tip-detail">${esc(f.fileType)} · ${esc(formatCount(f.codeLines))} SLOC · ${f.symbolCount} symbols</div>` +
+    `<div class="tip-detail">${f.inDegree} in · ${f.outDegree} out</div>`
   );
 }

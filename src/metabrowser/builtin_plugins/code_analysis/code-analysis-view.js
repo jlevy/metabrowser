@@ -2,11 +2,13 @@
 //
 // Owns:
 // - on-demand stylesheet loading (`code-analysis.css`, zero eager folder bytes),
-// - control bar (`Exclude` default | `Include` | `Only`, `Allocated` | `Apparent`,
-//   `Changed` | `Modified`, refresh, and provenance readout),
+// - simplified control bar (`Show ignored` checkbox matching Files/Overview/Treemap,
+//   defaulting to excluded, plus calm provenance readout; refreshes via the shell's
+//   single navigation Refresh button and live `mb.onInventoryChange`),
 // - Band 1 KPI summary ribbon,
-// - Band 2 visualization host slot (plugged in by Stage 2.2 / 2.3),
-// - Band 3 complete sortable FDU breakdown tables with cross-filtering and click-to-open,
+// - Band 2 visualization host slot (`viz-stage.js`),
+// - Band 3 sortable `.data-grid` FDU breakdown tables with cross-filtering, shared
+//   `mb.ageLabel` freshness colors, clickable file links, and diagnostics disclosure,
 // - live `mb.onInventoryChange` debounced refresh with `suspend()` / `resume()` / `dispose()`.
 
 import {
@@ -26,11 +28,8 @@ import {
   formatCount,
   formatPercent,
   graphParams,
-  IGNORED_OPTIONS,
   normalizeFolderPath,
   reportParams,
-  SIZE_OPTIONS,
-  TIME_OPTIONS,
   withControl,
   withDirFilter,
   withLanguageFilter,
@@ -42,6 +41,8 @@ let stylesLoading = null;
 
 /** Debounce delay before re-querying fdu after an inventory change event. */
 const INVENTORY_REFRESH_DEBOUNCE_MS = 400;
+
+let diagnosticsIdSeq = 0;
 
 /**
  * Load `code-analysis.css` once on demand. Resolves even on error so the view still reads.
@@ -96,11 +97,7 @@ function el(doc, tag, attrs = {}, ...children) {
     if (child === null || child === undefined) {
       continue;
     }
-    if (typeof child === "string") {
-      node.append(child);
-    } else {
-      node.append(child);
-    }
+    node.append(child);
   }
   return node;
 }
@@ -192,6 +189,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let activeAbort = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let debounceTimer = null;
+  const diagBodyId = `ca-diagnostics-body-${++diagnosticsIdSeq}`;
+  const showIgnoredToggle = mb?.sourceKind?.() !== "git_revision";
 
   container.textContent = "";
   const root = el(doc, "div", { class: "ca-root" });
@@ -223,6 +222,74 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       return;
     }
     void mb.navigation.open({ path: servedPath });
+  }
+
+  /** @param {string} servedPath @param {string} label */
+  function pathLink(servedPath, label) {
+    const encoded = servedPath
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const link = el(doc, "a", {
+      class: "ca-path-link",
+      href: `/view/${encoded}`,
+      text: label,
+    });
+    link.addEventListener("click", (event) => {
+      const mouse = /** @type {MouseEvent} */ (event);
+      if (
+        mouse.defaultPrevented ||
+        (mouse.button !== undefined && mouse.button !== 0) ||
+        mouse.metaKey ||
+        mouse.ctrlKey ||
+        mouse.shiftKey ||
+        mouse.altKey
+      ) {
+        return;
+      }
+      mouse.preventDefault();
+      openServedPath(servedPath);
+    });
+    return link;
+  }
+
+  /**
+   * Render a file or folder age through the single shared `mb.ageLabel` primitive so
+   * freshness inks and exact-timestamp tooltips match Files, Overview, and Activity.
+   *
+   * @param {string | null} timeAt
+   * @param {number | null} ageSeconds
+   */
+  function ageCell(timeAt, ageSeconds) {
+    const td = el(doc, "td", { class: "data-num" });
+    /** @type {number | null} */
+    let epochSeconds = null;
+    if (timeAt) {
+      const parsed = Date.parse(timeAt);
+      if (Number.isFinite(parsed)) {
+        epochSeconds = parsed / 1000;
+      }
+    }
+    if (epochSeconds === null && typeof ageSeconds === "number" && Number.isFinite(ageSeconds)) {
+      epochSeconds = Math.floor(Date.now() / 1000 - Math.max(0, ageSeconds));
+    }
+    if (epochSeconds !== null && typeof mb?.ageLabel === "function") {
+      const tip =
+        typeof mb?.formatTimestamp === "function"
+          ? mb.formatTimestamp(epochSeconds)
+          : (timeAt ?? undefined);
+      const node = mb.ageLabel(epochSeconds, {
+        style: "compact",
+        className: "ca-age",
+        tip: tip || undefined,
+      });
+      if (node?.textContent) {
+        td.append(node);
+        return td;
+      }
+    }
+    td.textContent = formatAgeSeconds(ageSeconds);
+    return td;
   }
 
   /** @type {ReturnType<CodeAnalysisVizBridge["mount"]> | null} */
@@ -270,23 +337,18 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   const unbindControls =
     mb?.filterControls && typeof mb.filterControls.bind === "function"
       ? mb.filterControls.bind(root, {
+          onToggle(key, checked) {
+            if (key === "ca-include-ignored") {
+              /** @type {import("./code-analysis-model.js").IgnoredMode} */
+              const nextIgnored = checked ? "include" : "exclude";
+              if (nextIgnored !== state.ignored) {
+                state = withControl(state, { ignored: nextIgnored });
+                void fetchData({ fresh: false });
+              }
+            }
+          },
           onChange(key, value) {
-            if (key === "ca-ignored" && value !== state.ignored) {
-              state = withControl(state, {
-                ignored: /** @type {import("./code-analysis-model.js").IgnoredMode} */ (value),
-              });
-              void fetchData({ fresh: false });
-            } else if (key === "ca-size" && value !== state.size) {
-              state = withControl(state, {
-                size: /** @type {import("./code-analysis-model.js").SizeMode} */ (value),
-              });
-              void fetchData({ fresh: false });
-            } else if (key === "ca-time" && value !== state.time) {
-              state = withControl(state, {
-                time: /** @type {import("./code-analysis-model.js").TimeMode} */ (value),
-              });
-              void fetchData({ fresh: false });
-            } else if (key === "ca-classification" && value !== state.classificationTab) {
+            if (key === "ca-classification" && value !== state.classificationTab) {
               state = withControl(state, {
                 classificationTab:
                   /** @type {import("./code-analysis-model.js").ClassificationTab} */ (value),
@@ -309,38 +371,33 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderControls() {
     controlBar.textContent = "";
-    controlBar.append(
-      renderChipGroup("ca-ignored", "Ignored files", IGNORED_OPTIONS, state.ignored),
-      renderChipGroup("ca-size", "Size basis", SIZE_OPTIONS, state.size),
-      renderChipGroup("ca-time", "Time clock", TIME_OPTIONS, state.time),
-    );
+    const fc = mb?.filterControls;
+    if (showIgnoredToggle && fc && typeof fc.checkHtml === "function") {
+      const checkSlot = el(doc, "span", { class: "ca-chip-slot" });
+      checkSlot.innerHTML = fc.checkHtml({
+        key: "ca-include-ignored",
+        label: "Show ignored",
+        checked: state.ignored === "include",
+      });
+      controlBar.append(checkSlot);
+    }
 
-    const metaWrap = el(doc, "div", { class: "ca-controls-right" });
     if (report) {
       const diag = buildDiagnosticsModel(report, graph);
-      const sourceText =
-        diag.source === "warm_revalidate" ? "reused" : diag.source.replace(/_/g, " ");
+      const metaWrap = el(doc, "div", { class: "ca-controls-right" });
       metaWrap.append(
         el(doc, "span", {
           class: "ca-provenance",
-          text: `${diag.generator} · ${sourceText}${diag.complete ? "" : " · partial"}`,
+          text: `${diag.generator}${diag.complete ? "" : " · partial"}`,
         }),
       );
+      controlBar.append(metaWrap);
     }
-    const refreshBtn = el(doc, "button", {
-      type: "button",
-      class: "btn ca-refresh-btn",
-      text: "Refresh",
-    });
-    refreshBtn.addEventListener("click", () => {
-      void fetchData({ fresh: true });
-    });
-    metaWrap.append(refreshBtn);
-    controlBar.append(metaWrap);
   }
 
   /**
-   * Build a sortable table header button.
+   * Build a sortable table header button with `--link` direction arrow matching
+   * `docs/design-system-icons.md` and `builtin_plugins/table/`.
    *
    * @param {string} tableId
    * @param {string} key
@@ -352,11 +409,18 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     const active = state.sortBy[tableId];
     const isSorted = active?.key === key;
     const arrow = isSorted ? (active.dir === "asc" ? " ↑" : " ↓") : "";
-    const btn = el(doc, "button", {
-      type: "button",
-      class: isSorted ? "ca-sort-btn is-sorted" : "ca-sort-btn",
-      text: `${label}${arrow}`,
-    });
+    const btn = el(
+      doc,
+      "button",
+      {
+        type: "button",
+        class: isSorted ? "ca-sort-btn is-sorted" : "ca-sort-btn",
+      },
+      label,
+      arrow
+        ? el(doc, "span", { class: "ca-sort-arrow", "aria-hidden": "true", text: arrow })
+        : null,
+    );
     btn.addEventListener("click", () => {
       state = withTableSort(state, tableId, key, defaultDir);
       renderTables();
@@ -365,7 +429,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       doc,
       "th",
       {
-        class: numeric ? "ca-num" : undefined,
+        scope: "col",
+        class: numeric ? "data-num" : undefined,
         "aria-sort": isSorted ? (active.dir === "asc" ? "ascending" : "descending") : "none",
       },
       btn,
@@ -385,6 +450,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     );
   }
 
+  /** @param {HTMLElement} table */
+  function wrapTable(table) {
+    return el(doc, "div", { class: "ca-table-wrap" }, table);
+  }
+
   function renderFilterStrip() {
     filterStrip.textContent = "";
     if (!state.filterLanguage && state.filterDir === null) {
@@ -392,12 +462,14 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       return;
     }
     filterStrip.hidden = false;
-    filterStrip.append(el(doc, "span", { class: "ca-filter-heading", text: "Filtered by:" }));
+    filterStrip.append(el(doc, "span", { class: "ca-filter-heading", text: "Filtered by" }));
     if (state.filterLanguage) {
       const chip = el(doc, "button", {
         type: "button",
         class: "chip ca-filter-chip",
-        text: `Language: ${state.filterLanguage} (clear)`,
+        "data-active": "true",
+        "aria-label": `Remove language filter: ${state.filterLanguage}`,
+        text: `Language: ${state.filterLanguage}`,
       });
       chip.addEventListener("click", () => {
         state = withLanguageFilter(state, null);
@@ -410,7 +482,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       const chip = el(doc, "button", {
         type: "button",
         class: "chip ca-filter-chip",
-        text: `Folder: ${label} (clear)`,
+        "data-active": "true",
+        "aria-label": `Remove folder filter: ${label}`,
+        text: `Folder: ${label}`,
       });
       chip.addEventListener("click", () => {
         state = withDirFilter(state, null);
@@ -418,6 +492,16 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       });
       filterStrip.append(chip);
     }
+    const clearBtn = el(doc, "button", {
+      type: "button",
+      class: "chip-clear",
+      text: "Clear",
+    });
+    clearBtn.addEventListener("click", () => {
+      state = withControl(state, { filterLanguage: null, filterDir: null });
+      renderBody();
+    });
+    filterStrip.append(clearBtn);
   }
 
   function renderKpis() {
@@ -426,17 +510,32 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       return;
     }
     for (const card of buildKpiCards(report, graph, state)) {
+      const detailNode = el(doc, "div", { class: "ca-kpi-detail" });
+      if (card.warningText && card.detail.includes(card.warningText)) {
+        const idx = card.detail.indexOf(card.warningText);
+        const before = card.detail.slice(0, idx);
+        const after = card.detail.slice(idx + card.warningText.length);
+        if (before) {
+          detailNode.append(before);
+        }
+        detailNode.append(el(doc, "span", { class: "ca-kpi-warning", text: card.warningText }));
+        if (after) {
+          detailNode.append(after);
+        }
+      } else {
+        detailNode.textContent = card.detail;
+      }
       kpiRegion.append(
         el(
           doc,
           "div",
           {
-            class: card.tone === "warning" ? "ca-kpi-card is-warning" : "ca-kpi-card",
+            class: "ca-kpi-card",
             "data-kpi": card.id,
           },
           el(doc, "div", { class: "ca-kpi-label", text: card.label }),
           el(doc, "div", { class: "ca-kpi-value", text: card.value }),
-          el(doc, "div", { class: "ca-kpi-detail", text: card.detail }),
+          detailNode,
         ),
       );
     }
@@ -461,7 +560,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         el(doc, "p", { class: "ca-empty", text: "No analyzed source files in this selection." }),
       );
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -488,7 +587,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           "button",
           {
             type: "button",
-            class: active ? "ca-link-btn is-selected" : "ca-link-btn",
+            class: active ? "ca-lang-btn is-selected" : "ca-lang-btn",
             "data-selected": active ? "true" : undefined,
           },
           swatchLabel(row.language, row.language),
@@ -497,7 +596,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           state = withLanguageFilter(state, row.language);
           renderBody();
         });
-        const shareBar = el(doc, "span", { class: "ca-inline-bar" });
+        const shareBar = el(doc, "span", { class: "ca-inline-bar", "aria-hidden": "true" });
         const fill = el(doc, "span", { class: "ca-inline-bar-fill" });
         fill.style.width = `${Math.max(0, Math.min(100, row.share * 100)).toFixed(1)}%`;
         fill.style.backgroundColor = swatchColor(mb, row.language, doc);
@@ -509,14 +608,14 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "tr",
             { class: active ? "is-selected" : undefined },
             el(doc, "td", {}, langBtn),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.sourceFiles) }),
-            el(doc, "td", { class: "ca-num ca-strong", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.commentLines) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.blankLines) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.sourceFiles) }),
+            el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.codeLines) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.commentLines) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.blankLines) }),
             el(
               doc,
               "td",
-              { class: "ca-num ca-share-cell" },
+              { class: "data-num ca-share-cell" },
               shareBar,
               el(doc, "span", { text: formatPercent(row.share) }),
             ),
@@ -529,15 +628,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           "tr",
           { class: "ca-total-row" },
           el(doc, "td", { text: "Total" }),
-          el(doc, "td", { class: "ca-num", text: formatCount(codeModel.total.sourceFiles) }),
-          el(doc, "td", { class: "ca-num", text: formatCount(codeModel.total.codeLines) }),
-          el(doc, "td", { class: "ca-num", text: formatCount(codeModel.total.commentLines) }),
-          el(doc, "td", { class: "ca-num", text: formatCount(codeModel.total.blankLines) }),
-          el(doc, "td", { class: "ca-num", text: "100.0%" }),
+          el(doc, "td", { class: "data-num", text: formatCount(codeModel.total.sourceFiles) }),
+          el(doc, "td", { class: "data-num", text: formatCount(codeModel.total.codeLines) }),
+          el(doc, "td", { class: "data-num", text: formatCount(codeModel.total.commentLines) }),
+          el(doc, "td", { class: "data-num", text: formatCount(codeModel.total.blankLines) }),
+          el(doc, "td", { class: "data-num", text: "100.0%" }),
         ),
       );
       table.append(tbody);
-      codeSection.append(table);
+      codeSection.append(wrapTable(table));
     }
     tablesRegion.append(codeSection);
 
@@ -554,7 +653,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         el(doc, "p", { class: "ca-empty", text: "No prose documents in this selection." }),
       );
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -581,21 +680,21 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "tr",
             {},
             el(doc, "td", {}, swatchLabel(row.id, row.id)),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "ca-num ca-strong", text: formatCount(row.words) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.paragraphs) }),
-            el(doc, "td", { class: "ca-num", text: row.pages.toFixed(1) }),
-            el(doc, "td", { class: "ca-num", text: formatBytes(row.size) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+            el(doc, "td", { class: "data-num ca-strong", text: formatCount(row.words) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.paragraphs) }),
+            el(doc, "td", { class: "data-num", text: row.pages.toFixed(1) }),
+            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
           ),
         );
       }
       table.append(tbody);
-      docsSection.append(table);
+      docsSection.append(wrapTable(table));
     }
     tablesRegion.append(docsSection);
 
     // 3. Directory Tree & Type-Mix (`tree` view)
-    const treeRows = buildTreeRows(report, state);
+    const treeRows = buildTreeRows(report);
     const treeSection = el(
       doc,
       "section",
@@ -607,7 +706,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         el(doc, "p", { class: "ca-empty", text: "No directories in this selection." }),
       );
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -617,29 +716,21 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             doc,
             "tr",
             {},
-            el(doc, "th", { text: "Folder" }),
-            el(doc, "th", { class: "ca-num", text: "Files" }),
-            el(doc, "th", { class: "ca-num", text: "Size" }),
-            el(doc, "th", { class: "ca-num", text: "Code" }),
-            el(doc, "th", { class: "ca-num", text: "Age" }),
-            el(doc, "th", { text: "Type Mix" }),
+            el(doc, "th", { scope: "col", text: "Folder" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Files" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Size" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Code" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Age" }),
+            el(doc, "th", { scope: "col", text: "Type Mix" }),
           ),
         ),
       );
       const tbody = el(doc, "tbody");
       for (const row of treeRows) {
         const nameCell = el(doc, "td");
-        nameCell.style.paddingInlineStart = `${row.depth * 16 + 8}px`;
+        nameCell.style.paddingInlineStart = `${row.depth * 16 + 10}px`;
         if (row.path) {
-          const openBtn = el(doc, "button", {
-            type: "button",
-            class: "ca-link-btn",
-            text: row.kind === "dir" ? `${row.name}/` : row.name,
-          });
-          openBtn.addEventListener("click", () => {
-            openServedPath(row.servedPath);
-          });
-          nameCell.append(openBtn);
+          nameCell.append(pathLink(row.servedPath, row.kind === "dir" ? `${row.name}/` : row.name));
         } else {
           nameCell.append(el(doc, "span", { class: "ca-strong", text: "." }));
         }
@@ -648,7 +739,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         for (const seg of row.typeMix) {
           const part = el(doc, "span", {
             class: "ca-mix-seg",
-            title: `${seg.fileType}: ${formatCount(seg.files)} files (${formatPercent(seg.share)})`,
+            "data-tip-text": `${seg.fileType}: ${formatCount(seg.files)} files (${formatPercent(seg.share)})`,
           });
           part.style.width = `${Math.max(2, seg.share * 100).toFixed(1)}%`;
           part.style.backgroundColor = swatchColor(mb, seg.fileType, doc);
@@ -661,16 +752,16 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "tr",
             {},
             nameCell,
-            el(doc, "td", { class: "ca-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "ca-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "ca-num", text: formatAgeSeconds(row.ageSeconds) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+            ageCell(row.timeAt, row.ageSeconds),
             el(doc, "td", {}, mixBar),
           ),
         );
       }
       table.append(tbody);
-      treeSection.append(table);
+      treeSection.append(wrapTable(table));
     }
     tablesRegion.append(treeSection);
 
@@ -679,7 +770,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     const clsHeader = el(
       doc,
       "div",
-      { class: "ca-section-head" },
+      { class: "section-heading-row ca-section-head" },
       el(doc, "h2", { class: "section-heading", text: "Classification" }),
       renderChipGroup(
         "ca-classification",
@@ -699,7 +790,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         el(doc, "p", { class: "ca-empty", text: "No classified files in this selection." }),
       );
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -725,15 +816,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "tr",
             {},
             el(doc, "td", {}, swatchLabel(row.id, row.label)),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "ca-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "ca-num", text: formatPercent(row.share) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+            el(doc, "td", { class: "data-num", text: formatPercent(row.share) }),
           ),
         );
       }
       table.append(tbody);
-      clsSection.append(table);
+      clsSection.append(wrapTable(table));
     }
     tablesRegion.append(clsSection);
 
@@ -742,7 +833,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     const filesHeader = el(
       doc,
       "div",
-      { class: "ca-section-head" },
+      { class: "section-heading-row ca-section-head" },
       el(doc, "h2", { class: "section-heading", text: "Largest & Recent Files" }),
       renderChipGroup("ca-files", "Ranked file list", FILES_TABS, state.filesTab),
     );
@@ -757,7 +848,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         el(doc, "p", { class: "ca-empty", text: "No files match the current filter." }),
       );
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -777,34 +868,26 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       );
       const tbody = el(doc, "tbody");
       for (const row of rankedModel.rows) {
-        const openBtn = el(doc, "button", {
-          type: "button",
-          class: "ca-link-btn",
-          text: row.path,
-        });
-        openBtn.addEventListener("click", () => {
-          openServedPath(row.servedPath);
-        });
         tbody.append(
           el(
             doc,
             "tr",
             {},
-            el(doc, "td", {}, openBtn),
+            el(doc, "td", {}, pathLink(row.servedPath, row.path)),
             el(doc, "td", {}, swatchLabel(row.fileType, row.fileType)),
-            el(doc, "td", { class: "ca-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.codeLines) }),
-            el(doc, "td", { class: "ca-num", text: formatAgeSeconds(row.ageSeconds) }),
+            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.codeLines) }),
+            ageCell(row.timeAt, row.ageSeconds),
           ),
         );
       }
       table.append(tbody);
-      filesSection.append(table);
+      filesSection.append(wrapTable(table));
     }
     tablesRegion.append(filesSection);
 
     // 6. Age Distribution (`ages` view)
-    const ageRows = buildAgeBandRows(report, state);
+    const ageRows = buildAgeBandRows(report);
     const agesSection = el(
       doc,
       "section",
@@ -814,7 +897,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     if (!ageRows.length) {
       agesSection.append(el(doc, "p", { class: "ca-empty", text: "No file age bands reported." }));
     } else {
-      const table = el(doc, "table", { class: "ca-table" });
+      const table = el(doc, "table", { class: "data-grid ca-table" });
       table.append(
         el(
           doc,
@@ -824,11 +907,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             doc,
             "tr",
             {},
-            el(doc, "th", { text: "Band" }),
-            el(doc, "th", { class: "ca-num", text: "Files" }),
-            el(doc, "th", { class: "ca-num", text: "Size" }),
-            el(doc, "th", { class: "ca-num", text: "Share" }),
-            el(doc, "th", { class: "ca-num", text: "Cumulative" }),
+            el(doc, "th", { scope: "col", text: "Band" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Files" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Size" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Share" }),
+            el(doc, "th", { scope: "col", class: "data-num", text: "Cumulative" }),
           ),
         ),
       );
@@ -840,32 +923,48 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
             "tr",
             {},
             el(doc, "td", { text: row.band }),
-            el(doc, "td", { class: "ca-num", text: formatCount(row.files) }),
-            el(doc, "td", { class: "ca-num", text: formatBytes(row.size) }),
-            el(doc, "td", { class: "ca-num", text: formatPercent(row.share) }),
-            el(doc, "td", { class: "ca-num", text: formatPercent(row.cumulativeShare) }),
+            el(doc, "td", { class: "data-num", text: formatCount(row.files) }),
+            el(doc, "td", { class: "data-num", text: formatBytes(row.size) }),
+            el(doc, "td", { class: "data-num", text: formatPercent(row.share) }),
+            el(doc, "td", { class: "data-num", text: formatPercent(row.cumulativeShare) }),
           ),
         );
       }
       table.append(tbody);
-      agesSection.append(table);
+      agesSection.append(wrapTable(table));
     }
     tablesRegion.append(agesSection);
 
-    // 7. Coverage & Diagnostics disclosure
+    // 7. Coverage & Diagnostics collapsible section (shared .section-heading +
+    //    .section-disclosure-trigger, matching Overview and Pulse disclosures).
     const diag = buildDiagnosticsModel(report, graph);
-    const details = el(doc, "details", {
-      class: "ca-diagnostics",
-      open: state.diagnosticsOpen ? true : undefined,
+    const diagSection = el(doc, "section", {
+      class: state.diagnosticsOpen
+        ? "ca-section ca-diagnostics"
+        : "ca-section ca-diagnostics ca-diagnostics-collapsed",
     });
-    const summary = el(doc, "summary", {
-      class: "ca-diagnostics-summary",
-      text: `Coverage & Diagnostics (${diag.complete ? "complete" : "partial"} · ${formatCount(diag.ignoreFilesApplied)} .gitignore files)`,
+    const diagToggle = el(doc, "button", {
+      type: "button",
+      class: "section-disclosure-trigger disclosure-toggle",
+      "aria-expanded": state.diagnosticsOpen ? "true" : "false",
+      "aria-controls": diagBodyId,
+      text: "Coverage & Diagnostics",
     });
-    details.addEventListener("toggle", () => {
-      state = withControl(state, {
-        diagnosticsOpen: Boolean(/** @type {HTMLDetailsElement} */ (details).open),
-      });
+    const diagMeta = el(doc, "span", {
+      class: "ca-diagnostics-meta",
+      text: `${diag.complete ? "complete" : "partial"} · ${formatCount(diag.ignoreFilesApplied)} .gitignore ${diag.ignoreFilesApplied === 1 ? "file" : "files"}`,
+    });
+    const diagHeading = el(
+      doc,
+      "h2",
+      { class: "section-heading ca-diagnostics-heading" },
+      diagToggle,
+      diagMeta,
+    );
+    const diagBody = el(doc, "div", {
+      id: diagBodyId,
+      class: "ca-diagnostics-body",
+      hidden: !state.diagnosticsOpen,
     });
     const dl = el(doc, "dl", { class: "ca-diag-list" });
     /** @param {string} term @param {string} desc */
@@ -893,35 +992,54 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     for (const note of diag.graphNotes) {
       addDiag("Note", note);
     }
-    details.append(summary, dl);
-    tablesRegion.append(details);
+    diagBody.append(dl);
+    diagToggle.addEventListener("click", () => {
+      const nextOpen = !state.diagnosticsOpen;
+      state = withControl(state, { diagnosticsOpen: nextOpen });
+      diagToggle.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      diagBody.hidden = !nextOpen;
+      diagSection.classList.toggle("ca-diagnostics-collapsed", !nextOpen);
+    });
+    diagSection.append(diagHeading, diagBody);
+    tablesRegion.append(diagSection);
   }
 
   function renderStatus() {
     statusRegion.textContent = "";
     if (loading && !report) {
       if (typeof mb?.createLoadingProgress === "function") {
-        statusRegion.append(mb.createLoadingProgress("missing", "Running Code Analysis…", doc));
-      } else {
-        statusRegion.append(
-          el(doc, "div", { class: "ca-empty", role: "status", text: "Running Code Analysis…" }),
-        );
+        statusRegion.append(mb.createLoadingProgress("missing", "Loading code analysis", doc));
       }
       return;
     }
     if (loadError) {
-      const notice = el(
+      const copyWrap = el(
         doc,
         "div",
-        { class: "notice", "data-severity": "warning", role: "status" },
+        { class: "ca-notice-copy" },
         el(doc, "p", { text: loadError }),
       );
       if (loadRemedy) {
         const remedyText = loadRemedy.command
           ? `${loadRemedy.text} Run: ${loadRemedy.command}`
           : loadRemedy.text;
-        notice.append(el(doc, "p", { class: "ca-remedy", text: remedyText }));
+        copyWrap.append(el(doc, "p", { class: "ca-remedy", text: remedyText }));
       }
+      const retryBtn = el(doc, "button", {
+        type: "button",
+        class: "btn",
+        text: "Retry",
+      });
+      retryBtn.addEventListener("click", () => {
+        void fetchData({ fresh: true });
+      });
+      const notice = el(
+        doc,
+        "div",
+        { class: "notice ca-notice", "data-severity": "error", role: "alert" },
+        copyWrap,
+        retryBtn,
+      );
       statusRegion.append(notice);
     }
   }

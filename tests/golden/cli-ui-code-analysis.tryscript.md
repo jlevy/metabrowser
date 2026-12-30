@@ -32,12 +32,12 @@ $ node tests/dom/code-analysis-view-session.js
     {
       "id": "files",
       "value": "7 files",
-      "detail": "28.0 KB (allocated) · 1 dirs · gitignored excluded"
+      "detail": "6.2 KB · 1 dir · gitignored excluded"
     },
     {
       "id": "docs",
       "value": "125 words",
-      "detail": "0.5 pages · 1 doc files"
+      "detail": "0.5 pages · 1 doc file"
     },
     {
       "id": "graph",
@@ -69,7 +69,7 @@ $ node tests/dom/code-analysis-view-session.js
     ".js"
   ],
   "filter_chip": [
-    "Language: javascript (clear)"
+    "Language: javascript"
   ],
   "filtered_files_count": 0,
   "opened_targets": [
