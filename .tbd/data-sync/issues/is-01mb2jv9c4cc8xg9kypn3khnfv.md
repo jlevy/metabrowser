@@ -3,9 +3,9 @@ type: is
 id: is-01mb2jv9c4cc8xg9kypn3khnfv
 title: FDU-backed Code tab plugin and folder tab seams
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-12-29-fdu-code-analysis-extension.md
 delegate: antigravity-c7a72ff5@spud10.local
 labels: []
@@ -24,9 +24,14 @@ child_order_hints:
   - is-01mb3smp7k89k5ht7w7wjdh90h
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-30T04:20:32.771Z
-updated_at: 2026-12-30T19:10:35.338Z
+updated_at: 2026-12-30T19:47:38.829Z
 started_at: 2026-12-30T15:40:45.941Z
+closed_at: 2026-12-30T19:47:38.829Z
+close_reason: "Completed Phase 1 (stack #1326, PRs #1323-#1325, merged 31208f5) and Phase 2 (stack #1330, PRs #1327-#1329, merged 0eae095); post-MVP Folder Overview mini-section remains tracked in deferred bead mb-1szj."
+resolution: null
+duplicate_of: null
 ---
 Build the zero-dependency built-in code_analysis plugin backed by external fdu >= 0.8.0 CLI (fdu.report/14 metrics + fdu.graph/1 code-structure graphs) as a dedicated Code folder tab (ignored=exclude default) with three vizz-inspired visualizations and five general folder-tab SDK / macOS ToolPaths seam upgrades per docs/project/specs/active/plan-2026-12-29-fdu-code-analysis-extension.md. Overview mini-section deferred post-MVP; decoupled from mb-14ro and linked to upstream jlevy/fdu#516.
 

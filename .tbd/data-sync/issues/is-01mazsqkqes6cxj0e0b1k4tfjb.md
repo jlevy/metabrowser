@@ -5,7 +5,7 @@ title: Configurable .fontset.yml fontsets, uniform local font cache (6 curated f
 kind: feature
 status: closed
 priority: 2
-version: 21
+version: 22
 spec_path: docs/project/specs/active/plan-2026-12-28-font-themes-and-cache.md
 refs:
   - kind: pr
@@ -38,11 +38,12 @@ child_order_hints:
   - is-01mb1xrfe0xstz61hx0g9wt6fn
   - is-01mb1xrh9fphvd7rnqfanq5h2m
   - is-01mb1y1thrp90ss4nh112nej9m
+  - is-01mb463cxshsjn9g4me3c538vz
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T02:23:09.036Z
-updated_at: 2026-12-30T00:09:43.045Z
+updated_at: 2026-12-30T19:16:15.927Z
 started_at: 2026-12-29T03:41:58.351Z
 closed_at: 2026-12-30T00:09:43.045Z
 close_reason: "Merged stack #1285 (PRs #1283, #1284, #1286, #1287, #1294) into main at c3c8660 with Public as default fontset"
