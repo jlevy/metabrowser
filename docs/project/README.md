@@ -101,6 +101,15 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Standalone table platform and SoftSchema layering overhaul](specs/active/plan-2026-12-30-table-and-softschema-overhaul.md):
+  bottom-to-top audit and four-phase plan separating Metabrowser’s standalone tabular
+  platform (`table`, `delimited`, `structured`, new `jsonl`, `sqlite`, `fsqlite`) from
+  the optional `softschema` layer on top—fixing verified table-engine, live-refresh, and
+  UI bugs, adding JSONL and envelope-wrapped YAML/JSON record-list tables, fixing
+  false-positive and false-negative SoftSchema folder offers (plain `schemas/`,
+  `x-softschema`, descendant cache pollution, gitignored trees, sharded directories),
+  improving schema projection and cross-table references, and delivering durable staged
+  indexing and bounded continuous-scroll paging
 - [FDU-backed code analysis plugin and folder tab seams](specs/active/plan-2026-12-29-fdu-code-analysis-extension.md):
   zero-dependency built-in `code_analysis` plugin shelling out to `fdu >= 0.8.0` for a
   **Code** folder tab (`ignored=exclude` default) with full CLI metrics
