@@ -119,7 +119,10 @@ via a single shared `activePreviewRoot(pane)` helper:
    `.preview-pane[data-printable=...]` and
    `.preview-surface-host[data-surface-state="active"] [data-tab-content][data-active-view="true"][data-printable="true"]`.
 4. **Keyboard shortcuts (`static/shell-keymap.js`):** `committed()` reads
-   `Array.from(activePreviewRoot(pane)?.children ?? [])`.
+   `Array.from(activePreviewRoot(pane)?.children ?? [])`, and `MetabrowserSurfaceStore`
+   MUST invoke `shellKeymap?.syncPane()` on every `commit()` and `resume()` (and
+   `view-composition.js` on tab switch) so view-tab letter shortcuts (`D`/`S`,
+   `O`/`M`/`L`/`A`/`C`) and header `Up` always track the active surface.
 5. **Nav-collapse glide (`static/nav-collapse.js`):** `GLIDING_CONTENT` targets
    `#preview-pane > .preview-surface-host[data-surface-state="active"] > ...`.
 6. **Page labels and Back/Forward directional swipe (`static/page-labels.js`):**
@@ -136,11 +139,13 @@ via a single shared `activePreviewRoot(pane)` helper:
      `syncTruncationWarning`, `syncLoadMoreFooter`, and
      `MetabrowserSourceLineAnchors.refresh` to `activePreviewRoot(pane)` (never
      `document`, which would append chunks into an earlier suspended source file).
-   - `metabrowser:view-print-state` listener (`app.js`): pass `activePreviewRoot(pane)`
-     (not `#preview-pane`) to `setActiveView`, and update `view-composition.js` so
-     `setActiveView` mirrors `dataset.activeView`, `dataset.printable`, and
-     `dataset.printProfile` onto `#preview-pane` when the host is the active surface
-     host inside `#preview-pane`.
+   - `metabrowser:view-print-state` listener (`app.js`) and `view-composition.js`
+     `selectTab`: pass `activePreviewRoot(pane)` (not `#preview-pane`) to
+     `setActiveView`, replace `view-composition.js`’s `host.id === "preview-pane"` guard
+     with `isActivePreviewHost(host)` so view-tab switches update `entry.activeViewId`
+     and mirror `dataset.activeView`, `dataset.renderedPath`, `dataset.printable`, and
+     `dataset.printProfile` onto `#preview-pane` (and explicitly clear
+     `preview.dataset.renderedPath` when a non-file surface activates).
    - `beginPreviewNavigation` (`app.js`): inspect
      `activePreviewRoot(pane)?.firstElementChild` (not `preview.firstElementChild`,
      which hits the first suspended host) when checking for `.preview-empty` /
@@ -203,9 +208,10 @@ requests, 220 KB transferred), and cold folder-open assertions in
 - **Startup-script budget and test-harness lockstep:** Move `createFilePreviewStage` and
   preview-staging commit helpers out of eager `app.js` into on-demand
   `view-composition.js` / `surface-store.js` (net-negative eager startup bytes), and
-  update the internal shell test harnesses (`tests/dom/preview-pane-state-session.js`,
-  `tests/dom/view-tab-hold-session.js`, and `tests/test_browser_client_filestore.py`) in
-  lockstep in the same Layer 2 commit, per `AGENTS.md`.
+  update the internal shell test harnesses (`tests/dom/preview-pane-state-session.js`
+  including its `ASSET_BUNDLES` fixture, `tests/dom/view-tab-hold-session.js`, and
+  `tests/test_browser_client_filestore.py`) in lockstep in the same Layer 2 commit, per
+  `AGENTS.md`.
 
 ### 2. Surface Keys, Retention Opt-In, and Composite Weight Model
 
@@ -252,6 +258,11 @@ Each `SurfaceEntry` owns:
   - `themeEpoch: number`, `fontEpoch: number`
   - `headSha?: string | null`, `recordRevision?: string | null`,
     `historyGeneration?: number`
+  - `dependentPaths?: Set<string>` — repo-relative asset/transclusion paths collected
+    from `rendered.raw_versions` and wiki transclusions at commit time, so
+    `metabrowser:file-cache-cleared` with `detail.paths` marks every dependent Markdown
+    surface `{ revalidateFile: true, rerenderRequired: true }` even if `renderCaches`
+    already evicted that document under `MAX_RENDER_CACHE_BYTES`.
   - `revalidateFile: boolean` — `/api/file` must be conditionally checked with
     `If-None-Match`; a `304 Not Modified` may clear `revalidateFile` and resume the DOM
     host in place if `!rerenderRequired`.
@@ -291,14 +302,16 @@ unified ownership machine**, not two competing ones:
     `!stage.cancelled`. If stale or cancelled, it safely disposes `stage` and returns
     `null` (no-op). Otherwise it atomically suspends the prior `active` entry (or
     disposes it if `!prior.retainable`), flips `stage.host` to `active`, mirrors
-    `paneAttrs` onto `#preview-pane`, updates `tabPinned`, calls
+    `paneAttrs` (including setting or clearing `preview.dataset.renderedPath`) onto
+    `#preview-pane`, updates `tabPinned`, calls `shellKeymap?.syncPane()` and
     `pageLabels.surfaceActivated(entry.host)`, and enforces tier/eviction budgets.
   - `resume(key, { claim, ... })` verifies `previewPane.isCurrent(claim)`, cancels any
     pending stage, atomically suspends the prior `active` entry, activates `entry`,
     settles `previewPane` (`previewPane.settle(claim, "content")` and
-    `preview.dataset.previewOwner`), reconciles `themeEpoch`/`fontEpoch`/route context,
+    `preview.dataset.previewOwner`), mirrors `paneAttrs` (including setting or clearing
+    `preview.dataset.renderedPath`), reconciles `themeEpoch`/`fontEpoch`/route context,
     calls `entry.lifecycle.resume?.(ctx)`, restores scroll (unless suppressed by
-    `#fragment` or filter change), and notifies
+    `#fragment` or filter change), and calls `shellKeymap?.syncPane()` and
     `pageLabels.surfaceActivated(entry.host)`.
   - `suspendActive(reason?)` cancels any in-flight stage and suspends (or disposes if
     non-retainable) the current `active` entry; idempotent when `active() === null`.
@@ -401,21 +414,31 @@ all share **one** in-flow CSS primitive:
   `content-visibility: hidden`, demote suspended surfaces directly to Tier 2 on WebKit
   behind one clean capability check.
 
-#### 4.2 No Suspend-Time DOM `id` Rewriting; Mount-Unique Generated IDs Instead
+#### 4.2 Zero-Collision ID Isolation (Vendored KPress TOC, Mermaid SVG `<defs>`, and ARIA)
 
 Rewriting `[id]` attributes on suspend/resume invalidates style/layout across the
-subtree, risks desyncing `aria-labelledby`/`aria-describedby`/`aria-controls`/`for`, and
-still fails when SVG `<defs>`/`<marker>`/`<clipPath>`/`<linearGradient>` IDs collide
-across connected Mermaid diagrams.
+subtree and risks desyncing ARIA refs.
+At the same time, vendored KPress (`kpress/format/static/js/toc.js`) resolves headings
+via `document.getElementById(id)` with native `<a href="#slug">` links, and vendored
+Mermaid 12.3.0 emits unprefixed `<marker id="arrowhead">` / `url(#arrowhead)` inside SVG
+`<defs>`.
 
-Instead, solve ID isolation **by construction at creation time**:
-1. **Scope all anchor/fragment lookups** in the shell and plugins (`#heading`, `#L10`,
-   TOC links, footnote jumps) to `activePreviewRoot(pane)` (never
-   `document.getElementById` or `document.querySelector("#...")`).
-2. **Make plugin-generated SVG and ARIA IDs mount-unique** via a monotonic per-mount
-   prefix (especially Mermaid SVG `<defs>`/`url(#...)` IDs and generated diff/guide ARIA
-   IDs), so two connected Tier 1 hosts can never hijack each other’s SVG markers,
-   gradients, clip paths, or ARIA targets.
+Solve both cleanly **by construction**:
+1. **Default Tier 2 (detached) for surfaces holding document-global heading IDs or
+   vendored Mermaid SVG `<defs>`:** On `suspend()`, any surface containing KPress
+   rendered Markdown headings (`#slug`) or Mermaid SVGs (`markdown`, `mermaid`, and PR/
+   Stack/Issue surfaces holding rendered Markdown/Mermaid) demotes directly to Tier 2
+   (`host.remove()`). Detached re-attach preserves the entire parsed DOM tree (measured
+   at ~6–37 ms in earlier research vs ~250 ms full rebuild) while guaranteeing **zero**
+   `document.getElementById` collisions, **zero** Mermaid `url(#arrowhead)` collisions,
+   **zero** vendored-KPress monkey-patching, and **zero** offscreen
+   `IntersectionObserver` firing.
+   Non-colliding surfaces (Source, Folder views, Commits/Diffs, Pulls/Issues lists,
+   Tables, Structured Trees, Event Log) stay eligible for Tier 1
+   (`content-visibility: hidden`).
+2. **Scoped shell lookups and mount-unique plugin IDs:** Scope all shell/plugin fragment
+   lookups (`#L10`, diff anchors) to `activePreviewRoot(pane)`, and give any newly
+   generated diff/guide ARIA IDs a monotonic per-mount prefix.
 
 #### 4.3 Tier 2 Detachment Safety (Fixing `!isConnected` Pruners and Global Listeners)
 
@@ -447,6 +470,12 @@ existing codebase traps in Layer 2:
    - `markdown/print-indicator.js` (Layer 2): `suspend()` decrements
      `holdLightPrintTheme` refcount and `resume()` restores it, so a suspended Markdown
      doc never forces light print theme onto an unrelated dark-mode view.
+   - `markdown/inert-toc.js`, vendored `kpressInitToc`, and `markdown/diagrams.js`
+     (Layer 2): `suspend()` detaches TOC scroll listeners and `IntersectionObserver`s
+     and unsubscribes `diagrams.js`’s `subscribeTheme` redraw callback (so suspended
+     Markdown docs never fire TOC scroll-spy on unrelated pages or redraw Mermaid SVGs
+     offscreen on theme switches); `resume()` re-attaches TOC tracking and reconciles
+     Mermaid theme only when `themeEpoch` moved.
    - `markdown/link-enhancer.js` and `folder/{pulse,activity,contributors}-view.js`
      (Layer 2): guard `window` listeners (`metabrowser:navigation-fragment`,
      `metabrowser:pin-changed`, `data-theme`) so suspended hosts ignore global events
@@ -482,16 +511,18 @@ Inside `pull-page.js` and `stack-page.js` (built on Layer 3’s proven
     singleton `diffHandle` collisions and preserving `texts` / `drawnConversation`
     across switches).
   - `stack-page.js`: 3 independent slots (`guided`, `docs`, `changes`).
-- **Scoped `keepPlace` binary search:** Pass an `activeRoot()` getter to `keepPlace` so
-  `PLACE_BLOCKS` queries ONLY the active sub-tab slot’s host (never scanning suspended
-  sibling sub-tabs whose `top = 0` boxes would break binary-search monotonicity).
+- **Scoped `keepPlace` binary search:** Pass an `activeRoot()` getter to `keepPlace` in
+  both `pull-page.js` and `stack-page.js` so `PLACE_BLOCKS` queries ONLY the active
+  sub-tab slot’s host (never scanning suspended sibling sub-tabs whose `top = 0` boxes
+  would break binary-search monotonicity).
 - **Scoped sidebar and health-provider ownership:**
   - Wire `pull-files-tree.js` (`onCurrentFile`, `showFile`) exclusively to the currently
     active diff slot (`docs` or `files`) and pause on PR `suspend()`.
-  - Move `mb.objects.registerHealthProvider("github-pull", ...)` into PR `resume()` /
-    `suspend()` (releasing the provider on `suspend()`, re-registering on `resume()`),
-    so retaining one pull request while viewing another never clobbers or unregisters
-    the active pull request’s health provider.
+  - Move `mb.objects.registerHealthProvider("github-pull", ...)` in `pull-page.js` and
+    `mb.objects.registerHealthProvider("github-stack", ...)` in `stack-page.js` into
+    `resume()` / `suspend()` (releasing the provider on `suspend()`, re-registering on
+    `resume()`), so retaining one pull request or stack while viewing another never
+    clobbers or unregisters the active page’s health provider.
 - **Decoupled reversible `suspend()`/`resume()` vs terminal `dispose()`:**
   - `suspend()` pauses polling timers, timeline backoff timers, idle comparison
     prefetch, `keepPlace`, `sticky`, `tabKeys`, `headerNumbers`, `watchStacks`,
@@ -542,7 +573,7 @@ onto `revalidateFile`, `rerenderRequired`, `evict()`, or `resume(ctx)` reconcili
 | Cache / State Source | Invalidation Trigger | Phase 2 Store Action & Resume Semantics |
 | --- | --- | --- |
 | `fileCache` + `fileETags` + `fileNeedsRevalidate` (`app.js`) | `fs.change` on path, `fileNeedsRevalidate.add(path)` | `markDirty(key, { revalidateFile: true })`. On resume, keep retained host visible as handoff while `selectFile` sends `If-None-Match`: on `304` **and** `!rerenderRequired`, clear `revalidateFile` and resume in place (0 rebuild); on `200`, stage fresh host and dispose old entry. Active files (`activeFiles`) are never retained. |
-| Markdown embedded images & `rendered.js` `renderCaches` (`raw_versions`, `metabrowser:file-cache-cleared`, `metabrowser:inventory-change` `snapshot`, manual Refresh) | Embedded image/asset `fs.change`, SSE snapshot reconnect, `clearBrowserFileCache`, or `refresh-plan.js` manual Refresh | `markDirty(markdownKey, { revalidateFile: true, rerenderRequired: true })`. Even when `/api/file` returns `304 Not Modified`, `rerenderRequired === true` **forbids** skipping the render pass: re-runs `mountRenderedMarkdown` → `/api/kpress/render` (hits server `_KPRESS_RENDER_CACHE` `304` if `raw_versions` unchanged, or `200` with fresh HTML if an embedded image changed). |
+| Markdown embedded images & `rendered.js` `renderCaches` (`raw_versions`, `metabrowser:file-cache-cleared`, `metabrowser:inventory-change` `snapshot`, manual Refresh) | Embedded image/asset `fs.change` matching `validator.dependentPaths`, SSE snapshot reconnect, `clearBrowserFileCache`, or `refresh-plan.js` manual Refresh | `markDirty((e) => e.validator.dependentPaths?.has(p), { revalidateFile: true, rerenderRequired: true })` (and all Markdown surfaces on full clear/snapshot/Refresh). Even when `/api/file` returns `304 Not Modified`, `rerenderRequired === true` **forbids** skipping the render pass: re-runs `mountRenderedMarkdown` → `/api/kpress/render` (hits server `_KPRESS_RENDER_CACHE` `304` if `raw_versions` unchanged, or `200` with fresh HTML if an embedded image changed). |
 | Folder live subscriptions & `fileStore` (`app.js`, `view-composition.js`) | `fs.change` inside folder, `fs.snapshot`, `rereadFiles`, `metabrowser:file-ages-landed` | `markDirty(folderKey, { revalidateFile: true, rerenderRequired: true })`. On resume, show retained host as non-blank handoff and run `composition.refresh()` / reread in place. |
 | Theme, Fontset, and Prose-Font switches (`fontset-switch.js`, `data-theme`, `app.js`) | User switches light/dark theme or fontset while surfaces are suspended | Increment global `themeEpoch` / `fontEpoch` (do NOT walk suspended/detached hosts offscreen). On `resume()`, if `entry.validator.themeEpoch !== themeEpoch` or `fontEpoch` changed, re-run `kpressInitMath(host, { force: true })` / Mermaid theme sync / treemap repaint lazily on the now-visible host. |
 | Diff layout preference & viewport resize (`diff-settings.js`, `diff-view.js`, `nav-collapse.js`) | `prefs.get("diff.layout")` toggled (`Split` ↔ `Unified`), window resized, or `\` nav collapsed while suspended | `diffHandle.resume()` re-reads `prefs.get("diff.layout")` and re-runs `fitLayout(view, currentWidth)` before restoring scroll. |
