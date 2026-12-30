@@ -1,3 +1,13 @@
+type MetabrowserFontsetMeta = {
+  id: string;
+  label: string;
+  status: string;
+  delivery: string;
+  etag: string;
+  cssUrl: string;
+  roleSummary?: Readonly<{ sans: string; serif: string; mono: string }> | null;
+};
+
 type MetabrowserRenderContext = {
   kind?: string;
   path?: string;
@@ -2487,6 +2497,8 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
+  kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
    * configuration, such as the narrow toggle's `visible` policy. */
   kpressInitToc(
@@ -6870,6 +6882,8 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */
+      FONTSETS?: Readonly<Record<string, MetabrowserFontsetMeta>>;
       /** This build's tag, which a request names to be told its answer cannot change. */
       BUILD_TAG?: string;
       /** What the page reports to the event log, and when (static/event-reports.js). */

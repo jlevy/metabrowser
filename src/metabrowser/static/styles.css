@@ -131,38 +131,41 @@
   color-scheme: light;
 
   /* Layout */
-  /* Interface font sets. The gear-menu dropdown writes the chosen set's value to
-     [data-app-font] on <html> (cookie metabrowser.interfaceFont); the option
-     list is the server's _FONT_SETS registry. Two sets today:
-       clean  - KPress's vendored faces everywhere: Source Sans 3 for chrome +
+  /* Interface fontsets. The gear-menu Fontset dropdown writes the chosen set's
+     id to [data-app-font] on <html> (cookie metabrowser.interfaceFont); the
+     option list comes from the fontset registry (KPress, Hyperlegible, Noto,
+     Public, Hanken, System, plus any user fontsets). The built-in base sets here are:
+       kpress - KPress's vendored faces everywhere: Source Sans 3 for chrome +
                 embedded UI, PT Serif for embedded prose. The @font-face rules
                 come from KPress's style-tokens.css, linked once in <head> (the
                 plugin SDK does not link it again), so the woff2 files download
                 a single time and are shared by the chrome and the embedded
-                document (no second copy, no FOUT once preloaded).
+                document (no second copy, no FOUT once preloaded). Cached
+                fontsets (including pulled kpress, hyperlegible, noto, public, hanken, and
+                custom user fontsets) layer their compiled stylesheet on top via
+                <link id="app-fontset-css">.
        system - the platform UI sans + platform serif (macOS: system-ui and
                 ui-serif "New York"); no web fonts are fetched.
-     Clean is the default and lives in this :root base; each additional set is a
-     `html[data-app-font="<value>"]` block below (see "system"). To add a set:
-     add a _FONT_SETS entry (server) and one such block here, which repoints both
-     --font-sans and --font-sans-ex-height (tests/test_short_commit.py checks each). */
-  --app-sans-clean:
+     KPress is the default and lives in this :root base; "system" is the
+     `html[data-app-font="system"]` block below, repointing both --font-sans
+     and --font-sans-ex-height (tests/test_short_commit.py checks each). */
+  --app-sans-kpress:
     "Source Sans 3 Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     sans-serif;
   --app-sans-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --app-serif-system: ui-serif, Georgia, "Times New Roman", serif;
-  --font-sans: var(--app-sans-clean);
+  --font-sans: var(--app-sans-kpress);
   /* Each set's sans x-height per em, which a short commit ID's monospace face is scaled to
      (.git-commit-sha), so it reads at the size of the sans around it (mb-qq4e). A set's
      block repoints it with --font-sans. Measured 2026-11-19 in Chrome 152 at 12-14 px:
      Source Sans 3 0.486, system-ui (SF Pro) 0.526. Not a ratio of sizes, since the mono
-     face is the engine's: one would be 0.889 (Clean) and 0.962 (System) for Chromium's
+     face is the engine's: one would be 0.889 (KPress) and 0.962 (System) for Chromium's
      Menlo, x-height 0.547, but about 0.917 and 0.992 for WebKit's SF Mono, 0.530 in a
      WKWebView on macOS 26.5 the same day. The record: "Short Commit IDs" in
      explorations/performance-loop/design-rule-measurements.md. */
-  --app-sans-clean-ex-height: 0.486;
+  --app-sans-kpress-ex-height: 0.486;
   --app-sans-system-ex-height: 0.526;
-  --font-sans-ex-height: var(--app-sans-clean-ex-height);
+  --font-sans-ex-height: var(--app-sans-kpress-ex-height);
   /* One monospace stack for all code, the shell's and the embedded document's:
      --font-mono here and KPress's --kpress-host-font-mono hook (bridged below)
      both read it, so highlighted source and Markdown code draw in one face. The
@@ -272,9 +275,9 @@
   --kbd-badge-color: var(--text);
 
   /* KPress host bridge tokens. Metabrowser owns shell tokens; KPress owns
-     document rendering. The default "clean" font set keeps KPress's vendored
-     faces (PT Serif prose / Source Sans UI), so the prose and sans family hooks
-     stay unset and fall back to those stacks. `[data-app-font="system"]`
+     document rendering. The default "kpress" fontset keeps KPress's vendored
+     faces (PT Serif prose / Source Sans UI) when uncached, so the prose and
+     sans family hooks stay unset and fall back to those stacks. `[data-app-font="system"]`
      (below) bridges them to platform stacks; `data-prose-font="sans"` bridges
      just --kpress-host-font-prose to --prose-sans-font. The mono hook is always
      bridged, to --app-mono, so document code matches the shell's. Embedded
@@ -289,14 +292,14 @@
   --kpress-print-page-margin: 0.65in;
   --kpress-print-font-size: 11pt;
   /* Sans face for chrome prose (.chrome-prose below) and the "sans" reading
-     mode. Points at the interface sans palette (--app-sans-clean, repointed
+     mode. Points at the interface sans palette (--app-sans-kpress, repointed
      to system under [data-app-font="system"]) rather than var(--font-sans):
      KPress redeclares --font-sans inside its own `.kpress` scope, so a
      reference would resolve to KPress's scoped Source Sans at the document,
      not the host token. --app-sans-* are
      host-only and never redeclared by KPress, so they resolve correctly when
      bridged into the embedded scope. */
-  --prose-sans-font: var(--app-sans-clean);
+  --prose-sans-font: var(--app-sans-kpress);
 
   /* ── Type scale ─────────────────────────────────────────────────
      The ENTIRE app uses this ramp; never inline a font-size literal at
@@ -500,10 +503,13 @@
   --count-numeral-weight: var(--weight-bold);
 
   /* All-caps label style (shared by tabs, table headers, stat labels,
-     section labels, and the embedded-document TOC title). Same size as
-     --ui-small-font-size on purpose: labels differ by caps treatment,
-     not by yet another size. */
-  --label-font-size: var(--ui-small-font-size);
+     section labels, viz headers, and the embedded-document TOC title via
+     --kpress-caps-label-size). Derived from --ui-small-font-size multiplied
+     by --label-caps-scale (default 1 for KPress's 0.660em Source Sans 3 cap
+     height; taller-cap fontsets tune --label-caps-scale optically so all-caps
+     weighted labels hold consistent visual cap height across fontsets). */
+  --label-caps-scale: 1;
+  --label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale));
   --label-font-weight: var(--weight-bold);
   --label-letter-spacing: 0.05em;
   --label-text-transform: uppercase;
@@ -3086,6 +3092,44 @@ details[open] > summary.fold-expander::before {
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
+.menu-row > .menu-select {
+  /* Every dropdown chooser in the settings menu (Fontset, Default diff layout) shares
+     one fixed width so their controls align and match size regardless of option text. */
+  width: 120px;
+  flex: 0 0 120px;
+  min-width: 0;
+}
+
+/* Quiet three-line summary beneath the Fontset chooser showing the active fontset's
+   Sans, Serif, and Mono families plus any role customizations (overrides, features,
+   stretch, edited weights). `width: 0; min-width: 100%` keeps it flush to the menu's
+   control rows so switching to a longer description never widens the open menu. */
+.menu-fontset-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+  width: 0;
+  min-width: 100%;
+  padding: 2px var(--menu-row-inset) 3px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.menu-fontset-detail {
+  display: contents;
+}
+.menu-fontset-role {
+  white-space: nowrap;
+}
+.menu-fontset-value {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 
 /* A labelled numeric row. The label is the click target (it wraps the input),
    so the whole row behaves like the menu's other controls; the number sits
@@ -3409,14 +3453,6 @@ html.theme-anim .menu {
      tab padding contextually with the pane's width (docs/design-system.md, "The Tab Bar").
      No `position: fixed` floating UI lives inside `.tree-pane`. */
   container: tab-host / inline-size;
-}
-/* The navigation frame and Files list keep their first font for this page.
-   A late Source Sans response cannot reposition the tabs, folder menu, or filter bar. */
-html:not([data-app-font="system"]) .tree-pane
-  > :where(.app-header, .nav-tab-bar, .nav-source-ref, [data-nav-toolbar], .nav-metadata-band),
-html:not([data-app-font="system"]) .tree-pane #tab-files {
-  --font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);
-  font-family: var(--font-sans);
 }
 /* No top padding: the chrome over the scroller, a toolbar or the metadata band
    under it (`.nav-metadata-band`), ends in its own rule and spacing, and what
@@ -4097,12 +4133,13 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
    literals fights them. The external source is authoritative:
    https://github.com/jlevy/kpress/blob/v0.3.4/src/kpress/format/static/css/components.css */
 
-/* Font-set rules (settings dropdown). The default "clean" set needs no rule —
-   it is the :root base above. Each additional set repoints the tokens here;
-   "system" swaps the chrome sans and bridges the platform sans/serif into the
-   embedded document. Declared before the reading-font rule below so an explicit
-   "sans" reading choice still wins for prose. Set on <html> by the pre-paint
-   boot script (server.py) and the settings control (app.js). */
+/* Fontset rules (settings dropdown). The default "kpress" set needs no base
+   rule — it is the :root base above (and overlays compiled blobs via
+   #app-fontset-css when cached). "system" swaps the chrome sans and bridges the
+   platform sans/serif into the embedded document. Declared before the
+   reading-font rule below so an explicit "sans" reading choice still wins for
+   prose. Set on <html> by the pre-paint boot script (server.py) and the
+   settings control (fontset-switch.js). */
 html[data-app-font="system"] {
   --font-sans: var(--app-sans-system);
   --font-sans-ex-height: var(--app-sans-system-ex-height);
@@ -7377,9 +7414,10 @@ code:not(pre *):not(.git-commit-sha) {
 
 /* Prose inline code keeps its tinted box; chrome inline code stays unboxed. */
 :is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
-  /* Keep the typographic baseline and center the background on the capital
-     letters. WebKit and Chrome showed the symmetric box about 1px low. */
-  padding-block: 0.15em 0.05em;
+  /* Keep the typographic baseline while leaving >=2.5px vertical clearance
+     between wrapped inline-code borders on tall-em-box webfont monos (measured
+     in headless Chrome at 15px prose across all 7 curated fontsets). */
+  padding-block: 0.08em 0.02em;
 }
 
 /* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex

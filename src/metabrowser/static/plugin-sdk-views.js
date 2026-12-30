@@ -12617,6 +12617,33 @@
   // KPress's own per-binding configuration, such as the toggle's `visible` policy
   // the Markdown plugin supplies (builtin_plugins/markdown/toc-toggle.js).
   /**
+   * Lazily enhance KPress KaTeX math nodes inside *container*, applying the active
+   * Metabrowser fontset's Math Text composites and measured KaTeX metric tables.
+   * Imports `./kpress-math.js` on demand only when `.kpress-math-render` nodes exist.
+   *
+   * @param {ParentNode | null | undefined} container
+   * @param {{ force?: boolean }} [options]
+   * @returns {Promise<number>}
+   */
+  async function kpressInitMath(container, options) {
+    if (!container || typeof container.querySelector !== "function") {
+      return 0;
+    }
+    if (!container.querySelector(".kpress-math-render")) {
+      return 0;
+    }
+    try {
+      const mod = await import("./kpress-math.js");
+      return await mod.enhanceKpressMath(container, options);
+    } catch (err) {
+      if (global.console?.warn) {
+        global.console.warn("metabrowser: kpress math init failed", err);
+      }
+      return 0;
+    }
+  }
+
+  /**
    * @param {HTMLElement} container
    * @param {{visible?: (context: {scrollTop(): number}) => boolean}} [config]
    * @returns {(() => void) | null}
@@ -12834,6 +12861,7 @@
     mountViewHeaderFrame,
     fetchKpressRender: fetchKpressRender,
     loadKpressAssets: loadKpressAssets,
+    kpressInitMath: kpressInitMath,
     kpressInitToc: kpressInitToc,
     formatKpressError: formatKpressError,
     loadStructuredTree,

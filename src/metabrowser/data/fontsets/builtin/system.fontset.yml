@@ -8,16 +8,16 @@ delivery: system
 
 roles:
   sans:
-    family: -apple-system
-    fallback: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif
+    family: system-ui
+    fallback: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif
     variable_weight: true
   serif:
     family: ui-serif
-    fallback: ui-serif, "New York", Georgia, "Times New Roman", serif
+    fallback: ui-serif, Georgia, "Times New Roman", serif
     variable_weight: false
   mono:
     family: ui-monospace
-    fallback: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace
+    fallback: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace
     variable_weight: false
 
 metrics:

@@ -568,17 +568,6 @@ function getStoredDocMaxChars() {
   return documentWidth.readStored(readPrefCookie);
 }
 
-// Interface-font preference: the chosen font set's value (e.g. "clean",
-// "system") is set as [data-app-font] on <html>; styles.css repoints
-// --font-sans and bridges the host font hooks for the embedded document. The
-// available sets are the <option>s of #app-font-select (rendered server-side
-// from the _FONT_SETS registry), so adding a set needs no change here.
-var INTERFACE_FONT_KEY = "metabrowser.interfaceFont";
-
-function getStoredInterfaceFont() {
-  return readPrefCookie(INTERFACE_FONT_KEY) || "";
-}
-
 // Mark the active segment of a chooser: the one whose data-<key> matches the
 // current value gets aria-checked="true" (the .menu-seg CSS tints it).
 function markChooserSegments(selector, dataKey, value) {
@@ -609,11 +598,16 @@ function applyThemeMode(mode, persist) {
 
 function applyProseFont(font, persist) {
   var normalized = normalizeProseFont(font);
+  var previous = document.documentElement.getAttribute("data-prose-font");
   document.documentElement.setAttribute("data-prose-font", normalized);
+  document.documentElement.setAttribute("data-kpress-prose-font", normalized);
   if (persist) {
     writePrefCookie(PROSE_FONT_KEY, normalized);
   }
   markChooserSegments("#settings-menu [data-font-choice]", "fontChoice", normalized);
+  if (previous !== normalized && document.querySelector(".kpress-math-render")) {
+    void window.metabrowser?.kpressInitMath?.(document, { force: true });
+  }
 }
 
 function applyDocMaxChars(chars, persist) {
@@ -625,17 +619,6 @@ function applyDocMaxChars(chars, persist) {
     root: document.documentElement,
     writePreference: writePrefCookie,
   });
-}
-
-function applyInterfaceFont(font, persist) {
-  document.documentElement.setAttribute("data-app-font", font);
-  if (persist) {
-    writePrefCookie(INTERFACE_FONT_KEY, font);
-  }
-  var sel = /** @type {HTMLSelectElement | null} */ (document.getElementById("app-font-select"));
-  if (sel && sel.value !== font) {
-    sel.value = font;
-  }
 }
 
 function initSettingsControl() {
@@ -657,25 +640,6 @@ function initSettingsControl() {
     };
     wireChooser("data-theme-choice", "themeChoice", themeModeIcon, applyThemeMode);
     wireChooser("data-font-choice", "fontChoice", proseFontIcon, applyProseFont);
-    var fontSelect = /** @type {HTMLSelectElement | null} */ (
-      document.getElementById("app-font-select")
-    );
-    if (fontSelect) {
-      var storedFont = getStoredInterfaceFont();
-      if (storedFont) {
-        fontSelect.value = storedFont;
-      }
-      if (!fontSelect.value) {
-        fontSelect.selectedIndex = 0;
-      }
-      applyInterfaceFont(fontSelect.value, false);
-      fontSelect.addEventListener("change", (event) => {
-        var select = event.currentTarget;
-        if (select instanceof HTMLSelectElement) {
-          applyInterfaceFont(select.value, true);
-        }
-      });
-    }
 
     var charsInput = /** @type {HTMLInputElement | null} */ (
       document.getElementById("doc-max-chars-input")

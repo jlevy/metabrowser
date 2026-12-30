@@ -305,7 +305,7 @@ def test_the_files_filter_menus_in_chrome(tmp_path: Path, chrome_profile: Path) 
     assert set(wrap) == {
         f"{state}, {fonts}"
         for state in ("no filter", "No grouping", "By age", "By file type")
-        for fonts in ("clean", "system")
+        for fonts in ("kpress", "system")
     }, sorted(wrap)
     for case, verdict in wrap.items():
         assert verdict["failures"] == [], (case, verdict["failures"][:10])
@@ -314,12 +314,12 @@ def test_the_files_filter_menus_in_chrome(tmp_path: Path, chrome_profile: Path) 
         assert verdict["narrowest"][0][0] == "group", (case, verdict["narrowest"])
     # At its widest, a filter set under No grouping, the narrowest pane wraps the row, Clear
     # and the chevron moving down together, in both font sets.
-    for fonts in ("clean", "system"):
+    for fonts in ("kpress", "system"):
         narrowest = wrap[f"No grouping, {fonts}"]["narrowest"]
         assert narrowest == [["group"], ["nav-filter-bar-end"]], (fonts, narrowest)
     # The default pane holds the row on one line in both font sets, at its widest.
     for state in ("no filter", "No grouping", "By age", "By file type"):
-        for fonts in ("clean", "system"):
+        for fonts in ("kpress", "system"):
             assert wrap[f"{state}, {fonts}"]["oneLineFrom"] <= 299, (state, fonts, wrap)
     assert measured["themesAlike"], "the themes lay the row out alike"
     # At the narrowest, a filter set, the row is two lines, read in Tab order; the numbers
