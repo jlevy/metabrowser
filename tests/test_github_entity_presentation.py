@@ -929,12 +929,14 @@ const settle = async () => {
   });
   const issuePainted = issuesPageMod.paintIssueWideRow(issueFrame, issueDesc5, mb);
   const issueOverviewVisible = {
-    hidden: issueFrame.slots.trail.querySelector(".github-comment-count").hidden,
-    text: textOf(issueFrame.slots.trail.querySelector(".github-comment-count")),
-    svg: issueFrame.slots.trail.querySelector(".github-comment-count").querySelector("svg")?.getAttribute("data-glyph") === "message-square",
+    hidden: issueFrame.slots.meta.querySelector(".github-comment-count").hidden,
+    text: textOf(issueFrame.slots.meta.querySelector(".github-comment-count")),
+    svg: issueFrame.slots.meta.querySelector(".github-comment-count").querySelector("svg")?.getAttribute("data-glyph") === "message-square",
+    numberInTrail: issueFrame.slots.trail.querySelector(".github-issue-wide-number")?.textContent ?? null,
+    numberInTitle: issueFrame.slots.title.querySelector(".github-issue-wide-number") !== null,
   };
   issuePainted.update({ ...issueDesc5, commentsCount: 0 });
-  const issueOverviewZeroHidden = issueFrame.slots.trail.querySelector(".github-comment-count").hidden;
+  const issueOverviewZeroHidden = issueFrame.slots.meta.querySelector(".github-comment-count").hidden;
   issuePainted.dispose();
 
   const pullFrame = makeFrame();
@@ -952,13 +954,15 @@ const settle = async () => {
   });
   const pullPainted = pullsPageMod.paintPullWideRow(pullFrame, pullDesc3, mb);
   const pullOverviewVisible = {
-    hidden: pullFrame.slots.trail.querySelector(".github-comment-count").hidden,
-    text: textOf(pullFrame.slots.trail.querySelector(".github-comment-count")),
-    svg: pullFrame.slots.trail.querySelector(".github-comment-count").querySelector("svg")?.getAttribute("data-glyph") === "message-square",
+    hidden: pullFrame.slots.meta.querySelector(".github-comment-count").hidden,
+    text: textOf(pullFrame.slots.meta.querySelector(".github-comment-count")),
+    svg: pullFrame.slots.meta.querySelector(".github-comment-count").querySelector("svg")?.getAttribute("data-glyph") === "message-square",
     reviewPill: textOf(pullFrame.slots.meta.querySelector(".github-review-decision-pill")),
+    numberInTrail: pullFrame.slots.trail.querySelector(".github-pull-wide-number")?.textContent ?? null,
+    numberInTitle: pullFrame.slots.title.querySelector(".github-pull-wide-number") !== null,
   };
   pullPainted.update({ ...pullDesc3, commentsCount: 0 });
-  const pullOverviewZeroHidden = pullFrame.slots.trail.querySelector(".github-comment-count").hidden;
+  const pullOverviewZeroHidden = pullFrame.slots.meta.querySelector(".github-comment-count").hidden;
   pullPainted.dispose();
 
   // --- 2. `/issue/<N>` detail header & sticky bar (`issue-page.js`) ---
@@ -1014,8 +1018,10 @@ const settle = async () => {
     await handle.ready;
     await settle();
     const metaRow = host.querySelector(".github-pull-meta");
-    const headerTally = metaRow.querySelector(".github-comment-count");
+    const commentsRow = host.querySelector(".github-pull-comments");
+    const headerTally = commentsRow.querySelector(".github-comment-count");
     const stateRowText = textOf(host.querySelector(".github-pull-meta-details"));
+    const metaHasCommentTally = metaRow.querySelector(".github-comment-count") !== null;
     const stickySub = host.querySelector(".github-sticky-subtitle");
     const stickyTally = stickySub.querySelector(".github-comment-count");
     const prevented = headerTally.dispatchClick();
@@ -1029,6 +1035,7 @@ const settle = async () => {
       headerSvg: headerTally.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
       headerHref: headerTally.getAttribute("href"),
       stateRowHasPlainCommentText: /comment/i.test(stateRowText),
+      metaHasCommentTally,
       stickyHidden: stickySub.hidden,
       stickyText: stickyTally ? textOf(stickyTally) : null,
       stickySvg: stickyTally?.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
@@ -1144,9 +1151,11 @@ const settle = async () => {
     );
     await settle();
     const metaRow = host.querySelector(".github-pull-meta");
-    const linksSpan = metaRow.querySelector(".github-pull-ages-links");
-    const headerTally = linksSpan.querySelector(".github-comment-count");
-    const linkTexts = linksSpan.childNodes.filter((n) => n instanceof FakeElement).map(textOf);
+    const commentsRow = host.querySelector(".github-pull-comments");
+    const headerTally = commentsRow.querySelector(".github-comment-count");
+    const metaHasCommentTally = metaRow.querySelector(".github-comment-count") !== null;
+    const headerChildren = host.querySelector(".github-pull-header").childNodes.map((n) => n.className);
+    const linkTexts = commentsRow.childNodes.filter((n) => n instanceof FakeElement).map(textOf);
     const branchesRow = host.querySelector(".github-pull-branches");
     const browseControlText = [...branchesRow.querySelectorAll("a, button")]
       .map(textOf)
@@ -1175,6 +1184,10 @@ const settle = async () => {
       headerSvg: headerTally.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
       headerTip: headerTally.getAttribute("data-tip-text"),
       headerAriaLabel: headerTally.getAttribute("aria-label"),
+      metaHasCommentTally,
+      commentsBeforeSize:
+        headerChildren.findIndex((c) => c.includes("github-pull-comments")) + 1 ===
+        headerChildren.findIndex((c) => c.includes("github-pull-size")),
       linkOrder: linkTexts,
       browseControlText,
       convTabCount,
@@ -1245,19 +1258,28 @@ const settle = async () => {
 """
     )
 
-    assert out["issueOverviewVisible"] == {"hidden": False, "text": "5", "svg": True}
+    assert out["issueOverviewVisible"] == {
+        "hidden": False,
+        "text": "5",
+        "svg": True,
+        "numberInTrail": "#10",
+        "numberInTitle": False,
+    }
     assert out["issueOverviewZeroHidden"] is True
     assert out["pullOverviewVisible"] == {
         "hidden": False,
         "text": "3",
         "svg": True,
         "reviewPill": "Approved",
+        "numberInTrail": "#20",
+        "numberInTitle": False,
     }
     assert out["pullOverviewZeroHidden"] is True
 
     assert out["issue0"]["headerText"] == "0 comments"
     assert out["issue0"]["headerSvg"] is True
     assert out["issue0"]["stateRowHasPlainCommentText"] is False
+    assert out["issue0"]["metaHasCommentTally"] is False
     assert out["issue0"]["stickyHidden"] is True
     assert out["issue0"]["stickyText"] is None
 
@@ -1270,6 +1292,7 @@ const settle = async () => {
     assert out["issue5"]["headerText"] == "5 comments"
     assert out["issue5"]["headerSvg"] is True
     assert out["issue5"]["stateRowHasPlainCommentText"] is False
+    assert out["issue5"]["metaHasCommentTally"] is False
     assert out["issue5"]["stickyHidden"] is False
     assert out["issue5"]["stickyText"] == "5"
     assert out["issue5"]["stickySvg"] is True
@@ -1278,6 +1301,8 @@ const settle = async () => {
 
     # PR with 0 discussion comments and 1 empty APPROVED review -> still 0 comments (never raw len(reviews))!
     assert out["pull0"]["headerText"] == "0 comments"
+    assert out["pull0"]["metaHasCommentTally"] is False
+    assert out["pull0"]["commentsBeforeSize"] is True
     assert out["pull0"]["convTabCount"] is None
     assert out["pull0"]["headerSvg"] is True
     assert out["pull0"]["stickyHidden"] is True

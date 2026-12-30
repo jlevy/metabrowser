@@ -64,19 +64,34 @@ $ node tests/dom/activity-session.js
         "actor": "activity&actor=gh%3AOctoAlice"
       },
       "daySections": {
-        "today": {
-          "id": "2026-12-20",
-          "label": "Today",
+        "live": {
+          "id": "age:live",
+          "label": "Live",
           "collapsible": false
         },
-        "yesterday": {
-          "id": "2026-12-19",
-          "label": "Yesterday",
+        "pastHour": {
+          "id": "age:1h",
+          "label": "Past hour",
+          "collapsible": false
+        },
+        "pastDay": {
+          "id": "age:24h",
+          "label": "Past day",
+          "collapsible": false
+        },
+        "pastWeek": {
+          "id": "age:7d",
+          "label": "Past week",
+          "collapsible": false
+        },
+        "pastMonth": {
+          "id": "age:30d",
+          "label": "Past month",
           "collapsible": false
         },
         "older": {
-          "id": "2026-12-09",
-          "label": "Dec 9, 2026",
+          "id": "age:older",
+          "label": "Older",
           "collapsible": false
         }
       },
@@ -335,8 +350,8 @@ $ node tests/dom/activity-session.js
       "telemetryBandsAboveFeed": 0,
       "pulseOrRefRequests": 0,
       "initialSectionHeadings": [
-        "Today",
-        "Yesterday"
+        "Past day",
+        "Past week"
       ],
       "feedPillSummary": {
         "refChips": [

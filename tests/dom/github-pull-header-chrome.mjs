@@ -1231,6 +1231,18 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
       range.selectNodeContents(summary);
       return round(range.getBoundingClientRect().right - contentLeft);
     })(),
+    statusesVerticalClip: (() => {
+      const statuses = summary?.querySelector(".change-line-statuses");
+      if (!statuses) return null;
+      const sb = box(statuses);
+      const range = document.createRange();
+      range.selectNodeContents(statuses);
+      const tb = range.getBoundingClientRect();
+      return {
+        topClearance: round(tb.top - sb.top),
+        bottomClearance: round(sb.bottom - tb.bottom),
+      };
+    })(),
   };
   handle.dispose();
   delete document.documentElement.dataset.theme;
@@ -2718,6 +2730,14 @@ async function main() {
             JSON.stringify({ block, ends }),
           );
           const three = summaryWaits.find(({ where }) => where.startsWith(theme))?.arrived;
+          check(
+            `${theme}: .change-line-statuses vertical clip box encloses its glyphs without slicing overshoot or commas (mb-tky5)`,
+            three?.statusesVerticalClip !== null &&
+              three?.statusesVerticalClip !== undefined &&
+              three.statusesVerticalClip.topClearance >= -0.5 &&
+              three.statusesVerticalClip.bottomClearance >= -0.5,
+            JSON.stringify(three?.statusesVerticalClip),
+          );
           sizes.push({
             theme,
             block,

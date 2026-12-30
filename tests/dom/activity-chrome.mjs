@@ -73,6 +73,30 @@ const MEASURE_ACTIVITY = `(() => {
   const sectionHeadings = [...view.querySelectorAll(".mb-object-section-heading")].map((el) =>
     el.textContent?.trim() ?? "",
   );
+  const sectionHeadingStyles = [...view.querySelectorAll(".mb-object-section-heading")].map((el) => {
+    const s = getComputedStyle(el);
+    return {
+      id: el.getAttribute("data-section-id"),
+      text: el.textContent?.trim() ?? "",
+      textTransform: s.textTransform,
+      color: s.color,
+    };
+  });
+  const disclosureFontSizes = [...view.querySelectorAll(".mb-object-disclosure--labeled")]
+    .filter((b) => !b.hidden && getComputedStyle(b).display !== "none")
+    .map((b) => Number.parseFloat(getComputedStyle(b).fontSize));
+  const entityRefStyles = [...view.querySelectorAll(".folder-activity-entity-ref")]
+    .filter((el) => !el.hidden && (el.textContent?.trim() ?? "").length > 0)
+    .map((el) => {
+      const s = getComputedStyle(el);
+      return {
+        text: el.textContent?.trim() ?? "",
+        inTrail: el.closest(".mb-object-slot-trail") !== null,
+        inTitle: el.closest(".mb-object-slot-title") !== null,
+        color: s.color,
+        fontWeight: Number.parseInt(s.fontWeight, 10),
+      };
+    });
   const feedRowCount = view.querySelectorAll(".mb-object-item").length;
   const visibleDisclosures = [...view.querySelectorAll(".mb-object-disclosure")].filter(
     (b) => !b.hidden && getComputedStyle(b).display !== "none",
@@ -133,6 +157,9 @@ const MEASURE_ACTIVITY = `(() => {
     telemetryBandsAboveFeed,
     gapBelowToolbarPx,
     sectionHeadings,
+    sectionHeadingStyles,
+    disclosureFontSizes,
+    entityRefStyles,
     feedRowCount,
     visibleDisclosures,
     loadMoreVisible,
@@ -368,7 +395,24 @@ try {
   assert.equal(light.nestedScrollboxes, 0, "Activity feed must not create a nested scrollbox");
   assert.ok(light.paneOverflowPx <= 1, `wide viewport overflowed by ${light.paneOverflowPx}px`);
   assert.ok(light.sectionHeadings.length >= 2);
+  assert.ok(
+    light.sectionHeadingStyles.every(
+      (h) => h.id?.startsWith("age:") && h.textTransform === "uppercase",
+    ),
+    `Activity age section headings must use uppercase age-band contract (mb-9eof): ${JSON.stringify(light.sectionHeadingStyles)}`,
+  );
   assert.ok(light.visibleDisclosures >= 1);
+  assert.ok(
+    light.disclosureFontSizes.length >= 1 && light.disclosureFontSizes.every((px) => px >= 13),
+    `Associated events disclosure buttons must use body type scale (mb-tpz1): ${JSON.stringify(light.disclosureFontSizes)}`,
+  );
+  assert.ok(
+    light.entityRefStyles.length >= 1 &&
+      light.entityRefStyles.every(
+        (r) => r.inTrail && !r.inTitle && r.fontWeight >= 600 && r.color === light.colors.text,
+      ),
+    `Activity PR/Issue #N refs must sit right-aligned in bold text ink (mb-uvc1): ${JSON.stringify(light.entityRefStyles)}`,
+  );
   assert.equal(light.loadMoreVisible, true, "expected infinite-scroll sentinel on >50 rows");
 
   const leadAlign = await d.evaluate(`(() => {

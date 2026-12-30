@@ -1429,6 +1429,18 @@ try {
                 icon?.querySelectorAll("svg circle").length === 2,
             ),
             entityRef: entityRef && !entityRef.hidden ? entityRef.textContent?.trim() : null,
+            entityRefColor: entityRef && !entityRef.hidden ? getComputedStyle(entityRef).color : null,
+            entityRefWeight:
+              entityRef && !entityRef.hidden
+                ? Number.parseInt(getComputedStyle(entityRef).fontWeight, 10)
+                : null,
+            entityRefAfterTitle: Boolean(
+              entityRef &&
+                !entityRef.hidden &&
+                title &&
+                entityRef.getBoundingClientRect().left >= title.getBoundingClientRect().right - 1,
+            ),
+            bodyColor: getComputedStyle(document.body).color,
             titleTruncated: Boolean(title && title.scrollWidth > title.clientWidth + 1),
             commentVisible: Boolean(comment && getComputedStyle(comment).display !== "none"),
             commentText: commentNum?.textContent?.trim() ?? "",
@@ -1453,6 +1465,22 @@ try {
     );
     assert.equal(recentLight.rows[0].entityRef, "Stack #12");
     assert.equal(recentLight.rows[1].entityRef, "#42");
+    for (const r of recentLight.rows.filter((row) => row.entityRef !== null)) {
+      assert.equal(
+        r.entityRefColor,
+        r.bodyColor,
+        `Overview entity ref ${r.entityRef} must use normal text ink (mb-uvc1)`,
+      );
+      assert.ok(
+        (r.entityRefWeight ?? 0) >= 600,
+        `Overview entity ref ${r.entityRef} must be bold (got ${r.entityRefWeight})`,
+      );
+      assert.equal(
+        r.entityRefAfterTitle,
+        true,
+        `Overview entity ref ${r.entityRef} must follow the title on the right`,
+      );
+    }
     assert.equal(recentLight.rows[1].iconHasCheckmark, true);
     assert.equal(recentLight.rows[1].commentVisible, true);
     assert.equal(recentLight.rows[1].commentText, "4");

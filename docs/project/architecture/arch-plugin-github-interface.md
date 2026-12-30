@@ -1033,15 +1033,23 @@ the inks in Chrome.
 
 ### Pull Request Numbers
 
-A pull request’s number, “#455”, is bold wherever it names the pull request, at the
-weight of a stack’s position, “1/6”, so the two identifiers read alike.
-One token sets it, `--pull-number-weight` in the shell’s stylesheet, and every surface
-that shows a number takes it:
+A pull request’s or issue’s number, “#455”, is bold in normal text ink (`--text`) with
+tabular numerals wherever it identifies the pull request or issue, at the weight of a
+stack’s position, “1/6”, so the two identifiers read alike.
+Never render `#N` in muted gray and never prefix `#N` in front of a row’s title: titles
+lead, and list rows right-align `#N` consistently across navigation, overview, activity,
+and highlight surfaces.
+One token sets its weight, `--pull-number-weight` in the shell’s stylesheet, and every
+surface that shows a number takes it:
 
 | Surface | Class |
 | --- | --- |
-| The pull request page’s title | `.github-pull-number`, after the title |
-| A Pulls row | `.github-pulls-number`, at the right edge of the heading after the readiness glyph |
+| The pull request or issue page’s title | `.github-pull-number`, after the title |
+| A Pulls nav row | `.github-pulls-number`, at the right edge of the summary line after the readiness glyph |
+| An Issues nav row | `.github-issue-row-number`, at the right edge of the metadata line |
+| A `/pulls` or `/issues` overview wide row | `.github-pull-wide-number` / `.github-issue-wide-number`, upper-right aligned (preceded by the readiness glyph on pull requests), with `+N −M` right-aligned directly below it on pull requests |
+| An Activity feed row or associated child row | `.folder-activity-entity-ref` / `.folder-activity-child-entity-ref`, upper-right aligned above the age on feed rows and trailing on associated child rows |
+| A Repository Overview Recent Activity row | `.pulse-digest-entity-ref`, trailing at the right end of the row |
 | A stack menu’s member | `.github-pull-stack-member-number`, after its title, its place, and a muted dot, before its author, in the Pulls row’s ink |
 | A Quick Search result | `.search-palette-pull-number` |
 | The ref selector, on a pull request’s head | `.source-ref-selector-pull-number`, after “Pull request:” |
@@ -1049,15 +1057,14 @@ that shows a number takes it:
 | A guide’s pull request row | `.github-pull-stack-member-number`, as a stack menu’s member has it |
 | A guide’s file of another pull request | `.github-pull-guide-reference-pull`, before the path |
 
-The GitHub plugin’s three are one rule.
 A number in prose, a commit subject, or a tooltip is text, and keeps its line’s weight.
 A count’s numeral, such as a heading’s tally, is not a pull request’s number and takes
 its own token, `--count-numeral-weight`
 ([Heading Tallies](../../design-system.md#heading-tallies)). A stack’s own number, in
 “Stack #286”, is part of the stack’s label, in the label register ([Stacks](#stacks)).
-`test_the_pulls_tab_carries_the_shells_primitives` holds the rules to the token, and
-`tests/dom/github-pulls-stacks-chrome.mjs` and `tests/dom/github-pull-header-chrome.mjs`
-read each surface’s computed weight in Chrome.
+`test_count_summaries_bold_their_numbers_through_one_token` holds every listed selector
+to `--pull-number-weight`, and `tests/dom/github-pulls-stacks-chrome.mjs` and
+`tests/dom/github-pull-header-chrome.mjs` read computed weights in Chrome.
 
 ### One Order for a Pull Request’s Fields
 
@@ -1103,23 +1110,34 @@ Requests present one coherent vocabulary at every density
     `N > 0`, hidden when `N === 0`.
   - **Full detail page headers (`detail` on `/issue/<n>` and `/pull/<n>`):**
     `showZero: true`, `verbose: true` — always render `[💬 0 comments]`, `[💬 1 comment]`,
-    or `[💬 N comments]` on Tier 2 (`.github-pull-meta`) alongside the author sentence
-    and relative ages, wired as a smooth-scroll conversation anchor (on `/pull/<n>`,
-    switching to the `Conversation` tab first when invoked from `Changes`, `Commits`,
-    `Checks`, `Docs`, or `Guided Review`). On `/pull/<n>`, **Browse code** sits at the
-    right end of Tier 4 (`.github-pull-branches`).
-- **Avatar-only compact nav rows (`issues-panel.js` and `pulls-panel.js`).** Both
-  sidebar lists show only the author’s profile icon (never a visible full name, keeping
-  the full name in tooltips / accessible row names, overview wide rows, and detail
-  headers), followed immediately by `[💬 N]` when `N > 0`, and update the tally in place
-  when `comments_count` changes without rebuilding the avatar `<img>` node.
+    or `[💬 N comments]` on its own dark-font `.github-pull-comments.page-header-line`
+    row (`color: var(--text)`, bold `.summary-number` numeral matching `N commits`
+    below) directly above `.github-pull-size` on `/pull/<n>` and directly below
+    `.github-pull-labels` on `/issue/<n>`, wired as a smooth-scroll conversation anchor
+    (on `/pull/<n>`, switching to the `Conversation` tab first when invoked from
+    `Changes`, `Commits`, `Checks`, `Docs`, or `Guided Review`). Tier 2
+    (`.github-pull-meta`) stays focused on who opened and when, and on `/pull/<n>`,
+    **Browse code** sits at the right end of Tier 4 (`.github-pull-branches`).
+- **Consistent row layout across nav and overview (`issues-panel.js`, `pulls-panel.js`,
+  `issues-page.js`, and `pulls-page.js`).** Both sidebar lists show only the author’s
+  profile icon (never a visible full name, keeping the full name in tooltips /
+  accessible row names, overview wide rows, and detail headers), followed immediately by
+  `[💬 N]` when `N > 0` on the shared text baseline (`align-items: baseline` with icon
+  `align-self: center`, matching `.actor-identity`), and right-align bold `#N` at the
+  row end (preceded by readiness on Pulls), updating the tally in place without
+  rebuilding the avatar `<img>`. Overview wide rows on `/pulls` and `/issues` mirror
+  that layout: the title leads without `#N`, `[💬 N]` follows branch and date on the
+  metadata line, `[Assignees] [Readiness] #N` sits upper-right aligned, and `+N −M` sits
+  right-aligned directly below `#N` on pull requests.
 - **Sticky scroll bars (`stickyHeaderBar` in `github-ui.js`).** Both `/issue/<n>` and
   `/pull/<n>` mount compact `[💬 N]` via
   `createCommentTallyElement(..., { density: "sticky" })` in `.github-sticky-subtitle`
   (hidden when `N === 0`).
 - **Activity and Overview event rows (`activity-view.js` and `pulse-digest-rows.js`).**
   Issue and pull request rows on the `Activity` (`Y`) tab and Repository Overview’s
-  `Recent Activity` panel consume `detail.comments_count` / `comment_count` (and clumped
+  `Recent Activity` panel follow the exact same title-first, right-aligned bold dark
+  `#N` convention (`mb.titleNodes` for titles, `--pull-number-weight` in `--text` for
+  `#N`) and consume `detail.comments_count` / `comment_count` (and clumped
   `IssueCommentEvent` / `PullRequestReviewCommentEvent` / non-empty
   `PullRequestReviewEvent` comment counts) using the same `messageSquare` glyph and
   zero-hidden compact `[💬 N]` cue linking straight to `#conversation` (while landed

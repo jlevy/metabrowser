@@ -975,17 +975,29 @@ async function main() {
     };
 
     const daySections = {
-      today: activityModel.formatLocalDaySection(
-        { updated_at: "2026-12-20T16:45:00Z" },
-        { nowMs: NOW_MS, useUtc: true },
+      live: activityModel.formatAgeGroupSection(
+        { updated_at: "2026-12-20T17:59:30Z" },
+        { nowMs: NOW_MS },
       ),
-      yesterday: activityModel.formatLocalDaySection(
-        { updated_at: "2026-12-19T12:00:00Z" },
-        { nowMs: NOW_MS, useUtc: true },
+      pastHour: activityModel.formatAgeGroupSection(
+        { updated_at: "2026-12-20T17:45:00Z" },
+        { nowMs: NOW_MS },
       ),
-      older: activityModel.formatLocalDaySection(
+      pastDay: activityModel.formatAgeGroupSection(
+        { updated_at: "2026-12-20T10:00:00Z" },
+        { nowMs: NOW_MS },
+      ),
+      pastWeek: activityModel.formatAgeGroupSection(
+        { updated_at: "2026-12-18T12:00:00Z" },
+        { nowMs: NOW_MS },
+      ),
+      pastMonth: activityModel.formatAgeGroupSection(
         { updated_at: "2026-12-09T09:15:00Z" },
-        { nowMs: NOW_MS, useUtc: true },
+        { nowMs: NOW_MS },
+      ),
+      older: activityModel.formatAgeGroupSection(
+        { updated_at: "2026-10-01T00:00:00Z" },
+        { nowMs: NOW_MS },
       ),
     };
 

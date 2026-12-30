@@ -1498,7 +1498,7 @@ export function mountIssuesPanel(container, ctx, mb) {
         rec.meta.insertBefore(nextAuthor, rec.authorEl);
         rec.authorEl.remove();
       } else {
-        rec.meta.insertBefore(nextAuthor, rec.numEl.nextSibling);
+        rec.meta.insertBefore(nextAuthor, rec.meta.firstChild);
       }
       rec.authorEl = nextAuthor;
       rec.authorKey = authorKey;
@@ -1513,7 +1513,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       });
       if (shown) {
         if (rec.commentsEl.parentNode !== rec.meta) {
-          const afterAuthor = rec.authorEl ? rec.authorEl.nextSibling : rec.numEl.nextSibling;
+          const afterAuthor = rec.authorEl ? rec.authorEl.nextSibling : rec.meta.firstChild;
           rec.meta.insertBefore(rec.commentsEl, afterAuthor);
         }
       } else if (rec.commentsEl.parentNode !== null) {
@@ -1533,7 +1533,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
         const age = mb.ageLabel(epoch);
         age.className = `${age.className} github-issues-row-age`.trim();
-        rec.meta.append(age);
+        rec.meta.insertBefore(age, rec.numEl);
         rec.ageEl = age;
         rec.ageEpoch = epoch;
       }

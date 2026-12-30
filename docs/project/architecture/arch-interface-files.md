@@ -70,8 +70,13 @@ it resets them all, Show ignored back on, and keeps the grouping.
   Only the ink changes: the heading keeps its size, weight, caps, and tracking, and its
   tally stays muted, so the name is a band’s name and not an age.
   The section carries the route’s group id, so the ink is paint, keyed by that id in
-  `static/styles.css`; `tests/test_tree_groups.py` holds the mapping to Modified
-  within’s and to `AGE_TIERS`. File type sections keep the heading’s own ink.
+  `static/styles.css`; every age-grouped list across Metabrowser—including the Activity
+  tab’s `.mb-object-section-heading[data-section-id="age:*"]`—reuses the same six bands,
+  uppercase `.group-heading` label register, and `--file-age-*` tokens so grouping by
+  age always reads the same way.
+  `tests/test_tree_groups.py` holds the stylesheet’s mapping and `activity-model.js` to
+  `tree_groups.py`, Modified within’s rows, and `AGE_TIERS`. File type sections keep the
+  heading’s own ink.
 - **One order.** Every surface that lists the file type groups lists them in one
   presentation order, Documentation first: the type filter’s Groups and sections, Group
   by, and File Overview’s type table and bars.

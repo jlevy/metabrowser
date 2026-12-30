@@ -132,14 +132,38 @@ def test_each_age_section_s_name_takes_its_band_s_age_ink() -> None:
     heading's ink. Live is the activity state, as Live's row is, not an elapsed tier."""
 
     css = (STATIC / "styles.css").read_text("utf-8")
-    inks = dict(
-        re.findall(
-            r'\.tree-section\[data-tree-group="age:([^"]+)"\] \.tree-section-label \{\s*'
-            r"color: var\(--file-age-([a-z]+)\);\s*\}",
-            css,
-        )
+    paired = re.findall(
+        r'\.tree-section\[data-tree-group="age:([^"]+)"\] \.tree-section-label,\s*'
+        r'\.mb-object-section-heading\[data-section-id="age:([^"]+)"\] \{\s*'
+        r"color: var\(--file-age-([a-z]+)\);\s*\}",
+        css,
     )
+    assert paired, "paired age-group color rules not found in static/styles.css"
+    for tree_id, obj_id, _tier in paired:
+        assert tree_id == obj_id
+    inks = {tree_id: tier for tree_id, _obj_id, tier in paired}
     assert list(inks) == [group.id for group in groups_for("age")]
+
+    # Activity tab's age-group table must match tree_groups.py and RECENT_WINDOW_SECONDS 1-to-1.
+    activity_model = (STATIC.parent / "builtin_plugins" / "folder" / "activity-model.js").read_text(
+        "utf-8"
+    )
+    activity_bands = re.findall(
+        r'key:\s*"([^"]+)",\s*id:\s*"age:([^"]+)",\s*label:\s*"([^"]+)",\s*maxSeconds:\s*([^}]+)\}',
+        activity_model,
+    )
+    assert [(k, lbl) for k, _id, lbl, _s in activity_bands] == [
+        (group.id, group.label) for group in groups_for("age")
+    ]
+    for k, aid, _lbl, max_s in activity_bands:
+        assert k == aid
+        if k == OLDER_GROUP_ID:
+            assert max_s.strip() == "null"
+        else:
+            expected_s = RECENT_WINDOW_SECONDS[k]
+            assert expected_s is not None
+            parsed_s = math.prod(int(p.replace("_", "")) for p in max_s.strip().split("*"))
+            assert parsed_s == int(expected_s)
 
     menu = dict(
         re.findall(

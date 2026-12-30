@@ -576,6 +576,7 @@ export function pageHeaderParts() {
     labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },
     branches: h("div", { class: "github-pull-branches page-header-line" }),
     status: h("div", { class: "github-pull-status page-header-line" }),
+    comments: h("div", { class: "github-pull-comments page-header-line" }),
     size: h("div", { class: "github-pull-size page-header-line page-header-size" }),
     summary: h("div", { class: "github-pull-summary metabrowser-diff-host page-header-line" }),
   };

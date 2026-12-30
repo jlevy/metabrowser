@@ -794,20 +794,26 @@ async function main() {
           "github-pull-meta",
           "github-pull-labels",
           "github-pull-branches",
+          "github-pull-comments",
           "github-pull-size",
           "github-pull-summary",
         ]);
-        const issueOrder = order(issue, ["github-pull-meta", "github-pull-labels"]);
+        const issueOrder = order(issue, [
+          "github-pull-meta",
+          "github-pull-labels",
+          "github-pull-comments",
+        ]);
         check(
           `${where}: the commit's lines are its author, revision, age, size, and Diff summary`,
           JSON.stringify(commitOrder) === "[0,1,2,3,4]" && commit.lines.length === 5,
           JSON.stringify(commit.lines.map((line) => line.cls)),
         );
         check(
-          `${where}: the pull request follows the 5-tier hierarchy (meta, labels, branches, size, summary)`,
+          `${where}: the pull request follows the header hierarchy (meta, labels, branches, comments, size, summary)`,
           JSON.stringify(pullOrder.slice(0, 3)) === "[0,1,2]" &&
-            pullOrder[3] === pull.lines.length - 2 &&
-            pullOrder[4] === pull.lines.length - 1 &&
+            pullOrder[3] === pull.lines.length - 3 &&
+            pullOrder[4] === pull.lines.length - 2 &&
+            pullOrder[5] === pull.lines.length - 1 &&
             pull.lines.every(
               (line, i) =>
                 i === 0 || line.top >= pull.lines[i - 1].top + pull.lines[i - 1].height - NEAR,
@@ -817,11 +823,12 @@ async function main() {
           ),
         );
         check(
-          `${where}: the issue follows the matching priority order (title, meta, unified badges & labels)`,
-          JSON.stringify(issueOrder) === "[0,1]" &&
-            issue.lines.length === 2 &&
+          `${where}: the issue follows the matching priority order (title, meta, badges & labels, comments)`,
+          JSON.stringify(issueOrder) === "[0,1,2]" &&
+            issue.lines.length === 3 &&
             issue.lines[0].top >= issue.title.height &&
             issue.lines[1].top >= issue.lines[0].top + issue.lines[0].height - NEAR &&
+            issue.lines[2].top >= issue.lines[1].top + issue.lines[1].height - NEAR &&
             issue.chipHeights.length === 4 &&
             issue.chipHeights.every((h) => Math.abs(h - issue.chipHeights[0]) <= NEAR),
           JSON.stringify({ lines: issue.lines.map((l) => l.cls), chipHeights: issue.chipHeights }),

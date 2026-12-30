@@ -3155,6 +3155,9 @@ _PULL_NUMBERS = frozenset(
         ".github-pull-stack-member-position",
         ".github-pull-stack-member-number",
         ".github-pull-guide-reference-pull",
+        ".folder-activity-entity-ref",
+        ".folder-activity-child-entity-ref",
+        ".pulse-digest-entity-ref",
         ".search-palette-pull-number",
         ".source-ref-selector-pull-number",
     }
@@ -7531,6 +7534,123 @@ def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> Non
     assert not retired_offenders, "\n".join(retired_offenders)
     assert not token_offenders, "\n".join(token_offenders)
     assert not flex_offenders, "\n".join(flex_offenders)
+
+
+def test_text_box_with_overflow_clipping_always_has_block_clearance() -> None:
+    """Any element combining `text-box: var(--text-box-trim)` with `overflow: hidden|clip`
+    must declare vertical box clearance (`padding-block`, `padding`, `padding-top`/`padding-bottom`,
+    or an explicit `block-size`/`height`).
+
+    Without vertical clearance, `text-box: trim-both cap alphabetic` collapses the box to
+    `1cap` and `overflow: hidden` slices off digit overshoot and descenders/commas
+    (for example `3 A, 1 M` in `.github-pull-summary .change-line-statuses`, `mb-tky5`).
+    """
+
+    def _has_clearance(decls: dict[str, str]) -> bool:
+        if any(
+            k in decls
+            for k in ("padding-block", "block-size", "height", "min-block-size", "min-height")
+        ):
+            return True
+        if "padding-top" in decls and "padding-bottom" in decls:
+            return True
+        pad = decls.get("padding", "").strip()
+        if pad:
+            parts = pad.split()
+            top = parts[0]
+            if top not in {"0", "0px"}:
+                return True
+        return False
+
+    def _clips_block(decls: dict[str, str]) -> bool:
+        for prop in ("overflow", "overflow-y"):
+            val = decls.get(prop, "").strip()
+            if val in {"hidden", "clip"}:
+                return True
+        return False
+
+    # Collect per-subject-class declarations across all stylesheets so cross-rule
+    # intersections (e.g. `.summary-toggle .change-line-group > span` + `.change-line-statuses`)
+    # are checked alongside same-rule declarations.
+    all_rules: list[tuple[str, str, dict[str, str]]] = [
+        (_sheet_name(sheet), " ".join(sel.split()), decls)
+        for sheet in _stylesheets()
+        for sel, decls in _rules_of(sheet)
+    ]
+
+    # Map each class that receives `text-box` directly or via a known child selector.
+    text_box_subjects: set[str] = set()
+    cleared_subjects: set[str] = set()
+    clipping_rules: list[tuple[str, str, set[str]]] = []
+    offenders: list[str] = []
+
+    for name, sel, decls in all_rules:
+        subj = _subject_classes(sel)
+        if _has_clearance(decls):
+            cleared_subjects.update(subj)
+        if _clips_block(decls):
+            clipping_rules.append((name, sel, subj))
+        if decls.get("text-box") is not None:
+            text_box_subjects.update(subj)
+            if _clips_block(decls) and not _has_clearance(decls):
+                offenders.append(
+                    f"{name} {sel}: combines text-box with overflow clipping and no vertical clearance"
+                )
+
+    # `.summary-toggle .change-line-group > span` and `.github-pull-summary-brief .change-line-group > span`
+    # apply `--text-box-trim` onto `.change-line-statuses` via a type selector (`> span`).
+    text_box_subjects.add("change-line-statuses")
+
+    for name, sel, subj in clipping_rules:
+        overlap = sorted(subj & text_box_subjects)
+        for cls in overlap:
+            if cls not in cleared_subjects:
+                offenders.append(
+                    f"{name} {sel}: clips .{cls} which receives --text-box-trim without vertical clearance"
+                )
+
+    assert not offenders, "\n".join(offenders)
+
+
+def test_cross_surface_pr_issue_and_disclosure_invariants() -> None:
+    """Pin shared cross-surface PR/Issue and disclosure invariants (`mb-g4ks`, `mb-2zzb`,
+    `mb-tpz1`, `mb-uvc1`)."""
+
+    def _merged_rules(path: Path) -> dict[str, dict[str, str]]:
+        merged: dict[str, dict[str, str]] = {}
+        for sel, decls in _rules_of(path):
+            norm = " ".join(sel.split())
+            merged.setdefault(norm, {}).update(decls)
+        return merged
+
+    plugins_dir = STATIC.parent / "builtin_plugins"
+    static_rules = _merged_rules(STATIC / "styles.css")
+    github_rules = _merged_rules(plugins_dir / "github" / "styles.css")
+    activity_rules = _merged_rules(plugins_dir / "folder" / "activity.css")
+    pulse_rules = _merged_rules(plugins_dir / "folder" / "pulse.css")
+
+    # Inline comment tallies baseline-align text and center only the icon (`mb-g4ks`).
+    assert github_rules[".github-comment-count"]["align-items"] == "baseline"
+    assert (
+        github_rules[".github-comment-count > .github-inline-meta-icon"]["align-self"] == "center"
+    )
+
+    # Detail-page comment row uses dark text ink (`mb-2zzb`).
+    assert github_rules[".github-pull-comments"]["color"] == "var(--text)"
+    assert github_rules[".github-pull-header a.github-comment-count-link"]["color"] == "var(--text)"
+
+    # Labeled object-list disclosures never fall back to macOS UA 11px button size (`mb-tpz1`).
+    assert static_rules[".mb-object-disclosure--labeled"]["font-size"] == "var(--body-font-size)"
+
+    # Activity and Overview Recent Activity entity numbers use bold dark text ink (`mb-uvc1`).
+    for sel, rules in (
+        (".folder-activity-entity-ref", activity_rules),
+        (".folder-activity-child-entity-ref", activity_rules),
+        (".pulse-digest-entity-ref", pulse_rules),
+    ):
+        assert rules[sel]["color"] == "var(--text)", sel
+        assert rules[sel]["font-weight"] == "var(--pull-number-weight)", sel
+        assert rules[sel]["font-variant-numeric"] == "var(--tabular-numerals)", sel
 
 
 def test_icons_never_carry_ad_hoc_vertical_translates_or_numeric_vertical_align() -> None:

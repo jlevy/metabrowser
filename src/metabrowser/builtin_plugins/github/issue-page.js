@@ -1160,6 +1160,7 @@ export function mountIssuePage(container, ctx, mb) {
     meta,
     labels: { row: labelsRow, list: labelList },
     status: statusRow,
+    comments: commentsRow,
   } = pageHeaderParts();
   const { row: stateRow, primary: statePrimary, details: stateDetails } = meta;
   const metaStrut = rowStrut();
@@ -1565,14 +1566,16 @@ export function mountIssuePage(container, ctx, mb) {
         const parts = [titleRow, stateRow];
         if (seed !== null) {
           placeChildren(labelList, [issueStateBadge(seed.state, ISSUE_STATES[seed.state].label)]);
-          parts.push(labelsRow);
+          placeChildren(commentsRow, []);
+          parts.push(labelsRow, commentsRow);
         } else if (
           model.status !== "unavailable" &&
           model.hasIssuesEnabled &&
           !model.isPullRequest
         ) {
           placeChildren(labelList, []);
-          parts.push(labelsRow);
+          placeChildren(commentsRow, []);
+          parts.push(labelsRow, commentsRow);
         }
         if (!statusRow.hidden) {
           parts.push(statusRow);
@@ -1647,7 +1650,8 @@ export function mountIssuePage(container, ctx, mb) {
       });
     }
 
-    // Tier 2: `<avatar> author opened 2d ago [· updated/closed ...] · [💬 N comments]`
+    // Tier 2: `<avatar> author opened 2d ago [· updated/closed ...]`
+    // Comments live on their own dark-font row (`commentsRow`) below badges/labels (`mb-2zzb`).
     const commentLink = createDetailCommentAnchor(issue.commentsCount, {
       doc: document,
       mb,
@@ -1679,8 +1683,9 @@ export function mountIssuePage(container, ctx, mb) {
     }
     statePrimary.hidden = false;
     stateDetails.hidden = false;
-    placeChildren(statePrimary, [stateDetails, ...agesLine(ages, [" · ", commentLink])]);
+    placeChildren(statePrimary, [stateDetails, ...agesLine(ages)]);
     placeChildren(stateRow, [meta.lead, metaStrut]);
+    placeChildren(commentsRow, [commentLink]);
 
     // Tier 3: unified wrapping row of state badge, issue type (when present), and all labels.
     placeChildren(labelList, [
@@ -1706,7 +1711,7 @@ export function mountIssuePage(container, ctx, mb) {
 
     placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [titleRow, stateRow, labelsRow];
+    const headerChildren = [titleRow, stateRow, labelsRow, commentsRow];
     if (!statusRow.hidden) {
       headerChildren.push(statusRow);
     }

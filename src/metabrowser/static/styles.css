@@ -5459,6 +5459,13 @@ a.tab-btn {
   background: var(--sidebar-bg);
   transition: box-shadow var(--transition-fast);
 }
+/* Match the right edge of rows inside `.tree-content` (which reserves `--scrollbar-width`
+   via `scrollbar-gutter: stable`) so right-aligned totals in the metadata band align flush
+   with file and folder sizes below while the bottom border still spans the full pane width
+   (`mb-fgca`). */
+.nav-metadata-band > .nav-metadata {
+  padding-inline-end: calc(var(--pane-header-padding-x) + var(--scrollbar-width));
+}
 [data-nav-toolbar][hidden] + .nav-metadata-band {
   display: none;
 }
@@ -5668,22 +5675,28 @@ a.tab-btn {
    It takes the shared tokens, not an .age-* class, because the name is not an age: the
    heading keeps its size, weight, caps, and tracking, and its tally stays muted.
    tests/test_tree_groups.py holds the mapping to the menu's and to the tiers. */
-.tree-section[data-tree-group="age:live"] .tree-section-label {
+.tree-section[data-tree-group="age:live"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:live"] {
   color: var(--file-age-live);
 }
-.tree-section[data-tree-group="age:1h"] .tree-section-label {
+.tree-section[data-tree-group="age:1h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:1h"] {
   color: var(--file-age-min);
 }
-.tree-section[data-tree-group="age:24h"] .tree-section-label {
+.tree-section[data-tree-group="age:24h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:24h"] {
   color: var(--file-age-hr);
 }
-.tree-section[data-tree-group="age:7d"] .tree-section-label {
+.tree-section[data-tree-group="age:7d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:7d"] {
   color: var(--file-age-day);
 }
-.tree-section[data-tree-group="age:30d"] .tree-section-label {
+.tree-section[data-tree-group="age:30d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:30d"] {
   color: var(--file-age-wk);
 }
-.tree-section[data-tree-group="age:older"] .tree-section-label {
+.tree-section[data-tree-group="age:older"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:older"] {
   color: var(--file-age-old);
 }
 /* Regrouping (docs/project/architecture/arch-interface-files.md,
@@ -10321,9 +10334,12 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .mb-object-section-heading {
   padding: 10px var(--content-padding-x) 4px;
+  font-family: var(--font-sans);
   font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
-  color: var(--muted);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -10396,8 +10412,12 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   padding: 2px 6px;
   gap: 5px;
   font-family: var(--font-sans);
+  font-size: var(--body-font-size);
   font-weight: var(--weight-medium);
   line-height: 1.25;
+}
+.mb-object-list--nav-row .mb-object-disclosure--labeled {
+  font-size: var(--nav-font-size);
 }
 .mb-object-disclosure-label {
   text-box: var(--text-box-trim);
