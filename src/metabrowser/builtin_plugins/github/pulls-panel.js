@@ -363,7 +363,7 @@ const CHECKOUT_NOT_LISTED =
  *   advisory: string | null,
  *   refreshingRows?: number[],
  *   empty: string | null,
- *   progress: { count: string | null } | null,
+ *   progress: { count: string | null, fetched: number | null } | null,
  *   canLoadMore: boolean,
  *   loadingMore: boolean,
  *   github: string | null,
@@ -834,6 +834,7 @@ export function describePulls(envelope, page) {
         crawling && envelope.fetched > 0
           ? `~${page.formatCount(envelope.fetched)} pull requests fetched`
           : null,
+      fetched: crawling && envelope.fetched > 0 ? envelope.fetched : null,
     };
   }
   // Mirror `extendDisplay`'s exact admission bound so "Load more" is shown iff clicking it
@@ -6926,8 +6927,14 @@ export function mountPullsPanel(container, ctx, mb) {
     if (listMissing) {
       footChildren.push(missing);
     } else if (model.progress !== null) {
-      if (model.progress.count !== null) {
-        mb.renderIndexProgress(counting, model.progress.count);
+      if (model.progress.fetched !== null) {
+        mb.renderIndexProgress(counting, {
+          label: FETCHING,
+          count: model.progress.fetched,
+          unit: "pull request",
+          verb: "fetched",
+          approximate: true,
+        });
         footChildren.push(counting);
       } else {
         footChildren.push(updating);

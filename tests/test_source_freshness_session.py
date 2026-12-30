@@ -660,7 +660,9 @@ def test_a_folders_row_names_its_store_of_the_origin_on_every_page() -> None:
     assert stale["paint"] is None
     pressed = by_name["the reader's own Refresh says so while it runs"]
     assert pressed["requests"] == ["POST /api/source/refresh {}"]
-    assert pressed["paint"]["label"] == "Refreshing…"
+    assert pressed["paint"]["tone"] == "refreshing"
+    assert pressed["paint"]["label"] == ""
+    assert pressed["paint"]["ariaLabel"] == "Refreshing from origin"
     fetched = by_name["the store was fetched without showing the footer or reloading"]
     assert fetched["paint"] is None
     failed = by_name["a fetch that failed says the checkout is unchanged"]
@@ -689,7 +691,17 @@ def test_a_folders_page_follows_its_checkouts_own_branch() -> None:
     followed = by_name["the reader committed on the branch; the page follows it"]
     assert followed["requests"][0] == ask
     assert followed["requests"][1].startswith('POST /api/source/pin {"ref":"refs/heads/trunk"')
-    assert (followed["reloads"], followed["paint"]["label"]) == (1, "Updating to trunk…")
+    assert (
+        followed["reloads"],
+        followed["paint"]["tone"],
+        followed["paint"]["label"],
+        followed["paint"]["ariaLabel"],
+    ) == (
+        1,
+        "refreshing",
+        "",
+        "Updating to trunk",
+    )
     # With no store nothing is refreshable, so there is no row, and the page asks all the same.
     plain = by_name["with no store of an origin there is no row, and the page still asks"]
     assert (plain["requests"], plain["timer"], plain["paint"]) == (
@@ -736,7 +748,9 @@ def test_the_session_runs_on_the_recording() -> None:
         'POST /api/source/pin {"ref":"refs/remotes/origin/topic","view":"/view/"}'
     )
     assert (followed["reloads"], followed["paint"]["offer"]) == (1, None)
-    assert followed["paint"]["label"] == "Updating to topic…"
+    assert followed["paint"]["tone"] == "refreshing"
+    assert followed["paint"]["label"] == ""
+    assert followed["paint"]["ariaLabel"] == "Updating to topic"
     elsewhere = by_name["a page on a file the new commit lacks goes to the root"]
     assert (elsewhere["navigated"], elsewhere["reloads"]) == (["/view/"], 0)
     refused_follow = by_name["a refused follow says why and offers a reload"]

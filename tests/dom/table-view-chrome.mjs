@@ -176,7 +176,12 @@ async function main() {
       const sidebar = document.querySelector("#index-progress");
       const inline = document.createElement("div");
       document.querySelector("#preview-pane").append(inline);
-      window.metabrowser.renderIndexProgress(inline, "Indexing collection…");
+      window.metabrowser.renderIndexProgress(inline, {
+        label: "Indexing collection",
+        count: 42,
+        unit: "file",
+        verb: "scanned",
+      });
       const paint = (status) => {
         const text = getComputedStyle(status.querySelector(".index-progress-text"));
         const spinner = getComputedStyle(status.querySelector(".index-progress-spinner"));

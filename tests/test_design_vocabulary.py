@@ -3028,12 +3028,15 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     for name, lucide in (
         ("gitPullRequest", "git-pull-request"),
         ("gitPullRequestDraft", "git-pull-request-draft"),
-        ("gitMerge", "git-merge"),
         ("gitPullRequestClosed", "git-pull-request-closed"),
     ):
         assert f"{name}: // Lucide `{lucide}`" in state
         assert f'"{name}"' in state
         assert name not in icons, f"{name} is back in the shell's eager icon registry"
+    assert '"gitMerge"' in state and "m15 6.5 2 2 4-4" in state, (
+        "merged PR icon carries its upper-right completion check mark (Principle 10)"
+    )
+    assert "gitMerge" not in icons, "gitMerge is back in the shell's eager icon registry"
     assert 'fill="none" stroke="currentColor"' in state, "a state's glyph takes its color"
     # A row and its page match: one state's icon, from one module; a Pulls row draws its
     # icon with its fields (stack-member-row.js).
@@ -3057,7 +3060,8 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     assert 'class: "changed-file-name github-pull-file-name mb-refreshing-text"' in files
     assert 'group.classList.toggle("mb-refreshing-group", next.refreshing);' in files
     assert '"aria-busy"' not in files, "the usable tree group is never busy"
-    assert "spinner.hidden = !next.loading;" in files
+    assert "missing.hidden = !showMissing;" in files
+    assert "spinner.hidden = !(next.loading && showLineCount);" in files
     # A file the comparison does not hold is muted ink, so its name breathes as a muted line.
     muted_name = github[
         ".github-pull-files.mb-refreshing-group .github-pull-file-muted > .github-pull-file-name"
@@ -3567,11 +3571,14 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert "github-pull-timeline-loading" not in page
     assert 'class: "spinner spinner-sm"' not in page
     spinners = page.count('h("span", { class: "spinner", "aria-hidden": "true" })')
-    assert spinners == 2, "only the diff host and Changes with nothing cached spin"
+    assert spinners == 1, (
+        "only the diff host spins directly; Changes pending uses createLoadingProgress"
+    )
     assert '"loading mb-delayed-loading github-pull-diff-loading"' in page
-    assert '"loading mb-delayed-loading github-pull-changes-pending"' in page
+    assert 'mb.createLoadingProgress("missing", "Fetching changes")' in page
+    assert 'changesPendingNode.classList.add("github-pull-changes-pending")' in page
     assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in ui
-    assert 'meta.line.classList.toggle("mb-refreshing", busy);' in page
+    assert 'meta.line.classList.toggle("mb-refreshing", hasAge);' in page
     assert 'meta.line.setAttribute("aria-busy", "true");' in page
     assert 'status.setAttribute("aria-busy"' not in page, "the status line's controls stay usable"
     assert '"recent-loading github-pull-loading github-pull-section-loading"' in page
@@ -6349,6 +6356,62 @@ def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
     assert lead.get("min-height") == "1lh"
 
 
+def test_section_heading_rows_wrap_and_never_collide() -> None:
+    """Heading-plus-action rows wrap instead of squeezing or colliding tallies and links."""
+
+    styles_rules = dict(_rules_of(STATIC / "styles.css"))
+    row = styles_rules[".section-heading-row"]
+    assert row.get("display") == "flex"
+    assert row.get("flex-wrap") == "wrap"
+    assert row.get("justify-content") == "space-between"
+
+    row_heading = styles_rules[".section-heading-row > .section-heading"]
+    assert row_heading.get("flex-wrap") == "wrap"
+    assert row_heading.get("min-width") != "0"
+    assert row_heading.get("white-space") != "nowrap"
+
+    row_trailing = styles_rules[".section-heading-row > :not(.section-heading)"]
+    assert row_trailing.get("flex") == "none"
+
+    pulse_js = _strip_js_comments(
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "repo-pulse-panel.js").read_text(encoding="utf-8")
+    )
+    assert "section-heading-row repo-pulse-col-head" in pulse_js
+    assert "section-heading-row repo-pulse-rail-releases-head" in pulse_js
+
+    wrapping_heading_rows = (
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css", ".folder-overview-panel-heading"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse-tab.css", ".folder-pulse-chart-head"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "agents" / "agents-views.css", ".agents-heading-row"),
+        (
+            REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css",
+            ".github-pull-guide-outline-head",
+        ),
+    )
+    for css_path, selector in wrapping_heading_rows:
+        merged: dict[str, str] = {}
+        for sel, decls in _rules_of(css_path):
+            if sel == selector:
+                merged.update(decls)
+        assert merged.get("flex-wrap") == "wrap", f"{css_path.name} {selector} must wrap"
+
+    # Unclipped `min-width: 0` + `white-space: nowrap` on a heading flex item lets its text
+    # paint past its box right over an adjacent action link.
+    heading_selectors = (
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css", ".repo-pulse-rail-label"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css", ".repo-pulse-col-heading"),
+        (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse-tab.css", ".folder-pulse-chart-heading"),
+    )
+    for css_path, selector in heading_selectors:
+        for sel, rule in _rules_of(css_path):
+            if sel != selector:
+                continue
+            assert rule.get("min-width") != "0" or any(
+                k in rule and any(v in rule[k] for v in ("hidden", "clip"))
+                for k in ("overflow", "overflow-x", "overflow-inline")
+            ), f"{css_path.name} {selector} shrinks below painted text without clipping: {rule}"
+
+
 def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     """Structural gates for Issues sidebar chrome, row alignment, and static GitHub pills."""
 
@@ -7477,3 +7540,26 @@ def test_wrappable_buttons_never_fix_block_size() -> None:
                 f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
             )
     assert not offenders, "\n".join(offenders)
+
+
+def test_github_timeline_events_and_commit_day_headings_obey_design_system() -> None:
+    """PR/Issue timeline events wire into the shared vertical rail and PR commit day headings
+    never inherit browser UA h2 sizing."""
+
+    github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
+    timeline = github[".github-timeline-event"]
+    assert timeline["display"] == "block"
+    assert timeline["font-size"] == "var(--body-font-size)"
+    assert "var(--actor-avatar-size)" in timeline["padding"]
+    assert "var(--actor-identity-gap)" in timeline["padding"]
+    assert github[".github-timeline-event::after"]["left"] == (
+        "calc(var(--github-pull-rail) - var(--github-pull-node) / 2)"
+    )
+    assert github[".github-pull-commit-actor"]["align-self"] == "flex-start"
+
+    day_head = github[".github-commits-day-head"]
+    assert day_head["font-size"] == "var(--label-font-size)"
+    commits_js = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-commits-view.js").read_text(
+        encoding="utf-8"
+    )
+    assert '"group-heading github-commits-day-label"' in commits_js

@@ -1316,6 +1316,12 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
             ? "Net default-branch diff across this window."
             : "Approximate net default-branch diff across this window.",
         });
+      } else if (summary.churn.indexing) {
+        addKpi({
+          key: "churn",
+          label: "Net Churn",
+          primaryNodes: [mb.createLoadingProgress("missing", "Indexing net churn", doc)],
+        });
       } else if (summary.churn.note) {
         addKpi({
           key: "churn",

@@ -1054,7 +1054,7 @@ export function entityMention(options) {
   const numberSpan = h("span", { class: "github-pull-number github-entity-mention-number" }, [
     `#${options.number}`,
   ]);
-  const inner = [icon, titleSpan, numberSpan];
+  const inner = [icon, titleSpan, " ", numberSpan];
   /** @type {HTMLElement} */
   let main;
   if (options.href) {
@@ -1085,11 +1085,12 @@ export function entityMention(options) {
   const parts = [main];
   if (options.repository) {
     parts.push(
+      " ",
       h("span", { class: "github-pull-quiet github-entity-mention-repo" }, [options.repository]),
     );
   }
   if (options.ageNode) {
-    parts.push(h("span", { class: "github-pull-quiet" }, ["·"]), options.ageNode);
+    parts.push(" ", h("span", { class: "github-pull-quiet" }, ["·"]), " ", options.ageNode);
   }
   return h("span", { class: "github-entity-mention" }, parts);
 }

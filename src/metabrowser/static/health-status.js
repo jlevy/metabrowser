@@ -734,7 +734,7 @@
     if (inFlightApi > 0 || inFlightGitSync > 0 || opts.refreshing === true) {
       detailLines.push("Remote updates in progress.");
     } else if (inFlightLocal > 0) {
-      detailLines.push("Reading local project data.");
+      detailLines.push("Local project updates in progress.");
     }
     for (const subsystem of allSubsystems) {
       if (detailLines.length >= 2) {
@@ -4235,7 +4235,7 @@
         inflightChip.dataset.tipText = detail;
         inflightChip.setAttribute("aria-label", detail);
       } else if (snap.refreshing) {
-        inflightChip.textContent = "Refreshing";
+        inflightChip.textContent = "Active";
         inflightChip.dataset.active = "true";
         inflightChip.dataset.tipText = "Refreshing view";
         inflightChip.setAttribute("aria-label", "Refreshing view");

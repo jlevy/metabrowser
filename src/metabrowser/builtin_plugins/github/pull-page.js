@@ -616,7 +616,6 @@ const REFRESH_FAILURES = Object.freeze({
   lender_missing: "The checkout cannot supply these changes.",
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
-const REFRESH_PROGRESS = "Refreshing…";
 /**
  * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
  * displayed, these surface through the Cloud Status health provider rather than injecting
@@ -827,6 +826,7 @@ const TRUNCATED = Object.freeze({
  *   message: string | null,
  *   refreshing: boolean,
  *   revalidating: boolean,
+ *   refreshingProgress: boolean,
  *   canRefresh: boolean,
  *   retryRead?: true,
  *   canRetryComparison: boolean,
@@ -1938,6 +1938,7 @@ export function describePull(envelope, page) {
     message: page.error ?? null,
     refreshing: false,
     revalidating: false,
+    refreshingProgress: false,
     canRefresh: false,
     canRetryComparison: false,
     canFetchComparison: false,
@@ -2052,9 +2053,8 @@ export function describePull(envelope, page) {
     );
     model.contentReady = true;
     model.message = page.error ?? null;
-    if (model.refreshing) {
-      model.freshness = REFRESH_PROGRESS;
-    } else if (offline) {
+    model.refreshingProgress = model.refreshing && model.failure === null;
+    if (offline) {
       model.freshness = `Offline · description fetched ${relativeAge(preview.observed_at, page.nowMs)} via GitHub CLI`;
     }
     model.canRefresh =
@@ -2068,9 +2068,8 @@ export function describePull(envelope, page) {
     model.changesPending =
       model.refreshing ||
       (diffTab(page.tab) && (page.fetching === true || page.fetchQueued === true));
-    model.filesUnavailable = model.changesPending
-      ? "Changes are still being prepared."
-      : "Changes are unavailable because the full pull request could not be loaded.";
+    model.filesUnavailable =
+      "Changes are unavailable because the full pull request could not be loaded.";
     // The record follows the core, and its comparison with it unless the server has no store;
     // a core read from the cache (`not_started`) has its record coming once a read runs.
     model.comparisonComing =
@@ -2115,10 +2114,13 @@ export function describePull(envelope, page) {
   // A refresh the page is about to ask for, said or not, is not offered as well.
   model.canRefresh =
     !envelope.refreshing && !model.revalidating && page.refreshDue !== true && !held && !offline;
-  if (model.failure === null && (model.revalidating || (envelope.refreshing && news))) {
-    model.freshness = REFRESH_PROGRESS;
-  } else if (offline && envelope.state === "stale") {
+  const stamp = record.fetched_at ?? envelope.fetched_at ?? null;
+  model.refreshingProgress =
+    model.failure === null && (model.revalidating || (envelope.refreshing && news));
+  if (offline && envelope.state === "stale") {
     model.freshness = offlineFetchNote(relativeAge(record.fetched_at ?? null, page.nowMs));
+  } else if (model.refreshingProgress && stamp !== null) {
+    model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
   }
   if (envelope.head_moved === true) {
     // The diff on screen stays until the reader takes the newer one, which a refresh offers.
@@ -2185,14 +2187,14 @@ export function describePull(envelope, page) {
     model.canRetryComparison = !offline && !model.changesPending && failed;
     model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
-    if (model.changesPending) {
-      model.filesUnavailable = "Fetching changes…";
-    } else if (!failed) {
-      model.filesUnavailable = CHANGES_NOT_FETCHED;
-    } else if (typeof page.comparisonRefusal === "string") {
-      // A later read clears the refusal's error; its reason stays until the page asks again.
-      // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
-      model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+    if (!model.changesPending) {
+      if (!failed) {
+        model.filesUnavailable = CHANGES_NOT_FETCHED;
+      } else if (typeof page.comparisonRefusal === "string") {
+        // A later read clears the refusal's error; its reason stays until the page asks again.
+        // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
+        model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+      }
     }
   }
   const comparison = pullComparison(envelope);
@@ -5579,9 +5581,6 @@ export function numberHeaderControls(shortcuts, held, controls, signal) {
   }
 }
 
-/** What the Checks tab says while the server has counted the head's checks and not listed them. */
-const CHECKS_BEING_LISTED = "Reading the list of checks…";
-
 /**
  * The dot between the Checks summary's counts, "3 success · 1 failure": muted and hidden
  * from a screen reader, which is told a comma in its place.
@@ -5648,6 +5647,10 @@ export function mountPullPage(container, ctx, mb) {
   // freshness line remains available for the age and connectivity notices.
   const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
   authorPending.classList.add("github-pull-author-pending");
+  const refreshProgress = mb.createLoadingProgress("updating", "Refreshing pull request");
+  const checksListingPending = mb.createLoadingProgress("missing", "Reading checks");
+  const changesPendingNode = mb.createLoadingProgress("missing", "Fetching changes");
+  changesPendingNode.classList.add("github-pull-changes-pending");
   // The navigation's Refresh button reports the completed fetch.
   // The head and base branches (`branchesRow`) are on a line of their own under the author's
   // sentence: a line tall, the merge's arrow's, while no record is shown too.
@@ -7036,7 +7039,9 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * Breathe the progress text while a refresh of what is shown runs or is due.
+   * Breathe the existing factual age line while a refresh of what is shown runs or is due,
+   * or mount the delayed neutral spinner in the note slot when a core preview has no
+   * full-record age yet.
    *
    * @param {PullModel | null} model
    */
@@ -7044,14 +7049,24 @@ export function mountPullPage(container, ctx, mb) {
     const busy =
       model !== null &&
       model.pull !== null &&
-      model.freshness === REFRESH_PROGRESS &&
+      model.refreshingProgress === true &&
       model.failureHold !== true;
-    meta.line.classList.toggle("mb-refreshing", busy);
-    // Busy belongs to the progress text; the header controls stay usable.
-    if (busy) {
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    // Busy belongs to the breathing age line; the header controls stay usable.
+    if (hasAge) {
       meta.line.setAttribute("aria-busy", "true");
     } else {
       meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress.remove();
     }
   }
 
@@ -8380,9 +8395,7 @@ export function mountPullPage(container, ctx, mb) {
       if (summary.listing === true) {
         // The server counted the head's checks and has not listed them yet: the page's own
         // read lists them, and the counts and the verdict above stand meanwhile.
-        checksSection.append(
-          h("p", { class: "github-pull-quiet mb-refreshing-muted" }, [CHECKS_BEING_LISTED]),
-        );
+        checksSection.append(checksListingPending);
       }
       checkRows = summary.items.map((item) =>
         h("li", {}, [
@@ -9629,19 +9642,11 @@ export function mountPullPage(container, ctx, mb) {
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
-        // Nothing of Changes is cached yet and its shape is unknown: the shared spinner after
-        // the quiet period, and the sentence only for a screen reader.
-        body.replaceChildren(
-          h(
-            "div",
-            {
-              class: "loading mb-delayed-loading github-pull-changes-pending",
-              role: "status",
-              "aria-label": model.filesUnavailable,
-            },
-            [h("span", { class: "spinner", "aria-hidden": "true" })],
-          ),
-        );
+        // Nothing of Changes is cached yet and its shape is unknown: Case 2 breathing
+        // placeholder after the quiet period, with the accessible name on aria-label only.
+        if (body.firstChild !== changesPendingNode || body.childNodes.length !== 1) {
+          body.replaceChildren(changesPendingNode);
+        }
         return;
       }
       const message = notice(model.corePreview ? null : "error", [model.filesUnavailable]);

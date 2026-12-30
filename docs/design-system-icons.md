@@ -302,7 +302,7 @@ in `/`, so neither draws a folder icon.
 | --- | --- | --- | --- | --- | --- |
 | `gitPullRequest`, Lucide `git-pull-request` | Plugin | An open pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestDraft`, Lucide `git-pull-request-draft` | Plugin | A draft pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-draft` | `--icon-glyph` in a row; `1em` of the page’s title |
-| `gitMerge`, Lucide `git-merge` | Plugin | A merged pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `gitMerge`, Lucide git-merge with upper-right check | Plugin | A merged pull request (merge glyph with upper-right completion check) | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | Plugin | A closed pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-closed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |

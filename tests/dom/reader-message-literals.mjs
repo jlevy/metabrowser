@@ -6,7 +6,7 @@
 // expression from a division and a template's text from its expressions, and prints one
 // JSON array of records:
 //
-//   {file, line, kind, text, expressions, context, functions, callee, caught, exception}
+//   {file, line, kind, text, expressions, context, functions, callee, caught, exception, sink}
 //
 // kind is "string" or "template". text is the literal's own characters; a template's
 // expressions are joined into it as `${…}`, and their source is in expressions. context
@@ -19,6 +19,12 @@
 //   "key"      a property name, or the key of an element access
 //   "compare"  an operand of ===, !==, ==, !=, or `in`, or a switch case
 //   "text"     anything else: a value the code may set into the page
+//
+// sink (on "string" and "template" records) is "accessible" when deterministic AST flow
+// proves the literal reaches only non-visual accessible-name or tooltip/placeholder sinks
+// (`aria-label`, `sr-only`, `createLoadingProgress(..., label)`, `renderIndexProgress`
+// descriptor `label`, `mountOperationalStatus` models with `state: "working"`,
+// `data-tip-text`, `<input placeholder>`), and "visible" otherwise.
 //
 // functions names the functions around the literal, innermost first, so the check can tell
 // a notice's builder; callee is the call the literal is the first argument of, such as
@@ -798,6 +804,646 @@ function isRefreshStampExpr(expr, refreshBindings) {
   return isLastRefreshAccess(node);
 }
 
+const ACCESSIBLE_ATTRS = new Set(["aria-label", "data-tip-text", "placeholder"]);
+const ACCESSIBLE_PROPS = new Set(["aria-label", "ariaLabel", "data-tip-text"]);
+const PLACEHOLDER_ELEMENT_TAGS = new Set(["input", "textarea"]);
+const SR_ONLY_RE = /\bsr-only\b/;
+
+/**
+ * Return the static property name string of a property assignment or element access,
+ * or `null` if dynamic.
+ * @param {import("typescript").PropertyName} name
+ * @returns {string | null}
+ */
+function staticPropertyName(name) {
+  if (
+    ts.isIdentifier(name) ||
+    ts.isStringLiteral(name) ||
+    ts.isNoSubstitutionTemplateLiteral(name)
+  ) {
+    return name.text;
+  }
+  return null;
+}
+
+/**
+ * Whether *expr* is a string literal (or template with no substitutions) equal to *expected*,
+ * or matching *regex*.
+ * @param {import("typescript").Expression | undefined} expr
+ * @returns {string | null}
+ */
+function staticString(expr) {
+  if (!expr) {
+    return null;
+  }
+  let node = expr;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    node = node.expression;
+  }
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return node.text;
+  }
+  return null;
+}
+
+/**
+ * Whether an object literal expression sets `class` or `className` to include `sr-only`.
+ * @param {import("typescript").Expression | undefined} expr
+ * @returns {boolean}
+ */
+function objectHasSrOnlyClass(expr) {
+  if (!expr || !ts.isObjectLiteralExpression(expr)) {
+    return false;
+  }
+  for (const prop of expr.properties) {
+    if (!ts.isPropertyAssignment(prop)) {
+      continue;
+    }
+    const key = staticPropertyName(prop.name);
+    if (key === "class" || key === "className") {
+      const value = staticString(prop.initializer);
+      if (value !== null && SR_ONLY_RE.test(value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether *stateExpr* evaluates to `"working"` on the same conditional guard chain
+ * that leads to *node* inside a sibling `text` property (e.g.
+ * `{ state: online ? (working ? "working" : "unavailable") : "paused",
+ *    text: online ? (working ? FETCHING : ...) : "Offline." }`).
+ *
+ * @param {import("typescript").Node} node
+ * @param {import("typescript").Expression} textInit
+ * @param {import("typescript").Expression} stateInit
+ * @param {import("typescript").SourceFile} tree
+ * @returns {boolean}
+ */
+function matchesWorkingGuard(node, textInit, stateInit, tree) {
+  if (staticString(stateInit) === "working") {
+    return true;
+  }
+  /** @type {Array<{cond: string, branch: "true" | "false"}>} */
+  const path = [];
+  for (let at = node; at && at !== textInit; at = at.parent) {
+    const parent = at.parent;
+    if (ts.isConditionalExpression(parent)) {
+      if (parent.whenTrue === at) {
+        path.push({ cond: parent.condition.getText(tree), branch: "true" });
+      } else if (parent.whenFalse === at) {
+        path.push({ cond: parent.condition.getText(tree), branch: "false" });
+      }
+    }
+  }
+  path.reverse();
+  let stateCursor = stateInit;
+  for (const step of path) {
+    while (ts.isParenthesizedExpression(stateCursor)) {
+      stateCursor = stateCursor.expression;
+    }
+    if (!ts.isConditionalExpression(stateCursor)) {
+      return false;
+    }
+    if (stateCursor.condition.getText(tree) !== step.cond) {
+      return false;
+    }
+    stateCursor = step.branch === "true" ? stateCursor.whenTrue : stateCursor.whenFalse;
+  }
+  return staticString(stateCursor) === "working";
+}
+
+/**
+ * Return the callee's simple identifier or method name, or `""`.
+ * @param {import("typescript").CallExpression} call
+ * @returns {string}
+ */
+function callName(call) {
+  const callee = call.expression;
+  if (ts.isIdentifier(callee)) {
+    return callee.text;
+  }
+  if (ts.isPropertyAccessExpression(callee)) {
+    return callee.name.text;
+  }
+  return "";
+}
+
+/**
+ * Deterministic intra-file AST analysis classifying which string and template literals
+ * flow exclusively into provably non-visual accessible-name, tooltip, or placeholder sinks.
+ *
+ * @param {import("typescript").SourceFile} tree
+ */
+function analyzeAccessibleSinks(tree) {
+  /** @type {Map<import("typescript").Identifier, import("typescript").Node>} */
+  const declOf = new Map();
+  /** @type {Map<import("typescript").Node, import("typescript").Identifier[]>} */
+  const refsByDecl = new Map();
+  /** @type {Set<import("typescript").Node>} */
+  const exportedDecls = new Set();
+  /** @type {Set<import("typescript").Node>} */
+  const srOnlyDecls = new Set();
+  /** @type {Map<import("typescript").Node, import("typescript").FunctionLikeDeclarationBase>} */
+  const declToFn = new Map();
+  /** @type {Map<import("typescript").FunctionLikeDeclarationBase, import("typescript").ParameterDeclaration[]>} */
+  const fnParams = new Map();
+  /** @type {Set<import("typescript").Node>} */
+  const varDecls = new Set();
+
+  /** @param {import("typescript").Node} decl */
+  function ensureRefList(decl) {
+    let list = refsByDecl.get(decl);
+    if (!list) {
+      list = [];
+      refsByDecl.set(decl, list);
+    }
+    return list;
+  }
+
+  /** @param {import("typescript").Statement} stmt */
+  function hasExportModifier(stmt) {
+    const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
+    return Boolean(mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+  }
+
+  /** @typedef {{ map: Map<string, import("typescript").Node>, parent: ScopeNode | null }} ScopeNode */
+
+  /**
+   * @param {ScopeNode | null} scope
+   * @param {string} name
+   * @returns {import("typescript").Node | undefined}
+   */
+  function lookup(scope, name) {
+    for (let cursor = scope; cursor !== null; cursor = cursor.parent) {
+      const hit = cursor.map.get(name);
+      if (hit !== undefined) {
+        return hit;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * @param {readonly import("typescript").Statement[]} statements
+   * @param {ScopeNode} env
+   * @param {ScopeNode} varEnv
+   */
+  function predeclare(statements, env, varEnv) {
+    for (const stmt of statements) {
+      if (ts.isVariableStatement(stmt)) {
+        const isExported = hasExportModifier(stmt);
+        const target = (stmt.declarationList.flags & ts.NodeFlags.BlockScoped) === 0 ? varEnv : env;
+        for (const decl of stmt.declarationList.declarations) {
+          bindPattern(decl.name, decl, target.map);
+          if (ts.isIdentifier(decl.name)) {
+            varDecls.add(decl);
+            if (isExported) {
+              exportedDecls.add(decl);
+            }
+            if (
+              decl.initializer &&
+              (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+            ) {
+              declToFn.set(decl, decl.initializer);
+            }
+          }
+        }
+      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        varEnv.map.set(stmt.name.text, stmt);
+        env.map.set(stmt.name.text, stmt);
+        declToFn.set(stmt, stmt);
+        if (hasExportModifier(stmt)) {
+          exportedDecls.add(stmt);
+        }
+      }
+    }
+  }
+
+  /**
+   * @param {import("typescript").Node} node
+   * @param {ScopeNode} env
+   * @param {ScopeNode} [varEnv]
+   */
+  function walkScope(node, env, varEnv = env) {
+    if (ts.isSourceFile(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      predeclare(node.statements, inner, inner);
+      ts.forEachChild(node, (child) => walkScope(child, inner, inner));
+      return;
+    }
+    if (ts.isBlock(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      predeclare(node.statements, inner, varEnv);
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
+      return;
+    }
+    if (ts.isCaseBlock(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      for (const clause of node.clauses) {
+        predeclare(clause.statements, inner, varEnv);
+      }
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
+      return;
+    }
+    if (ts.isCatchClause(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      if (node.variableDeclaration) {
+        bindPattern(node.variableDeclaration.name, node.variableDeclaration, inner.map);
+      }
+      walkScope(node.block, inner, varEnv);
+      return;
+    }
+    if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      if (node.initializer && ts.isVariableDeclarationList(node.initializer)) {
+        const target = (node.initializer.flags & ts.NodeFlags.BlockScoped) === 0 ? varEnv : inner;
+        for (const decl of node.initializer.declarations) {
+          bindPattern(decl.name, decl, target.map);
+        }
+      }
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
+      return;
+    }
+    if (ts.isFunctionLike(node)) {
+      /** @type {ScopeNode} */
+      const inner = { map: new Map(), parent: env };
+      fnParams.set(node, [...node.parameters]);
+      for (const param of node.parameters) {
+        bindPattern(param.name, param, inner.map);
+        if (param.initializer) {
+          walkScope(param.initializer, inner, inner);
+        }
+      }
+      if (node.body) {
+        walkScope(node.body, inner, inner);
+      }
+      return;
+    }
+    if (ts.isExportSpecifier(node)) {
+      const localName = (node.propertyName ?? node.name).text;
+      const decl = lookup(env, localName);
+      if (decl) {
+        exportedDecls.add(decl);
+      }
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const isDeclOrProp =
+        parent &&
+        ((ts.isVariableDeclaration(parent) && parent.name === node) ||
+          (ts.isFunctionDeclaration(parent) && parent.name === node) ||
+          (ts.isParameter(parent) && parent.name === node) ||
+          (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+          (ts.isPropertyAssignment(parent) && parent.name === node) ||
+          (ts.isMethodDeclaration(parent) && parent.name === node) ||
+          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
+          (ts.isBindingElement(parent) && (parent.propertyName === node || parent.name === node)) ||
+          (ts.isLabeledStatement(parent) && parent.label === node));
+      if (!isDeclOrProp) {
+        const decl = lookup(env, node.text);
+        if (decl) {
+          declOf.set(node, decl);
+          ensureRefList(decl).push(node);
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, (child) => walkScope(child, env, varEnv));
+  }
+
+  walkScope(tree, { map: new Map(), parent: null });
+
+  // Identify DOM element bindings explicitly marked `sr-only`, excluding any binding
+  // whose class is ever cleared, toggled, or overwritten with a non-sr-only value.
+  /** @type {Set<import("typescript").Node>} */
+  const nonSrOnlyDecls = new Set();
+  /** @param {import("typescript").Node} node */
+  function findSrOnlyElements(node) {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer) &&
+      callName(node.initializer) === "h" &&
+      objectHasSrOnlyClass(node.initializer.arguments[1])
+    ) {
+      srOnlyDecls.add(node);
+    } else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(node.left) &&
+      node.left.name.text === "className" &&
+      ts.isIdentifier(node.left.expression)
+    ) {
+      const decl = declOf.get(node.left.expression);
+      if (decl) {
+        const cls = staticString(node.right);
+        if (cls !== null && SR_ONLY_RE.test(cls)) {
+          srOnlyDecls.add(decl);
+        } else {
+          nonSrOnlyDecls.add(decl);
+        }
+      }
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (
+        ts.isPropertyAccessExpression(node.expression.expression) &&
+        node.expression.expression.name.text === "classList" &&
+        ts.isIdentifier(node.expression.expression.expression)
+      ) {
+        const decl = declOf.get(node.expression.expression.expression);
+        if (decl) {
+          if (method === "add" && node.arguments.some((arg) => staticString(arg) === "sr-only")) {
+            srOnlyDecls.add(decl);
+          } else if (
+            (method === "remove" || method === "toggle") &&
+            node.arguments.some((arg) => staticString(arg) === "sr-only")
+          ) {
+            nonSrOnlyDecls.add(decl);
+          }
+        }
+      } else if (
+        method === "setAttribute" &&
+        ts.isIdentifier(node.expression.expression) &&
+        staticString(node.arguments[0]) === "class"
+      ) {
+        const decl = declOf.get(node.expression.expression);
+        if (decl) {
+          const cls = staticString(node.arguments[1]);
+          if (cls !== null && SR_ONLY_RE.test(cls)) {
+            srOnlyDecls.add(decl);
+          } else {
+            nonSrOnlyDecls.add(decl);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, findSrOnlyElements);
+  }
+  findSrOnlyElements(tree);
+  for (const decl of nonSrOnlyDecls) {
+    srOnlyDecls.delete(decl);
+  }
+
+  /** @type {Set<import("typescript").Node>} */
+  const accessibleDecls = new Set();
+
+  /**
+   * Whether *node* flows directly into a provably non-visual accessible-name,
+   * tooltip, placeholder, or already-proven-accessible binding/parameter sink.
+   *
+   * @param {import("typescript").Node} node
+   * @returns {boolean}
+   */
+  function flowsToAccessibleSink(node) {
+    /** @type {import("typescript").Node} */
+    let current = node;
+    while (current.parent) {
+      const parent = current.parent;
+      if (
+        ts.isParenthesizedExpression(parent) ||
+        ts.isAsExpression(parent) ||
+        ts.isNonNullExpression(parent) ||
+        ts.isTypeAssertionExpression(parent) ||
+        ts.isTemplateSpan(parent) ||
+        ts.isTemplateExpression(parent)
+      ) {
+        current = parent;
+        continue;
+      }
+      if (ts.isConditionalExpression(parent) && parent.condition !== current) {
+        current = parent;
+        continue;
+      }
+      if (ts.isBinaryExpression(parent)) {
+        const op = parent.operatorToken.kind;
+        if (
+          op === ts.SyntaxKind.BarBarToken ||
+          op === ts.SyntaxKind.QuestionQuestionToken ||
+          op === ts.SyntaxKind.AmpersandAmpersandToken ||
+          op === ts.SyntaxKind.PlusToken
+        ) {
+          current = parent;
+          continue;
+        }
+        if (op === ts.SyntaxKind.EqualsToken && parent.right === current) {
+          // Assignment to an accessible property: `el.ariaLabel = ...`, `el.placeholder = ...`,
+          // `el.dataset.tipText = ...`, or `srOnlyEl.textContent = ...`
+          if (ts.isPropertyAccessExpression(parent.left)) {
+            const prop = parent.left.name.text;
+            if (prop === "ariaLabel" || prop === "placeholder") {
+              return true;
+            }
+            if (
+              prop === "tipText" &&
+              ts.isPropertyAccessExpression(parent.left.expression) &&
+              parent.left.expression.name.text === "dataset"
+            ) {
+              return true;
+            }
+            if (prop === "textContent" && ts.isIdentifier(parent.left.expression)) {
+              const targetDecl = declOf.get(parent.left.expression);
+              if (targetDecl && srOnlyDecls.has(targetDecl)) {
+                return true;
+              }
+            }
+          }
+          // Assignment to an exclusively-accessible local variable.
+          if (ts.isIdentifier(parent.left)) {
+            const targetDecl = declOf.get(parent.left);
+            if (targetDecl && accessibleDecls.has(targetDecl)) {
+              return true;
+            }
+          }
+          return false;
+        }
+        return false;
+      }
+      if (ts.isVariableDeclaration(parent) && parent.initializer === current) {
+        return accessibleDecls.has(parent);
+      }
+      if (ts.isShorthandPropertyAssignment(parent) && parent.name === current) {
+        return ACCESSIBLE_PROPS.has(parent.name.text);
+      }
+      if (ts.isPropertyAssignment(parent) && parent.initializer === current) {
+        const propName = staticPropertyName(parent.name);
+        if (propName !== null && ACCESSIBLE_PROPS.has(propName)) {
+          return true;
+        }
+        // `h("input" | "textarea", { placeholder: <expr> })`
+        if (
+          propName === "placeholder" &&
+          ts.isObjectLiteralExpression(parent.parent) &&
+          ts.isCallExpression(parent.parent.parent) &&
+          callName(parent.parent.parent) === "h" &&
+          parent.parent.parent.arguments[1] === parent.parent
+        ) {
+          const tag = staticString(parent.parent.parent.arguments[0]);
+          if (tag !== null && PLACEHOLDER_ELEMENT_TAGS.has(tag.toLowerCase())) {
+            return true;
+          }
+        }
+        // `renderIndexProgress(container, { label: <expr>, ... })`
+        if (
+          propName === "label" &&
+          ts.isObjectLiteralExpression(parent.parent) &&
+          ts.isCallExpression(parent.parent.parent) &&
+          callName(parent.parent.parent) === "renderIndexProgress" &&
+          parent.parent.parent.arguments[1] === parent.parent
+        ) {
+          return true;
+        }
+        // `mountOperationalStatus` working model: `{ state: "working", text: <expr> }`
+        if (propName === "text" && ts.isObjectLiteralExpression(parent.parent)) {
+          const stateProp = parent.parent.properties.find(
+            (p) => ts.isPropertyAssignment(p) && staticPropertyName(p.name) === "state",
+          );
+          if (
+            stateProp &&
+            ts.isPropertyAssignment(stateProp) &&
+            matchesWorkingGuard(node, parent.initializer, stateProp.initializer, tree)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (ts.isArrayLiteralExpression(parent)) {
+        // `h("span", { class: "sr-only" }, [<expr>])`
+        if (
+          ts.isCallExpression(parent.parent) &&
+          callName(parent.parent) === "h" &&
+          parent.parent.arguments[2] === parent &&
+          objectHasSrOnlyClass(parent.parent.arguments[1])
+        ) {
+          return true;
+        }
+        return false;
+      }
+      if (ts.isCallExpression(parent)) {
+        const argIndex = parent.arguments.indexOf(
+          /** @type {import("typescript").Expression} */ (current),
+        );
+        if (argIndex < 0) {
+          return false;
+        }
+        const name = callName(parent);
+        if (name === "setAttribute" && argIndex === 1) {
+          const attr = staticString(parent.arguments[0]);
+          return attr !== null && ACCESSIBLE_ATTRS.has(attr);
+        }
+        if (name === "createLoadingProgress" && argIndex === 1) {
+          return true;
+        }
+        // Same-file helper whose parameter at `argIndex` flows exclusively to accessible sinks.
+        if (ts.isIdentifier(parent.expression)) {
+          const calleeDecl = declOf.get(parent.expression);
+          const fn = calleeDecl ? declToFn.get(calleeDecl) : undefined;
+          const params = fn ? fnParams.get(fn) : undefined;
+          const param = params?.[argIndex];
+          if (param && !param.dotDotDotToken && accessibleDecls.has(param)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * Whether identifier *ref* is a non-reading LHS of an assignment (`x = ...`).
+   * @param {import("typescript").Identifier} ref
+   */
+  function isAssignmentLhs(ref) {
+    return (
+      Boolean(ref.parent) &&
+      ts.isBinaryExpression(ref.parent) &&
+      ref.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ref.parent.left === ref
+    );
+  }
+
+  // Fixed-point propagation: a non-exported local variable or helper parameter is
+  // proven exclusively accessible iff it has at least one read and every read flows
+  // exclusively into an accessible sink (or is a comparison/truthiness guard like
+  // `if (label)` or `label !== prev`).
+  const candidateDecls = [
+    ...[...varDecls].filter((d) => !exportedDecls.has(d) && !declToFn.has(d)),
+    ...[...fnParams.values()].flat().filter((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken),
+  ];
+
+  /** @param {import("typescript").Identifier} ref */
+  function isPureGuardRead(ref) {
+    const parent = ref.parent;
+    if (!parent) {
+      return false;
+    }
+    if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) {
+      return true;
+    }
+    if (ts.isIfStatement(parent) && parent.expression === ref) {
+      return true;
+    }
+    if (ts.isConditionalExpression(parent) && parent.condition === ref) {
+      return true;
+    }
+    if (
+      ts.isBinaryExpression(parent) &&
+      (COMPARISON.has(parent.operatorToken.kind) ||
+        (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+          parent.left === ref))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  for (let iteration = 0; iteration < 16; iteration += 1) {
+    let changed = false;
+    for (const decl of candidateDecls) {
+      if (accessibleDecls.has(decl)) {
+        continue;
+      }
+      const refs = refsByDecl.get(decl) ?? [];
+      const reads = refs.filter((ref) => !isAssignmentLhs(ref));
+      const valueReads = reads.filter((ref) => !isPureGuardRead(ref));
+      if (valueReads.length === 0) {
+        continue;
+      }
+      if (valueReads.every((ref) => flowsToAccessibleSink(ref))) {
+        accessibleDecls.add(decl);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      break;
+    }
+  }
+
+  return {
+    /** @param {import("typescript").Node} node */
+    sinkOf(node) {
+      return flowsToAccessibleSink(node) ? "accessible" : "visible";
+    },
+  };
+}
+
 /**
  * @param {string} file
  * @param {object[]} records
@@ -830,6 +1476,7 @@ function collect(file, records) {
     ts.isForStatement(node) ||
     ts.isCatchClause(node);
   const exceptions = analyzeExceptions(tree);
+  const accessibleSinks = analyzeAccessibleSinks(tree);
   const lineOf = (/** @type {import("typescript").Node} */ node) =>
     tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 
@@ -950,6 +1597,7 @@ function collect(file, records) {
         callee: calleeOf(node),
         caught: false,
         exception: false,
+        sink: accessibleSinks.sinkOf(node),
       });
     } else if (ts.isTemplateExpression(node)) {
       const expressions = node.templateSpans.map((span) => span.expression.getText(tree));
@@ -966,6 +1614,7 @@ function collect(file, records) {
         callee: calleeOf(node),
         caught: false,
         exception: false,
+        sink: accessibleSinks.sinkOf(node),
       });
     } else if (
       ts.isIdentifier(node) &&

@@ -18,9 +18,10 @@
 /* Its type and rule are the `.section-heading` it carries; only the space below is local. */
 .folder-overview-panel-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   margin: 0 0 14px;
 }
 

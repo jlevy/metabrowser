@@ -1118,7 +1118,7 @@ def test_yaml_error_refusal_stream_and_mutation_paths(
     broken_dir = tmp_path / "broken_plugins"
     broken_plugin = broken_dir / "bad"
     broken_plugin.mkdir(parents=True)
-    (broken_plugin / "manifest.toml").write_text('[plugin]\nname = "bad"\nsdk_version = "0.9"\n')
+    (broken_plugin / "manifest.toml").write_text('[plugin]\nname = "bad"\nsdk_version = "0.10"\n')
     # The free space is measured afresh by each run and moves as other tests write.
     monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: 90_600_000_000)
     doc_json = _invoke(["doctor", "--plugins-dir", str(broken_dir), "--json"], env=doctor_env)

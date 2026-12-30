@@ -645,21 +645,107 @@ try {
       afterLight.railReleases.headingText.includes("Total"),
     `expected Releases Total heading, got: ${afterLight.railReleases.headingText}`,
   );
-  const railReleasesHeadBounds = await d.evaluate(`(() => {
-    const head = document.querySelector(".repo-pulse-rail-releases-head");
-    const link = head?.querySelector(".repo-pulse-all-releases");
-    const hr = head?.getBoundingClientRect();
-    const lr = link?.getBoundingClientRect();
-    return {
-      headRight: hr?.right ?? Infinity,
-      linkRight: lr?.right ?? Infinity,
-    };
-  })()`);
-  assert.ok(
-    railReleasesHeadBounds.headRight <= afterLight.pulseRail.right + 1.0 &&
-      railReleasesHeadBounds.linkRight <= afterLight.pulseRail.right + 1.0,
-    `Releases heading row overflowed right rail: ${JSON.stringify(railReleasesHeadBounds)} vs ${afterLight.pulseRail.right}`,
-  );
+  const assertHeadingActionRowsNeverCollide = async (label, { stressRailTallies = false } = {}) => {
+    const rows = await d.evaluate(`(() => {
+      const textBounds = (el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+          acceptNode: (n) =>
+            n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+        });
+        let left = Infinity;
+        let right = -Infinity;
+        let top = Infinity;
+        let bottom = -Infinity;
+        let node = walker.nextNode();
+        while (node) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            if (rect.width === 0 && rect.height === 0) continue;
+            if (rect.left < left) left = rect.left;
+            if (rect.right > right) right = rect.right;
+            if (rect.top < top) top = rect.top;
+            if (rect.bottom > bottom) bottom = rect.bottom;
+          }
+          node = walker.nextNode();
+        }
+        return Number.isFinite(right) ? { left, right, top, bottom } : null;
+      };
+      const measurePair = (name, container, heading, action) => {
+        const cr = container.getBoundingClientRect();
+        const ar = action.getBoundingClientRect();
+        const tb = textBounds(heading);
+        return {
+          name,
+          headText: heading.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+          actionText: action.textContent?.trim() ?? "",
+          containerRight: cr.right,
+          textRight: tb ? tb.right : -Infinity,
+          textBottom: tb ? tb.bottom : -Infinity,
+          actionLeft: ar.left,
+          actionRight: ar.right,
+          actionTop: ar.top,
+          actionTruncatedPx: action.scrollWidth - action.clientWidth,
+        };
+      };
+      const out = [];
+      for (const row of document.querySelectorAll(".section-heading-row")) {
+        if (row.closest("[hidden]")) continue;
+        const heading = row.querySelector(":scope > .section-heading");
+        const action = row.querySelector(":scope > a, :scope > button");
+        if (heading && action) {
+          out.push(measurePair(row.className, row, heading, action));
+        }
+      }
+      for (const panelHead of document.querySelectorAll(".folder-overview-panel-heading")) {
+        if (panelHead.closest("[hidden]")) continue;
+        const toggle = panelHead.querySelector(
+          ":scope > .folder-overview-panel-toggle, :scope > .folder-overview-panel-label",
+        );
+        const action = panelHead.querySelector(":scope > .folder-overview-panel-action");
+        if (toggle && action) {
+          out.push(measurePair(panelHead.className, panelHead, toggle, action));
+        }
+      }
+      if (${JSON.stringify(stressRailTallies)}) {
+        const railHead = document.querySelector(".repo-pulse-rail-releases-head");
+        const railHeading = railHead?.querySelector(".repo-pulse-rail-label");
+        const railAction = railHead?.querySelector(".repo-pulse-all-releases");
+        const figure = railHeading?.querySelector(".heading-tally-figure");
+        if (railHead && railHeading && railAction && figure) {
+          const original = figure.textContent;
+          for (const sample of ["10", "1,234"]) {
+            figure.textContent = sample;
+            out.push(measurePair(\`rail-releases-\${sample}\`, railHead, railHeading, railAction));
+          }
+          figure.textContent = original;
+        }
+      }
+      return out;
+    })()`);
+    assert.ok(rows.length >= 5, `${label}: expected >= 5 heading-action rows, got ${rows.length}`);
+    for (const row of rows) {
+      assert.ok(
+        row.textRight <= row.containerRight + 1.0,
+        `${label} (${row.name}): heading text overflowed container (${row.textRight} > ${row.containerRight})`,
+      );
+      assert.ok(
+        row.actionRight <= row.containerRight + 1.0,
+        `${label} (${row.name}): action link overflowed container (${row.actionRight} > ${row.containerRight})`,
+      );
+      assert.ok(
+        row.actionTruncatedPx <= 1.0,
+        `${label} (${row.name}): action link "${row.actionText}" truncated by ${row.actionTruncatedPx}px`,
+      );
+      const clearHorizontally = row.textRight + 4 <= row.actionLeft;
+      const wrappedCleanly = row.textBottom <= row.actionTop + 1.0;
+      assert.ok(
+        clearHorizontally || wrappedCleanly,
+        `${label} (${row.name}): heading "${row.headText}" collided with action "${row.actionText}": ${JSON.stringify(row)}`,
+      );
+    }
+  };
+  await assertHeadingActionRowsNeverCollide("wide light", { stressRailTallies: true });
   const branchesHeadingText = await d.evaluate(
     `document.querySelector(".repo-pulse-branches .repo-pulse-col-heading")?.textContent?.replace(/\\s+/g, " ").trim() ?? ""`,
   );
@@ -1057,6 +1143,7 @@ try {
       `narrow release ${relRow.tag} overflowed rail (${relRow.right} > ${narrow.pulseRail.right})`,
     );
   }
+  await assertHeadingActionRowsNeverCollide("narrow light");
   assert.ok(
     narrow.contributorTracks.maxLeftDelta <= TOLERANCE_PX &&
       narrow.contributorTracks.maxRightDelta <= TOLERANCE_PX,

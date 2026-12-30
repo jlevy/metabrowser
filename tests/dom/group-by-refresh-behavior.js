@@ -224,7 +224,8 @@ function session(setup) {
     const timers = new Map();
     let nextTimer = 1;
     const classes = new Set();
-    const text = { textContent: "~1,200 files scanned" };
+    const attrs = new Map();
+    const text = { textContent: "~1,200 files scanned", hidden: false };
     const row = {
       hidden: false,
       classList: {
@@ -232,6 +233,9 @@ function session(setup) {
         remove: (name) => classes.delete(name),
         toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
       },
+      setAttribute: (name, value) => attrs.set(name, String(value)),
+      getAttribute: (name) => attrs.get(name) ?? null,
+      removeAttribute: (name) => attrs.delete(name),
       querySelector: () => text,
     };
     const painted = [];
@@ -239,10 +243,6 @@ function session(setup) {
       _regroupingBy: null,
       _regroupingWordsTimer: null,
       indexProgressLastRendered: { status: "scanning" },
-      treeFilterModel: {
-        regroupingStatusText: (by) =>
-          by === "age" ? "Grouping by age…" : "Grouping by file type…",
-      },
       renderIndexProgress: (meta) => painted.push(meta.status),
       document: {
         documentElement: {},
@@ -275,15 +275,20 @@ function session(setup) {
     assert.deepEqual(fire(), []);
     assert.equal(text.textContent, "~1,200 files scanned");
     assert.deepEqual(painted, ["scanning"]);
-    // One that outlasts it: the words change once the quiet period passes.
+    // One that outlasts it: once the quiet period passes, only the neutral spinner shows
+    // with an accessible aria-label (no visible status prose).
     sandbox.renderRegrouping("age");
     assert.deepEqual(fire(), [50]);
-    assert.equal(text.textContent, "Grouping by age…");
-    // With the row hidden, the words are set at once, and CSS shows them past the delay.
+    assert.equal(text.textContent, "");
+    assert.equal(text.hidden, true);
+    assert.equal(row.getAttribute("aria-label"), "Grouping by age");
+    // With the row hidden, aria-label is set at once, and CSS shows the spinner past the delay.
     sandbox.renderRegrouping(null);
     row.hidden = true;
     sandbox.renderRegrouping("type");
-    assert.equal(text.textContent, "Grouping by file type…");
+    assert.equal(text.textContent, "");
+    assert.equal(text.hidden, true);
+    assert.equal(row.getAttribute("aria-label"), "Grouping by file type");
     assert.deepEqual([row.hidden, [...classes], fire()], [false, ["mb-delayed-loading"], []]);
   }
   console.log("group by refresh OK");

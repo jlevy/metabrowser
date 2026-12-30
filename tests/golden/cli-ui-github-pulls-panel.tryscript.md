@@ -383,7 +383,8 @@ $ node tests/dom/github-pulls-panel-session.js
           "refreshing": true
         },
         "progress": {
-          "count": null
+          "count": null,
+          "fetched": null
         },
         "live": "Pull requests of octo/demo: 6,000 pull requests",
         "rowsHeld": 500,

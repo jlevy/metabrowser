@@ -50,14 +50,15 @@ export const EVENTS_PAGE = 200;
 export const CATALOG_INCOMPLETE = "catalog_incomplete";
 
 /**
- * What the page says while it waits for the catalog's first pass.
+ * Measured catalog progress text while waiting for the catalog's first pass, or `""` when
+ * no factual count exists yet (the view renders a shape placeholder instead of status prose).
  *
  * @param {import("./home-model.js").Progress | null} progress
  * @param {(value: number) => string} formatInteger
  * @returns {string}
  */
 export function waitingText(progress, formatInteger) {
-  return progress ? progressView(progress, formatInteger).text : "Reading the session catalog…";
+  return progress ? progressView(progress, formatInteger).text : "";
 }
 
 /**
@@ -255,6 +256,8 @@ export function mountSession(container, ctx, mb, withHeader) {
   const more = /** @type {HTMLElement} */ (root.querySelector(".agents-more"));
 
   const noteEl = /** @type {HTMLElement} */ (root.querySelector(".agents-events-note"));
+  const catalogPending = mb.createLoadingProgress("missing", "Reading the session catalog");
+  const catalogCount = document.createElement("span");
 
   /** A failed read, as the shell shows one: a notice with a severity, announced. @param {string} message */
   function showFailure(message) {
@@ -280,6 +283,37 @@ export function mountSession(container, ctx, mb, withHeader) {
     notice.removeAttribute("data-severity");
     notice.setAttribute("role", "status");
     notice.textContent = message;
+  }
+
+  /**
+   * Show Case 2 breathing placeholder or measured count while waiting for the catalog's
+   * first pass, keeping the progress node mounted across polls.
+   *
+   * @param {import("./home-model.js").Progress | null} progress
+   */
+  function showWaiting(progress) {
+    root.querySelector(".agents-loading")?.remove();
+    notice.hidden = false;
+    notice.className = "agents-empty";
+    notice.removeAttribute("data-severity");
+    notice.setAttribute("role", "status");
+    if (progress && progress.total > 0) {
+      const view = progressView(progress, mb.formatInteger);
+      mb.renderIndexProgress(catalogCount, {
+        label: view.ariaLabel || "Reading the session catalog",
+        count: view.done ?? 0,
+        total: progress.total,
+        unit: "session",
+        verb: "checked",
+      });
+      if (catalogCount.parentNode !== notice) {
+        notice.replaceChildren(catalogCount);
+      }
+      return;
+    }
+    if (catalogPending.parentNode !== notice) {
+      notice.replaceChildren(catalogPending);
+    }
   }
 
   function paintFilter() {
@@ -360,7 +394,7 @@ export function mountSession(container, ctx, mb, withHeader) {
       }
       const failed = refusal(error);
       if (failed.code === CATALOG_INCOMPLETE) {
-        showMessage(waitingText(failed.progress, mb.formatInteger));
+        showWaiting(failed.progress);
         return true;
       }
       root.querySelector(".agents-loading")?.remove();
@@ -413,7 +447,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         }
         const failed = refusal(error);
         if (failed.code === CATALOG_INCOMPLETE) {
-          showMessage(waitingText(failed.progress, mb.formatInteger));
+          showWaiting(failed.progress);
           return true;
         }
         if (failed.code && NOT_A_SESSION.includes(failed.code)) {

@@ -507,7 +507,12 @@ function createPaintStories({
           node.classList?.contains("github-pull-files"),
         );
         const [progress] = group.firstElementChild.childNodes;
-        assert(!progress.hidden && progress.firstElementChild.classList.contains("spinner"));
+        assert(
+          !progress.hidden &&
+            progress.getAttribute("aria-label") === "Listing changed files…" &&
+            progress.firstElementChild.classList.contains("recent-loading") &&
+            progress.textContent === "",
+        );
       }
       const fileRead = fileWindow();
       assert(fileRead >= 0, "expansion reads the file list");

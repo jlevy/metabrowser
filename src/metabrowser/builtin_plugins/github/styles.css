@@ -828,8 +828,9 @@
   position: relative;
   display: inline-flex;
   flex: none;
-  align-self: center;
+  align-self: flex-start;
   align-items: center;
+  height: 1lh;
 }
 .github-pull-commit-actor .actor-identity {
   gap: 0;
@@ -876,7 +877,8 @@
   overflow-x: clip;
 }
 .github-pull-event + .github-pull-event.page-card::before,
-.github-pull-commit::before {
+.github-pull-commit::before,
+.github-timeline-event::before {
   content: "";
   position: absolute;
   left: calc(var(--github-pull-rail) - var(--github-pull-line) / 2);
@@ -888,14 +890,17 @@
   height: calc(var(--github-pull-rhythm) + 1px);
 }
 /* No length of its own: the events beside it give it one. */
-.github-pull-commit::before {
+.github-pull-commit::before,
+.github-timeline-event::before {
   top: var(--github-pull-node-y);
   bottom: calc(100% - var(--github-pull-node-y));
 }
-.github-pull-event + .github-pull-commit::before {
+.github-pull-event + .github-pull-commit::before,
+.github-pull-event + .github-timeline-event::before {
   top: calc(-1 * var(--github-pull-rhythm));
 }
-.github-pull-commit:has(+ .github-pull-event)::before {
+.github-pull-commit:has(+ .github-pull-event)::before,
+.github-timeline-event:has(+ .github-pull-event)::before {
   bottom: 0;
 }
 /* The commit's node: a solid dot on the line, as every commit is in the history graph. */
@@ -908,6 +913,33 @@
   height: var(--github-pull-node);
   border-radius: var(--radius-circle);
   background: var(--muted);
+}
+/* Non-card timeline events share the exact same vertical rail and first-line node geometry,
+   with semantic node ink for primary lifecycle transitions (Principle 10). */
+.github-timeline-event::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--github-pull-node-y) - var(--github-pull-node) / 2);
+  left: calc(var(--github-pull-rail) - var(--github-pull-node) / 2);
+  width: var(--github-pull-node);
+  height: var(--github-pull-node);
+  border-radius: var(--radius-circle);
+  background: var(--muted);
+}
+.github-timeline-event-closed::after {
+  background: var(--github-pull-closed);
+}
+.github-timeline-event-merged::after,
+.github-timeline-event-closed[data-state-reason="completed"]::after {
+  background: var(--github-pull-merged);
+}
+.github-timeline-event-closed[data-state-reason="not_planned"]::after,
+.github-timeline-event-closed[data-state-reason="duplicate"]::after {
+  background: var(--github-issue-not-planned);
+}
+.github-timeline-event-reopened::after,
+.github-timeline-event-ready_for_review::after {
+  background: var(--github-pull-open);
 }
 .github-pull-reply {
   margin-left: var(--content-padding-x);
@@ -2267,9 +2299,10 @@
 }
 .github-pull-guide-outline-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.35rem 0.75rem;
 }
 .github-pull-guide-arrows {
   display: inline-flex;
@@ -3543,14 +3576,22 @@
   margin-top: 8px;
 }
 
+/* Timeline event rows share the Conversation rail's inset and type scale and use natural
+   inline flow so profile avatars anchor cleanly on the first line of wrapped events and
+   selected text preserves word spacing (Principles 3 and 10). */
 .github-timeline-event {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 0 4px 28px;
+  display: block;
+  padding: 0 var(--github-pull-text-inset) 0
+    calc(var(--github-pull-text-inset) + var(--actor-avatar-size) + var(--actor-identity-gap));
+  border-inline: 1px solid transparent;
   color: var(--muted);
-  line-height: 1.45;
+  font-size: var(--body-font-size);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.github-timeline-event > .actor-identity {
+  vertical-align: baseline;
 }
 
 .github-rename-old {
@@ -3643,6 +3684,26 @@
   padding: 2px;
 }
 
+.github-timeline-event .git-ref,
+.github-timeline-event .github-pull-label,
+.github-timeline-event .github-commit-ref,
+.github-timeline-event .github-milestone-pill,
+.github-timeline-event .github-issue-type-pill,
+.github-timeline-event .github-team-mention {
+  vertical-align: middle;
+}
+
+.github-timeline-event .github-entity-mention,
+.github-timeline-event .github-entity-mention-link {
+  display: inline;
+}
+
+.github-timeline-event .github-entity-mention-link > .github-pull-state-icon,
+.github-timeline-event .github-entity-mention-link > .github-issue-state-icon {
+  margin-inline-end: 4px;
+  vertical-align: var(--inline-icon-cap-align);
+}
+
 .github-suggestion-box {
   margin: 8px 14px 12px;
   border: 1px solid var(--border);
@@ -3719,20 +3780,41 @@
 .github-commits-day-group::before {
   content: "";
   position: absolute;
-  top: 24px;
+  top: 18px;
   bottom: 0;
   left: 8px;
   width: 2px;
   background: var(--border);
 }
 
+/* Sized strictly to `--label-font-size` so the browser's UA h2 size never leaks, with the
+   leading label inheriting `.group-heading` (static/styles.css) and the relative age/date
+   metadata sitting beside it at regular weight. */
 .github-commits-day-head {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 0;
   margin: 0;
-  font-weight: var(--weight-medium);
+  padding: 0;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--label-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.25;
+}
+
+.github-commits-day-label {
+  padding: 0;
+}
+
+.github-commits-day-meta {
+  flex: none;
+  color: var(--muted);
+  white-space: pre;
+}
+
+.github-commits-day-sep {
   color: var(--muted);
 }
 
@@ -3743,7 +3825,7 @@
   align-items: center;
   justify-content: center;
   width: 18px;
-  height: 18px;
+  height: 16px;
   color: var(--muted);
   background: var(--bg);
 }
@@ -3796,6 +3878,10 @@
   color: var(--text);
   font-weight: var(--weight-bold);
   text-decoration: none;
+}
+
+.github-commit-row-merge .github-commit-row-title {
+  font-weight: var(--weight-normal);
 }
 
 .github-commit-row-title:hover {

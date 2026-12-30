@@ -1875,7 +1875,9 @@
       return;
     }
     refMenuIsSwitching = true;
-    status.textContent = "Opening…";
+    status.replaceChildren(
+      createLoadingProgress("updating", "Opening revision", status.ownerDocument),
+    );
     /** @type {(leaving: boolean) => void} */
     let decided = () => {};
     let leaving = false;
@@ -4814,22 +4816,74 @@
   }
 
   /**
+   * Format a factual measured-progress count from a typed descriptor, or `""` when no
+   * measured count exists yet (so the caller paints only the neutral spinner + `aria-label`).
+   *
+   * @param {MetabrowserIndexProgress} progress
+   * @returns {string}
+   */
+  function formatIndexProgressText(progress) {
+    const fmt = (/** @type {number} */ n) =>
+      typeof mb.formatInteger === "function" ? mb.formatInteger(n) : n.toLocaleString("en-US");
+    const plural = progress.pluralUnit ?? `${progress.unit}s`;
+    if (
+      typeof progress.total === "number" &&
+      Number.isFinite(progress.total) &&
+      progress.total > 0 &&
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count >= 0
+    ) {
+      const done = Math.trunc(progress.count);
+      const total = Math.trunc(progress.total);
+      const noun = progress.showUnit === true ? ` ${total === 1 ? progress.unit : plural}` : "";
+      return `${fmt(done)} of ${fmt(total)}${noun} ${progress.verb ?? "checked"}`;
+    }
+    if (
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count > 0
+    ) {
+      const count = Math.trunc(progress.count);
+      const prefix = progress.approximate ? "~" : "";
+      const noun = count === 1 ? progress.unit : plural;
+      return `${prefix}${fmt(count)} ${noun} ${progress.verb ?? "scanned"}`;
+    }
+    return "";
+  }
+
+  /**
    * Paint an inline index status with the same spinner and typography as the Files scan.
-   * Repeated calls keep the nodes and change the live text only when needed.
+   * Repeated calls keep the nodes mounted and change the live text only when a factual
+   * measured count exists; when no count is known yet, paints only the neutral spinner
+   * with `aria-label` and zero visible status prose.
    * A dedicated count slot can opt into the quiet period when it first mounts.
    * @param {HTMLElement} container
-   * @param {string} message
+   * @param {MetabrowserIndexProgress} progress
    * @param {{ delayed?: boolean }} [options]
    */
-  function renderIndexProgress(container, message, options) {
+  function renderIndexProgress(container, progress, options) {
     container.classList.add("index-progress");
     if (options?.delayed) {
       container.classList.add("mb-delayed-loading");
     }
-    const previous = container.querySelector(".index-progress-text");
+    const message = formatIndexProgressText(progress);
+    const previous = /** @type {HTMLElement | null} */ (
+      container.querySelector(".index-progress-text")
+    );
     if (previous) {
-      if (previous.textContent !== message) {
-        previous.textContent = message;
+      if (message === "") {
+        container.setAttribute("aria-label", progress.label);
+        if (previous.textContent !== "") {
+          previous.textContent = "";
+        }
+        previous.hidden = true;
+      } else {
+        container.removeAttribute("aria-label");
+        previous.hidden = false;
+        if (previous.textContent !== message) {
+          previous.textContent = message;
+        }
       }
       return;
     }
@@ -4838,7 +4892,14 @@
     const spinner = indexProgressGlyph(container.ownerDocument);
     const text = container.ownerDocument.createElement("span");
     text.className = "index-progress-text";
-    text.textContent = message;
+    if (message === "") {
+      container.setAttribute("aria-label", progress.label);
+      text.textContent = "";
+      text.hidden = true;
+    } else {
+      container.removeAttribute("aria-label");
+      text.textContent = message;
+    }
     container.replaceChildren(spinner, text);
   }
 

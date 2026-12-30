@@ -319,7 +319,7 @@ def test_a_filtered_page_says_none_match_only_once_that_is_known(
     filtered: dict[str, dict[str, Any]],
 ) -> None:
     waiting = filtered["an earlier version saved the list, which is being read again"]
-    assert (waiting["header"], waiting["list"]) == ("Refreshing…", "skeleton")
+    assert (waiting["header"], waiting["list"]) == ("(mark)", "skeleton")
     none = filtered["the milestone of the one that matched is changed"]
     assert none["header"] == "0 matching pull requests"
     assert none["list"].startswith("No pull requests match the current filters.")
@@ -454,7 +454,7 @@ def test_a_stale_list_not_asked_for_yet_is_pending_until_it_is(
     # Its ask may start a job that reads it again, so none matches only once it answers.
     before = unasked["a stale list, before it is asked for"]
     assert before["asks"] == 0
-    assert (before["header"], before["list"]) == ("Refreshing…", "skeleton")
+    assert (before["header"], before["list"]) == ("(mark)", "skeleton")
     after = unasked["it is asked for, and nothing is due"]
     assert after["asks"] == 1
     assert after["header"] == "0 matching pull requests"

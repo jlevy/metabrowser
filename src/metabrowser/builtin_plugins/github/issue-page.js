@@ -345,9 +345,6 @@ export function describeIssue(envelope, page) {
       !offline &&
       !held;
     model.remedy = readAgain ?? (model.canRefresh ? "refresh" : null);
-    if (model.refreshing || envelope.state === "pending") {
-      model.freshness = "Fetching issue…";
-    }
     return model;
   }
 
@@ -513,9 +510,7 @@ export function describeIssue(envelope, page) {
   }
 
   const stamp = envelope.verified_at ?? envelope.fetched_at;
-  if (model.refreshing) {
-    model.freshness = "Refreshing…";
-  } else if (offline && stamp) {
+  if (offline && stamp) {
     model.freshness = `Offline · updated ${relativeAge(stamp, page.nowMs)}`;
   } else if (stamp) {
     model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
@@ -1174,6 +1169,10 @@ export function mountIssuePage(container, ctx, mb) {
   const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const refreshProgress =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("updating", "Refreshing issue")
+      : null;
 
   container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
 
@@ -1462,6 +1461,32 @@ export function mountIssuePage(container, ctx, mb) {
     return end;
   }
 
+  /**
+   * Breathe the existing factual age line while a refresh runs, or mount the delayed
+   * neutral spinner in the note slot when no age exists yet.
+   *
+   * @param {IssueModel} model
+   */
+  function paintRefreshing(model) {
+    const busy = model.issue !== null && model.refreshing && !model.failureHold;
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    if (hasAge) {
+      meta.line.setAttribute("aria-busy", "true");
+    } else {
+      meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge && refreshProgress !== null) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress?.remove();
+    }
+  }
+
   /** @param {IssueModel} model */
   function paintHeader(model) {
     const repo = repoNameFromSource(model.source);
@@ -1533,6 +1558,7 @@ export function mountIssuePage(container, ctx, mb) {
       } else {
         showNote(meta, model.freshness, { sized: false, after: false });
       }
+      paintRefreshing(model);
       return;
     }
 
@@ -1541,6 +1567,7 @@ export function mountIssuePage(container, ctx, mb) {
       sized: !model.failureHold,
       after: true,
     });
+    paintRefreshing(model);
     retellAges(mb, header);
 
     const headerKey = JSON.stringify([

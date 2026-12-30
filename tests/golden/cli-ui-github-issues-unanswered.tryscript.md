@@ -59,7 +59,6 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "at_last": {
@@ -106,7 +105,6 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "at_last": {
@@ -153,7 +151,6 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "at_last": {
@@ -185,7 +182,6 @@ $ node tests/dom/github-issues-unanswered-session.js
         "asked": [
           " 11 s GET issues open -> never answered"
         ],
-        "counts": "Refreshing…",
         "notice": "The server did not answer.",
         "retry": "waiting",
         "loading_rows": true
@@ -202,7 +198,6 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "at_last": {
@@ -249,7 +244,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -295,7 +290,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -341,7 +336,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -359,7 +354,7 @@ $ node tests/dom/github-issues-unanswered-session.js
         "asked": [
           "  0 s GET issues open -> never answered"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "failed": {
         "asked": [
@@ -387,7 +382,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -443,7 +438,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       }
     },
@@ -467,7 +461,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       }
     },
@@ -491,7 +484,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       }
     },
@@ -503,7 +495,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues open -> absent",
           "  0 s POST issues-refresh by itself -> never answered"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "failed": {
@@ -517,7 +508,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       }
     },
@@ -541,7 +531,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       }
     },
     {
@@ -564,7 +554,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       }
     },
     {
@@ -587,7 +577,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       }
     },
     {
@@ -598,7 +588,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues open -> absent",
           "  0 s POST issues-refresh by itself -> never answered"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "failed": {
         "asked": [
@@ -611,7 +601,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       }
     }
   ],
@@ -632,7 +622,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  5 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "notice": "Could not reach GitHub.",
         "retry": "waiting",
         "loading_rows": true
@@ -1472,7 +1461,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "  0 s POST issues-refresh by itself -> started",
         "1.5 s GET issues open -> pending"
       ],
-      "counts": "Refreshing…",
       "loading_rows": true
     },
     "failed": {
@@ -1510,7 +1498,6 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s given up: GET issues open",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "loading_rows": true
       },
       "at_last": {
@@ -1530,7 +1517,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s given up: GET issues open",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -1547,14 +1534,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "asked": [
         "  0 s the saved data is cleared"
       ],
-      "in_place_of_rows": "Fetching issues…"
+      "loading_rows": true
     },
     "shown": {
       "asked": [
         "  0 s GET issues open -> absent",
         "  0 s POST issues-refresh by itself -> started"
       ],
-      "in_place_of_rows": "Fetching issues…"
+      "loading_rows": true
     },
     "at_last": {
       "asked": [
@@ -1599,7 +1586,6 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "  0 s POST issues-refresh by the reader -> started",
           "1.5 s GET issues open after #161 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
@@ -1641,7 +1627,6 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 2 · Closed 1 · All 3",
         "loading_rows": true
       },
@@ -1697,7 +1682,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "3 issues · ,1 closed",
-        "in_place_of_rows": "Fetching issues…"
+        "loading_rows": true
       },
       "read": {
         "asked": [
@@ -1824,7 +1809,6 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "  0 s GET issues open -> stale",
         "  0 s POST issues-refresh by itself -> started"
       ],
-      "counts": "Refreshing…",
       "tabs": "Open 2 · Closed 1 · All 3",
       "rows": "#12 #11"
     },
@@ -1832,7 +1816,6 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
       "asked": [
         "  0 s GET issues open labelled bug -> answered 500"
       ],
-      "counts": "Refreshing…",
       "tabs": "Open 2 · Closed 1 · All 3",
       "notice": "The list could not be loaded.",
       "retry": "waiting",
@@ -1842,7 +1825,6 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
       "asked": [
         "  1 s the answer arrives: POST issues-refresh by itself"
       ],
-      "counts": "Refreshing…",
       "tabs": "Open 2 · Closed 1 · All 3",
       "loading_rows": true
     },
@@ -1850,7 +1832,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
       "asked": [
         "2.5 s GET issues open labelled bug -> stale"
       ],
-      "counts": "2 matching issues·Refreshing…",
+      "counts": "2 matching issues",
       "tabs": "Open 2 · Closed 1 · All 3",
       "rows": "#12 #11"
     }
