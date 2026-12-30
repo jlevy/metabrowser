@@ -344,7 +344,10 @@
       window.MetabrowserViewState.setActive(content, false);
     }
     for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
-      if (!(container instanceof HTMLElement)) {
+      if (
+        !(container instanceof HTMLElement) ||
+        container.classList.contains("view-tab-panel-hidden")
+      ) {
         continue;
       }
       mountedHandles.get(container)?.suspend?.();

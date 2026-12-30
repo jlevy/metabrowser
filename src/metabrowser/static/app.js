@@ -601,20 +601,22 @@ function initSettingsControl() {
         dismissal?.closed();
         return;
       }
+      // E1: Always trigger ensureAsset("settings-menu") so sibling assets
+      // (remote-images.js, diff-settings.js) load even when shell-tools
+      // already loaded fontset-switch.js.
+      const load = window.MetabrowserAssets?.ensureAsset("settings-menu");
       const openMenu = () => {
         setOpen(true);
         dismissal?.opened();
       };
       if (
         /** @type {Window & { __metabrowserSettingsMenuWired?: boolean }} */ (window)
-          .__metabrowserSettingsMenuWired
+          .__metabrowserSettingsMenuWired ||
+        !load
       ) {
         openMenu();
       } else {
-        void Promise.resolve(window.MetabrowserAssets?.ensureAsset("settings-menu")).then(
-          openMenu,
-          openMenu,
-        );
+        void Promise.resolve(load).then(openMenu, openMenu);
       }
     });
   }
@@ -3644,9 +3646,12 @@ function startHoverPrefetch(path) {
   const e =
     rt && !fileNeedsRevalidate.has(path) ? rt.shell?.()?.acquire?.(rt.fileSurfaceKey(path)) : null;
   if (
+    rt &&
     e &&
     !e.validator?.revalidateFile &&
     !e.validator?.rerenderRequired &&
+    e.validator.sourceScope === rt.fileSurfaceScope() &&
+    e.validator.trustMode === rt.currentTrustMode() &&
     (fileCache.has(path) ? e.validator.etag === (fileETags.get(path) ?? null) : e.kind === "folder")
   ) {
     return;

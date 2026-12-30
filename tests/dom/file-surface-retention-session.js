@@ -167,7 +167,15 @@ function createShell(fetchHandler) {
           return {
             dependentPaths: deps,
             preferDetached: true,
-            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            suspend: () => {
+              // D7: selectTab() must suspend outgoing panels BEFORE adding `.view-tab-panel-hidden`.
+              assert.equal(
+                container.classList.contains("view-tab-panel-hidden"),
+                false,
+                `D7: ${key} suspended before .view-tab-panel-hidden was applied`,
+              );
+              lifecycleEvents.push(`suspend:${key}`);
+            },
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
@@ -179,7 +187,15 @@ function createShell(fetchHandler) {
           renderCounts[key] = (renderCounts[key] ?? 0) + 1;
           container.textContent = `src:${ctx.path}#${renderCounts[key]}`;
           return {
-            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            suspend: () => {
+              // D7: selectTab() must suspend outgoing panels BEFORE adding `.view-tab-panel-hidden`.
+              assert.equal(
+                container.classList.contains("view-tab-panel-hidden"),
+                false,
+                `D7: ${key} suspended before .view-tab-panel-hidden was applied`,
+              );
+              lifecycleEvents.push(`suspend:${key}`);
+            },
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
@@ -193,7 +209,15 @@ function createShell(fetchHandler) {
           renderCounts[key] = (renderCounts[key] ?? 0) + 1;
           container.textContent = `${ctx.raw.content ?? ctx.path}#${renderCounts[key]}`;
           return {
-            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            suspend: () => {
+              // D7: selectTab() must suspend outgoing panels BEFORE adding `.view-tab-panel-hidden`.
+              assert.equal(
+                container.classList.contains("view-tab-panel-hidden"),
+                false,
+                `D7: ${key} suspended before .view-tab-panel-hidden was applied`,
+              );
+              lifecycleEvents.push(`suspend:${key}`);
+            },
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
@@ -207,7 +231,15 @@ function createShell(fetchHandler) {
           renderCounts[key] = (renderCounts[key] ?? 0) + 1;
           container.textContent = `folder:${ctx.path}#${renderCounts[key]}`;
           return {
-            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            suspend: () => {
+              // D7: selectTab() must suspend outgoing panels BEFORE adding `.view-tab-panel-hidden`.
+              assert.equal(
+                container.classList.contains("view-tab-panel-hidden"),
+                false,
+                `D7: ${key} suspended before .view-tab-panel-hidden was applied`,
+              );
+              lifecycleEvents.push(`suspend:${key}`);
+            },
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
@@ -219,7 +251,15 @@ function createShell(fetchHandler) {
           renderCounts[key] = (renderCounts[key] ?? 0) + 1;
           container.textContent = `treemap:${ctx.path}#${renderCounts[key]}`;
           return {
-            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            suspend: () => {
+              // D7: selectTab() must suspend outgoing panels BEFORE adding `.view-tab-panel-hidden`.
+              assert.equal(
+                container.classList.contains("view-tab-panel-hidden"),
+                false,
+                `D7: ${key} suspended before .view-tab-panel-hidden was applied`,
+              );
+              lifecycleEvents.push(`suspend:${key}`);
+            },
             resume: () => lifecycleEvents.push(`resume:${key}`),
             dispose: () => lifecycleEvents.push(`dispose:${key}`),
           };
