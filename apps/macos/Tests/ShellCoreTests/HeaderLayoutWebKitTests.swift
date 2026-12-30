@@ -211,9 +211,10 @@ import WebKit
         #expect(m.title.bottom <= m.row.bottom + 0.5)
         // Tier 2 author+ages row sits cleanly below title with zero overlap.
         #expect(m.meta.top >= m.title.bottom + 4)
-        // View on GitHub sits on line 2 beside #1287, never stranded on line 1.
+        // Upper-right #1287 and View on GitHub stay anchored to line 1 on wrapped 2-line titles (mb-2zu1).
+        #expect(m.num.bottom <= m.title.top + m.title.height / 2 + 2.0)
         #expect(abs(m.end.mid - m.num.mid) <= 2.0)
-        // Held 1-line title packs at top of its 60 px row with View on GitHub beside #42.
+        // Held 1-line title packs at top of its 60 px row with upper-right #42 and View on GitHub.
         #expect(m.heldRow.height >= 58)
         #expect(m.heldNum.bottom <= m.heldRow.top + m.heldRow.height / 2 + 2.0)
         #expect(abs(m.heldEnd.mid - m.heldNum.mid) <= 2.0)

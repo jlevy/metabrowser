@@ -329,13 +329,8 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
       "Stack change 6 · 1/3 · contributor #6",
     ],
   );
-  // Every member is one line in one layout (mb-as06): the state icon, then the title, whose
-  // whole is the member's tip, then, together at the line's end, the bold place, a muted dot,
-  // the number, and another dot and the author, in a Pulls row's order, the title, the place,
-  // the number, and the author (mb-1kzu, mb-pw8t, mb-x0z1), so a reader and a screen reader
-  // alike tell two members of one title apart. The page's own member has the header's state and
-  // author; a member the Pulls list has not listed keeps the icon's slot empty, and every other
-  // member has the author the stacks route read with its title.
+  // Every member uses the 3-column grid: state icon, wrapping copy (title, place, author),
+  // and upper-right trailing column (readiness glyph + #N) (`mb-2zu1`).
   const classOf = (node) => node.className || node.getAttribute("class");
   const layout = (link) => ({
     parts: link.children.map(classOf),
@@ -350,17 +345,14 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     "span.github-pull-stack-member-title",
     "span.github-pull-stack-member-position",
     "span.github-pull-stack-member-by",
-    "span.github-pull-row-end",
   ];
-  // The readiness's words follow the state icon, out of view, and its glyph's cell ends the
-  // line (mb-3n21): the page's own member says the readiness its header shows, and draws its
-  // glyph, hidden, in its tone; a member whose readiness the server has not given, as here,
-  // where its read is refused, says none and keeps its cell empty, so the lines end at one
-  // edge.
+  // The readiness's words follow the state icon, out of view, and its glyph's cell + `#N`
+  // anchor to upper-right column 3 (`.github-pull-row-end`).
   const parts = [
     "github-pull-state-icon",
     "sr-only github-pull-readiness-said",
     "github-pull-row-copy",
+    "github-pull-row-end",
   ];
   assert.deepEqual(memberLinks().map(layout), [
     { parts, line, state: null, named: null, tip: "Stack change 8" },
@@ -368,11 +360,9 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     { parts, line, state: null, named: null, tip: "Stack change 6" },
   ]);
   const readinessOf = (link) => {
-    const cell = link.children[2].children
-      .at(-1)
-      .children.find(
-        (node) => node.getAttribute?.("class") === "github-pull-stack-member-readiness",
-      );
+    const cell = link.children[3].children.find(
+      (node) => node.getAttribute?.("class") === "github-pull-stack-member-readiness",
+    );
     const glyph = cell.children[0];
     return {
       said: link.children[1].textContent,
@@ -386,9 +376,9 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     { said: "", glyph: null, hidden: "true" },
   ]);
   for (const [at, link] of memberLinks().entries()) {
-    assert.equal(link.children[2].children.at(-1).children.at(-1).textContent, `#${8 - at}`);
+    assert.equal(link.children[3].children.at(-1).textContent, `#${8 - at}`);
     assert.equal(
-      classOf(link.children[2].children.filter((node) => typeof node === "object").at(-2)),
+      classOf(link.children[2].children.filter((node) => typeof node === "object").at(-1)),
       "github-pull-stack-member-by",
     );
   }

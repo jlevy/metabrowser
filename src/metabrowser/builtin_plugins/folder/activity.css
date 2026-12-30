@@ -318,6 +318,11 @@
   min-width: 0;
 }
 
+.folder-activity-feed-age {
+  flex: none;
+  white-space: nowrap;
+}
+
 .folder-activity-comment-tally {
   display: inline-flex;
   flex: none;

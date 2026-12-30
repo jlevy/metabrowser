@@ -2,8 +2,8 @@
 //
 // Owns DOM helpers, relative age & label chip builders, avatar validation, safe external
 // links, header chrome shared across PR/Issue/Stack pages, and GitHub parity badges/bars:
-// author-association & bot pills, reactions bar, minimized-comment disclosure, sticky scroll
-// header bar, 7-character commit references, and unified entity cross-reference mentions.
+// author-association & bot pills, reactions bar, minimized-comment disclosure, 7-character
+// commit references, and unified entity cross-reference mentions.
 //
 // Loaded on demand inside `builtin_plugins/github/` (zero eager startup bytes).
 
@@ -700,7 +700,7 @@ export const statusLine = Object.freeze({
   failed: (line, failed) => line.classList.toggle("github-pull-status-failed", failed),
 });
 
-// ── GitHub parity badges, reactions, disclosures, sticky bar, mentions ──────────────────
+// ── GitHub parity badges, reactions, disclosures, mentions ──────────────────────────────
 
 /** @type {Readonly<Record<string, string>>} */
 const ASSOCIATION_LABELS = Object.freeze({
@@ -866,82 +866,6 @@ export function minimizedDisclosure(reason, content) {
     ]),
     h("div", { class: "github-minimized-body" }, [content]),
   ]);
-}
-
-/**
- * Build a sticky compact header bar that reveals when the main header scrolls out of view.
- *
- * @param {{
- *   headerEl: HTMLElement,
- *   paneEl: HTMLElement | null,
- *   stateIcon: Node,
- *   titleNodes: Array<Node | string>,
- *   number: number,
- *   subtitle?: Node | string | null,
- *   signal?: AbortSignal,
- * }} options
- * @returns {{element: HTMLElement, update: (next: {stateIcon: Node, titleNodes: Array<Node | string>, number: number, subtitle?: Node | string | null}) => void, dispose: () => void}}
- */
-export function stickyHeaderBar(options) {
-  const iconSlot = h("span", { class: "github-sticky-icon" }, [options.stateIcon]);
-  const titleEl = h("span", { class: "github-sticky-title" }, options.titleNodes);
-  const numEl = h("span", { class: "github-pull-number github-sticky-number" }, [
-    `#${options.number}`,
-  ]);
-  const subEl = h("span", { class: "github-sticky-subtitle" });
-  /** @param {Node | string | null | undefined} value */
-  function paintSubtitle(value) {
-    if (value === null || value === undefined || value === "") {
-      subEl.replaceChildren();
-      subEl.hidden = true;
-      return;
-    }
-    if (typeof value === "string") {
-      subEl.textContent = value;
-      subEl.hidden = false;
-      return;
-    }
-    subEl.replaceChildren(value);
-    subEl.hidden = /** @type {{hidden?: boolean}} */ (value).hidden === true;
-  }
-  paintSubtitle(options.subtitle);
-  const bar = h("div", { class: "github-sticky-header", hidden: "" }, [
-    iconSlot,
-    titleEl,
-    numEl,
-    subEl,
-  ]);
-  /** @type {IntersectionObserver | null} */
-  let observer = null;
-  if (typeof IntersectionObserver === "function") {
-    observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const rootTop = entry.rootBounds?.top ?? 0;
-          bar.hidden =
-            entry.isIntersecting ||
-            entry.boundingClientRect.height === 0 ||
-            entry.boundingClientRect.bottom > rootTop;
-        }
-      },
-      { root: options.paneEl, threshold: 0 },
-    );
-    observer.observe(options.headerEl);
-    options.signal?.addEventListener("abort", () => observer?.disconnect(), { once: true });
-  }
-  return {
-    element: bar,
-    update(next) {
-      iconSlot.replaceChildren(next.stateIcon);
-      titleEl.replaceChildren(...next.titleNodes);
-      numEl.textContent = `#${next.number}`;
-      paintSubtitle(next.subtitle);
-    },
-    dispose() {
-      observer?.disconnect();
-      observer = null;
-    },
-  };
 }
 
 /**

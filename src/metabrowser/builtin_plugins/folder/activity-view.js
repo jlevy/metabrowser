@@ -458,6 +458,39 @@ function createAssociatedChildRow(mb, doc, childRow, githubContributorsSnapshot)
     );
   }
 
+  if (desc.commentCount > 0) {
+    const formatted = mb.formatInteger(desc.commentCount);
+    const word = desc.commentCount === 1 ? "comment" : "comments";
+    const tip = `${formatted} ${word}`;
+    const commentEl = doc.createElement("span");
+    commentEl.className = "github-comment-count folder-activity-comment-tally";
+    commentEl.setAttribute("aria-label", tip);
+    commentEl.setAttribute("data-tip-text", tip);
+    const commentIcon = doc.createElement("span");
+    commentIcon.className = "github-inline-meta-icon folder-activity-comment-tally-icon";
+    commentIcon.setAttribute("aria-hidden", "true");
+    commentIcon.innerHTML = mb.pulseGlyph("messageSquare");
+    const commentNum = doc.createElement("span");
+    commentNum.className = "github-comment-count-num";
+    commentNum.textContent = formatted;
+    commentEl.append(commentIcon, commentNum);
+    if (desc.conversationHref) {
+      const convHref = desc.conversationHref;
+      commentEl.setAttribute("data-conversation-href", convHref);
+      commentEl.classList.add("folder-activity-comment-tally-link");
+      commentEl.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (!isPlainPrimaryClick(mouse)) {
+          return;
+        }
+        mouse.preventDefault();
+        mouse.stopPropagation();
+        navigateActivityHref(mb, convHref);
+      });
+    }
+    rowEl.append(commentEl);
+  }
+
   if (desc.entityRef) {
     const refText = doc.createElement("span");
     refText.className = "folder-activity-child-entity-ref";
@@ -598,7 +631,8 @@ function ensureFeedObjectViews(mb) {
 
     // Line 1 (verb-first): [Verb Badge] [Clean Title] [Title Ref Chip] [Pill] [into baseRef]
     // Trailing column: upper-right `[Entity Ref (#N)]` (bold `--text` matching PR/Issue overview
-    // & nav), lower-right `[Age]` (`mb-uvc1`).
+    // & nav), while Line 2 puts `[Actor] [Context] [Age] [💬 N] [via Parent]` in the exact same
+    // order as Pulls/Issues nav and overview rows (`mb-uvc1`, `mb-2zu1`).
     const badgeEl =
       typeof mb.statusBadge === "function"
         ? mb.statusBadge("", { className: "folder-activity-kind-badge", doc })
@@ -627,7 +661,7 @@ function ensureFeedObjectViews(mb) {
     targetSlot.className = "folder-activity-feed-target";
     targetSlot.hidden = true;
 
-    // Line 2 (meta): [Actor] [Meta Ref Chip] [Commit SHA] [Stack Badge] [PR Context] [💬 N] [via Parent]
+    // Line 2 (meta): [Actor] [Meta Ref Chip] [Commit SHA] [Stack Badge] [PR Context] [Age] [💬 N] [via Parent]
     const actorSlot = doc.createElement("span");
     actorSlot.className = "folder-activity-feed-actor-slot";
     actorSlot.hidden = true;
@@ -669,6 +703,7 @@ function ensureFeedObjectViews(mb) {
 
     const ageSlot = doc.createElement("span");
     ageSlot.className = "folder-activity-feed-age";
+    ageSlot.hidden = true;
 
     frame.slots.lead.replaceChildren(iconEl);
     frame.slots.title.replaceChildren(badgeEl, titleText, titleRefSlot, pillEl, targetSlot);
@@ -678,11 +713,12 @@ function ensureFeedObjectViews(mb) {
       shaEl,
       stackBadgeEl,
       pullCtxEl,
+      ageSlot,
       commentTallyEl,
       provenanceEl,
       detailEl,
     );
-    frame.slots.trail.replaceChildren(entityRefEl, ageSlot);
+    frame.slots.trail.replaceChildren(entityRefEl);
 
     /** @type {string | null} */
     let activeConversationHref = null;
@@ -942,8 +978,10 @@ function ensureFeedObjectViews(mb) {
               tip: exactTimestampTip(mb, desc.updatedEpoch),
             }),
           );
+          ageSlot.hidden = false;
         } else {
           ageSlot.replaceChildren();
+          ageSlot.hidden = true;
         }
       }
     }

@@ -515,56 +515,6 @@ async function main() {
     "not_planned",
   );
 
-  // 1f. stickyHeaderBar only reveals when header scrolled above scroll container
-  const headerEl = ui.h("div", {});
-  const sticky = ui.stickyHeaderBar({
-    headerEl,
-    paneEl: null,
-    stateIcon: ui.h("span", {}),
-    titleNodes: ["Title"],
-    number: 42,
-  });
-  const io = domStats.observers.at(-1);
-  assert.ok(io);
-  assert.equal(sticky.element.hidden, true);
-  // Hidden / zero-height header must NOT reveal sticky bar
-  io.trigger([
-    {
-      isIntersecting: false,
-      boundingClientRect: { height: 0, bottom: 0 },
-      rootBounds: { top: 0 },
-    },
-  ]);
-  assert.equal(sticky.element.hidden, true);
-  // Header below viewport must NOT reveal sticky bar
-  io.trigger([
-    {
-      isIntersecting: false,
-      boundingClientRect: { height: 100, bottom: 400 },
-      rootBounds: { top: 0 },
-    },
-  ]);
-  assert.equal(sticky.element.hidden, true);
-  // Header scrolled above top reveals sticky bar
-  io.trigger([
-    {
-      isIntersecting: false,
-      boundingClientRect: { height: 100, bottom: -10 },
-      rootBounds: { top: 0 },
-    },
-  ]);
-  assert.equal(sticky.element.hidden, false);
-  // Header back in view hides sticky bar
-  io.trigger([
-    {
-      isIntersecting: true,
-      boundingClientRect: { height: 100, bottom: 50 },
-      rootBounds: { top: 0 },
-    },
-  ]);
-  assert.equal(sticky.element.hidden, true);
-  sticky.dispose();
-
   // 2. Rendered text LRU cache (separate description vs part pools + PR vs Issue keys)
   const cache = conv.createRenderedTextCache();
   cache.remember("src1", "pull", 7, "body", "pull desc", {

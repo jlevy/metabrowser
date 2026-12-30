@@ -559,25 +559,25 @@ def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() ->
 
 
 def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:
-    """The PR heading wraps. The diff toggle, age and anchored suffix stay below."""
+    """Row 1 holds title + upper-right #N; Row 2 holds avatar, age, comments, and lower-right diff toggle."""
 
     panel = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
     assert "[heading, tail, said]," in panel
     build = _function(panel, "buildRow")
-    assert 'h("span", { class: "github-pulls-tail" }, [change, updated, run.end])' in build
+    assert 'h("span", { class: "github-pulls-tail" }, [run.by, updated, change])' in build
     toggle = build[build.index('{ class: "github-pulls-change disclosure-toggle collapsed"') :]
     assert toggle.index("changeLine,") < toggle.index('"github-pulls-toggle"')
     css = _github_css()
     assert re.search(
         r"\.github-pulls-row > \.github-pulls-heading,\s*\.github-pull-stack-member\s*"
-        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\);",
+        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\) auto;",
         css,
     )
     copy = _rule(css, ".github-pull-row-copy")
     assert "overflow-wrap: anywhere;" in copy and "white-space: normal;" in copy
     assert "line-clamp" not in copy
     end = _rule(css, ".github-pull-row-end")
-    assert "float: inline-end;" in end and "white-space: nowrap;" in end
+    assert "align-self: start;" in end and "white-space: nowrap;" in end
     assert ".github-pulls-heading > .github-pulls-tail" not in css
     assert "--github-pulls-lines-room: 5.6em;" in _rule(css, ".github-pulls-row")
     assert "width: var(--github-pulls-lines-room);" in _rule(css, ".github-pulls-change-pending")

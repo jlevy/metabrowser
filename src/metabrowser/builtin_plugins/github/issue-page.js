@@ -1,6 +1,5 @@
-// A GitHub issue's page at `/issue/<n>`: header, sticky scroll bar, unified conversation
-// and timeline, inert KPress Markdown + Mermaid diagrams, and responsive 15 rem right-hand
-// metadata rail.
+// A GitHub issue's page at `/issue/<n>`: header, unified conversation and timeline, inert
+// KPress Markdown + Mermaid diagrams, and responsive 15 rem right-hand metadata rail.
 //
 // Built strictly from `GET /api/plugin/github/issue?number=<n>`, `POST issue-refresh`,
 // `GET issue-markdown`, and `POST issue-timeline`, sharing all primitives with `pull-page.js`
@@ -25,11 +24,7 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
-import {
-  createCommentTallyElement,
-  createDetailCommentAnchor,
-  scrollToConversationTarget,
-} from "./entity-presentation.js";
+import { createDetailCommentAnchor, scrollToConversationTarget } from "./entity-presentation.js";
 import {
   actionText,
   actorSentence,
@@ -56,7 +51,6 @@ import {
   safeInternalHref,
   showNote,
   statusLine,
-  stickyHeaderBar,
   titleHeading,
 } from "./github-ui.js";
 import {
@@ -1170,7 +1164,6 @@ export function mountIssuePage(container, ctx, mb) {
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
   const titleRow = h("div", { class: "github-pull-title-row" });
-  const stickySlot = h("div", { class: "github-sticky-slot" });
   const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
@@ -1181,14 +1174,12 @@ export function mountIssuePage(container, ctx, mb) {
       ? mb.createLoadingProgress("updating", "Refreshing issue")
       : null;
 
-  container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
+  container.replaceChildren(eyebrow.element, header, shell, live);
 
   /** @type {IssueModel | null} */
   let shown = null;
   /** @type {import("./conversation-view.js").UnifiedTimelineProjection | null} */
   let timelineProjection = null;
-  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
-  let sticky = null;
   let redirected = false;
   let settledReady = false;
   /** @type {() => void} */
@@ -1241,8 +1232,6 @@ export function mountIssuePage(container, ctx, mb) {
   const inertReady = Promise.all([mb.ensureAsset("inert-html"), repositoryLinksReady])
     .then(() => window.MetabrowserInertHtml ?? null)
     .catch(() => null);
-
-  const pane = /** @type {HTMLElement | null} */ (container.closest("[data-kpress-viewport]"));
 
   /**
    * Look up a cached catalog summary for *number* so cold open paints the real title
@@ -1625,31 +1614,6 @@ export function mountIssuePage(container, ctx, mb) {
       issue.number,
     );
 
-    const stickyTally = createCommentTallyElement(issue.commentsCount, {
-      doc: document,
-      mb,
-      density: "sticky",
-    });
-    if (sticky === null) {
-      sticky = stickyHeaderBar({
-        headerEl: header,
-        paneEl: pane,
-        stateIcon: issueStateIcon(issue.displayState, { named: false }),
-        titleNodes: mb.titleNodes(issue.title),
-        number: issue.number,
-        subtitle: stickyTally,
-        signal,
-      });
-      stickySlot.replaceChildren(sticky.element);
-    } else {
-      sticky.update({
-        stateIcon: issueStateIcon(issue.displayState, { named: false }),
-        titleNodes: mb.titleNodes(issue.title),
-        number: issue.number,
-        subtitle: stickyTally,
-      });
-    }
-
     // Tier 2: `<avatar> author opened 2d ago [· updated/closed ...]`
     // Comments live on their own dark-font row (`commentsRow`) below badges/labels (`mb-2zzb`).
     const commentLink = createDetailCommentAnchor(issue.commentsCount, {
@@ -2004,8 +1968,6 @@ export function mountIssuePage(container, ctx, mb) {
       resolveReady();
       listening.abort();
       controller.dispose();
-      sticky?.dispose();
-      sticky = null;
       disposeAllDiagrams();
       disposeAllPreviews();
     },

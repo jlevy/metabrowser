@@ -74,7 +74,6 @@ import {
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import {
-  createCommentTallyElement,
   createDetailCommentAnchor,
   pullCommentBreakdown,
   pullCommentsCount,
@@ -113,7 +112,6 @@ import {
   showNote,
   stateBadge,
   statusLine,
-  stickyHeaderBar,
   tipWhenCut,
   titleHeading,
   widestNote,
@@ -5787,7 +5785,6 @@ export function mountPullPage(container, ctx, mb) {
     state: listedState(stackIdentity?.source ?? null, target)?.state ?? null,
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
-  const stickySlot = h("div", { class: "github-sticky-slot" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   body.classList.add("github-detail-main");
   const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
@@ -5795,13 +5792,10 @@ export function mountPullPage(container, ctx, mb) {
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(eyebrow.element, header, stickySlot, detailLayout, live);
+  container.replaceChildren(eyebrow.element, header, detailLayout, live);
 
   /** @type {PullEnvelope | null} */
   let latestEnvelope = null;
-  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
-  let sticky = null;
-  let stickyKey = "";
   let pendingConversationScroll = false;
   let inSetTab = false;
   /** @type {number | null} */
@@ -7596,44 +7590,6 @@ export function mountPullPage(container, ctx, mb) {
     paintSummaryWait(model);
     placeChildren(header, children);
     followCounterpart();
-    if (model.pull !== null) {
-      const pull = model.pull;
-      const nextStickyKey = JSON.stringify([
-        pull.state,
-        pull.title,
-        pull.number,
-        model.commentsCount,
-        model.commentBreakdown,
-      ]);
-      if (sticky === null || nextStickyKey !== stickyKey) {
-        stickyKey = nextStickyKey;
-        const stickyTally = createCommentTallyElement(model.commentsCount, {
-          doc: document,
-          mb,
-          density: "sticky",
-          breakdown: model.commentBreakdown,
-        });
-        if (sticky === null) {
-          sticky = stickyHeaderBar({
-            headerEl: header,
-            paneEl: pane,
-            stateIcon: pullStateIcon(pull.state, { named: false }),
-            titleNodes: mb.titleNodes(pull.title),
-            number: pull.number,
-            subtitle: stickyTally,
-            signal: listening.signal,
-          });
-          stickySlot.replaceChildren(sticky.element);
-        } else {
-          sticky.update({
-            stateIcon: pullStateIcon(pull.state, { named: false }),
-            titleNodes: mb.titleNodes(pull.title),
-            number: pull.number,
-            subtitle: stickyTally,
-          });
-        }
-      }
-    }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
@@ -11345,8 +11301,6 @@ export function mountPullPage(container, ctx, mb) {
       disposeTextDiagrams(text);
     }
     cancelTimeline();
-    sticky?.dispose();
-    sticky = null;
     body.querySelector(".github-pull-diff-loading")?.remove();
     observer?.disconnect();
     place?.dispose();

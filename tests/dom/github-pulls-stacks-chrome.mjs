@@ -238,30 +238,31 @@ const LIST = `(() => {
       const column = headingBox.querySelector(".github-pull-row-copy").getBoundingClientRect().left;
       const icon = of(".github-pull-state-icon");
       const tail = of(":scope > .github-pulls-tail");
+      const by = row.querySelector(":scope > .github-pulls-tail > .github-pulls-by");
       const change = of(".github-pulls-change");
       const age = of(":scope > .github-pulls-tail > .github-pulls-age");
       const tailBox = row.querySelector(":scope > .github-pulls-tail");
-      const numberEnd = of(".github-pulls-number").right;
+      const numberBox = of(".github-pulls-number");
+      const numberEnd = numberBox.right;
       const tailEnd = tail.right - parseFloat(getComputedStyle(tailBox).paddingInlineEnd);
+      const tailStart = by && !by.hidden ? by.getBoundingClientRect().left : age.left;
       const toggle = row.querySelector(".github-pulls-toggle")?.getBoundingClientRect() ?? null;
       const round = (value) => Math.round(value * 100) / 100;
       return [number, {
         text: row.querySelector(".github-pulls-number").textContent,
-        // The run is as tall as its lines, never cut short (mb-pw8t), above the last line.
+        // Row 1 holds title + upper-right #N; Row 2 holds [Avatar] [Age] ... [+N −M ▾].
         runAbove: heading.bottom <= tail.top + 0.5,
         runLines: Math.round(heading.height / lh),
         runFits: Math.abs(heading.height - Math.round(heading.height / lh) * lh) < 0.5,
-        // The last line's toggle starts in the text column, under the title's first text; the
-        // age ends that line at the row's end, past the chevron (docs/design-system.md, "Ages
-        // End the Row").
-        lastFromText: round(change.left - textStart(row)),
+        lastFromText: round(tailStart - textStart(row)),
         ageOnLast:
           age.top >= tail.top - 0.5 &&
           age.bottom <= tail.bottom + 0.5 &&
-          Math.abs(numberEnd - tailEnd) < 0.5 &&
-          Math.abs(age.left - change.right - parseFloat(getComputedStyle(tailBox).gap)) < 0.5 &&
+          Math.abs(numberEnd - heading.right) < 0.5 &&
+          Math.abs(numberBox.top - heading.top) < 2.0 &&
+          Math.abs(change.right - tailEnd) < 0.5 &&
           Math.abs(end - tailEnd) < 0.5 &&
-          (toggle === null || toggle.right <= age.left + 0.5),
+          age.right <= change.left + 0.5,
         // The run runs from the row's inset to its end, its text in the text column, after the
         // state icon's slot.
         runToEnd: round(end - heading.right),
@@ -273,10 +274,10 @@ const LIST = `(() => {
         // The state icon is the run's first line's start, one line of it tall.
         withTitle: Math.abs(icon.top - heading.top) < 0.5 && Math.abs(icon.height - lh) < 0.5,
         iconFromInset: round(icon.left - inset),
-        // The link's one toggle is its last line, under the run (mb-rb3n).
+        // The link's one toggle sits at the lower-right end of Row 2 directly under #N.
         linkToggles: row.querySelectorAll(".github-pulls-toggle").length,
         toggleOnLast:
-          tailBox.lastElementChild?.classList.contains("github-pull-row-end") === true &&
+          tailBox.lastElementChild?.classList.contains("github-pulls-change") === true &&
           toggle !== null &&
           toggle.top >= tail.top - 0.5 &&
           toggle.bottom <= tail.bottom + 0.5,
@@ -302,13 +303,13 @@ const LIST = `(() => {
     wholeIcon: left(wholeRow?.querySelector(".github-pull-stack-icon")),
     // A stack's row draws no icon (mb-68uk): its heading is its name.
     stackIcons: stackRow?.querySelectorAll(".github-pull-stack-icon").length ?? null,
-    // The text column: the run's first text, the title's, and the last line's, the toggle's.
+    // The text column: Row 1 title starts over Row 2 avatar/age.
     flatTitle: textStart(flat),
     flatIcon: left(flat?.querySelector(".github-pull-state-icon")),
     memberTitle: textStart(member),
     memberIcon: left(member?.querySelector(".github-pull-state-icon")),
-    memberLast: left(member?.querySelector(".github-pulls-change")),
-    flatLast: left(flat?.querySelector(".github-pulls-change")),
+    memberLast: left(member?.querySelector(".github-pulls-tail > .github-pulls-by:not([hidden]), .github-pulls-tail > .github-pulls-age")),
+    flatLast: left(flat?.querySelector(".github-pulls-tail > .github-pulls-by:not([hidden]), .github-pulls-tail > .github-pulls-age")),
     slotWidth: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tree-icon-slot")),
     rowGap: parseFloat(getComputedStyle(flat ?? document.body).columnGap),
     // A tree level's indent: one icon slot and the rows' column gap (mb-3vil). A stack's
@@ -335,7 +336,8 @@ const LIST = `(() => {
       file.remove();
       return gap;
     })(),
-    diffAgeGap: box(flat?.querySelector(".github-pulls-age"))?.left - box(flat?.querySelector(".github-pulls-toggle svg path"))?.right,
+    tailGap: flat ? parseFloat(getComputedStyle(flat.querySelector(":scope > .github-pulls-tail")).columnGap) : null,
+    diffAgeGap: box(flat?.querySelector(".github-pulls-age"))?.left - box(flat?.querySelector(".github-pulls-by"))?.right,
     // The toolbar's one line: how far past the pane it reaches, and the room left between
     // the filters and the line's end.
     toolbar: (() => {
@@ -949,9 +951,14 @@ try {
       `${list.stackRowHeight} ${list.wholeRowHeight} ${list.rowHeightToken}`,
     );
     check(
-      "the age gap matches the Files nav and the visible diff chevron",
-      near(list.stackAgeGap, list.filesAgeGap) && Math.abs(list.stackAgeGap - list.diffAgeGap) <= 1,
-      JSON.stringify({ stack: list.stackAgeGap, files: list.filesAgeGap, diff: list.diffAgeGap }),
+      "the stack age gap matches Files nav and Row 2 avatar-to-age gap matches --tree-inline-age-gap",
+      near(list.stackAgeGap, list.filesAgeGap) && near(list.diffAgeGap, list.tailGap),
+      JSON.stringify({
+        stack: list.stackAgeGap,
+        files: list.filesAgeGap,
+        diff: list.diffAgeGap,
+        tailGap: list.tailGap,
+      }),
     );
     // The tab always groups by stack, so its toolbar holds no Group by stack chip, and at
     // the default pane width its one line fits, with room to spare (mb-vmwh): the worded
@@ -1722,7 +1729,8 @@ try {
           // line (mb-3n21), so the icon and the line are read by their classes.
           const icon = link.querySelector(":scope > .github-pull-state-icon");
           const copy = link.querySelector(":scope > .github-pull-row-copy");
-          const [title, position, by, end] = copy.children;
+          const end = link.querySelector(":scope > .github-pull-row-end");
+          const [title, position, by] = copy.children;
           const cell = end.querySelector(".github-pull-stack-member-readiness");
           const shown = end.querySelector(".github-pull-stack-member-number");
           const dot = position.querySelector(".github-pull-stack-dot");
@@ -1758,7 +1766,7 @@ try {
             // The place, the dot, and the number are together at the line's end, the place
             // after the title (mb-pw8t).
             placeAfterTitle: title.nextElementSibling === position,
-            placeBeforeNumber: position.nextElementSibling === by && by.nextElementSibling === end,
+            placeBeforeNumber: position.nextElementSibling === by && copy.nextElementSibling === end,
             height: Math.round(box(link).height * 100) / 100,
             copyHeight: Math.round(box(copy).height * 100) / 100,
             fontSize,
@@ -1774,7 +1782,7 @@ try {
               text: shown.textContent,
               whole: shown.scrollWidth <= shown.clientWidth + 1,
               width: Math.round(box(shown).width * 100) / 100,
-              onLastLine: Math.abs(box(end).bottom - box(copy).bottom) <= 0.5,
+              onFirstLine: Math.abs(box(end).top - box(copy).top) <= 0.5,
               face: face(shown),
               rowText: rowNumber?.textContent ?? null,
               rowFace: face(rowNumber),
@@ -1786,7 +1794,7 @@ try {
               hidden: by.hidden,
               name: by.querySelector(".github-pull-stack-member-author")?.textContent ?? null,
               rowName: rowAuthor?.textContent ?? null,
-              beforeNumber: by.nextElementSibling === end,
+              beforeNumber: by.nextElementSibling === null && copy.nextElementSibling === end,
               endGap: Math.round((box(copy).right - box(by).right) * 100) / 100,
               dot: by.firstElementChild ? getComputedStyle(by.firstElementChild).color : null,
               whole: (() => {
@@ -1898,6 +1906,7 @@ try {
                 "github-pull-state-icon",
                 "sr-only github-pull-readiness-said",
                 "github-pull-row-copy",
+                "github-pull-row-end",
               ]) &&
             line.readinessCell !== null &&
             Math.abs(line.readinessCell.width - line.readinessCell.glyph) <= 0.5 &&
@@ -1908,7 +1917,6 @@ try {
                 "github-pull-stack-member-title",
                 "github-pull-stack-member-position",
                 "github-pull-stack-member-by",
-                "github-pull-row-end",
               ]) &&
             line.placeAfterTitle &&
             line.placeBeforeNumber,
@@ -1958,7 +1966,7 @@ try {
           line.shown.rowText === line.shown.text &&
           line.shown.whole &&
           line.shown.width > 1 &&
-          line.shown.onLastLine &&
+          line.shown.onFirstLine &&
           line.shown.rowFace !== null &&
           line.shown.face.color === line.shown.rowFace.color &&
           line.shown.face.weight === line.shown.rowFace.weight &&
@@ -1983,7 +1991,7 @@ try {
     );
     check(
       "member headings have enough height for their wrapped copy",
-      lines.every((line) => line.height >= line.copyHeight && line.shown.onLastLine),
+      lines.every((line) => line.height >= line.copyHeight && line.shown.onFirstLine),
       JSON.stringify(
         lines.map(({ number, height, copyHeight, fontSize }) => ({
           number,

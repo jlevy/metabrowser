@@ -1395,14 +1395,13 @@ export function mountIssuesPanel(container, ctx, mb) {
     top.className = "github-issues-row-top";
     const titleSpan = doc.createElement("span");
     titleSpan.className = "github-issues-row-title";
-    top.append(titleSpan);
-
-    const meta = doc.createElement("div");
-    meta.className = "github-issues-row-meta";
     const numEl = doc.createElement("span");
     numEl.className = "github-issue-row-number";
     numEl.textContent = `#${row.number}`;
-    meta.append(numEl);
+    top.append(titleSpan, numEl);
+
+    const meta = doc.createElement("div");
+    meta.className = "github-issues-row-meta";
 
     const commentsEl = doc.createElement("span");
     commentsEl.className = "github-comment-count";
@@ -1504,24 +1503,6 @@ export function mountIssuesPanel(container, ctx, mb) {
       rec.authorKey = authorKey;
     }
 
-    const commentsCount = normalizeCommentCount(row.comments_count);
-    if (commentsCount !== rec.commentsCount) {
-      const shown = renderCommentTally(rec.commentsEl, commentsCount, {
-        doc,
-        mb,
-        density: "nav",
-      });
-      if (shown) {
-        if (rec.commentsEl.parentNode !== rec.meta) {
-          const afterAuthor = rec.authorEl ? rec.authorEl.nextSibling : rec.meta.firstChild;
-          rec.meta.insertBefore(rec.commentsEl, afterAuthor);
-        }
-      } else if (rec.commentsEl.parentNode !== null) {
-        rec.commentsEl.remove();
-      }
-      rec.commentsCount = commentsCount;
-    }
-
     const stamp = row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? "");
     if (stamp !== rec.stamp) {
       if (rec.ageEl !== null) {
@@ -1533,11 +1514,32 @@ export function mountIssuesPanel(container, ctx, mb) {
       if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
         const age = mb.ageLabel(epoch);
         age.className = `${age.className} github-issues-row-age`.trim();
-        rec.meta.insertBefore(age, rec.numEl);
+        if (rec.commentsEl.parentNode === rec.meta) {
+          rec.meta.insertBefore(age, rec.commentsEl);
+        } else {
+          rec.meta.append(age);
+        }
         rec.ageEl = age;
         rec.ageEpoch = epoch;
       }
       rec.stamp = stamp;
+    }
+
+    const commentsCount = normalizeCommentCount(row.comments_count);
+    if (commentsCount !== rec.commentsCount) {
+      const shown = renderCommentTally(rec.commentsEl, commentsCount, {
+        doc,
+        mb,
+        density: "nav",
+      });
+      if (shown) {
+        if (rec.commentsEl.parentNode !== rec.meta) {
+          rec.meta.append(rec.commentsEl);
+        }
+      } else if (rec.commentsEl.parentNode !== null) {
+        rec.commentsEl.remove();
+      }
+      rec.commentsCount = commentsCount;
     }
   }
 

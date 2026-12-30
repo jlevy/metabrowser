@@ -49,18 +49,17 @@
 .github-detail-eyebrow {
   flex: none;
 }
-/* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
-   "View on GitHub"). The row holds the empty second line, not the title, and packs both at
-   its top, so a held one-line title keeps the button beside it. Uses `align-items: end`
-   rather than `last baseline`: WebKit collapses CSS Grid track height to line 1 when
-   sizing `last baseline` over a nested grid containing `-webkit-box` (mb-1x71), while
-   `.view-header-end` shares `--page-title-font-size` and `--page-title-line-height` so
-   `end` puts its strut on line N's exact baseline in both Blink and WebKit. */
+/* The title and, on line 1 beside the upper-right number, View on GitHub (docs/design-system.md,
+   "View on GitHub"). The implicit second column appears only when `.view-header-end` is shown,
+   so a page with no counterpart leaves zero trailing gap and keeps `#N` flush on the content edge.
+   `align-items: start` locks `#N` and `.view-header-end` to line 1 (upper-right) across single-
+   and two-line titles, matching every PR and Issue row across nav, overview, and activity (`mb-2zu1`). */
 .github-pull-title-row {
   display: grid;
-  grid-template-columns: minmax(0, auto) auto;
-  place-content: start;
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  align-items: start;
   column-gap: 8px;
 }
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
@@ -76,9 +75,9 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
-/* Anchor the split button to the title's last line's x-height centerline via a title-font
-   zero-width strut and `vertical-align: middle`, matching `.view-header-title-group` across
-   Clean and System fonts with no hardcoded line-height pixel arithmetic. */
+/* Anchor the split button to line 1's x-height centerline via a title-font zero-width
+   strut and `vertical-align: middle`, matching `.view-header-title-group` across Clean and
+   System fonts with no hardcoded line-height pixel arithmetic. */
 .github-pull-title-row > .view-header-end {
   display: inline-block;
   block-size: auto;
@@ -117,8 +116,8 @@
     opacity: 0;
   }
 }
-/* The icon, the title cut short at two lines, and the number at the content edge, level
-   with the title's last line: the number is outside the clamp, so a title cut short keeps
+/* The icon, the title cut short at two lines, and the number at the upper-right content
+   edge, aligned with line 1: the number is outside the clamp, so a title cut short keeps
    it. The text's track takes the spare width, so the icon and the text start at the
    header's left edge and the number ends on its right edge, over the end of the row of
    ages, which the stack chip ends (mb-z416, mb-646g, mb-ablv), whatever the title's
@@ -163,7 +162,7 @@
   font-weight: var(--pull-number-weight);
 }
 .github-pull-title-with-state > .github-pull-number {
-  align-self: end;
+  align-self: start;
   white-space: nowrap;
 }
 /* Tier 2 (Who opened & when): one line uniting the actor sentence, ages, comment tally,
@@ -1572,12 +1571,13 @@
 .github-pulls-filters .count.tally-pending {
   width: 3ch;
 }
-/* The icon has its own slot. The title uses the full text width until the trailing
-   readiness and PR number enter the flow at the end of the heading. */
+/* The icon has its own slot, the title wraps in the middle column, and readiness + `#N`
+   anchor cleanly to the upper-right of line 1, matching Issues nav, `/pulls`, `/issues`,
+   and Activity (`mb-2zu1`). */
 .github-pulls-row > .github-pulls-heading,
 .github-pull-stack-member {
   display: grid;
-  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr) auto;
   align-items: start;
   column-gap: var(--github-pull-row-gap);
 }
@@ -1586,16 +1586,14 @@
   height: 1lh;
 }
 .github-pull-row-copy {
-  display: flow-root;
   min-inline-size: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .github-pull-row-end {
-  float: inline-end;
-  display: flex;
-  margin-inline-start: 0.35em;
+  display: inline-flex;
   align-items: center;
+  align-self: start;
   gap: 0.25em;
   block-size: 1lh;
   white-space: nowrap;
@@ -1640,13 +1638,17 @@
   color: var(--text);
   white-space: nowrap;
 }
-/* The diff toggle and age start the last line. The status and PR number share its end. */
+/* Row 2 metadata (`[Avatar] [Age] [💬 N]`) starts in the text column (identical to Issues
+   nav and `/pulls` overview), while the diff toggle (`[+N −M ▾]`) aligns lower-right directly
+   below upper-right `#N` (`mb-2zu1`). */
 .github-pulls-row > .github-pulls-tail {
   display: flex;
   align-items: center;
+  min-width: 0;
   height: var(--github-pulls-change-line);
   padding-inline-start: var(--github-pull-row-text-column);
   gap: var(--tree-inline-age-gap);
+  overflow-x: clip;
   line-height: var(--github-pulls-change-line);
   white-space: nowrap;
 }
@@ -1654,11 +1656,6 @@
 .github-pulls-stack-heading > .github-pulls-age {
   flex: none;
   white-space: nowrap;
-}
-.github-pulls-tail > .github-pull-row-end {
-  float: none;
-  flex: none;
-  margin-inline-start: auto;
 }
 /* The toggle: the lines, then the registry's chevron, a space's width on (0.25em, about 3 px
    at the nav's 13 px). Its words, the lines said in full, are hidden. Where the lines and the
@@ -1673,6 +1670,14 @@
   max-width: 100%;
   cursor: pointer;
 }
+.github-pulls-tail > .github-pulls-change {
+  flex: 0 100 auto;
+  min-width: calc(var(--tree-icon-slot) + 0.25em);
+  margin-inline-start: auto;
+}
+.github-pulls-tail > .github-pulls-change:has(> .github-pulls-change-line:empty) {
+  min-width: var(--tree-icon-slot);
+}
 .github-pulls-change > .github-pulls-change-line {
   min-width: 0;
   overflow: hidden;
@@ -1686,6 +1691,9 @@
   /* The slot's square, which the hover's plate fills (below). */
   height: var(--tree-icon-slot);
   margin-inline-start: 0.25em;
+}
+.github-pulls-change > .github-pulls-change-line:empty + .github-pulls-toggle {
+  margin-inline-start: 0;
 }
 /* The toggle's own hover, inside the item's: under the pointer, its chevron stands on a plate
    one step past the item's hover ground and takes the text's ink, as an icon button does on
@@ -1707,6 +1715,8 @@
   display: inline-flex;
   align-items: center;
   width: var(--github-pulls-lines-room);
+  max-width: 100%;
+  min-width: 0;
   vertical-align: middle;
 }
 .github-pulls-change-pending > .tally-pending {
@@ -2212,10 +2222,16 @@
   flex-shrink: 1;
 }
 
-/* The zero-width name keeps a text baseline for the avatar as the title wraps.
+/* Icon-only author avatar on Row 2 (`.github-pulls-tail`), matching `.github-issues-row-author`.
    The row supplies the login in its accessible name. */
 .github-pulls-by {
   --actor-avatar-size: var(--github-pull-row-avatar-size);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.github-pulls-by[hidden] {
+  display: none;
 }
 .github-pulls-by > .github-pull-identity {
   gap: 0;
@@ -2228,8 +2244,14 @@
 }
 .github-pulls-comments {
   gap: 3px;
-  margin-inline-start: 6px;
-  vertical-align: baseline;
+}
+/* Comment tally yields only after `.github-pulls-change-line` shrinks to 0 on extreme narrow
+   indented stack rows (180 px minimum nav pane), keeping the diff toggle inside the row and
+   preventing horizontal scroll (`mb-2zu1`). */
+.github-pulls-tail > .github-pulls-comments {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .github-pull-guided-review [hidden] {
@@ -3079,10 +3101,6 @@
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
 }
-.github-age-verb {
-  color: var(--muted);
-  margin-right: 0.3em;
-}
 .github-role-badge {
   margin-left: 4px;
 }
@@ -3133,11 +3151,11 @@
   background: var(--highlight-bg);
   border-left-color: var(--highlight-bar);
 }
-/* Mirror `.github-pulls-heading`: dedicated icon slot and 1lh height so the state glyph
-   centers against the first line of wrapping titles. */
+/* Mirror `.github-pulls-heading`: dedicated icon slot, wrapping title, and upper-right `#N`
+   aligned to line 1 (`mb-2zu1`). */
 .github-issues-row-top {
   display: grid;
-  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr) auto;
   align-items: start;
   column-gap: var(--github-pull-row-gap);
   min-width: 0;
@@ -3155,10 +3173,16 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.github-issues-row-top > .github-issue-row-number {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  block-size: 1lh;
+}
 .github-issues-row-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tree-inline-age-gap);
   padding-inline-start: var(--github-pull-row-text-column);
   color: var(--muted);
 }
@@ -3171,17 +3195,8 @@
 .github-issues-row-age {
   white-space: nowrap;
 }
-.github-issues-row-meta > .github-issue-row-number {
-  margin-inline-start: auto;
-}
 
-/* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Companion Rail ───────────── */
-
-.github-sticky-slot {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
+/* ── Shared Conversation, Reactions, Disclosures & Companion Rail ───────────────────────── */
 
 .github-detail-shell {
   display: flex;
@@ -3225,10 +3240,6 @@
       var(--companion-rail-span)
     );
   }
-}
-
-.github-pull > .github-sticky-slot {
-  margin-inline: var(--reading-inset, 0px);
 }
 
 .github-pull > .github-pull-header,
@@ -3518,51 +3529,6 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--body-font-size);
-}
-
-.github-sticky-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px var(--content-padding-x);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.github-sticky-header[hidden] {
-  display: none;
-}
-
-.github-sticky-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-}
-
-.github-sticky-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-weight: var(--weight-bold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.github-sticky-number {
-  flex: none;
-}
-
-.github-sticky-subtitle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  margin-left: auto;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.github-sticky-subtitle[hidden] {
-  display: none;
 }
 
 .github-section-count {

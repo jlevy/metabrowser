@@ -160,54 +160,55 @@ const tokens = (link, layout) => {
       row.show(line);
     }
     if (sidebar) {
-      assert.equal(row.end.parentNode, null, "the sidebar places the suffix on its summary line");
-      link.append(row.end);
+      assert.equal(row.end.parentNode, link, "the sidebar places the number in upper-right row 1");
+      assert.equal(row.by.parentNode, null, "the sidebar places the author avatar on row 2");
+      return {
+        heading: tokens(link, layout),
+        by: tokens(row.by, layout),
+      };
     }
-    return tokens(link, layout);
+    return { heading: tokens(link, layout), by: [] };
   };
   let drawings = 0;
   for (const [name, members] of Object.entries(cases)) {
     const last = members.at(-1);
-    const byLayout = [MEMBER_LINE, PULLS_RUN].map((layout) => {
-      drawings += 1;
-      const met = draw(layout, members);
-      const said = `${name}: ${met.join(" ")}`;
-      // A dot sits between two fields: none starts or ends the row, and no two meet.
-      assert.ok(
-        met[0] !== "·" &&
-          met.at(-1) !== "·" &&
-          met.every((token, at) => token !== "·" || met[at + 1] !== "·"),
-        said,
-      );
-      // A run has a dot before each field after the title; a line none before the first of
-      // them, which starts the group at the line's end, and one before each of the rest.
-      const after = met.slice(met.indexOf("title") + 1);
-      const dotted = after
-        .map((token, at) => (token === "·" ? null : after[at - 1] === "·"))
-        .filter((dot) => dot !== null);
-      assert.deepEqual(
-        dotted,
-        dotted.map((_, at) => after.filter((token) => token !== "·")[at] !== "number"),
-        said,
-      );
-      // An absent field draws nothing, not even an empty element, and the fields drawn keep
-      // the one order.
-      const shown = met.filter((token) => token !== "·");
-      assert.deepEqual(
-        shown,
-        layout === PULLS_RUN ? given(last).filter((field) => field !== "place") : given(last),
-        said,
-      );
-      // A row that got here by changing reads as one drawn so at once.
-      assert.deepEqual(met, draw(layout, [last]), said);
-      return shown;
-    });
-    // A line and a run show the same fields in the same order.
-    assert.deepEqual(
-      byLayout[0].filter((field) => field !== "place"),
-      byLayout[1],
-      name,
+    const memberDraw = draw(MEMBER_LINE, members);
+    const sidebarDraw = draw(PULLS_RUN, members);
+    drawings += 2;
+
+    // MEMBER_LINE: title, optional · place, optional · by, and upper-right #N (no dot before #N).
+    const met = memberDraw.heading;
+    const said = `${name}: ${met.join(" ")}`;
+    assert.ok(
+      met[0] !== "·" &&
+        met.at(-1) !== "·" &&
+        met.every((token, at) => token !== "·" || met[at + 1] !== "·"),
+      said,
     );
+    const after = met.slice(met.indexOf("title") + 1);
+    const dotted = after
+      .map((token, at) => (token === "·" ? null : after[at - 1] === "·"))
+      .filter((dot) => dot !== null);
+    assert.deepEqual(
+      dotted,
+      dotted.map((_, at) => after.filter((token) => token !== "·")[at] !== "number"),
+      said,
+    );
+    assert.deepEqual(
+      met.filter((token) => token !== "·"),
+      given(last),
+      said,
+    );
+    assert.deepEqual(memberDraw, draw(MEMBER_LINE, [last]), said);
+
+    // PULLS_RUN: row 1 holds title + upper-right #N; detached row.by holds author without a dot.
+    assert.deepEqual(sidebarDraw.heading, ["title", "number"], `${name}: sidebar heading`);
+    assert.deepEqual(
+      sidebarDraw.by,
+      last.author === null ? [] : ["by"],
+      `${name}: sidebar row 2 author`,
+    );
+    assert.deepEqual(sidebarDraw, draw(PULLS_RUN, [last]), `${name}: sidebar idempotent`);
   }
   console.log(
     JSON.stringify({

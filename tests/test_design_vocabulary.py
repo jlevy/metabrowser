@@ -3459,7 +3459,7 @@ def test_merges_read_source_to_target_in_one_notation() -> None:
     assert github[".github-pulls-row > .github-pulls-tail"]["height"] == (
         "var(--github-pulls-change-line)"
     )
-    assert github[".github-pulls-tail > .github-pull-row-end"]["margin-inline-start"] == "auto"
+    assert github[".github-pulls-tail > .github-pulls-change"]["margin-inline-start"] == "auto"
     assert github[".github-pulls-row > .github-pulls-tail"]["gap"] == "var(--tree-inline-age-gap)"
     assert ".github-pulls-id" not in github, "the row names the number once"
     assert ".github-pulls-merge" not in github, "a Pulls row names no branches"
@@ -6610,7 +6610,7 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     assert issue_row.get("border-left") == "2px solid transparent"
     row_top = github_rules[".github-issues-row-top"]
     assert row_top.get("display") == "grid"
-    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr) auto"
     assert row_top.get("align-items") == "start"
     row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
     assert row_icon.get("height") == "1lh"

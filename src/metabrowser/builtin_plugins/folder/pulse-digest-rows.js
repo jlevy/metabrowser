@@ -1178,9 +1178,9 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
         shaEl,
         titleEl,
         trailRefSlot,
-        commentTallyEl,
         actorSlot,
         ageWrap,
+        commentTallyEl,
         entityRefEl,
       );
       itemEl.append(row);

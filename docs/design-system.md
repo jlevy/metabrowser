@@ -283,9 +283,12 @@ A size outranks an age for the row’s end.
 When a row shows both, its size or count ends the row, right-aligned, and its age sits
 before it, because sizes compared down one column are worth more than ages are.
 A Files tree row places the age just after the name and its size or count at the right
-edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull requests
-and after the pull count on stack headings.
-The readiness icon and PR number anchor the right edge of a pull request’s summary line.
+edge. Pull request and issue rows across the navigation sidebars, `/pulls` and `/issues`
+overview pages, and Activity place the bold `#N` identifier in the upper-right corner
+(preceded by the readiness glyph on pull requests) and follow one metadata order on the
+second line: author, optional context, age, and `[💬 N]` comment tally, with a pull
+request’s change totals right-aligned directly below `#N`. Stack headings keep the same
+age spacing after the pull count.
 
 ## Latency
 
@@ -1006,13 +1009,13 @@ with one kind of header, a `.page-header`: the title, then its lines, the first
 the metadata line after it, and the rest one gap apart.
 Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
 `issue-page.js`) wrap their heading and `.view-header-end` together in
-`.github-pull-title-row`, anchoring the leading state icon to line 1’s x-height
-centerline and the trailing View on GitHub split button to the title’s last line’s
-x-height centerline via `align-items: end` (`align-items: start` on
-`.github-pull-title-with-state` and `align-self: end` on `.github-pull-number`) over
-equal-line-height title boxes and a title-font strut, matching file and folder view
-headers across both font sets while avoiding CSS Grid `last baseline` (which collapses
-multi-line clamped grid tracks in WebKit).
+`.github-pull-title-row`, anchoring the leading state icon, the upper-right `#N`
+(`align-self: start` on `.github-pull-number`), and the trailing View on GitHub split
+button (`align-items: start` on `.github-pull-title-row` and
+`.github-pull-title-with-state`) to line 1’s x-height centerline over equal-line-height
+title boxes and a title-font strut, matching file and folder view headers and every PR
+and Issue row across nav, overview, and Activity while avoiding CSS Grid `last baseline`
+(which collapses multi-line clamped grid tracks in WebKit).
 The title is as tall as its own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
@@ -2562,13 +2565,12 @@ measured again.
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#row-baselines)
 has the offsets behind these decisions.
 A [Pulls](project/architecture/arch-plugin-github-interface.md#the-pulls-tab) row left
-the table when its title took two lines: its run, title to author, is one flow of inline
-text, and its last line sets the lines, the chevron, and the age at one size on one line
-height and centers them.
-Aligned to a baseline, the number and the age had taken it from the line that held the
-number, a wrap whose first line can hold no text, and moved 6px when the author left
-that line (Chrome 152, at 200 and 180px); `tests/dom/github-pulls-row-lines-chrome.mjs`
-holds the last line still as the lines arrive.
+the table when its title took multiple lines: Row 1 (`.github-pulls-heading`) places the
+state icon, wrapping title, and upper-right readiness + `#N` in a 3-column grid aligned
+to line 1, and Row 2 (`.github-pulls-tail`) centers `[Avatar] [Age] ([💬 N])` on the left
+with lower-right `[+N −M ▾]` on one line height directly below `#N`.
+`tests/dom/github-pulls-row-lines-chrome.mjs` holds Row 2 still as the lines arrive and
+keeps it inside the row down to the 180 px minimum nav pane width.
 
 `test_row_text_shares_one_baseline` in `tests/test_design_vocabulary.py` checks this
 table against the stylesheets: every text slot opts in, and no rule that aligns to the
