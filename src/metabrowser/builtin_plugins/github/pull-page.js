@@ -5683,6 +5683,7 @@ export function mountPullPage(container, ctx, mb) {
     labels: { row: labelsRow, list: labelList },
     branches: branchesRow,
     status,
+    comments: commentsRow,
     size: sizeRow,
     summary: summaryRow,
   } = pageHeaderParts();
@@ -7311,46 +7312,39 @@ export function mountPullPage(container, ctx, mb) {
       const root = mb.navigation.href({ path: "" });
       const convTab = routeForTab("", pull.text);
       const convHref = `/pull/${pull.number}${convTab ? `/${convTab}` : ""}#conversation`;
-      // Tier 2 ages & comment tally: told again in place below when kept; which ages show
-      // is among its inputs. Browse code lives on Tier 4 (`branchesRow`), memoized on its own.
+      // Tier 2 ages: told again in place below when kept; which ages show is among its inputs.
+      // Comments live on their own dark-font row (`commentsRow`) above commits/size (`mb-2zzb`),
+      // and Browse code lives on Tier 4 (`branchesRow`), each memoized on its own.
       const opened = headerPart(
         "opened",
-        [
-          pull.created,
-          pull.updated,
-          closedAt,
-          pull.closedLabel,
-          repeatsOpened,
-          repeatsClosed,
-          model.commentsCount,
-          model.commentBreakdown,
-          convHref,
-        ],
-        () => {
-          const commentLink = createDetailCommentAnchor(model.commentsCount, {
+        [pull.created, pull.updated, closedAt, pull.closedLabel, repeatsOpened, repeatsClosed],
+        () =>
+          agesLine([
+            " · Opened ",
+            age(pull.created, repeatsOpened ? also : null),
+            ...(repeatsClosed || repeatsOpened ? [] : [" · updated ", age(pull.updated)]),
+            ...(closedAt === null
+              ? []
+              : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
+          ]),
+      );
+      for (const node of opened) {
+        retellAges(mb, node);
+      }
+      const commentLink = headerPart(
+        "comments",
+        [model.commentsCount, model.commentBreakdown, convHref],
+        () =>
+          createDetailCommentAnchor(model.commentsCount, {
             doc: document,
             mb,
             href: convHref,
             breakdown: model.commentBreakdown,
             onActivate: jumpToConversation,
             signal: listening.signal,
-          });
-          return agesLine(
-            [
-              " · Opened ",
-              age(pull.created, repeatsOpened ? also : null),
-              ...(repeatsClosed || repeatsOpened ? [] : [" · updated ", age(pull.updated)]),
-              ...(closedAt === null
-                ? []
-                : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
-            ],
-            [" · ", commentLink],
-          );
-        },
+          }),
       );
-      for (const node of opened) {
-        retellAges(mb, node);
-      }
+      placeChildren(commentsRow, [commentLink]);
       const browseSpec = model.browse;
       const browse =
         browseSpec === null
@@ -7419,6 +7413,7 @@ export function mountPullPage(container, ctx, mb) {
         placeChildren(stateRow, [meta.lead, stackColumn]);
         placeChildren(labelList, [stateSlot]);
         placeChildren(branchesRow, []);
+        placeChildren(commentsRow, []);
         children.push(stateRow, labelsRow, branchesRow);
       }
     }
@@ -7596,7 +7591,7 @@ export function mountPullPage(container, ctx, mb) {
     status.hidden = noteRow && statusText.length === 0 && ending.length === 0;
     children.push(status);
     if (pull !== null || model.status !== "unavailable") {
-      children.push(sizeRow, summaryRow);
+      children.push(commentsRow, sizeRow, summaryRow);
     }
     paintSummaryWait(model);
     placeChildren(header, children);

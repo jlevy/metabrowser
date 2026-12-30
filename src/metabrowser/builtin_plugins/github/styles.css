@@ -284,6 +284,16 @@
   align-items: flex-start;
   min-width: 0;
 }
+/* Dedicated detail-page comment tally row (`mb-2zzb`): own `.page-header-line` directly above
+   `.github-pull-size` on PRs (and directly below `.github-pull-labels` on Issues), in dark
+   body text (`--text`) with bold count numerals matching `N commits` below. */
+.github-pull-comments {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--body-font-size);
+}
 /* The shared page-header line holds either the change sizes or their placeholder.
    The size text is cut short in a narrow pane without wrapping under the tabs. */
 .github-pull-size {
@@ -316,6 +326,14 @@
 .github-pull-header .github-pull-summary .change-line-statuses {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .github-pull-header .github-pull-summary .change-line-statuses {
+    /* Clear digit overshoot, ascenders, commas, and descenders under --text-box-trim
+       when `overflow: hidden` clips horizontally without shifting baseline or row height (`mb-tky5`). */
+    padding-block: 7px;
+    margin-block: -7px;
+  }
 }
 .github-pull-summary > .diff-summary-body {
   align-self: stretch;
@@ -368,7 +386,7 @@
   text-box: var(--text-box-trim);
 }
 .github-pull-header a.github-comment-count-link {
-  color: var(--muted);
+  color: var(--text);
   text-decoration: none;
 }
 .github-pull-header a.github-comment-count-link:hover,
@@ -2831,8 +2849,35 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.github-pull-wide-readiness:empty {
+  display: none;
+}
+/* Trailing column on `/pulls` and `/issues` wide rows (`mb-zm0p`): stack upper-right
+   `[Assignees] [Readiness] #N` aligned with Title row and lower-right `+N −M` aligned
+   directly below `#N` on default density; keep single horizontal row in compact density. */
+.github-pulls-page .mb-object-row--wide-row:not(.mb-object-row--compact) .mb-object-slot-trail {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  align-self: stretch;
+  gap: 2px;
+}
+.github-pull-wide-trail-top,
+.github-issue-wide-trail-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25em;
+  min-height: 1lh;
+}
+.github-pulls-page .mb-object-row--compact .github-pull-wide-trail-top {
+  order: 2;
+}
+.github-pulls-page .mb-object-row--compact .github-pull-wide-changes {
+  order: 1;
 }
 .github-pulls-filter-count {
   color: var(--muted);
@@ -2956,11 +3001,21 @@
   display: none;
 }
 .github-milestone-pill,
-.github-sub-issues-cue,
-.github-comment-count {
+.github-sub-issues-cue {
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+/* Match `.actor-identity` (`align-items: baseline` + centered icon) so inline tallies sit
+   strictly on the surrounding text baseline and align optically with adjacent avatars (`mb-g4ks`). */
+.github-comment-count {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
   gap: 4px;
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
@@ -2978,6 +3033,9 @@
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
+.github-comment-count > .github-inline-meta-icon {
+  align-self: center;
+}
 .github-inline-meta-icon > svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
@@ -2986,6 +3044,10 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+}
+.github-pull-wide-trail-top > .github-assignee-stack,
+.github-issue-wide-trail-top > .github-assignee-stack {
+  margin-inline-end: 4px;
 }
 .github-assignee-stack[hidden] {
   display: none;
@@ -3107,7 +3169,10 @@
   gap: 0;
 }
 .github-issues-row-age {
-  margin-left: auto;
+  white-space: nowrap;
+}
+.github-issues-row-meta > .github-issue-row-number {
+  margin-inline-start: auto;
 }
 
 /* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Companion Rail ───────────── */

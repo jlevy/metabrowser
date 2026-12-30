@@ -1174,7 +1174,6 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       row.append(
         iconEl,
         badgeEl,
-        entityRefEl,
         leadRefSlot,
         shaEl,
         titleEl,
@@ -1182,6 +1181,7 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
         commentTallyEl,
         actorSlot,
         ageWrap,
+        entityRefEl,
       );
       itemEl.append(row);
       const entry = {

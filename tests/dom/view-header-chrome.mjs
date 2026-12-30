@@ -343,6 +343,10 @@ const READ = `(() => {
     descriptionGap: q('.view-header-description:not([hidden])')
       ? parseFloat(style(q('.view-header-description:not([hidden])')).marginTop)
       : 0,
+    homepage: box(q('.view-header-homepage:not([hidden])')),
+    homepageGap: q('.view-header-homepage:not([hidden])')
+      ? parseFloat(style(q('.view-header-homepage:not([hidden])')).marginTop)
+      : 0,
     icon: box(q('.view-header-icon')),
     iconGlyph: box(q('.view-header-icon svg')),
     iconInkMid: svgInkMid(q('.view-header-icon svg')),

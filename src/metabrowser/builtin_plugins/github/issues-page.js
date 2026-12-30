@@ -154,8 +154,6 @@ export function paintIssueWideRow(frame, initial, mb) {
   leadWrap.className = "github-issue-wide-state";
   frame.slots.lead.replaceChildren(leadWrap);
 
-  const numberEl = doc.createElement("span");
-  numberEl.className = "github-issue-wide-number";
   const titleText = doc.createElement("span");
   titleText.className = "github-issue-wide-title-text";
   tipWhenCut(titleText, listening.signal);
@@ -164,7 +162,7 @@ export function paintIssueWideRow(frame, initial, mb) {
   typePill.hidden = true;
   const labelsEl = doc.createElement("span");
   labelsEl.className = "github-pull-wide-labels";
-  frame.slots.title.replaceChildren(numberEl, titleText, typePill, labelsEl);
+  frame.slots.title.replaceChildren(titleText, typePill, labelsEl);
 
   const authorHost = doc.createElement("span");
   authorHost.className = "github-pull-wide-author";
@@ -176,15 +174,21 @@ export function paintIssueWideRow(frame, initial, mb) {
   subIssuesHost.hidden = true;
   const ageHost = doc.createElement("span");
   ageHost.className = "github-pull-wide-age";
-  frame.slots.meta.replaceChildren(authorHost, milestoneHost, subIssuesHost, ageHost);
-
-  const assigneesHost = doc.createElement("span");
-  assigneesHost.className = "github-assignee-stack";
-  assigneesHost.hidden = true;
   const commentsHost = doc.createElement("span");
   commentsHost.className = "github-comment-count";
   commentsHost.hidden = true;
-  frame.slots.trail.replaceChildren(assigneesHost, commentsHost);
+  frame.slots.meta.replaceChildren(authorHost, milestoneHost, subIssuesHost, ageHost, commentsHost);
+
+  // Trailing column (`mb-zm0p`): upper-right `[Assignees] #N` matching PR overview & nav.
+  const assigneesHost = doc.createElement("span");
+  assigneesHost.className = "github-assignee-stack";
+  assigneesHost.hidden = true;
+  const numberEl = doc.createElement("span");
+  numberEl.className = "github-issue-wide-number";
+  const trailTop = doc.createElement("span");
+  trailTop.className = "github-issue-wide-trail-top";
+  trailTop.append(assigneesHost, numberEl);
+  frame.slots.trail.replaceChildren(trailTop);
 
   /** @type {string | null} */
   let lastState = null;

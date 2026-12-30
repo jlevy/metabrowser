@@ -70,8 +70,13 @@ it resets them all, Show ignored back on, and keeps the grouping.
   Only the ink changes: the heading keeps its size, weight, caps, and tracking, and its
   tally stays muted, so the name is a band’s name and not an age.
   The section carries the route’s group id, so the ink is paint, keyed by that id in
-  `static/styles.css`; `tests/test_tree_groups.py` holds the mapping to Modified
-  within’s and to `AGE_TIERS`. File type sections keep the heading’s own ink.
+  `static/styles.css`; every age-grouped list across Metabrowser—including the Activity
+  tab’s `.mb-object-section-heading[data-section-id="age:*"]`—reuses the same six bands,
+  uppercase `.group-heading` label register, and `--file-age-*` tokens so grouping by
+  age always reads the same way.
+  `tests/test_tree_groups.py` holds the stylesheet’s mapping and `activity-model.js` to
+  `tree_groups.py`, Modified within’s rows, and `AGE_TIERS`. File type sections keep the
+  heading’s own ink.
 - **One order.** Every surface that lists the file type groups lists them in one
   presentation order, Documentation first: the type filter’s Groups and sections, Group
   by, and File Overview’s type table and bars.
@@ -408,10 +413,12 @@ regions are installed:
   **Recent Activity**, **File Overview**, and **README**, carrying a right-aligned
   **Full pulse** heading action (`/view/#pulse`) and independent persisted collapsed
   state (`folder.overview.collapsed`). It projects `Pulse` (`L`): About strip (with
-  wide-pane 15 rem right rail carrying homepage, topics, recent releases with ages, and
-  community files), shared KPI tally strip, compact stacked per-commit or bucketed
-  commit timeline, and concise Top Contributors and Branches cues.
-  It hides on plain folders and subfolders without issuing pulse or metadata requests.
+  wide-pane 15 rem right rail carrying topics, recent releases with ages, and community
+  files, while repository description and homepage URL with link icon sit directly under
+  `.view-header-standing` in the root view header), shared KPI tally strip, compact
+  stacked per-commit or bucketed commit timeline, and concise Top Contributors and
+  Branches cues. It hides on plain folders and subfolders without issuing pulse or
+  metadata requests.
 - **Recent Activity** (`repo.recent-activity`, `order: -5`,
   `data-section="recent-activity"`) is a sibling summary panel on Git repository roots
   that starts expanded directly below **Pulse Overview** and above **File Overview** and

@@ -692,21 +692,24 @@ const MEASURE = `async (name, change, tab, width) => {
     login: login ? { width: r2(box(login).width), natural: natural(login) } : null,
     action: action ? { width: r2(box(action).width), natural: natural(action) } : null,
   };
-  // Tier 2 ages & trailing comment tally: ages give way first, ellipsizing while the comment
-  // tally stays whole.
-  const agesText = header.querySelector(".github-pull-meta .github-pull-ages");
-  const agesLinks = header.querySelector(".github-pull-meta .github-pull-ages-links");
-  const agesRow = agesText === null
-    ? null
-    : {
-        linksShown: agesLinks === null ? 1 : Math.round(shown(agesLinks) * 1000) / 1000,
-        links: agesLinks === null
-          ? []
-          : [...agesLinks.querySelectorAll("a, button")].map((node) => node.textContent.trim()),
-        agesWidth: r2(box(agesText).width),
-        agesNatural: r2(agesText.scrollWidth),
-        text: agesText.textContent,
-      };
+  // Dedicated comments tally row (mb-2zzb): sits directly above .github-pull-size in primary
+  // text ink (--text) with the inline comment icon and bold .summary-number.
+  const commentsEl = header.querySelector(".github-pull-comments");
+  const sizeEl = header.querySelector(".github-pull-size");
+  const commentsLink = commentsEl?.querySelector("a.github-comment-count-link") ?? null;
+  const commentsNum = commentsLink?.querySelector(".summary-number") ?? null;
+  const commentsRow =
+    commentsEl === null || commentsEl.hidden
+      ? null
+      : {
+          populated: commentsLink !== null,
+          visible: commentsEl.offsetParent !== null,
+          aboveSize: sizeEl === null ? true : box(commentsEl).bottom <= box(sizeEl).top + 0.5,
+          linkColor: commentsLink ? getComputedStyle(commentsLink).color : null,
+          textColor: getComputedStyle(header).color,
+          numWeight: commentsNum ? Number(getComputedStyle(commentsNum).fontWeight) : null,
+          hasIcon: Boolean(commentsLink?.querySelector(".github-inline-meta-icon > svg")),
+        };
   // Tier 3 readiness slot: always renders its full legible badge alongside the state badge
   // and labels on the wrapping chip row, sized naturally with no invisible sizers.
   const readinessSlot = header.querySelector(".github-pull-labels .github-pull-readiness-slot");
@@ -819,7 +822,7 @@ const MEASURE = `async (name, change, tab, width) => {
       return pairs.length > 0 ? { pairs } : null;
     })(),
     edges,
-    agesRow,
+    commentsRow,
     browseLayout,
     readiness,
     readinessSweep,
@@ -1230,6 +1233,18 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
       const range = document.createRange();
       range.selectNodeContents(summary);
       return round(range.getBoundingClientRect().right - contentLeft);
+    })(),
+    statusesVerticalClip: (() => {
+      const statuses = summary?.querySelector(".change-line-statuses");
+      if (!statuses) return null;
+      const sb = box(statuses);
+      const range = document.createRange();
+      range.selectNodeContents(statuses);
+      const tb = range.getBoundingClientRect();
+      return {
+        topClearance: round(tb.top - sb.top),
+        bottomClearance: round(sb.bottom - tb.bottom),
+      };
     })(),
   };
   handle.dispose();
@@ -2389,14 +2404,28 @@ async function main() {
                 JSON.stringify(shape.readiness),
               );
             }
-            if (shape.agesRow !== null) {
-              // On Tier 2, ages give way first while the trailing comment tally stays whole
-              // whenever any age shows.
-              check(
-                `${where}: the ages give way before the comment tally, which shows whole while any age does`,
-                shape.agesRow.linksShown >= 0.99 || shape.agesRow.agesWidth < 1,
-                JSON.stringify(shape.agesRow),
-              );
+            if (shape.commentsRow !== null) {
+              const isLoadingPlaceholder = name === "absent" || name === "pending";
+              if (isLoadingPlaceholder) {
+                check(
+                  `${where}: reserved comments placeholder sits empty above change size`,
+                  !shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize,
+                  JSON.stringify(shape.commentsRow),
+                );
+              } else {
+                check(
+                  `${where}: dedicated comments row sits above change size in primary text ink with icon and bold count`,
+                  shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize &&
+                    shape.commentsRow.hasIcon &&
+                    shape.commentsRow.linkColor === shape.commentsRow.textColor &&
+                    shape.commentsRow.numWeight >= 500,
+                  JSON.stringify(shape.commentsRow),
+                );
+              }
             }
             if (lead !== null) {
               check(
@@ -2718,6 +2747,14 @@ async function main() {
             JSON.stringify({ block, ends }),
           );
           const three = summaryWaits.find(({ where }) => where.startsWith(theme))?.arrived;
+          check(
+            `${theme}: .change-line-statuses vertical clip box encloses its glyphs without slicing overshoot or commas (mb-tky5)`,
+            three?.statusesVerticalClip !== null &&
+              three?.statusesVerticalClip !== undefined &&
+              three.statusesVerticalClip.topClearance >= -0.5 &&
+              three.statusesVerticalClip.bottomClearance >= -0.5,
+            JSON.stringify(three?.statusesVerticalClip),
+          );
           sizes.push({
             theme,
             block,

@@ -5000,8 +5000,13 @@ on short pages. Multi-column body/rail grids live on an inner band with
 Every scrollable surface in the app—the navigation column, preview panes, menus,
 popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
 inserts—shares one slim geometry owned by `static/styles.css` through the
-`--scrollbar-width`, `--scrollbar-thumb-border-width`, `--scrollbar-thumb-radius`,
-`--scrollbar-thumb`, `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` tokens.
+`--scrollbar-width`, `--scrollbar-width-main`, `--scrollbar-thumb-border-width`,
+`--scrollbar-thumb-radius`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`, and
+`--scrollbar-thumb-border` tokens.
+The navigation column, menus, dialogs, and embedded inserts use `--scrollbar-width`; the
+main content pane (`.preview-pane`) steps up via `.preview-pane::-webkit-scrollbar` to
+`--scrollbar-width-main` so long documents, pull requests, and diffs stay comfortable to
+scrub without widening nested scrollers inside the pane.
 
 - **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
   the thumb paints `background-color` clipped to `content-box` inside a

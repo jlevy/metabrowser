@@ -258,14 +258,12 @@ export function paintPullWideRow(frame, initial, mb) {
   leadWrap.className = "github-pull-wide-state";
   frame.slots.lead.replaceChildren(leadWrap);
 
-  const numberEl = doc.createElement("span");
-  numberEl.className = "github-pull-wide-number";
   const titleText = doc.createElement("span");
   titleText.className = "github-pull-wide-title-text";
   tipWhenCut(titleText, listening.signal);
   const labelsEl = doc.createElement("span");
   labelsEl.className = "github-pull-wide-labels";
-  frame.slots.title.replaceChildren(numberEl, titleText, labelsEl);
+  frame.slots.title.replaceChildren(titleText, labelsEl);
 
   const authorHost = doc.createElement("span");
   authorHost.className = "github-pull-wide-author";
@@ -279,20 +277,33 @@ export function paintPullWideRow(frame, initial, mb) {
   reviewHost.hidden = true;
   const ageHost = doc.createElement("span");
   ageHost.className = "github-pull-wide-age";
-  frame.slots.meta.replaceChildren(authorHost, branchesHost, milestoneHost, reviewHost, ageHost);
-
-  // Reserved trailing slots: async `changes` and `readiness` facets arrive without layout shift.
-  const assigneesHost = doc.createElement("span");
-  assigneesHost.className = "github-assignee-stack";
-  assigneesHost.hidden = true;
   const commentsHost = doc.createElement("span");
   commentsHost.className = "github-comment-count";
   commentsHost.hidden = true;
-  const changesHost = doc.createElement("span");
-  changesHost.className = "github-pull-wide-changes";
+  frame.slots.meta.replaceChildren(
+    authorHost,
+    branchesHost,
+    milestoneHost,
+    reviewHost,
+    ageHost,
+    commentsHost,
+  );
+
+  // Trailing column (`mb-zm0p`): upper-right `[Assignees] [Readiness] #N` aligned with
+  // Title row (mirroring the Pulls nav column), and lower-right `+N −M` directly below `#N`.
+  const assigneesHost = doc.createElement("span");
+  assigneesHost.className = "github-assignee-stack";
+  assigneesHost.hidden = true;
   const readinessHost = doc.createElement("span");
   readinessHost.className = "github-pull-wide-readiness";
-  frame.slots.trail.replaceChildren(assigneesHost, commentsHost, changesHost, readinessHost);
+  const numberEl = doc.createElement("span");
+  numberEl.className = "github-pull-wide-number";
+  const trailTop = doc.createElement("span");
+  trailTop.className = "github-pull-wide-trail-top";
+  trailTop.append(assigneesHost, readinessHost, numberEl);
+  const changesHost = doc.createElement("span");
+  changesHost.className = "github-pull-wide-changes";
+  frame.slots.trail.replaceChildren(trailTop, changesHost);
 
   /** @type {string | null} */
   let lastState = null;

@@ -4417,6 +4417,10 @@ declare global {
     descriptionHidden?: boolean;
     /** Optional full-text tooltip for long repository descriptions. */
     descriptionTip?: string | null;
+    /** Optional repository homepage link markup shown directly below `.view-header-description`. */
+    homepageHtml?: string;
+    /** Whether `.view-header-homepage` starts hidden until standing resolves with a URL. */
+    homepageHidden?: boolean;
   };
   type MetabrowserRepoStandingBadge = Readonly<{
     kind: "visibility" | "archived" | "template";
@@ -4445,6 +4449,7 @@ declare global {
       tooltip: string | null;
     }> | null;
     description: string | null;
+    homepage: Readonly<{ url: string; label: string }> | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {

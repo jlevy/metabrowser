@@ -73,9 +73,12 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
         "actor": "activity&actor=gh%3AOctoAlice",
     }
     assert step["daySections"] == {
-        "today": {"id": "2026-12-20", "label": "Today", "collapsible": False},
-        "yesterday": {"id": "2026-12-19", "label": "Yesterday", "collapsible": False},
-        "older": {"id": "2026-12-09", "label": "Dec 9, 2026", "collapsible": False},
+        "live": {"id": "age:live", "label": "Live", "collapsible": False},
+        "pastHour": {"id": "age:1h", "label": "Past hour", "collapsible": False},
+        "pastDay": {"id": "age:24h", "label": "Past day", "collapsible": False},
+        "pastWeek": {"id": "age:7d", "label": "Past week", "collapsible": False},
+        "pastMonth": {"id": "age:30d", "label": "Past month", "collapsible": False},
+        "older": {"id": "age:older", "label": "Older", "collapsible": False},
     }
     assert step["forcePushBadge"] == "Force-pushed"
     assert step["mergedTone"] == "merged"
@@ -262,7 +265,7 @@ def test_mounted_streamlined_activity_view_lifecycle_disclosures_pagination_and_
     assert step["toolbarHasRefreshBtn"] is False
     assert step["telemetryBandsAboveFeed"] == 0
     assert step["pulseOrRefRequests"] == 0
-    assert step["initialSectionHeadings"] == ["Today", "Yesterday"]
+    assert step["initialSectionHeadings"] == ["Past day", "Past week"]
     assert step["feedPillSummary"]["refChips"] == ["main", "main", "v2.0.0"]
     assert step["releaseClickNav"] == {
         "target": {"path": "", "fragment": "pulse-releases"},
