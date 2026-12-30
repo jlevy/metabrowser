@@ -5,7 +5,7 @@ title: Instant navigation and smooth large-page scrolling
 kind: epic
 status: in_progress
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
@@ -25,10 +25,11 @@ child_order_hints:
   - is-01mb1vfxt6ecyctkxar40zvdkx
   - is-01mb287t7mvysf0kt8hpqpnhz5
   - is-01mb2ed4n1ee4h89zsw6e9dp4b
+  - is-01mb2rbm18ptnpf8kr9994verz
 hold: null
 hold_until: null
 created_at: 2026-12-29T21:31:22.638Z
-updated_at: 2026-12-30T03:02:54.869Z
+updated_at: 2026-12-30T05:56:50.854Z
 started_at: 2026-12-29T21:36:05.986Z
 ---
 Five performance-loop phases eliminating duplicate Markdown uploads, Commits tab waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page scroll-jank defects, and WKWebView reveal and prewarm delays.
