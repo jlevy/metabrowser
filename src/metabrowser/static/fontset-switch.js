@@ -48,8 +48,11 @@
     return pane;
   }
 
+  /** @returns {number} */
   function bumpFontEpoch() {
-    host.__metabrowserFontEpoch = (host.__metabrowserFontEpoch || 0) + 1;
+    const next = (host.__metabrowserFontEpoch || 0) + 1;
+    host.__metabrowserFontEpoch = next;
+    return next;
   }
 
   /**
@@ -70,6 +73,10 @@
   const inflightPulls = new Map();
   /** @type {Promise<void>} */
   let cssLoadPromise = Promise.resolve();
+  let cssLoadPending = false;
+  let stylesheetRevision = 0;
+  /** @type {(() => void) | null} */
+  let cancelPendingStylesheet = null;
 
   /** @param {string} name */
   function readCookie(name) {
@@ -119,20 +126,69 @@
   function updateStylesheet(font) {
     const link = /** @type {HTMLLinkElement | null} */ (document.getElementById("app-fontset-css"));
     if (!link) {
-      return Promise.resolve();
+      cancelPendingStylesheet?.();
+      cancelPendingStylesheet = null;
+      cssLoadPending = false;
+      cssLoadPromise = Promise.resolve();
+      return cssLoadPromise;
     }
     const meta = fontsets[font];
     const nextHref = meta?.cssUrl || `/api/fonts/fontsets/${encodeURIComponent(font)}.css`;
     if (link.getAttribute("href") === nextHref) {
       return cssLoadPromise;
     }
+    cancelPendingStylesheet?.();
+    const revision = ++stylesheetRevision;
+    cssLoadPending = true;
     cssLoadPromise = new Promise((resolve) => {
-      const done = () => resolve();
-      link.addEventListener("load", done, { once: true });
-      link.addEventListener("error", done, { once: true });
+      const finish = () => {
+        link.removeEventListener("load", finish);
+        link.removeEventListener("error", finish);
+        if (stylesheetRevision === revision) {
+          cssLoadPending = false;
+          cancelPendingStylesheet = null;
+        }
+        resolve();
+      };
+      cancelPendingStylesheet = () => {
+        link.removeEventListener("load", finish);
+        link.removeEventListener("error", finish);
+        resolve();
+      };
+      link.addEventListener("load", finish, { once: true });
+      link.addEventListener("error", finish, { once: true });
     });
     link.setAttribute("href", nextHref);
     return cssLoadPromise;
+  }
+
+  /**
+   * Dispatch `metabrowser:fontset-change` once the switched stylesheet settles so
+   * Canvas2D and JS plugins can re-read CSS font tokens and invalidate glyph metric
+   * caches without polling. Ignores stale completions superseded by a newer switch.
+   *
+   * @param {string} font
+   * @param {number} epoch
+   * @param {Promise<void>} cssReady
+   */
+  function notifyFontsetChange(font, epoch, cssReady) {
+    const dispatch = () => {
+      if ((host.__metabrowserFontEpoch || 0) !== epoch) {
+        return;
+      }
+      if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(
+          new CustomEvent("metabrowser:fontset-change", {
+            detail: { id: font, epoch },
+          }),
+        );
+      }
+    };
+    if (!cssLoadPending) {
+      dispatch();
+      return;
+    }
+    void cssReady.then(dispatch);
   }
 
   /** @param {Promise<void>} cssReady */
@@ -170,10 +226,11 @@
         if (data.fontset && typeof data.fontset.id === "string") {
           fontsets[data.fontset.id] = data.fontset;
           if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
-            bumpFontEpoch();
+            const epoch = bumpFontEpoch();
             const cssReady = updateStylesheet(data.fontset.id);
             updateFontsetDetails(data.fontset.id);
             refreshRenderedMath(cssReady);
+            notifyFontsetChange(data.fontset.id, epoch, cssReady);
           }
         }
       } catch {
@@ -205,9 +262,9 @@
     } else {
       root.removeAttribute("data-kpress-math-text");
     }
-    if (previousFont !== font || previousMathText !== root.getAttribute("data-kpress-math-text")) {
-      bumpFontEpoch();
-    }
+    const changed =
+      previousFont !== font || previousMathText !== root.getAttribute("data-kpress-math-text");
+    const epoch = changed ? bumpFontEpoch() : host.__metabrowserFontEpoch || 0;
     if (persist) {
       writeCookie(INTERFACE_FONT_KEY, font);
     }
@@ -220,6 +277,9 @@
     const cssReady = updateStylesheet(font);
     updateFontsetDetails(font);
     refreshRenderedMath(cssReady);
+    if (changed) {
+      notifyFontsetChange(font, epoch, cssReady);
+    }
     if (meta?.delivery !== "cached") {
       return;
     }

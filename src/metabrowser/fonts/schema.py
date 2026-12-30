@@ -14,6 +14,7 @@ import os
 import re
 import stat
 from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, Self
 from urllib.parse import urlparse
@@ -574,3 +575,21 @@ def compile_fontset_schema(*, check_only: bool = False) -> CompileResult:
         contract_id=FONTSET_CONTRACT_ID,
         check_only=check_only,
     )
+
+
+@cache
+def fontset_schema_sha256() -> str:
+    """Return the canonical SHA-256 hex digest of the `Fontset/v1` SoftSchema contract."""
+
+    if SCHEMA_PATH.is_file():
+        parsed = parse_yaml_text(SCHEMA_PATH.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict):
+            x_meta = parsed.get("x-softschema")
+            if isinstance(x_meta, dict):
+                digest = x_meta.get("schema_sha256")
+                if isinstance(digest, str) and SHA256_HEX_RE.fullmatch(digest) is not None:
+                    return digest
+    compiled_sha = compile_fontset_schema(check_only=True).schema_sha256
+    if not isinstance(compiled_sha, str) or SHA256_HEX_RE.fullmatch(compiled_sha) is None:
+        raise ValueError("compiled Fontset/v1 schema did not produce a valid schema_sha256")
+    return compiled_sha

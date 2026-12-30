@@ -1,12 +1,21 @@
 """Deterministic CSS compiler turning a validated :class:`Fontset` + manifest into CSS.
 
-Every `@font-face` rule points exclusively to same-origin `/api/fonts/blobs/<sha256>.woff2`.
-Every token value comes from validated Pydantic fields — never raw user CSS.
+:func:`compile_fontset_base_css` compiles host-neutral `@font-face` rules (supporting both
+HTTP blob URLs and inline `data:font/woff2;base64,...` data URIs via `face_src_fn`) plus
+shared design-system CSS custom properties (`--font-sans`, `--font-serif`,
+`--kpress-host-font-serif`, `--font-mono`, nine-rung weights, optical metrics, and
+monospace `font-size-adjust`).
+
+:func:`compile_fontset_css` wraps :func:`compile_fontset_base_css` with Metabrowser's
+shell selectors, sidebar `font-display: optional` aliases, KPress prose/heading bindings,
+and KaTeX math text composites. Every token value comes from validated Pydantic fields —
+never raw user CSS.
 """
 
 from __future__ import annotations
 
-from typing import Final
+from collections.abc import Callable
+from typing import Final, Literal
 
 from metabrowser.fonts.schema import (
     FontMetricsSpec,
@@ -20,6 +29,16 @@ from metabrowser.fonts.schema import (
     HeadingLevelName,
     ResolvedFontFace,
 )
+
+type FontDisplay = Literal["auto", "block", "swap", "fallback", "optional"]
+type FaceSrcFn = Callable[[ResolvedFontFace], str]
+
+_ALLOWED_FONT_DISPLAY: Final[frozenset[str]] = frozenset(
+    {"auto", "block", "swap", "fallback", "optional"}
+)
+_UNSAFE_CSS_URL_CHARS: Final[tuple[str, ...]] = ('"', "'", ")", "\r", "\n", "\\")
+_UNSAFE_SELECTOR_TOKENS: Final[tuple[str, ...]] = ("{", "}", ";", "\r", "\n", "/*", "*/")
+_UNSAFE_TAG_CHARS: Final[tuple[str, ...]] = ('"', "\\", "\r", "\n", "{", "}", ";")
 
 # Bundled KPress offline faces and their measured baseline tokens, used whenever a
 # `delivery: cached` fontset has not yet been pulled (`manifest is None`) so first-run
@@ -60,6 +79,43 @@ _KPRESS_MATH_NOT_OPT_OUT: Final[str] = (
 )
 _MATH_UPRIGHT_RANGE: Final[str] = "U+0030-0039, U+0041-005A, U+0061-007A"
 _MATH_ITALIC_RANGE: Final[str] = "U+0041-005A, U+0061-007A"
+
+
+def _validate_css_url(url: str) -> str:
+    if not url or any(ch in url for ch in _UNSAFE_CSS_URL_CHARS):
+        raise ValueError("font face URL contains unsafe CSS URL characters")
+    return url
+
+
+def _validate_selector(selector: str) -> str:
+    stripped = selector.strip()
+    if not stripped or any(tok in stripped for tok in _UNSAFE_SELECTOR_TOKENS):
+        raise ValueError("root_selector contains unsafe CSS selector syntax")
+    return stripped
+
+
+def _validate_family_tag(family_tag: str) -> str:
+    stripped = family_tag.strip()
+    if any(ch in stripped for ch in _UNSAFE_TAG_CHARS):
+        raise ValueError("family_tag contains unsafe CSS characters")
+    return stripped
+
+
+def _validate_font_display(font_display: str) -> str:
+    if font_display not in _ALLOWED_FONT_DISPLAY:
+        allowed = ", ".join(sorted(_ALLOWED_FONT_DISPLAY))
+        raise ValueError(f"font_display must be one of {allowed}")
+    return font_display
+
+
+def _blob_url_src_fn(base_url: str) -> FaceSrcFn:
+    if any(ch in base_url for ch in _UNSAFE_CSS_URL_CHARS):
+        raise ValueError("base_url contains unsafe CSS URL characters")
+
+    def _src(face: ResolvedFontFace) -> str:
+        return f"{base_url}/api/fonts/blobs/{face.sha256}.woff2"
+
+    return _src
 
 
 def _parse_weight_bounds(weight: str | int) -> tuple[int, int]:
@@ -130,7 +186,7 @@ def _emit_math_text_blocks(
     *,
     primary_faces_by_role: dict[FontRoleName, list[ResolvedFontFace]],
     override_faces_by_key: dict[tuple[FontRoleName, int], list[ResolvedFontFace]],
-    base_url: str,
+    face_src_fn: FaceSrcFn,
     sel: str,
 ) -> list[str]:
     """Emit KPress-compatible math text `@font-face` composites and `.katex` selectors.
@@ -183,7 +239,7 @@ def _emit_math_text_blocks(
                         composite_family,
                         pinned,
                         display="block",
-                        base_url=base_url,
+                        src_url=face_src_fn(pinned),
                         feature_settings=role.feature_settings,
                         size_adjust=role.size_adjust,
                         unicode_range_override=target_range,
@@ -220,7 +276,7 @@ def _emit_math_text_blocks(
                         composite_family,
                         ov_pinned,
                         display="block",
-                        base_url=base_url,
+                        src_url=face_src_fn(ov_pinned),
                         feature_settings=override.feature_settings,
                         size_adjust=override.size_adjust,
                         unicode_range_override=override.unicode_range,
@@ -345,17 +401,52 @@ def _clean_family_label(family: str) -> str:
     return cleaned or "Font"
 
 
+def _duplicate_role_families(fontset: Fontset) -> frozenset[str]:
+    role_names: tuple[FontRoleName, ...] = ("sans", "serif", "mono")
+    seen_labels: set[str] = set()
+    dup_labels: set[str] = set()
+    for role_name in role_names:
+        label = _clean_family_label(fontset.roles.by_name(role_name).family).lower()
+        if label in seen_labels:
+            dup_labels.add(label)
+        seen_labels.add(label)
+    return frozenset(dup_labels)
+
+
+def _partition_manifest_faces(
+    manifest: FontsetManifest | None,
+) -> tuple[
+    dict[FontRoleName, list[ResolvedFontFace]],
+    dict[tuple[FontRoleName, int], list[ResolvedFontFace]],
+]:
+    primary_faces_by_role: dict[FontRoleName, list[ResolvedFontFace]] = {
+        "sans": [],
+        "serif": [],
+        "mono": [],
+    }
+    override_faces_by_key: dict[tuple[FontRoleName, int], list[ResolvedFontFace]] = {}
+    if manifest is None:
+        return primary_faces_by_role, override_faces_by_key
+    for face in manifest.faces:
+        if face.override_index is None:
+            primary_faces_by_role[face.role].append(face)
+        else:
+            override_faces_by_key.setdefault((face.role, face.override_index), []).append(face)
+    return primary_faces_by_role, override_faces_by_key
+
+
 def _scoped_family(
     family: str,
     *,
     role: FontRoleName,
     duplicate_families: frozenset[str],
+    family_tag: str = "mb cache",
     sidebar: bool = False,
     override_index: int | None = None,
     override_count: int = 0,
 ) -> str:
     base = _clean_family_label(family)
-    tags: list[str] = ["mb cache"]
+    tags: list[str] = [family_tag] if family_tag else []
     if override_index is not None:
         if override_count > 1:
             tags.append(f"{role} override {override_index + 1}")
@@ -365,7 +456,14 @@ def _scoped_family(
         tags.append(role)
     if sidebar:
         tags.append("sidebar")
+    if not tags:
+        return base
     return f"{base} ({', '.join(tags)})"
+
+
+def _quote_family(name: str) -> str:
+    # Quote a CSS family identifier without an ETag-shaped quoted interpolation literal.
+    return '"' + name + '"'
 
 
 def _emit_font_face(
@@ -373,12 +471,13 @@ def _emit_font_face(
     face: ResolvedFontFace,
     *,
     display: str,
-    base_url: str,
+    src_url: str,
     feature_settings: str | None = None,
     size_adjust: str | None = None,
     unicode_range_override: str | None = None,
     stretch_override: str | None = None,
 ) -> str:
+    safe_url = _validate_css_url(src_url)
     lines = [
         "@font-face {",
         f'  font-family: "{family}";',
@@ -393,7 +492,7 @@ def _emit_font_face(
     if feature_settings:
         lines.append(f"  font-feature-settings: {feature_settings};")
     lines.append(f"  font-display: {display};")
-    lines.append(f'  src: url("{base_url}/api/fonts/blobs/{face.sha256}.woff2") format("woff2");')
+    lines.append(f'  src: url("{safe_url}") format("woff2");')
     unicode_range = (
         unicode_range_override if unicode_range_override is not None else face.unicode_range
     )
@@ -487,51 +586,46 @@ def _emit_heading_rule(
     return rules
 
 
-def compile_fontset_css(
+def compile_fontset_base_css(
     fontset: Fontset,
-    manifest: FontsetManifest | None,
+    manifest: FontsetManifest | None = None,
     *,
-    base_url: str = "",
+    face_src_fn: FaceSrcFn | None = None,
+    family_tag: str = "mb cache",
+    root_selector: str = ":root",
+    font_display: FontDisplay = "swap",
+    offline_bundled_fallback: bool = False,
 ) -> str:
-    """Compile *fontset* (and optional *manifest*) into a deterministic CSS stylesheet."""
+    """Compile host-neutral `@font-face` rules and design-system CSS custom properties.
 
-    if any(ch in base_url for ch in ('"', "'", ")", "\r", "\n", "\\")):
-        raise ValueError("base_url contains unsafe CSS URL characters")
+    When *fontset* has ``delivery == "cached"`` and both *manifest* and *face_src_fn* are
+    provided, emits `@font-face` blocks for every role override and primary face using
+    ``face_src_fn(face)`` (supporting HTTP blob URLs as well as inline
+    ``data:font/woff2;base64,...`` data URIs). Always emits the shared CSS custom
+    properties (`--font-sans`, `--font-serif`, `--kpress-host-font-serif`, `--font-mono`,
+    nine-rung weights, optical metrics, and `--mono-block-font-size-adjust`) on
+    *root_selector*.
+    """
+
+    safe_tag = _validate_family_tag(family_tag)
+    sel = _validate_selector(root_selector)
+    display = _validate_font_display(font_display)
 
     blocks: list[str] = [f"/* Compiled fontset: {fontset.id} */"]
-    primary_faces_by_role: dict[FontRoleName, list[ResolvedFontFace]] = {
-        "sans": [],
-        "serif": [],
-        "mono": [],
-    }
-    override_faces_by_key: dict[tuple[FontRoleName, int], list[ResolvedFontFace]] = {}
     role_names: tuple[FontRoleName, ...] = ("sans", "serif", "mono")
-    primary_labels = {
-        role_name: _clean_family_label(fontset.roles.by_name(role_name).family).lower()
-        for role_name in role_names
-    }
-    seen_labels: set[str] = set()
-    dup_labels: set[str] = set()
-    for label in primary_labels.values():
-        if label in seen_labels:
-            dup_labels.add(label)
-        seen_labels.add(label)
-    duplicate_families = frozenset(dup_labels)
+    duplicate_families = _duplicate_role_families(fontset)
 
+    emit_faces = fontset.delivery == "cached" and manifest is not None and face_src_fn is not None
+    primary_faces_by_role, override_faces_by_key = _partition_manifest_faces(
+        manifest if emit_faces else None
+    )
     emitted_override_families: dict[FontRoleName, list[str]] = {
         "sans": [],
         "serif": [],
         "mono": [],
     }
-    emitted_sidebar_override_families: list[str] = []
 
-    if fontset.delivery == "cached" and manifest is not None:
-        for face in manifest.faces:
-            if face.override_index is None:
-                primary_faces_by_role[face.role].append(face)
-            else:
-                override_faces_by_key.setdefault((face.role, face.override_index), []).append(face)
-
+    if emit_faces and face_src_fn is not None:
         for role_name in role_names:
             role = fontset.roles.by_name(role_name)
             for idx, override in enumerate(role.overrides):
@@ -542,6 +636,7 @@ def compile_fontset_css(
                     override.family,
                     role=role_name,
                     duplicate_families=duplicate_families,
+                    family_tag=safe_tag,
                     override_index=idx,
                     override_count=len(role.overrides),
                 )
@@ -551,8 +646,8 @@ def compile_fontset_css(
                         _emit_font_face(
                             ov_family,
                             face,
-                            display="swap",
-                            base_url=base_url,
+                            display=display,
+                            src_url=face_src_fn(face),
                             feature_settings=override.feature_settings,
                             size_adjust=override.size_adjust,
                             unicode_range_override=override.unicode_range,
@@ -563,82 +658,36 @@ def compile_fontset_css(
                 role.family,
                 role=role_name,
                 duplicate_families=duplicate_families,
+                family_tag=safe_tag,
             )
             for face in primary_faces_by_role[role_name]:
                 blocks.append(
                     _emit_font_face(
                         family,
                         face,
-                        display="swap",
-                        base_url=base_url,
+                        display=display,
+                        src_url=face_src_fn(face),
                         feature_settings=role.feature_settings,
                         size_adjust=role.size_adjust,
                     )
                 )
 
-        # Sidebar anti-FOUT aliases: font-display: optional pointing at the same local sans blobs.
-        sans_role = fontset.roles.sans
-        for idx, override in enumerate(sans_role.overrides):
-            ov_faces = override_faces_by_key.get(("sans", idx), [])
-            if not ov_faces:
-                continue
-            sb_ov_family = _scoped_family(
-                override.family,
-                role="sans",
-                duplicate_families=duplicate_families,
-                sidebar=True,
-                override_index=idx,
-                override_count=len(sans_role.overrides),
-            )
-            emitted_sidebar_override_families.append(sb_ov_family)
-            for face in ov_faces:
-                blocks.append(
-                    _emit_font_face(
-                        sb_ov_family,
-                        face,
-                        display="optional",
-                        base_url=base_url,
-                        feature_settings=override.feature_settings,
-                        size_adjust=override.size_adjust,
-                        unicode_range_override=override.unicode_range,
-                        stretch_override=override.stretch,
-                    )
-                )
-        sidebar_family = _scoped_family(
-            sans_role.family,
-            role="sans",
-            duplicate_families=duplicate_families,
-            sidebar=True,
-        )
-        for face in primary_faces_by_role["sans"]:
-            blocks.append(
-                _emit_font_face(
-                    sidebar_family,
-                    face,
-                    display="optional",
-                    base_url=base_url,
-                    feature_settings=sans_role.feature_settings,
-                    size_adjust=sans_role.size_adjust,
-                )
-            )
-
-    offline_bundled_fallback = fontset.delivery == "cached" and manifest is None
-
-    def quote_family(name: str) -> str:
-        # Quote a CSS family identifier without an ETag-shaped quoted interpolation literal.
-        return '"' + name + '"'
+    use_bundled_offline = (
+        offline_bundled_fallback and fontset.delivery == "cached" and manifest is None
+    )
 
     def role_stack(role_name: FontRoleName) -> str:
         role = fontset.roles.by_name(role_name)
-        parts: list[str] = [quote_family(fam) for fam in emitted_override_families[role_name]]
+        parts: list[str] = [_quote_family(fam) for fam in emitted_override_families[role_name]]
         if primary_faces_by_role[role_name]:
             primary_family = _scoped_family(
                 role.family,
                 role=role_name,
                 duplicate_families=duplicate_families,
+                family_tag=safe_tag,
             )
-            parts.append(quote_family(primary_family))
-        elif offline_bundled_fallback:
+            parts.append(_quote_family(primary_family))
+        elif use_bundled_offline:
             if role_name == "sans" and "Source Sans 3 Variable" not in role.fallback:
                 parts.append(_OFFLINE_BUNDLED_SANS)
             elif role_name == "serif" and "PT Serif" not in role.fallback:
@@ -649,49 +698,28 @@ def compile_fontset_css(
     sans_stack = role_stack("sans")
     serif_stack = role_stack("serif")
     mono_stack = role_stack("mono")
-    sidebar_stack: str | None = None
-    if primary_faces_by_role["sans"] or emitted_sidebar_override_families:
-        sb_parts = [quote_family(fam) for fam in emitted_sidebar_override_families]
-        if primary_faces_by_role["sans"]:
-            sb_primary = _scoped_family(
-                fontset.roles.sans.family,
-                role="sans",
-                duplicate_families=duplicate_families,
-                sidebar=True,
-            )
-            sb_parts.append(quote_family(sb_primary))
-        sb_parts.append("var(--app-sans-system)")
-        sidebar_stack = ", ".join(sb_parts)
-    elif fontset.delivery == "cached":
-        # Uncached webfont fontsets fall back offline to KPress's bundled Source Sans 3
-        # registered in the shell with font-display: optional so late fonts cause zero CLS.
-        sidebar_stack = _OFFLINE_BUNDLED_SIDEBAR
     numerals = (
         "proportional-nums" if fontset.features.numerals == "proportional" else "tabular-nums"
     )
     mono_features = _compose_mono_features(fontset)
     mono_stretch = fontset.roles.mono.stretch or "100%"
-    sel = f'html[data-app-font="{fontset.id}"]'
     s = fontset.sizes
-    w = _OFFLINE_BUNDLED_WEIGHTS if offline_bundled_fallback else fontset.weights
-    m = _OFFLINE_BUNDLED_METRICS if offline_bundled_fallback else fontset.metrics
+    w = _OFFLINE_BUNDLED_WEIGHTS if use_bundled_offline else fontset.weights
+    m = _OFFLINE_BUNDLED_METRICS if use_bundled_offline else fontset.metrics
     eff_label_caps_scale = (
-        _OFFLINE_BUNDLED_SIZES.label_caps_scale if offline_bundled_fallback else s.label_caps_scale
+        _OFFLINE_BUNDLED_SIZES.label_caps_scale if use_bundled_offline else s.label_caps_scale
     )
     eff_prose_line_height = (
-        _OFFLINE_BUNDLED_SIZES.prose_line_height
-        if offline_bundled_fallback
-        else s.prose_line_height
+        _OFFLINE_BUNDLED_SIZES.prose_line_height if use_bundled_offline else s.prose_line_height
     )
     eff_inline_code_scale = (
-        _OFFLINE_BUNDLED_SIZES.inline_code_scale
-        if offline_bundled_fallback
-        else s.inline_code_scale
+        _OFFLINE_BUNDLED_SIZES.inline_code_scale if use_bundled_offline else s.inline_code_scale
     )
 
     root_decls = [
         f"  --app-sans: {sans_stack};",
         f"  --font-sans: {sans_stack};",
+        f"  --font-serif: {serif_stack};",
         f"  --prose-sans-font: {sans_stack};",
         f"  --font-sans-ex-height: {_fmt_num(m.sans_ex_height)};",
         f"  --sans-char-advance: {_fmt_num(m.sans_char_advance)};",
@@ -707,10 +735,12 @@ def compile_fontset_css(
         f"  --nav-font-size: {_fmt_num(s.nav_px)}px;",
         f"  --ui-small-font-size: {_fmt_num(s.ui_small_px)}px;",
         f"  --label-caps-scale: {_fmt_num(eff_label_caps_scale)};",
+        "  --label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale));",
         f"  --document-body-font-size: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-host-font-size-base: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-line-height-normal: {_fmt_num(eff_prose_line_height)};",
         f"  --mono-block-font-size: {_fmt_num(s.mono_block_px)}px;",
+        "  --mono-block-font-size-adjust: calc(var(--font-sans-ex-height) * var(--mono-block-scale, 0.92) * (14 / 12));",
         f"  --inline-code-scale: {_fmt_num(eff_inline_code_scale)};",
         f"  --code-block-scale: {_fmt_num(s.code_block_scale)};",
         f"  --weight-normal: {w.sans_regular};",
@@ -729,6 +759,135 @@ def compile_fontset_css(
     if s.page_title_px is not None:
         root_decls.append(f"  --page-title-font-size: {_fmt_num(s.page_title_px)}px;")
     blocks.append(f"{sel} {{\n" + "\n".join(root_decls) + "\n}")
+
+    return "\n\n".join(blocks) + "\n"
+
+
+def compile_fontset_css(
+    fontset: Fontset,
+    manifest: FontsetManifest | None,
+    *,
+    base_url: str = "",
+) -> str:
+    """Compile *fontset* (and optional *manifest*) into Metabrowser's full CSS stylesheet."""
+
+    src_fn = _blob_url_src_fn(base_url)
+    sel = f'html[data-app-font="{fontset.id}"]'
+    base_css = compile_fontset_base_css(
+        fontset,
+        manifest,
+        face_src_fn=src_fn,
+        family_tag="mb cache",
+        root_selector=sel,
+        font_display="swap",
+        offline_bundled_fallback=True,
+    )
+    blocks: list[str] = [base_css.rstrip("\n")]
+
+    duplicate_families = _duplicate_role_families(fontset)
+    has_cached_faces = fontset.delivery == "cached" and manifest is not None
+    primary_faces_by_role, override_faces_by_key = _partition_manifest_faces(
+        manifest if has_cached_faces else None
+    )
+    emitted_sidebar_override_families: list[str] = []
+    emitted_sans_override_families: list[str] = []
+
+    if has_cached_faces:
+        sans_role = fontset.roles.sans
+        for idx, override in enumerate(sans_role.overrides):
+            ov_faces = override_faces_by_key.get(("sans", idx), [])
+            if not ov_faces:
+                continue
+            emitted_sans_override_families.append(
+                _scoped_family(
+                    override.family,
+                    role="sans",
+                    duplicate_families=duplicate_families,
+                    override_index=idx,
+                    override_count=len(sans_role.overrides),
+                )
+            )
+            sb_ov_family = _scoped_family(
+                override.family,
+                role="sans",
+                duplicate_families=duplicate_families,
+                sidebar=True,
+                override_index=idx,
+                override_count=len(sans_role.overrides),
+            )
+            emitted_sidebar_override_families.append(sb_ov_family)
+            for face in ov_faces:
+                blocks.append(
+                    _emit_font_face(
+                        sb_ov_family,
+                        face,
+                        display="optional",
+                        src_url=src_fn(face),
+                        feature_settings=override.feature_settings,
+                        size_adjust=override.size_adjust,
+                        unicode_range_override=override.unicode_range,
+                        stretch_override=override.stretch,
+                    )
+                )
+        sidebar_family = _scoped_family(
+            sans_role.family,
+            role="sans",
+            duplicate_families=duplicate_families,
+            sidebar=True,
+        )
+        for face in primary_faces_by_role["sans"]:
+            blocks.append(
+                _emit_font_face(
+                    sidebar_family,
+                    face,
+                    display="optional",
+                    src_url=src_fn(face),
+                    feature_settings=sans_role.feature_settings,
+                    size_adjust=sans_role.size_adjust,
+                )
+            )
+
+    offline_bundled_fallback = fontset.delivery == "cached" and manifest is None
+    sans_parts: list[str] = [_quote_family(fam) for fam in emitted_sans_override_families]
+    if primary_faces_by_role["sans"]:
+        sans_parts.append(
+            _quote_family(
+                _scoped_family(
+                    fontset.roles.sans.family,
+                    role="sans",
+                    duplicate_families=duplicate_families,
+                )
+            )
+        )
+    elif offline_bundled_fallback and "Source Sans 3 Variable" not in fontset.roles.sans.fallback:
+        sans_parts.append(_OFFLINE_BUNDLED_SANS)
+    sans_parts.append(fontset.roles.sans.fallback)
+    sans_stack = ", ".join(sans_parts)
+
+    sidebar_stack: str | None = None
+    if primary_faces_by_role["sans"] or emitted_sidebar_override_families:
+        sb_parts = [_quote_family(fam) for fam in emitted_sidebar_override_families]
+        if primary_faces_by_role["sans"]:
+            sb_primary = _scoped_family(
+                fontset.roles.sans.family,
+                role="sans",
+                duplicate_families=duplicate_families,
+                sidebar=True,
+            )
+            sb_parts.append(_quote_family(sb_primary))
+        sb_parts.append("var(--app-sans-system)")
+        sidebar_stack = ", ".join(sb_parts)
+    elif fontset.delivery == "cached":
+        # Uncached webfont fontsets fall back offline to KPress's bundled Source Sans 3
+        # registered in the shell with font-display: optional so late fonts cause zero CLS.
+        sidebar_stack = _OFFLINE_BUNDLED_SIDEBAR
+
+    m = _OFFLINE_BUNDLED_METRICS if offline_bundled_fallback else fontset.metrics
+    eff_prose_line_height = (
+        _OFFLINE_BUNDLED_SIZES.prose_line_height
+        if offline_bundled_fallback
+        else fontset.sizes.prose_line_height
+    )
 
     blocks.append(
         f'{sel}[data-prose-font="sans"] {{\n'
@@ -889,9 +1048,17 @@ def compile_fontset_css(
             fontset,
             primary_faces_by_role=primary_faces_by_role,
             override_faces_by_key=override_faces_by_key,
-            base_url=base_url,
+            face_src_fn=src_fn,
             sel=sel,
         )
     )
 
     return "\n\n".join(blocks) + "\n"
+
+
+__all__ = [
+    "FaceSrcFn",
+    "FontDisplay",
+    "compile_fontset_base_css",
+    "compile_fontset_css",
+]

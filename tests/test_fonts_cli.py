@@ -14,7 +14,17 @@ import pytest
 
 from metabrowser.cli.app import run_cli
 from metabrowser.cli.doctor import fonts_check
-from metabrowser.fonts import WOFF2_MAGIC, FontsetManifest, ResolvedFontFace, load_builtin_fontset
+from metabrowser.fonts import (
+    BUILTIN_FONTSET_IDS,
+    DEFAULT_FONTSET_ID,
+    FONTSET_CONTRACT_ID,
+    WOFF2_MAGIC,
+    Fontset,
+    FontsetManifest,
+    ResolvedFontFace,
+    fontset_schema_sha256,
+    load_builtin_fontset,
+)
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     installed_fontset_path,
@@ -272,3 +282,44 @@ def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
     assert offline_pull.exit_code == 1
     offline_data = json.loads(offline_pull.stdout)
     assert any("offline" in item["error"].lower() for item in offline_data["errors"])
+
+
+def test_font_export_cli_is_deterministic_and_validates_all_builtins(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+
+    exported_flag = _run_metab(["font", "export", "--format", "json"], env=env)
+    assert exported_flag.exit_code == 0, exported_flag.stderr
+
+    exported_default = _run_metab(["font", "export"], env=env)
+    assert exported_default.exit_code == 0, exported_default.stderr
+    assert exported_default.stdout == exported_flag.stdout
+
+    exported_short = _run_metab(["font", "export", "--json"], env=env)
+    assert exported_short.exit_code == 0, exported_short.stderr
+    assert exported_short.stdout == exported_flag.stdout
+
+    payload = json.loads(exported_flag.stdout)
+    assert payload["contract"] == FONTSET_CONTRACT_ID
+    assert payload["default"] == DEFAULT_FONTSET_ID
+    assert payload["schema_sha256"] == fontset_schema_sha256()
+    assert len(payload["schema_sha256"]) == 64
+    assert payload["builtin_order"] == list(BUILTIN_FONTSET_IDS)
+
+    items = payload["fontsets"]
+    assert [item["id"] for item in items] == list(BUILTIN_FONTSET_IDS)
+    for item in items:
+        model = Fontset.model_validate(item["fontset"])
+        expected = load_builtin_fontset(item["id"])
+        assert model.id == expected.id
+        assert item["sources_digest"] == expected.sources_digest()
+        assert len(item["packaged_sha256"]) == 64
+
+    # Explicit YAML export is supported; explicit `--format text` is refused cleanly.
+    exported_yaml = _run_metab(["font", "export", "--format", "yaml"], env=env)
+    assert exported_yaml.exit_code == 0, exported_yaml.stderr
+    import yaml
+
+    assert yaml.safe_load(exported_yaml.stdout) == payload
+
+    rejected_text = _run_metab(["font", "export", "--format", "text"], env=env)
+    assert rejected_text.exit_code != 0

@@ -153,8 +153,10 @@
     "Source Sans 3 Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     sans-serif;
   --app-sans-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --app-serif-kpress: "PT Serif", ui-serif, Georgia, "Times New Roman", serif;
   --app-serif-system: ui-serif, Georgia, "Times New Roman", serif;
   --font-sans: var(--app-sans-kpress);
+  --font-serif: var(--app-serif-kpress);
   /* Each set's sans x-height per em, which a short commit ID's monospace face is scaled to
      (.git-commit-sha), so it reads at the size of the sans around it (mb-qq4e). A set's
      block repoints it with --font-sans. Measured 2026-11-19 in Chrome 152 at 12-14 px:
@@ -4195,6 +4197,7 @@ html.theme-anim .menu {
    settings control (fontset-switch.js). */
 html[data-app-font="system"] {
   --font-sans: var(--app-sans-system);
+  --font-serif: var(--app-serif-system);
   --font-sans-ex-height: var(--app-sans-system-ex-height);
   --prose-sans-font: var(--app-sans-system);
   --kpress-host-font-sans: var(--app-sans-system);

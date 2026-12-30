@@ -4250,9 +4250,10 @@ def test_boxed_prose_takes_one_inline_padding() -> None:
     assert shell[".git-commit-body"]["padding"] == f"var(--pane-header-padding-y) var({token})"
 
 
-# A serif face, named directly, as a family, or through the token KPress reads it from.
+# A serif face, named directly, as a family, or through the token KPress or plugins read it from.
 _SERIF = re.compile(
-    r"--kpress-(?:host-)?font-prose\b|--app-serif-system\b|(?<!sans-)\bserif\b|\bgeorgia\b",
+    r"--kpress-(?:host-)?font-prose\b|--font-serif\b|--app-serif-(?:kpress|system)\b|"
+    r"(?<!sans-)\bserif\b|\bgeorgia\b",
     re.IGNORECASE,
 )
 # A face token: KPress's resolved families and the hooks it reads them from.
@@ -4272,12 +4273,14 @@ _KPRESS_CODE_SUBJECT = re.compile(
 _FACE_ROOTS = {
     ":root": {
         "--font-sans": "var(--app-sans-kpress)",
+        "--font-serif": "var(--app-serif-kpress)",
         "--prose-sans-font": "var(--app-sans-kpress)",
         "--kpress-host-font-mono": "var(--app-mono)",
         "--kpress-host-font-size-base": "var(--document-body-font-size)",
     },
     'html[data-app-font="system"]': {
         "--font-sans": "var(--app-sans-system)",
+        "--font-serif": "var(--app-serif-system)",
         "--prose-sans-font": "var(--app-sans-system)",
         "--kpress-host-font-sans": "var(--app-sans-system)",
         "--kpress-host-font-body": "var(--app-sans-system)",
@@ -4378,7 +4381,8 @@ def test_serif_is_only_for_documents() -> None:
                     {
                         name: value
                         for name, value in declarations.items()
-                        if name in ("--font-sans", "--prose-sans-font") or _FACE_TOKEN.match(name)
+                        if name in ("--font-sans", "--font-serif", "--prose-sans-font")
+                        or _FACE_TOKEN.match(name)
                     }
                 )
                 assert not family, f"{where} sets a face"

@@ -110,7 +110,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | `metab check TARGET` | Run the navigation scenario as a pass or fail check |
 | `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `get`, `set`, `reset`) |
 | `metab cache …` | Inspect or clean the [repository cache](#repository-cache-cleanup) (`list`, `clean`) |
-| `metab font …` | Inspect, pull, validate, or remove [configurable font themes](#font-themes-and-local-font-cache) (`list`, `show`, `pull`, `validate`, `remove`) |
+| `metab font …` | Inspect, pull, validate, export, or remove [configurable font themes](#font-themes-and-local-font-cache) (`list`, `show`, `pull`, `validate`, `export`, `remove`) |
 | `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
 | `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
 | `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
@@ -1191,8 +1191,21 @@ metab font list
 metab font show noto
 metab font pull --all
 metab font validate path/to/custom.fontset.yml
+metab font export --format json
 metab font remove noto
 ```
+
+`metab font export --format json` writes a deterministic JSON catalog of all curated
+built-in fontsets (including `contract`, `default`, `schema_sha256`, `builtin_order`,
+and each fontset’s `sources_digest` and validated `Fontset/v1` definition) for
+downstream tools and sync scripts.
+
+The local cache under `<application_cache()>/fonts/` follows a versioned read-only
+cross-tool layout: `blobs/<64-hex-sha256>.woff2` (immutable content-addressed binaries),
+`manifests/<id>.yml` (`schema_version: 1` face tables keyed by `sources_digest`), and
+`installed/<id>.fontset.yml` (editable definitions).
+Downstream tools may read `manifests/` and `blobs/` read-only while leaving writes to
+`metab font pull`.
 
 Editable copies of pulled fontsets live under
 `application_cache() / "fonts/installed/<id>.fontset.yml"`. Editing weights, sizes,
