@@ -853,9 +853,32 @@ function mountTypeFiltered(container, whole, revision, options, ctx, module, kep
   });
   control.attachKey();
   const { facade } = filter;
+  let disposed = false;
+  let suspended = false;
   return {
     ...facade,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      facade.suspend?.();
+      control.detachKey();
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      facade.resume?.();
+      control.attachKey();
+    },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      suspended = false;
       facade.dispose();
       control.dispose();
     },
@@ -1126,8 +1149,18 @@ const diffView = {
     const key = isComparison ? comparisonKey(target) : (revision ?? "");
     void changedFilesTree();
     void viewFileOpener(comparison, revision).catch(() => {});
+    void import("./diff-summary.js").catch(() => {});
+    void import("./diff-markdown.js").catch(() => {});
     if (key) {
       void typeFilterModule(key, undefined)?.catch(() => {});
+      if (
+        !isComparison &&
+        typeof revision === "string" &&
+        revision &&
+        typeof mb.filterControls?.typeMenu === "object"
+      ) {
+        void fetchComparison(key, undefined, undefined, { view: "types" }).catch(() => {});
+      }
     }
   },
   /**

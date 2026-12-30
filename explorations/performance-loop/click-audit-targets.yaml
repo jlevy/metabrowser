@@ -1,0 +1,297 @@
+# Standalone performance click-walk target map for `click-audit.vidtk.md`.
+#
+# Self-contained and decoupled from `explorations/gui-demo/scenarios/targets.yaml`.
+# Every preview-pane selector accepts both direct children (`#preview-pane > ...`) and
+# retained-surface children (`#preview-pane > .preview-surface-host[data-surface-state="active"] > ...`),
+# so it works across Layer 2 (`b976ef698`) and future Layers 3-4 on both `--backend chrome`
+# and `--backend macos`.
+
+opened: [preview.ready, tree.ready]
+
+targets:
+  # Main navigation pane tabs: files, git, pulls, issues.
+  nav.tab: '.nav-tab-bar .tab-btn[data-tab="$1"]'
+  # Header home link returning to the served repository root on Files.
+  nav.home: "#header-home"
+  # File tree row by served path.
+  tree.row: '#tab-files .tree-item[data-path="$1"]'
+  # Active file or folder view tab inside the preview pane (direct or active surface host).
+  view.tab: '#preview-pane > .tab-bar > .tab-btn[data-tab="$1"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="$1"]'
+  # Commits list row by 0-based ordinal from newest.
+  commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
+  # Pulls sidebar PR row (1-based; excludes stack headings and Stack Overview rows).
+  pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
+  # Pulls sidebar Stack Overview row (1-based; opens `/stack/<n>`).
+  stack.row: { selector: ".github-pulls-row.github-pulls-whole-row", nth: "$1", at: [0.5, 0.2] }
+  # Pull request page sub-tab by ARIA tab label:
+  # Guided Review, Conversation, Commits, Docs, Changes, Checks.
+  pull.tab:
+    role: tab
+    name: "$1"
+    within: '#preview-pane > .pull-request-host, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host'
+  # Stack page sub-tab by ARIA tab label: Guided Review, Docs, Changes.
+  stack.tab:
+    role: tab
+    name: "$1"
+    within: '#preview-pane > .pull-stack-host, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host'
+  # Issues sidebar row (1-based).
+  issues.row: { selector: ".github-issues-row[data-issue-number]", nth: "$1", at: [0.5, 0.35] }
+  # Shell chrome controls.
+  settings.btn: "#settings-btn"
+  palette.input: ".search-palette-overlay:not([hidden]) .search-palette-input"
+  preview.pane: "#preview-pane"
+
+waits:
+  # Preview pane has an active view mounted and no pending navigation claim.
+  preview.ready:
+    present:
+      - '#preview-pane > [data-active-view="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+
+  # Preview pane shows the file or folder at `$1`.
+  preview.shows:
+    present:
+      - '#preview-pane[data-rendered-path="$1"] > [data-active-view="true"], #preview-pane[data-rendered-path="$1"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # File tree rows are populated and not loading.
+  tree.ready:
+    present: ["#tab-files .tree-item"]
+    absent: ['#tab-files[aria-busy="true"]']
+    absent_visible: ["#tab-files .mb-delayed-loading"]
+
+  # Files nav tab is active and its tree is ready.
+  nav.files.ready:
+    present: ['.nav-tab-bar .tab-btn.active[data-tab="files"]', "#tab-files .tree-item"]
+    absent: ['#tab-files[aria-busy="true"]', "#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#tab-files .mb-delayed-loading", "#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # Home: Files tab active and served root folder view mounted.
+  home:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="files"]'
+      - '#preview-pane[data-rendered-path=""] > [data-active-view="true"], #preview-pane[data-rendered-path=""] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # Active file/folder view tab `$1` is mounted and settled.
+  view.on:
+    present:
+      - '#preview-pane[data-active-view="$1"] > [data-active-view="true"], #preview-pane[data-active-view="$1"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # Folder Treemap view has cells drawn.
+  treemap.ready:
+    present:
+      - '#preview-pane[data-active-view="treemap"] > [data-active-view="true"] .tm-cell-label, #preview-pane[data-active-view="treemap"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .tm-cell-label'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # Folder Pulse view has its KPI grid mounted.
+  pulse.ready:
+    present:
+      - '#preview-pane[data-active-view="pulse"] > [data-active-view="true"] .folder-pulse-kpi-grid, #preview-pane[data-active-view="pulse"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-pulse-kpi-grid'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - "#preview-pane .recent-loading"
+      - "#preview-pane .folder-pulse-loading"
+
+  # Folder Activity view has its feed mounted.
+  activity.ready:
+    present:
+      - '#preview-pane[data-active-view="activity"] > [data-active-view="true"] .folder-activity-feed, #preview-pane[data-active-view="activity"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-activity-feed'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - "#preview-pane .recent-loading"
+      - "#preview-pane .folder-activity-loading"
+
+  # Folder Contributors view has its rows mounted.
+  contributors.ready:
+    present:
+      - '#preview-pane[data-active-view="contributors"] > [data-active-view="true"] .folder-contributors-row, #preview-pane[data-active-view="contributors"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-contributors-row'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - "#preview-pane .recent-loading"
+      - "#preview-pane .folder-contributors-loading"
+
+  # Commits tab is active, commit graph rows are drawn, and preview settled.
+  commits.listed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="git"]'
+      - "#tab-git .git-graph-row[data-ordinal]"
+    absent:
+      - '#tab-git .git-graph-list[aria-busy="true"]'
+      - "#preview-pane[aria-busy]"
+      - "#preview-pane[data-preview-pending-claim]"
+    absent_visible:
+      - "#tab-git .mb-delayed-loading"
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+
+  # Commit at ordinal `$1` is selected and its header is rendered in the active surface.
+  commit.shows:
+    present:
+      - '#tab-git .git-graph-row.selected[data-ordinal="$1"]'
+      - '#preview-pane[data-preview-owner="git"] > .git-commit-header, #preview-pane[data-preview-owner="git"] > :not(.preview-surface-host) .git-commit-header, #preview-pane[data-preview-owner="git"] > .preview-surface-host[data-surface-state="active"] .git-commit-header'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+
+  # Pulls tab is active and lists cached pull requests.
+  pulls.landed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="pulls"]'
+      - ".github-pulls-row[data-number]"
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Any pull request page is mounted and settled in the active surface.
+  pull.ready:
+    present:
+      - '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
+      - '#preview-pane > .pull-request-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body > *'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Pull request page is on sub-tab `$1` with body content mounted.
+  pull.on:
+    text:
+      - [
+          '#preview-pane > .pull-request-host [role="tab"][aria-selected="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host [role="tab"][aria-selected="true"]',
+          "$1",
+        ]
+    present:
+      - '#preview-pane > .pull-request-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body > *'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - ".github-commits-diff-pending"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Stack page is mounted and settled in the active surface.
+  stack.ready:
+    present:
+      - '#preview-pane > .pull-stack-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host > .github-pull-header'
+      - '#preview-pane > .pull-stack-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-body > *'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Stack page is on sub-tab `$1` with body content mounted.
+  stack.on:
+    text:
+      - [
+          '#preview-pane > .pull-stack-host [role="tab"][aria-selected="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host [role="tab"][aria-selected="true"]',
+          "$1",
+        ]
+    present:
+      - '#preview-pane > .pull-stack-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-body > *'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Issues tab is active and lists cached issues.
+  issues.listed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="issues"]'
+      - ".github-issues-row[data-issue-number]"
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Issue detail page is mounted and settled in the active surface.
+  issue.ready:
+    present:
+      - '#preview-pane > .issue-host > .github-pull-header, #preview-pane > .github-issue-page > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .issue-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .github-issue-page > .github-pull-header'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+
+  # Quick Search palette open/closed.
+  palette.open:
+    present: [".search-palette-overlay:not([hidden]) .search-palette-input:focus"]
+  palette.closed:
+    absent: [".search-palette-overlay:not([hidden])"]
+
+  # Settings menu open/closed.
+  settings.open:
+    present: ['#settings-control[aria-expanded="true"]', "#settings-menu:not([hidden])"]
+  settings.closed:
+    present: ['#settings-control[aria-expanded="false"]', "#settings-menu[hidden]"]
+
+# Tracked layout regions for stillness checks.
+regions:
+  navTabs: ".nav-tab-bar"
+  treeContent: "#tree-content"
+  previewPane: "#preview-pane"
+  viewTabs: '#preview-pane > .tab-bar, #preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar'
+  activeView: '#preview-pane > [data-active-view="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+  prHeader: '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
+  prBody: '#preview-pane > .pull-request-host .github-pull-body, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body'
+  stackHeader: '#preview-pane > .pull-stack-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host > .github-pull-header'
+  stackBody: '#preview-pane > .pull-stack-host .github-pull-body, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-body'
+  pulls: "#tab-pulls .github-pulls-list"
+  commits: "#tab-git .git-history-window"
+  issues: "#tab-issues .github-issues-list"
+  paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
+  settingsMenu: "#settings-menu:not([hidden])"
+
+# Any visible busy, spinner, breathing-box, skeleton, or aria-busy indicator.
+busy:
+  - ".mb-delayed-loading"
+  - ".spinner"
+  - '[data-tone="refreshing"]'
+  - ".mb-refreshing"
+  - ".recent-loading"
+  - ".folder-pulse-loading"
+  - ".folder-activity-loading"
+  - ".folder-contributors-loading"
+  - ".folder-overview-loading"
+  - ".folder-totals-loading"
+  - ".repo-pulse-loading"
+  - ".github-pull-summary-pending"
+  - ".tally-pending"
+  - ".github-pulls-change-pending"
+  - ".github-pulls-stack-change-pending"
+  - ".github-commits-diff-pending"
+  - '[class*="skeleton"]'
+  - '#preview-pane[aria-busy="true"]'
+  - '#tab-files[aria-busy="true"]'
+  - '#tab-git .git-graph-list[aria-busy="true"]'
+  - '.metabrowser-diff-host .diff-file-view[aria-busy="true"]'
+
+reading:
+  - '[aria-busy="true"]'
+
+ambient:
+  - "#nav-network-btn"
+  - "#network-status-panel"

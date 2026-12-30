@@ -23,7 +23,9 @@
   const WINDOW_OVERSCAN_ROWS = settings.GIT_HISTORY_WINDOW_OVERSCAN_ROWS || 64;
   const PAGE_CACHE_PAGES = settings.GIT_HISTORY_PAGE_CACHE_PAGES || 8;
   const SEGMENT_REBASE_PX = settings.GIT_HISTORY_SEGMENT_REBASE_PX || 8_000_000;
-  const HOVER_DEBOUNCE_MS = settings.GIT_HOVER_DEBOUNCE_MS ?? 300;
+  const HOVER_DEBOUNCE_MS = Math.min(settings.GIT_HOVER_DEBOUNCE_MS ?? 60, 60);
+  const REPO_HEAD_CHECK_COOLDOWN_MS = 5000;
+  const IDLE_WARMUP_COMMIT_COUNT = 5;
   const DETAIL_CACHE_SIZE = settings.GIT_DETAIL_CACHE_SIZE || 200;
   // Kept commit comparisons, bounded by the length of their JSON. See settings.py for the
   // measurement the default is set from.
@@ -447,8 +449,10 @@
 
   /** @type {PanelState} */
   let state = emptyState();
-  /** @type {{cancelPending?: () => void, dispose?: () => void} | null} The mounted commit diff. */
+  /** @type {MetabrowserDiffViewHandle | null} The mounted commit diff. */
   let commitDiffHandle = null;
+  /** @type {WeakMap<HTMLElement, string>} Last counterpart route mounted per `.git-commit-stage`. */
+  const counterpartPageByStage = new WeakMap();
   /** @type {Map<string, string>} */
   let refColors = new Map();
   /** @type {string[]} Known ref names from `/api/git/refs` for corpus-aware nav chip compaction. */
@@ -475,6 +479,8 @@
    * @type {Map<string, {raw: unknown, bytes: number}>}
    */
   const comparisonCache = new Map();
+  /** @type {Map<string, Promise<unknown>>} */
+  const comparisonInFlight = new Map();
   let comparisonCacheBytes = 0;
   // Moved by every clear, so an answer requested before a clear is not kept after it.
   let comparisonGeneration = 0;
@@ -593,6 +599,18 @@
   let initialRepoInfo = null;
   /** @type {(() => void) | null} */
   let cancelIdleWarmup = null;
+  /** @type {(() => void) | null} */
+  let cancelAdjacentWarmup = null;
+  let firstViewSettled = false;
+  window.addEventListener?.(
+    "metabrowser:first-view-settled",
+    () => {
+      firstViewSettled = true;
+    },
+    { once: true },
+  );
+  /** @type {Set<string>} Full commit IDs already warmed in this historyGeneration. */
+  const warmedRevisions = new Set();
   /** @type {number | null} */
   let scrollFrameId = null;
   let rowDataVersion = 0;
@@ -611,6 +629,7 @@
   let viewHelpersFailed = false;
   /** @type {Promise<boolean> | null} */
   let viewHelpersPending = null;
+  let viewHelpersForegroundRequested = false;
   let refreshing = false;
   // While a reader's Refresh reads the history again, the rows on screen stay as they are
   // until the new walk reaches them (refreshHistory, `inPlace`): nothing paints the panel.
@@ -634,6 +653,9 @@
   let landingGeneration = 0;
   /** @type {{generation: number, pending: ReturnType<typeof readRepoInfo>} | null} */
   let repoInfoRead = null;
+  /** @type {{generation: number, promise: Promise<void>} | null} */
+  let repoHeadCheckInFlight = null;
+  let lastRepoCheckAt = 0;
   // Discovery asks again when the repository read fails, starting here and doubling to
   // the cap: a refused or timed-out answer is not "no repository", and a page that
   // gave up on it never showed Commits.
@@ -1522,7 +1544,11 @@
       }
       /** @type {MetabrowserGitRepoInfo | null} */
       const info = await response.json();
-      return info?.is_repo ? { status: "repo", info } : { status: "not-repo" };
+      if (info?.is_repo) {
+        lastRepoCheckAt = Date.now();
+        return { status: "repo", info };
+      }
+      return { status: "not-repo" };
     } catch {
       return { status: "failed" };
     }
@@ -1856,6 +1882,14 @@
         supersede: true,
         _stale: true,
       });
+    } else if (
+      loaded &&
+      expectedPage === 0 &&
+      !options.background &&
+      requestGeneration === historyGeneration &&
+      state === requestState
+    ) {
+      scheduleTopCommitsWarmup(requestGeneration);
     }
     return loaded;
   }
@@ -2644,16 +2678,112 @@
    */
   const linkedBodies = new Set();
 
+  /** @returns {string} */
+  function gitSurfaceScope() {
+    return window.MetabrowserSurfaceStore?.fileSurfaceScope?.() ?? "";
+  }
+
+  /** @param {string} fullSha @returns {string} */
+  function gitSurfaceKey(fullSha) {
+    return `git:${gitSurfaceScope()}:${fullSha}`;
+  }
+
+  /** @returns {"active" | "inert"} */
+  function gitTrustMode() {
+    return (
+      window.MetabrowserSurfaceStore?.currentTrustMode?.() ??
+      (window.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === true ? "active" : "inert")
+    );
+  }
+
   /**
-   * Put away the link cards of every commit body but those in *keep*, and the one up on any
-   * of their links, as the page that shows them goes: to another commit's, which is *keep*,
-   * or to another owner of the pane.
+   * Return the shared `MetabrowserSurfaceStore` only when `#preview-pane` exists in
+   * the document, keeping legacy browserless test harnesses untouched.
+   *
+   * @returns {MetabrowserSurfaceStore | null}
+   */
+  function gitSurfaceStore() {
+    if (
+      typeof document?.getElementById !== "function" ||
+      !document.getElementById("preview-pane")
+    ) {
+      return null;
+    }
+    return window.MetabrowserSurfaceStore?.shell?.() ?? null;
+  }
+
+  /**
+   * True when the rendered commit stage contains document-global heading IDs or
+   * SVG/Mermaid IDs that require Tier 2 detachment on suspend to avoid collisions.
+   *
+   * @param {Element} stage
+   * @returns {boolean}
+   */
+  function commitHasGlobalIds(stage) {
+    return Boolean(
+      stage.querySelector(".kpress-prose [id], .diff-markdown [id], svg [id], .mermaid"),
+    );
+  }
+
+  /**
+   * Evict retained `"git"` surfaces from `MetabrowserSurfaceStore`.
+   *
+   * @param {{keepActive?: boolean}} [options]
+   */
+  function evictGitSurfaces(options = {}) {
+    const store = gitSurfaceStore();
+    if (!store) {
+      return;
+    }
+    const active = options.keepActive === true ? store.active() : null;
+    store.evict((entry) => entry.tab === "git" && entry !== active);
+  }
+
+  /**
+   * True when `node` lives inside a non-disposed `git:` surface host managed by
+   * `MetabrowserSurfaceStore` (active, Tier 1 connected-hidden, or Tier 2 detached).
+   *
+   * @param {Element} node
+   * @returns {boolean}
+   */
+  function isInRetainedGitSurface(node) {
+    /** @type {Node | null | undefined} */
+    let current = node.parentElement ?? node.parentNode;
+    while (current) {
+      const el = /** @type {HTMLElement} */ (current);
+      const key = el.dataset?.surfaceKey;
+      if (typeof key === "string" && key.startsWith("git:")) {
+        return el.dataset?.surfaceDisposed !== "true";
+      }
+      current = el.parentElement ?? el.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Dispose link cards only for commit bodies inside `root`.
+   *
+   * @param {Element} root
+   */
+  function unlinkCommitBodiesIn(root) {
+    for (const article of Array.from(linkedBodies)) {
+      if (root.contains(article)) {
+        sdk()?.disposePreviews(article);
+        linkedBodies.delete(article);
+      }
+    }
+  }
+
+  /**
+   * Put away the link cards of every unmanaged commit body but those in *keep*, and the one
+   * up on any of their links, preserving bodies inside retained `git:` surface hosts until
+   * those entries dispose.
    *
    * @param {Element | null} [keep]
    */
   function unlinkCommitBodies(keep = null) {
-    for (const article of linkedBodies) {
-      if (keep === null || !keep.contains(article)) {
+    for (const article of Array.from(linkedBodies)) {
+      if ((keep === null || !keep.contains(article)) && !isInRetainedGitSurface(article)) {
         sdk()?.disposePreviews(article);
         linkedBodies.delete(article);
       }
@@ -2781,6 +2911,7 @@
 
   function clearComparisonCache() {
     comparisonCache.clear();
+    comparisonInFlight.clear();
     comparisonCacheBytes = 0;
     comparisonGeneration += 1;
   }
@@ -2806,17 +2937,35 @@
         if (kept) {
           return Promise.resolve(kept.raw);
         }
+        const existing = key === null ? undefined : comparisonInFlight.get(key);
+        if (existing) {
+          return existing;
+        }
         const generation = comparisonGeneration;
-        return pluginSdk.fetchPluginData("diff", "comparison", params, { signal }).then((raw) => {
-          if (key !== null) {
-            setTimeout(() => {
-              if (generation === comparisonGeneration) {
-                keepComparison(key, raw);
-              }
-            }, 0);
-          }
-          return raw;
-        });
+        const shareable =
+          key !== null && (signal === undefined || signal === historyAbortController.signal);
+        const pending = pluginSdk
+          .fetchPluginData("diff", "comparison", params, { signal })
+          .then((raw) => {
+            if (key !== null) {
+              setTimeout(() => {
+                if (generation === comparisonGeneration) {
+                  keepComparison(key, raw);
+                }
+              }, 0);
+            }
+            return raw;
+          });
+        if (shareable && key !== null) {
+          comparisonInFlight.set(key, pending);
+          const clearInFlight = () => {
+            if (comparisonInFlight.get(key) === pending) {
+              comparisonInFlight.delete(key);
+            }
+          };
+          void pending.then(clearInFlight, clearInFlight);
+        }
+        return pending;
       },
       { revision, kept: kept !== undefined },
     );
@@ -3195,8 +3344,10 @@
         offset += sibling.offsetHeight || 0;
       }
     }
-    historyOriginPx = Math.max(0, Math.round(offset));
-    return historyOriginPx;
+    if (panelInFront()) {
+      historyOriginPx = Math.max(0, Math.round(offset));
+    }
+    return Math.max(0, Math.round(offset));
   }
 
   /** Drop the cached origin; the next reader re-measures. */
@@ -3452,6 +3603,40 @@
   }
 
   /**
+   * Start speculative commit preparation on left-button pointerdown so even a
+   * zero-hover click gets ~60–100 ms of head start before the `click` event fires.
+   *
+   * @param {Event} event
+   */
+  function handleCommitListPointerDown(event) {
+    const pointer = /** @type {PointerEvent} */ (event);
+    if (pointer.button !== 0 || pointer.metaKey || pointer.ctrlKey || pointer.altKey) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || typeof target.closest !== "function") {
+      return;
+    }
+    const row = target.closest(".git-graph-row");
+    if (!(row instanceof HTMLElement)) {
+      return;
+    }
+    const revision = row.dataset.revision;
+    if (!revision) {
+      return;
+    }
+    const selectedHere =
+      state.selectedId === revision &&
+      lastSelection?.revision === revision &&
+      shell()?.isPreviewClaimCurrent(lastSelection.claim);
+    if (selectedHere) {
+      return;
+    }
+    prepareRevision(revision, true);
+    void fetchCommitSize(revision);
+  }
+
+  /**
    * Reconcile only the mounted logical range, keeping existing row DOM nodes in place
    * and adding/removing only the newly entered/exited rows. Spacers account for every
    * cached row outside it, and a segment rebase rewrites the physical scroll offset
@@ -3466,13 +3651,16 @@
     if (!(list instanceof HTMLElement) || !scroller || paintHeld) {
       return;
     }
-    const origin = historyOrigin();
+    const visible = panelInFront();
+    const origin = visible ? historyOrigin() : 0;
     const requestedScrollTop =
       targetScrollTop !== null && Number.isFinite(targetScrollTop)
         ? targetScrollTop
-        : scroller.scrollTop || 0;
+        : visible
+          ? scroller.scrollTop || 0
+          : 0;
     const range = state.virtualWindow.read(
-      Math.max(0, requestedScrollTop - origin),
+      visible ? Math.max(0, requestedScrollTop - origin) : 0,
       viewportHeight(scroller),
     );
     const desiredScrollTop = range.rebased ? range.scrollTop + origin : requestedScrollTop;
@@ -3497,7 +3685,7 @@
       return;
     }
 
-    const active = document.activeElement;
+    const active = visible ? document.activeElement : null;
     const activeOrdinal =
       active instanceof HTMLElement && active.classList.contains("git-graph-row")
         ? Number(active.dataset.ordinal)
@@ -3512,12 +3700,13 @@
     // forcing a synchronous `list.scrollHeight` read before DOM mutation. Writing
     // `desiredScrollTop` after `list.style.minHeight` and the updated spacers are mounted
     // prevents browsers from clamping expanded scroll offsets (e.g. toggling Show merges on).
-    const preservedScrollTop = desiredScrollTop;
+    // Never read or mutate the shared scroller while Commits is hidden behind another tab.
+    const preservedScrollTop = visible ? desiredScrollTop : 0;
     const prevMinHeight = list.style.minHeight;
     const knownHeight = range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx;
     const holdHeight =
       partsValid && knownHeight > 0 ? knownHeight : Math.max(list.scrollHeight || 0, knownHeight);
-    if (holdHeight > 0) {
+    if (visible && holdHeight > 0) {
       list.style.minHeight = `${holdHeight}px`;
     }
 
@@ -3797,9 +3986,11 @@
       host.replaceChildren(...desiredNodes);
     }
 
-    list.style.minHeight = prevMinHeight;
-    if (scroller.scrollTop !== preservedScrollTop) {
-      scroller.scrollTop = preservedScrollTop;
+    if (visible) {
+      list.style.minHeight = prevMinHeight;
+      if (scroller.scrollTop !== preservedScrollTop) {
+        scroller.scrollTop = preservedScrollTop;
+      }
     }
     list.dataset.historyEnd = state.endReached ? "true" : "false";
     list.dataset.historyRows = String(state.rowCount);
@@ -3814,15 +4005,17 @@
         ? null
         : (mountedRows.get(state.focusedOrdinal)?.rowElement ??
           list.querySelector(`.git-graph-row[data-ordinal="${state.focusedOrdinal}"]`));
-    if (focusedRow instanceof HTMLElement && (activeOrdinal !== null || state.focusSuspended)) {
-      state.focusSuspended = false;
-      if (document.activeElement !== focusedRow) {
-        focusedRow.focus({ preventScroll: true });
+    if (visible) {
+      if (focusedRow instanceof HTMLElement && (activeOrdinal !== null || state.focusSuspended)) {
+        state.focusSuspended = false;
+        if (document.activeElement !== focusedRow) {
+          focusedRow.focus({ preventScroll: true });
+        }
+      } else if (activeOrdinal !== null) {
+        scroller.setAttribute("tabindex", "-1");
+        scroller.focus({ preventScroll: true });
+        state.focusSuspended = true;
       }
-    } else if (activeOrdinal !== null) {
-      scroller.setAttribute("tabindex", "-1");
-      scroller.focus({ preventScroll: true });
-      state.focusSuspended = true;
     }
     if (presentMetaByOrdinal.size < range.end - range.start && !state.loading && !state.failed) {
       scheduleRangeLoad(range);
@@ -4077,6 +4270,7 @@
       createdList.className = "git-graph-list";
       createdList.dataset.graphSide = graphSide;
       createdList.addEventListener("focusin", handleCommitListFocus);
+      createdList.addEventListener("pointerdown", handleCommitListPointerDown, { passive: true });
       list = createdList;
       // The tally sits in the metadata band beneath the Commits toolbar when the shell has one.
       const metadataHost = historyMetadata();
@@ -4625,6 +4819,13 @@
     cancelHover();
     abortPreparation(preparationSlot);
     preparationSlot = null;
+    const store = gitSurfaceStore();
+    if (store?.active()?.tab === "git") {
+      store.cancelStage();
+      unlinkCommitBodies();
+      return null;
+    }
+    store?.cancelStage();
     const relinquished = commitDiffHandle;
     commitDiffHandle = null;
     releaseMountedSummary();
@@ -4835,7 +5036,13 @@
 
   /**
    * @param {string} revision
-   * @param {{fromRoute?: boolean, rowElement?: HTMLElement}} [options]
+   * @param {{
+   *   fromRoute?: boolean,
+   *   rowElement?: HTMLElement,
+   *   file?: string,
+   *   displayRevision?: string,
+   *   forceReload?: boolean,
+   * }} [options]
    *   `fromRoute` when the URL is already this commit (restore on load), so
    *   the route is not rewritten. Pointer and keyboard paths pass their row
    *   so immediate feedback does not search the mounted history.
@@ -4845,6 +5052,7 @@
     if (!bridge) {
       return;
     }
+    const targetFile = typeof options.file === "string" && options.file ? options.file : "";
     selectionCount += 1;
     /** @type {number | null} */
     let selectionClaim = null;
@@ -4886,7 +5094,11 @@
                   !options.fromRoute &&
                   typeof window.history?.replaceState === "function"
                 ) {
-                  window.history.replaceState(null, "", routes.commitHref(revision));
+                  window.history.replaceState(
+                    null,
+                    "",
+                    routes.commitHref(revision, targetFile || undefined),
+                  );
                   bridge.rememberMainTabAddress();
                 }
                 state.selectedId = revision;
@@ -4929,12 +5141,63 @@
           { revision },
         );
         const { previewClaim, retainedPreview, revisionChanged } = feedback;
-        if (revisionChanged) {
+        const store = gitSurfaceStore();
+        if (!options.forceReload && FULL_COMMIT_ID.test(revision) && store) {
+          const scope = gitSurfaceScope();
+          const trustMode = gitTrustMode();
+          store.evict(
+            (entry) =>
+              entry.tab === "git" &&
+              (entry.validator.sourceScope !== scope || entry.validator.trustMode !== trustMode),
+          );
+          const key = gitSurfaceKey(revision);
+          const retained = store.acquire(key);
+          if (retained && !retained.disposed) {
+            const wasAlreadyActive = store.active() === retained;
+            const displayRevision = options.displayRevision || lastSelection?.revision || revision;
+            const resumed = store.resume(key, {
+              claim: previewClaim,
+              restoreScroll: !targetFile,
+              suppressScrollRestore: Boolean(targetFile),
+              previewOwner: "git",
+              paneAttrs: { scrollAddress: window.location?.pathname ?? "" },
+              onBeforeResume: () => {
+                window.MetabrowserSurfaceStore?.clearUnmanagedHosts?.(
+                  document.getElementById("preview-pane"),
+                );
+              },
+              routeContext: {
+                revision: displayRevision,
+                fullSha: revision,
+                file: targetFile,
+                historyGeneration,
+              },
+            });
+            if (resumed) {
+              if (wasAlreadyActive) {
+                const activeStage = resumed.host.querySelector(".git-commit-stage");
+                if (activeStage instanceof HTMLElement) {
+                  activeStage.dataset.revision = displayRevision;
+                  syncCommitCounterpart(activeStage, revision);
+                }
+                if (targetFile) {
+                  commitDiffHandle?.scrollToFile?.(targetFile);
+                }
+              }
+              if (pendingPreviewClaim === previewClaim) {
+                clearPendingState();
+              }
+              scheduleAdjacentCommitWarmup(revision, historyGeneration);
+              return;
+            }
+          }
+        }
+        if (revisionChanged && store?.active()?.tab !== "git") {
           // Keep the prior DOM as the handoff surface, but stop its deferred
           // hydration and syntax work from competing with the selected diff.
           // Pointer and keyboard paths have already updated their exact two
           // rows and the claim-owned busy state before this bounded cancellation
-          // work.
+          // work. Store-managed git surfaces suspend atomically on commit/resume.
           commitDiffHandle?.cancelPending?.();
         }
 
@@ -4965,7 +5228,9 @@
           return;
         }
         if (!detail) {
-          disposeCommitDiff();
+          if (gitSurfaceStore()?.active()?.tab !== "git") {
+            disposeCommitDiff();
+          }
           if (missingRevisions.has(revision)) {
             // Waits for the first state only, so the pane stays busy until it shows
             // one; a mirror's fetch from the origin continues after it.
@@ -4983,12 +5248,16 @@
           }
           return;
         }
-        await renderCommitDetail(detail, previewClaim, preparation);
+        await renderCommitDetail(detail, previewClaim, preparation, {
+          ...(targetFile ? { file: targetFile } : {}),
+          ...(options.displayRevision ? { displayRevision: options.displayRevision } : {}),
+        });
         if (state.selectedId === revision && bridge.isPreviewClaimCurrent(previewClaim)) {
           await afterNextPaint();
           if (pendingPreviewClaim === previewClaim) {
             clearPendingState();
           }
+          scheduleAdjacentCommitWarmup(revision, historyGeneration);
         }
       },
       { revision },
@@ -5022,8 +5291,9 @@
    * @param {MetabrowserGitCommitDetail} detail
    * @param {number} [claim]
    * @param {RevisionPreparation | null} [preparation]
+   * @param {{file?: string, displayRevision?: string}} [options]
    */
-  async function renderCommitDetail(detail, claim, preparation = null) {
+  async function renderCommitDetail(detail, claim, preparation = null, options = {}) {
     const bridge = shell();
     if (!bridge) {
       return;
@@ -5070,7 +5340,7 @@
 
     const stage = document.createElement("div");
     stage.className = "git-commit-stage";
-    stage.dataset.revision = lastSelection?.revision || commit.id;
+    stage.dataset.revision = options.displayRevision || lastSelection?.revision || commit.id;
     measure(
       "gitRevision:commitMarkup",
       () => {
@@ -5081,13 +5351,182 @@
     const stageByline = stage.querySelector(".git-commit-byline");
     applyCommitByline(stageByline, commit);
     void loadContributorIdentities();
+    const diffPreparation = preparation ?? {
+      ...beginDiffPreparation(commit.id, null),
+    };
+    const store = gitSurfaceStore();
+    if (store && FULL_COMMIT_ID.test(commit.id)) {
+      const surfaceStage = store.stage({
+        key: gitSurfaceKey(commit.id),
+        tab: "git",
+        kind: "git",
+        claim: previewClaim,
+        retainable: true,
+        preferDetached: false,
+      });
+      surfaceStage.host.appendChild(stage);
+      void placeCommitBody(stage, detail).then(() => {
+        const activeStore = gitSurfaceStore();
+        if (activeStore && stage.parentElement) {
+          activeStore.updateEntryMeta(stage.parentElement, {
+            preferDetached: commitHasGlobalIds(stage),
+          });
+        }
+      });
+      void placeCommitSize(stage, detail);
+      let committed = false;
+      try {
+        const nextHandle = await mountCommitDiff(
+          stage,
+          commit.id,
+          diffPreparation,
+          previewClaim,
+          commitTotals(stats),
+        );
+        if (
+          state.selectedId !== commit.id ||
+          !bridge.isPreviewClaimCurrent(previewClaim) ||
+          !store.isStageCurrent(surfaceStage.host)
+        ) {
+          nextHandle?.dispose?.();
+          unlinkCommitBodiesIn(stage);
+          store.cancelStage(surfaceStage);
+          return;
+        }
+
+        wireCommitFileNavigation(stage);
+        const identity = stage.querySelector(".git-commit-identity");
+        const mountedByline = stage.querySelector(".git-commit-byline");
+        // A detail the cache did not hand out is the caller's, which vouches for it.
+        const generation = refsReadIn.get(detail) ?? historyGeneration;
+        /** @type {MountedSummary | null} */
+        const summary = identity
+          ? {
+              token: ++summaryMounts,
+              revision: commit.id,
+              commit,
+              refs: refsKey(commit.refs),
+              generation,
+              identity,
+              byline: mountedByline instanceof HTMLElement ? mountedByline : null,
+            }
+          : null;
+        let entryDisposed = false;
+
+        /** @type {SurfaceLifecycle} */
+        const lifecycle = {
+          suspend() {
+            nextHandle?.suspend?.();
+            if (commitDiffHandle === nextHandle) {
+              commitDiffHandle = null;
+            }
+            if (summary && mountedSummary === summary) {
+              releaseMountedSummary(summary);
+            }
+            sdk()?.tooltip?.hide?.(stage);
+          },
+          resume(ctx) {
+            if (entryDisposed) {
+              return;
+            }
+            stage.dataset.revision =
+              typeof ctx?.revision === "string" && ctx.revision
+                ? ctx.revision
+                : lastSelection?.revision || commit.id;
+            commitDiffHandle = nextHandle || null;
+            mountedSummary = summary;
+            if (summary?.byline) {
+              applyCommitByline(summary.byline, commit);
+            }
+            if (summary && summary.generation !== historyGeneration) {
+              const cachedDetail = detailCache.get(commit.id);
+              if (cachedDetail && refsReadIn.get(cachedDetail) === historyGeneration) {
+                applySummaryRefs(summary, cachedDetail.commit.refs, historyGeneration);
+              } else {
+                void revalidateMountedSummary();
+              }
+            }
+            syncCommitCounterpart(stage, commit.id);
+            nextHandle?.resume?.();
+            const file = typeof ctx?.file === "string" && ctx.file ? ctx.file : "";
+            if (file) {
+              nextHandle?.scrollToFile?.(file);
+            }
+          },
+          dispose() {
+            if (entryDisposed) {
+              return;
+            }
+            entryDisposed = true;
+            if (commitDiffHandle === nextHandle) {
+              commitDiffHandle = null;
+            }
+            if (summary && mountedSummary === summary) {
+              releaseMountedSummary(summary);
+            }
+            nextHandle?.dispose?.();
+            unlinkCommitBodiesIn(stage);
+          },
+        };
+
+        const cacheKey = comparisonCacheKey({ revision: commit.id });
+        const cachedComparison = cacheKey === null ? undefined : comparisonCache.get(cacheKey);
+        const rawPayloadBytes = (cachedComparison?.bytes ?? 0) + (detail.body?.length ?? 0);
+        const previewPaneEl = document.getElementById("preview-pane");
+        const prevScrollAddress = previewPaneEl?.dataset?.scrollAddress ?? "";
+        const scrollAddress = window.location?.pathname ?? "";
+        const entry = store.commit(surfaceStage, {
+          validator: {
+            sourceScope: gitSurfaceScope(),
+            trustMode: gitTrustMode(),
+            historyGeneration,
+            headSha: state.headRevision ?? null,
+            recordRevision: commit.id,
+          },
+          lifecycle,
+          paneAttrs: { scrollAddress },
+          previewOwner: "git",
+          retainable: true,
+          preferDetached: commitHasGlobalIds(stage),
+          rawPayloadBytes,
+        });
+        if (!entry) {
+          nextHandle?.dispose?.();
+          unlinkCommitBodiesIn(stage);
+          return;
+        }
+        committed = true;
+        const targetFile = typeof options.file === "string" && options.file ? options.file : "";
+        if (previewPaneEl && !targetFile && prevScrollAddress !== scrollAddress) {
+          previewPaneEl.scrollTop = 0;
+        }
+        const previousUnmanaged = commitDiffHandle;
+        commitDiffHandle = nextHandle || null;
+        if (previousUnmanaged && previousUnmanaged !== nextHandle) {
+          previousUnmanaged.dispose?.();
+        }
+        unlinkCommitBodies(stage);
+        mountedSummary = summary;
+        syncCommitCounterpart(stage, commit.id);
+        if (mountedSummary?.byline) {
+          applyCommitByline(mountedSummary.byline, commit);
+        }
+        void revalidateMountedSummary();
+        if (targetFile) {
+          nextHandle?.scrollToFile?.(targetFile);
+        }
+      } finally {
+        if (!committed) {
+          store.cancelStage(surfaceStage);
+        }
+      }
+      return;
+    }
+
     // Before the stage is shown: a kept render is in place at once, and one on its way
     // lands in the stage or the page, whichever holds the body when it comes.
     void placeCommitBody(stage, detail);
     void placeCommitSize(stage, detail);
-    const diffPreparation = preparation ?? {
-      ...beginDiffPreparation(commit.id, null),
-    };
     // Keep the previous view visible while the diff measures a connected,
     // inert stage. A detached mount has no viewport geometry and draws every
     // hydrated file when its first width arrives.
@@ -5118,7 +5557,7 @@
       commitDiffHandle = nextHandle || null;
       previousHandle?.dispose?.();
       unlinkCommitBodies(stage);
-      mountCommitCounterpart(stage, commit.id);
+      syncCommitCounterpart(stage, commit.id);
       const identity = stage.querySelector(".git-commit-identity");
       const mountedByline = stage.querySelector(".git-commit-byline");
       // A detail the cache did not hand out is the caller's, which vouches for it.
@@ -5141,9 +5580,32 @@
       // Staged in an older session, as when the history was rebuilt while the diff's
       // assets loaded: confirm its refs now.
       void revalidateMountedSummary();
+      const targetFile = typeof options.file === "string" && options.file ? options.file : "";
+      if (targetFile) {
+        nextHandle?.scrollToFile?.(targetFile);
+      }
     } finally {
       unstage();
     }
+  }
+
+  /**
+   * The page address the commit's View on GitHub counterpart corresponds to: the current
+   * pathname when it names this commit (including `/commit/<rev>/<file>`), else the
+   * commit's own route.
+   *
+   * @param {string} revision
+   * @returns {string | null}
+   */
+  function commitCounterpartPage(revision) {
+    const routes = window.MetabrowserNavigationRoute;
+    if (!routes) {
+      return null;
+    }
+    const pathname = window.location?.pathname ?? "";
+    return routes.parseCommit(pathname)?.revision === revision
+      ? pathname
+      : routes.commitHref(revision);
   }
 
   /**
@@ -5154,17 +5616,37 @@
    *
    * @param {HTMLElement} root
    * @param {string} revision
+   * @param {string | null} [pageOverride]
+   * @returns {boolean}
    */
-  function mountCommitCounterpart(root, revision) {
+  function mountCommitCounterpart(root, revision, pageOverride = null) {
     const slot = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
-    const routes = window.MetabrowserNavigationRoute;
-    if (!slot || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
+    if (!slot || typeof window.metabrowser?.mountCounterpart !== "function") {
+      return false;
+    }
+    const page = pageOverride ?? commitCounterpartPage(revision);
+    if (!page) {
+      return false;
+    }
+    void window.metabrowser.mountCounterpart(slot, page);
+    return true;
+  }
+
+  /**
+   * Mount the commit counterpart only when the target page pathname changed since this
+   * stage last mounted it.
+   *
+   * @param {HTMLElement} root
+   * @param {string} revision
+   */
+  function syncCommitCounterpart(root, revision) {
+    const nextPage = commitCounterpartPage(revision);
+    if (nextPage === null || counterpartPageByStage.get(root) === nextPage) {
       return;
     }
-    const pathname = window.location?.pathname ?? "";
-    const page =
-      routes.parseCommit(pathname)?.revision === revision ? pathname : routes.commitHref(revision);
-    void window.metabrowser.mountCounterpart(slot, page);
+    if (mountCommitCounterpart(root, revision, nextPage)) {
+      counterpartPageByStage.set(root, nextPage);
+    }
   }
 
   /** @param {HTMLElement} root */
@@ -5192,7 +5674,7 @@
    * @param {ReturnType<typeof commitTotals>} [totals] The commit's own totals, which its Diff
    *   summary says where the comparison's list of files is cut short at its bound (A3 of review
    *   A on #470).
-   * @returns {Promise<{cancelPending?: () => void, dispose?: () => void} | null>}
+   * @returns {Promise<MetabrowserDiffViewHandle | null>}
    */
   async function mountCommitDiff(preview, revision, preparation, claim, totals = null) {
     const host = preview.querySelector(".git-commit-diff");
@@ -5230,7 +5712,7 @@
           }
           // The Diff summary at the page's top, under the commit's identity (mb-pb35).
           const summaryHost = preview.querySelector(".git-commit-diff-summary");
-          return /** @type {{cancelPending?: () => void, dispose?: () => void} | null} */ (
+          return /** @type {MetabrowserDiffViewHandle | null} */ (
             await view.render(host, {
               revision,
               raw,
@@ -5345,6 +5827,8 @@
   function cancelPendingIdleWarmup() {
     cancelIdleWarmup?.();
     cancelIdleWarmup = null;
+    cancelAdjacentWarmup?.();
+    cancelAdjacentWarmup = null;
   }
 
   /** @param {PanelState} current */
@@ -5361,6 +5845,8 @@
     historyAbortController.abort();
     historyAbortController = new AbortController();
     historyGeneration += 1;
+    repoHeadCheckInFlight = null;
+    warmedRevisions.clear();
     rowDataVersion += 1;
     // The summary on screen drops its refs the moment a new session begins, before any
     // read that could fail: until that session's row or a read in it confirms them, it
@@ -5453,17 +5939,28 @@
 
   /**
    * Load the required views once, retaining a visible, retryable Git panel on failure.
+   *
+   * @param {{background?: boolean}} [options]
    * @returns {Promise<boolean>}
    */
-  async function ensureViewHelpers() {
+  async function ensureViewHelpers(options = {}) {
     if (viewHelpersReady) {
       return true;
     }
+    const background = options.background === true;
     if (viewHelpersPending !== null) {
+      if (!background && !viewHelpersForegroundRequested) {
+        viewHelpersForegroundRequested = true;
+        viewHelpersFailed = false;
+        renderPanel();
+      }
       return viewHelpersPending;
     }
     const generation = historyGeneration;
-    viewHelpersFailed = false;
+    viewHelpersForegroundRequested = !background;
+    if (!background) {
+      viewHelpersFailed = false;
+    }
     /** @type {Promise<boolean>} */
     const pending = window.metabrowser.ensureAsset("sdk-views").then(
       () => {
@@ -5471,20 +5968,27 @@
           return false;
         }
         viewHelpersPending = null;
+        viewHelpersForegroundRequested = false;
         viewHelpersReady = true;
         return true;
       },
       () => {
         if (viewHelpersPending === pending && generation === historyGeneration) {
+          const showFailure = viewHelpersForegroundRequested;
           viewHelpersPending = null;
-          viewHelpersFailed = true;
-          renderPanel();
+          viewHelpersForegroundRequested = false;
+          if (showFailure) {
+            viewHelpersFailed = true;
+            renderPanel();
+          }
         }
         return false;
       },
     );
     viewHelpersPending = pending;
-    renderPanel();
+    if (!background) {
+      renderPanel();
+    }
     return pending;
   }
 
@@ -5726,12 +6230,42 @@
    * @returns {Promise<void>}
    */
   async function refresh() {
+    const isLocalFolder = window.METABROWSER_SOURCE_KIND !== "git_revision";
+    const store = gitSurfaceStore();
+    const activeGit = store?.active()?.tab === "git" ? store.active() : null;
+    const activeRevision =
+      activeGit && typeof activeGit.validator.recordRevision === "string"
+        ? activeGit.validator.recordRevision
+        : null;
+    if (isLocalFolder) {
+      evictGitSurfaces({ keepActive: activeGit !== null });
+    }
     if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
+      if (isLocalFolder && activeGit && activeRevision) {
+        await selectCommit(activeRevision, { fromRoute: true, forceReload: true });
+      }
       return;
     }
     staleAutoRefreshes = 0;
     staleRecoveryPlace = null;
     await refreshHistory({ inPlace: true, selectedId: state.selectedId });
+    if (
+      isLocalFolder &&
+      activeGit !== null &&
+      activeRevision !== null &&
+      store?.active() === activeGit &&
+      state.selectedId === activeRevision
+    ) {
+      const parsed = window.MetabrowserNavigationRoute?.parseCommit?.(
+        window.location?.pathname ?? "",
+      );
+      const targetFile = parsed?.revision === activeRevision ? parsed.file : "";
+      await selectCommit(activeRevision, {
+        fromRoute: true,
+        forceReload: true,
+        ...(targetFile ? { file: targetFile } : {}),
+      });
+    }
   }
 
   /**
@@ -5739,10 +6273,46 @@
    * Runs in the background on Commits revisits so the cached rows and newest commit show
    * immediately; only calls `refreshHistory({ supersede: true })` if HEAD actually moved.
    *
+   * Coalesces concurrent calls for the same generation onto one promise so `onShow` and
+   * `restoreCommitLanding` never issue duplicate `/api/git/repo` requests, and skips
+   * background re-reads within `REPO_HEAD_CHECK_COOLDOWN_MS` when surface retention is active.
+   *
+   * @param {number} generation
+   * @param {{allowCooldown?: boolean}} [options]
+   * @returns {Promise<void>}
+   */
+  function checkRepoHead(generation, options = {}) {
+    if (repoHeadCheckInFlight?.generation === generation) {
+      return repoHeadCheckInFlight.promise;
+    }
+    const useCooldown =
+      options.allowCooldown === true &&
+      !state.failed &&
+      REPO_HEAD_CHECK_COOLDOWN_MS > 0 &&
+      gitSurfaceStore() !== null;
+    if (
+      useCooldown &&
+      lastRepoCheckAt > 0 &&
+      Date.now() - lastRepoCheckAt < REPO_HEAD_CHECK_COOLDOWN_MS
+    ) {
+      optimisticLanding = null;
+      selectNewestWhenReady();
+      return Promise.resolve();
+    }
+    const promise = runCheckRepoHead(generation).finally(() => {
+      if (repoHeadCheckInFlight?.promise === promise) {
+        repoHeadCheckInFlight = null;
+      }
+    });
+    repoHeadCheckInFlight = { generation, promise };
+    return promise;
+  }
+
+  /**
    * @param {number} generation
    * @returns {Promise<void>}
    */
-  async function checkRepoHead(generation) {
+  async function runCheckRepoHead(generation) {
     headReads.set(generation, (headReads.get(generation) ?? 0) + 1);
     /** @type {RepoRead} */
     let read;
@@ -5857,6 +6427,7 @@
 
     // If idle warm-up populated state while the panel was hidden (before view helpers
     // mounted the list), mount the panel now so rows and summary paint immediately.
+    invalidateHistoryOrigin();
     if (!panelElement()?.querySelector(".git-graph-list")) {
       renderPanel();
     } else if (!state.failed) {
@@ -5867,7 +6438,9 @@
     // On a Commits tab revisit (`backgroundHeadCheck`), show the cached rows and newest
     // commit immediately while checking `/api/git/repo` in the background; only rebuild
     // if HEAD actually moved.
-    const check = checkRepoHead(generation);
+    const check = checkRepoHead(generation, {
+      allowCooldown: options.backgroundHeadCheck === true,
+    });
     if (!options.backgroundHeadCheck) {
       await check;
     }
@@ -5882,6 +6455,7 @@
     cancelHover();
     abortPreparation(preparationSlot);
     preparationSlot = null;
+    evictGitSurfaces();
     disposeCommitDiff();
     // The focus-suspension path writes ``tabindex`` onto the shared
     // ``#tree-content`` node, which the shell owns and other panels keep
@@ -5917,6 +6491,9 @@
     newestLanding = null;
     optimisticLanding = null;
     initialRepoInfo = null;
+    repoHeadCheckInFlight = null;
+    lastRepoCheckAt = 0;
+    warmedRevisions.clear();
     waitingReveal = null;
     refColors = new Map();
     refColorsVersion += 1;
@@ -5927,6 +6504,7 @@
     viewHelpersReady = false;
     viewHelpersFailed = false;
     viewHelpersPending = null;
+    viewHelpersForegroundRequested = false;
     window.removeEventListener("popstate", restoreCommitLanding);
     shell()?.removeNavPanel("git");
   }
@@ -5950,7 +6528,9 @@
     const routes = window.MetabrowserNavigationRoute;
     const bridge = shell();
     const pathname = window.location?.pathname ?? "";
-    const wanted = routes?.parseCommit?.(pathname)?.revision;
+    const parsed = routes?.parseCommit?.(pathname) ?? null;
+    const wanted = parsed?.revision;
+    const wantedFile = parsed?.file || "";
     if (!bridge) {
       return;
     }
@@ -5961,6 +6541,13 @@
       return;
     }
     if (lastSelection?.revision === wanted && bridge.isPreviewClaimCurrent(lastSelection.claim)) {
+      if (wantedFile) {
+        commitDiffHandle?.scrollToFile?.(wantedFile);
+      }
+      const activeStage = gitSurfaceStore()?.active()?.host?.querySelector?.(".git-commit-stage");
+      if (activeStage instanceof HTMLElement) {
+        syncCommitCounterpart(activeStage, wanted);
+      }
       return;
     }
     try {
@@ -5968,7 +6555,11 @@
       if (!viewHelpersReady && !(await ensureViewHelpers())) {
         return;
       }
-      await ensureHistory();
+      await ensureHistory(
+        state.rowCount > 0 && gitSurfaceStore() !== null
+          ? { backgroundHeadCheck: true }
+          : undefined,
+      );
       // The panel may have gone, or the reader stepped on, while it caught up.
       if (
         started &&
@@ -5979,7 +6570,10 @@
       ) {
         // The selection marks the row as it begins, and the row is then revealed, now or
         // when the page of history that holds it settles.
-        const selecting = selectCommit(wanted, { fromRoute: true });
+        const selecting = selectCommit(wanted, {
+          fromRoute: true,
+          ...(wantedFile ? { file: wantedFile } : {}),
+        });
         waitingReveal = wanted;
         revealWaitingCommit();
         await selecting;
@@ -6242,8 +6836,158 @@
   }
 
   /**
-   * Schedule post-paint idle warm-up for Commits history and HEAD's diff so clicking
-   * Commits after Files settles paints rows and the newest commit immediately.
+   * Warm one commit's detail, comparison, size, body Markdown, and diff `view=types`
+   * directly into the panel's caches without touching or aborting `preparationSlot`.
+   *
+   * @param {string} revision
+   * @param {number} generation
+   * @returns {Promise<void>}
+   */
+  async function warmCommitInBackground(revision, generation) {
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      !FULL_COMMIT_ID.test(revision) ||
+      missingRevisions.has(revision) ||
+      warmedRevisions.has(revision)
+    ) {
+      return;
+    }
+    warmedRevisions.add(revision);
+    const pluginSdk = sdk();
+    const signal = historyAbortController.signal;
+    const detailPromise = fetchCommitDetail(revision, signal).catch(() => null);
+    const sizePromise = fetchCommitSize(revision).catch(() => null);
+    const comparisonPromise =
+      typeof pluginSdk?.fetchPluginData === "function"
+        ? fetchComparison(pluginSdk, revision, signal).catch(() => null)
+        : Promise.resolve(null);
+    const diffView = /** @type {{preloadChanges?: (target: {revision: string}) => void} | null} */ (
+      /** @type {unknown} */ (pluginSdk?.getRegisteredView?.("diff", "diff") ?? null)
+    );
+    diffView?.preloadChanges?.({ revision });
+    const detail = await detailPromise;
+    if (
+      started &&
+      generation === historyGeneration &&
+      !signal.aborted &&
+      detail?.body &&
+      !bodyCache.has(revision)
+    ) {
+      await fetchCommitBody(revision, true).catch(() => null);
+    }
+    await Promise.allSettled([sizePromise, comparisonPromise]);
+  }
+
+  /**
+   * Sequentially background-warm a small list of revisions without displacing
+   * `preparationSlot`, yielding a macrotask between entries so clicks stay responsive.
+   *
+   * @param {string[]} revisions
+   * @param {number} generation
+   * @returns {Promise<void>}
+   */
+  async function warmCommitsSequentially(revisions, generation) {
+    for (const revision of revisions) {
+      if (!started || generation !== historyGeneration || historyAbortController.signal.aborted) {
+        return;
+      }
+      if (warmedRevisions.has(revision) || missingRevisions.has(revision)) {
+        continue;
+      }
+      await warmCommitInBackground(revision, generation);
+      if (!started || generation !== historyGeneration || historyAbortController.signal.aborted) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  /**
+   * Schedule idle warming for top visible commits (`commits[1..4]`) when page 0 arrives
+   * on a direct Commits open (before idle warmup ran).
+   *
+   * @param {number} generation
+   */
+  function scheduleTopCommitsWarmup(generation) {
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return;
+    }
+    const page0 = state.pageCache.peek(0);
+    const candidates = (page0?.commits ?? [])
+      .slice(1, IDLE_WARMUP_COMMIT_COUNT)
+      .map((commit) => commit.id)
+      .filter(
+        (id) => FULL_COMMIT_ID.test(id) && !warmedRevisions.has(id) && !missingRevisions.has(id),
+      );
+    if (candidates.length === 0) {
+      return;
+    }
+    cancelAdjacentWarmup?.();
+    cancelAdjacentWarmup = pluginSdk.whenIdle(
+      () => {
+        cancelAdjacentWarmup = null;
+        if (started && generation === historyGeneration) {
+          void warmCommitsSequentially(candidates, generation);
+        }
+      },
+      { timeout: 200 },
+    );
+  }
+
+  /**
+   * After a commit is selected, idle-warm its immediate neighbors (`i - 1`, `i + 1`)
+   * in the loaded history pages so stepping through rows is instant.
+   *
+   * @param {string} revision
+   * @param {number} generation
+   */
+  function scheduleAdjacentCommitWarmup(revision, generation) {
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return;
+    }
+    const ordinal = loadedOrdinalOf(revision);
+    if (ordinal === null) {
+      return;
+    }
+    /** @type {string[]} */
+    const neighbors = [];
+    for (const candidateOrdinal of [ordinal + 1, ordinal - 1]) {
+      if (candidateOrdinal < 0 || candidateOrdinal >= state.rowCount) {
+        continue;
+      }
+      const page = state.pageCache.peek(Math.floor(candidateOrdinal / LOG_LIMIT));
+      const neighborId = page?.commits[candidateOrdinal - page.startOrdinal]?.id;
+      if (
+        neighborId &&
+        FULL_COMMIT_ID.test(neighborId) &&
+        !detailCache.has(neighborId) &&
+        !warmedRevisions.has(neighborId) &&
+        !missingRevisions.has(neighborId)
+      ) {
+        neighbors.push(neighborId);
+      }
+    }
+    if (neighbors.length === 0) {
+      return;
+    }
+    cancelAdjacentWarmup?.();
+    cancelAdjacentWarmup = pluginSdk.whenIdle(
+      () => {
+        cancelAdjacentWarmup = null;
+        if (started && generation === historyGeneration) {
+          void warmCommitsSequentially(neighbors, generation);
+        }
+      },
+      { timeout: 200 },
+    );
+  }
+
+  /**
+   * Schedule post-paint idle warm-up for Commits history and the newest commits' diffs
+   * so clicking Commits after Files settles paints rows and the newest commit immediately.
    * Uses `metabrowser.whenIdle` (never raw `requestIdleCallback`).
    *
    * @param {number} generation
@@ -6254,18 +6998,63 @@
       return;
     }
     cancelPendingIdleWarmup();
-    cancelIdleWarmup = pluginSdk.whenIdle(
-      () => {
-        cancelIdleWarmup = null;
-        runIdleWarmup(generation);
-      },
-      { timeout: 2000 },
-    );
+    let active = true;
+    /** @type {(() => void) | null} */
+    let cancelScheduled = null;
+    /** @type {(() => void) | null} */
+    let removeSettledListener = null;
+
+    const run = () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      cancelScheduled = null;
+      removeSettledListener?.();
+      removeSettledListener = null;
+      cancelIdleWarmup = null;
+      runIdleWarmup(generation);
+    };
+
+    const scheduleWithTimeout = (/** @type {number} */ timeout) => {
+      cancelScheduled?.();
+      cancelScheduled = pluginSdk.whenIdle(run, { timeout });
+    };
+
+    if (firstViewSettled) {
+      scheduleWithTimeout(200);
+    } else {
+      scheduleWithTimeout(2000);
+      const onSettled = () => {
+        if (!active) {
+          return;
+        }
+        removeSettledListener = null;
+        scheduleWithTimeout(200);
+      };
+      window.addEventListener?.("metabrowser:first-view-settled", onSettled, { once: true });
+      removeSettledListener = () => {
+        window.removeEventListener?.("metabrowser:first-view-settled", onSettled);
+      };
+    }
+
+    cancelIdleWarmup = () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      removeSettledListener?.();
+      removeSettledListener = null;
+      cancelScheduled?.();
+      cancelScheduled = null;
+    };
   }
 
   /**
-   * Warm Commits history (`refs`, `log` page 0, `summary`), diff assets and sub-modules,
-   * and HEAD's commit detail/body/size/comparison while the panel is hidden.
+   * Warm Commits history (`refs`, `log` page 0, `summary`), view helpers (`sdk-views`),
+   * `inert-html`, contributor identities, hidden `#tab-git` sidebar DOM, diff assets and
+   * sub-modules, and the top 5 commits' detail/body/size/comparison/`view=types` while
+   * the panel is hidden.
    *
    * @param {number} generation
    */
@@ -6283,14 +7072,70 @@
     }
     initialRepoInfo = null;
     applyRefColors(graphModule().buildRefColors(state.headRef));
+    const helpersReady = ensureViewHelpers({ background: true });
+    void sdk()
+      ?.ensureAsset?.("inert-html")
+      ?.catch(() => {});
+    void loadContributorIdentities();
     void loadRefColors();
     void loadHistorySummary();
-    void loadPage(null, 0, { initial: true, background: true });
     const head = state.headRevision;
-    if (head && FULL_COMMIT_ID.test(head)) {
-      prepareRevision(head, true);
-      void fetchCommitSize(head);
+    const warmedHead = head && FULL_COMMIT_ID.test(head) ? head : null;
+    /** @type {RevisionPreparation | null} */
+    let topPreparation = null;
+    if (warmedHead) {
+      warmedRevisions.add(warmedHead);
+      topPreparation = prepareRevision(warmedHead, true);
+      void fetchCommitSize(warmedHead);
     }
+    const page0Loaded = loadPage(null, 0, { initial: true, background: true });
+    void Promise.all([page0Loaded, helpersReady]).then(([loaded, ready]) => {
+      if (!started || generation !== historyGeneration) {
+        return;
+      }
+      if (
+        loaded &&
+        ready &&
+        !panelInFront() &&
+        !paintHeld &&
+        state.rowCount > 0 &&
+        panelElement() &&
+        !panelElement()?.querySelector(".git-graph-list")
+      ) {
+        renderPanel();
+      }
+    });
+    void page0Loaded.then(async (loaded) => {
+      if (!loaded || !started || generation !== historyGeneration) {
+        return;
+      }
+      const page0 = state.pageCache.peek(0);
+      const topIds = (page0?.commits ?? [])
+        .slice(0, IDLE_WARMUP_COMMIT_COUNT)
+        .map((commit) => commit.id)
+        .filter((id) => FULL_COMMIT_ID.test(id));
+      if (topIds.length === 0) {
+        return;
+      }
+      if (topIds[0] !== warmedHead) {
+        if (warmedHead && preparationSlot?.revision === warmedHead && !preparationSlot.settled) {
+          warmedRevisions.delete(warmedHead);
+        }
+        warmedRevisions.add(topIds[0]);
+        topPreparation = prepareRevision(topIds[0], true);
+        void fetchCommitSize(topIds[0]);
+      }
+      if (topPreparation) {
+        await topPreparation.assets.catch(() => {});
+      }
+      if (!started || generation !== historyGeneration) {
+        return;
+      }
+      const rest = topIds.slice(1);
+      if (rest.length > 0) {
+        void warmCommitsSequentially(rest, generation);
+      }
+    });
   }
 
   /**
@@ -6431,6 +7276,9 @@
         }
         staleAutoRefreshes = 0;
         staleRecoveryPlace = null;
+        repoHeadCheckInFlight = null;
+        lastRepoCheckAt = 0;
+        warmedRevisions.clear();
         repoRefNames = [];
         compactNavRefCache = null;
         state = next;

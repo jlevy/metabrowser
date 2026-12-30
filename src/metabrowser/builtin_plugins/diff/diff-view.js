@@ -96,6 +96,7 @@ function repositoryLinksSdk(api) {
  * @property {FullSource | null} fullSource
  * @property {(() => HTMLElement) | null} patchNotice The mounted comparison's recovery action.
  * @property {{rows: DiffLine[] | null, message: string, stop: (() => void) | null}} full
+ * @property {boolean} enhanced Whether intraline and syntax enhancement have completed.
  */
 
 /**
@@ -160,6 +161,8 @@ function repositoryLinksSdk(api) {
  * @property {number} deferredFailed Files of this comparison that could not be loaded.
  * @property {Map<HTMLElement, string>} deferredBySection
  * @property {boolean} disposed
+ * @property {boolean} suspended
+ * @property {Set<AbortController>} settleListeners
  * @property {FileViewState[]} files
  * @property {number} generation
  * @property {ReturnType<typeof createHydrationScheduler>} hydration
@@ -1346,6 +1349,7 @@ export function createFileState(change, patch, api, body, unfold = false, gaps =
     fullSource: null,
     patchNotice: null,
     full: { rows: null, message: "", stop: null },
+    enhanced: false,
     unfold,
     foldsOpened: new Set(),
     patch,
@@ -1680,7 +1684,7 @@ async function enhanceFileSyntax(state, api, signal, isCurrent) {
 
 /** @param {MountedDiffState} view @param {number} generation */
 function mountIsCurrent(view, generation) {
-  return !view.disposed && view.generation === generation;
+  return !view.disposed && !view.suspended && view.generation === generation;
 }
 
 /**
@@ -1723,9 +1727,15 @@ function scheduleFileEnhancement(view, state) {
       () => mountIsCurrent(view, generation),
       () => (view.awaitingWidth ? null : projectionOf(view)),
     );
+    if (!mountIsCurrent(view, generation)) {
+      return;
+    }
     await enhanceFileSyntax(state, api, view.controller.signal, () =>
       mountIsCurrent(view, generation),
     );
+    if (mountIsCurrent(view, generation)) {
+      state.enhanced = true;
+    }
   });
 }
 
@@ -3138,6 +3148,9 @@ function showKeyOption(view) {
  * @param {MountedDiffState} view
  */
 function attachShowKey(view) {
+  if (view.showKey !== null) {
+    return;
+  }
   const shortcuts = view.api?.shortcuts;
   const option = typeof shortcuts?.attach === "function" ? showKeyOption(view) : null;
   if (!shortcuts || !option) {
@@ -3201,7 +3214,7 @@ function drawShow(view, anchor) {
  * @param {number} width
  */
 function fitLayout(view, width) {
-  if (view.disposed) {
+  if (view.disposed || view.suspended) {
     return;
   }
   const narrow = tooNarrowForSplit(width, fontSizeOf(view.root), view.narrow);
@@ -3276,7 +3289,7 @@ function reproject(view, anchor) {
  * @param {Place | null} [anchor] Held after each batch.
  */
 function projectLayoutBatch(view, layout, layoutGeneration, start, anchor) {
-  if (view.disposed || view.layoutGeneration !== layoutGeneration) {
+  if (view.disposed || view.suspended || view.layoutGeneration !== layoutGeneration) {
     return;
   }
   const end = Math.min(start + LAYOUT_PROJECTION_BATCH_FILES, view.files.length);
@@ -3476,7 +3489,7 @@ function summaryOwnerOf(view, countsFiles = true) {
  * @param {SummaryOwner} view
  * @param {MetabrowserChangedFilesTree} model
  * @param {WholeTotals | null} [whole]
- * @returns {{element: HTMLElement, dispose: () => void}}
+ * @returns {{element: HTMLElement, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 function renderDiffSummary(totals, files, view, model, whole = null) {
   const formatCount = countFormatter(view.api);
@@ -3508,7 +3521,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   if (rows.length === 0) {
     const line = el("div", "diff-summary");
     line.append(...parts);
-    return { element: line, dispose: () => {} };
+    return { element: line, suspend: () => {}, resume: () => {}, dispose: () => {} };
   }
   const toggle = el(
     "button",
@@ -3531,6 +3544,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   /** @type {Promise<typeof import("./diff-summary.js")> | null} */
   let loading = null;
   let disposed = false;
+  let suspended = false;
   let failures = 0;
   const load = () => {
     // A module that did not load is asked for again at an address of its own: a browser keeps
@@ -3616,6 +3630,9 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
         // Under the toolbar in a diff; under the header itself where a page places the
         // summary at its top (mb-pb35).
         (toggle.closest(".diff-toolbar") ?? toggle).after(tree.body);
+        if (suspended) {
+          tree.suspend();
+        }
       }
       const open = !tree.isOpen();
       const shown = tree;
@@ -3631,8 +3648,17 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   );
   return {
     element: toggle,
+    suspend() {
+      suspended = true;
+      tree?.suspend();
+    },
+    resume() {
+      suspended = false;
+      tree?.resume();
+    },
     dispose() {
       disposed = true;
+      suspended = false;
       listening.abort();
       tree?.dispose();
       tree = null;
@@ -3649,7 +3675,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
  * @param {Record<string, unknown>[]} files
  * @param {SummaryOwner} view
  * @param {WholeTotals | null} [whole]
- * @returns {{element: HTMLElement, dispose: () => void}}
+ * @returns {{element: HTMLElement, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 function summaryOrTotals(totals, files, view, whole = null) {
   if (view.changedFiles !== null) {
@@ -3671,7 +3697,7 @@ function summaryOrTotals(totals, files, view, whole = null) {
   if (whole !== null) {
     line.append(listedNote(formatCount(files.length), paint.countPartsNodes));
   }
-  return { element: line, dispose: () => {} };
+  return { element: line, suspend: () => {}, resume: () => {}, dispose: () => {} };
 }
 
 /**
@@ -3723,7 +3749,7 @@ function wholeTotalsOf(manifest, given) {
  * @param {HTMLElement | null} [hostControl]
  * @param {boolean} [chooseLayout] Whether the reader chooses the layout here, with the
  *   control and `L`.
- * @returns {{toolbar: HTMLElement, unbind: () => void}}
+ * @returns {{toolbar: HTMLElement, unbind: () => void, suspendSummary: () => void, resumeSummary: () => void}}
  */
 function renderDiffToolbar(
   totals,
@@ -3738,6 +3764,10 @@ function renderDiffToolbar(
   const toolbar = el("div", "diff-toolbar");
   /** @type {(() => void) | null} */
   let disposeSummary = null;
+  /** @type {(() => void) | null} */
+  let suspendSummaryFn = null;
+  /** @type {(() => void) | null} */
+  let resumeSummaryFn = null;
   if (showSummary && (summaryHost !== null || Number(totals.files) !== 1)) {
     // A page that places the summary at its own top says its file count on the size line
     // above it.
@@ -3748,15 +3778,19 @@ function renderDiffToolbar(
       whole,
     );
     disposeSummary = summary.dispose;
+    suspendSummaryFn = summary.suspend;
+    resumeSummaryFn = summary.resume;
     if (summaryHost !== null) {
       summaryHost.replaceChildren(summary.element);
     } else {
       toolbar.append(summary.element);
     }
   }
+  const suspendSummary = () => suspendSummaryFn?.();
+  const resumeSummary = () => resumeSummaryFn?.();
   const filterControls = view.api?.filterControls;
   if (!filterControls) {
-    return { toolbar, unbind: () => disposeSummary?.() };
+    return { toolbar, unbind: () => disposeSummary?.(), suspendSummary, resumeSummary };
   }
   if (hostControl !== null) {
     toolbar.append(hostControl);
@@ -3787,6 +3821,8 @@ function renderDiffToolbar(
         unbindShow();
         disposeSummary?.();
       },
+      suspendSummary,
+      resumeSummary,
     };
   }
   const control = el("div", "diff-layout-control");
@@ -3808,6 +3844,21 @@ function renderDiffToolbar(
   // Once, after the first draw; each later draw retargets it, and dispose() detaches it.
   // Every host reaches this view through the plugin's render, so a diff file, the Git
   // commit view, and a pull request's Changes all have `L`.
+  attachLayoutKey(view);
+  return { toolbar, unbind, suspendSummary, resumeSummary };
+}
+
+/**
+ * Give the diff its `L`, once, on the toolbar's layout control, drawn before this runs.
+ * Each later draw retargets it (`renderLayoutControl`), `suspend()` detaches it, `resume()`
+ * re-attaches it, and `dispose()` detaches it.
+ *
+ * @param {MountedDiffState} view
+ */
+function attachLayoutKey(view) {
+  if (view.layoutKey !== null) {
+    return;
+  }
   const shortcuts = view.api?.shortcuts;
   const option = typeof shortcuts?.attach === "function" ? layoutKeyOption(view) : null;
   if (shortcuts && option) {
@@ -3824,7 +3875,6 @@ function renderDiffToolbar(
       order: 40,
     });
   }
-  return { toolbar, unbind };
 }
 
 // ── Which deferred file is asked for next ───────────────────────
@@ -3900,6 +3950,7 @@ export function createHydrationScheduler(deps) {
   let lastJumpAt = Number.NEGATIVE_INFINITY;
   let requests = 0;
   let disposed = false;
+  let paused = false;
 
   /** @param {JumpOutcome} outcome */
   function settleTarget(outcome) {
@@ -3945,6 +3996,10 @@ export function createHydrationScheduler(deps) {
       entry,
       frame: deps.frame(() => {
         arrived = null;
+        if (disposed || paused) {
+          entry.state = "pending";
+          return;
+        }
         entry.state = "done";
         nearby.delete(entry);
         /** @type {JumpOutcome} */
@@ -3975,7 +4030,7 @@ export function createHydrationScheduler(deps) {
     requests += 1;
     deps.load(entry.id, controller.signal).then(
       (payload) => {
-        if (active !== ticket) {
+        if (active !== ticket || disposed || paused) {
           return;
         }
         active = null;
@@ -4020,7 +4075,7 @@ export function createHydrationScheduler(deps) {
   }
 
   function pump() {
-    if (disposed || active !== null || arrived !== null || quietTimer !== null) {
+    if (disposed || paused || active !== null || arrived !== null || quietTimer !== null) {
       return;
     }
     if (target !== null) {
@@ -4058,7 +4113,7 @@ export function createHydrationScheduler(deps) {
      * @param {[id: string, inRange: boolean][]} changes
      */
     setNearby(changes) {
-      if (disposed) {
+      if (disposed || paused) {
         return;
       }
       for (const [id, inRange] of changes) {
@@ -4088,7 +4143,7 @@ export function createHydrationScheduler(deps) {
      *   nothing left to ask for.
      */
     jump(id) {
-      if (disposed) {
+      if (disposed || paused) {
         return null;
       }
       const quiet = deps.now() - lastJumpAt >= JUMP_QUIET_MS;
@@ -4120,8 +4175,30 @@ export function createHydrationScheduler(deps) {
       }
       return lines;
     },
+    pause() {
+      if (disposed || paused) {
+        return;
+      }
+      paused = true;
+      clearQuiet();
+      if (continuation !== null) {
+        deps.cancelFrame(continuation);
+        continuation = null;
+      }
+      abandonWork();
+      settleTarget("superseded");
+      nearby.clear();
+    },
+    resume() {
+      if (disposed || !paused) {
+        return;
+      }
+      paused = false;
+      pump();
+    },
     dispose() {
       disposed = true;
+      paused = false;
       clearQuiet();
       if (continuation !== null) {
         deps.cancelFrame(continuation);
@@ -4625,7 +4702,7 @@ function observeHydration(view) {
   const root = pane === view.root.ownerDocument?.scrollingElement ? null : pane;
   view.hydrationObserver = new IntersectionObserver(
     (entries) => {
-      if (view.disposed || view.controller.signal.aborted) {
+      if (view.disposed || view.suspended || view.controller.signal.aborted) {
         return;
       }
       /** @type {[string, boolean][]} */
@@ -5268,11 +5345,16 @@ function settlePlace(view, anchor, drawing = null) {
   const generation = view.layoutGeneration;
   const since = eventClockNow();
   const listening = new AbortController();
+  view.settleListeners.add(listening);
+  const cleanup = () => {
+    view.settleListeners.delete(listening);
+    listening.abort();
+  };
   const options = { capture: true, passive: true, signal: listening.signal };
   /** @param {{timeStamp?: number}} [event] */
   const releaseHold = (event) => {
     if (typeof event?.timeStamp !== "number" || event.timeStamp >= since) {
-      listening.abort();
+      cleanup();
     }
   };
   for (const type of ["wheel", "touchstart", "pointerdown"]) {
@@ -5281,13 +5363,18 @@ function settlePlace(view, anchor, drawing = null) {
   pane.ownerDocument?.defaultView?.addEventListener("keydown", releaseHold, options);
   const step = () => {
     view.timers.delete(timer);
-    if (listening.signal.aborted || view.disposed || view.layoutGeneration !== generation) {
-      listening.abort();
+    if (
+      listening.signal.aborted ||
+      view.disposed ||
+      view.suspended ||
+      view.layoutGeneration !== generation
+    ) {
+      cleanup();
       return;
     }
     holdPlace(view, anchor);
     if (state.foldTasks.size === 0) {
-      listening.abort();
+      cleanup();
       return;
     }
     timer = setTimeout(step, 0);
@@ -5754,7 +5841,7 @@ export function mountDiffSummary(slot, document_, api, options) {
  *   is not a choice reads as *show*. A pull request's Docs tab opens on Current and
  *   remembers its choice as `github.docs.show`, so neither its choice nor Changes' moves
  *   the other.
- * @returns {{scrollToFile: (path: string) => FileJump, fileForPath: (path: string) => FileLookup, sectionForPath: (path: string) => HTMLElement | null, pathForSection: (section: Element) => string | null, currentFile: () => Extract<FileLookup, {kind: "file"}> | null, onCurrentFile: (listener: (file: Extract<FileLookup, {kind: "file"}> | null) => void) => () => void, firstScreen: () => Promise<void>, cancelPending: () => void, show: (mode: Shown) => void, dispose: () => void}}
+ * @returns {{scrollToFile: (path: string) => FileJump, fileForPath: (path: string) => FileLookup, sectionForPath: (path: string) => HTMLElement | null, pathForSection: (section: Element) => string | null, currentFile: () => Extract<FileLookup, {kind: "file"}> | null, onCurrentFile: (listener: (file: Extract<FileLookup, {kind: "file"}> | null) => void) => () => void, firstScreen: () => Promise<void>, cancelPending: () => void, show: (mode: Shown) => void, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 export function mountDiffView(container, document_, api, options = {}) {
   if (typeof container.classList?.add === "function") {
@@ -5763,7 +5850,8 @@ export function mountDiffView(container, document_, api, options = {}) {
   const root = el("div", "diff-root");
   const fixedLayout = options.layout === "unified" ? options.layout : null;
   const presentation = options.presentation ?? {};
-  const chosenLayout = fixedLayout ?? presentation.layout ?? readLayoutPreference(api);
+  let lastLayoutPref = fixedLayout === null ? readLayoutPreference(api) : null;
+  const chosenLayout = fixedLayout ?? presentation.layout ?? lastLayoutPref ?? "split";
   const showPreference =
     typeof options.showPreference === "string" && options.showPreference !== ""
       ? options.showPreference
@@ -5789,6 +5877,8 @@ export function mountDiffView(container, document_, api, options = {}) {
     deferredBySection: new Map(),
     deferredFailed: 0,
     disposed: false,
+    suspended: false,
+    settleListeners: new Set(),
     files: [],
     generation: 1,
     hydration: /** @type {MountedDiffState["hydration"]} */ (/** @type {unknown} */ (null)),
@@ -5930,8 +6020,18 @@ export function mountDiffView(container, document_, api, options = {}) {
       }),
     };
   }
+  let pinDirty = false;
+  let needsReproject = false;
+  /** @type {Set<FileViewState>} */
+  const suspendedFoldFiles = new Set();
   const unwatchMarkdownPin = view.markdown
-    ? options.onPinChanged?.(() => view.markdown?.controller.closeHeadLinks())
+    ? options.onPinChanged?.(() => {
+        if (view.suspended) {
+          pinDirty = true;
+          return;
+        }
+        view.markdown?.controller.closeHeadLinks();
+      })
     : undefined;
   if (options.viewFile) {
     view.viewFile = options.viewFile({
@@ -5940,11 +6040,16 @@ export function mountDiffView(container, document_, api, options = {}) {
         view.viewFileBusy = null;
       },
       changed() {
+        if (view.suspended) {
+          pinDirty = true;
+          return;
+        }
         repaintViewFileControls(view);
       },
     });
   }
-  const removeSelectionGate = installSplitSelectionGate(root);
+  /** @type {(() => void) | null} */
+  let removeSelectionGate = installSplitSelectionGate(root);
   root.dataset.show = view.show;
   if (!view.awaitingWidth) {
     root.dataset.layout = view.layout;
@@ -5957,8 +6062,13 @@ export function mountDiffView(container, document_, api, options = {}) {
   view.listTruncated = manifest.truncated === true;
   // A diff narrowed to some file types describes the whole change set in its summary.
   const described = /** @type {typeof manifest} */ (options.summaryManifest ?? manifest);
-  const { toolbar, unbind } = options.embedded
-    ? { toolbar: el("div", "diff-toolbar"), unbind: () => {} }
+  const { toolbar, unbind, suspendSummary, resumeSummary } = options.embedded
+    ? {
+        toolbar: el("div", "diff-toolbar"),
+        unbind: () => {},
+        suspendSummary: () => {},
+        resumeSummary: () => {},
+      }
     : renderDiffToolbar(
         described.totals,
         described.files,
@@ -6052,6 +6162,9 @@ export function mountDiffView(container, document_, api, options = {}) {
   const widths =
     typeof ResizeObserver === "function"
       ? new ResizeObserver((entries) => {
+          if (view.disposed || view.suspended) {
+            return;
+          }
           // Before this frame paints: a height that changed does not show a place that moved.
           holdPlace(view);
           view.notifyCurrentFile();
@@ -6135,16 +6248,17 @@ export function mountDiffView(container, document_, api, options = {}) {
   }
   /** @type {Map<(file: Extract<FileLookup, {kind: "file"}> | null) => void, string | null>} */
   const currentListeners = new Map();
-  const currentController = new AbortController();
+  /** @type {AbortController | null} */
+  let currentController = null;
   /** @type {number | null} */
   let currentFrame = null;
   view.notifyCurrentFile = () => {
-    if (view.disposed || currentListeners.size === 0 || currentFrame !== null) {
+    if (view.disposed || view.suspended || currentListeners.size === 0 || currentFrame !== null) {
       return;
     }
     const report = () => {
       currentFrame = null;
-      if (view.disposed) {
+      if (view.disposed || view.suspended) {
         return;
       }
       const file = currentFile();
@@ -6161,10 +6275,17 @@ export function mountDiffView(container, document_, api, options = {}) {
         ? requestAnimationFrame(report)
         : setTimeout(report, 0);
   };
-  scrollerOf(view)?.addEventListener("scroll", view.notifyCurrentFile, {
-    passive: true,
-    signal: currentController.signal,
-  });
+  function attachCurrentScroll() {
+    if (view.disposed || view.suspended || currentController !== null) {
+      return;
+    }
+    currentController = new AbortController();
+    scrollerOf(view)?.addEventListener("scroll", view.notifyCurrentFile, {
+      passive: true,
+      signal: currentController.signal,
+    });
+  }
+  attachCurrentScroll();
 
   function cancelPendingWork() {
     view.generation += 1;
@@ -6178,7 +6299,12 @@ export function mountDiffView(container, document_, api, options = {}) {
     view.pinListeners?.abort();
     view.pinListeners = null;
     view.pinned = null;
+    for (const listener of view.settleListeners) {
+      listener.abort();
+    }
+    view.settleListeners.clear();
     for (const file of view.files) {
+      file.full.stop?.();
       cancelFoldMaterializations(file);
     }
     for (const timer of view.timers) {
@@ -6247,13 +6373,185 @@ export function mountDiffView(container, document_, api, options = {}) {
         cancelPendingWork();
       }
     },
+    suspend() {
+      if (view.disposed || view.suspended) {
+        return;
+      }
+      view.suspended = true;
+      view.hydrationObserver?.disconnect();
+      view.hydrationObserver = null;
+      view.reached.clear();
+      view.hydration.pause();
+      for (const state of view.files) {
+        state.full.stop?.();
+      }
+      widths?.disconnect();
+      if (fitTimer !== null) {
+        clearTimeout(fitTimer);
+        view.timers.delete(/** @type {number} */ (fitTimer));
+        fitTimer = null;
+      }
+      observedWidth = null;
+      currentController?.abort();
+      currentController = null;
+      if (currentFrame !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(currentFrame);
+        } else {
+          clearTimeout(currentFrame);
+        }
+        currentFrame = null;
+      }
+      removeSelectionGate?.();
+      removeSelectionGate = null;
+      view.pinListeners?.abort();
+      view.pinListeners = null;
+      view.pinned = null;
+      for (const listener of view.settleListeners) {
+        listener.abort();
+      }
+      view.settleListeners.clear();
+      if (view.root.dataset.layoutPending === "true") {
+        needsReproject = true;
+        view.layoutGeneration += 1;
+      }
+      for (const timer of view.timers) {
+        clearTimeout(timer);
+      }
+      view.timers.clear();
+      view.generation += 1;
+      for (const waiter of view.yielders) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(false);
+      }
+      view.yielders.clear();
+      for (const file of view.files) {
+        if (file.foldTasks.size > 0) {
+          cancelFoldMaterializations(file);
+          suspendedFoldFiles.add(file);
+        }
+      }
+      view.layoutKey?.detach();
+      view.layoutKey = null;
+      view.showKey?.detach();
+      view.showKey = null;
+      view.markdown?.controller.suspend?.();
+      suspendSummary();
+    },
+    resume() {
+      if (view.disposed || !view.suspended) {
+        return;
+      }
+      view.suspended = false;
+      removeSelectionGate = installSplitSelectionGate(root);
+      let reprojected = false;
+      const currentWidth = root.getBoundingClientRect?.().width ?? 0;
+      if (fixedLayout === null) {
+        const nextPref = readLayoutPreference(api);
+        if (nextPref !== lastLayoutPref) {
+          lastLayoutPref = nextPref;
+          view.chosenLayout = nextPref;
+          view.insistedOnSplit = false;
+          view.presentation.layout = nextPref;
+        }
+      }
+      if (view.awaitingWidth) {
+        if (currentWidth > 0) {
+          observedWidth = currentWidth;
+          view.narrow = opensTooNarrowForSplit(currentWidth, fontSizeOf(root));
+          drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit));
+          reprojected = true;
+        }
+      } else {
+        const prevLayout = view.layout;
+        if (currentWidth > 0) {
+          observedWidth = currentWidth;
+          const nextNarrow = tooNarrowForSplit(currentWidth, fontSizeOf(root), view.narrow);
+          view.narrow = nextNarrow;
+          view.insistedOnSplit = view.insistedOnSplit && nextNarrow;
+        }
+        const nextLayout = drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit);
+        if (nextLayout !== prevLayout) {
+          drawLayout(view, nextLayout);
+          reprojected = view.show === "diff";
+        } else if (view.layoutControl !== null) {
+          renderLayoutControl(view);
+        }
+      }
+      if (needsReproject && !reprojected && !view.awaitingWidth) {
+        needsReproject = false;
+        reproject(view);
+        reprojected = true;
+      } else if (reprojected) {
+        needsReproject = false;
+      }
+      if (view.showControl) {
+        attachShowKey(view);
+      }
+      if (view.layoutControl) {
+        attachLayoutKey(view);
+      }
+      view.hydration.resume();
+      if (view.deferred.size > 0) {
+        observeHydration(view);
+      }
+      if (view.markdown !== null) {
+        const pane = scrollerOf(view);
+        const observerRoot = pane === view.root.ownerDocument?.scrollingElement ? null : pane;
+        view.markdown.controller.resume?.(observerRoot);
+      }
+      resumeSummary();
+      if (suspendedFoldFiles.size > 0) {
+        const toRedraw = [...suspendedFoldFiles];
+        suspendedFoldFiles.clear();
+        if (!reprojected && !view.awaitingWidth) {
+          const projection = projectionOf(view);
+          for (const file of toRedraw) {
+            if (view.files.includes(file)) {
+              renderFileBody(file, projection);
+            }
+          }
+        }
+      }
+      if (!view.awaitingWidth) {
+        for (const state of view.files) {
+          if (
+            view.show === "full" &&
+            state.fullSource?.wanted() === true &&
+            state.full.rows === null &&
+            state.full.message === "" &&
+            currentAbsence(state.change, state.renderModel.hunks) === null
+          ) {
+            queueFullSource(state);
+          }
+          if (!state.enhanced) {
+            scheduleFileEnhancement(view, state);
+          }
+        }
+      }
+      if (pinDirty) {
+        pinDirty = false;
+        view.markdown?.controller.closeHeadLinks();
+        repaintViewFileControls(view);
+      }
+      widths?.observe(root);
+      attachCurrentScroll();
+      view.notifyCurrentFile();
+    },
     dispose() {
       if (view.disposed) {
         return;
       }
       view.disposed = true;
+      view.suspended = false;
+      suspendedFoldFiles.clear();
       widths?.disconnect();
-      currentController.abort();
+      if (fitTimer !== null) {
+        clearTimeout(fitTimer);
+        fitTimer = null;
+      }
+      currentController?.abort();
+      currentController = null;
       currentListeners.clear();
       if (currentFrame !== null) {
         if (typeof cancelAnimationFrame === "function") {
@@ -6274,7 +6572,8 @@ export function mountDiffView(container, document_, api, options = {}) {
       view.showKey?.detach();
       view.showKey = null;
       unbind();
-      removeSelectionGate();
+      removeSelectionGate?.();
+      removeSelectionGate = null;
       root.remove();
     },
   };

@@ -854,7 +854,6 @@
    *   isCurrent: () => boolean,
    *   onClearLoadingTimer: () => void,
    *   onCanonicalizePath: (path: string, isFolder: boolean) => void,
-   *   onFinishRetainedPullPage: (opts: { resetScroll: boolean, syncPane: boolean }) => void,
    *   showTab: (tabId: string) => void,
    *   onAfterResume: () => void,
    * }} options
@@ -880,9 +879,6 @@
         onBeforeResume: () => {
           options.onClearLoadingTimer();
           options.onCanonicalizePath(options.path, options.entry?.kind === "folder");
-          // B1 & C3: Dispose any retired pull/issue page without resetting scrollTop
-          // or issuing a duplicate shellKeymap.syncPane() before store.resume().
-          options.onFinishRetainedPullPage({ resetScroll: false, syncPane: false });
           options.preview.dataset.scrollAddress = window.location.pathname;
         },
         showTab: options.showTab,

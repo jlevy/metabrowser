@@ -24,6 +24,8 @@
  *   firstScreen: () => Promise<unknown>,
  *   onCurrentFile: (listener: (file: unknown) => void) => () => void,
  *   cancelPending: () => void,
+ *   suspend?: () => void,
+ *   resume?: () => void,
  *   dispose: () => void,
  * }} DiffHandle
  */
@@ -151,6 +153,7 @@ export function createTypeFilter(deps) {
     whole,
   };
   let disposed = false;
+  let suspended = false;
   /** @type {AbortController | null} */
   let pending = null;
   const countsController = new AbortController();
@@ -179,6 +182,9 @@ export function createTypeFilter(deps) {
     swap(() => {
       current.dispose();
       current = deps.mount(document_, narrowed);
+      if (suspended) {
+        current.suspend?.();
+      }
     });
     for (const listener of listeners.keys()) {
       listeners.set(listener, current.onCurrentFile(listener));
@@ -301,11 +307,26 @@ export function createTypeFilter(deps) {
         };
       },
       cancelPending: () => current.cancelPending(),
+      suspend() {
+        if (disposed || suspended) {
+          return;
+        }
+        suspended = true;
+        current.suspend?.();
+      },
+      resume() {
+        if (disposed || !suspended) {
+          return;
+        }
+        suspended = false;
+        current.resume?.();
+      },
       dispose() {
         if (disposed) {
           return;
         }
         disposed = true;
+        suspended = false;
         pending?.abort();
         countsController.abort();
         listeners.clear();
@@ -460,6 +481,11 @@ export function createTypeFilterControl(element, fc, host) {
         key: "y",
         order: 39,
       });
+    },
+    /** Detach `Y` while the diff is suspended so it does not leak or collide. */
+    detachKey() {
+      key?.detach();
+      key = null;
     },
     dispose() {
       key?.detach();
