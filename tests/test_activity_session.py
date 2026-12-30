@@ -100,12 +100,20 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
         },
     }
     assert step["overviewClumpedKinds"] == [
-        {"id": "update:pull-request/52@2026-12-20T15:00:00Z", "kind": "pull", "icon": "pull"},
-        {"id": "update:issue/9@2026-12-20T14:00:00Z", "kind": "issue", "icon": "issue"},
+        {
+            "id": "update:pull-request/52@2026-12-20T15:00:00Z",
+            "kind": "pull",
+            "icon": "messageSquare",
+        },
         {
             "id": "update:ref/refs/heads/main@2026-12-20T13:00:00Z",
             "kind": "commit",
             "icon": "gitCommitHorizontal",
+        },
+        {
+            "id": "update:issue/9@2026-12-20T14:00:00Z",
+            "kind": "issue",
+            "icon": "messageSquare",
         },
     ]
     assert step["enrichedGitActorLabels"] == {

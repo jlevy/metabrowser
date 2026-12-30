@@ -4877,6 +4877,42 @@ and ensures drilling into any peer tab feels like expanding the same surface.
 `src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js`) so peer summary lists stay
 visually balanced above the `README`.
 
+### Activity Events and Overview Highlights
+
+Repository activity rows on the `Activity` (`Y`) tab and `Overview`’s `Recent Activity`
+panel share one verb-first vocabulary and progressive-disclosure contract so every
+density stays faithful to Git and GitHub without dumping low-level ref plumbing into
+tight previews:
+
+- **Single-source verb-first grammar:** Event titles name the subject alone (never
+  baking verbs into `title`), while one shared descriptor table (`CANONICAL_EVENT_VERBS`
+  / `describeEventVerb` in `src/metabrowser/updates/verbs.py` and
+  `src/metabrowser/builtin_plugins/folder/pulse-digest-rows.js`, re-exported by
+  `activity-model.js`) maps each canonical `kind` and `detail` refinement to its inline
+  verb phrase, compact verb badge, host OKLCH tone token, elevation tier (`1`, `2`, or
+  `3`), and semantic glyph (including `gitMerge` with its upper-right completion
+  checkmark). Issue and pull-request rows display the shared compact `[💬 N]` comment
+  tally (`messageSquare` glyph and tabular numeral, hidden when zero).
+- **Pre-collapsed `Associated events (N)` disclosures:** On the `Activity` tab, subsumed
+  lower-level events (release tags, merge commits, head-branch creations and deletions,
+  and stack member pull requests) sit behind a pre-collapsed `Associated events (N)`
+  disclosure button placed outside the row link so keyboard (`ArrowRight`/`ArrowLeft`)
+  and pointer toggles never trigger row navigation.
+  Inline `associated` rows paint synchronously when complete and fetch
+  `/api/updates/item` on demand when truncated; stack rows list member pull requests
+  directly and fold transitive commit and ref plumbing beneath a nested disclosure.
+- **Tier-1 and Tier-2 Overview highlights:** `Overview`’s `Recent Activity` panel
+  filters `/api/updates` through `selectOverviewEvents`
+  (`builtin_plugins/folder/repo-pulse-panel.js`) up to `OVERVIEW_PREVIEW_LIMIT` rows,
+  prioritizing Tier-1 workflow milestones (stacks landed and opened, releases, pull
+  request lifecycle and reviews, issues, and comments) and standalone Tier-2 Git events
+  (direct commits, unsubsumed tags, pushes) in newest-first chronological order while
+  suppressing Tier-3 ref plumbing (`branch-created`, `branch-deleted`, `force-push`,
+  `ref-moved`) whenever higher-level events exist, falling back gracefully on local-only
+  repositories. Single-line rows preserve actor avatar `<img>` nodes across repaints and
+  align badges, entity refs (`Stack #N`, `#N`, tag chips, short SHAs), ellipsized
+  titles, comment tallies, actors, and ages on one optical centerline.
+
 ### Spread Complementary Information Across Wide Panes
 
 This layout rule applies across **every tab and view**, not only `Overview`. Mirroring

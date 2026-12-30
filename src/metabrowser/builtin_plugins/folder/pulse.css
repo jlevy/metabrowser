@@ -790,6 +790,8 @@ a.pulse-commit-bracket--stack:hover {
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-chrome);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .pulse-digest-activity-row:hover,
@@ -818,6 +820,74 @@ a.pulse-commit-bracket--stack:hover {
   height: 100%;
 }
 
+/* Semantic event icon tones and compact verb badges mapped strictly to host OKLCH status
+   and badge tokens so Overview Recent Activity matches Activity (`Y`) in both themes without
+   loading `activity.css` or importing from the GitHub plugin. */
+.pulse-digest-tone-neutral {
+  color: var(--muted);
+}
+
+.pulse-digest-tone-success {
+  color: var(--status-success-text);
+}
+
+.pulse-digest-tone-warning {
+  color: var(--status-warning-text);
+}
+
+.pulse-digest-tone-danger {
+  color: var(--status-error-text);
+}
+
+.pulse-digest-tone-info {
+  color: var(--status-info-text);
+}
+
+.pulse-digest-tone-merged {
+  color: var(--status-merged-text);
+}
+
+.pulse-digest-verb-badge {
+  flex: none;
+}
+
+.pulse-digest-badge-neutral {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.pulse-digest-badge-success {
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
+}
+
+.pulse-digest-badge-warning {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+.pulse-digest-badge-danger {
+  background: var(--badge-failed-bg);
+  color: var(--badge-failed-text);
+}
+
+.pulse-digest-badge-info {
+  background: var(--badge-adapter-bg);
+  color: var(--badge-adapter-text);
+}
+
+.pulse-digest-badge-merged {
+  background: var(--badge-merged-bg);
+  color: var(--badge-merged-text);
+}
+
+.pulse-digest-entity-ref {
+  flex: none;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
 .repo-pulse-activity-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -827,7 +897,9 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 @supports (text-box: trim-both cap alphabetic) {
-  .repo-pulse-activity-title {
+  .repo-pulse-activity-title,
+  .pulse-digest-entity-ref,
+  .pulse-digest-comment-tally-num {
     padding-block: 4px;
     text-box: var(--text-box-trim);
   }
@@ -835,8 +907,37 @@ a.pulse-commit-bracket--stack:hover {
 
 .pulse-digest-ref-slot {
   display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 12rem;
+}
+
+.pulse-digest-comment-tally {
+  display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+
+.pulse-digest-comment-tally-link:hover {
+  color: var(--text);
+}
+
+.pulse-digest-comment-tally-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.pulse-digest-comment-tally-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
 }
 
 /* Short commit IDs keep `.git-commit-sha`'s muted gray ink and never wrap or shrink beside titles. */

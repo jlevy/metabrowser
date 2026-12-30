@@ -729,3 +729,51 @@ def test_overview_asks_whose_accounts_its_top_contributors_are() -> None:
     asked = page_posts(shown)[0]
     assert (asked.targets, asked.fate) == (refused.targets, "started")
     assert shown["rows"] == answered["rows"]
+
+
+def test_overview_tier_selection_verb_rows_comment_tallies_and_avatar_preservation() -> None:
+    step = run_session(SESSION.name, "highlights")
+    assert step["tier1Selection"] == [
+        "stack-merged:pull-stack/12/stack-merged@2026-12-29T12:08:00Z",
+        "merged:pull-request/42/merged@2026-12-29T12:06:00Z",
+        "opened:pull-request/43/opened@2026-12-29T12:03:00Z",
+        "release:release/RE_2/release@2026-12-29T12:02:00Z",
+    ]
+    assert step["sparseSelection"] == [
+        "tag-created@2026-12-29T12:09:00Z",
+        "merged@2026-12-29T12:06:00Z",
+        "commit@2026-12-29T12:00:00Z",
+    ]
+    assert step["localGitMixedSelection"] == [
+        "tag-created:v1.0.0",
+        "commit:Local commit on trunk",
+    ]
+    assert step["branchOnlyFallback"] == [
+        "branch-created:feat/a",
+        "branch-deleted:feat/old",
+    ]
+    rows = step["renderedRows"]
+    assert len(rows) == 4
+    assert [r["badgeText"] for r in rows] == ["Stack landed", "Merged", "Draft", "Released"]
+    assert rows[0]["entityRef"] == "Stack #12"
+    assert rows[0]["trailRef"] == "main"
+    assert rows[0]["commentVisible"] is True and rows[0]["commentText"] == "6"
+    assert rows[1]["entityRef"] == "#42"
+    assert rows[1]["iconHasCheckmark"] is True
+    assert "pulse-digest-tone-merged" in rows[1]["iconClass"]
+    assert "pulse-digest-badge-merged" in rows[1]["badgeClass"]
+    assert rows[1]["commentVisible"] is True
+    assert rows[1]["commentText"] == "4"
+    assert rows[1]["commentTip"] == "4 comments"
+    # D3/D4: 0 comments stays hidden on Overview list rows.
+    assert rows[2]["entityRef"] == "#43"
+    assert rows[2]["commentVisible"] is False
+    assert rows[3]["href"] == "/view/#pulse-releases"
+    assert rows[3]["leadRef"] == "v2.0.0"
+    assert rows[3]["title"] == "Demo 2.0"
+    assert step["commentClick"] == {
+        "defaultPrevented": True,
+        "propagationStopped": True,
+        "navCalls": ["/pull/42#conversation"],
+    }
+    assert step["pr42AvatarPreserved"] is True

@@ -24,6 +24,7 @@ import {
 import {
   createStaticRefChip,
   deduplicateContributorTotals,
+  describeEventVerb,
   exactTimestampTip,
   headingTallyHtml,
   normalizeActorWithLookup,
@@ -288,12 +289,22 @@ const COMMUNITY_FILE_SPECS = Object.freeze([
  * }>} PulseRefPill
  * @typedef {Readonly<{
  *   id: string,
- *   kind: "commit" | "pull" | "branch" | "release" | "issue",
+ *   kind: "commit" | "pull" | "branch" | "release" | "issue" | "stack",
+ *   eventKind: string,
+ *   tier: import("./pulse-digest-rows.js").EventVerbTier,
  *   icon: string,
+ *   verb: string,
+ *   verbLabel: string,
+ *   verbTone: import("./pulse-digest-rows.js").EventVerbTone,
+ *   entityRef: string | null,
  *   title: string,
  *   subtitle: string | null,
  *   refPill: PulseRefPill | null,
+ *   refPlacement: "lead" | "trail" | null,
  *   commitSha: string | null,
+ *   commentCount: number,
+ *   conversationHref: string | null,
+ *   associatedCount: number,
  *   actorName: string | null,
  *   actorLogin: string | null,
  *   avatarUrl: string | null,
@@ -634,39 +645,271 @@ function parseOverviewRelease(raw) {
   });
 }
 
+const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+const ZERO_OID_RE = /^0{40}(?:0{24})?$/;
+
+/** @param {unknown} value @returns {number | null} */
+function positiveInt(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 1) {
+    return Math.trunc(value);
+  }
+  if (typeof value === "string" && /^[1-9][0-9]{0,9}$/.test(value.trim())) {
+    return Number.parseInt(value.trim(), 10);
+  }
+  return null;
+}
+
+/** @param {unknown} value @returns {number} */
+function nonNegativeInt(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.trunc(value);
+  }
+  return 0;
+}
+
 /**
- * Map up to `OVERVIEW_RECENT_ITEMS` rows from a cached `/api/updates` snapshot into Overview
- * `RecentActivityRow` records so `Recent Activity` can paint immediately without waiting on
- * `git-pulse` indexing to complete.
+ * Resolve the canonical `/api/updates` event kind for a raw `EventRow`, `UpdateRow`, or
+ * mapped `RecentActivityRow`.
+ *
+ * @param {Record<string, unknown>} rec
+ * @returns {string}
+ */
+function inferCanonicalEventKind(rec) {
+  if (typeof rec.eventKind === "string" && rec.eventKind) {
+    return rec.eventKind;
+  }
+  const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
+  if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
+    return rec.kind;
+  }
+  const subjectObj =
+    rec.subject && typeof rec.subject === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.subject)
+      : null;
+  const subjectType = typeof subjectObj?.type === "string" ? subjectObj.type : "";
+  if (rowType === "update") {
+    const countsObj =
+      rec.counts && typeof rec.counts === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.counts)
+        : {};
+    if (typeof countsObj.pushes === "number") {
+      return "push";
+    }
+    if (typeof countsObj.commits === "number") {
+      return "commit";
+    }
+    if (typeof countsObj.comments === "number") {
+      return subjectType === "issue" ? "issue-comment" : "comment";
+    }
+    if (typeof countsObj.reviews === "number") {
+      return "approved";
+    }
+    if (subjectType === "pull-request") {
+      return "comment";
+    }
+    if (subjectType === "issue") {
+      return "issue-comment";
+    }
+    if (subjectType === "release") {
+      return "release";
+    }
+    if (subjectType === "commit") {
+      return "commit";
+    }
+    const firstKey = Object.keys(countsObj)[0];
+    if (firstKey) {
+      return firstKey;
+    }
+    return "commit";
+  }
+  if (typeof rec.kind === "string" && rec.kind) {
+    if (rec.kind === "pull") {
+      return "opened";
+    }
+    if (rec.kind === "issue") {
+      return "issue-opened";
+    }
+    if (rec.kind === "stack") {
+      return "stack-merged";
+    }
+    if (rec.kind === "branch") {
+      return "ref-moved";
+    }
+    return rec.kind;
+  }
+  return "commit";
+}
+
+/**
+ * Resolve a row's elevation tier (`1`, `2`, or `3`), honoring an explicit wire `tier` before
+ * falling back to the single-source `describeEventVerb` descriptor.
+ *
+ * @param {Record<string, unknown>} rec
+ * @returns {import("./pulse-digest-rows.js").EventVerbTier}
+ */
+function resolveRowTier(rec) {
+  if (rec.tier === 1 || rec.tier === 2 || rec.tier === 3) {
+    return rec.tier;
+  }
+  const detailObj =
+    rec.detail && typeof rec.detail === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.detail)
+      : null;
+  return describeEventVerb(inferCanonicalEventKind(rec), detailObj).tier;
+}
+
+/**
+ * True when a row carries explicit subsumption provenance (`subsumed_by` or
+ * `detail.parent_event`) indicating a higher-level parent event already represents it.
+ *
+ * @param {Record<string, unknown>} rec
+ * @returns {boolean}
+ */
+function isSubsumedRow(rec) {
+  if (rec.subsumed_by || rec.subsumedBy) {
+    return true;
+  }
+  const detailObj =
+    rec.detail && typeof rec.detail === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.detail)
+      : null;
+  return Boolean(detailObj?.parent_event);
+}
+
+/**
+ * Select up to `limit` (default `OVERVIEW_RECENT_ITEMS`, 4) high-signal events for
+ * Repository Overview's `Recent Activity` panel:
+ *
+ * 1. Exclude already-subsumed rows (`subsumed_by` / `detail.parent_event`) whenever
+ *    unsubsumed rows exist.
+ * 2. Prioritize Tier-1 workflow milestones (stacks landed/opened, releases, PR
+ *    lifecycle/reviews/comments, issues, comments) first, then standalone Tier-2 Git events
+ *    (direct commits, unsubsumed tags, pushes).
+ * 3. Suppress Tier-3 ref plumbing (`branch-created`, `branch-deleted`, `force-push`,
+ *    `ref-moved`, `file-modified`) whenever at least one Tier-1 or Tier-2 event exists;
+ *    fall back gracefully to Tier-3 rows only when nothing higher exists.
+ * 4. Preserve newest-first chronological order among the selected rows.
+ *
+ * Accepts either raw `/api/updates` rows (`EventRow` / `UpdateRow`) or mapped
+ * `RecentActivityRow` records.
+ *
+ * @template T
+ * @param {readonly T[]} rows
+ * @param {{limit?: number}} [options]
+ * @returns {T[]}
+ */
+export function selectOverviewEvents(rows, options = {}) {
+  const limit =
+    typeof options.limit === "number" && Number.isFinite(options.limit)
+      ? Math.max(0, Math.trunc(options.limit))
+      : OVERVIEW_RECENT_ITEMS;
+  if (!Array.isArray(rows) || rows.length === 0 || limit === 0) {
+    return [];
+  }
+
+  /** @type {Array<{row: T, rec: Record<string, unknown>, idx: number, epoch: number | null, tier: import("./pulse-digest-rows.js").EventVerbTier, subsumed: boolean}>} */
+  const entries = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row || typeof row !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (row));
+    const epoch =
+      typeof rec.updatedEpoch === "number" && Number.isFinite(rec.updatedEpoch)
+        ? Math.trunc(rec.updatedEpoch)
+        : parseUtcEpochSeconds(rec.updated_at ?? rec.updatedAt);
+    entries.push({
+      row,
+      rec,
+      idx: i,
+      epoch,
+      tier: resolveRowTier(rec),
+      subsumed: isSubsumedRow(rec),
+    });
+  }
+  if (entries.length === 0) {
+    return [];
+  }
+
+  const unsubsumed = entries.filter((entry) => !entry.subsumed);
+  const pool = unsubsumed.length > 0 ? unsubsumed : entries;
+
+  /** @type {(a: (typeof entries)[number], b: (typeof entries)[number]) => number} */
+  const byNewestFirst = (a, b) => {
+    const ea = a.epoch ?? -1;
+    const eb = b.epoch ?? -1;
+    if (eb !== ea) {
+      return eb - ea;
+    }
+    return a.idx - b.idx;
+  };
+
+  const ordered = [...pool].sort(byNewestFirst);
+  const tier1 = ordered.filter((entry) => entry.tier === 1);
+  const tier2 = ordered.filter((entry) => entry.tier === 2);
+  const tier3 = ordered.filter((entry) => entry.tier === 3);
+
+  /** @type {typeof entries} */
+  let picked;
+  if (tier1.length > 0 || tier2.length > 0) {
+    picked = tier1.slice(0, limit);
+    if (picked.length < limit) {
+      picked.push(...tier2.slice(0, limit - picked.length));
+    }
+  } else {
+    picked = tier3.slice(0, limit);
+  }
+
+  picked.sort(byNewestFirst);
+  return picked.map((entry) => entry.row);
+}
+
+/**
+ * Map and select up to `OVERVIEW_RECENT_ITEMS` high-signal rows from a cached `/api/updates`
+ * snapshot into verb-first Overview `RecentActivityRow` records so `Recent Activity` can paint
+ * immediately without waiting on `git-pulse` indexing to complete.
  *
  * @param {unknown} updatesSnapshot
  * @param {ReturnType<typeof parseGitHubIdentityLookup>} ghLookup
  * @param {(oid: string) => string} fmtCommit
+ * @param {(n: number) => string} [fmt]
  * @returns {RecentActivityRow[]}
  */
-function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
-  /** @type {RecentActivityRow[]} */
-  const updatesMapped = [];
+function mapUpdatesRowsToRecentActivity(
+  updatesSnapshot,
+  ghLookup,
+  fmtCommit,
+  fmt = fallbackFormatInteger,
+) {
   const rawUpdatesRows =
     updatesSnapshot &&
     typeof updatesSnapshot === "object" &&
     Array.isArray(/** @type {Record<string, unknown>} */ (updatesSnapshot).rows)
       ? /** @type {readonly unknown[]} */ (
           /** @type {Record<string, unknown>} */ (updatesSnapshot).rows
-        )
+        ).filter((item) => {
+          if (!item || typeof item !== "object") {
+            return false;
+          }
+          const r = /** @type {Record<string, unknown>} */ (item);
+          return (
+            (r.type === "event" || r.type === "update") && typeof r.id === "string" && r.id !== ""
+          );
+        })
       : [];
-  for (const raw of rawUpdatesRows) {
-    if (updatesMapped.length >= OVERVIEW_RECENT_ITEMS) {
-      break;
-    }
+  const selectedRaw = selectOverviewEvents(rawUpdatesRows, { limit: OVERVIEW_RECENT_ITEMS });
+  /** @type {RecentActivityRow[]} */
+  const updatesMapped = [];
+  for (const raw of selectedRaw) {
     if (!raw || typeof raw !== "object") {
       continue;
     }
     const rec = /** @type {Record<string, unknown>} */ (raw);
     const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
     const id = typeof rec.id === "string" && rec.id ? rec.id : "";
-    const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
-    if (!rowType || !id || !title) {
+    const rawTitle = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
+    if (!rowType || !id) {
       continue;
     }
     const subjectObj =
@@ -674,40 +917,41 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
         ? /** @type {Record<string, unknown>} */ (rec.subject)
         : null;
     const subjectType = typeof subjectObj?.type === "string" ? subjectObj.type : "";
-    let primaryKind = "commit";
-    if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
-      primaryKind = rec.kind;
-    } else if (rowType === "update") {
-      const countsObj =
-        rec.counts && typeof rec.counts === "object"
-          ? /** @type {Record<string, unknown>} */ (rec.counts)
-          : {};
-      if (typeof countsObj.pushes === "number" || typeof countsObj.commits === "number") {
-        primaryKind = typeof countsObj.pushes === "number" ? "push" : "commit";
-      } else if (typeof countsObj.comments === "number") {
-        primaryKind = subjectType === "issue" ? "issue-comment" : "comment";
-      } else if (typeof countsObj.reviews === "number") {
-        primaryKind = "approved";
-      } else if (subjectType === "pull-request") {
-        primaryKind = "comment";
-      } else if (subjectType === "issue") {
-        primaryKind = "issue-comment";
-      } else if (subjectType === "release") {
-        primaryKind = "release";
-      } else if (subjectType === "commit") {
-        primaryKind = "commit";
-      } else {
-        const firstKey = Object.keys(countsObj)[0];
-        if (firstKey) {
-          primaryKind = firstKey;
-        }
-      }
-    }
+    const detailObj =
+      rec.detail && typeof rec.detail === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.detail)
+        : null;
+    const countsObj =
+      rec.counts && typeof rec.counts === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.counts)
+        : {};
+    const primaryKind = inferCanonicalEventKind(rec);
+    const verbMeta = describeEventVerb(primaryKind, detailObj);
+    const verb = typeof rec.verb === "string" && rec.verb.trim() ? rec.verb.trim() : verbMeta.verb;
+    const verbLabel =
+      typeof rec.verb_label === "string" && rec.verb_label.trim()
+        ? rec.verb_label.trim()
+        : verbMeta.badge;
+    const rawVerbTone = typeof rec.verb_tone === "string" ? rec.verb_tone : "";
+    /** @type {import("./pulse-digest-rows.js").EventVerbTone} */
+    const verbTone =
+      rawVerbTone === "neutral" ||
+      rawVerbTone === "success" ||
+      rawVerbTone === "warning" ||
+      rawVerbTone === "danger" ||
+      rawVerbTone === "info" ||
+      rawVerbTone === "merged"
+        ? rawVerbTone
+        : verbMeta.tone;
+    const tier = rec.tier === 1 || rec.tier === 2 || rec.tier === 3 ? rec.tier : verbMeta.tier;
+
     /** @type {RecentActivityRow["kind"]} */
     let kind = "commit";
-    let icon = "gitCommitHorizontal";
-    if (
+    if (primaryKind === "stack-merged" || primaryKind === "stack-opened") {
+      kind = "stack";
+    } else if (
       primaryKind === "opened" ||
+      primaryKind === "ready-for-review" ||
       primaryKind === "merged" ||
       primaryKind === "closed" ||
       primaryKind === "approved" ||
@@ -715,17 +959,14 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
       primaryKind === "comment"
     ) {
       kind = "pull";
-      icon = "pull";
     } else if (
       primaryKind === "issue-opened" ||
       primaryKind === "issue-closed" ||
       primaryKind === "issue-comment"
     ) {
       kind = "issue";
-      icon = "issue";
     } else if (primaryKind === "release") {
       kind = "release";
-      icon = "tag";
     } else if (
       primaryKind === "branch-created" ||
       primaryKind === "branch-deleted" ||
@@ -734,30 +975,145 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
       primaryKind === "tag-created"
     ) {
       kind = "branch";
-      icon = primaryKind === "tag-created" ? "tag" : "gitBranch";
     }
-    const detailObj =
-      rec.detail && typeof rec.detail === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.detail)
-        : null;
+
+    /** @type {string | null} */
+    let entityRef = null;
     /** @type {PulseRefPill | null} */
     let refPill = null;
-    if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
-      refPill = buildPulseRefPill(detailObj.tag_name, "tag");
-    } else if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
-      refPill = buildPulseRefPill(detailObj.branch, "local");
-    } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
-      refPill = buildPulseRefPill(subjectObj.id, "local");
+    /** @type {"lead" | "trail" | null} */
+    let refPlacement = null;
+    let rowTitle = rawTitle;
+
+    if (kind === "stack") {
+      const snum = positiveInt(detailObj?.stack_number ?? subjectObj?.id);
+      if (snum !== null) {
+        entityRef = `Stack #${fmt(snum)}`;
+        const prefixRe = new RegExp(`^Stack\\s+#${snum}(?:\\s*[:·-]\\s*)?`, "i");
+        const stripped = rawTitle.replace(prefixRe, "").trim();
+        const prCount = positiveInt(detailObj?.pr_count);
+        rowTitle =
+          stripped || (prCount !== null ? `${fmt(prCount)} ${prCount === 1 ? "PR" : "PRs"}` : "");
+      }
+      if (typeof detailObj?.base_ref === "string" && detailObj.base_ref.trim()) {
+        refPill = buildPulseRefPill(detailObj.base_ref, "local");
+        refPlacement = refPill ? "trail" : null;
+      }
+    } else if (kind === "pull" || kind === "issue") {
+      const num = positiveInt(
+        detailObj?.number ??
+          (subjectType === "pull-request" || subjectType === "issue" ? subjectObj?.id : null),
+      );
+      if (num !== null) {
+        entityRef = `#${fmt(num)}`;
+      }
+    } else if (kind === "release") {
+      if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
+        refPill = buildPulseRefPill(detailObj.tag_name, "tag");
+        refPlacement = refPill ? "lead" : null;
+        if (refPill && rowTitle === refPill.label) {
+          rowTitle = "";
+        }
+      }
+    } else if (kind === "branch") {
+      if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
+        refPill = buildPulseRefPill(detailObj.tag_name, "tag");
+      } else if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
+        refPill = buildPulseRefPill(detailObj.branch, "local");
+      } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
+        refPill = buildPulseRefPill(
+          subjectObj.id,
+          subjectObj.id.startsWith("refs/tags/") ? "tag" : "local",
+        );
+      }
+      if (refPill) {
+        refPlacement = "lead";
+        if (
+          rowTitle === refPill.label ||
+          rowTitle === refPill.name ||
+          rowTitle === subjectObj?.id
+        ) {
+          rowTitle = "";
+        }
+      }
+    } else {
+      // Commits and branch pushes (Tier 2).
+      if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
+        refPill = buildPulseRefPill(detailObj.branch, "local");
+      } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
+        refPill = buildPulseRefPill(subjectObj.id, "local");
+      }
+      if (refPill) {
+        const matchesRef =
+          rowTitle === refPill.label || rowTitle === refPill.name || rowTitle === subjectObj?.id;
+        refPlacement = matchesRef ? "lead" : "trail";
+        if (matchesRef) {
+          const pushCount = rowType === "update" ? positiveInt(countsObj.pushes) : null;
+          rowTitle = pushCount !== null && pushCount > 1 ? `${fmt(pushCount)} pushes` : "";
+        }
+      }
+      const ctxPr = positiveInt(detailObj?.pull_number);
+      if (ctxPr !== null) {
+        entityRef = `#${fmt(ctxPr)}`;
+      }
     }
+
     const fullCommitOid =
       subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()
         ? subjectObj.id.trim()
-        : typeof detailObj?.sha === "string" && detailObj.sha.trim()
-          ? detailObj.sha.trim()
-          : null;
-    const commitSha = fullCommitOid ? fmtCommit(fullCommitOid) : null;
-    const relHref = safeRelativeHref(rec.href);
+        : typeof detailObj?.oid === "string" && detailObj.oid.trim()
+          ? detailObj.oid.trim()
+          : typeof detailObj?.sha === "string" && detailObj.sha.trim()
+            ? detailObj.sha.trim()
+            : typeof detailObj?.commit === "string" && detailObj.commit.trim()
+              ? detailObj.commit.trim()
+              : typeof detailObj?.after === "string" &&
+                  FULL_HEX_OID_RE.test(detailObj.after) &&
+                  !ZERO_OID_RE.test(detailObj.after)
+                ? detailObj.after.trim()
+                : primaryKind === "branch-deleted" &&
+                    typeof detailObj?.before === "string" &&
+                    FULL_HEX_OID_RE.test(detailObj.before) &&
+                    !ZERO_OID_RE.test(detailObj.before)
+                  ? detailObj.before.trim()
+                  : null;
+    // Compact Overview rows show short SHAs for commits/tags/branches via the single-source
+    // `shortCommit` formatter; PRs, issues, stacks, and releases already lead with `#N`,
+    // `Stack #N`, or tag chips.
+    const commitSha =
+      (kind === "commit" || kind === "branch") && fullCommitOid ? fmtCommit(fullCommitOid) : null;
+    if (!rowTitle && !entityRef && !refPill && !commitSha) {
+      rowTitle = verbLabel;
+    }
+
+    const rawRelHref = safeRelativeHref(rec.href);
+    const relHref =
+      kind === "release" && rawRelHref === "/view/" ? "/view/#pulse-releases" : rawRelHref;
     const extHref = relHref ? null : safeHttpUrl(rec.href);
+
+    const commentCount = nonNegativeInt(
+      detailObj?.comments_count ??
+        rec.comment_count ??
+        (rowType === "update" ? countsObj.comments : null),
+    );
+    /** @type {string | null} */
+    let conversationHref = null;
+    if (
+      commentCount > 0 &&
+      relHref &&
+      (subjectType === "pull-request" || subjectType === "issue")
+    ) {
+      const baseHref = relHref.split("#")[0];
+      if (baseHref.startsWith("/pull/") || baseHref.startsWith("/issue/")) {
+        conversationHref = `${baseHref}#conversation`;
+      }
+    }
+
+    const associatedCount = Math.max(
+      Array.isArray(rec.associated) ? rec.associated.length : 0,
+      nonNegativeInt(rec.associated_count),
+    );
+
     const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
       commitOid: fullCommitOid,
     });
@@ -766,11 +1122,21 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
       Object.freeze({
         id: `${rowType}:${id}`,
         kind,
-        icon,
-        title,
+        eventKind: primaryKind,
+        tier,
+        icon: verbMeta.icon,
+        verb,
+        verbLabel,
+        verbTone,
+        entityRef,
+        title: rowTitle,
         subtitle: null,
         refPill,
+        refPlacement,
         commitSha,
+        commentCount,
+        conversationHref,
+        associatedCount,
         actorName: normalizedActor.name,
         actorLogin: normalizedActor.login,
         avatarUrl: normalizedActor.avatarUrl,
@@ -1058,6 +1424,7 @@ export function describeRepoPulse(
       options.updatesSnapshot,
       ghLookup,
       fmtCommit,
+      fmt,
     );
     return Object.freeze({
       state: "loading",
@@ -1538,6 +1905,7 @@ export function describeRepoPulse(
     options.updatesSnapshot,
     ghLookup,
     fmtCommit,
+    fmt,
   );
 
   /** @type {RecentActivityRow[]} */
@@ -1547,17 +1915,29 @@ export function describeRepoPulse(
 
   if (updatesMapped.length === 0 && latestCommit) {
     seenActivityKeys.add(`commit:${latestCommit.id}`);
+    const commitVerb = describeEventVerb("commit");
+    const defaultPill = defaultBranch ? buildPulseRefPill(defaultBranch, "local") : null;
     activityCandidates.push(
       Object.freeze({
         id: `commit:${latestCommit.id}`,
         kind: "commit",
-        icon: "gitCommitHorizontal",
+        eventKind: "commit",
+        tier: commitVerb.tier,
+        icon: commitVerb.icon,
+        verb: commitVerb.verb,
+        verbLabel: commitVerb.badge,
+        verbTone: commitVerb.tone,
+        entityRef: null,
         title: latestCommit.title,
         subtitle: defaultBranch
           ? `${defaultBranch} · ${latestCommit.shortId}`
           : latestCommit.shortId,
-        refPill: defaultBranch ? buildPulseRefPill(defaultBranch, "local") : null,
+        refPill: defaultPill,
+        refPlacement: defaultPill ? "trail" : null,
         commitSha: latestCommit.shortId,
+        commentCount: 0,
+        conversationHref: null,
+        associatedCount: 0,
         actorName: latestCommit.actorName,
         actorLogin: latestCommit.actorLogin,
         avatarUrl: latestCommit.avatarUrl,
@@ -1589,15 +1969,36 @@ export function describeRepoPulse(
     seenActivityKeys.add(key);
     const normalizedPullActor = normalizeActorWithLookup(rec.actor, ghLookup);
     const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    const rawState = typeof rec.state === "string" ? rec.state.toLowerCase() : "";
+    const pullEventKind =
+      rawState === "merged" ? "merged" : rawState === "closed" ? "closed" : "opened";
+    const pullVerb = describeEventVerb(pullEventKind, {
+      draft: rawState === "draft" || rec.draft === true,
+    });
+    const pullNum = positiveInt(rec.number ?? id);
+    const pullCommentCount = nonNegativeInt(rec.comments_count ?? rec.comment_count);
     activityCandidates.push(
       Object.freeze({
         id: key,
         kind: "pull",
-        icon: "pull",
+        eventKind: pullEventKind,
+        tier: pullVerb.tier,
+        icon: pullVerb.icon,
+        verb: pullVerb.verb,
+        verbLabel: pullVerb.badge,
+        verbTone: pullVerb.tone,
+        entityRef: pullNum !== null ? `#${fmt(pullNum)}` : `#${id}`,
         title,
         subtitle: `#${id}`,
         refPill: null,
+        refPlacement: null,
         commitSha: null,
+        commentCount: pullCommentCount,
+        conversationHref:
+          pullCommentCount > 0 && href.startsWith("/pull/")
+            ? `${href.split("#")[0]}#conversation`
+            : null,
+        associatedCount: 0,
         actorName: normalizedPullActor.name,
         actorLogin: normalizedPullActor.login,
         avatarUrl: normalizedPullActor.avatarUrl,
@@ -1613,18 +2014,29 @@ export function describeRepoPulse(
     const key = `release:${latestRelease.tagName}`;
     if (!seenActivityKeys.has(key)) {
       seenActivityKeys.add(key);
+      const releaseVerb = describeEventVerb("release", {
+        is_prerelease: latestRelease.isPrerelease,
+      });
+      const releasePill = buildPulseRefPill(latestRelease.tagName, "tag");
       activityCandidates.push(
         Object.freeze({
           id: key,
           kind: "release",
-          icon: "tag",
-          title:
-            latestRelease.title !== latestRelease.tagName
-              ? `${latestRelease.tagName} — ${latestRelease.title}`
-              : `Release ${latestRelease.tagName}`,
+          eventKind: "release",
+          tier: releaseVerb.tier,
+          icon: releaseVerb.icon,
+          verb: releaseVerb.verb,
+          verbLabel: releaseVerb.badge,
+          verbTone: releaseVerb.tone,
+          entityRef: null,
+          title: latestRelease.title !== latestRelease.tagName ? latestRelease.title : "",
           subtitle: latestRelease.isPrerelease ? "Pre-release" : "Release",
-          refPill: buildPulseRefPill(latestRelease.tagName, "tag"),
+          refPill: releasePill,
+          refPlacement: releasePill ? "lead" : null,
           commitSha: null,
+          commentCount: 0,
+          conversationHref: null,
+          associatedCount: 0,
           actorName: null,
           actorLogin: null,
           avatarUrl: null,
@@ -1658,15 +2070,27 @@ export function describeRepoPulse(
     }
     seenActivityKeys.add(key);
     const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    const branchVerb = describeEventVerb("ref-moved");
+    const branchPill = buildPulseRefPill(name, "local");
     activityCandidates.push(
       Object.freeze({
         id: key,
         kind: "branch",
-        icon: "gitBranch",
-        title: `Branch ${name}`,
+        eventKind: "ref-moved",
+        tier: branchVerb.tier,
+        icon: branchVerb.icon,
+        verb: branchVerb.verb,
+        verbLabel: branchVerb.badge,
+        verbTone: branchVerb.tone,
+        entityRef: null,
+        title: "",
         subtitle: fmtCommit(oid),
-        refPill: buildPulseRefPill(name, "local"),
+        refPill: branchPill,
+        refPlacement: branchPill ? "lead" : null,
         commitSha: fmtCommit(oid),
+        commentCount: 0,
+        conversationHref: null,
+        associatedCount: 0,
         actorName: null,
         actorLogin: null,
         avatarUrl: null,
@@ -1678,18 +2102,10 @@ export function describeRepoPulse(
     );
   }
 
-  activityCandidates.sort((a, b) => {
-    const ea = a.updatedEpoch ?? -1;
-    const eb = b.updatedEpoch ?? -1;
-    if (eb !== ea) {
-      return eb - ea;
-    }
-    return a.id.localeCompare(b.id);
-  });
   const recentRows =
     updatesMapped.length > 0
       ? Object.freeze(updatesMapped.slice(0, OVERVIEW_RECENT_ITEMS))
-      : Object.freeze(activityCandidates.slice(0, OVERVIEW_RECENT_ITEMS));
+      : Object.freeze(selectOverviewEvents(activityCandidates, { limit: OVERVIEW_RECENT_ITEMS }));
 
   const rawPulseBranches = Array.isArray(pulse.active_branches) ? pulse.active_branches : [];
   /** @type {ActiveBranchSummary[]} */

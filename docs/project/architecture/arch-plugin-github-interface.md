@@ -1124,6 +1124,15 @@ Requests present one coherent vocabulary at every density
   `/pull/<n>` mount compact `[💬 N]` via
   `createCommentTallyElement(..., { density: "sticky" })` in `.github-sticky-subtitle`
   (hidden when `N === 0`).
+- **Activity and Overview event rows (`activity-view.js` and `pulse-digest-rows.js`).**
+  Issue and pull request rows on the `Activity` (`Y`) tab and Repository Overview’s
+  `Recent Activity` panel consume `detail.comments_count` / `comment_count` (and clumped
+  `IssueCommentEvent` / `PullRequestReviewCommentEvent` / non-empty
+  `PullRequestReviewEvent` comment counts) using the same `messageSquare` glyph and
+  zero-hidden compact `[💬 N]` cue linking straight to `#conversation` (while landed
+  stack rows link directly to `/stack/<n>`), keeping formal review verdicts (`Approved`,
+  `Changes requested`) as distinct Tier-1 event verbs rather than inflating comment
+  counts with empty wrapper reviews.
 
 ### Authors Follow Pull Requests
 

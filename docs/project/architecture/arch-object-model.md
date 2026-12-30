@@ -150,11 +150,14 @@ null for never. The GitHub sources answer when an envelope’s hold lifts
 - **Object list host (`static/object-list.js`):** an on-demand ES module (`object-list`
   bundle in `server.py`) exporting `createVariableWindow`, `createListModel`,
   `describeHeaderFallback`, `paintHeaderFallback`, and `mountList`. It provides
-  variable-height virtual windowing, keyed DOM row reuse across refreshes and facet
-  arrivals, single roving `tabindex` keyboard navigation
-  (`ArrowUp`/`ArrowDown`/`J`/`K`/`Home`/`End`/`Enter`), optional collapsible group rows,
-  anchor-preserving scroll updates, and clean disposal
-  (`tests/dom/object-list-session.js`, `cli-ui-object-list.tryscript.md`,
+  variable-height virtual windowing with `ResizeObserver` and explicit `remeasure()`
+  hooks for dynamically expanding disclosures, keyed DOM row reuse across refreshes and
+  facet arrivals, single roving `tabindex` keyboard navigation
+  (`ArrowUp`/`ArrowDown`/`J`/`K`/`Home`/`End`/`Enter`, plus `ArrowRight`/`ArrowLeft` on
+  expandable rows), labeled non-nested disclosure controls (such as
+  `Associated events (N)`), virtualized inline divider rows (such as source-horizon
+  markers), optional collapsible group rows, anchor-preserving scroll updates, and clean
+  disposal (`tests/dom/object-list-session.js`, `cli-ui-object-list.tryscript.md`,
   `tests/test_object_list_session.py`).
 
 ## First End-to-End Consumer: GitHub Pull Requests
@@ -188,6 +191,60 @@ SQLite catalog schema (`CATALOG_SCHEMA` in `builtin_plugins/github/pull_catalog.
   `CATALOG_SCHEMA = 9` (`issues`, `issues_fts`, `issue_checkpoint`, `issue_ops`),
   sharing `github-list-chrome.js` with `/pulls`
   (`tests/dom/github-issues-page-session.js`, `cli-ui-github-issues-page.tryscript.md`).
+
+## Unified Activity Events Model (`/api/updates`)
+
+The unified repository activity composer (`src/metabrowser/updates/`) projects local Git
+history (`commits`, `refs`) and lazily discovered provider sources (`pull-requests`,
+`issues`, `github-activity`) into canonical `EventRow` (`Event/v1`) and `UpdateRow`
+(`Update/v1`) records using the shared `ObjectHeader` and five-key collection envelope
+conventions:
+
+- **Single-source verb taxonomy and tiers (`updates/verbs.py`, `updates/models.py`):**
+  `CANONICAL_UPDATE_KINDS` and `describe_event_verb` assign every event kind (refined by
+  structured `detail` fields such as `draft`, `action`, `is_prerelease`, `state_reason`,
+  and `is_merge`) its past-tense inline `verb`, compact badge label, semantic tone, and
+  elevation `tier` (`1` workflow milestone, `2` standalone Git change, `3` low-level ref
+  or file lifecycle). Titles hold the clean subject alone.
+- **Deterministic R1–R6 subsumption (`updates/subsumption.py`):** Runs in strict
+  precedence order before clumping (`updates/clump.py`) and attaches subsumed
+  lower-level events under their parent `EventRow`’s `associated` list
+  (`associated_count`, inline `associated` bounded by `UPDATES_INLINE_ASSOCIATED_MAX` in
+  `settings.py`, and `associated_truncated`) rather than discarding them:
+  - **R1:** Non-draft `release` subsumes its matching `tag-created` ref event.
+  - **R2:** Pull request `merged` subsumes its paired merge `commit` (4-tier merge
+    pairing), duplicate `/activity` merge row, and post-merge head `branch-deleted`.
+  - **R3:** Pull request `opened` subsumes its pre-open head `branch-created` and
+    initial `push`.
+  - **R4:** Unmerged pull request `closed` subsumes its post-close head
+    `branch-deleted`.
+  - **R5:** Open-PR `push` and `force-push` events gain `detail.pull_number` and
+    `detail.pull_title` context (attaching immediate open/merge force-pushes to the PR).
+  - **R6:** Multi-PR `NativeStack` merges and opens synthesize Tier-1 `stack-merged` and
+    `stack-opened` rows subsuming their member pull requests and transitive commit/ref
+    plumbing; single-PR stack activity annotates `detail.stack_number`,
+    `detail.stack_position`, and `detail.stack_size`.
+- **Grouped vs. raw inspection and counts (`grouped=1|0`):** `grouped=1` (the default)
+  returns unsubsumed top-level events and lifts subsumption automatically when `kinds`
+  selects exclusively lower-level kinds; `grouped=0` returns the flat unsubsumed stream
+  with `detail.parent_event` (`subsumed_by` provenance) on every event that would be
+  subsumed under `grouped=1`. `UpdatesResponse` publishes both `counts_by_kind` and
+  `raw_counts_by_kind` alongside per-source `SourceCoverage` horizons (`covers_since`)
+  so filter badges match what clicking a chip displays and feeds can mark source
+  horizons inline.
+- **Snapshot-anchored `v2` multi-span pagination and item resolution
+  (`updates/clump.py`, `updates/composer.py`, `updates/routes.py`,
+  `static/plugin-sdk-views.js`):** `UpdatesResponse.anchored_now` records the exact
+  quantized UTC epoch used for page 1; the browser `"updates"` projection pins
+  `now=<anchored_now>` on subsequent `after` fetches so crossing a UTC minute boundary
+  never triggers spurious `409 updates_stale` resets, and surfaces
+  `stale_update_available` non-disruptively when real repository state changes while
+  scrolled down. Versioned `v2` keyset cursors carry an optional `span_before_s`
+  continuation boundary so `CommitsUpdateSource` continues cleanly past
+  `UPDATES_COMMITS_CAP` in bounded slices.
+  `GET /api/updates/item` resolves both `type=update` (`member_summaries`) and
+  `type=event` (full un-truncated `associated_events`), narrowing default lookups by the
+  timestamp embedded in `id`.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -62,13 +62,13 @@ _PHASE_BUDGETS_S: dict[str, float] = {
     "closed": 15.0,
 }
 _NODE_START_EXIT_S = 10.0
-# Three navigations, four interactive phases, one chrome launch, three waits, one close.
+# Three navigations, five interactive phases, one chrome launch, three waits, one close.
 _MEASUREMENT_BUDGET_S = (
     _PHASE_BUDGETS_S["chrome"]
     + _PHASE_BUDGETS_S["nav"] * 3
     + _PHASE_BUDGETS_S["github_before_standing"]
     + _PHASE_BUDGETS_S["github_after_standing"]
-    + _PHASE_BUDGETS_S["interact"] * 4
+    + _PHASE_BUDGETS_S["interact"] * 5
     + _PHASE_BUDGETS_S["local_git_ready"]
     + _PHASE_BUDGETS_S["plain_folder_ready"]
     + _PHASE_BUDGETS_S["closed"]
@@ -464,6 +464,15 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
     assert payload["persistedCollapse"]["ok"] is True
     assert payload["avatarPreserved"]["preserved"] is True
     assert payload["avatarPreserved"]["complete"] is True
+    assert payload["recentActivityHighlights"] == {
+        "badges": ["Stack landed", "Merged", "Opened", "Released"],
+        "mergedCheckmark": True,
+        "commentShownFor42": True,
+        "commentHiddenFor43": True,
+        "avatarPreserved": True,
+        "lightDarkBadgeBgDistinct": True,
+        "narrowMaxOverflowPx": 0,
+    }
     assert payload["themes"]["light"]["bg"] != payload["themes"]["dark"]["bg"]
     assert payload["localCheck"]["hasStanding"] is False
     assert payload["plainCheck"]["hasStanding"] is False
