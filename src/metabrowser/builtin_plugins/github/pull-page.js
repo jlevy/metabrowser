@@ -74,6 +74,13 @@ import {
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import {
+  createCommentTallyElement,
+  createDetailCommentAnchor,
+  pullCommentBreakdown,
+  pullCommentsCount,
+  scrollToConversationTarget,
+} from "./entity-presentation.js";
+import {
   actionText,
   actorSentence,
   agesLine,
@@ -851,6 +858,8 @@ const TRUNCATED = Object.freeze({
  *   },
  *   timeline: TimelineItem[],
  *   reviewComments: ReviewCommentItem[],
+ *   commentsCount: number,
+ *   commentBreakdown: import("./entity-presentation.js").CommentBreakdown | null,
  *   checks: {headline: string, counts: Record<string, number>, items: CheckItem[],
  *     listing?: true} | null,
  *   checkNotes: string[],
@@ -1922,7 +1931,7 @@ function describeCore(pull, known = new Map()) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null, listedComments?: number | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -1948,6 +1957,8 @@ export function describePull(envelope, page) {
     pull: null,
     timeline: [],
     reviewComments: [],
+    commentsCount: 0,
+    commentBreakdown: null,
     checks: null,
     checkNotes: [],
     readiness: null,
@@ -2034,6 +2045,8 @@ export function describePull(envelope, page) {
       knownLabels(envelope.repository_labels),
     );
     model.corePreview = true;
+    model.commentBreakdown = null;
+    model.commentsCount = pullCommentsCount(null, page.listedComments ?? null);
     model.textRevision = textRevision(envelope);
     model.head = text(preview.pull?.head?.sha) || null;
     model.baseRef = text(preview.pull?.base?.ref) || null;
@@ -2135,6 +2148,8 @@ export function describePull(envelope, page) {
   );
   model.timeline = timeline(record);
   model.reviewComments = reviewComments(record);
+  model.commentBreakdown = pullCommentBreakdown(record);
+  model.commentsCount = pullCommentsCount(record, page.listedComments ?? null);
   const head = text(pull.head?.sha);
   // The checks and the verdict are the status's, beside the record: a check that finishes
   // changes them and leaves the record, and the conversation drawn from it, alone. The
@@ -2581,6 +2596,7 @@ export function renderedTextsHeld() {
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
+ *   listedComments?(number: number): number | null,
  *   noteRecord?(source: string, pull: Record<string, any>): void,
  *   heardStatus?(source: string, number: number, observedAt: string): void,
  *   refreshDetailChanged?(): void,
@@ -3021,6 +3037,7 @@ export function createPullController(deps, options) {
       checkoutPin: options.checkoutPin === true,
       sourceRoutes: options.sourceRoutes === true,
       listed: deps.listed?.(envelope?.source ?? null, options.number) ?? null,
+      listedComments: deps.listedComments?.(options.number) ?? null,
     };
   }
 
@@ -5741,6 +5758,9 @@ export function mountPullPage(container, ctx, mb) {
   let latestEnvelope = null;
   /** @type {ReturnType<typeof stickyHeaderBar> | null} */
   let sticky = null;
+  let stickyKey = "";
+  let pendingConversationScroll = false;
+  let inSetTab = false;
   /** @type {number | null} */
   let knownFilesCount = null;
   /** @type {PullModel | null} */
@@ -7251,6 +7271,8 @@ export function mountPullPage(container, ctx, mb) {
         highlightShownChange(title);
       }
       const root = mb.navigation.href({ path: "" });
+      const convTab = routeForTab("", pull.text);
+      const convHref = `/pull/${pull.number}${convTab ? `/${convTab}` : ""}#conversation`;
       // The row's ages are told again below when it is kept; which of them it shows is
       // among its inputs.
       const opened = headerPart(
@@ -7262,11 +7284,22 @@ export function mountPullPage(container, ctx, mb) {
           pull.closedLabel,
           repeatsOpened,
           repeatsClosed,
+          model.commentsCount,
+          model.commentBreakdown,
+          convHref,
           model.browse,
           root,
         ],
         () => {
           const browse = model.browse === null ? null : browseControl(model.browse);
+          const commentLink = createDetailCommentAnchor(model.commentsCount, {
+            doc: document,
+            mb,
+            href: convHref,
+            breakdown: model.commentBreakdown,
+            onActivate: jumpToConversation,
+            signal: listening.signal,
+          });
           // The ages give way first, cut short at their end, and the links after them stay
           // whole: cut at the row's end, the row lost Browse code before any age (B4 of
           // review B on #506).
@@ -7279,7 +7312,7 @@ export function mountPullPage(container, ctx, mb) {
                 ? []
                 : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
             ],
-            browse === null ? [] : [" · ", browse],
+            [" · ", commentLink, ...(browse === null ? [] : [" · ", browse])],
           );
           return { row, browse };
         },
@@ -7550,33 +7583,46 @@ export function mountPullPage(container, ctx, mb) {
     followCounterpart();
     if (model.pull !== null) {
       const pull = model.pull;
-      const subtitle = pull.head && pull.base ? `${pull.head} → ${pull.base}` : null;
-      if (sticky === null) {
-        sticky = stickyHeaderBar({
-          headerEl: header,
-          paneEl: pane,
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-          signal: listening.signal,
+      const nextStickyKey = JSON.stringify([
+        pull.state,
+        pull.title,
+        pull.number,
+        model.commentsCount,
+        model.commentBreakdown,
+      ]);
+      if (sticky === null || nextStickyKey !== stickyKey) {
+        stickyKey = nextStickyKey;
+        const stickyTally = createCommentTallyElement(model.commentsCount, {
+          doc: document,
+          mb,
+          density: "sticky",
+          breakdown: model.commentBreakdown,
         });
-        stickySlot.replaceChildren(sticky.element);
-      } else {
-        sticky.update({
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-        });
+        if (sticky === null) {
+          sticky = stickyHeaderBar({
+            headerEl: header,
+            paneEl: pane,
+            stateIcon: pullStateIcon(pull.state, { named: false }),
+            titleNodes: mb.titleNodes(pull.title),
+            number: pull.number,
+            subtitle: stickyTally,
+            signal: listening.signal,
+          });
+          stickySlot.replaceChildren(sticky.element);
+        } else {
+          sticky.update({
+            stateIcon: pullStateIcon(pull.state, { named: false }),
+            titleNodes: mb.titleNodes(pull.title),
+            number: pull.number,
+            subtitle: stickyTally,
+          });
+        }
       }
     }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
-      const convCount = model.corePreview
-        ? null
-        : model.timeline.length + model.reviewComments.length;
+      const convCount = model.corePreview ? null : model.commentsCount;
       const checksCount = model.checks ? model.checks.items.length : null;
       const tabCounts = /** @type {Record<string, number | null>} */ ({
         "": convCount && convCount > 0 ? convCount : null,
@@ -10313,6 +10359,35 @@ export function mountPullPage(container, ctx, mb) {
       body.classList.add("github-pull-body-holding");
     }
     markdownRevision = model.textRevision;
+    if (pendingConversationScroll && !inSetTab && model.tab === "" && model.pull !== null) {
+      pendingConversationScroll = false;
+      scrollToConversation();
+    }
+  }
+
+  function scrollToConversation() {
+    const firstComment =
+      body.querySelector(
+        '[id^="issuecomment-"], [id^="pullrequestreview-"], [id^="discussion_r"]',
+      ) ??
+      body.querySelectorAll(".github-pull-card")[1] ??
+      body.firstElementChild ??
+      body;
+    scrollToConversationTarget(firstComment);
+  }
+
+  function jumpToConversation() {
+    if (shown?.tab === "") {
+      scrollToConversation();
+      return;
+    }
+    const targetTab = routeForTab("", shown?.pull?.text ?? null);
+    pendingConversationScroll = true;
+    if (typeof ctx.open === "function") {
+      void open({ number, tab: targetTab });
+    } else {
+      controller.setTab(targetTab);
+    }
   }
 
   /**
@@ -11064,6 +11139,10 @@ export function mountPullPage(container, ctx, mb) {
       navigate: (href) => window.location.assign(href),
       renderMarkdown,
       listed: listedState,
+      listedComments(pullNumber) {
+        const stored = mb.objects?.get?.({ type: "pull-request", id: String(pullNumber) });
+        return stored && typeof stored.comments_count === "number" ? stored.comments_count : null;
+      },
       noteRecord,
       heardStatus: documentReadiness.heard,
       refreshDetailChanged() {
@@ -11324,16 +11403,31 @@ export function mountPullPage(container, ctx, mb) {
         wantedCommit = "";
       }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
-      controller.setTab(next);
+      if (shownTabFor(next, shown?.pull?.text ?? null) !== "") {
+        pendingConversationScroll = false;
+      }
+      inSetTab = true;
+      try {
+        controller.setTab(next);
+      } finally {
+        inSetTab = false;
+      }
       if (clearedCommit) {
         bodyKey = "";
         commitsMount.view?.showCommit("");
       }
-      if (changed || clearedCommit) {
+      const consumeConversationScroll =
+        pendingConversationScroll && shown?.tab === "" && shown?.pull !== null;
+      if (consumeConversationScroll) {
+        pendingConversationScroll = false;
+      }
+      if ((changed || clearedCommit) && !consumeConversationScroll) {
         place?.keeper.land();
       }
       rememberLanded();
-      if (shown?.tab === "" && window.location.hash) {
+      if (consumeConversationScroll) {
+        scrollToConversation();
+      } else if (shown?.tab === "" && window.location.hash) {
         scrollToCommentFragment(body, mb, listening.signal);
       }
     },

@@ -381,8 +381,19 @@
   text-overflow: ellipsis;
 }
 .github-pull-quiet > .github-pull-ages-links {
+  display: inline-flex;
   flex: none;
+  align-items: center;
   white-space: pre;
+}
+.github-pull-header a.github-comment-count-link {
+  color: var(--muted);
+  text-decoration: none;
+}
+.github-pull-header a.github-comment-count-link:hover,
+.github-pull-header a.github-comment-count-link:focus-visible {
+  color: var(--link);
+  text-decoration: underline;
 }
 /* The header's links, but not the View on GitHub button after the title, a chip that takes
    a chip's ink, hover, and focus ring; `:where` keeps the exclusion from adding to the
@@ -2239,6 +2250,11 @@
   visibility: hidden;
   white-space: nowrap;
 }
+.github-pulls-comments {
+  gap: 3px;
+  margin-inline-start: 6px;
+  vertical-align: baseline;
+}
 
 .github-pull-guided-review [hidden] {
   display: none;
@@ -3122,6 +3138,12 @@
   padding-inline-start: var(--github-pull-row-text-column);
   color: var(--muted);
 }
+.github-issues-row-author {
+  --actor-avatar-size: var(--github-pull-row-avatar-size);
+  flex: none;
+  align-items: center;
+  gap: 0;
+}
 .github-issues-row-age {
   margin-left: auto;
 }
@@ -3505,9 +3527,15 @@
 }
 
 .github-sticky-subtitle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   margin-left: auto;
   color: var(--muted);
   white-space: nowrap;
+}
+.github-sticky-subtitle[hidden] {
+  display: none;
 }
 
 .github-section-count {

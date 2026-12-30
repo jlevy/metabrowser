@@ -56,6 +56,7 @@ export const PULLS_RUN = /** @type {MemberRowLayout} */ (
 
 /** @typedef {{
  *   link: HTMLElement,
+ *   copy: HTMLElement,
  *   title: HTMLElement,
  *   place: HTMLElement,
  *   end: HTMLElement,
@@ -126,6 +127,7 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
   const shown = {};
   return {
     link,
+    copy,
     title,
     place,
     end,

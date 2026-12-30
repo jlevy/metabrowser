@@ -49,7 +49,9 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # The author is the shell's identity, its avatar in a box of its own (mb-nunw).
                 # The author's row's lead holds the sentence and the freshness note, its dot,
                 # slot, and sizer (mb-ne91); the row of ages its ages, a span of their own so
-                # they give way before Browse code's span, which this record has none of (B4 of
+                # they give way before the trailing links span (`github-pull-ages-links`,
+                # which holds the conversation comment anchor's link, icon wrapper, SVG, and
+                # numeral span, +4 nodes, mb-3561; Browse code is absent on this record, B4 of
                 # review B on #506). The View on GitHub button's corner is an empty span here:
                 # the SDK draws the button (mb-4wqh), and this page has none to draw it with.
                 # The size line's row, its placeholder, and the placeholder's block are three
@@ -59,7 +61,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # chip's glyph box and its drawing, and the glyph alone for a narrow row and
                 # its drawing. Both state and readiness badges size naturally to their label
                 # with no hidden sizers (mb-r0vi).
-                "built": 58,
+                "built": 62,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 7},
                 "shown": 8,
@@ -141,8 +143,9 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                     "action",
                     "opened row",
                 ],
-                # The row of ages is its ages, a span of their own (B4 of review B on #506).
-                "built": 17,
+                # The row of ages is its ages plus the trailing links span holding the
+                # 4-node conversation comment anchor (B4 of review B on #506, mb-3561).
+                "built": 21,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
                 "shown": 8,

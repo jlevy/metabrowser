@@ -1030,7 +1030,8 @@ export function renderSuggestionPreview(suggestedText, originalTailLine = null) 
 
 /**
  * Scroll smoothly to and briefly highlight a comment anchor if `window.location.hash`
- * matches `#issuecomment-<id>`, `#pullrequestreview-<id>`, or `#discussion_r<id>`.
+ * matches `#conversation`, `#issuecomment-<id>`, `#pullrequestreview-<id>`, or
+ * `#discussion_r<id>`.
  *
  * @param {HTMLElement} root
  * @param {MetabrowserPublicSdk} mb
@@ -1039,6 +1040,19 @@ export function renderSuggestionPreview(suggestedText, originalTailLine = null) 
  */
 export function scrollToCommentFragment(root, mb, signal) {
   const rawHash = typeof window !== "undefined" ? window.location.hash : "";
+  if (rawHash === "#conversation") {
+    const firstComment =
+      root.querySelector(
+        '[id^="issuecomment-"], [id^="pullrequestreview-"], [id^="discussion_r"]',
+      ) ??
+      root.querySelectorAll(".github-pull-card")[1] ??
+      root.firstElementChild;
+    if (!(firstComment instanceof HTMLElement)) {
+      return false;
+    }
+    firstComment.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    return true;
+  }
   if (!/^#(?:issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+)$/.test(rawHash)) {
     return false;
   }

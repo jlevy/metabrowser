@@ -57,6 +57,11 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import {
+  formatCommentBreakdown,
+  normalizeCommentCount,
+  renderCommentTally,
+} from "./entity-presentation.js";
 import { renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
@@ -339,6 +344,7 @@ const CHECKOUT_NOT_LISTED =
  *   author: string,
  *   avatar: string | null,
  *   updatedAt: string | null,
+ *   commentsCount: number,
  *   meta: string,
  *   head: string | null,
  * }} PullRow
@@ -416,6 +422,7 @@ export function describeRow(row) {
     row.head && typeof row.head === "object" && typeof row.head.sha === "string"
       ? row.head.sha
       : null;
+  const commentsCount = normalizeCommentCount(row.comments_count);
   return {
     number: row.number,
     href: typeof row.href === "string" ? row.href : `/pull/${row.number}`,
@@ -425,6 +432,7 @@ export function describeRow(row) {
     author,
     avatar: avatarUrl(actor?.avatar_url),
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+    commentsCount,
     meta: `${author} · #${row.number}`,
     // The head commit the catalog reported, which the row's change line (row-lines.js) and
     // its stack's (stack-lines.js) are read again for when it moves; it is not shown.
@@ -5266,6 +5274,7 @@ export function mountPullsPanel(container, ctx, mb) {
    *   line: import("./stack-member-row.js").StackMemberLine,
    *   stack: HTMLElement,
    *   title: HTMLElement,
+   *   comments: HTMLElement,
    *   change: HTMLElement,
    *   changeLine: HTMLElement,
    *   changeWords: HTMLElement,
@@ -5825,13 +5834,45 @@ export function mountPullsPanel(container, ctx, mb) {
   }
 
   /**
-   * Say the author, PR number, and age once, after the title and stack position.
+   * Say the author, PR number, comment tally (when > 0), and age once, after the title and stack position.
    *
    * @param {PullRow} row
    * @param {string} age
    */
   function rowSaid(row, age) {
-    return age === "" ? row.meta : `${row.meta} · ${age}`;
+    /** @type {string[]} */
+    const parts = [row.meta];
+    if (row.commentsCount > 0) {
+      parts.push(formatCommentBreakdown(row.commentsCount, mb));
+    }
+    if (age !== "") {
+      parts.push(age);
+    }
+    return parts.join(" · ");
+  }
+
+  /**
+   * Paint the compact `[💬 N]` tally immediately after `.github-pulls-by` (`[Avatar] [💬 N]`),
+   * hiding and detaching it when `count === 0` so zero-comment rows carry no stray nodes.
+   *
+   * @param {PaintedRow} entry
+   * @param {number} count
+   */
+  function paintComments(entry, count) {
+    const shown = renderCommentTally(entry.comments, count, {
+      doc: document,
+      mb,
+      density: "nav",
+      ariaHidden: true,
+      tooltip: false,
+    });
+    if (shown) {
+      if (entry.comments.parentNode !== entry.run.copy) {
+        entry.run.copy.append(entry.comments);
+      }
+    } else if (entry.comments.parentNode !== null) {
+      entry.comments.remove();
+    }
   }
 
   /** Patch a mounted row without detaching its link, expanded files, or focus. */
@@ -5842,10 +5883,14 @@ export function mountPullsPanel(container, ctx, mb) {
       before.title !== row.title ||
       before.state !== row.state ||
       before.author !== row.author ||
-      before.avatar !== row.avatar;
+      before.avatar !== row.avatar ||
+      before.commentsCount !== row.commentsCount;
     // The run changes only the fields that differ (stack-member-row.js).
     entry.line = runLine(row, entry.line);
     entry.run.show(entry.line);
+    if (before.commentsCount !== row.commentsCount) {
+      paintComments(entry, row.commentsCount);
+    }
     if (row.updatedAt !== before.updatedAt) {
       entry.at = rowUpdatedAt(row);
       entry.label = mb.retellAge(entry.age, entry.at);
@@ -5896,6 +5941,8 @@ export function mountPullsPanel(container, ctx, mb) {
     const run = stackMemberRow(heading, mb.titleNodes, rowAuthor, PULLS_RUN);
     const line = runLine(row, null);
     run.show(line);
+    const comments = h("span", { class: "github-comment-count github-pulls-comments" });
+    comments.hidden = true;
     const separator = h("span", { class: "github-pull-stack-dot", "aria-hidden": "true" }, ["·"]);
     run.end.insertBefore(separator, run.end.firstChild);
     const tail = h("span", { class: "github-pulls-tail" }, [change, updated, run.end]);
@@ -5935,7 +5982,8 @@ export function mountPullsPanel(container, ctx, mb) {
     const item = h("li", { class: "github-pulls-item", role: "none" }, [zone]);
     // Its files, kept across a row built again for what it shows.
     trees.get(row.number)?.attach(item, anchor, change);
-    return {
+    /** @type {PaintedRow} */
+    const entry = {
       item,
       zone,
       row: anchor,
@@ -5946,6 +5994,7 @@ export function mountPullsPanel(container, ctx, mb) {
       line,
       stack: run.place,
       title: run.title,
+      comments,
       change,
       changeLine,
       changeWords,
@@ -5958,6 +6007,8 @@ export function mountPullsPanel(container, ctx, mb) {
       at,
       label,
     };
+    paintComments(entry, row.commentsCount);
+    return entry;
   }
 
   /**
