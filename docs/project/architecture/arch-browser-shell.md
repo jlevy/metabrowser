@@ -331,6 +331,12 @@ re-enhances what is on screen through `metabrowser:optional-asset-loaded`.
 `metabrowser.whenIdle(callback, {timeout})` in `plugin-sdk.js` is the one way the shell
 and built-in plugins schedule work for when the page is free, and it returns a
 canceller. `tests/test_idle_work_js.py` fails on any other `requestIdleCallback` call.
+Background prefetch and warmup producers coordinate above `whenIdle` through
+`metabrowser.warmup` (`static/warmup-scheduler.js`, loaded on demand in `shell-tools`):
+strict `T1` → `T2` → `T3` tier ordering, single-slot execution (`1` task at a time),
+visibility gating, and immediate `T4` preemption on interactive navigation targets with
+a bounded `PAUSE_SAFETY_MS` auto-resume watchdog.
+`tests/dom/warmup-scheduler-session.js` pins these invariants browserlessly.
 Where the engine has `requestIdleCallback`, the helper is that.
 The macOS app’s `WKWebView` has none (measured on macOS 26.5.2 on 2026-11-11; WebKit bug
 285049), so there the helper waits for `metabrowser:first-view-settled` and then for
@@ -375,6 +381,7 @@ them; the note beside the budget says why.
 | Core shell modules | Eager | The shell template’s script tags in `server.py` | The note beside the startup gates in `performance-budgets.toml` |
 | Search, Help, keyboard, Git, Pulls, and Refresh tools | On demand, once the first tree is usable; Pulls only in a shell that drew the tab | `shell-tools` in `on_demand_script_bundles` | The same note |
 | Unified preview surface retention store (`src/metabrowser/static/surface-store.js`) | On demand, before `main-tabs.js` and inside `shell-tools`, or when file navigation adopts or retains a surface | `surface-store`, `main-tabs`, and `shell-tools` in `on_demand_script_bundles` | The comment beside `surface-store` in `server.py`; adds zero bytes to eager startup scripts |
+| Unified top-down tiered warmup coordinator (`src/metabrowser/static/warmup-scheduler.js`) | On demand, inside `shell-tools` immediately after `surface-store.js` and `main-tabs.js` | `shell-tools` in `on_demand_script_bundles` | `tests/test_warmup_scheduler_js.py` and `devtools/check_startup_scripts.py`; adds zero bytes to eager startup scripts |
 | The event log’s reporter and its Details | On demand, with the shell’s tools once the first tree is usable, or at a page’s first wait or Details before then; requests answered before it loaded are read from Resource Timing | `event-reports`, and the last script of `shell-tools`, in `on_demand_script_bundles` | The comment beside the bundle in `server.py` |
 | How every menu closes | On demand, with the shell’s tools once the first tree is usable, or at the first menu opened before then | `menus.js` in `shell-tools`, and the SDK’s `menus.dismissible` in `filter-controls.js`, which forwards to it | The comment beside `menus_url` in `server.py` |
 | Remote images and default diff layout preferences | On demand, when the Metabrowser menu opens | `settings-menu` in `on_demand_script_bundles` | The startup script budget surfaced the cost of binding the layout preference on every page |

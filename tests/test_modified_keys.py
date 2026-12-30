@@ -202,6 +202,15 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             "the interaction probe, which only counts inputs", None, via=("recordInteractionInput",)
         ),
     ),
+    "static/warmup-scheduler.js": (
+        Listener(
+            "the T4 capture keydown preemption on interactive navigation targets, which is passive",
+            _GUARD,
+            via=("onKeyDown",),
+            checks=("tests/dom/warmup-scheduler-session.js",),
+            cancels=False,
+        ),
+    ),
     "builtin_plugins/agents/agent-log.js": (
         Listener(
             "an event row's Enter and Space toggle",
