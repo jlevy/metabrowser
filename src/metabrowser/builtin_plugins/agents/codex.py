@@ -43,6 +43,7 @@ from .model import (
     parse_timestamp,
 )
 from .readers import (
+    SQLITE_VALUE_MAX_BYTES,
     JsonlReader,
     as_dict,
     as_int,
@@ -51,6 +52,8 @@ from .readers import (
     check_table,
     clip,
     open_readonly,
+    refresh_progress,
+    table_columns,
 )
 
 AGENT: Final = "codex"
@@ -295,6 +298,7 @@ def _query(
     """Rows of a query; a failed query is a read error in *drift*, never silence."""
 
     try:
+        refresh_progress(conn)
         return [tuple(row) for row in conn.execute(sql, args).fetchall()]  # pyright: ignore[reportAny]
     except sqlite3.Error:
         if drift is not None:
@@ -320,16 +324,7 @@ def _rollout_files(
     except OSError:
         return []
     if not is_within(resolved_dir, home_root):
-        if not named.is_absolute():
-            try:
-                alt_dir = named.parent.resolve()
-            except OSError:
-                return []
-            if not is_within(alt_dir, home_root):
-                return []
-            resolved_dir = alt_dir
-        else:
-            return []
+        return []
     if resolved_dir not in cache:
         by_thread: dict[str, list[Path]] = {}
         try:
@@ -574,10 +569,13 @@ def _history_events(
             completed = "completed_at" if "completed_at" in turn_cols else "NULL"
             for ordinal, stamp, raw in _query(
                 conn,
-                f"SELECT rollout_ordinal, {completed}, error_json FROM thread_turns "
-                "WHERE thread_id = ? AND error_json IS NOT NULL AND error_json != '' "
+                f"SELECT rollout_ordinal, {completed}, "
+                "CASE WHEN octet_length(error_json) <= ? "
+                "THEN substr(error_json, 1, ?) ELSE '{}' END "
+                "FROM thread_turns "
+                "WHERE thread_id = ? AND octet_length(error_json) > 0 "
                 "ORDER BY rollout_ordinal",
-                (segment,),
+                (SQLITE_VALUE_MAX_BYTES, MAX_ITEM_CHARS, segment),
                 drift,
                 "history.thread_turns",
             ):
@@ -585,13 +583,23 @@ def _history_events(
         pending = iter(errors)
         next_error = next(pending, None)
         try:
+            refresh_progress(conn)
             cursor = conn.execute(
-                "SELECT rollout_ordinal, created_at_ms, substr(item_json, 1, ?), item_type, "
-                "length(item_json) FROM thread_items WHERE thread_id = ? "
+                "SELECT rollout_ordinal, created_at_ms, "
+                "CASE WHEN octet_length(item_json) <= ? "
+                "THEN substr(item_json, 1, ?) ELSE NULL END, "
+                "item_type, octet_length(item_json) "
+                "FROM thread_items WHERE thread_id = ? "
                 "ORDER BY rollout_ordinal LIMIT ?",
-                (MAX_ITEM_CHARS, segment, MAX_ITEMS - thread_items + 1),
+                (
+                    SQLITE_VALUE_MAX_BYTES,
+                    MAX_ITEM_CHARS,
+                    segment,
+                    MAX_ITEMS - thread_items + 1,
+                ),
             )
             while not stopped:
+                refresh_progress(conn)
                 rows = cursor.fetchmany(_FETCH)  # pyright: ignore[reportAny]
                 if not rows:
                     break
@@ -861,7 +869,8 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
             rows.extend(
                 _query(
                     conn,
-                    "SELECT status, error_json FROM thread_turns WHERE thread_id = ? "
+                    "SELECT status, CASE WHEN octet_length(error_json) > 0 THEN 1 ELSE 0 END "
+                    "FROM thread_turns WHERE thread_id = ? "
                     "ORDER BY rollout_ordinal",
                     (segment,),
                     drift,
@@ -888,7 +897,12 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
     paths: tuple[str, ...] = ()
     if conn is not None:
         try:
-            rows = _query(conn, "SELECT rollout_path FROM threads WHERE id = ?", (session_id,))
+            cols = table_columns(conn, "threads")
+            rows = (
+                _query(conn, "SELECT rollout_path FROM threads WHERE id = ?", (session_id,))
+                if cols is not None and {"id", "rollout_path"} <= cols
+                else []
+            )
         finally:
             conn.close()
         if rows:
@@ -907,11 +921,16 @@ def _select_list(columns: Iterable[str]) -> str:
     """*columns* as a ``SELECT`` list, with the free-text ones cut to TITLE_READ_CHARS.
 
     A thread with no name keeps its first prompt as its title, so a title can be hundreds
-    of kilobytes. The cut is in SQL, so the rest is never read into memory.
+    of kilobytes. The cut is in SQL, guarded by ``octet_length`` so a single row above
+    ``SQLITE_VALUE_MAX_BYTES`` never aborts the whole query.
     """
 
     return ", ".join(
-        f"substr({c}, 1, {TITLE_READ_CHARS})" if c in _FREE_TEXT_COLUMNS else c for c in columns
+        f"CASE WHEN octet_length({c}) <= {SQLITE_VALUE_MAX_BYTES} "
+        f"THEN substr({c}, 1, {TITLE_READ_CHARS}) ELSE NULL END"
+        if c in _FREE_TEXT_COLUMNS
+        else c
+        for c in columns
     )
 
 

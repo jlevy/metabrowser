@@ -321,10 +321,11 @@ than pre-`v0.17` contracts:
 2. **Containment and guest SQLite isolation.** `homes.py:is_within` and
    `readers.py:open_regular` enforce served-root containment, symlink rejection, and
    non-blocking FIFO rejection across discovery, summarization, streaming, and liveness.
-   `readers.py:open_readonly` hardens in-process guest SQLite reads (`O_NOFOLLOW`,
-   sidecar checks, `query_only`, `trusted_schema=OFF`, `cell_size_check=ON`, read-only
-   authorizer, opcode and deadline progress guard, and `sqlite_master` base-table
-   verification). As a structural follow-up (`mb-elct`), migrating guest SQLite reads for
+   `readers.py:open_readonly` hardens in-process guest SQLite reads (pre-open `os.lstat`
+   symlink and sidecar checks, rejecting non-empty rollback `-journal` files,
+   `query_only`, `trusted_schema=OFF`, `cell_size_check=ON`, read-only authorizer,
+   per-step opcode and deadline progress guard, and `PRAGMA table_list` base-table
+   verification). As a structural follow-up (`mb-e01x`), migrating guest SQLite reads for
    Codex and Antigravity onto `metabrowser.sqlite_readers` moves POSIX lock probing
    (`SHM_DMS_BYTE`) into an isolated reader subprocess, matching
    [caching architecture](../../../arch-caching.md) and closing copied/crashed WAL-index
@@ -488,7 +489,8 @@ Each addition lands in the commit that first uses it:
 | Registry-driven adapter detection, `plugin_api` bounded reads, plugin cache directory, conditional folder views, binary path-claimed kinds | Shipped in Phase 2 |
 | Read zstd through `ArtifactPath` (`compression.zstd` / `backports.zstd`) | Phase 4, compressed Codex and Claude transcripts |
 | Export optional-tool status helpers (`PluginAvailability` / tool environment) in `plugin_api` | Phase 4, optional `urollup` integration without breaking `test_agents_import_boundary.py` |
-| Expose guest SQLite reader helper in `plugin_api` (backed by `metabrowser.sqlite_readers`) | Follow-up hardening for Codex and Antigravity SQLite isolation |
+| Expose guest SQLite reader helper in `plugin_api` (backed by `metabrowser.sqlite_readers`) | Follow-up hardening (`mb-e01x`) for Codex and Antigravity SQLite isolation |
+| Expose owned local SQLite pool and `VERSIONED_STORES` registration in `plugin_api` | Phase 4, usage history and ownership ledger without violating `test_agents_import_boundary.py` |
 
 ### Routes and Parity
 

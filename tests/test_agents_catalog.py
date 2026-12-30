@@ -1071,3 +1071,58 @@ def test_records_handler_skips_live_probes_and_explicit_now_does_not_poison_live
     monkeypatch.setattr(catalog.HomeCatalog, "live", fail_live)
     body = ok(routes.records_handler, agent="claude", id=syn.S1)
     assert _events(body)
+
+
+def test_complete_reports_false_when_failed_pass_loops_into_again(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pass2_started = threading.Event()
+    release_pass2 = threading.Event()
+    calls = 0
+
+    def flaky_discover(home: Home) -> list[SessionSummary]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # Simulate a second waiter requesting another pass before Pass 1 exits.
+            cat._again = True  # pyright: ignore[reportPrivateUsage]
+            raise OSError("boom")
+        pass2_started.set()
+        release_pass2.wait(10)
+        return []
+
+    monkeypatch.setattr(claude, "discover", flaky_discover)
+    cat = catalog.catalog_for(served.claude)
+    try:
+        assert cat.complete(timeout=5) is False
+        assert pass2_started.wait(5)
+    finally:
+        release_pass2.set()
+
+
+def test_session_key_uses_lstat_and_home_relative_handles_symlinked_home(
+    tmp_path: Path,
+) -> None:
+    real_root = tmp_path / "real"
+    home_dir = real_root / ".claude"
+    subs = home_dir / "projects" / "-p" / "s1" / "subagents"
+    subs.mkdir(parents=True)
+    sub_file = subs / "agent-a.jsonl"
+    sub_file.write_text('{"type":"user"}\n', encoding="utf-8")
+
+    outside = tmp_path / "secret.json"
+    outside.write_text('{"a":1}', encoding="utf-8")
+    summary = SessionSummary(
+        agent="claude", session_id="agent-a", source_paths=(str(sub_file.resolve()),)
+    )
+
+    key_without_meta = store.session_key(summary, home_dir)
+    (subs / "agent-a.meta.json").symlink_to(outside)
+    # Symlinked `.meta.json` must not be followed by `session_key`.
+    assert store.session_key(summary, home_dir) == key_without_meta
+
+    link_root = tmp_path / "link-root"
+    link_root.symlink_to(real_root)
+    link_home = link_root / ".claude"
+    rel = store._home_relative(sub_file.resolve(), link_home)  # pyright: ignore[reportPrivateUsage]
+    assert rel == "projects/-p/s1/subagents/agent-a.jsonl"

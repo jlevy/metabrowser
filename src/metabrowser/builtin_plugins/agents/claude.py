@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -183,17 +183,17 @@ def discover(home: Home) -> list[SessionSummary]:
     """
 
     items = _scan(home)
-    children: dict[str, list[str]] = {}
+    children: dict[str, set[str]] = {}
     for item in items:
         parent = _meta_parent(item)
         if parent is not None:
-            children.setdefault(parent, []).append(item.session_id)
+            children.setdefault(parent, set()).add(item.session_id)
     sessions = [_fast(item, children.get(item.session_id, ())) for item in items]
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
     return sessions
 
 
-def _fast(item: _Found, child_ids: list[str] | tuple[str, ...]) -> SessionSummary:
+def _fast(item: _Found, child_ids: Iterable[str]) -> SessionSummary:
     size, mtime = _stat(item.path)
     subagent = item.parent_sid is not None
     title: str | None = None

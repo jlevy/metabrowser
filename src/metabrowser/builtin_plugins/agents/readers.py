@@ -48,7 +48,7 @@ SQLITE_BUSY_SECONDS: Final = 1.0
 # schema. Value max admits Codex's 1 MiB UTF-8 item cap with margin; opcode and wall-clock
 # budgets admit the largest measured Codex store (22k threads / 27k items) while stopping
 # adversarial schemas or runaway queries.
-_SQLITE_VALUE_MAX_BYTES: Final = 8 * 1024 * 1024
+SQLITE_VALUE_MAX_BYTES: Final = 8 * 1024 * 1024
 _SQLITE_SQL_MAX_BYTES: Final = 100_000
 _SQLITE_COLUMN_LIMIT: Final = 2000
 _SQLITE_EXPR_DEPTH_LIMIT: Final = 1000
@@ -58,8 +58,19 @@ _SQLITE_PROGRESS_STEP: Final = 10_000
 _SQLITE_OPCODE_BUDGET: Final = 50_000_000
 _SQLITE_DEADLINE_SECONDS: Final = 15.0
 _SQLITE_ALLOWED_FUNCTIONS: Final = frozenset(
-    {"substr", "length", "coalesce", "ifnull", "lower", "upper", "typeof", "count"}
+    {
+        "substr",
+        "length",
+        "octet_length",
+        "coalesce",
+        "ifnull",
+        "lower",
+        "upper",
+        "typeof",
+        "count",
+    }
 )
+_SQLITE_ALLOWED_PRAGMAS: Final = frozenset({"table_info", "table_list"})
 _SQLITE_SIDECARS: Final = ("-wal", "-shm", "-journal")
 
 
@@ -270,12 +281,16 @@ def _decode_text(raw: bytes) -> str:
 def _sqlite_authorizer(
     action: int, arg1: str | None, arg2: str | None, _db: str | None, _inside: str | None
 ) -> int:
-    """Admit only the read-only operations Codex queries use."""
+    """Admit only the read-only operations provider queries use."""
 
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_TRANSACTION):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_PRAGMA:
-        return sqlite3.SQLITE_OK if (arg1 or "").lower() == "table_info" else sqlite3.SQLITE_DENY
+        return (
+            sqlite3.SQLITE_OK
+            if (arg1 or "").lower() in _SQLITE_ALLOWED_PRAGMAS
+            else sqlite3.SQLITE_DENY
+        )
     if action == sqlite3.SQLITE_FUNCTION:
         return (
             sqlite3.SQLITE_OK
@@ -285,10 +300,10 @@ def _sqlite_authorizer(
     return sqlite3.SQLITE_DENY
 
 
-def _sqlite_progress_guard() -> Callable[[], int]:
+def _sqlite_progress_guard(deadline_seconds: float = _SQLITE_DEADLINE_SECONDS) -> Callable[[], int]:
     """Interrupt a query once it exceeds the opcode budget or wall-clock deadline."""
 
-    deadline = time.monotonic() + _SQLITE_DEADLINE_SECONDS
+    deadline = time.monotonic() + deadline_seconds
     opcodes = 0
 
     def check() -> int:
@@ -297,6 +312,19 @@ def _sqlite_progress_guard() -> Callable[[], int]:
         return 1 if opcodes > _SQLITE_OPCODE_BUDGET or time.monotonic() > deadline else 0
 
     return check
+
+
+def refresh_progress(
+    conn: sqlite3.Connection, *, deadline_seconds: float = _SQLITE_DEADLINE_SECONDS
+) -> None:
+    """Reset *conn*'s per-query opcode and wall-clock progress guard.
+
+    Streaming callers invoke this around each query or ``fetchmany`` batch so Python work
+    between batches does not consume SQLite's query deadline while every individual step
+    stays bounded.
+    """
+
+    conn.set_progress_handler(_sqlite_progress_guard(deadline_seconds), _SQLITE_PROGRESS_STEP)
 
 
 def _sidecar_stat(path: Path) -> tuple[bool, os.stat_result | None]:
@@ -356,10 +384,15 @@ def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Co
         sidecars[suffix] = sinfo
 
     journal = sidecars["-journal"]
-    has_live_journal = journal is not None and journal.st_size > 0
+    if journal is not None and journal.st_size > 0:
+        # A non-empty rollback journal means a writer is active or crashed mid-transaction;
+        # opening with `immutable=1` would ignore the journal and read torn pages.
+        if drift is not None:
+            drift.read_error(f"open.{path.name}")
+        return None
     wal = sidecars["-wal"]
     shm = sidecars["-shm"]
-    live = not has_live_journal and wal is not None and shm is not None and shm.st_size > 0
+    live = wal is not None and shm is not None and shm.st_size > 0
     mode = "mode=ro" if live else "mode=ro&immutable=1"
     conn: sqlite3.Connection | None = None
     try:
@@ -367,7 +400,7 @@ def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Co
             f"file:{quote(str(path))}?{mode}", uri=True, timeout=SQLITE_BUSY_SECONDS
         )
         conn.text_factory = _decode_text
-        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _SQLITE_VALUE_MAX_BYTES)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, SQLITE_VALUE_MAX_BYTES)
         conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, _SQLITE_SQL_MAX_BYTES)
         conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, _SQLITE_COLUMN_LIMIT)
         conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, _SQLITE_EXPR_DEPTH_LIMIT)
@@ -383,7 +416,7 @@ def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Co
             conn.execute("PRAGMA cache_size = -2000")
         conn.execute("PRAGMA temp_store = MEMORY")
         conn.set_authorizer(_sqlite_authorizer)
-        conn.set_progress_handler(_sqlite_progress_guard(), _SQLITE_PROGRESS_STEP)
+        refresh_progress(conn)
         return conn
     except sqlite3.Error:
         if conn is not None:
@@ -398,19 +431,19 @@ def table_columns(
 ) -> frozenset[str] | None:
     """The columns of *table* from ``PRAGMA table_info``, or ``None`` if it is absent.
 
-    Verifies *table* is a real base table (never a view or virtual table) in
-    ``sqlite_master`` first. A failed read is ``None`` too, unless *strict*, which lets
-    the error through.
+    Verifies *table* is a real base table in ``main`` (never a view, virtual table, or
+    shadow table) via ``PRAGMA table_list`` first. A failed read is ``None`` too, unless
+    *strict*, which lets the error through.
     """
 
     try:
-        meta = conn.execute(
-            "SELECT type, sql FROM sqlite_master WHERE name = ?", (table,)
-        ).fetchone()  # pyright: ignore[reportAny]
-        if meta is None or meta[0] != "table":
-            return None
-        sql = str(meta[1] or "").lstrip().upper()
-        if sql.startswith("CREATE VIRTUAL TABLE"):
+        refresh_progress(conn)
+        listed = conn.execute("PRAGMA table_list").fetchall()
+        is_base_table = any(
+            row[0] == "main" and row[1] == table and row[2] == "table"  # pyright: ignore[reportAny]
+            for row in listed
+        )
+        if not is_base_table:
             return None
         rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
     except sqlite3.Error:

@@ -192,6 +192,8 @@ class HomeCatalog:
         self._again = False
         self._started = 0
         self._completed = 0
+        self._completed_budget_hit = False
+        self._completed_error = False
         self._last_start: float | None = None
         self._prune_ok = True
         self._state: CatalogState = "idle"
@@ -282,9 +284,9 @@ class HomeCatalog:
                     self._cond.wait(remaining)
                 if self._cancelled:
                     return False
-                if not self._budget_hit and self._state != "error":
+                if not self._completed_budget_hit and not self._completed_error:
                     return True
-                if self._state == "error" or time.monotonic() >= deadline:
+                if self._completed_error or time.monotonic() >= deadline:
                     return False
 
     def live(self, now: float, *, cache: bool = True) -> list[LiveSession]:
@@ -350,15 +352,19 @@ class HomeCatalog:
             if self._store is None:
                 self._store = SummaryStore.open(self.home.agent, self.home.path)
             while True:
+                pass_error = False
                 try:
                     self._pass()
                 except (OSError, sqlite3.Error):
                     _LOG.exception("agents catalog pass failed")
+                    pass_error = True
                     with self._lock:
                         self._state = "error"
                     self._fast_ready.set()
                 with self._cond:
                     self._completed = self._started
+                    self._completed_error = pass_error
+                    self._completed_budget_hit = False if pass_error else self._budget_hit
                     self._cond.notify_all()
                     # A pass that ended at its byte budget continues while a request is
                     # watching; otherwise the next request continues it.
@@ -382,6 +388,8 @@ class HomeCatalog:
                     self._thread = None
                     self._state = "error"
                     self._completed = self._started
+                    self._completed_error = True
+                    self._completed_budget_hit = False
                     self._cond.notify_all()
 
     def _pass(self) -> None:

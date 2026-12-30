@@ -384,7 +384,11 @@ export function mountSession(container, ctx, mb, withHeader) {
         noteEl.hidden = true;
         noteEl.textContent = "";
         list.replaceChildren();
-        void loadEvents();
+        void loadEvents().then((incomplete) => {
+          if (incomplete && !disposed) {
+            catalogWait.start();
+          }
+        });
         paintFilter();
       },
     });
@@ -398,6 +402,9 @@ export function mountSession(container, ctx, mb, withHeader) {
    *   the caller asks again.
    */
   async function loadEvents() {
+    if (disposed || controller.signal.aborted) {
+      return false;
+    }
     eventsFlight?.abort();
     const flight = new AbortController();
     eventsFlight = flight;
@@ -497,6 +504,9 @@ export function mountSession(container, ctx, mb, withHeader) {
    *   so the poll below asks again.
    */
   async function begin() {
+    if (disposed || controller.signal.aborted) {
+      return false;
+    }
     if (withHeader && !headerShown) {
       try {
         const answer =
@@ -556,6 +566,9 @@ export function mountSession(container, ctx, mb, withHeader) {
 
   const ready = (async () => {
     await ensureViewStyles();
+    if (disposed) {
+      return;
+    }
     if (await begin()) {
       catalogWait.start();
     }

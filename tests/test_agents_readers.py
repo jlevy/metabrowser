@@ -198,6 +198,7 @@ def test_table_columns_rejects_views_and_authorizer_blocks_writes(tmp_path: Path
         "CREATE VIEW threads AS WITH RECURSIVE cnt(x) AS "
         "(SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1000000) SELECT x AS id FROM cnt"
     )
+    raw.execute("CREATE /* sneaky */ VIRTUAL TABLE sneaky_vt USING fts5(id)")
     raw.commit()
     raw.close()
 
@@ -206,9 +207,32 @@ def test_table_columns_rejects_views_and_authorizer_blocks_writes(tmp_path: Path
     try:
         assert readers.table_columns(conn, "real_t") == frozenset({"id"})
         assert readers.table_columns(conn, "threads") is None
+        assert readers.table_columns(conn, "sneaky_vt") is None
         with pytest.raises(sqlite3.DatabaseError):
             conn.execute("ATTACH DATABASE ':memory:' AS other")
         with pytest.raises(sqlite3.DatabaseError):
             conn.execute("CREATE TABLE nope (x INT)")
     finally:
         conn.close()
+
+
+def test_open_readonly_refuses_non_empty_rollback_journal(tmp_path: Path) -> None:
+    db = tmp_path / "journaled.sqlite"
+    raw = sqlite3.connect(db)
+    raw.execute("CREATE TABLE t (id TEXT)")
+    raw.commit()
+    raw.close()
+
+    journal = tmp_path / "journaled.sqlite-journal"
+    journal.write_bytes(b"hot rollback journal bytes")
+    drift = DriftCollector()
+    assert readers.open_readonly(db, drift) is None
+    assert drift.freeze().read_errors == {"open.journaled.sqlite": 1}
+
+    # An empty 0-byte leftover journal file is inert and still opens read-only.
+    journal.write_bytes(b"")
+    clean_drift = DriftCollector()
+    conn = readers.open_readonly(db, clean_drift)
+    assert conn is not None
+    conn.close()
+    assert clean_drift.freeze().read_errors == {}

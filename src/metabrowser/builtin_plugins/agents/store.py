@@ -26,6 +26,7 @@ import contextlib
 import hashlib
 import json
 import os
+import stat
 import time
 import uuid
 from collections.abc import Iterable, Mapping
@@ -58,6 +59,18 @@ _TEMPORARY_MIN_AGE_SECONDS: Final = 60.0
 _STATUSES: Final = ("running", "finished", "failed", "unknown")
 
 
+def _regular_stat(path: Path) -> tuple[int | None, int | None]:
+    """``(size, mtime_ns)`` for a regular non-symlink file, or ``(None, None)``."""
+
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None, None
+    if not stat.S_ISREG(info.st_mode):
+        return None, None
+    return info.st_size, info.st_mtime_ns
+
+
 def session_key(summary: SessionSummary, home: Path) -> str:
     """The cache key of a fast-pass *summary*: a hash of what the summary is computed from.
 
@@ -72,19 +85,13 @@ def session_key(summary: SessionSummary, home: Path) -> str:
     files: list[list[object]] = []
     for raw in summary.source_paths:
         path = Path(raw)
-        try:
-            info = path.stat()
-            files.append([_home_relative(path, home), info.st_size, info.st_mtime_ns])
-        except OSError:
-            files.append([_home_relative(path, home), None, None])
+        size, mtime_ns = _regular_stat(path)
+        files.append([_home_relative(path, home), size, mtime_ns])
         if summary.agent == "claude" and path.parent.name == "subagents":
             stem = path.name.removesuffix(".zst").removesuffix(".jsonl")
             meta_path = path.parent / f"{stem}.meta.json"
-            try:
-                minfo = meta_path.stat()
-                files.append([_home_relative(meta_path, home), minfo.st_size, minfo.st_mtime_ns])
-            except OSError:
-                files.append([_home_relative(meta_path, home), None, None])
+            msize, mmtime_ns = _regular_stat(meta_path)
+            files.append([_home_relative(meta_path, home), msize, mmtime_ns])
     blob = json.dumps(
         [
             summary.agent,
@@ -107,6 +114,10 @@ def _home_relative(path: Path, home: Path) -> str:
     try:
         return path.relative_to(home).as_posix()
     except ValueError:
+        pass
+    try:
+        return path.resolve().relative_to(home.resolve()).as_posix()
+    except (OSError, ValueError):
         return path.as_posix()
 
 

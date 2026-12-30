@@ -294,6 +294,9 @@ class _FailingItems:
             raise sqlite3.OperationalError("database is locked")
         return self._conn.execute(sql, *args)  # pyright: ignore[reportArgumentType]
 
+    def set_progress_handler(self, *args: object) -> None:
+        self._conn.set_progress_handler(*args)  # pyright: ignore[reportArgumentType]
+
     def close(self) -> None:
         self._conn.close()
 
@@ -492,3 +495,81 @@ def test_live_falls_back_to_rowid_when_no_update_timestamp_column_exists(tmp_pat
         conn.execute("INSERT INTO threads VALUES ('t1', 'hello')")
         conn.commit()
     assert codex.live(Home("codex", home_dir), syn.NOW) == []
+
+
+def test_oversized_sqlite_values_above_limit_length_do_not_abort_queries(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.agents import readers
+
+    # Lower SQLITE_VALUE_MAX_BYTES to keep the test fast while exercising the real
+    # SQLITE_LIMIT_LENGTH VDBE boundary.
+    monkeypatch.setattr(readers, "SQLITE_VALUE_MAX_BYTES", 4096)
+    monkeypatch.setattr(codex, "SQLITE_VALUE_MAX_BYTES", 4096)
+    huge = "x" * 16_384
+
+    with closing(sqlite3.connect(home.path / "state_5.sqlite")) as conn:
+        conn.execute("UPDATE threads SET title = ? WHERE id = ?", (huge, syn.T2))
+        conn.commit()
+    with closing(sqlite3.connect(home.path / "thread_history_1.sqlite")) as conn:
+        conn.execute(
+            "INSERT INTO thread_items (thread_id, rollout_ordinal, created_at_ms, item_json, "
+            "item_type) VALUES (?, 99, 1, ?, 'agentMessage')",
+            (syn.T2, json.dumps({"text": huge})),
+        )
+        conn.execute(
+            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status, error_json) "
+            "VALUES (?, 'huge-err', 100, 'failed', ?)",
+            (syn.T2, json.dumps({"message": huge})),
+        )
+        conn.commit()
+
+    drift = DriftCollector()
+    sessions = {s.session_id: s for s in codex.discover(home, drift=drift)}
+    assert len(sessions) == 8
+    assert sessions[syn.T2].title is None
+    assert drift.freeze().read_errors == {}
+
+    events = list(codex.stream(home, syn.T2))
+    oversized = next(e for e in events if e.ordinal == 99)
+    assert oversized.kind == "text"
+    assert oversized.summary == ""
+    assert any(e.raw_type == "thread_turn" and e.kind == "error" for e in events)
+
+    summary, sum_drift = codex.summarize(home, sessions[syn.T2])
+    assert summary.status == "failed"
+    assert summary.records == 2
+    assert sum_drift.read_errors == {}
+
+
+def test_stream_refuses_view_and_dotdot_relative_rollout_path(tmp_path: Path) -> None:
+    home_dir = tmp_path / "codex-home"
+    home_dir.mkdir()
+    tid = "00000000-0000-4000-8000-000000000077"
+    with closing(sqlite3.connect(home_dir / "state_5.sqlite")) as conn:
+        conn.execute("CREATE VIEW threads AS SELECT 't' AS id, '/etc/passwd' AS rollout_path")
+        conn.commit()
+    home = Home("codex", home_dir)
+    assert list(codex.stream(home, tid)) == []
+    assert (
+        codex._rollout_files(home, f"../outside/rollout-2026-11-18T00-00-00-{tid}.jsonl", tid, {})  # pyright: ignore[reportPrivateUsage]
+        == []
+    )
+
+
+def test_history_stream_refreshes_progress_deadline_between_batches(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from metabrowser.builtin_plugins.agents import readers
+
+    monkeypatch.setattr(codex, "_FETCH", 1)
+    monkeypatch.setattr(readers, "_SQLITE_DEADLINE_SECONDS", 0.04)
+    monkeypatch.setattr(readers, "_SQLITE_PROGRESS_STEP", 1)
+    seen: list[int] = []
+    for event in codex.stream(home, syn.T1):
+        seen.append(event.ordinal)
+        if len(seen) <= 3:
+            time.sleep(0.05)
+    assert len(seen) == 12

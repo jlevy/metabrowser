@@ -291,6 +291,11 @@ def test_compressed_subagent_transcript_is_discovered(tmp_path: Path) -> None:
     (subs / "agent-z1.meta.json").write_text(
         json.dumps({"description": "Archived child", "model": "claude-sub"}), encoding="utf-8"
     )
+    # Having both plain and compressed files for one subagent must not duplicate child_ids.
+    (subs / "agent-z1.jsonl").write_text(
+        json.dumps({"type": "user", "sessionId": "main-1", "message": {"content": "sub"}}) + "\n",
+        encoding="utf-8",
+    )
     found = {s.session_id: s for s in claude.discover(Home("claude", tmp_path))}
     assert "agent-z1" in found
     assert found["agent-z1"].parent_id == "main-1"

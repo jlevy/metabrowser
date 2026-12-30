@@ -243,3 +243,279 @@ if (container.innerHTML.includes("<img")) {
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_session_and_list_views_handle_dispose_during_styles_incomplete_filter_and_empty_reset() -> (
+    None
+):
+    require_node()
+    script = """
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const pluginDir = path.resolve(process.argv[1], "src/metabrowser/builtin_plugins/agents");
+const load = (name) => import(pathToFileURL(path.join(pluginDir, name)).href);
+
+function makeNode(tag = "div") {
+  const listeners = new Map();
+  const attrs = new Map();
+  const node = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    hidden: false,
+    textContent: "",
+    children: [],
+    parentNode: null,
+    _html: "",
+    get innerHTML() {
+      return this._html;
+    },
+    set innerHTML(v) {
+      this._html = String(v);
+    },
+    get childElementCount() {
+      return this.children.length;
+    },
+    append(...items) {
+      for (const item of items) {
+        if (item && typeof item === "object") {
+          item.parentNode = this;
+          this.children.push(item);
+        }
+      }
+    },
+    before(item) {
+      if (this.parentNode) this.parentNode.append(item);
+    },
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    },
+    replaceChildren(...items) {
+      for (const c of this.children) c.parentNode = null;
+      this.children = [];
+      this._html = "";
+      this.append(...items);
+    },
+    insertAdjacentHTML(_pos, html) {
+      this._html += String(html);
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+    },
+    getAttribute(k) {
+      return attrs.get(k) ?? null;
+    },
+    removeAttribute(k) {
+      attrs.delete(k);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+    },
+    contains(other) {
+      return other === this || this.children.some((c) => c.contains?.(other));
+    },
+    querySelector(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : null;
+      if (cls) {
+        if (!this._slots) this._slots = new Map();
+        if (!this._slots.has(cls)) {
+          const child = makeNode("div");
+          child.className = cls;
+          this.append(child);
+          this._slots.set(cls, child);
+        }
+        return this._slots.get(cls);
+      }
+      return null;
+    },
+  };
+  return node;
+}
+
+const styleLoads = [];
+const head = {
+  append(link) {
+    styleLoads.push(() => link.dispatch("load"));
+  },
+};
+globalThis.document = {
+  head,
+  visibilityState: "visible",
+  createElement: (tag) => makeNode(tag),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
+globalThis.window = globalThis;
+
+const sessionMod = await load("session.js");
+const listMod = await load("session-list.js");
+
+let sessionFetches = 0;
+let filterBinds = 0;
+function baseMb(fetchPluginData, filterCapture) {
+  return {
+    escapeHtml: (v) => String(v),
+    formatInteger: (v) => String(v),
+    formatSize: (v) => `${v} B`,
+    formatTimestamp: (v) => String(v),
+    ageLabelHtml: (v) => String(v ?? "-"),
+    createLoadingProgress: () => makeNode("span"),
+    renderIndexProgress: () => {},
+    mountInfiniteScrollSentinel: () => ({ sync() {}, dispose() {} }),
+    viewState: {
+      isActive: () => true,
+      subscribeActive: () => () => {},
+    },
+    navigation: {
+      href: ({ path }) => `/view/${path}`,
+      open: async () => {},
+    },
+    filterControls: {
+      keepFocus: () => () => {},
+      groupHtml: () => "<div></div>",
+      menuGroupHtml: () => "<div></div>",
+      bind: (_el, handlers) => {
+        filterBinds += 1;
+        filterCapture?.(handlers);
+        return () => {};
+      },
+    },
+    fetchPluginData,
+  };
+}
+
+// 1. Dispose during stylesheet load must not paint or fetch in session.js or session-list.js.
+const c1 = makeNode("div");
+const h1 = sessionMod.mountSession(
+  c1,
+  { path: ".claude/a.jsonl", kind: "agent-log" },
+  baseMb(async () => {
+    sessionFetches += 1;
+    return {};
+  }),
+  false,
+);
+const c2 = makeNode("div");
+const h2 = listMod.mountSessionList(
+  c2,
+  { path: "" },
+  baseMb(async () => {
+    sessionFetches += 1;
+    return {};
+  }),
+);
+h1.dispose();
+h2.dispose();
+for (const fire of styleLoads) fire();
+await h1.ready;
+await h2.ready;
+if (sessionFetches !== 0 || filterBinds !== 0) {
+  throw new Error(`disposed view still ran: fetches=${sessionFetches} binds=${filterBinds}`);
+}
+
+// 2. In session.js, onMenuPick restarting catalogWait when records answers catalog_incomplete.
+let capturedHandlers = null;
+let recordCalls = 0;
+let timerCount = 0;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms) => {
+  timerCount += 1;
+  return realSetTimeout(fn, ms);
+};
+const c3 = makeNode("div");
+const h3 = sessionMod.mountSession(
+  c3,
+  { path: ".claude/a.jsonl", kind: "agent-log" },
+  baseMb(
+    async (_plugin, route) => {
+      if (route === "records") {
+        recordCalls += 1;
+        if (recordCalls === 1) {
+          return { events: [], next_cursor: null, truncated: false };
+        }
+        const err = new Error("incomplete");
+        err.payload = { code: "catalog_incomplete", error: "still scanning", progress: { total: 0 } };
+        throw err;
+      }
+      return {};
+    },
+    (handlers) => {
+      capturedHandlers = handlers;
+    },
+  ),
+  false,
+);
+await h3.ready;
+const timersBeforePick = timerCount;
+capturedHandlers.onMenuPick("kind", "error");
+await new Promise((r) => realSetTimeout(r, 20));
+h3.dispose();
+globalThis.setTimeout = realSetTimeout;
+if (timerCount <= timersBeforePick) {
+  throw new Error("session.js onMenuPick did not restart catalogWait on catalog_incomplete");
+}
+
+// 3. In session-list.js, empty page with total === 0 resets offset so Previous is disabled.
+let listCall = 0;
+const c4 = makeNode("div");
+const h4 = listMod.mountSessionList(
+  c4,
+  { path: "" },
+  baseMb(async () => {
+    listCall += 1;
+    if (listCall === 1) {
+      return {
+        now: 1000,
+        total: 120,
+        available: 120,
+        totals: { size_bytes: 100, running: 0 },
+        facets: { agent: {}, origin: {}, status: {}, project: [], model: [] },
+        progress: { state: "idle", total: 120, summarized: 120, failed: 0, complete: true },
+        sessions: [{ agent: "claude", session_id: "s1", title: "t", status: "finished", size_bytes: 10, last_activity: 100, models: [], source_paths: [] }],
+      };
+    }
+    return {
+      now: 1000,
+      total: 0,
+      available: 0,
+      totals: { size_bytes: 0, running: 0 },
+      facets: { agent: {}, origin: {}, status: {}, project: [], model: [] },
+      progress: { state: "idle", total: 0, summarized: 0, failed: 0, complete: true },
+      sessions: [],
+    };
+  }),
+);
+await h4.ready;
+// Click Next to reach offset=50 (page 2), which returns total=0.
+c4.dispatch("click", {
+  button: 0,
+  target: {
+    closest: (sel) =>
+      sel === "[data-agents-page]" ? { getAttribute: () => "next" } : null,
+  },
+});
+await new Promise((r) => realSetTimeout(r, 20));
+const pagerHtml = c4.children[0]._slots.get("agents-pager").innerHTML;
+h4.dispose();
+if (!pagerHtml.includes('data-agents-page="previous" disabled')) {
+  throw new Error(`Previous button should be disabled when total=0: ${pagerHtml}`);
+}
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script, str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

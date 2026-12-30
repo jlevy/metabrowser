@@ -287,6 +287,9 @@ export function mountSessionList(container, ctx, mb) {
    * replaced one answers `null`. A failure is shown and thrown, for the poll to back off.
    */
   async function load() {
+    if (disposed) {
+      return null;
+    }
     flight?.abort();
     const mine = new AbortController();
     flight = mine;
@@ -302,11 +305,15 @@ export function mountSessionList(container, ctx, mb) {
         return null;
       }
       const loaded = /** @type {ListAnswer} */ (/** @type {unknown} */ (fetched));
-      if (loaded.sessions.length === 0 && state.offset > 0 && loaded.total > 0) {
-        const clampedOffset = Math.floor((loaded.total - 1) / PAGE_SIZE) * PAGE_SIZE;
-        if (clampedOffset !== state.offset) {
-          state = { ...state, offset: clampedOffset };
-          return load();
+      if (loaded.sessions.length === 0 && state.offset > 0) {
+        if (loaded.total > 0) {
+          const clampedOffset = Math.floor((loaded.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+          if (clampedOffset !== state.offset) {
+            state = { ...state, offset: clampedOffset };
+            return load();
+          }
+        } else {
+          state = { ...state, offset: 0 };
         }
       }
       answer = loaded;
@@ -397,6 +404,9 @@ export function mountSessionList(container, ctx, mb) {
 
   const ready = (async () => {
     await ensureViewStyles();
+    if (disposed) {
+      return;
+    }
     paintFilters();
     // A first load that fails has its error on screen and is asked again by the poll.
     await settle(load());
