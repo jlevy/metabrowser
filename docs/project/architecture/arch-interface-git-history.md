@@ -45,21 +45,29 @@ merge by the arcs converging on it.
 
 ### Lane Curves
 
-**Shifting lanes use monotonic cubic Bezier splines.** When a passing lane shifts
-horizontally between rows, `renderCommitGraph` in `static/git-graph.js` connects the
-row’s top and bottom entry points with a cubic Bezier whose control points share the
-entry and exit x-coordinates at the row midline.
-By the Bezier convex-hull property, horizontal motion stays strictly monotonic between
-the two lane centers with vertical tangents at both row boundaries, eliminating
-horizontal bulges or kinks across both full-height and compact rows.
+**Shifting lanes use Fritsch–Carlson monotone Hermite splines.** When a passing lane
+shifts horizontally between rows, `renderCommitGraph` in `static/git-graph.js` computes
+neighbor-aware boundary slopes using the harmonic mean of adjacent row slopes.
+Rows continuing a same-direction diagonal draw straight segments (`L`) instead of wavy
+per-row S-curves, while rows entering from or exiting into vertical lanes round smoothly
+to vertical tangents with every cubic control point strictly inside
+`[min(x1, x2), max(x1, x2)]` (zero outward bulge or wiggle across both full-height and
+compact rows).
 
 ### History Rows
 
-A row is the graph, then the commit, then who and when:
+By default, commits left-align on `--pane-header-padding-x` and expand across the
+available row width while the horizontally mirrored graph (`data-graph-side="right"` on
+`.git-graph-list`) sits flush on the right edge with trunk (lane 0) anchored on one
+vertical spine and side branches growing leftward.
+Setting `data-graph-side="left"` (or `METABROWSER_SETTINGS.GIT_GRAPH_SIDE = "left"` /
+`setGraphSide("left")`) swaps the graph back to the left edge without rebuilding SVGs.
+
+Each row holds the commit body and the graph gutter:
 
 | Part | Sizing |
 | --- | --- |
-| Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
+| Graph gutter | Shrink-wraps **this row’s** lanes (`SWIMLANE_WIDTH` pitch in `static/git-graph.js`), right-aligned and mirrored by default (`data-graph-side="right"`), so lane 0 stays on one vertical spine while side branches only take space on rows that carry them. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
 | Subject | Bold for ordinary commits and regular weight for merges (`.git-graph-row-merge`), with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
 | Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |

@@ -43,30 +43,30 @@
   // the Window surface use, so a shape can only be defined once. They
   // mirror the TypedDicts in metabrowser/git/wire.py.
 
-  // Geometry derived from scmHistory.ts, densified: lanes sit at a 6px
-  // pitch (upstream 11, 9 until 2026-11-25, when histories with many
-  // concurrent branches took too much width). At 6px a dot reaches 4px from
-  // its lane (CIRCLE_RADIUS plus half CIRCLE_STROKE_WIDTH) and a neighbouring
-  // lane's 1px line starts 5.5px away, so they never touch. The curve radius
-  // is half the pitch, the most a turn into the next lane can take without
-  // its horizontal run reversing. The vertical midline is decoupled from the
-  // pitch, so tightening lanes cannot move dots off the row's center.
-  // SWIMLANE_HEIGHT is also the row height: the SVG is exactly one row
-  // tall, which is what lets the graph ride along in an ordinary
-  // scrolling list instead of needing a canvas sized to the whole
+  // Geometry derived from scmHistory.ts, densified: lanes sit at a 5px
+  // pitch (upstream 11, 9 until 2026-11-25, 6 until 2026-12-30, tightened
+  // so branchy histories leave more room for commit subjects). A solid dot
+  // extends CIRCLE_RADIUS (3px) from its lane center and a neighbouring
+  // lane's 1px stroke starts 4.5px away, leaving 1.5px of clear air (and
+  // 2px of left margin on lane 0) so dots and strokes never touch or clip.
+  // The curve radius is half the pitch, the most a turn into the next lane
+  // can take without its horizontal run reversing. The vertical midline is
+  // decoupled from the pitch, so tightening lanes cannot move dots off the
+  // row's center. SWIMLANE_HEIGHT is also the row height: the SVG is
+  // exactly one row tall, which is what lets the graph ride along in an
+  // ordinary scrolling list instead of needing a canvas sized to the whole
   // history.
   const SWIMLANE_HEIGHT = 22;
-  const SWIMLANE_WIDTH = 6;
+  const SWIMLANE_WIDTH = 5;
   const SWIMLANE_MIDLINE = SWIMLANE_HEIGHT / 2;
   const SWIMLANE_CURVE_RADIUS = SWIMLANE_WIDTH / 2;
   // Compact merge row geometry when "Show merges" is off (mb-aw7x):
-  // A lone compact merge takes 10 px (45% of 22 px, leaving 16 px center-to-center to each
-  // adjacent commit dot); consecutive compact merges tighten via an inverse-spring floor down
-  // to 6 px (2 * SWIMLANE_CURVE_RADIUS), the exact minimum height where S-curves and fan-out
-  // arcs stay tangent without kinks or reversed runs. Integer heights prevent subpixel seams
-  // between stacked row SVGs.
-  const COMPACT_MERGE_SINGLE_HEIGHT = 10;
-  const COMPACT_MERGE_MIN_HEIGHT = SWIMLANE_CURVE_RADIUS * 2;
+  // A lone plain merge takes 8 px (36% of 22 px, leaving 15 px center-to-center to each
+  // adjacent commit dot); consecutive plain merges tighten via an exponential spring floor
+  // down to 6 px (8 -> 7 -> 6, keeping midline=3 exact at the floor and retaining 2 px
+  // vertical clearance between stacked r=2 dots without subpixel seams).
+  const COMPACT_MERGE_SINGLE_HEIGHT = 8;
+  const COMPACT_MERGE_MIN_HEIGHT = 6;
   // Marker geometry deliberately diverges from upstream: topology is
   // expressed by the lanes, and every vertex is the same solid dot.
   const CIRCLE_RADIUS = 3;
@@ -328,7 +328,7 @@
 
   /**
    * Spring-compressed per-row height (px) for a contiguous run of *runLength* compact merge
-   * rows: 10 px for 1, 8 px each for 2, 7 px each for 3, and 6 px each for 4+.
+   * rows: 8 px for 1, 7 px each for 2, and 6 px each for 3+.
    *
    * @param {number} runLength
    * @returns {number}
@@ -446,15 +446,85 @@
   }
 
   /**
+   * Format an SVG coordinate cleanly (up to 2 decimal places, stripping trailing zeros).
+   *
+   * @param {number} value
+   * @returns {string}
+   */
+  function fmtCoord(value) {
+    return String(Math.round(value * 100) / 100);
+  }
+
+  /**
+   * Map each passing lane in *targetRow* (keyed by its output or input lane index) to its
+   * horizontal lane-index delta (`outputIndex - inputIndex`). Uses the exact same cursor
+   * pairing as `renderCommitGraph` so duplicate parent IDs never cross-match.
+   *
+   * @param {MetabrowserGitGraphRow} targetRow
+   * @param {"byOutput" | "byInput"} keyBy
+   * @returns {Map<number, number>}
+   */
+  function passingLaneDeltas(targetRow, keyBy) {
+    /** @type {Map<number, number>} */
+    const deltas = new Map();
+    const commitId = targetRow.commit.id;
+    const inputs = targetRow.inputSwimlanes;
+    const outputs = targetRow.outputSwimlanes;
+    const inputIndex = inputs.findIndex((lane) => lane.id === commitId);
+    const circleIndex = inputIndex !== -1 ? inputIndex : inputs.length;
+    let outIdx = 0;
+    for (let index = 0; index < inputs.length; index += 1) {
+      if (inputs[index].id === commitId) {
+        if (index === circleIndex) {
+          outIdx += 1;
+        }
+        continue;
+      }
+      if (outIdx < outputs.length && inputs[index].id === outputs[outIdx].id) {
+        deltas.set(keyBy === "byOutput" ? outIdx : index, outIdx - index);
+        outIdx += 1;
+      }
+    }
+    return deltas;
+  }
+
+  /**
+   * Fritsch–Carlson monotone Hermite boundary slope `dx/dy` between two adjacent row segments.
+   * Returns 0 (vertical tangent) whenever either segment is vertical or they reverse direction,
+   * and the harmonic mean when both shift in the same direction — yielding exact straight
+   * diagonals across consecutive same-slope rows while keeping every cubic control point
+   * strictly inside `[min(x1, x2), max(x1, x2)]` (zero wiggle or overshoot).
+   *
+   * @param {number} slopeA
+   * @param {number} slopeB
+   * @returns {number}
+   */
+  function monotoneBoundarySlope(slopeA, slopeB) {
+    if (slopeA === 0 || slopeB === 0 || slopeA * slopeB <= 0) {
+      return 0;
+    }
+    return (2 * slopeA * slopeB) / (slopeA + slopeB);
+  }
+
+  /**
    * Render one row's gutter as a standalone SVG element.
    *
    * Port of `renderSCMHistoryItemGraph`. The element is exactly one row
    * tall and as wide as the row's lanes require, so rows can be created
    * and discarded as the list scrolls. Optional `{rowHeight, compact}`
-   * scales vertical geometry cleanly for compact merge connector rows.
+   * scales vertical geometry cleanly for compact merge connector rows,
+   * and optional `{prevRow, nextRow, prevRowHeight, nextRowHeight}`
+   * provides C1-continuous diagonal tangents across multi-row shifts.
    *
    * @param {MetabrowserGitGraphRow} row
-   * @param {{rowHeight?: number, compact?: boolean}} [options]
+   * @param {{
+   *   rowHeight?: number,
+   *   compact?: boolean,
+   *   prevRow?: MetabrowserGitGraphRow | null,
+   *   nextRow?: MetabrowserGitGraphRow | null,
+   *   prevRowHeight?: number,
+   *   nextRowHeight?: number,
+   * }} [options]
    * @returns {SVGSVGElement}
    */
   function renderCommitGraph(row, options = {}) {
@@ -462,11 +532,29 @@
     svg.classList.add("git-graph-svg");
 
     const rowHeight =
-      typeof options.rowHeight === "number" && options.rowHeight > 0
+      typeof options.rowHeight === "number" &&
+      Number.isFinite(options.rowHeight) &&
+      options.rowHeight > 0
         ? options.rowHeight
         : SWIMLANE_HEIGHT;
     const midline = rowHeight / 2;
     const compact = options.compact === true || rowHeight < SWIMLANE_HEIGHT;
+    const prevRow = options.prevRow ?? null;
+    const nextRow = options.nextRow ?? null;
+    const prevRowHeight =
+      typeof options.prevRowHeight === "number" &&
+      Number.isFinite(options.prevRowHeight) &&
+      options.prevRowHeight > 0
+        ? options.prevRowHeight
+        : SWIMLANE_HEIGHT;
+    const nextRowHeight =
+      typeof options.nextRowHeight === "number" &&
+      Number.isFinite(options.nextRowHeight) &&
+      options.nextRowHeight > 0
+        ? options.nextRowHeight
+        : SWIMLANE_HEIGHT;
+    const prevDeltas = prevRow ? passingLaneDeltas(prevRow, "byOutput") : null;
+    const nextDeltas = nextRow ? passingLaneDeltas(nextRow, "byInput") : null;
 
     const commit = row.commit;
     const inputSwimlanes = row.inputSwimlanes;
@@ -515,12 +603,11 @@
       }
 
       // A lane passing through this row. Straight down if it keeps its
-      // index; otherwise a monotonic cubic Bezier S-curve into its new
-      // index. Control points sit at `(x1, midline)` and `(x2, midline)`,
-      // so the curve stays strictly inside `[min(x1, x2), max(x1, x2)]`
-      // with vertical tangents at both row boundaries (zero outward bulge
-      // or right-then-left wiggle, and clean at every row height down to
-      // `COMPACT_MERGE_MIN_HEIGHT`).
+      // index; otherwise a C1-continuous Fritsch–Carlson monotone Hermite
+      // spline into its new index. Consecutive rows shifting in the same
+      // direction share their diagonal tangent (rendering straight diagonals
+      // across multi-row shifts instead of wavy S-curve staircases), while
+      // entry from and exit into vertical lanes smoothly round to vertical.
       if (
         outputSwimlaneIndex < outputSwimlanes.length &&
         inputSwimlanes[index].id === outputSwimlanes[outputSwimlaneIndex].id
@@ -531,10 +618,24 @@
           const path = createPath(color);
           const x1 = SWIMLANE_WIDTH * (index + 1);
           const x2 = SWIMLANE_WIDTH * (outputSwimlaneIndex + 1);
-          path.setAttribute(
-            "d",
-            `M ${x1} 0 C ${x1} ${midline} ${x2} ${midline} ${x2} ${rowHeight}`,
-          );
+          const curSlope = (x2 - x1) / rowHeight;
+          const prevSlope = prevDeltas
+            ? ((prevDeltas.get(index) ?? 0) * SWIMLANE_WIDTH) / prevRowHeight
+            : 0;
+          const nextSlope = nextDeltas
+            ? ((nextDeltas.get(outputSwimlaneIndex) ?? 0) * SWIMLANE_WIDTH) / nextRowHeight
+            : 0;
+          const mIn = monotoneBoundarySlope(prevSlope, curSlope);
+          const mOut = monotoneBoundarySlope(curSlope, nextSlope);
+          if (Math.abs(mIn - curSlope) < 1e-6 && Math.abs(mOut - curSlope) < 1e-6) {
+            path.setAttribute("d", `M ${x1} 0 L ${x2} ${rowHeight}`);
+          } else {
+            const cx1 = fmtCoord(x1 + (mIn * rowHeight) / 3);
+            const cy1 = fmtCoord(rowHeight / 3);
+            const cx2 = fmtCoord(x2 - (mOut * rowHeight) / 3);
+            const cy2 = fmtCoord((2 * rowHeight) / 3);
+            path.setAttribute("d", `M ${x1} 0 C ${cx1} ${cy1} ${cx2} ${cy2} ${x2} ${rowHeight}`);
+          }
           svg.append(path);
         }
         outputSwimlaneIndex += 1;

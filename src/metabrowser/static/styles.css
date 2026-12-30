@@ -9379,8 +9379,28 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   font-size: var(--nav-font-size);
 }
 
-.git-graph-row-compact {
+.git-graph-list[data-graph-side="left"] .git-graph-row-compact {
   padding-right: 0;
+}
+
+/* Right-aligned commit graph (default; swappable to "left" via data-graph-side):
+   commits left-align on the nav column's shared inset (--pane-header-padding-x) and
+   expand across the available width, while the horizontally mirrored graph sits flush
+   on the right edge with trunk (lane 0) anchored on one vertical spine and side
+   branches growing leftward. */
+.git-graph-list[data-graph-side="right"] .git-graph-row {
+  flex-direction: row-reverse;
+  padding-left: calc(var(--pane-header-padding-x) - 2px);
+  padding-right: 4px;
+}
+
+.git-graph-list[data-graph-side="right"] .git-graph-body {
+  padding-left: 0;
+  padding-right: 6px;
+}
+
+.git-graph-list[data-graph-side="right"] .git-graph-svg {
+  transform: scaleX(-1);
 }
 
 .git-graph-row:hover {
@@ -10369,7 +10389,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   color: var(--muted);
 }
 .git-graph-item {
-  height: 22px;
+  height: var(--git-row-height, 22px);
 }
 
 /* ── Clickable and static chips ───────────────────────────────────

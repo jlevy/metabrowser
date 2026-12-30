@@ -262,14 +262,26 @@
         const later = at < 0 ? [] : MAIN_TABS.slice(at + 1);
         navBar.insertBefore(btn, later.map(({ id }) => tabButton(id)).find(Boolean) ?? null);
       }
-      // A panel the server did not draw gets its toolbar too, empty until it fills it.
-      if (!document.querySelector(`[data-nav-toolbar="${panel.id}"]`)) {
-        const toolbar = document.createElement("div");
-        toolbar.className = "nav-toolbar";
-        toolbar.id = `nav-toolbar-${panel.id}`;
-        toolbar.dataset.navToolbar = panel.id;
-        toolbar.hidden = true;
-        content.before(toolbar);
+      // A panel the server did not draw gets its toolbar and metadata band too, matching
+      // server-rendered tabs (such as Commits registered dynamically on a checkout subdir).
+      let toolbar = document.querySelector(`[data-nav-toolbar="${panel.id}"]`);
+      if (!toolbar) {
+        const createdToolbar = document.createElement("div");
+        createdToolbar.className = "nav-toolbar";
+        createdToolbar.id = `nav-toolbar-${panel.id}`;
+        createdToolbar.dataset.navToolbar = panel.id;
+        createdToolbar.hidden = true;
+        content.before(createdToolbar);
+        toolbar = createdToolbar;
+      }
+      if (
+        !document.getElementById(`nav-metadata-${panel.id}`) &&
+        typeof toolbar.after === "function"
+      ) {
+        const metadataBand = document.createElement("div");
+        metadataBand.className = "nav-metadata-band";
+        metadataBand.id = `nav-metadata-${panel.id}`;
+        toolbar.after(metadataBand);
       }
       if (!content.querySelector(`[data-tab-content="${panel.id}"]`)) {
         const container = document.createElement("div");

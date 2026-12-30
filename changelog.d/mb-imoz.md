@@ -1,5 +1,5 @@
-- Replace the Commits graph’s shifting-lane arc pair with a monotonic cubic Bezier
-  spline so lanes that shift horizontally stay strictly between their entry and exit
-  columns with vertical tangents at row boundaries, removing the outward right-then-left
-  wiggle
+- Replace the Commits graph’s shifting-lane arc pair with Fritsch–Carlson monotone
+  Hermite splines and tighten lane pitch so multi-row diagonal shifts render as smooth
+  straight diagonals with rounded vertical entry and exit, eliminating both outward
+  right-then-left wiggles and wavy per-row staircases
   ([Git History Interface](docs/project/architecture/arch-interface-git-history.md#lane-curves)).

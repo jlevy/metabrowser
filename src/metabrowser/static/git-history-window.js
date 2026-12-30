@@ -295,21 +295,50 @@
       const located = locateOffset(segmentStart, boundedScrollTop, segmentEnd);
       const logicalTop = Math.min(located.ordinal, segmentEnd - 1);
       const pixelOffset = located.offsetPx;
-      const lowerTrigger = segmentHeight * 0.25;
-      const upperTrigger = segmentHeight * 0.75;
-      const nearEarlierEdge = segmentStart > 0 && boundedScrollTop < lowerTrigger;
-      const nearLaterEdge =
-        segmentEnd < rowCount && boundedScrollTop + viewportHeight > upperTrigger;
+      let nearEarlierEdge;
+      let nearLaterEdge;
+      let visibleRows;
+      if (!hasVariableHeights) {
+        const lowerTrigger = segmentHeight * 0.25;
+        const upperTrigger = segmentHeight * 0.75;
+        nearEarlierEdge = segmentStart > 0 && boundedScrollTop < lowerTrigger;
+        nearLaterEdge = segmentEnd < rowCount && boundedScrollTop + viewportHeight > upperTrigger;
+        visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
+      } else {
+        let acc = -pixelOffset;
+        let visibleEnd = logicalTop;
+        while (visibleEnd < segmentEnd && acc < viewportHeight) {
+          acc += heightOf(visibleEnd);
+          visibleEnd += 1;
+        }
+        visibleRows = Math.max(1, visibleEnd - logicalTop);
+        // Trigger and recenter both in row units so crossing a 22 px <-> 6 px compact-merge
+        // density boundary cannot place the recentered row outside [25%, 75%] (A4).
+        const lowerRow = segmentStart + Math.floor(segmentRows * 0.25);
+        const upperRow = segmentStart + Math.ceil(segmentRows * 0.75);
+        nearEarlierEdge = segmentStart > 0 && logicalTop < lowerRow;
+        nearLaterEdge =
+          segmentEnd < rowCount &&
+          (visibleEnd > upperRow || boundedScrollTop + viewportHeight >= segmentHeight - 1);
+      }
       if (!nearEarlierEdge && !nearLaterEdge) {
         return { scrollTop: boundedScrollTop, rebased: false };
       }
 
-      const visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
-      const targetStart = clamp(
+      let targetStart = clamp(
         logicalTop - Math.floor((segmentRows - visibleRows) / 2),
         0,
         rowCount - segmentRows,
       );
+      if (
+        hasVariableHeights &&
+        targetStart + segmentRows < rowCount &&
+        rangeHeight(logicalTop, targetStart + segmentRows) < viewportHeight
+      ) {
+        // Ensure at least one viewport of rows sits below logicalTop in the new segment so
+        // read()'s scrollTop clamp never pushes logicalTop backward on dense compact runs.
+        targetStart = clamp(logicalTop, 0, rowCount - segmentRows);
+      }
       if (targetStart === segmentStart) {
         return { scrollTop: boundedScrollTop, rebased: false };
       }
@@ -425,15 +454,33 @@
       }
       const target = clamp(integer(ordinal, "ordinal", { allowZero: true }), 0, rowCount - 1);
       const segmentRows = Math.min(rowCount, segmentCapacity);
+      const height = Math.max(rowHeight, viewportHeight);
       if (target < segmentStart || target >= segmentStart + segmentRows) {
+        let visibleRows = Math.max(1, Math.ceil(height / rowHeight));
+        if (hasVariableHeights) {
+          let acc = 0;
+          let cursor = target;
+          while (cursor < rowCount && cursor < target + segmentRows && acc < height) {
+            acc += heightOf(cursor);
+            cursor += 1;
+          }
+          visibleRows = Math.max(1, cursor - target);
+        }
         segmentStart = clamp(
-          target - Math.floor(segmentRows / 2),
+          target - Math.floor((segmentRows - visibleRows) / 2),
           0,
           Math.max(0, rowCount - segmentRows),
         );
       }
+      if (
+        hasVariableHeights &&
+        align === "start" &&
+        segmentStart + segmentRows < rowCount &&
+        rangeHeight(target, segmentStart + segmentRows) < height
+      ) {
+        segmentStart = clamp(target, 0, Math.max(0, rowCount - segmentRows));
+      }
       const segmentEnd = segmentStart + segmentRows;
-      const height = Math.max(rowHeight, viewportHeight);
       const rowTop = rangeHeight(segmentStart, target);
       const targetHeight = heightOf(target);
       const maximum = Math.max(0, rangeHeight(segmentStart, segmentEnd) - height);

@@ -6194,7 +6194,14 @@ declare global {
     isMergeCommit(commit: MetabrowserGitCommit | null | undefined): boolean;
     renderCommitGraph(
       row: MetabrowserGitGraphRow,
-      options?: { rowHeight?: number; compact?: boolean },
+      options?: {
+        rowHeight?: number;
+        compact?: boolean;
+        prevRow?: MetabrowserGitGraphRow | null;
+        nextRow?: MetabrowserGitGraphRow | null;
+        prevRowHeight?: number;
+        nextRowHeight?: number;
+      },
     ): SVGSVGElement;
   };
 
@@ -6308,8 +6315,8 @@ declare global {
     reveal?: ((how: MetabrowserRevealHow) => unknown) | null;
     /**
      * Home (main-tabs.js, `goHome`): put the panel back as a fresh load of `/view/` draws
-     * it, from what it holds and with no read. A panel that keeps nothing across a switch
-     * to it, as Commits, which lands on its newest commit every time, has none.
+     * it, from what it holds and with no read. A panel that keeps no transient state
+     * across a switch to it has none.
      */
     home?: (() => void) | null;
   };
@@ -7519,6 +7526,7 @@ declare global {
       GIT_DETAIL_CACHE_SIZE?: number;
       GIT_HISTORY_PAGE_CACHE_PAGES?: number;
       GIT_HISTORY_SEGMENT_REBASE_PX?: number;
+      GIT_GRAPH_SIDE?: "left" | "right";
       GIT_HISTORY_WINDOW_MAX_ROWS?: number;
       GIT_HISTORY_WINDOW_OVERSCAN_ROWS?: number;
       GIT_HOVER_DEBOUNCE_MS?: number;

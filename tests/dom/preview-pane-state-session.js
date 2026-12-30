@@ -606,6 +606,14 @@ function createShell(pathname, network, options = {}) {
     if (toolbar.dataset.navToolbar !== "files") {
       elements.set(id, toolbar);
     }
+    toolbar.after = (band) => {
+      if (band?.id) {
+        elements.set(band.id, band);
+        band.remove = () => {
+          elements.delete(band.id);
+        };
+      }
+    };
     toolbar.remove = () => {
       toolbars.splice(toolbars.indexOf(toolbar), 1);
       elements.delete(id);

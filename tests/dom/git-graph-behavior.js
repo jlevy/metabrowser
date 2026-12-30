@@ -414,9 +414,9 @@ function countTags(svg, tagName) {
     !graph.isCompactMergeCommit(plainMerge, true),
   );
 
-  // Spring-compressed height schedule: monotonically non-increasing from 10 px down to 6 px.
+  // Spring-compressed height schedule: monotonically non-increasing from 8 px down to 6 px.
   const schedule = [1, 2, 3, 4, 5, 10].map((n) => graph.compactMergeRunHeight(n));
-  assertEqual("compact: inverse-spring heights", schedule, [10, 8, 7, 6, 6, 6]);
+  assertEqual("compact: inverse-spring heights", schedule, [8, 7, 6, 6, 6, 6]);
   assertTrue(
     "compact: minimum height is >= 2 * curve radius",
     graph.COMPACT_MERGE_MIN_HEIGHT >= graph.SWIMLANE_CURVE_RADIUS * 2,
@@ -440,7 +440,7 @@ function countTags(svg, tagName) {
   assertEqual(
     "compact: computeRowHeights compresses single and consecutive runs while keeping ref merges full",
     Array.from(graph.computeRowHeights(mixed, { showMerges: false })),
-    [22, 10, 22, 7, 7, 7, 22, 6, 6, 6, 6, 22],
+    [22, 8, 22, 6, 6, 6, 22, 6, 6, 6, 6, 22],
   );
   assertEqual(
     "compact: computeRowHeights with showMerges true returns uniform full height",
@@ -554,14 +554,66 @@ function countTags(svg, tagName) {
               cx1 <= maxX &&
               cx2 >= minX &&
               cx2 <= maxX &&
-              cy1 === height / 2 &&
-              cy2 === height / 2 &&
+              Math.abs(cy1 - height / 3) <= 0.02 &&
+              Math.abs(cy2 - (2 * height) / 3) <= 0.02 &&
               y2 === height,
           );
         }
       }
     }
   }
+
+  // Multi-row diagonal continuity: 4 consecutive rows shifting an outer lane left by 1 lane
+  // per row render as smooth vertical-to-diagonal entry, straight interior diagonals (`L`),
+  // and smooth diagonal-to-vertical exit — zero wavy S-curve staircase.
+  const multiRowDiagonal = [
+    commit("m1", ["m2", "b1"]),
+    commit("m2", ["m3", "b2"]),
+    commit("m3", ["m4", "b3"]),
+    commit("m4", ["c1", "b4"]),
+    commit("b1", ["c1"]),
+    commit("b2", ["c2"]),
+    commit("b3", ["c3"]),
+    commit("c1", ["c2"]),
+    commit("c2", ["c3"]),
+    commit("c3", ["c4"]),
+    commit("c4", ["base"]),
+    commit("b4", ["base"]),
+    commit("base", []),
+  ];
+  const diagRows = graph.computeSwimlanes(multiRowDiagonal, { headRevision: "m1" }).rows;
+  const c1Idx = diagRows.findIndex((r) => r.commit.id === "c1");
+  const c2Idx = diagRows.findIndex((r) => r.commit.id === "c2");
+  const c3Idx = diagRows.findIndex((r) => r.commit.id === "c3");
+  const renderWithNeighbors = (idx) =>
+    graph.renderCommitGraph(diagRows[idx], {
+      rowHeight: graph.SWIMLANE_HEIGHT,
+      prevRow: diagRows[idx - 1] ?? null,
+      nextRow: diagRows[idx + 1] ?? null,
+      prevRowHeight: graph.SWIMLANE_HEIGHT,
+      nextRowHeight: graph.SWIMLANE_HEIGHT,
+    });
+  const c1Paths = renderWithNeighbors(c1Idx)
+    .children.filter((c) => c.tagName === "path")
+    .map((c) => c.getAttribute("d") ?? "");
+  const c2Paths = renderWithNeighbors(c2Idx)
+    .children.filter((c) => c.tagName === "path")
+    .map((c) => c.getAttribute("d") ?? "");
+  const c3Paths = renderWithNeighbors(c3Idx)
+    .children.filter((c) => c.tagName === "path")
+    .map((c) => c.getAttribute("d") ?? "");
+  assertTrue(
+    "multi-row diagonal: entry row eases smoothly from vertical onto diagonal",
+    c1Paths.some((d) => /^M \d+ 0 C \d+ [\d.]+ [\d.]+ [\d.]+ \d+ 22$/.test(d)),
+  );
+  assertTrue(
+    "multi-row diagonal: interior row renders a straight diagonal line (no wavy S-curve)",
+    c2Paths.some((d) => /^M \d+ 0 L \d+ 22$/.test(d)),
+  );
+  assertTrue(
+    "multi-row diagonal: exit row eases smoothly from diagonal back to vertical",
+    c3Paths.some((d) => /^M \d+ 0 C [\d.]+ [\d.]+ \d+ [\d.]+ \d+ 22$/.test(d)),
+  );
 }
 
 if (failures.length > 0) {

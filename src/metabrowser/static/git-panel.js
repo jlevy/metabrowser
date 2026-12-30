@@ -83,6 +83,12 @@
   // merge commits omit their repetitive commit message and compact via a spring height model;
   // checking "Show merges" restores full 22 px merge rows with subjects, author icons, and ages.
   let showMerges = false;
+  // Which edge of each Commits row holds the commit graph ("right" by default, swappable to
+  // "left" via `METABROWSER_SETTINGS.GIT_GRAPH_SIDE` or `setGraphSide` for a future preference).
+  /** @type {"left" | "right"} */
+  const DEFAULT_GRAPH_SIDE = settings.GIT_GRAPH_SIDE === "left" ? "left" : "right";
+  /** @type {"left" | "right"} */
+  let graphSide = DEFAULT_GRAPH_SIDE;
   /** @type {WeakSet<HTMLInputElement>} */
   const wiredShowMergesInputs = new WeakSet();
 
@@ -3072,16 +3078,34 @@
     showMerges = desired;
     rowDataVersion += 1;
     state.mountedRange = null;
+    /** @type {number | null} */
+    let targetScrollTop = null;
     if (anchor && scroller && state.rowCount > 0) {
       const ordinal = Math.min(anchor.ordinal, state.rowCount - 1);
       const targetHeight = rowHeightForOrdinal(state, ordinal);
       const intraOffset = Math.min(anchor.offsetPx, Math.max(0, targetHeight - 1));
-      scroller.scrollTop =
+      targetScrollTop =
         historyOrigin() +
         state.virtualWindow.rebaseToOrdinal(ordinal, viewportHeight(scroller), "start") +
         intraOffset;
     }
-    renderVirtualRows(true);
+    renderVirtualRows(true, targetScrollTop);
+  }
+
+  /**
+   * Switch which side of each Commits row renders the commit graph ("right" or "left").
+   * Flips `data-graph-side` on `.git-graph-list` so CSS mirrors the graph and row layout
+   * without recomputing swimlanes or rebuilding SVGs.
+   *
+   * @param {"left" | "right"} next
+   */
+  function setGraphSide(next) {
+    const desired = next === "left" ? "left" : "right";
+    graphSide = desired;
+    const list = panelElement()?.querySelector(".git-graph-list");
+    if (list instanceof HTMLElement) {
+      list.dataset.graphSide = desired;
+    }
   }
 
   /** Whether Commits is the panel in front: main-tabs.js hides every other panel. */
@@ -3431,21 +3455,24 @@
    * before any DOM is updated.
    *
    * @param {boolean} [force]
+   * @param {number | null} [targetScrollTop]
    */
-  function renderVirtualRows(force = false) {
+  function renderVirtualRows(force = false, targetScrollTop = null) {
     const list = panelElement()?.querySelector(".git-graph-list");
     const scroller = historyScroller();
     if (!(list instanceof HTMLElement) || !scroller || paintHeld) {
       return;
     }
     const origin = historyOrigin();
+    const requestedScrollTop =
+      targetScrollTop !== null && Number.isFinite(targetScrollTop)
+        ? targetScrollTop
+        : scroller.scrollTop || 0;
     const range = state.virtualWindow.read(
-      Math.max(0, (scroller.scrollTop || 0) - origin),
+      Math.max(0, requestedScrollTop - origin),
       viewportHeight(scroller),
     );
-    if (range.rebased && scroller.scrollTop !== range.scrollTop + origin) {
-      scroller.scrollTop = range.scrollTop + origin;
-    }
+    const desiredScrollTop = range.rebased ? range.scrollTop + origin : requestedScrollTop;
     const previous = state.mountedRange;
     const partsValid =
       mountedListParts !== null &&
@@ -3461,6 +3488,9 @@
       previous.end === range.end &&
       previous.segmentStart === range.segmentStart
     ) {
+      if (scroller.scrollTop !== desiredScrollTop) {
+        scroller.scrollTop = desiredScrollTop;
+      }
       return;
     }
 
@@ -3476,8 +3506,10 @@
     // Preserve scrollTop across DOM updates: WebKit can clamp the outer scroller to 0
     // when replacing or recycling children momentarily shrinks the only child of #tab-git.
     // Prefer the virtual window's precomputed height on incremental updates to avoid
-    // forcing a synchronous `list.scrollHeight` read before DOM mutation.
-    const preservedScrollTop = scroller.scrollTop;
+    // forcing a synchronous `list.scrollHeight` read before DOM mutation. Writing
+    // `desiredScrollTop` after `list.style.minHeight` and the updated spacers are mounted
+    // prevents browsers from clamping expanded scroll offsets (e.g. toggling Show merges on).
+    const preservedScrollTop = desiredScrollTop;
     const prevMinHeight = list.style.minHeight;
     const knownHeight = range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx;
     const holdHeight =
@@ -3607,6 +3639,29 @@
       cancelHover(hoverRevision);
     }
 
+    /**
+     * Look up an already-computed swimlane row for *targetOrdinal* without triggering a new
+     * `computeSwimlanes` call, so passing-lane splines can read adjacent row tangents cleanly.
+     *
+     * @param {number} targetOrdinal
+     * @returns {MetabrowserGitGraphRow | null}
+     */
+    const cachedSwimlaneRowAt = (targetOrdinal) => {
+      if (targetOrdinal < 0 || targetOrdinal >= state.rowCount) {
+        return null;
+      }
+      const neighborPage = cachedPageForOrdinal(state, targetOrdinal);
+      if (!neighborPage) {
+        return null;
+      }
+      const cached = pageSwimlaneCache.get(neighborPage);
+      if (!cached || cached.refColorsVersion !== refColorsVersion) {
+        return null;
+      }
+      const local = targetOrdinal - neighborPage.startOrdinal;
+      return local >= 0 && local < cached.rows.length ? cached.rows[local] : null;
+    };
+
     /** @type {HTMLElement[]} */
     const desiredNodes = [];
     /** @type {Set<number>} */
@@ -3642,7 +3697,14 @@
               existing.releaseCopy();
               existing.item.remove();
             }
-            const built = buildMountedRow(fresh, ordinal, present.rowHeight, present.compactMode);
+            const prevRow = cachedSwimlaneRowAt(ordinal - 1);
+            const nextRow = cachedSwimlaneRowAt(ordinal + 1);
+            const built = buildMountedRow(fresh, ordinal, present.rowHeight, present.compactMode, {
+              prevRow,
+              nextRow,
+              prevRowHeight: prevRow ? rowHeightForOrdinal(state, ordinal - 1) : undefined,
+              nextRowHeight: nextRow ? rowHeightForOrdinal(state, ordinal + 1) : undefined,
+            });
             mountedRows.set(ordinal, built);
             keptOrdinals.add(ordinal);
             desiredNodes.push(built.item);
@@ -3777,12 +3839,13 @@
     }
     if (requestedOrdinal >= state.rowCount && delta > 0 && state.cursor && !state.loading) {
       const nextOrdinal = state.rowCount;
-      state.focusedOrdinal = nextOrdinal;
-      state.pendingSelectionOrdinal = nextOrdinal;
+      const requestGeneration = historyGeneration;
+      const requestState = state;
       void loadNextPage(false).then((loaded) => {
+        if (requestGeneration !== historyGeneration || requestState !== state) {
+          return;
+        }
         if (!loaded || nextOrdinal >= state.rowCount) {
-          state.focusedOrdinal = currentOrdinal;
-          state.pendingSelectionOrdinal = null;
           return;
         }
         let landed = nextOrdinal;
@@ -3796,20 +3859,31 @@
             landed += 1;
           }
           if (landed >= state.rowCount) {
-            landed = nextOrdinal;
+            return;
           }
         }
-        state.focusedOrdinal = landed;
-        state.pendingSelectionOrdinal = landed;
         const scroller = historyScroller();
-        if (!scroller) {
+        const activeList = panelElement()?.querySelector(".git-graph-list");
+        if (!scroller || !(activeList instanceof HTMLElement)) {
           return;
         }
-        scroller.scrollTop =
+        const targetScrollTop =
           historyOrigin() +
           state.virtualWindow.rebaseToOrdinal(landed, viewportHeight(scroller), "nearest");
         state.mountedRange = null;
-        renderVirtualRows(true);
+        renderVirtualRows(true, targetScrollTop);
+        const landedRow = activeList.querySelector(`.git-graph-row[data-ordinal="${landed}"]`);
+        if (!(landedRow instanceof HTMLElement)) {
+          return;
+        }
+        state.focusedOrdinal = landed;
+        state.pendingSelectionOrdinal = null;
+        landedRow.focus({ preventScroll: true });
+        landedRow.scrollIntoView({ block: "nearest" });
+        const revision = landedRow.dataset.revision;
+        if (revision) {
+          void selectCommit(revision, { rowElement: landedRow });
+        }
       });
       return true;
     }
@@ -3955,9 +4029,11 @@
     if (!(list instanceof HTMLElement)) {
       const summary = document.createElement("div");
       summary.className = "git-history-summary nav-metadata";
-      list = document.createElement("div");
-      list.className = "git-graph-list";
-      list.addEventListener("focusin", handleCommitListFocus);
+      const createdList = document.createElement("div");
+      createdList.className = "git-graph-list";
+      createdList.dataset.graphSide = graphSide;
+      createdList.addEventListener("focusin", handleCommitListFocus);
+      list = createdList;
       // The tally sits in the metadata band beneath the Commits toolbar when the shell has one.
       const metadataHost = historyMetadata();
       if (metadataHost) {
@@ -4179,9 +4255,15 @@
    * @param {number} ordinal
    * @param {number} rowHeight
    * @param {"full" | "refs" | "compact"} compactMode
+   * @param {{
+   *   prevRow?: MetabrowserGitGraphRow | null,
+   *   nextRow?: MetabrowserGitGraphRow | null,
+   *   prevRowHeight?: number,
+   *   nextRowHeight?: number,
+   * }} [neighbors]
    * @returns {MountedRowEntry}
    */
-  function buildMountedRow(row, ordinal, rowHeight, compactMode) {
+  function buildMountedRow(row, ordinal, rowHeight, compactMode, neighbors = {}) {
     const commit = row.commit;
     const graph = graphModule();
     const isMerge = graph.isMergeCommit(commit);
@@ -4218,9 +4300,14 @@
     // width spent on empty lanes — and would also make every appended
     // page able to invalidate the rows above it.
     gutter.appendChild(
-      compactMerge
-        ? graph.renderCommitGraph(row, { rowHeight, compact: true })
-        : graph.renderCommitGraph(row),
+      graph.renderCommitGraph(row, {
+        rowHeight,
+        compact: compactMerge,
+        prevRow: neighbors.prevRow ?? null,
+        nextRow: neighbors.nextRow ?? null,
+        prevRowHeight: neighbors.prevRowHeight,
+        nextRowHeight: neighbors.nextRowHeight,
+      }),
     );
     element.appendChild(gutter);
 
@@ -4289,6 +4376,9 @@
     element.addEventListener("mouseleave", () => cancelHover(commit.id));
     const item = document.createElement("div");
     item.className = "git-graph-item";
+    if (compactMerge) {
+      item.style.setProperty("--git-row-height", `${rowHeight}px`);
+    }
     item.appendChild(element);
     const releaseCopy = window.metabrowser.mountRefMenus(element, item);
     return {
@@ -5762,6 +5852,7 @@
     disposeHistoryState(state);
     state = emptyState();
     showMerges = false;
+    graphSide = DEFAULT_GRAPH_SIDE;
     const toolbarInput = asInputElement(
       historyToolbar()?.querySelector('input[data-chip-check="show-merges"]'),
     );
@@ -6202,6 +6293,7 @@
         ensureHistoryToolbarControl();
         void ensureHistory({ backgroundHeadCheck: true });
       },
+      home: () => setShowMerges(false),
     });
     ensureHistoryToolbarControl();
 
@@ -6280,6 +6372,8 @@
       mountedSummaryRevision: () => mountedSummary?.revision ?? null,
       getShowMerges: () => showMerges,
       setShowMerges,
+      getGraphSide: () => graphSide,
+      setGraphSide,
       rowHeightForOrdinal: (/** @type {number} */ ordinal) => rowHeightForOrdinal(state, ordinal),
       wireCommitFileNavigation,
       setStateForTests: (/** @type {PanelState} */ next) => {
