@@ -37,6 +37,7 @@ from metabrowser.fonts.cache import (
     FontCacheStorage,
     installed_dir,
     manifest_blobs_present,
+    open_regular_retry,
     packaged_yaml_digest,
     read_manifest,
 )
@@ -380,7 +381,7 @@ class FontsetRegistry:
                     read_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
                     if hasattr(os, "O_NONBLOCK"):
                         read_flags |= os.O_NONBLOCK
-                    fd = directory.open(path.name, read_flags)
+                    fd = open_regular_retry(directory, path.name, read_flags)
                     try:
                         fd_st = os.fstat(fd)
                         if fd_st.st_size > FONTSET_MAX_BYTES:

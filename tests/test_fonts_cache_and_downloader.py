@@ -1019,3 +1019,89 @@ def test_stdlib_storage_hardening_cachedir_tag_parity_and_digest_newlines(
     crlf_bytes = b"id: public\r\nlabel: Public\r\n"
     assert packaged_yaml_digest(lf_text) == packaged_yaml_digest(crlf_bytes)
     assert packaged_yaml_digest(lf_text) == packaged_yaml_digest("id: public\r\nlabel: Public\r\n")
+
+    # 7. Registry and manifest_blobs_present retry PrivateStorageError(replaced=True) on
+    #    concurrent atomic replacement instead of degrading to invalid/missing.
+    from metabrowser.fonts.cache import manifest_blobs_present
+    from metabrowser.home import (
+        PrivateStorageError,
+        PrivateStorageLocation,
+        PrivateStorageViolation,
+    )
+
+    retry_root = tmp_path / "retry-cache"
+    storage.ensure_directory(retry_root, "fonts/installed")
+    storage.ensure_directory(retry_root, "fonts/blobs")
+    storage.ensure_directory(retry_root, "fonts/manifests")
+    blob_bytes = _fake_woff2(b"retry-blob")
+    blob_sha = hashlib.sha256(blob_bytes).hexdigest()
+    storage.write_file_atomic(retry_root, f"fonts/blobs/{blob_sha}.woff2", blob_bytes)
+    storage.write_file_atomic(
+        retry_root,
+        "fonts/installed/public.fontset.yml",
+        load_builtin_fontset_text("public").encode("utf-8"),
+    )
+    retry_manifest = FontsetManifest(
+        fontset_id="public",
+        sources_digest=load_builtin_fontset("public").sources_digest(),
+        pulled_at="2026-12-30T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="400",
+                style="normal",
+                sha256=blob_sha,
+                size_bytes=len(blob_bytes),
+                source_url="https://fonts.gstatic.com/public.woff2",
+            )
+        ],
+    )
+    storage.write_file_atomic(
+        retry_root,
+        "fonts/manifests/public.yml",
+        _dump_manifest_yaml(retry_manifest).encode("utf-8"),
+    )
+
+    injected_races: dict[str, int] = {}
+
+    class FlakyReplaceDirectory:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def open(self, name: str, flags: int) -> int:
+            count = injected_races.get(name, 0)
+            injected_races[name] = count + 1
+            if count == 0:
+                raise PrivateStorageError(
+                    PrivateStorageViolation.UNVERIFIABLE,
+                    PrivateStorageLocation.ENTRY,
+                    retry_root / name,
+                    replaced=True,
+                )
+            return int(self._inner.open(name, flags))
+
+        def list_regular_names(self) -> list[str]:
+            return list(self._inner.list_regular_names())
+
+        def unlink_regular(self, name: str) -> bool:
+            return bool(self._inner.unlink_regular(name))
+
+        def stat_entry(self, name: str) -> Any:
+            return self._inner.stat_entry(name)
+
+    class FlakyReplaceStorage(StdlibFontCacheStorage):
+        @contextmanager
+        def open_directory(
+            self, base: Path, relative_path: str, *, shared: Any = "repair"
+        ) -> Generator[Any]:
+            with super().open_directory(base, relative_path, shared=shared) as inner:
+                yield FlakyReplaceDirectory(inner)
+
+    flaky = FlakyReplaceStorage(default_root=retry_root)
+    assert manifest_blobs_present(retry_root, retry_manifest, storage=flaky) is True
+    assert injected_races[f"{blob_sha}.woff2"] == 2
+    retry_reg = FontsetRegistry(cache_root=retry_root, storage=flaky)
+    retry_entry = retry_reg.get("public")
+    assert retry_entry is not None
+    assert retry_entry.status == "cached"
+    assert injected_races["public.fontset.yml"] == 2

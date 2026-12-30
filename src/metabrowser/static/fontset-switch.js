@@ -344,9 +344,6 @@
     } else {
       root.removeAttribute("data-kpress-math-text");
     }
-    const changed =
-      previousFont !== font || previousMathText !== root.getAttribute("data-kpress-math-text");
-    const epoch = changed ? bumpFontEpoch() : host.__metabrowserFontEpoch || 0;
     if (persist) {
       writeCookie(INTERFACE_FONT_KEY, font);
     }
@@ -357,13 +354,16 @@
       sel.value = font;
     }
     const cssSwap = updateStylesheet(font);
+    const changed =
+      previousFont !== font ||
+      previousMathText !== root.getAttribute("data-kpress-math-text") ||
+      cssSwap.changed;
+    const epoch = changed ? bumpFontEpoch() : host.__metabrowserFontEpoch || 0;
     updateFontsetDetails(font);
-    if (changed || cssSwap.changed) {
+    if (changed) {
       const seq = ++switchSequence;
       refreshRenderedMath(cssSwap.promise, seq);
-      if (changed) {
-        notifyFontsetChange(font, epoch, cssSwap.promise, seq);
-      }
+      notifyFontsetChange(font, epoch, cssSwap.promise, seq);
     }
     if (meta?.delivery !== "cached") {
       return;

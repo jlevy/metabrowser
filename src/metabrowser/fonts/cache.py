@@ -19,6 +19,7 @@ owner-only verified storage helpers). Downstream callers outside Metabrowser can
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
 import secrets
@@ -49,6 +50,7 @@ from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
     CACHEDIR_TAG_SIGNATURE,
+    MAX_READ_OPENS,
     PrivateFileTooLargeError,
     PrivateStorageError,
     application_cache,
@@ -379,7 +381,16 @@ def _open_regular_in_dir(
     if dfd is not None and os.open in os.supports_dir_fd:
         fd = os.open(name, open_flags, _PRIVATE_FILE_MODE, dir_fd=dfd)
     else:
-        fd = os.open(dir_path / name, open_flags, _PRIVATE_FILE_MODE)
+        target = dir_path / name
+        if not hasattr(os, "O_NOFOLLOW"):
+            try:
+                lst = os.lstat(target)
+            except FileNotFoundError:
+                pass
+            else:
+                if not stat.S_ISREG(lst.st_mode):
+                    raise OSError(f"{name!r} is not a regular file")
+        fd = os.open(target, open_flags, _PRIVATE_FILE_MODE)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -798,12 +809,30 @@ def _list_regular_names(base: Path, rel_dir: str, *, storage: FontCacheStorage) 
         return []
 
 
+def open_regular_retry(directory: FontCacheDirectory, name: str, flags: int) -> int:
+    """Open *name* inside *directory*, retrying bounded atomic-replacement races."""
+
+    for attempt in range(MAX_READ_OPENS):
+        try:
+            return directory.open(name, flags)
+        except PrivateStorageError as error:
+            if not error.replaced or attempt + 1 == MAX_READ_OPENS:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def _acquire_file_lock(fd: int) -> None:
     if fcntl is not None:
         fcntl.flock(fd, fcntl.LOCK_EX)
     elif msvcrt is not None:  # pragma: no cover - Windows
-        os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                return
+            except OSError as error:
+                if error.errno != errno.EDEADLK:
+                    raise
 
 
 def _release_file_lock(fd: int) -> None:
@@ -831,6 +860,7 @@ def _named_lock(
     with thread_lock:
         lock_rel = f"{locks_rel}/{lock_name}"
         fd: int | None = None
+        last_error: OSError | None = None
         for _ in range(3):
             storage.ensure_directory(base, locks_rel)
             candidate_fd = storage.open_file(base, lock_rel, os.O_CREAT | os.O_RDWR)
@@ -841,7 +871,8 @@ def _named_lock(
                 with storage.open_directory(base, locks_rel, shared="keep") as locks_dir:
                     path_st = locks_dir.stat_entry(lock_name)
                 fd_st = os.fstat(candidate_fd)
-            except OSError:
+            except FileNotFoundError as error:
+                last_error = error
                 if locked:
                     _release_file_lock(candidate_fd)
                 os.close(candidate_fd)
@@ -857,7 +888,7 @@ def _named_lock(
             _release_file_lock(candidate_fd)
             os.close(candidate_fd)
         if fd is None:
-            raise OSError(f"could not stabilize font cache lock {lock_name!r}")
+            raise OSError(f"could not stabilize font cache lock {lock_name!r}") from last_error
         try:
             yield
         finally:
@@ -937,7 +968,7 @@ def manifest_blobs_present(
     try:
         with backend.open_directory(base, blobs_rel, shared="keep") as pdir:
             for face in manifest.faces:
-                fd = pdir.open(f"{face.sha256}.woff2", read_flags)
+                fd = open_regular_retry(pdir, f"{face.sha256}.woff2", read_flags)
                 os.close(fd)
     except STORAGE_REFUSAL_ERRORS:
         return False
