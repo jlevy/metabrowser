@@ -5,8 +5,8 @@ title: "Phase 1-2: Deterministic R1-R6 subsumption engine, anchored_now, and v2 
 kind: feature
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T20:37:24.520Z
-updated_at: 2026-12-30T01:38:29.757Z
+updated_at: 2026-12-30T04:13:46.823Z
 started_at: 2026-12-29T20:39:14.569Z
 closed_at: 2026-12-30T01:38:29.757Z
 close_reason: "Merged in formal Stack #1307 (PRs #1304, #1305, #1306 -> b9be9fe)"

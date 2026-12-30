@@ -5,8 +5,8 @@ title: "Phase 0A-6: Prevent section-heading + trailing action link overlap by co
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:34:21.145Z
-updated_at: 2026-12-30T00:33:47.217Z
+updated_at: 2026-12-30T04:13:30.192Z
 started_at: 2026-12-29T21:35:50.305Z
 closed_at: 2026-12-30T00:33:47.217Z
 close_reason: "Merged in formal GitHub Stack #1300 (PRs #1296, #1297, #1298, #1299 -> main 8a42a7f)"

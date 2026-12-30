@@ -5,8 +5,8 @@ title: "Phase 3: High-signal Repository Overview Recent Activity highlights, arc
 kind: feature
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T20:37:25.873Z
-updated_at: 2026-12-30T01:38:29.774Z
+updated_at: 2026-12-30T04:13:47.624Z
 started_at: 2026-12-29T23:02:24.262Z
 closed_at: 2026-12-30T01:38:29.774Z
 close_reason: "Merged in formal Stack #1307 (PRs #1304, #1305, #1306 -> b9be9fe)"

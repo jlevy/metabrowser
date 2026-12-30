@@ -5,8 +5,8 @@ title: "Implement mb-fs7w: darker View on GitHub button, header alignment, self-
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-28T20:03:14.634Z
-updated_at: 2026-12-28T21:26:19.490Z
+updated_at: 2026-12-30T04:13:48.035Z
 started_at: 2026-12-28T20:03:56.937Z
 closed_at: 2026-12-28T21:26:19.490Z
 close_reason: Implemented Phases 1-2 of optical vertical alignment and View on GitHub polish; verified 148 combined unit/Chrome checks and 201 bytes under startup script budget on stack/cosmetic-6-optical-alignment

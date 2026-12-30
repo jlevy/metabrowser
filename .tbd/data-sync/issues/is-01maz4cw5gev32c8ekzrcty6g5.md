@@ -5,14 +5,14 @@ title: "Decision (tentative): Optical vertical alignment and View on GitHub poli
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
 labels: []
 dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 review: null
 created_at: 2026-12-28T20:10:17.135Z
-updated_at: 2026-12-29T03:46:21.564Z
+updated_at: 2026-12-30T04:13:52.081Z
 closed_at: 2026-12-29T03:46:21.564Z
 close_reason: "Approved in maintainer browser review and merged into main via Stack #1278 (PRs #1281 at b6a41feb1 and #1282 at f68c8555a)."
 resolution: null

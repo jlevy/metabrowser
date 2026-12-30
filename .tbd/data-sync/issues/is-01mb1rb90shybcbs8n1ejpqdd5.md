@@ -5,8 +5,8 @@ title: "Phase 2: Virtualized infinite-scrolling Activity tab and Associated even
 kind: feature
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T20:37:25.142Z
-updated_at: 2026-12-30T01:38:29.767Z
+updated_at: 2026-12-30T04:13:47.227Z
 started_at: 2026-12-29T22:09:22.470Z
 closed_at: 2026-12-30T01:38:29.767Z
 close_reason: "Merged in formal Stack #1307 (PRs #1304, #1305, #1306 -> b9be9fe)"

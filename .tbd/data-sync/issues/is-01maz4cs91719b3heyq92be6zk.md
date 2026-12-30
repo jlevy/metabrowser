@@ -5,14 +5,14 @@ title: "Decision (tentative): Pulls and Issues overview page navigation (Q1-Q5)"
 kind: task
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md
 labels: []
 dependencies: []
 parent_id: is-01m7wys8y3epj61gncgjakhsd0
 review: null
 created_at: 2026-12-28T20:10:14.172Z
-updated_at: 2026-12-29T03:46:21.541Z
+updated_at: 2026-12-30T04:13:58.307Z
 closed_at: 2026-12-29T03:46:21.541Z
 close_reason: "Approved in maintainer browser review and merged into main via Stack #1278 (PRs #1281 at b6a41feb1 and #1282 at f68c8555a)."
 resolution: null

@@ -5,8 +5,8 @@ title: Holistic optical vertical alignment (x-height text & true-center icons) a
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-28T16:05:53.952Z
-updated_at: 2026-12-28T21:26:19.502Z
+updated_at: 2026-12-30T04:13:50.057Z
 started_at: 2026-12-28T16:06:39.350Z
 closed_at: 2026-12-28T21:26:19.502Z
 close_reason: Implemented Phases 1-2 of optical vertical alignment and View on GitHub polish; verified 148 combined unit/Chrome checks and 201 bytes under startup script budget on stack/cosmetic-6-optical-alignment

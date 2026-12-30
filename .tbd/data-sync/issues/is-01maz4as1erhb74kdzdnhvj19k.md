@@ -5,8 +5,8 @@ title: "Implement mb-g06n: symmetric Pulls and Issues overview page navigation, 
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-28T20:09:08.396Z
-updated_at: 2026-12-28T21:29:21.394Z
+updated_at: 2026-12-30T04:13:54.257Z
 started_at: 2026-12-28T20:09:46.192Z
 closed_at: 2026-12-28T21:29:21.394Z
 close_reason: Implemented Phases 1-2 of Pulls and Issues overview navigation and parity (127 UI goldens, 6 Chrome suites, Swift HistoryFallbackTests); landed on stack/cosmetic-7-pulls-issues-overview (32a44872b)

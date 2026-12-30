@@ -5,8 +5,8 @@ title: "Phase 0A-2: Remove inline status text and upgrade test_loading_states.py
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T20:37:21.257Z
-updated_at: 2026-12-30T00:33:47.187Z
+updated_at: 2026-12-30T04:13:16.219Z
 started_at: 2026-12-29T20:39:12.097Z
 closed_at: 2026-12-30T00:33:47.187Z
 close_reason: "Merged in formal GitHub Stack #1300 (PRs #1296, #1297, #1298, #1299 -> main 8a42a7f)"

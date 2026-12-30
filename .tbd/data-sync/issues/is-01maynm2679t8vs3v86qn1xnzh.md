@@ -5,8 +5,8 @@ title: "Plan spec: Pulls and Issues overview page navigation and parity UX"
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-28T15:52:04.038Z
-updated_at: 2026-12-28T21:29:21.412Z
+updated_at: 2026-12-30T04:13:56.290Z
 started_at: 2026-12-28T15:52:49.264Z
 closed_at: 2026-12-28T21:29:21.412Z
 close_reason: Implemented Phases 1-2 of Pulls and Issues overview navigation and parity (127 UI goldens, 6 Chrome suites, Swift HistoryFallbackTests); landed on stack/cosmetic-7-pulls-issues-overview (32a44872b)
