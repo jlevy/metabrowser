@@ -59,7 +59,9 @@ const SCRIPTS = [
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>commit summary</title>
 <link rel="stylesheet" href="/kpress/css/style-tokens.css">
 <link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" id="app-fontset-css" href="/kpress/css/app-fontset.css">
 <link rel="stylesheet" href="/diff/styles.css">
+<link rel="stylesheet" href="/kpress/css/document.css">
 <script>
   window.METABROWSER_SETTINGS = { SYNTAX_HIGHLIGHT_MAX_BYTES: 524288, SYNTAX_LANGUAGE_BY_BASENAME: {}, SYNTAX_LANGUAGE_BY_EXTENSION: {} };
   window.MetabrowserIcons = { copy: '<svg data-icon="copy"></svg>' };
@@ -328,6 +330,57 @@ const MEASURE = `async (widths) => {
       size: sizeLine ? { text: sizeLine.textContent, box: box(sizeLine) } : null,
     };
   }
+  // Embedded Markdown headings inside .git-commit-body stay strictly smaller than the
+  // commit subject above it even with the compiled default "public" fontset CSS and
+  // KPress's document.css loaded after styles.css (mb-ea64).
+  {
+    const { stage, handle } = draw(760, false);
+    const body = stage.querySelector(".git-commit-body");
+    const inert = window.MetabrowserInertHtml;
+    const host = document.createElement("div");
+    host.className = "metabrowser-kpress-host";
+    const article = document.createElement("article");
+    article.className = "kpress kpress-inert";
+    const sampleHtml =
+      "<div><div>" +
+      "<h1>Opening Heading</h1>" +
+      "<p>Prose paragraph.</p>" +
+      "<h2>Section Heading</h2>" +
+      "<p>More prose.</p>" +
+      "<h3>Subsection</h3>" +
+      "<h4>Detail</h4>" +
+      "<h5>Minor</h5>" +
+      "<h6>Note</h6>" +
+      "</div></div>";
+    article.append(inert.kpressProse(inert.sanitizeHtml(sampleHtml, "about:blank"), document));
+    host.append(article);
+    body.replaceChildren(host);
+    const px = (node) => round(parseFloat(getComputedStyle(node).fontSize));
+    const subjectEl = stage.querySelector(".git-commit-subject");
+    const proseEl = body.querySelector(".kpress-prose");
+    out.bodyHeadingsByFont = [];
+    for (const fontId of ["public", ""]) {
+      if (fontId) {
+        document.documentElement.dataset.appFont = fontId;
+      } else {
+        delete document.documentElement.dataset.appFont;
+      }
+      await frames();
+      const headings = {};
+      for (const tag of ["h1", "h2", "h3", "h4", "h5", "h6", "p"]) {
+        headings[tag] = px(proseEl.querySelector(tag));
+      }
+      const h1Style = getComputedStyle(proseEl.querySelector("h1"));
+      out.bodyHeadingsByFont.push({
+        font: fontId || "kpress",
+        subject: px(subjectEl),
+        headings,
+        openingH1MarginTop: round(parseFloat(h1Style.marginTop)),
+      });
+    }
+    delete document.documentElement.dataset.appFont;
+    handle?.dispose();
+  }
   // A commit with no count of files: the place is empty and takes no room.
   {
     const { stage, place } = draw(760, false, { ...detail, stats: {} });
@@ -578,6 +631,38 @@ async function main() {
         empty?.display === "none" && empty.height === 0,
         JSON.stringify(empty),
       );
+      const bodyHeadingsByFont = measured.bodyHeadingsByFont ?? [];
+      check(
+        "embedded commit-body headings were measured under both public and kpress fontsets",
+        JSON.stringify(bodyHeadingsByFont.map((entry) => entry.font)) ===
+          JSON.stringify(["public", "kpress"]),
+        JSON.stringify(bodyHeadingsByFont),
+      );
+      for (const bodyHeadings of bodyHeadingsByFont) {
+        const where = `commit body (${bodyHeadings.font})`;
+        check(
+          `${where}: embedded headings inside .git-commit-body stay strictly smaller than the commit subject`,
+          ["h1", "h2", "h3", "h4", "h5", "h6"].every(
+            (tag) => bodyHeadings.headings[tag] < bodyHeadings.subject,
+          ),
+          JSON.stringify(bodyHeadings),
+        );
+        check(
+          `${where}: embedded commit-body headings preserve descending size hierarchy down to body prose`,
+          bodyHeadings.headings.h1 > bodyHeadings.headings.h2 &&
+            bodyHeadings.headings.h2 > bodyHeadings.headings.h3 &&
+            bodyHeadings.headings.h3 > bodyHeadings.headings.h4 &&
+            bodyHeadings.headings.h4 === bodyHeadings.headings.p &&
+            bodyHeadings.headings.h5 === bodyHeadings.headings.p &&
+            bodyHeadings.headings.h6 === bodyHeadings.headings.p,
+          JSON.stringify(bodyHeadings),
+        );
+        check(
+          `${where}: an opening h1 inside .git-commit-body trims its top margin against the card padding`,
+          bodyHeadings.openingH1MarginTop === 0,
+          JSON.stringify(bodyHeadings),
+        );
+      }
       const tooltip = measured.tooltip;
       check(
         "the hover summary has its change line and no Diff summary",

@@ -522,6 +522,7 @@ caller never types an arrow or a modifier itself
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `⌃` | Text | The Control key, in a Control chord | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
+| `⇧` | Text | The Shift key, on its key cap | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↑` | Text | The Up arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↓` | Text | The Down arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `←` | Text | The Left arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |

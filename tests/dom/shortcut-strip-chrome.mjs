@@ -25,10 +25,10 @@
 //   the shell's tools load.
 //
 // A font set changed in a pane that has dropped items measures them again, shown: at
-// 190px the system font set shows Shift alone, and the default one, switched to
-// there, shows Shift and Help (review A1 on #544). At the narrowest pane, holding Shift
-// shows the revealed layer over the panel above the strip, listing Help and Quick Search,
-// which the resting strip dropped there.
+// 264px the system font set drops Quick Search (showing Shift and Help), and the default
+// one, switched to there, shows Shift, Help, and Quick Search (review A1 on #544; updated
+// for the narrower `⇧` keycap in mb-ek5c). At the narrowest pane, holding Shift shows the
+// revealed layer over the panel above the strip, listing Help and Quick Search.
 //
 // Each step writes `phase <name> <ms since start>` to stderr, so a slow run says where.
 import { launchChrome } from "./chrome-session.mjs";
@@ -43,9 +43,9 @@ const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - start
 // static/styles.css), and the default, `--tree-pane-width`.
 const NARROWEST = 180;
 const DEFAULT = 300;
-// A pane where the system font set shows Shift alone and the default one Shift and Help
-// (Chrome 152 on macOS: Help shows from 198px in the one and 181px in the other).
-const FONT_SWITCH_PX = 190;
+// A pane where the system font set shows Shift and Help and the default one shows all three
+// (Chrome on macOS with `⇧`: Quick Search shows from 275px in system and 252px in clean).
+const FONT_SWITCH_PX = 264;
 // Wide enough that every item shows in either font set, to read their widths.
 const WIDE = 420;
 // The strip's items, in their order, by label.
@@ -89,8 +89,13 @@ const READ = `async ({ width, font, reserve }) => {
     .filter((child) => !child.classList.contains("nav-shortcut-reveal"))
     .map((item) => {
       const rect = item.getBoundingClientRect();
+      const kbd = item.querySelector("kbd");
       return {
         label: item.querySelector(".nav-shortcut-label")?.textContent ?? "",
+        keyText: kbd?.textContent ?? "",
+        keyAriaHidden: kbd?.getAttribute("aria-hidden") ?? null,
+        keySpoken: item.querySelector(".visually-hidden")?.textContent ?? null,
+        keyHeight: kbd?.getBoundingClientRect().height ?? 0,
         drawn: getComputedStyle(item).display !== "none",
         hidden: item.hidden,
         left: rect.left,
@@ -146,6 +151,14 @@ try {
       JSON.stringify(wide.items.map((item) => [item.label, item.drawn])) ===
         JSON.stringify(ORDER.map((label) => [label, true])),
       JSON.stringify(wide.items.map((item) => [item.label, item.drawn])),
+    );
+    check(
+      `${font}: the Shift lead draws an aria-hidden ⇧ keycap beside a spoken Shift span at the keycap height`,
+      wide.items[0]?.keyText === "⇧" &&
+        wide.items[0]?.keyAriaHidden === "true" &&
+        wide.items[0]?.keySpoken === "Shift" &&
+        Math.abs(wide.items[0].keyHeight - wide.items[1].keyHeight) < TOLERANCE_PX,
+      JSON.stringify(wide.items.slice(0, 2)),
     );
     const widths = new Map(wide.items.map((item) => [item.label, item.width]));
     summary[font] = [];
@@ -221,14 +234,14 @@ try {
   const expectedSwitched = ORDER.filter((_label, index) => index === 0 || fits(index + 1));
   const drawnBy = (at) => at.items.filter((item) => item.drawn).map((item) => item.label);
   check(
-    `the system font set at ${FONT_SWITCH_PX}px shows Shift alone`,
-    JSON.stringify(drawnBy(system)) === JSON.stringify(ORDER.slice(0, 1)),
+    `the system font set at ${FONT_SWITCH_PX}px shows Shift and Help`,
+    JSON.stringify(drawnBy(system)) === JSON.stringify(ORDER.slice(0, 2)),
     JSON.stringify(drawnBy(system)),
   );
   check(
     `switched to the default font set at ${FONT_SWITCH_PX}px, the strip measures again and shows ${expectedSwitched.join(", ")}`,
     JSON.stringify(drawnBy(switched)) === JSON.stringify(expectedSwitched) &&
-      expectedSwitched.length === 2,
+      expectedSwitched.length === 3,
     JSON.stringify({ drawn: drawnBy(switched), expected: expectedSwitched }),
   );
 

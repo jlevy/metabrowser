@@ -3167,12 +3167,15 @@ glyph itself.
 | `End` | `End` | End | `End` |
 | `Delete` | `Delete` | Delete | `Delete` |
 | `F2` | `F2` | F2 | `F2` |
-| `Shift`, a single key only | `Shift` | Shift | `Shift` |
+| `Shift`, a single key only | `⇧` | Shift | `Shift` |
 | Control with `N` or `P`, on macOS and iOS | `⌃N` | Control N | `Control+N` |
 
 `Shift` is a name for the formatter’s single-key entry point, `describeKey()` with
 `appendKey()`, which renders a key that is not a binding, such as one named in a
 sentence. No binding may use it.
+Its keycap draws `⇧` hidden from assistive technology (`aria-hidden="true"`) alongside a
+visually hidden “Shift” span, so a screen reader announces “Shift” rather than the
+Unicode symbol’s name.
 A [Control chord](#control-chords) is bound only on macOS and iOS, so it is one keycap
 written as they write it.
 Alone or among alternatives, it is spoken as a visually hidden phrase, “Control N”, with

@@ -3528,13 +3528,12 @@ html.theme-anim .menu {
    the shell's tools load; it always has Shift then. Until that, it keeps one row's
    height, so the tree above it is the same height before and after: its border,
    padding, a hint's padding, and a keycap's border and 1.5 lines.
-   Filled, it leads with Shift, Reveal keys, then Help and Quick Search, on that one
+   Filled, it leads with Shift (`⇧`), Reveal keys, then Help and Quick Search, on that one
    row: where they do not all fit, keyboard-help.js (`keepStripOnOneRow`) hides them
    from the end, so Quick Search goes first, then Help, and Shift always shows. In
-   headless Chrome 152 on macOS, with the default font set, all three show in a pane
-   273px wide or wider, the default 300px among them, Shift and Help from 181px, and
-   Shift alone at the 180px minimum; with the system font set, Shift and Help from
-   198px and all three from 301px, so the default pane drops Quick Search there.
+   headless Chrome on macOS, with the default font set, all three show from 252px wide
+   (the default 300px among them) and Shift and Help from the 180px minimum; with the
+   system font set, Shift and Help from 180px and all three from 275px.
    tests/test_shortcut_strip_chrome.py holds every width from 180 to 300px in both
    font sets to the rule. Safari's widths are not yet measured. */
 .nav-shortcut-hints[hidden] {
@@ -9810,6 +9809,42 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-commit-trailers {
   white-space: pre-wrap;
   overflow-wrap: break-word;
+}
+
+/* Embedded commit-body Markdown headings sit inside a card beneath the 24 px commit
+   subject (`.git-commit-subject.page-heading`). Step KPress's proportional heading ramp
+   down one tier so even an intentional `# Heading` never exceeds or overwhelms the commit
+   subject above it, while preserving visual hierarchy across h1–h6. `:root` raises the
+   font-size rules to (0, 4, 1) so they outrank compiled fontset heading rules
+   (`html[data-app-font="..."] .kpress .kpress-prose h1..h4`, specificity (0, 3, 2)), while
+   margin-block stays at (0, 2, 1) so `:first-child` (0, 3, 0) still trims top margin to 0. */
+:root .git-commit-body .kpress .kpress-prose h1 {
+  font-size: var(--kpress-font-size-h2);
+}
+
+:root .git-commit-body .kpress .kpress-prose h2 {
+  font-size: var(--kpress-font-size-h3);
+}
+
+:root .git-commit-body .kpress .kpress-prose h3 {
+  font-size: var(--kpress-font-size-h4);
+}
+
+:root .git-commit-body .kpress .kpress-prose h4 {
+  font-size: var(--document-body-font-size);
+}
+
+.git-commit-body .kpress-prose h1,
+.git-commit-body .kpress-prose h2 {
+  margin-block: 1.4rem 0.7rem;
+}
+
+.git-commit-body .kpress-prose h3 {
+  margin-block: 1rem 0.5rem;
+}
+
+.git-commit-body .kpress-prose h4 {
+  margin-block: 0.7rem 0.5rem;
 }
 
 /* The card's padding is the space around the body, so the first and last block have none of

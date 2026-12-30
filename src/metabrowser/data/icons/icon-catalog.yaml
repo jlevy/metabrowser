@@ -2730,6 +2730,18 @@ icon_catalog:
     usages:
     - keyboard-hints
     render_mode: text
+  - id: ⇧
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Shift key, on its key cap
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
   - id: ↑
     table: keyboard-hints
     source: Text
