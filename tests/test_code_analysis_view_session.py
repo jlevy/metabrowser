@@ -1,0 +1,74 @@
+"""Browserless session test and route recorder for the Code Analysis folder tab."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from metabrowser.builtin_plugins.code_analysis.cache import forget_code_analysis_caches
+from metabrowser.builtin_plugins.code_analysis.fdu_status import forget_fdu_status
+from metabrowser.paths_safe import _set_root_dir
+from metabrowser.plugin_loader.discovery import discover_plugins
+from metabrowser.plugin_loader.static_assets import build_plugin_routes
+from tests.golden_harness import check_recording, run_session
+
+TRANSCRIPT = "cli-ui-code-analysis.tryscript.md"
+RECORDING = "code-analysis-responses.json"
+_FIXTURE_FDU_DIR = Path(__file__).parent / "fixtures" / "fdu-status"
+
+
+def _record_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    root = tmp_path / "coderoot"
+    (root / "src").mkdir(parents=True)
+    (root / "vendor").mkdir(parents=True)
+    (root / ".gitignore").write_text("vendor/\n", encoding="utf-8")
+    (root / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (root / "src" / "app.py").write_text("def main():\n    pass\n", encoding="utf-8")
+    (root / "vendor" / "dep.py").write_text("def dep():\n    pass\n", encoding="utf-8")
+
+    monkeypatch.setenv("PATH", f"{_FIXTURE_FDU_DIR}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("FAKE_FDU_STATUS", "ok")
+    monkeypatch.delenv("FAKE_FDU_RUN_ERROR", raising=False)
+    forget_fdu_status()
+    forget_code_analysis_caches()
+
+    _set_root_dir(root)
+    result = discover_plugins()
+    assert result.errors == []
+    app = Starlette(routes=build_plugin_routes(result.plugins))
+    with TestClient(app) as client:
+        rep_exclude = client.get("/api/plugin/code-analysis/report").json()
+        rep_include = client.get("/api/plugin/code-analysis/report?ignored=include").json()
+        graph_exclude = client.get("/api/plugin/code-analysis/graph").json()
+        status_ok = client.get("/api/plugin/code-analysis/status").json()
+        # Normalize fixture fdu_path so recording stays machine-independent.
+        status_ok["fdu_path"] = "/fixtures/fdu-status/fdu"
+        return {
+            "report_exclude": rep_exclude,
+            "report_include": rep_include,
+            "graph_exclude": graph_exclude,
+            "status": status_ok,
+        }
+
+
+def test_recorded_answers_match_code_analysis_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = _record_answers(tmp_path, monkeypatch)
+    assert recorded["report_exclude"]["request"]["ignored"] == "exclude"
+    assert recorded["report_include"]["request"]["ignored"] == "include"
+    assert recorded["graph_exclude"]["totals"]["cycles"] == 1
+    check_recording(RECORDING, recorded, transcript=TRANSCRIPT)
+
+
+def test_code_analysis_view_session_invariants() -> None:
+    out = run_session("code-analysis-view-session.js")
+    assert out["default_ignored"] == "exclude"
+    assert out["sections"] == ["code", "documents", "tree", "classification", "files", "ages"]
+    assert out["opened_targets"] == [{"path": "src/core.py"}]
+    assert len(out["error_notices"]) == 1

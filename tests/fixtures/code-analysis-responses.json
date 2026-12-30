@@ -1,0 +1,1390 @@
+{
+  "report_exclude": {
+    "schema": "metabrowser.code_analysis.report/1",
+    "fdu_schema": "fdu.report/14",
+    "generator": "fdu 0.8.1",
+    "path": "",
+    "age_reference_at": "2026-12-30T01:00:00Z",
+    "age_reference_s": 1798603600.0,
+    "request": {
+      "ignored": "exclude",
+      "size": "allocated",
+      "time": "changed",
+      "depth": 3,
+      "limit": 50,
+      "type_mix": 6,
+      "words_per_page": 250,
+      "include_files": false
+    },
+    "selected": {
+      "files": 7,
+      "dirs": 1,
+      "bytes": 6370,
+      "allocated": 28672
+    },
+    "scanned": {
+      "files": 8,
+      "dirs": 2,
+      "bytes": 6770,
+      "allocated": 32768
+    },
+    "status": {
+      "complete": true,
+      "coverage": {
+        "kind": "complete"
+      },
+      "errors": [],
+      "errors_omitted": 0
+    },
+    "provenance": {
+      "source": "cold_scan",
+      "freshness": "fresh",
+      "scan_started_at": "2026-12-30T01:00:00Z",
+      "generated_at": "2026-12-30T01:00:00Z",
+      "tiers": {
+        "entries": {
+          "source": "scanned",
+          "freshness": "fresh",
+          "observed_at_s": 1798603600.0
+        },
+        "content": {
+          "source": "scanned",
+          "freshness": "fresh",
+          "observed_at_s": 1798603600.0
+        }
+      }
+    },
+    "ignore_rules": {
+      "limits": {
+        "budget": 4194304,
+        "line_limit": 16384
+      },
+      "applied": 1,
+      "rules": 1,
+      "refused": 0,
+      "refusals": []
+    },
+    "analysis": {
+      "analyze": [
+        "lines",
+        "code",
+        "words"
+      ],
+      "type_rules_fingerprint": "13905742316352078227",
+      "options_fingerprint": "12638149817160282822",
+      "analyzers": [
+        {
+          "id": "code-sloc-v1",
+          "version": 6
+        }
+      ]
+    },
+    "views": {
+      "summary": {
+        "view": "summary",
+        "summary": {
+          "files": 7,
+          "dirs": 1,
+          "bytes": 6370,
+          "allocated": 28672,
+          "ignored": {
+            "files": 0,
+            "dirs": 0,
+            "bytes": 0,
+            "allocated": 0
+          },
+          "newest_file_time_s": 1798600000.0,
+          "newest_file_time_at": "2026-12-30T03:06:40Z"
+        }
+      },
+      "tree": {
+        "view": "tree",
+        "tree": {
+          "name": ".",
+          "path": "",
+          "kind": "dir",
+          "bytes": 6370,
+          "allocated": 28672,
+          "files": 7,
+          "dirs": 1,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "type_mix": {
+            "types": [
+              {
+                "file_type": "python",
+                "family": "code",
+                "metrics": {
+                  "all": {
+                    "files": 5,
+                    "bytes": 5550,
+                    "allocated_bytes": 20480,
+                    "code_lines": 124
+                  }
+                }
+              }
+            ],
+            "others": null
+          },
+          "children": []
+        }
+      },
+      "code": {
+        "view": "code",
+        "code": {
+          "population": "exclude",
+          "share_metric": "code_lines",
+          "analyzed_languages": 2,
+          "selected": {
+            "source_files": 6,
+            "analyzed_files": 6,
+            "code_lines": 134,
+            "comment_lines": 13,
+            "blank_lines": 21,
+            "missing_records": 0,
+            "coverage": {
+              "analyzed": 6
+            }
+          },
+          "languages": [
+            {
+              "language": "python",
+              "share": {
+                "numerator": 124,
+                "denominator": 134
+              },
+              "selected": {
+                "source_files": 5,
+                "analyzed_files": 5,
+                "code_lines": 124,
+                "comment_lines": 12,
+                "blank_lines": 20
+              }
+            },
+            {
+              "language": "javascript",
+              "share": {
+                "numerator": 10,
+                "denominator": 134
+              },
+              "selected": {
+                "source_files": 1,
+                "analyzed_files": 1,
+                "code_lines": 10,
+                "comment_lines": 1,
+                "blank_lines": 1
+              }
+            }
+          ]
+        }
+      },
+      "documents": {
+        "view": "documents",
+        "metrics": {
+          "group": "type",
+          "share_metric": "document_words",
+          "total": {
+            "id": "total",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125,
+              "paragraphs": 4
+            },
+            "pages": {
+              "words": 125,
+              "words_per_page": 250,
+              "pages": 0.5
+            }
+          },
+          "rows": [
+            {
+              "id": "markdown",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096,
+              "metrics": {
+                "document_words": 125,
+                "paragraphs": 4
+              },
+              "pages": {
+                "words": 125,
+                "words_per_page": 250,
+                "pages": 0.5
+              }
+            }
+          ]
+        }
+      },
+      "languages": {
+        "view": "languages",
+        "metrics": {
+          "group": "type",
+          "share_metric": "code_lines",
+          "rows": [
+            {
+              "id": "python",
+              "family": "code",
+              "files": 5,
+              "bytes": 5550,
+              "allocated": 20480,
+              "metrics": {
+                "code_lines": 124
+              }
+            },
+            {
+              "id": "javascript",
+              "family": "code",
+              "files": 1,
+              "bytes": 320,
+              "allocated": 4096,
+              "metrics": {
+                "code_lines": 10
+              }
+            }
+          ]
+        }
+      },
+      "families": {
+        "view": "families",
+        "metrics": {
+          "group": "family",
+          "share_metric": "allocated_bytes",
+          "rows": [
+            {
+              "id": "code",
+              "family": "code",
+              "files": 6,
+              "bytes": 5870,
+              "allocated": 24576,
+              "metrics": {
+                "code_lines": 134
+              }
+            },
+            {
+              "id": "prose",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096,
+              "metrics": {
+                "document_words": 125
+              }
+            }
+          ]
+        }
+      },
+      "types": {
+        "view": "types",
+        "metrics": {
+          "group": "type",
+          "share_metric": "allocated_bytes",
+          "rows": [
+            {
+              "id": "python",
+              "family": "code",
+              "files": 5,
+              "bytes": 5550,
+              "allocated": 20480
+            },
+            {
+              "id": "javascript",
+              "family": "code",
+              "files": 1,
+              "bytes": 320,
+              "allocated": 4096
+            },
+            {
+              "id": "markdown",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096
+            }
+          ]
+        }
+      },
+      "extensions": {
+        "view": "extensions",
+        "extensions": [
+          {
+            "extension": ".py",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480
+          },
+          {
+            "extension": ".md",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096
+          },
+          {
+            "extension": ".js",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096
+          }
+        ]
+      },
+      "ages": {
+        "view": "ages",
+        "bands": [
+          {
+            "band": "under 1h",
+            "since_age_s": 3600.0,
+            "before_age_s": 0.0,
+            "since_s": 1798600000.0,
+            "before_s": 1798603600.0,
+            "files": 7,
+            "bytes": 6370,
+            "allocated": 28672,
+            "cumulative": {
+              "files": 7,
+              "bytes": 6370,
+              "allocated": 28672
+            }
+          }
+        ],
+        "total": {
+          "files": 7,
+          "bytes": 6370,
+          "allocated": 28672
+        }
+      },
+      "largest": {
+        "view": "largest",
+        "bound": {
+          "shown": 2,
+          "total": 7
+        },
+        "files": [
+          {
+            "path": "src/core.py",
+            "kind": "file",
+            "bytes": 2400,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          },
+          {
+            "path": "src/app.py",
+            "kind": "file",
+            "bytes": 1200,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          }
+        ]
+      },
+      "recent": {
+        "view": "recent",
+        "bound": {
+          "shown": 2,
+          "total": 7
+        },
+        "files": [
+          {
+            "path": "src/core.py",
+            "kind": "file",
+            "bytes": 2400,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          },
+          {
+            "path": "src/app.py",
+            "kind": "file",
+            "bytes": 1200,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "report_include": {
+    "schema": "metabrowser.code_analysis.report/1",
+    "fdu_schema": "fdu.report/14",
+    "generator": "fdu 0.8.1",
+    "path": "",
+    "age_reference_at": "2026-12-30T01:00:00Z",
+    "age_reference_s": 1798603600.0,
+    "request": {
+      "ignored": "include",
+      "size": "allocated",
+      "time": "changed",
+      "depth": 3,
+      "limit": 50,
+      "type_mix": 6,
+      "words_per_page": 250,
+      "include_files": false
+    },
+    "selected": {
+      "files": 8,
+      "dirs": 1,
+      "bytes": 6770,
+      "allocated": 32768
+    },
+    "scanned": {
+      "files": 8,
+      "dirs": 2,
+      "bytes": 6770,
+      "allocated": 32768
+    },
+    "status": {
+      "complete": true,
+      "coverage": {
+        "kind": "complete"
+      },
+      "errors": [],
+      "errors_omitted": 0
+    },
+    "provenance": {
+      "source": "cold_scan",
+      "freshness": "fresh",
+      "scan_started_at": "2026-12-30T01:00:00Z",
+      "generated_at": "2026-12-30T01:00:00Z",
+      "tiers": {
+        "entries": {
+          "source": "scanned",
+          "freshness": "fresh",
+          "observed_at_s": 1798603600.0
+        },
+        "content": {
+          "source": "scanned",
+          "freshness": "fresh",
+          "observed_at_s": 1798603600.0
+        }
+      }
+    },
+    "ignore_rules": {
+      "limits": {
+        "budget": 4194304,
+        "line_limit": 16384
+      },
+      "applied": 1,
+      "rules": 1,
+      "refused": 0,
+      "refusals": []
+    },
+    "analysis": {
+      "analyze": [
+        "lines",
+        "code",
+        "words"
+      ],
+      "type_rules_fingerprint": "13905742316352078227",
+      "options_fingerprint": "12638149817160282822",
+      "analyzers": [
+        {
+          "id": "code-sloc-v1",
+          "version": 6
+        }
+      ]
+    },
+    "views": {
+      "summary": {
+        "view": "summary",
+        "summary": {
+          "files": 8,
+          "dirs": 1,
+          "bytes": 6770,
+          "allocated": 32768,
+          "ignored": {
+            "files": 1,
+            "dirs": 0,
+            "bytes": 400,
+            "allocated": 4096
+          },
+          "newest_file_time_s": 1798600000.0,
+          "newest_file_time_at": "2026-12-30T03:06:40Z"
+        }
+      },
+      "tree": {
+        "view": "tree",
+        "tree": {
+          "name": ".",
+          "path": "",
+          "kind": "dir",
+          "bytes": 6770,
+          "allocated": 32768,
+          "files": 8,
+          "dirs": 1,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "type_mix": {
+            "types": [
+              {
+                "file_type": "python",
+                "family": "code",
+                "metrics": {
+                  "all": {
+                    "files": 5,
+                    "bytes": 5550,
+                    "allocated_bytes": 20480,
+                    "code_lines": 135
+                  }
+                }
+              }
+            ],
+            "others": null
+          },
+          "children": []
+        }
+      },
+      "code": {
+        "view": "code",
+        "code": {
+          "population": "include",
+          "share_metric": "code_lines",
+          "analyzed_languages": 2,
+          "selected": {
+            "source_files": 6,
+            "analyzed_files": 6,
+            "code_lines": 145,
+            "comment_lines": 13,
+            "blank_lines": 21,
+            "missing_records": 0,
+            "coverage": {
+              "analyzed": 6
+            }
+          },
+          "languages": [
+            {
+              "language": "python",
+              "share": {
+                "numerator": 135,
+                "denominator": 145
+              },
+              "selected": {
+                "source_files": 5,
+                "analyzed_files": 5,
+                "code_lines": 135,
+                "comment_lines": 12,
+                "blank_lines": 20
+              }
+            },
+            {
+              "language": "javascript",
+              "share": {
+                "numerator": 10,
+                "denominator": 145
+              },
+              "selected": {
+                "source_files": 1,
+                "analyzed_files": 1,
+                "code_lines": 10,
+                "comment_lines": 1,
+                "blank_lines": 1
+              }
+            }
+          ]
+        }
+      },
+      "documents": {
+        "view": "documents",
+        "metrics": {
+          "group": "type",
+          "share_metric": "document_words",
+          "total": {
+            "id": "total",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125,
+              "paragraphs": 4
+            },
+            "pages": {
+              "words": 125,
+              "words_per_page": 250,
+              "pages": 0.5
+            }
+          },
+          "rows": [
+            {
+              "id": "markdown",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096,
+              "metrics": {
+                "document_words": 125,
+                "paragraphs": 4
+              },
+              "pages": {
+                "words": 125,
+                "words_per_page": 250,
+                "pages": 0.5
+              }
+            }
+          ]
+        }
+      },
+      "languages": {
+        "view": "languages",
+        "metrics": {
+          "group": "type",
+          "share_metric": "code_lines",
+          "rows": [
+            {
+              "id": "python",
+              "family": "code",
+              "files": 5,
+              "bytes": 5550,
+              "allocated": 20480,
+              "metrics": {
+                "code_lines": 135
+              }
+            },
+            {
+              "id": "javascript",
+              "family": "code",
+              "files": 1,
+              "bytes": 320,
+              "allocated": 4096,
+              "metrics": {
+                "code_lines": 10
+              }
+            }
+          ]
+        }
+      },
+      "families": {
+        "view": "families",
+        "metrics": {
+          "group": "family",
+          "share_metric": "allocated_bytes",
+          "rows": [
+            {
+              "id": "code",
+              "family": "code",
+              "files": 6,
+              "bytes": 5870,
+              "allocated": 24576,
+              "metrics": {
+                "code_lines": 145
+              }
+            },
+            {
+              "id": "prose",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096,
+              "metrics": {
+                "document_words": 125
+              }
+            }
+          ]
+        }
+      },
+      "types": {
+        "view": "types",
+        "metrics": {
+          "group": "type",
+          "share_metric": "allocated_bytes",
+          "rows": [
+            {
+              "id": "python",
+              "family": "code",
+              "files": 5,
+              "bytes": 5550,
+              "allocated": 20480
+            },
+            {
+              "id": "javascript",
+              "family": "code",
+              "files": 1,
+              "bytes": 320,
+              "allocated": 4096
+            },
+            {
+              "id": "markdown",
+              "family": "prose",
+              "files": 1,
+              "bytes": 500,
+              "allocated": 4096
+            }
+          ]
+        }
+      },
+      "extensions": {
+        "view": "extensions",
+        "extensions": [
+          {
+            "extension": ".py",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480
+          },
+          {
+            "extension": ".md",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096
+          },
+          {
+            "extension": ".js",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096
+          }
+        ]
+      },
+      "ages": {
+        "view": "ages",
+        "bands": [
+          {
+            "band": "under 1h",
+            "since_age_s": 3600.0,
+            "before_age_s": 0.0,
+            "since_s": 1798600000.0,
+            "before_s": 1798603600.0,
+            "files": 8,
+            "bytes": 6770,
+            "allocated": 32768,
+            "cumulative": {
+              "files": 8,
+              "bytes": 6770,
+              "allocated": 32768
+            }
+          }
+        ],
+        "total": {
+          "files": 8,
+          "bytes": 6770,
+          "allocated": 32768
+        }
+      },
+      "largest": {
+        "view": "largest",
+        "bound": {
+          "shown": 2,
+          "total": 8
+        },
+        "files": [
+          {
+            "path": "src/core.py",
+            "kind": "file",
+            "bytes": 2400,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          },
+          {
+            "path": "src/app.py",
+            "kind": "file",
+            "bytes": 1200,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          }
+        ]
+      },
+      "recent": {
+        "view": "recent",
+        "bound": {
+          "shown": 2,
+          "total": 8
+        },
+        "files": [
+          {
+            "path": "src/core.py",
+            "kind": "file",
+            "bytes": 2400,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          },
+          {
+            "path": "src/app.py",
+            "kind": "file",
+            "bytes": 1200,
+            "allocated": 4096,
+            "time_s": 1798600000.0,
+            "age_s": 3600.0,
+            "time_at": "2026-12-30T00:00:00Z",
+            "ignored": false,
+            "classification": {
+              "file_type": "python",
+              "family": "code"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "graph_exclude": {
+    "schema": "metabrowser.code_analysis.graph/1",
+    "fdu_schema": "fdu.graph/1",
+    "path": "",
+    "request": {
+      "ignored": "exclude",
+      "languages": null,
+      "max_files": 500,
+      "max_symbols_per_file": 80
+    },
+    "strategy": "subtree_fallback",
+    "complete": true,
+    "totals": {
+      "files": 6,
+      "shown_files": 6,
+      "files_truncated": false,
+      "edges": 4,
+      "shown_edges": 4,
+      "symbols": 7,
+      "cycles": 1,
+      "cycle_files": 2,
+      "external_packages": 1,
+      "regions": {
+        "entry": 1,
+        "nucleus": 1,
+        "cycle": 2,
+        "bedrock": 1,
+        "halo": 1
+      }
+    },
+    "languages": [
+      "javascript",
+      "python"
+    ],
+    "supported_languages": [
+      "python",
+      "javascript",
+      "jsx",
+      "typescript",
+      "tsx",
+      "rust",
+      "lean"
+    ],
+    "files": [
+      {
+        "path": "src/core.py",
+        "served_path": "src/core.py",
+        "dir": "src",
+        "language": "python",
+        "bytes": 2400,
+        "allocated": 4096,
+        "code_lines": 50,
+        "comment_lines": 6,
+        "blank_lines": 8,
+        "physical_lines": 64,
+        "in_degree": 1,
+        "out_degree": 1,
+        "coupling": 2,
+        "blast_radius": 1,
+        "downstream_reach": 1,
+        "scc_id": null,
+        "region": "nucleus",
+        "symbol_count": 2,
+        "symbols": [
+          {
+            "name": "Engine",
+            "kind": "class",
+            "start_line": 3,
+            "end_line": 48,
+            "modifiers": []
+          },
+          {
+            "name": "run",
+            "kind": "method",
+            "start_line": 15,
+            "end_line": 40,
+            "modifiers": [
+              "async"
+            ]
+          }
+        ],
+        "barcode": [
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "path": "src/a.py",
+        "served_path": "src/a.py",
+        "dir": "src",
+        "language": "python",
+        "bytes": 600,
+        "allocated": 4096,
+        "code_lines": 14,
+        "comment_lines": 1,
+        "blank_lines": 3,
+        "physical_lines": 18,
+        "in_degree": 1,
+        "out_degree": 1,
+        "coupling": 2,
+        "blast_radius": 1,
+        "downstream_reach": 1,
+        "scc_id": 0,
+        "region": "cycle",
+        "symbol_count": 1,
+        "symbols": [
+          {
+            "name": "ping",
+            "kind": "function",
+            "start_line": 4,
+            "end_line": 12,
+            "modifiers": []
+          }
+        ],
+        "barcode": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "path": "src/b.py",
+        "served_path": "src/b.py",
+        "dir": "src",
+        "language": "python",
+        "bytes": 550,
+        "allocated": 4096,
+        "code_lines": 12,
+        "comment_lines": 1,
+        "blank_lines": 3,
+        "physical_lines": 16,
+        "in_degree": 1,
+        "out_degree": 1,
+        "coupling": 2,
+        "blast_radius": 1,
+        "downstream_reach": 1,
+        "scc_id": 0,
+        "region": "cycle",
+        "symbol_count": 1,
+        "symbols": [
+          {
+            "name": "pong",
+            "kind": "function",
+            "start_line": 4,
+            "end_line": 12,
+            "modifiers": []
+          }
+        ],
+        "barcode": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "path": "src/app.py",
+        "served_path": "src/app.py",
+        "dir": "src",
+        "language": "python",
+        "bytes": 1200,
+        "allocated": 4096,
+        "code_lines": 28,
+        "comment_lines": 2,
+        "blank_lines": 4,
+        "physical_lines": 34,
+        "in_degree": 0,
+        "out_degree": 1,
+        "coupling": 1,
+        "blast_radius": 0,
+        "downstream_reach": 2,
+        "scc_id": null,
+        "region": "entry",
+        "symbol_count": 1,
+        "symbols": [
+          {
+            "name": "main",
+            "kind": "function",
+            "start_line": 5,
+            "end_line": 25,
+            "modifiers": []
+          }
+        ],
+        "barcode": [
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "path": "src/util.py",
+        "served_path": "src/util.py",
+        "dir": "src",
+        "language": "python",
+        "bytes": 800,
+        "allocated": 4096,
+        "code_lines": 20,
+        "comment_lines": 2,
+        "blank_lines": 2,
+        "physical_lines": 24,
+        "in_degree": 1,
+        "out_degree": 0,
+        "coupling": 1,
+        "blast_radius": 2,
+        "downstream_reach": 0,
+        "scc_id": null,
+        "region": "bedrock",
+        "symbol_count": 1,
+        "symbols": [
+          {
+            "name": "helper",
+            "kind": "function",
+            "start_line": 1,
+            "end_line": 18,
+            "modifiers": []
+          }
+        ],
+        "barcode": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "path": "src/solo.js",
+        "served_path": "src/solo.js",
+        "dir": "src",
+        "language": "javascript",
+        "bytes": 320,
+        "allocated": 4096,
+        "code_lines": 10,
+        "comment_lines": 1,
+        "blank_lines": 1,
+        "physical_lines": 12,
+        "in_degree": 0,
+        "out_degree": 0,
+        "coupling": 0,
+        "blast_radius": 0,
+        "downstream_reach": 0,
+        "scc_id": null,
+        "region": "halo",
+        "symbol_count": 1,
+        "symbols": [
+          {
+            "name": "formatLabel",
+            "kind": "function",
+            "start_line": 1,
+            "end_line": 10,
+            "modifiers": [
+              "export"
+            ]
+          }
+        ],
+        "barcode": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "source": "src/a.py",
+        "target": "src/b.py",
+        "weight": 1,
+        "kinds": [
+          "imports"
+        ],
+        "in_cycle": true
+      },
+      {
+        "source": "src/app.py",
+        "target": "src/core.py",
+        "weight": 1,
+        "kinds": [
+          "imports"
+        ],
+        "in_cycle": false
+      },
+      {
+        "source": "src/b.py",
+        "target": "src/a.py",
+        "weight": 1,
+        "kinds": [
+          "imports"
+        ],
+        "in_cycle": true
+      },
+      {
+        "source": "src/core.py",
+        "target": "src/util.py",
+        "weight": 1,
+        "kinds": [
+          "imports"
+        ],
+        "in_cycle": false
+      }
+    ],
+    "cycles": [
+      {
+        "id": 0,
+        "size": 2,
+        "files": [
+          "src/a.py",
+          "src/b.py"
+        ]
+      }
+    ],
+    "external_deps": [
+      {
+        "package": "starlette",
+        "language": "python",
+        "references": 1
+      }
+    ],
+    "subdirectories": [
+      {
+        "path": "src",
+        "file_count": 6,
+        "total_sloc": 134,
+        "total_symbols": 7,
+        "internal_edges": 4,
+        "cycle_files": 2
+      }
+    ],
+    "coverage": {
+      "admitted_files": 6,
+      "inapplicable_files": 1,
+      "unread_files": 0,
+      "unsupported_files": 0,
+      "truncated_files": 0,
+      "capped_files": 0,
+      "unreliable_files": 0,
+      "entities": 7,
+      "relations": 5,
+      "inventory_complete": true,
+      "controls_complete": true,
+      "notes": []
+    }
+  },
+  "status": {
+    "state": "ok",
+    "message": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+    "fdu_path": "/fixtures/fdu-status/fdu",
+    "fdu_version": "0.8.1",
+    "fdu_minimum": "0.8.0",
+    "graph_supported": true,
+    "graph_ignored_flag_supported": false,
+    "remedy": null
+  }
+}
