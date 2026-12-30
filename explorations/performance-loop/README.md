@@ -3,6 +3,9 @@
 A measured-improvement loop for how fast Metabrowser becomes usable.
 Each round states a hypothesis before the change, measures it against the unchanged
 build on the same corpus, and records the verdict — including when the answer is no.
+For the overarching frontend, backend, and testing architecture that connects these
+harnesses to CI gates and subsystem designs, see
+[Performance Engineering and Testing Architecture](../../docs/arch-performance.md).
 
 The hypotheses this loop is working through are registered in
 [the load-time plan](../../docs/project/specs/active/plan-2026-08-21-load-time-performance.md#hypotheses).

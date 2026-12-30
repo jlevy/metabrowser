@@ -64,6 +64,7 @@ FOOTER = "This document follows common-doc-guidelines.md."
 # entry point and the contributor standards. Check 4 holds them to the same rules.
 ARCHITECTURE_IN_DOCS = (
     "docs/metabrowser-architecture.md",
+    "docs/arch-performance.md",
     "docs/arch-large-content-rendering.md",
     "docs/arch-web-performance.md",
     "docs/dev-realtime-debugging.md",

@@ -14,6 +14,8 @@ This standard is the shared cost model for that case: what is expensive in a bro
 which strategies answer it, and the rules that keep limits honest, since a limit picked
 by feel is wrong one way or the other: a ceiling the view could never render, or a chunk
 so small that opening a file takes dozens of clicks.
+See [Performance Engineering and Testing Architecture](arch-performance.md) for the
+overarching end-to-end performance design and testing loop.
 
 ## Principles
 

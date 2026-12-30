@@ -138,6 +138,8 @@ Live inventory changes and cache clears mark affected surfaces dirty through
 or re-renders when a folder or dependent asset changed.
 `tests/dom/file-surface-retention-session.js` and `tests/dom/surface-store-session.js`
 verify the store and shell integration browserlessly.
+See [Unified Surface Retention](../../arch-performance.md#unified-surface-retention) for
+how retention fits into the end-to-end performance architecture and testing loop.
 
 ### Composition and Disposal
 
@@ -256,7 +258,9 @@ Every browser asset has a loading tier, chosen from what the asset costs, not fr
 is convenient to write.
 Parse and evaluation are paid on load whether or not anything uses the code, so a
 library in the eager path costs every reader on every page, and a request count does not
-show it.
+show it. See
+[Startup-Script Budget and Asset Loading Tiers](../../arch-performance.md#startup-script-budget-and-asset-loading-tiers)
+for how these tiers connect to the wider performance and measurement architecture.
 
 - **Eager:** a blocking `<script>` in the shell, for code without which the first render
   is wrong. The shell template in `server.py` lists them, and the list stays small.
