@@ -71,21 +71,335 @@
    * @property {MetabrowserGitHistoryWindowRange | null} mountedRange
    * @property {string} scopeFingerprint
    * @property {Map<number, string>} cursorByPage Replay cursor for every visited page.
+   * @property {Map<number, number>} pageRowCountByPage Row count for every visited page.
+   * @property {Map<number, number>} pageCompactHeightByPage Compact pixel height for every visited page.
+   * @property {WeakMap<MetabrowserGitHistoryPage, Uint8Array>} pageCompactHeights Per-row compact heights for cached pages.
    * @property {Set<string>} loadedRefNames Distinct ref names observed on loaded history pages.
    * @property {{commitCount: number, firstCommitAt: number | null} | null} summary
    */
 
+  // Transient view state for the Commits tab's "Show merges" checkbox (mb-aw7x).
+  // Defaults off on every fresh page load (matching Files' filter-state.js convention):
+  // merge commits omit their repetitive commit message and compact via a spring height model;
+  // checking "Show merges" restores full 22 px merge rows with subjects, author icons, and ages.
+  let showMerges = false;
+  // Which edge of each Commits row holds the commit graph ("left" by default, swappable to
+  // "right" via `METABROWSER_SETTINGS.GIT_GRAPH_SIDE` or `setGraphSide` for a future preference).
+  /** @type {"left" | "right"} */
+  const DEFAULT_GRAPH_SIDE = settings.GIT_GRAPH_SIDE === "right" ? "right" : "left";
+  /** @type {"left" | "right"} */
+  let graphSide = DEFAULT_GRAPH_SIDE;
+  /** @type {WeakSet<HTMLInputElement>} */
+  const wiredShowMergesInputs = new WeakSet();
+
+  /**
+   * Count contiguous compact-merge commits at the start of *commits*.
+   * @param {MetabrowserGitCommit[]} commits
+   * @returns {number}
+   */
+  function countLeadingCompactMerges(commits) {
+    const graph = graphModule();
+    let count = 0;
+    while (count < commits.length && graph.isCompactMergeCommit(commits[count], false)) {
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Count contiguous compact-merge commits at the end of *commits*.
+   * @param {MetabrowserGitCommit[]} commits
+   * @returns {number}
+   */
+  function countTrailingCompactMerges(commits) {
+    const graph = graphModule();
+    let count = 0;
+    while (
+      count < commits.length &&
+      graph.isCompactMergeCommit(commits[commits.length - 1 - count], false)
+    ) {
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Compute and store compact row heights for cached *pageNumber* in *targetState*,
+   * threading adjacent compact-merge run lengths across page boundaries.
+   *
+   * @param {PanelState} targetState
+   * @param {number} pageNumber
+   */
+  function computePageCompactHeights(targetState, pageNumber) {
+    const page = targetState.pageCache.peek(pageNumber);
+    if (!page) {
+      return;
+    }
+    const prevPage = pageNumber > 0 ? targetState.pageCache.peek(pageNumber - 1) : null;
+    const nextPage = targetState.pageCache.peek(pageNumber + 1);
+    const heights = graphModule().computeRowHeights(page.commits, {
+      showMerges: false,
+      leadingCompactRun: prevPage ? countTrailingCompactMerges(prevPage.commits) : 0,
+      trailingCompactRun: nextPage ? countLeadingCompactMerges(nextPage.commits) : 0,
+    });
+    targetState.pageCompactHeights.set(page, heights);
+    let sum = 0;
+    for (let i = 0; i < heights.length; i += 1) {
+      sum += heights[i];
+    }
+    targetState.pageRowCountByPage.set(pageNumber, page.commits.length);
+    targetState.pageCompactHeightByPage.set(pageNumber, sum);
+  }
+
+  /**
+   * Recompute compact heights for *pageNumber* and its immediate cached neighbors so
+   * multi-merge runs crossing a page boundary take one uniform pitch.
+   *
+   * @param {PanelState} targetState
+   * @param {number} pageNumber
+   */
+  function updatePageCompactHeights(targetState, pageNumber) {
+    computePageCompactHeights(targetState, pageNumber);
+    if (pageNumber > 0 && targetState.pageCache.peek(pageNumber - 1)) {
+      computePageCompactHeights(targetState, pageNumber - 1);
+    }
+    if (targetState.pageCache.peek(pageNumber + 1)) {
+      computePageCompactHeights(targetState, pageNumber + 1);
+    }
+  }
+
+  /**
+   * Look up the cached page containing *ordinal*, O(1) in the normal `LOG_LIMIT`-sized page
+   * layout and falling back across the bounded `pageCache` (at most `PAGE_CACHE_PAGES` entries)
+   * when a synthetic page holds more than `LOG_LIMIT` rows.
+   *
+   * @param {PanelState} targetState
+   * @param {number} ordinal
+   * @returns {MetabrowserGitHistoryPage | null}
+   */
+  function cachedPageForOrdinal(targetState, ordinal) {
+    if (ordinal < 0) {
+      return null;
+    }
+    const direct = targetState.pageCache.peek(Math.floor(ordinal / LOG_LIMIT));
+    if (
+      direct &&
+      ordinal >= direct.startOrdinal &&
+      ordinal < direct.startOrdinal + direct.commits.length
+    ) {
+      return direct;
+    }
+    for (const pageNumber of targetState.pageCache.keys()) {
+      const candidate = targetState.pageCache.peek(pageNumber);
+      if (
+        candidate &&
+        ordinal >= candidate.startOrdinal &&
+        ordinal < candidate.startOrdinal + candidate.commits.length
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ensure compact per-row heights are computed for *page* and return them.
+   *
+   * @param {PanelState} targetState
+   * @param {MetabrowserGitHistoryPage} page
+   * @returns {Uint8Array}
+   */
+  function ensurePageCompactHeights(targetState, page) {
+    let heights = targetState.pageCompactHeights.get(page);
+    if (!heights) {
+      computePageCompactHeights(targetState, page.page);
+      heights = targetState.pageCompactHeights.get(page);
+    }
+    if (!heights) {
+      heights = graphModule().computeRowHeights(page.commits, { showMerges: false });
+      targetState.pageCompactHeights.set(page, heights);
+    }
+    return heights;
+  }
+
+  /**
+   * Prefix pixel height for the first *k* rows of an evicted page whose recorded compact
+   * total is *savedHeight* across *rowCount* rows. Using prefix differences makes slice
+   * heights and per-row heights strictly additive with zero rounding drift.
+   *
+   * @param {number} savedHeight
+   * @param {number} rowCount
+   * @param {number} k
+   * @returns {number}
+   */
+  function evictedPagePrefixPx(savedHeight, rowCount, k) {
+    if (k <= 0 || rowCount <= 0) {
+      return 0;
+    }
+    if (k >= rowCount) {
+      return savedHeight;
+    }
+    return Math.round((savedHeight * k) / rowCount);
+  }
+
+  /**
+   * Exact pixel height for *ordinal* in *targetState* under the active `showMerges` mode.
+   *
+   * @param {PanelState} targetState
+   * @param {number} ordinal
+   * @returns {number}
+   */
+  function rowHeightForOrdinal(targetState, ordinal) {
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      return full;
+    }
+    const page = cachedPageForOrdinal(targetState, ordinal);
+    if (page) {
+      const heights = ensurePageCompactHeights(targetState, page);
+      const local = ordinal - page.startOrdinal;
+      return local >= 0 && local < heights.length ? heights[local] : full;
+    }
+    const pageNumber = Math.floor(ordinal / LOG_LIMIT);
+    const savedPageHeight = targetState.pageCompactHeightByPage.get(pageNumber);
+    const knownCount = targetState.pageRowCountByPage.get(pageNumber);
+    if (savedPageHeight !== undefined && knownCount && knownCount > 0) {
+      const local = ordinal - pageNumber * LOG_LIMIT;
+      if (local >= 0 && local < knownCount) {
+        return (
+          evictedPagePrefixPx(savedPageHeight, knownCount, local + 1) -
+          evictedPagePrefixPx(savedPageHeight, knownCount, local)
+        );
+      }
+    }
+    return full;
+  }
+
+  /**
+   * Pixel height of `[from, to)` in *targetState*, visiting every ordinal once via a
+   * strictly advancing cursor (O(pages) using cached page totals).
+   *
+   * @param {PanelState} targetState
+   * @param {number} from
+   * @param {number} to
+   * @returns {number}
+   */
+  function rangeHeightForState(targetState, from, to) {
+    if (to <= from) {
+      return 0;
+    }
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      return (to - from) * full;
+    }
+    let total = 0;
+    let cursor = from;
+    while (cursor < to) {
+      const page = cachedPageForOrdinal(targetState, cursor);
+      if (page) {
+        const pageEnd = page.startOrdinal + page.commits.length;
+        const hi = Math.min(to, pageEnd);
+        if (
+          cursor === page.startOrdinal &&
+          hi === pageEnd &&
+          targetState.pageCompactHeightByPage.has(page.page)
+        ) {
+          total += targetState.pageCompactHeightByPage.get(page.page) ?? (hi - cursor) * full;
+        } else {
+          const heights = ensurePageCompactHeights(targetState, page);
+          for (let ord = cursor; ord < hi; ord += 1) {
+            const local = ord - page.startOrdinal;
+            total += local >= 0 && local < heights.length ? heights[local] : full;
+          }
+        }
+        cursor = hi;
+        continue;
+      }
+      const pageNumber = Math.floor(cursor / LOG_LIMIT);
+      const pageStart = pageNumber * LOG_LIMIT;
+      const knownCount = targetState.pageRowCountByPage.get(pageNumber) ?? LOG_LIMIT;
+      const slotEnd = Math.max(cursor + 1, pageStart + Math.min(knownCount, LOG_LIMIT));
+      const hi = Math.min(to, slotEnd);
+      const savedPageHeight = targetState.pageCompactHeightByPage.get(pageNumber);
+      if (savedPageHeight !== undefined && knownCount > 0) {
+        total +=
+          evictedPagePrefixPx(savedPageHeight, knownCount, hi - pageStart) -
+          evictedPagePrefixPx(savedPageHeight, knownCount, cursor - pageStart);
+      } else {
+        total += (hi - cursor) * full;
+      }
+      cursor = hi;
+    }
+    return total;
+  }
+
+  /**
+   * Resolve *pixelOffset* inside `[baseStart, baseEnd)` to its ordinal and intra-row offset.
+   *
+   * @param {PanelState} targetState
+   * @param {number} baseStart
+   * @param {number} pixelOffset
+   * @param {number} baseEnd
+   * @returns {{ordinal: number, offsetPx: number}}
+   */
+  function findOrdinalAtOffsetForState(targetState, baseStart, pixelOffset, baseEnd) {
+    const clamped = Math.max(0, pixelOffset);
+    if (baseEnd <= baseStart) {
+      return { ordinal: baseStart, offsetPx: 0 };
+    }
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      const step = Math.floor(clamped / full);
+      const ordinal = Math.min(baseEnd, baseStart + step);
+      return {
+        ordinal,
+        offsetPx: ordinal < baseEnd ? clamped - (ordinal - baseStart) * full : 0,
+      };
+    }
+    let acc = 0;
+    let cursor = baseStart;
+    while (cursor < baseEnd) {
+      const page = cachedPageForOrdinal(targetState, cursor);
+      const hi = page
+        ? Math.min(baseEnd, page.startOrdinal + page.commits.length)
+        : Math.min(
+            baseEnd,
+            Math.max(
+              cursor + 1,
+              Math.floor(cursor / LOG_LIMIT) * LOG_LIMIT +
+                Math.min(
+                  targetState.pageRowCountByPage.get(Math.floor(cursor / LOG_LIMIT)) ?? LOG_LIMIT,
+                  LOG_LIMIT,
+                ),
+            ),
+          );
+      const sliceHeight = rangeHeightForState(targetState, cursor, hi);
+      if (acc + sliceHeight <= clamped) {
+        acc += sliceHeight;
+        cursor = hi;
+        continue;
+      }
+      for (let ord = cursor; ord < hi; ord += 1) {
+        const h = rowHeightForOrdinal(targetState, ord);
+        if (clamped < acc + h) {
+          return { ordinal: ord, offsetPx: clamped - acc };
+        }
+        acc += h;
+      }
+      cursor = hi;
+    }
+    return { ordinal: baseEnd, offsetPx: 0 };
+  }
+
   /** @returns {PanelState} */
   function emptyState() {
     const historyWindow = historyWindowModule();
-    return {
+    /** @type {PanelState} */
+    const created = {
       pageCache: historyWindow.createPageCache({ maxPages: PAGE_CACHE_PAGES }),
-      virtualWindow: historyWindow.createVirtualWindow({
-        rowHeight: graphModule().SWIMLANE_HEIGHT,
-        maxRows: WINDOW_MAX_ROWS,
-        overscanRows: WINDOW_OVERSCAN_ROWS,
-        rebasePx: SEGMENT_REBASE_PX,
-      }),
+      virtualWindow: /** @type {MetabrowserGitHistoryVirtualWindow} */ (
+        /** @type {unknown} */ (null)
+      ),
       rowCount: 0,
       nextPageNumber: 0,
       cursor: null,
@@ -110,11 +424,25 @@
       // single request. Growth is one entry per LOG_LIMIT rows walked —
       // about 1 MiB at the validated 1,454,667-row corpus — not per row.
       cursorByPage: new Map(),
+      pageRowCountByPage: new Map(),
+      pageCompactHeightByPage: new Map(),
+      pageCompactHeights: new WeakMap(),
       loadedRefNames: new Set(),
       // The header tally, loaded off the render path like the file
       // tree's summary row; null renders the pending shimmer.
       summary: null,
     };
+    created.virtualWindow = historyWindow.createVirtualWindow({
+      rowHeight: graphModule().SWIMLANE_HEIGHT,
+      maxRows: WINDOW_MAX_ROWS,
+      overscanRows: WINDOW_OVERSCAN_ROWS,
+      rebasePx: SEGMENT_REBASE_PX,
+      getRowHeight: (ordinal) => rowHeightForOrdinal(created, ordinal),
+      getRangeHeight: (from, to) => rangeHeightForState(created, from, to),
+      findOrdinalAtOffset: (baseStart, px, baseEnd) =>
+        findOrdinalAtOffsetForState(created, baseStart, px, baseEnd),
+    });
+    return created;
   }
 
   /** @type {PanelState} */
@@ -1362,6 +1690,7 @@
       nextCursor: cursor,
       previousCursor: wirePage.previous_cursor ?? null,
     });
+    updatePageCompactHeights(state, pageNumber);
     state.scopeFingerprint = fingerprint;
     let addedRefName = false;
     for (const commit of commits) {
@@ -2665,6 +2994,122 @@
     return document.getElementById("nav-toolbar-git");
   }
 
+  /** The Commits tab's metadata band beneath its toolbar, matching Files, Pulls, and Issues. */
+  function historyMetadata() {
+    return document.getElementById("nav-metadata-git");
+  }
+
+  /**
+   * Narrow a DOM element to an `<input>` without relying on `globalThis.HTMLInputElement`
+   * (lightweight Node DOM harnesses expose `HTMLElement` with `tagName`).
+   *
+   * @param {Element | null | undefined} element
+   * @returns {HTMLInputElement | null}
+   */
+  function asInputElement(element) {
+    if (element instanceof HTMLElement && element.tagName === "INPUT") {
+      return /** @type {HTMLInputElement} */ (element);
+    }
+    return null;
+  }
+
+  /**
+   * Ensure the Commits toolbar holds and wires the "Show merges" `.filter-check` checkbox.
+   * Idempotent across repaints so keyboard focus on the checkbox is never disrupted.
+   */
+  function ensureHistoryToolbarControl() {
+    const toolbar = historyToolbar();
+    if (!(toolbar instanceof HTMLElement)) {
+      return;
+    }
+    const existing = asInputElement(toolbar.querySelector('input[data-chip-check="show-merges"]'));
+    /** @type {HTMLInputElement} */
+    let input;
+    if (existing) {
+      input = existing;
+    } else {
+      const row = document.createElement("div");
+      row.className = "nav-toolbar-row";
+      const label = document.createElement("label");
+      label.className = "filter-check git-history-show-merges";
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.chipCheck = "show-merges";
+      const text = document.createElement("span");
+      text.textContent = "Show merges";
+      label.append(input, text);
+      row.append(label);
+      toolbar.replaceChildren(row);
+    }
+    input.checked = showMerges;
+    if (!wiredShowMergesInputs.has(input)) {
+      wiredShowMergesInputs.add(input);
+      input.addEventListener("change", () => {
+        setShowMerges(Boolean(input.checked));
+      });
+    }
+  }
+
+  /**
+   * Toggle whether merge commits display full 22 px rows with messages (`true`) or compact
+   * physics-spaced graph connectors without messages (`false`, default). Preserves the top
+   * visible commit on screen with zero network requests.
+   *
+   * @param {boolean} next
+   */
+  function setShowMerges(next) {
+    const desired = Boolean(next);
+    const toolbarInput = asInputElement(
+      historyToolbar()?.querySelector('input[data-chip-check="show-merges"]'),
+    );
+    if (toolbarInput) {
+      toolbarInput.checked = desired;
+    }
+    if (desired === showMerges) {
+      return;
+    }
+    const scroller = historyScroller();
+    const anchor =
+      panelInFront() && scroller && state.mountedRange !== null && state.rowCount > 0
+        ? state.virtualWindow.ordinalAtScrollTop(
+            Math.max(0, (scroller.scrollTop || 0) - historyOrigin()),
+          )
+        : null;
+    showMerges = desired;
+    rowDataVersion += 1;
+    state.mountedRange = null;
+    /** @type {number | null} */
+    let targetScrollTop = null;
+    if (anchor && scroller && state.rowCount > 0) {
+      const ordinal = Math.min(anchor.ordinal, state.rowCount - 1);
+      const targetHeight = rowHeightForOrdinal(state, ordinal);
+      const intraOffset = Math.min(anchor.offsetPx, Math.max(0, targetHeight - 1));
+      targetScrollTop =
+        historyOrigin() +
+        state.virtualWindow.rebaseToOrdinal(ordinal, viewportHeight(scroller), "start") +
+        intraOffset;
+    }
+    if (panelInFront()) {
+      renderVirtualRows(true, targetScrollTop);
+    }
+  }
+
+  /**
+   * Switch which side of each Commits row renders the commit graph ("right" or "left").
+   * Flips `data-graph-side` on `.git-graph-list` so CSS mirrors the graph and row layout
+   * without recomputing swimlanes or rebuilding SVGs.
+   *
+   * @param {"left" | "right"} next
+   */
+  function setGraphSide(next) {
+    const desired = next === "left" ? "left" : "right";
+    graphSide = desired;
+    const list = panelElement()?.querySelector(".git-graph-list");
+    if (list instanceof HTMLElement) {
+      list.dataset.graphSide = desired;
+    }
+  }
+
   /** Whether Commits is the panel in front: main-tabs.js hides every other panel. */
   function panelInFront() {
     const panel = panelElement();
@@ -2791,6 +3236,9 @@
    * @property {string} revision
    * @property {number} generation
    * @property {number} refColorsVersion
+   * @property {number} rowHeight
+   * @property {"full" | "refs" | "compact"} compactMode
+   * @property {string} neighborSig
    * @property {HTMLElement} item
    * @property {HTMLElement} rowElement
    * @property {() => void} releaseCopy
@@ -2816,13 +3264,15 @@
   /**
    * Build a placeholder element for a contiguous run of evicted/missing rows.
    *
-   * @param {number} count
+   * @param {number} startOrdinal
+   * @param {number} endOrdinal
    * @returns {HTMLElement}
    */
-  function buildWindowPlaceholder(count) {
+  function buildWindowPlaceholder(startOrdinal, endOrdinal) {
     const placeholder = document.createElement("div");
     placeholder.className = "git-history-page-placeholder";
-    placeholder.style.height = `${count * graphModule().SWIMLANE_HEIGHT}px`;
+    const heightPx = rangeHeightForState(state, startOrdinal, endOrdinal);
+    placeholder.style.height = `${heightPx}px`;
     placeholder.setAttribute("role", "status");
     if (state.failed && state.failedPage !== null) {
       placeholder.appendChild(failedPageNotice());
@@ -3008,21 +3458,24 @@
    * before any DOM is updated.
    *
    * @param {boolean} [force]
+   * @param {number | null} [targetScrollTop]
    */
-  function renderVirtualRows(force = false) {
+  function renderVirtualRows(force = false, targetScrollTop = null) {
     const list = panelElement()?.querySelector(".git-graph-list");
     const scroller = historyScroller();
     if (!(list instanceof HTMLElement) || !scroller || paintHeld) {
       return;
     }
     const origin = historyOrigin();
+    const requestedScrollTop =
+      targetScrollTop !== null && Number.isFinite(targetScrollTop)
+        ? targetScrollTop
+        : scroller.scrollTop || 0;
     const range = state.virtualWindow.read(
-      Math.max(0, (scroller.scrollTop || 0) - origin),
+      Math.max(0, requestedScrollTop - origin),
       viewportHeight(scroller),
     );
-    if (range.rebased && scroller.scrollTop !== range.scrollTop + origin) {
-      scroller.scrollTop = range.scrollTop + origin;
-    }
+    const desiredScrollTop = range.rebased ? range.scrollTop + origin : requestedScrollTop;
     const previous = state.mountedRange;
     const partsValid =
       mountedListParts !== null &&
@@ -3038,6 +3491,9 @@
       previous.end === range.end &&
       previous.segmentStart === range.segmentStart
     ) {
+      if (scroller.scrollTop !== desiredScrollTop) {
+        scroller.scrollTop = desiredScrollTop;
+      }
       return;
     }
 
@@ -3053,8 +3509,10 @@
     // Preserve scrollTop across DOM updates: WebKit can clamp the outer scroller to 0
     // when replacing or recycling children momentarily shrinks the only child of #tab-git.
     // Prefer the virtual window's precomputed height on incremental updates to avoid
-    // forcing a synchronous `list.scrollHeight` read before DOM mutation.
-    const preservedScrollTop = scroller.scrollTop;
+    // forcing a synchronous `list.scrollHeight` read before DOM mutation. Writing
+    // `desiredScrollTop` after `list.style.minHeight` and the updated spacers are mounted
+    // prevents browsers from clamping expanded scroll offsets (e.g. toggling Show merges on).
+    const preservedScrollTop = desiredScrollTop;
     const prevMinHeight = list.style.minHeight;
     const knownHeight = range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx;
     const holdHeight =
@@ -3092,8 +3550,65 @@
     // Identify which ordinals in [range.start, range.end) exist in pageCache and which
     // already have valid mounted DOM entries so we only run swimlane layout and DOM
     // creation for newly entered or invalidated rows.
-    /** @type {Map<number, string>} */
-    const presentRevisionByOrdinal = new Map();
+    /**
+     * Mode key for *commit* under the current `showMerges` state.
+     * @param {MetabrowserGitCommit} commit
+     * @returns {"full" | "refs" | "compact"}
+     */
+    const modeForCommit = (commit) => {
+      if (showMerges || !graphModule().isMergeCommit(commit)) {
+        return "full";
+      }
+      return Array.isArray(commit.refs) && commit.refs.length > 0 ? "refs" : "compact";
+    };
+
+    /**
+     * Signature of adjacent cached rows (commit IDs + row heights) that shape this row's
+     * passing-lane Fritsch–Carlson tangents, so boundary rows rebuild when a neighbor page
+     * arrives, replays, or changes compact height (B1).
+     *
+     * @param {number} targetOrdinal
+     * @returns {string}
+     */
+    const neighborSignatureFor = (targetOrdinal) => {
+      const prevCommit = targetOrdinal > 0 ? cachedCommitAt(targetOrdinal - 1) : null;
+      const nextCommit =
+        targetOrdinal + 1 < state.rowCount ? cachedCommitAt(targetOrdinal + 1) : null;
+      const prevPart = prevCommit
+        ? `${prevCommit.id}@${rowHeightForOrdinal(state, targetOrdinal - 1)}`
+        : "";
+      const nextPart = nextCommit
+        ? `${nextCommit.id}@${rowHeightForOrdinal(state, targetOrdinal + 1)}`
+        : "";
+      return `${prevPart}|${nextPart}`;
+    };
+
+    /**
+     * Return cached swimlanes for *targetPage*, computing them once for the current
+     * `refColorsVersion` when absent or stale.
+     *
+     * @param {MetabrowserGitHistoryPage} targetPage
+     * @returns {MetabrowserGitGraphRow[]}
+     */
+    const ensurePageSwimlanes = (targetPage) => {
+      let cachedPageRows = pageSwimlaneCache.get(targetPage);
+      if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
+        cachedPageRows = {
+          refColorsVersion,
+          rows: graphModule().computeSwimlanes(targetPage.commits, {
+            priorSwimlanes: targetPage.checkpoint.priorSwimlanes,
+            colorIndex: targetPage.checkpoint.colorIndex,
+            headRevision: targetPage.checkpoint.headRevision,
+            refColors,
+          }).rows,
+        };
+        pageSwimlaneCache.set(targetPage, cachedPageRows);
+      }
+      return cachedPageRows.rows;
+    };
+
+    /** @type {Map<number, {revision: string, rowHeight: number, compactMode: "full" | "refs" | "compact", neighborSig: string}>} */
+    const presentMetaByOrdinal = new Map();
     /** @type {Map<number, MetabrowserGitGraphRow>} */
     const freshRowsByOrdinal = new Map();
     /** @type {Set<string>} */
@@ -3119,7 +3634,15 @@
           continue;
         }
         const ordinal = page.startOrdinal + local;
-        presentRevisionByOrdinal.set(ordinal, commit.id);
+        const desiredHeight = rowHeightForOrdinal(state, ordinal);
+        const desiredMode = modeForCommit(commit);
+        const desiredNeighborSig = neighborSignatureFor(ordinal);
+        presentMetaByOrdinal.set(ordinal, {
+          revision: commit.id,
+          rowHeight: desiredHeight,
+          compactMode: desiredMode,
+          neighborSig: desiredNeighborSig,
+        });
         mountedRevisions.add(commit.id);
         const existing = mountedRows.get(ordinal);
         const reusable =
@@ -3127,6 +3650,9 @@
           existing.revision === commit.id &&
           existing.generation === historyGeneration &&
           existing.refColorsVersion === refColorsVersion &&
+          existing.rowHeight === desiredHeight &&
+          existing.compactMode === desiredMode &&
+          existing.neighborSig === desiredNeighborSig &&
           existing.item.parentNode === host;
         if (!reusable) {
           if (local < minMissing) {
@@ -3138,21 +3664,9 @@
         }
       }
       if (minMissing <= maxMissing) {
-        let cachedPageRows = pageSwimlaneCache.get(page);
-        if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
-          cachedPageRows = {
-            refColorsVersion,
-            rows: graphModule().computeSwimlanes(page.commits, {
-              priorSwimlanes: page.checkpoint.priorSwimlanes,
-              colorIndex: page.checkpoint.colorIndex,
-              headRevision: page.checkpoint.headRevision,
-              refColors,
-            }).rows,
-          };
-          pageSwimlaneCache.set(page, cachedPageRows);
-        }
+        const pageRows = ensurePageSwimlanes(page);
         for (let local = minMissing; local <= maxMissing; local += 1) {
-          const row = cachedPageRows.rows[local];
+          const row = pageRows[local];
           if (row) {
             freshRowsByOrdinal.set(page.startOrdinal + local, row);
           }
@@ -3164,20 +3678,43 @@
       cancelHover(hoverRevision);
     }
 
+    /**
+     * Look up the swimlane row for *targetOrdinal* (ensuring its cached page's swimlanes are
+     * computed if present in `pageCache`), so cross-page diagonal tangents stay C1-continuous.
+     *
+     * @param {number} targetOrdinal
+     * @returns {MetabrowserGitGraphRow | null}
+     */
+    const swimlaneRowAt = (targetOrdinal) => {
+      if (targetOrdinal < 0 || targetOrdinal >= state.rowCount) {
+        return null;
+      }
+      const neighborPage = cachedPageForOrdinal(state, targetOrdinal);
+      if (!neighborPage) {
+        return null;
+      }
+      const rows = ensurePageSwimlanes(neighborPage);
+      const local = targetOrdinal - neighborPage.startOrdinal;
+      return local >= 0 && local < rows.length ? rows[local] : null;
+    };
+
     /** @type {HTMLElement[]} */
     const desiredNodes = [];
     /** @type {Set<number>} */
     const keptOrdinals = new Set();
     let ordinal = range.start;
     while (ordinal < range.end) {
-      const revision = presentRevisionByOrdinal.get(ordinal);
-      if (revision !== undefined) {
+      const present = presentMetaByOrdinal.get(ordinal);
+      if (present !== undefined) {
         const existing = mountedRows.get(ordinal);
         const reusable =
           existing !== undefined &&
-          existing.revision === revision &&
+          existing.revision === present.revision &&
           existing.generation === historyGeneration &&
           existing.refColorsVersion === refColorsVersion &&
+          existing.rowHeight === present.rowHeight &&
+          existing.compactMode === present.compactMode &&
+          existing.neighborSig === present.neighborSig &&
           existing.item.parentNode === host;
         if (reusable) {
           const selected = existing.revision === state.selectedId;
@@ -3197,7 +3734,21 @@
               existing.releaseCopy();
               existing.item.remove();
             }
-            const built = buildMountedRow(fresh, ordinal);
+            const prevRow = swimlaneRowAt(ordinal - 1);
+            const nextRow = swimlaneRowAt(ordinal + 1);
+            const built = buildMountedRow(
+              fresh,
+              ordinal,
+              present.rowHeight,
+              present.compactMode,
+              present.neighborSig,
+              {
+                prevRow,
+                nextRow,
+                prevRowHeight: prevRow ? rowHeightForOrdinal(state, ordinal - 1) : undefined,
+                nextRowHeight: nextRow ? rowHeightForOrdinal(state, ordinal + 1) : undefined,
+              },
+            );
             mountedRows.set(ordinal, built);
             keptOrdinals.add(ordinal);
             desiredNodes.push(built.item);
@@ -3207,10 +3758,10 @@
         continue;
       }
       const missingStart = ordinal;
-      while (ordinal < range.end && !presentRevisionByOrdinal.has(ordinal)) {
+      while (ordinal < range.end && !presentMetaByOrdinal.has(ordinal)) {
         ordinal += 1;
       }
-      desiredNodes.push(buildWindowPlaceholder(ordinal - missingStart));
+      desiredNodes.push(buildWindowPlaceholder(missingStart, ordinal));
     }
 
     // Release and remove rows that exited the mounted window.
@@ -3273,11 +3824,7 @@
       scroller.focus({ preventScroll: true });
       state.focusSuspended = true;
     }
-    if (
-      presentRevisionByOrdinal.size < range.end - range.start &&
-      !state.loading &&
-      !state.failed
-    ) {
+    if (presentMetaByOrdinal.size < range.end - range.start && !state.loading && !state.failed) {
       scheduleRangeLoad(range);
     }
     if (
@@ -3290,6 +3837,20 @@
         void selectCommit(revision, { rowElement: focusedRow });
       }
     }
+  }
+
+  /**
+   * Look up the cached commit at *ordinal*, or null if that page is not in `pageCache`.
+   * @param {number} ordinal
+   * @returns {MetabrowserGitCommit | null}
+   */
+  function cachedCommitAt(ordinal) {
+    const page = cachedPageForOrdinal(state, ordinal);
+    if (!page) {
+      return null;
+    }
+    const local = ordinal - page.startOrdinal;
+    return local >= 0 && local < page.commits.length ? page.commits[local] : null;
   }
 
   /**
@@ -3306,27 +3867,71 @@
     if (!Number.isSafeInteger(currentOrdinal)) {
       return false;
     }
-    const requestedOrdinal = currentOrdinal + delta;
+    let requestedOrdinal = currentOrdinal + delta;
+    if (!showMerges) {
+      const graph = graphModule();
+      while (requestedOrdinal >= 0 && requestedOrdinal < state.rowCount) {
+        const candidate = cachedCommitAt(requestedOrdinal);
+        if (!candidate || !graph.isCompactMergeCommit(candidate, false)) {
+          break;
+        }
+        requestedOrdinal += delta;
+      }
+      if (requestedOrdinal < 0) {
+        return true;
+      }
+    }
     if (requestedOrdinal >= state.rowCount && delta > 0 && state.cursor && !state.loading) {
       const nextOrdinal = state.rowCount;
-      state.focusedOrdinal = nextOrdinal;
-      state.pendingSelectionOrdinal = nextOrdinal;
+      const requestGeneration = historyGeneration;
+      const requestState = state;
       void loadNextPage(false).then((loaded) => {
-        if (!loaded || nextOrdinal >= state.rowCount) {
-          state.focusedOrdinal = currentOrdinal;
-          state.pendingSelectionOrdinal = null;
+        if (requestGeneration !== historyGeneration || requestState !== state) {
           return;
+        }
+        if (!loaded || nextOrdinal >= state.rowCount) {
+          return;
+        }
+        let landed = nextOrdinal;
+        if (!showMerges) {
+          const graph = graphModule();
+          while (landed < state.rowCount) {
+            const candidate = cachedCommitAt(landed);
+            if (!candidate || !graph.isCompactMergeCommit(candidate, false)) {
+              break;
+            }
+            landed += 1;
+          }
+          if (landed >= state.rowCount) {
+            return;
+          }
         }
         const scroller = historyScroller();
-        if (!scroller) {
+        const activeList = panelElement()?.querySelector(".git-graph-list");
+        if (!scroller || !(activeList instanceof HTMLElement)) {
           return;
         }
-        scroller.scrollTop =
+        const targetScrollTop =
           historyOrigin() +
-          state.virtualWindow.rebaseToOrdinal(nextOrdinal, viewportHeight(scroller), "nearest");
+          state.virtualWindow.rebaseToOrdinal(landed, viewportHeight(scroller), "nearest");
         state.mountedRange = null;
-        renderVirtualRows(true);
+        renderVirtualRows(true, targetScrollTop);
+        const landedRow = activeList.querySelector(`.git-graph-row[data-ordinal="${landed}"]`);
+        if (!(landedRow instanceof HTMLElement)) {
+          return;
+        }
+        state.focusedOrdinal = landed;
+        state.pendingSelectionOrdinal = null;
+        landedRow.focus({ preventScroll: true });
+        landedRow.scrollIntoView({ block: "nearest" });
+        const revision = landedRow.dataset.revision;
+        if (revision) {
+          void selectCommit(revision, { rowElement: landedRow });
+        }
       });
+      return true;
+    }
+    if (requestedOrdinal >= state.rowCount) {
       return true;
     }
     const nextOrdinal = Math.max(0, Math.min(state.rowCount - 1, requestedOrdinal));
@@ -3437,11 +4042,15 @@
       return;
     }
     if (state.rowCount === 0 && (state.failed || viewHelpersFailed)) {
-      // The toolbar's tally settles too: it has no count to wait for.
+      ensureHistoryToolbarControl();
+      // The metadata band's tally settles too: it has no count to wait for.
       const failed = document.createElement("div");
       failed.className = "git-history-summary nav-metadata nav-metadata-note";
       failed.textContent = "History unavailable";
-      historyToolbar()?.replaceChildren(failed);
+      const metadataHost = historyMetadata();
+      if (metadataHost) {
+        metadataHost.replaceChildren(failed);
+      }
       renderRefreshState(
         panel,
         viewHelpersFailed
@@ -3452,23 +4061,27 @@
       return;
     }
     if (state.rowCount === 0) {
+      ensureHistoryToolbarControl();
       // A repository with no commits yet. Distinct from a failure, and
       // it should read that way.
       renderRefreshState(panel, "No commits yet.", "Refresh");
       return;
     }
 
+    ensureHistoryToolbarControl();
     let list = panel.querySelector(".git-graph-list");
     if (!(list instanceof HTMLElement)) {
       const summary = document.createElement("div");
       summary.className = "git-history-summary nav-metadata";
-      list = document.createElement("div");
-      list.className = "git-graph-list";
-      list.addEventListener("focusin", handleCommitListFocus);
-      // The tally is the tab's toolbar, in the navigation's toolbar slot when the shell has one.
-      const toolbar = historyToolbar();
-      if (toolbar) {
-        toolbar.replaceChildren(summary);
+      const createdList = document.createElement("div");
+      createdList.className = "git-graph-list";
+      createdList.dataset.graphSide = graphSide;
+      createdList.addEventListener("focusin", handleCommitListFocus);
+      list = createdList;
+      // The tally sits in the metadata band beneath the Commits toolbar when the shell has one.
+      const metadataHost = historyMetadata();
+      if (metadataHost) {
+        metadataHost.replaceChildren(summary);
         panel.replaceChildren(list);
       } else {
         panel.replaceChildren(summary, list);
@@ -3495,7 +4108,7 @@
    * @param {HTMLElement} panel
    */
   function renderHistorySummary(panel) {
-    const row = (historyToolbar() ?? panel).querySelector(".git-history-summary");
+    const row = (historyMetadata() ?? panel).querySelector(".git-history-summary");
     if (!(row instanceof HTMLElement)) {
       return;
     }
@@ -3684,13 +4297,37 @@
   /**
    * @param {MetabrowserGitGraphRow} row
    * @param {number} ordinal
+   * @param {number} rowHeight
+   * @param {"full" | "refs" | "compact"} compactMode
+   * @param {string} neighborSig
+   * @param {{
+   *   prevRow?: MetabrowserGitGraphRow | null,
+   *   nextRow?: MetabrowserGitGraphRow | null,
+   *   prevRowHeight?: number,
+   *   nextRowHeight?: number,
+   * }} [neighbors]
    * @returns {MountedRowEntry}
    */
-  function buildMountedRow(row, ordinal) {
+  function buildMountedRow(row, ordinal, rowHeight, compactMode, neighborSig, neighbors = {}) {
     const commit = row.commit;
-    const isMerge = Array.isArray(commit.parent_ids) && commit.parent_ids.length > 1;
+    const graph = graphModule();
+    const isMerge = graph.isMergeCommit(commit);
+    const compactMerge = compactMode === "compact";
+    const refsOnlyMerge = compactMode === "refs";
     const element = document.createElement("div");
-    element.className = isMerge ? "git-graph-row git-graph-row-merge" : "git-graph-row";
+    element.className = compactMerge
+      ? "git-graph-row git-graph-row-merge git-graph-row-compact"
+      : refsOnlyMerge
+        ? "git-graph-row git-graph-row-merge git-graph-row-merge-refs-only"
+        : isMerge
+          ? "git-graph-row git-graph-row-merge"
+          : "git-graph-row";
+    if (compactMerge) {
+      element.style.setProperty("--git-row-height", `${rowHeight}px`);
+    }
+    if (compactMerge || refsOnlyMerge) {
+      element.setAttribute("aria-label", commit.subject || "Merge commit");
+    }
     element.dataset.revision = commit.id;
     element.dataset.ordinal = String(ordinal);
     element.setAttribute("role", "button");
@@ -3707,61 +4344,74 @@
     // reserve the widest row's lanes on every row — most of a panel's
     // width spent on empty lanes — and would also make every appended
     // page able to invalidate the rows above it.
-    gutter.appendChild(graphModule().renderCommitGraph(row));
+    gutter.appendChild(
+      graph.renderCommitGraph(row, {
+        rowHeight,
+        compact: compactMerge,
+        prevRow: neighbors.prevRow ?? null,
+        nextRow: neighbors.nextRow ?? null,
+        prevRowHeight: neighbors.prevRowHeight,
+        nextRowHeight: neighbors.nextRowHeight,
+      }),
+    );
     element.appendChild(gutter);
 
-    const body = document.createElement("div");
-    body.className = "git-graph-body";
-    // Refs sit in their own group so they can yield space before the
-    // subject does, and long before the age does: a row that cannot fit
-    // everything should drop chip text, then ellipsize the subject, and
-    // never push the age off the row.
-    const rowRefs = commit.refs || [];
-    const refs =
-      rowRefs.length > 0
-        ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
-        : "";
-    if (refs) {
-      const refsEl = document.createElement("span");
-      refsEl.className = "git-graph-refs";
-      refsEl.innerHTML = refs;
-      body.appendChild(refsEl);
-    }
-    const subjectEl = document.createElement("span");
-    subjectEl.className = "git-graph-subject";
-    subjectEl.innerHTML = subjectHtml(commit.subject);
-    body.appendChild(subjectEl);
+    if (!compactMerge) {
+      const body = document.createElement("div");
+      body.className = "git-graph-body";
+      // Refs sit in their own group so they can yield space before the
+      // subject does, and long before the age does: a row that cannot fit
+      // everything should drop chip text, then ellipsize the subject, and
+      // never push the age off the row.
+      const rowRefs = commit.refs || [];
+      const refs =
+        rowRefs.length > 0
+          ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
+          : "";
+      if (refs) {
+        const refsEl = document.createElement("span");
+        refsEl.className = "git-graph-refs";
+        refsEl.innerHTML = refs;
+        body.appendChild(refsEl);
+      }
+      if (!refsOnlyMerge) {
+        const subjectEl = document.createElement("span");
+        subjectEl.className = "git-graph-subject";
+        subjectEl.innerHTML = subjectHtml(commit.subject);
+        body.appendChild(subjectEl);
 
-    const metaEl = document.createElement("span");
-    metaEl.className = "git-graph-meta";
-    const resolvedAuthor = resolveCommitAuthor(commit);
-    element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
-    const pluginSdk = sdk();
-    if (typeof pluginSdk?.actorIdentity === "function") {
-      metaEl.appendChild(
-        pluginSdk.actorIdentity(resolvedAuthor.name, {
-          avatar: resolvedAuthor.avatarUrl,
-          loading: "eager",
-          iconOnly: true,
-        }),
-      );
-    } else {
-      const fallbackIdentity = document.createElement("span");
-      fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
-        avatar: resolvedAuthor.avatarUrl,
-        loading: "eager",
-        iconOnly: true,
-      });
-      metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+        const metaEl = document.createElement("span");
+        metaEl.className = "git-graph-meta";
+        const resolvedAuthor = resolveCommitAuthor(commit);
+        element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
+        const pluginSdk = sdk();
+        if (typeof pluginSdk?.actorIdentity === "function") {
+          metaEl.appendChild(
+            pluginSdk.actorIdentity(resolvedAuthor.name, {
+              avatar: resolvedAuthor.avatarUrl,
+              loading: "eager",
+              iconOnly: true,
+            }),
+          );
+        } else {
+          const fallbackIdentity = document.createElement("span");
+          fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
+            avatar: resolvedAuthor.avatarUrl,
+            loading: "eager",
+            iconOnly: true,
+          });
+          metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+        }
+        const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
+          className: "git-graph-age",
+        });
+        if (ageSpan) {
+          metaEl.appendChild(ageSpan);
+        }
+        body.appendChild(metaEl);
+      }
+      element.appendChild(body);
     }
-    const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
-      className: "git-graph-age",
-    });
-    if (ageSpan) {
-      metaEl.appendChild(ageSpan);
-    }
-    body.appendChild(metaEl);
-    element.appendChild(body);
 
     element.addEventListener("click", () => selectCommit(commit.id, { rowElement: element }));
     element.addEventListener("keydown", (event) =>
@@ -3771,6 +4421,9 @@
     element.addEventListener("mouseleave", () => cancelHover(commit.id));
     const item = document.createElement("div");
     item.className = "git-graph-item";
+    if (compactMerge) {
+      item.style.setProperty("--git-row-height", `${rowHeight}px`);
+    }
     item.appendChild(element);
     const releaseCopy = window.metabrowser.mountRefMenus(element, item);
     return {
@@ -3778,6 +4431,9 @@
       revision: commit.id,
       generation: historyGeneration,
       refColorsVersion,
+      rowHeight,
+      compactMode,
+      neighborSig,
       item,
       rowElement: element,
       releaseCopy,
@@ -4845,18 +5501,19 @@
     const bound = PAGE_CACHE_PAGES * LOG_LIMIT;
     const range = state.mountedRange;
     const scroller = historyScroller();
-    const rowHeight = graphModule().SWIMLANE_HEIGHT;
     const shown = panelInFront() && scroller !== null && range !== null;
-    const logicalPx =
+    const located =
       shown && range
-        ? range.segmentStart * rowHeight + Math.max(0, (scroller?.scrollTop || 0) - historyOrigin())
-        : 0;
-    const top = Math.floor(logicalPx / rowHeight);
+        ? state.virtualWindow.ordinalAtScrollTop(
+            Math.max(0, (scroller?.scrollTop || 0) - historyOrigin()),
+          )
+        : { ordinal: 0, offsetPx: 0 };
+    const top = located.ordinal;
     const ordinal = Math.min(top, bound - 1);
     return {
       shown,
       ordinal,
-      offsetPx: ordinal === top ? logicalPx - top * rowHeight : 0,
+      offsetPx: ordinal === top ? located.offsetPx : 0,
       through: Math.min(range?.visibleEnd ?? 0, bound),
     };
   }
@@ -5240,6 +5897,14 @@
     summaryResizeObserver = null;
     disposeHistoryState(state);
     state = emptyState();
+    showMerges = false;
+    graphSide = DEFAULT_GRAPH_SIDE;
+    const toolbarInput = asInputElement(
+      historyToolbar()?.querySelector('input[data-chip-check="show-merges"]'),
+    );
+    if (toolbarInput) {
+      toolbarInput.checked = false;
+    }
     detailCache.clear();
     detailInFlight.clear();
     bodyCache.clear();
@@ -5671,9 +6336,12 @@
       focusRow: focusCommitRow,
       onFirstShow: null,
       onShow: () => {
+        ensureHistoryToolbarControl();
         void ensureHistory({ backgroundHeadCheck: true });
       },
+      home: () => setShowMerges(false),
     });
+    ensureHistoryToolbarControl();
 
     scrollOwner = document.getElementById("tree-content");
     scrollOwner?.addEventListener("scroll", onTreeScroll, { passive: true });
@@ -5748,6 +6416,11 @@
       commitBodyNote,
       keptCommitBodies: () => [...bodyCache.keys()],
       mountedSummaryRevision: () => mountedSummary?.revision ?? null,
+      getShowMerges: () => showMerges,
+      setShowMerges,
+      getGraphSide: () => graphSide,
+      setGraphSide,
+      rowHeightForOrdinal: (/** @type {number} */ ordinal) => rowHeightForOrdinal(state, ordinal),
       wireCommitFileNavigation,
       setStateForTests: (/** @type {PanelState} */ next) => {
         if (state.pageCache !== next.pageCache) {
@@ -5761,6 +6434,9 @@
         repoRefNames = [];
         compactNavRefCache = null;
         state = next;
+        for (const pageNumber of state.pageCache.keys()) {
+          updatePageCompactHeights(state, pageNumber);
+        }
       },
       stateForTests: () => {
         const mounted = rowsForRange(0, state.rowCount);

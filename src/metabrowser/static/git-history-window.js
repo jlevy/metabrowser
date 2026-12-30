@@ -166,7 +166,15 @@
   }
 
   /**
-   * @param {{rowHeight: number, maxRows: number, overscanRows: number, rebasePx: number}} options
+   * @param {{
+   *   rowHeight: number,
+   *   maxRows: number,
+   *   overscanRows: number,
+   *   rebasePx: number,
+   *   getRowHeight?: (ordinal: number) => number,
+   *   getRangeHeight?: (startOrdinal: number, endOrdinal: number) => number,
+   *   findOrdinalAtOffset?: (segmentStart: number, pixelOffset: number, segmentEnd: number) => {ordinal: number, offsetPx: number},
+   * }} options
    * @returns {MetabrowserGitHistoryVirtualWindow}
    */
   function createVirtualWindow(options) {
@@ -174,6 +182,14 @@
     const maxRows = integer(options.maxRows, "maxRows");
     const overscanRows = integer(options.overscanRows, "overscanRows", { allowZero: true });
     const rebasePx = integer(options.rebasePx, "rebasePx");
+    const customRowHeight =
+      typeof options.getRowHeight === "function" ? options.getRowHeight : null;
+    const customRangeHeight =
+      typeof options.getRangeHeight === "function" ? options.getRangeHeight : null;
+    const customFindOrdinal =
+      typeof options.findOrdinalAtOffset === "function" ? options.findOrdinalAtOffset : null;
+    const hasVariableHeights =
+      customRowHeight !== null || customRangeHeight !== null || customFindOrdinal !== null;
     const segmentCapacity = Math.floor(rebasePx / rowHeight);
     if (segmentCapacity < maxRows) {
       throw new RangeError("rebasePx must hold at least maxRows fixed-height rows");
@@ -187,6 +203,67 @@
       if (disposed) {
         throw new Error("Git history virtual window is disposed");
       }
+    }
+
+    /** @param {number} ordinal */
+    function heightOf(ordinal) {
+      if (!customRowHeight) {
+        return rowHeight;
+      }
+      const h = customRowHeight(ordinal);
+      return Number.isFinite(h) && h > 0 ? h : rowHeight;
+    }
+
+    /** @param {number} from @param {number} to */
+    function rangeHeight(from, to) {
+      if (to <= from) {
+        return 0;
+      }
+      if (!hasVariableHeights) {
+        return (to - from) * rowHeight;
+      }
+      if (customRangeHeight) {
+        return customRangeHeight(from, to);
+      }
+      let total = 0;
+      for (let i = from; i < to; i += 1) {
+        total += heightOf(i);
+      }
+      return total;
+    }
+
+    /**
+     * Resolve *pixelOffset* inside `[baseStart, baseEnd)` to its row ordinal and intra-row offset.
+     * @param {number} baseStart
+     * @param {number} pixelOffset
+     * @param {number} baseEnd
+     * @returns {{ordinal: number, offsetPx: number}}
+     */
+    function locateOffset(baseStart, pixelOffset, baseEnd) {
+      const clampedOffset = Math.max(0, pixelOffset);
+      if (baseEnd <= baseStart) {
+        return { ordinal: baseStart, offsetPx: 0 };
+      }
+      if (!hasVariableHeights) {
+        const step = Math.floor(clampedOffset / rowHeight);
+        const ordinal = clamp(baseStart + step, baseStart, baseEnd);
+        return {
+          ordinal,
+          offsetPx: ordinal < baseEnd ? clampedOffset - (ordinal - baseStart) * rowHeight : 0,
+        };
+      }
+      if (customFindOrdinal) {
+        return customFindOrdinal(baseStart, clampedOffset, baseEnd);
+      }
+      let acc = 0;
+      for (let i = baseStart; i < baseEnd; i += 1) {
+        const h = heightOf(i);
+        if (clampedOffset < acc + h) {
+          return { ordinal: i, offsetPx: clampedOffset - acc };
+        }
+        acc += h;
+      }
+      return { ordinal: baseEnd, offsetPx: 0 };
     }
 
     /** @param {number} nextCount */
@@ -212,32 +289,62 @@
         return { scrollTop: Math.max(0, scrollTop), rebased: false };
       }
 
-      const segmentHeight = segmentRows * rowHeight;
-      const boundedScrollTop = clamp(scrollTop, 0, Math.max(0, segmentHeight - viewportHeight));
-      const logicalTop = segmentStart + Math.floor(boundedScrollTop / rowHeight);
-      const pixelOffset = boundedScrollTop % rowHeight;
-      const lowerTrigger = segmentHeight * 0.25;
-      const upperTrigger = segmentHeight * 0.75;
-      const nearEarlierEdge = segmentStart > 0 && boundedScrollTop < lowerTrigger;
       const segmentEnd = segmentStart + segmentRows;
-      const nearLaterEdge =
-        segmentEnd < rowCount && boundedScrollTop + viewportHeight > upperTrigger;
+      const segmentHeight = rangeHeight(segmentStart, segmentEnd);
+      const boundedScrollTop = clamp(scrollTop, 0, Math.max(0, segmentHeight - viewportHeight));
+      const located = locateOffset(segmentStart, boundedScrollTop, segmentEnd);
+      const logicalTop = Math.min(located.ordinal, segmentEnd - 1);
+      const pixelOffset = located.offsetPx;
+      let nearEarlierEdge;
+      let nearLaterEdge;
+      let visibleRows;
+      if (!hasVariableHeights) {
+        const lowerTrigger = segmentHeight * 0.25;
+        const upperTrigger = segmentHeight * 0.75;
+        nearEarlierEdge = segmentStart > 0 && boundedScrollTop < lowerTrigger;
+        nearLaterEdge = segmentEnd < rowCount && boundedScrollTop + viewportHeight > upperTrigger;
+        visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
+      } else {
+        let acc = -pixelOffset;
+        let visibleEnd = logicalTop;
+        while (visibleEnd < segmentEnd && acc < viewportHeight) {
+          acc += heightOf(visibleEnd);
+          visibleEnd += 1;
+        }
+        visibleRows = Math.max(1, visibleEnd - logicalTop);
+        // Trigger and recenter both in row units so crossing a 22 px <-> 6 px compact-merge
+        // density boundary cannot place the recentered row outside [25%, 75%] (A4).
+        const lowerRow = segmentStart + Math.floor(segmentRows * 0.25);
+        const upperRow = segmentStart + Math.ceil(segmentRows * 0.75);
+        nearEarlierEdge = segmentStart > 0 && logicalTop < lowerRow;
+        nearLaterEdge =
+          segmentEnd < rowCount &&
+          (visibleEnd > upperRow || boundedScrollTop + viewportHeight >= segmentHeight - 1);
+      }
       if (!nearEarlierEdge && !nearLaterEdge) {
         return { scrollTop: boundedScrollTop, rebased: false };
       }
 
-      const visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
-      const targetStart = clamp(
+      let targetStart = clamp(
         logicalTop - Math.floor((segmentRows - visibleRows) / 2),
         0,
         rowCount - segmentRows,
       );
+      if (
+        hasVariableHeights &&
+        targetStart + segmentRows < rowCount &&
+        rangeHeight(logicalTop, targetStart + segmentRows) < viewportHeight
+      ) {
+        // Ensure at least one viewport of rows sits below logicalTop in the new segment so
+        // read()'s scrollTop clamp never pushes logicalTop backward on dense compact runs.
+        targetStart = clamp(logicalTop, 0, rowCount - segmentRows);
+      }
       if (targetStart === segmentStart) {
         return { scrollTop: boundedScrollTop, rebased: false };
       }
       segmentStart = targetStart;
       return {
-        scrollTop: (logicalTop - segmentStart) * rowHeight + pixelOffset,
+        scrollTop: rangeHeight(segmentStart, logicalTop) + pixelOffset,
         rebased: true,
       };
     }
@@ -254,19 +361,28 @@
       const rebase = maybeRebase(top, height);
       const segmentRows = Math.min(rowCount, segmentCapacity);
       const segmentEnd = segmentStart + segmentRows;
-      const segmentHeightPx = segmentRows * rowHeight;
+      const segmentHeightPx = rangeHeight(segmentStart, segmentEnd);
       const localScrollTop = clamp(rebase.scrollTop, 0, Math.max(0, segmentHeightPx - height));
-      const visibleStart = clamp(
-        segmentStart + Math.floor(localScrollTop / rowHeight),
-        segmentStart,
-        segmentEnd,
-      );
-      const unclampedVisibleEnd = segmentStart + Math.ceil((localScrollTop + height) / rowHeight);
-      const visibleEnd = clamp(
-        unclampedVisibleEnd,
-        visibleStart,
-        Math.min(segmentEnd, visibleStart + maxRows),
-      );
+      const startLoc = locateOffset(segmentStart, localScrollTop, segmentEnd);
+      const visibleStart = clamp(startLoc.ordinal, segmentStart, segmentEnd);
+      let visibleEnd;
+      if (!hasVariableHeights) {
+        const unclampedVisibleEnd = segmentStart + Math.ceil((localScrollTop + height) / rowHeight);
+        visibleEnd = clamp(
+          unclampedVisibleEnd,
+          visibleStart,
+          Math.min(segmentEnd, visibleStart + maxRows),
+        );
+      } else {
+        const endCap = Math.min(segmentEnd, visibleStart + maxRows);
+        let acc = -startLoc.offsetPx;
+        let cursor = visibleStart;
+        while (cursor < endCap && acc < height) {
+          acc += heightOf(cursor);
+          cursor += 1;
+        }
+        visibleEnd = cursor;
+      }
       const visibleRows = visibleEnd - visibleStart;
       const extraBudget = Math.max(0, maxRows - Math.min(maxRows, visibleRows));
       let before = Math.min(overscanRows, Math.floor(extraBudget / 2), visibleStart - segmentStart);
@@ -293,11 +409,31 @@
         segmentStart,
         segmentEnd,
         segmentHeightPx,
-        topSpacerPx: (start - segmentStart) * rowHeight,
-        bottomSpacerPx: (segmentEnd - end) * rowHeight,
+        topSpacerPx: rangeHeight(segmentStart, start),
+        bottomSpacerPx: rangeHeight(end, segmentEnd),
         scrollTop: localScrollTop,
         rebased: rebase.rebased,
       });
+    }
+
+    /**
+     * Resolve a scroll offset relative to the first history row into its logical ordinal
+     * and intra-row pixel offset inside the active segment.
+     *
+     * @param {number} scrollTop
+     * @returns {{ordinal: number, offsetPx: number}}
+     */
+    function ordinalAtScrollTop(scrollTop) {
+      assertLive();
+      const segmentRows = Math.min(rowCount, segmentCapacity);
+      if (segmentRows === 0) {
+        return { ordinal: 0, offsetPx: 0 };
+      }
+      const segmentEnd = segmentStart + segmentRows;
+      const top = Math.max(0, Number.isFinite(scrollTop) ? scrollTop : 0);
+      const located = locateOffset(segmentStart, top, segmentEnd);
+      const ordinal = clamp(located.ordinal, 0, rowCount - 1);
+      return { ordinal, offsetPx: located.ordinal < segmentEnd ? located.offsetPx : 0 };
     }
 
     /**
@@ -318,24 +454,44 @@
       }
       const target = clamp(integer(ordinal, "ordinal", { allowZero: true }), 0, rowCount - 1);
       const segmentRows = Math.min(rowCount, segmentCapacity);
+      const height = Math.max(rowHeight, viewportHeight);
       if (target < segmentStart || target >= segmentStart + segmentRows) {
+        let visibleRows = Math.max(1, Math.ceil(height / rowHeight));
+        if (hasVariableHeights) {
+          let acc = 0;
+          let cursor = target;
+          while (cursor < rowCount && cursor < target + segmentRows && acc < height) {
+            acc += heightOf(cursor);
+            cursor += 1;
+          }
+          visibleRows = Math.max(1, cursor - target);
+        }
         segmentStart = clamp(
-          target - Math.floor(segmentRows / 2),
+          target - Math.floor((segmentRows - visibleRows) / 2),
           0,
           Math.max(0, rowCount - segmentRows),
         );
       }
-      const height = Math.max(rowHeight, viewportHeight);
-      const rowTop = (target - segmentStart) * rowHeight;
-      const maximum = Math.max(0, segmentRows * rowHeight - height);
+      if (
+        hasVariableHeights &&
+        align === "start" &&
+        segmentStart + segmentRows < rowCount &&
+        rangeHeight(target, segmentStart + segmentRows) < height
+      ) {
+        segmentStart = clamp(target, 0, Math.max(0, rowCount - segmentRows));
+      }
+      const segmentEnd = segmentStart + segmentRows;
+      const rowTop = rangeHeight(segmentStart, target);
+      const targetHeight = heightOf(target);
+      const maximum = Math.max(0, rangeHeight(segmentStart, segmentEnd) - height);
       if (align === "start") {
         return clamp(rowTop, 0, maximum);
       }
       if (align === "center") {
-        return clamp(rowTop - (height - rowHeight) / 2, 0, maximum);
+        return clamp(rowTop - (height - targetHeight) / 2, 0, maximum);
       }
       if (align === "end") {
-        return clamp(rowTop - height + rowHeight, 0, maximum);
+        return clamp(rowTop - height + targetHeight, 0, maximum);
       }
       return clamp(rowTop, 0, maximum);
     }
@@ -350,6 +506,7 @@
       read,
       setRowCount,
       rebaseToOrdinal,
+      ordinalAtScrollTop,
       dispose,
       get rowCount() {
         return rowCount;

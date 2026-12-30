@@ -22,7 +22,8 @@ line’s own weight (`regular`), and its markup.
 `live` records the two figures the shell patches as the walker’s root aggregate changes.
 The transcript pins these behaviors:
 
-- Every state is a `.nav-metadata` line; none uses the tree rows’ count or size chips.
+- Every state is a `.nav-metadata` line; file counts keep the line’s ink while byte
+  totals carry the shared `.size` / `.size-large` size hue.
 - Before any count, both figures are the pending tally, where the figures will be.
 - The fallback, before the split arrives, says the figure in the split’s own words, “N
   files (size)”, so the line reads the same when the split replaces it.
@@ -75,7 +76,7 @@ $ node tests/dom/tree-summary-line-session.js
         "394.6 MB"
       ],
       "regular": "files",
-      "html": "<div class=\"tree-summary nav-metadata\"><span class=\"tree-summary-line\"><span class=\"tree-summary-count\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-size\"><span class=\"summary-number\">394.6 MB</span></span></span></div>"
+      "html": "<div class=\"tree-summary nav-metadata\"><span class=\"tree-summary-line\"><span class=\"tree-summary-count\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-size\"><span class=\"size size-large\"><span class=\"summary-number\">394.6 MB</span></span></span></span></div>"
     },
     "a Git pin, which has no sizes": {
       "classes": "tree-summary nav-metadata",
@@ -98,7 +99,7 @@ $ node tests/dom/tree-summary-line-session.js
         "38 B"
       ],
       "regular": "files",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"4 files 38 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">4</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"summary-number\">38 B</span></span></span></div>"
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"4 files 38 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">4</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">38 B</span></span></span></span></div>"
     },
     "the split, with ignored files": {
       "classes": "tree-summary tree-summary-split nav-metadata",
@@ -112,7 +113,7 @@ $ node tests/dom/tree-summary-line-session.js
         "9.4 GB"
       ],
       "regular": "files ignored",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"12,797 files 394.6 MB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"summary-number\">394.6 MB</span></span></span><span class=\"tree-summary-ignored\" data-tip-text=\"248,189 ignored 9.4 GB\"><span><span class=\"summary-number\">248,189</span> ignored</span> <span class=\"tree-summary-bytes\"><span class=\"summary-number\">9.4 GB</span></span></span></div>"
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"12,797 files 394.6 MB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size size-large\"><span class=\"summary-number\">394.6 MB</span></span></span></span><span class=\"tree-summary-ignored\" data-tip-text=\"248,189 ignored 9.4 GB\"><span><span class=\"summary-number\">248,189</span> ignored</span> <span class=\"tree-summary-bytes\"><span class=\"size size-large\"><span class=\"summary-number\">9.4 GB</span></span></span></span></div>"
     },
     "an empty folder": {
       "classes": "tree-summary tree-summary-split nav-metadata",
@@ -124,7 +125,7 @@ $ node tests/dom/tree-summary-line-session.js
         "0 B"
       ],
       "regular": "files",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"0 files 0 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">0</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"summary-number\">0 B</span></span></span></div>"
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"0 files 0 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">0</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">0 B</span></span></span></span></div>"
     },
     "one file": {
       "classes": "tree-summary tree-summary-split nav-metadata",
@@ -136,7 +137,7 @@ $ node tests/dom/tree-summary-line-session.js
         "2.0 KB"
       ],
       "regular": "file",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"1 file 2.0 KB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">1</span> file</span> <span class=\"tree-summary-bytes\"><span class=\"summary-number\">2.0 KB</span></span></span></div>"
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"1 file 2.0 KB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">1</span> file</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">2.0 KB</span></span></span></span></div>"
     }
   },
   "totals": {
@@ -296,11 +297,10 @@ $ node tests/dom/tree-summary-line-session.js
     "count known": "<span class=\"summary-number\">1</span> file",
     "count omitted": "",
     "size still being counted": "<span class=\"size tally-pending\"></span>",
-    "size known": "<span class=\"summary-number\">1.5 KB</span>",
+    "size known": "<span class=\"size\"><span class=\"summary-number\">1.5 KB</span></span>",
     "size omitted": ""
   }
 }
-? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

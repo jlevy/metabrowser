@@ -2190,8 +2190,12 @@ async def index(
         (
             '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
             f"{'' if commits_in_front else ' hidden'}>"
-            # The pending tally sits in the count's own span, where the count will be, as the
-            # Files totals' does: a lone flex item would sit at the top of the line.
+            '<div class="nav-toolbar-row">'
+            '<label class="filter-check git-history-show-merges">'
+            '<input type="checkbox" data-chip-check="show-merges">'
+            "<span>Show merges</span></label></div></div>"
+            # The band under the Commits toolbar holds its tally, matching Files, Pulls, and Issues.
+            '\n      <div class="nav-metadata-band" id="nav-metadata-git">'
             '<div class="git-history-summary nav-metadata">'
             f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
             if commits_tab

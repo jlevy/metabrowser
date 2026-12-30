@@ -4676,10 +4676,10 @@ Nothing in it is cut, scrolled out of reach, or cut short.** The pane drags down
 narrowest supported width, and the system font set’s face is wider than the default
 one’s, so no toolbar can promise one line.
 
-The rule covers every toolbar in the navigation: the Files filter row, the Pulls
-filters, the Commits tally, which stands in the toolbar slot, and the tab bar over them.
-The Files row and the Pulls filters are one primitive, `.nav-toolbar-row` in
-`static/styles.css`, which a plugin whose toolbar stands in the slot gives its row.
+The rule covers every toolbar in the navigation: the Files filter row, the Commits
+toolbar (`Show merges`), the Pulls and Issues filters, and the tab bar over them.
+The Files, Commits, Pulls, and Issues rows are one primitive, `.nav-toolbar-row` in
+`static/styles.css`, which any plugin whose toolbar stands in the slot gives its row.
 
 - **One line while it fits.** A toolbar whose controls fit one line is that line, and
   the toolbar slot’s height, `--nav-toolbar-height`. A toolbar wraps only when its
@@ -4759,17 +4759,16 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   `--nav-metadata-padding-y` above and below, with the band’s rule,
   `--nav-metadata-rule-width`, under it.
   The padding is derived from the slot’s height, the line height, and the rule, so one
-  line of it is exactly the toolbar slot’s height, and on Commits, which has no toolbar
-  of its own, the line stands in the slot and its text sits as far from what stands over
-  it, the tab bar’s rule or a checkout’s revision row, and from the rule under it, as it
-  does under the Files and Pulls toolbars.
-  Consecutive lines are one band: padding above the first, below the last, and one rule.
+  line of it is exactly the toolbar slot’s height; any future tab with no toolbar of its
+  own can place its `.nav-metadata` line directly in the slot and keep identical
+  vertical spacing. Consecutive lines are one band: padding above the first, below the
+  last, and one rule.
 - **Placement.** Every line stands in the fixed chrome over its panel, never in the
   panel’s scroller, so it stays in view while the tree or the list scrolls, and its rule
   runs the pane’s full width, as the tab bar’s and the toolbar’s do.
-  On Commits the line is the toolbar slot; on Files and Pulls the lines are a band of
-  their own directly under the toolbar, `.nav-metadata-band`, which the shell draws
-  empty under each toolbar, the tab fills, and which shows only while its toolbar does.
+  On Files, Commits, Pulls, and Issues, the lines sit in a band of their own directly
+  under the toolbar, `.nav-metadata-band`, which the shell draws under each toolbar, the
+  tab fills, and which shows only while its toolbar does.
   The scroller reserves its scrollbar’s gutter (`scrollbar-gutter: stable`) and clips
   what it holds at its padding box, so a line inside it ended its rule a gutter short of
   the pane’s edge, by `--scrollbar-width` (`static/styles.css`), at every pane width.
@@ -4788,7 +4787,9 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   On Commits the server ships it so, and the tally replaces it in place.
 - **The Files totals.** The tracked count is the first line and the gitignored count a
   line of its own under it, each placing its count on the left and its byte total flush
-  right on the same baseline (without `+` or parentheses).
+  right on the same baseline (without `+` or parentheses), with the byte totals styled
+  by the shared `.size` / `.size-large` size hue (`MetabrowserFormatters.sizeClass`,
+  dimmed by `--dimmed-content-opacity` on the ignored line to match ignored rows below).
   Each is one line in every pane: in a pane too narrow for it, its size is cut short at
   its end, as “10,000 ignored 1001.4 MB” is at the 180 px minimum, never wrapped, and
   its whole phrase is its tooltip, which the shell shows only while it is cut
@@ -6564,11 +6565,12 @@ An operational footer can show a longer update or an action that needs attention
 Its header and count metadata stay fixed when it resizes the list viewport.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
-own toolbar at one height while each is one line (the Files filters, the Commits tally,
-the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
-gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s count line and its age column, the
-Files totals’ ignored line, which a folder with nothing ignored does not have
+own toolbar at one height while each is one line (the Files filters, the Commits
+`Show merges` bar, the Pulls and Issues filters), the Commits toolbar and metadata band
+from the server at a repository’s root, a scrollbar gutter on the tree and the preview
+pane, the shortcut strip’s row, a view tab bar in every file, a run badge’s width, the
+Pulls tab’s count line and its age column, the Files totals’ ignored line, which a
+folder with nothing ignored does not have
 ([Navigation Metadata Line](#navigation-metadata-line)), and the pull request, issue,
 and stack headers’ rows ([Page Headers](#page-headers),
 [Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too

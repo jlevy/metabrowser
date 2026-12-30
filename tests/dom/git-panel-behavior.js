@@ -1731,18 +1731,20 @@ async function run() {
     container.scrollTop = 0;
   }
 
-  // ── The tally is the Commits tab's toolbar, in the navigation's slot ──
+  // ── The Commits toolbar holds "Show merges" and the band below holds the tally ──
   //
-  // With the shell's toolbar slot, the tally fills it, so the slot is never
-  // empty and the list starts at the panel's top, where the Files tree starts.
+  // Matching Files, Pulls, and Issues, `#nav-toolbar-git` owns the view toggle
+  // ("Show merges", default off) and `#nav-metadata-git` owns the `.nav-metadata`
+  // tally line, so the list starts at the panel's top.
   {
     const container = document.getElementById("tab-git");
     const toolbar = document.register("nav-toolbar-git", document.createElement("div"));
+    const metadata = document.register("nav-metadata-git", document.createElement("div"));
     // As the server ships it (server.py): a navigation metadata line holding the pending
-    // tally in the count's own span.
+    // tally in the count's own span inside `#nav-metadata-git`.
     const shipped = document.createElement("div");
     shipped.className = "git-history-summary nav-metadata";
-    toolbar.appendChild(shipped);
+    metadata.appendChild(shipped);
     const revisions = [SHA_A, SHA_B];
     const fresh = internals.emptyState();
     fresh.pageCache.put({
@@ -1770,8 +1772,15 @@ async function run() {
     container.replaceChildren();
     internals.renderPanel();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const pendingLine = toolbar.querySelector(".git-history-summary");
-    const pendingCount = toolbar.querySelector(".git-history-summary-count");
+    const showMergesInput = toolbar.querySelector('input[data-chip-check="show-merges"]');
+    assertTrue(
+      "toolbar: mounts unchecked Show merges checkbox inside .nav-toolbar-row",
+      showMergesInput !== null &&
+        showMergesInput.checked === false &&
+        toolbar.querySelector(".nav-toolbar-row > .filter-check")?.textContent === "Show merges",
+    );
+    const pendingLine = metadata.querySelector(".git-history-summary");
+    const pendingCount = metadata.querySelector(".git-history-summary-count");
     assertTrue(
       "toolbar: a pending tally sits in the count's own span of a metadata line",
       pendingLine?.classNames.has("nav-metadata") &&
@@ -1787,29 +1796,32 @@ async function run() {
     container.replaceChildren();
     internals.renderPanel();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const tally = toolbar.querySelector(".git-history-summary");
-    assertTrue("toolbar: the tally fills the slot", tally?.textContent === "2 commits");
+    const tally = metadata.querySelector(".git-history-summary");
+    assertTrue("toolbar: the tally fills the metadata band", tally?.textContent === "2 commits");
     assertTrue(
       "toolbar: the list starts at the panel's top",
       container.querySelector(".git-history-summary") === null &&
         container.children[0]?.className === "git-graph-list",
     );
     assertEqual("toolbar: nothing above the list shifts it", internals.historyOrigin(), 0);
-    // History that cannot load settles the toolbar at its height, rather than leaving the
-    // pending tally pulsing over a failure.
+    // History that cannot load settles the metadata band at its height, rather than leaving
+    // the pending tally pulsing over a failure, while preserving the Show merges checkbox.
     const failedState = internals.emptyState();
     failedState.failed = true;
     internals.setStateForTests(failedState);
     container.replaceChildren();
     internals.renderPanel();
     assertTrue(
-      "toolbar: a failed history settles the tally",
-      toolbar.textContent === "History unavailable" &&
-        toolbar.querySelector(".tally-pending") === null &&
-        toolbar.querySelector(".git-history-summary")?.classNames.has("nav-metadata-note"),
+      "toolbar: a failed history settles the tally and keeps the toolbar checkbox",
+      metadata.textContent === "History unavailable" &&
+        metadata.querySelector(".tally-pending") === null &&
+        metadata.querySelector(".git-history-summary")?.classNames.has("nav-metadata-note") &&
+        toolbar.querySelector('input[data-chip-check="show-merges"]') !== null,
     );
     document.byId.delete("nav-toolbar-git");
+    document.byId.delete("nav-metadata-git");
     toolbar.remove();
+    metadata.remove();
     internals.setStateForTests(internals.emptyState());
     internals.renderPanel();
   }
@@ -7917,28 +7929,92 @@ async function run() {
     internals.teardown();
   }
 
-  // Merge commits (two or more parents) carry `.git-graph-row-merge` so their subjects
-  // render at regular weight while ordinary single-parent and root commits stay bold.
+  // ── "Show merges" checkbox (default off), compact physics-spaced merges, and toggle (mb-aw7x) ──
+  //
+  // With "Show merges" unchecked (the default):
+  // - Plain merges (no refs) compact to message-less graph connector rows whose heights tighten
+  //   with consecutive merge run length (10 px for 1, down to 6 px for 4+).
+  // - Ref-bearing merges stay 22 px so ref chips never clip, while omitting repetitive merge text.
+  // - Keyboard J/K skips bare compact merge rows; direct click still selects them.
+  // Checking "Show merges" restores full 22 px `.git-graph-row-merge` rows with non-bold subjects,
+  // author icons, ages, and J/K stepping across every row — with zero network fetches.
   {
-    const SHA_MERGE = "a".repeat(40);
-    const SHA_FEAT = "b".repeat(40);
-    const SHA_ROOT = "c".repeat(40);
+    const toolbar = document.register("nav-toolbar-git", document.createElement("div"));
+    const metadata = document.register("nav-metadata-git", document.createElement("div"));
+    const SHA_REF_MERGE = "1".repeat(40);
+    const SHA_SINGLE_MERGE = "2".repeat(40);
+    const SHA_FEAT = "3".repeat(40);
+    const SHA_RUN_1 = "4".repeat(40);
+    const SHA_RUN_2 = "5".repeat(40);
+    const SHA_RUN_3 = "6".repeat(40);
+    const SHA_RUN_4 = "7".repeat(40);
+    const SHA_ROOT = "8".repeat(40);
     const commits = [
       {
-        id: SHA_MERGE,
-        short_id: SHA_MERGE.slice(0, 7),
+        id: SHA_REF_MERGE,
+        short_id: SHA_REF_MERGE.slice(0, 7),
+        parent_ids: [SHA_SINGLE_MERGE, SHA_ROOT],
+        subject: "Merge pull request #100 from release/v1",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_800,
+        committed_at: 1_700_000_800,
+        refs: [{ kind: "local_branch", name: "main", is_head: true }],
+      },
+      {
+        id: SHA_SINGLE_MERGE,
+        short_id: SHA_SINGLE_MERGE.slice(0, 7),
         parent_ids: [SHA_FEAT, SHA_ROOT],
         subject: "Merge pull request #42 from feature/demo",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_700,
+        committed_at: 1_700_000_700,
+        refs: [],
+      },
+      {
+        id: SHA_FEAT,
+        short_id: SHA_FEAT.slice(0, 7),
+        parent_ids: [SHA_RUN_1],
+        subject: "feat: add demo",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_600,
+        committed_at: 1_700_000_600,
+        refs: [],
+      },
+      {
+        id: SHA_RUN_1,
+        short_id: SHA_RUN_1.slice(0, 7),
+        parent_ids: [SHA_RUN_2, SHA_ROOT],
+        subject: "Merge branch 'a'",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_500,
+        committed_at: 1_700_000_500,
+        refs: [],
+      },
+      {
+        id: SHA_RUN_2,
+        short_id: SHA_RUN_2.slice(0, 7),
+        parent_ids: [SHA_RUN_3, SHA_ROOT],
+        subject: "Merge branch 'b'",
+        author: { name: "Ada Lovelace", email: "ada@example.invalid" },
+        authored_at: 1_700_000_400,
+        committed_at: 1_700_000_400,
+        refs: [],
+      },
+      {
+        id: SHA_RUN_3,
+        short_id: SHA_RUN_3.slice(0, 7),
+        parent_ids: [SHA_RUN_4, SHA_ROOT],
+        subject: "Merge branch 'c'",
         author: { name: "Ada Lovelace", email: "ada@example.invalid" },
         authored_at: 1_700_000_300,
         committed_at: 1_700_000_300,
         refs: [],
       },
       {
-        id: SHA_FEAT,
-        short_id: SHA_FEAT.slice(0, 7),
-        parent_ids: [SHA_ROOT],
-        subject: "feat: add demo",
+        id: SHA_RUN_4,
+        short_id: SHA_RUN_4.slice(0, 7),
+        parent_ids: [SHA_ROOT, SHA_ROOT],
+        subject: "Merge branch 'd'",
         author: { name: "Ada Lovelace", email: "ada@example.invalid" },
         authored_at: 1_700_000_200,
         committed_at: 1_700_000_200,
@@ -7955,8 +8031,12 @@ async function run() {
         refs: [],
       },
     ];
+    const savedMaxRows = sandbox.METABROWSER_SETTINGS.GIT_HISTORY_WINDOW_MAX_ROWS;
+    const tabGit = document.getElementById("tab-git");
+    const savedHeight = tabGit.clientHeight;
+    tabGit.clientHeight = 400;
     const nextState = internals.emptyState();
-    nextState.headRevision = SHA_MERGE;
+    nextState.headRevision = SHA_REF_MERGE;
     internals.setStateForTests(nextState);
     internals.appendPage(commits, null, {
       is_repo: true,
@@ -7964,38 +8044,496 @@ async function run() {
       commits,
       cursor: null,
       has_more: false,
-      page_cursor: "merge-weight:0",
+      page_cursor: "merge-compact:0",
       previous_cursor: null,
       scope: "all",
       scope_refs: [],
-      scope_fingerprint: "merge-weight-fp",
+      scope_fingerprint: "merge-compact-fp",
       graph_checkpoint: {
         version: 1,
         prior_swimlanes: [],
         color_index: 0,
-        head_revision: SHA_MERGE,
-        scope_fingerprint: "merge-weight-fp",
+        head_revision: SHA_REF_MERGE,
+        scope_fingerprint: "merge-compact-fp",
       },
     });
     internals.renderPanel();
-    const tabGit = document.getElementById("tab-git");
-    const mergeRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_MERGE}"]`);
-    const featRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_FEAT}"]`);
-    const rootRow = tabGit?.querySelector(`.git-graph-row[data-revision="${SHA_ROOT}"]`);
+
+    const checkbox = toolbar.querySelector('input[data-chip-check="show-merges"]');
     assertEqual(
-      "merge commit row carries .git-graph-row-merge for non-bold subject styling",
+      "show-merges: defaults to false",
       {
-        mergeHasClass: Boolean(mergeRow?.classList.contains("git-graph-row-merge")),
-        featHasClass: Boolean(featRow?.classList.contains("git-graph-row-merge")),
-        rootHasClass: Boolean(rootRow?.classList.contains("git-graph-row-merge")),
+        state: internals.getShowMerges(),
+        checked: checkbox?.checked,
+      },
+      { state: false, checked: false },
+    );
+
+    // Verify per-row physics-compressed heights across the full 8-row page.
+    assertEqual(
+      "show-merges off: ref merge 22, single merge 8, feat 22, 4-merge run 7 each, root 22",
+      commits.map((_, ord) => internals.rowHeightForOrdinal(ord)),
+      [22, 8, 22, 7, 7, 7, 7, 22],
+    );
+
+    // Mount top 3 rows (WINDOW_MAX_ROWS = 3 in this harness): ref merge, single merge, feat.
+    const refMergeRow = tabGit.querySelector(`.git-graph-row[data-revision="${SHA_REF_MERGE}"]`);
+    const singleMergeRow = tabGit.querySelector(
+      `.git-graph-row[data-revision="${SHA_SINGLE_MERGE}"]`,
+    );
+    const featRow = tabGit.querySelector(`.git-graph-row[data-revision="${SHA_FEAT}"]`);
+    assertEqual(
+      "show-merges off: row classes and content structure",
+      {
+        refMergeRefsOnly: Boolean(refMergeRow?.classList.contains("git-graph-row-merge-refs-only")),
+        refMergeHasRefs: Boolean(refMergeRow?.querySelector(".git-graph-refs")),
+        refMergeHasSubject: Boolean(refMergeRow?.querySelector(".git-graph-subject")),
+        singleMergeCompact: Boolean(singleMergeRow?.classList.contains("git-graph-row-compact")),
+        singleMergeHasSubject: Boolean(singleMergeRow?.querySelector(".git-graph-subject")),
+        singleMergeItemHeight:
+          singleMergeRow?.parentNode?.style.getPropertyValue("--git-row-height"),
+        singleMergeHeight: singleMergeRow?.style.getPropertyValue("--git-row-height"),
+        singleMergeSvgHeight: singleMergeRow?.querySelector(".git-graph-svg")?.style.height,
+        singleMergeAria: singleMergeRow?.getAttribute("aria-label"),
+        featIsMerge: Boolean(featRow?.classList.contains("git-graph-row-merge")),
+        featHasSubject: Boolean(featRow?.querySelector(".git-graph-subject")),
       },
       {
-        mergeHasClass: true,
-        featHasClass: false,
-        rootHasClass: false,
+        refMergeRefsOnly: true,
+        refMergeHasRefs: true,
+        refMergeHasSubject: false,
+        singleMergeCompact: true,
+        singleMergeHasSubject: false,
+        singleMergeItemHeight: "8px",
+        singleMergeHeight: "8px",
+        singleMergeSvgHeight: "8px",
+        singleMergeAria: "Merge pull request #42 from feature/demo",
+        featIsMerge: false,
+        featHasSubject: true,
       },
     );
+
+    // Keyboard J (ArrowDown) from ordinal 0 (ref merge) skips compact merge (ordinal 1) -> ordinal 2 (feat).
+    refMergeRow.focus();
+    refMergeRow.dispatch("keydown", {
+      key: "j",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assertEqual(
+      "show-merges off: J skips compact merge row to authored commit",
+      document.activeElement?.dataset.revision,
+      SHA_FEAT,
+    );
+    // And K (ArrowUp) from ordinal 2 skips compact merge back to ordinal 0 (ref merge).
+    featRow.dispatch("keydown", {
+      key: "k",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assertEqual(
+      "show-merges off: K skips compact merge row back to ref-bearing merge",
+      document.activeElement?.dataset.revision,
+      SHA_REF_MERGE,
+    );
+
+    // Checking the "Show merges" checkbox expands every merge row to 22 px with zero fetches.
+    const fetchesBefore = fetchCount;
+    checkbox.checked = true;
+    checkbox.dispatch("change", { target: checkbox });
+    assertEqual("show-merges on: zero network fetches on toggle", fetchCount, fetchesBefore);
+    assertEqual("show-merges on: state updates to true", internals.getShowMerges(), true);
+    assertEqual(
+      "show-merges on: all rows expand to 22 px",
+      commits.map((_, ord) => internals.rowHeightForOrdinal(ord)),
+      commits.map(() => 22),
+    );
+    const expandedMergeRow = tabGit.querySelector(
+      `.git-graph-row[data-revision="${SHA_SINGLE_MERGE}"]`,
+    );
+    const expandedRefRow = tabGit.querySelector(`.git-graph-row[data-revision="${SHA_REF_MERGE}"]`);
+    assertEqual(
+      "show-merges on: merge rows restore full non-bold subjects and meta",
+      {
+        singleHasMergeClass: Boolean(expandedMergeRow?.classList.contains("git-graph-row-merge")),
+        singleIsCompact: Boolean(expandedMergeRow?.classList.contains("git-graph-row-compact")),
+        singleSubject: expandedMergeRow?.querySelector(".git-graph-subject")?.innerHTML,
+        refHasSubject: Boolean(expandedRefRow?.querySelector(".git-graph-subject")),
+      },
+      {
+        singleHasMergeClass: true,
+        singleIsCompact: false,
+        singleSubject: "Merge pull request #42 from feature/demo",
+        refHasSubject: true,
+      },
+    );
+    // With Show merges ON, J from ordinal 0 lands on ordinal 1 (the merge commit itself).
+    expandedRefRow.focus();
+    expandedRefRow.dispatch("keydown", {
+      key: "j",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assertEqual(
+      "show-merges on: J visits merge commit row",
+      document.activeElement?.dataset.revision,
+      SHA_SINGLE_MERGE,
+    );
+
+    // Teardown resets showMerges back to default false and unchecks the toolbar checkbox.
     internals.teardown();
+    assertEqual(
+      "show-merges: teardown resets to default false",
+      {
+        state: internals.getShowMerges(),
+        checked: checkbox?.checked,
+      },
+      { state: false, checked: false },
+    );
+
+    // Review A2 regression: toggling Show merges ON writes scrollTop AFTER growing spacers
+    // so a clamping scroller never jumps backward.
+    {
+      const savedFetch = sandbox.fetch;
+      const clampState = internals.emptyState();
+      clampState.headRevision = SHA_REF_MERGE;
+      internals.setStateForTests(clampState);
+      internals.appendPage(commits, null, {
+        is_repo: true,
+        page: 0,
+        commits,
+        cursor: null,
+        has_more: false,
+        page_cursor: "a2:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a2-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_REF_MERGE,
+          scope_fingerprint: "a2-fp",
+        },
+      });
+      tabGit.clientHeight = 40;
+      internals.renderPanel();
+      // Scroll to ordinal 5 (in the 6 px merge run: compact offset = 22+10+22+6+6 = 66 px;
+      // compact total = 100 px, max compact scroll = 60 px; expanded offset for ordinal 5 is
+      // 5 * 22 = 110 px, which would be clamped to 60 px if written before spacers expand).
+      tabGit.scrollTop = 60;
+      internals.renderVirtualRows(true);
+      const beforeOrdinal = clampState.virtualWindow.ordinalAtScrollTop(tabGit.scrollTop).ordinal;
+      // Simulate real-browser scrollTop clamping against live spacer heights!
+      const listEl = tabGit.querySelector(".git-graph-list");
+      let rawScrollTop = tabGit.scrollTop;
+      const originalDescriptor = Object.getOwnPropertyDescriptor(tabGit, "scrollTop");
+      Object.defineProperty(tabGit, "scrollTop", {
+        configurable: true,
+        get() {
+          return rawScrollTop;
+        },
+        set(val) {
+          const topPx = parseFloat(
+            listEl.querySelector(".git-history-spacer-top")?.style.height || "0",
+          );
+          const botPx = parseFloat(
+            listEl.querySelector(".git-history-spacer-bottom")?.style.height || "0",
+          );
+          const minH = parseFloat(listEl.style.minHeight || "0");
+          const mountedH = Array.from(
+            listEl.querySelector(".git-history-window")?.children || [],
+          ).reduce(
+            (sum, item) =>
+              sum + (parseFloat(item.style.getPropertyValue("--git-row-height")) || 22),
+            0,
+          );
+          const totalH = Math.max(minH, topPx + mountedH + botPx);
+          const maxScroll = Math.max(0, totalH - tabGit.clientHeight);
+          rawScrollTop = Math.max(0, Math.min(val, maxScroll));
+        },
+      });
+      try {
+        internals.setShowMerges(true);
+        const afterOrdinal = clampState.virtualWindow.ordinalAtScrollTop(tabGit.scrollTop).ordinal;
+        assertEqual(
+          "A2: toggling Show merges ON preserves anchored ordinal without browser scroll clamping",
+          afterOrdinal,
+          beforeOrdinal,
+        );
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(tabGit, "scrollTop", originalDescriptor);
+        } else {
+          delete tabGit.scrollTop;
+          tabGit.scrollTop = 0;
+        }
+        sandbox.fetch = savedFetch;
+        internals.teardown();
+      }
+    }
+
+    // Review A3 regression: pressing J across a page boundary skips leading compact merges on
+    // the next page, focuses the landed authored commit, and selects it without racing.
+    {
+      const savedLog = responses.get("/api/git/log");
+      const page0 = [commits[2], commits[3]]; // [feat (0), compact merge (1)]
+      const page1 = [commits[4], commits[7]]; // [compact merge (2), root (3)]
+      responses.set("/api/git/log", () => ({
+        is_repo: true,
+        page: 1,
+        commits: page1,
+        cursor: null,
+        has_more: false,
+        page_cursor: "a3:1",
+        previous_cursor: "a3:0",
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "a3-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: page0[0].id,
+          scope_fingerprint: "a3-fp",
+        },
+      }));
+      try {
+        tabGit.clientHeight = 30;
+        const pageState = internals.emptyState();
+        pageState.headRevision = page0[0].id;
+        internals.setStateForTests(pageState);
+        internals.appendPage(page0, "cursor-page-1", {
+          is_repo: true,
+          page: 0,
+          commits: page0,
+          cursor: "cursor-page-1",
+          has_more: true,
+          page_cursor: "a3:0",
+          previous_cursor: null,
+          scope: "all",
+          scope_refs: [],
+          scope_fingerprint: "a3-fp",
+          graph_checkpoint: {
+            version: 1,
+            prior_swimlanes: [],
+            color_index: 0,
+            head_revision: page0[0].id,
+            scope_fingerprint: "a3-fp",
+          },
+        });
+        internals.renderPanel();
+        const startRow = tabGit.querySelector(`.git-graph-row[data-revision="${SHA_FEAT}"]`);
+        startRow.focus();
+        startRow.dispatch("keydown", {
+          key: "j",
+          preventDefault() {},
+          stopPropagation() {},
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assertEqual(
+          "A3: J across page boundary skips compact merges, focuses landed commit, and selects it",
+          {
+            activeRevision: document.activeElement?.dataset.revision,
+            selectedId: pageState.selectedId,
+            pendingSelectionOrdinal: pageState.pendingSelectionOrdinal,
+          },
+          {
+            activeRevision: SHA_ROOT,
+            selectedId: SHA_ROOT,
+            pendingSelectionOrdinal: null,
+          },
+        );
+      } finally {
+        if (savedLog === undefined) {
+          responses.delete("/api/git/log");
+        } else {
+          responses.set("/api/git/log", savedLog);
+        }
+        internals.teardown();
+      }
+    }
+
+    // Swappable graph-side setting: defaults to "left" (traditional left-hand graph) and
+    // flips cleanly to "right" via setGraphSide without rebuilding rows.
+    {
+      const sideState = internals.emptyState();
+      sideState.headRevision = SHA_REF_MERGE;
+      internals.setStateForTests(sideState);
+      internals.appendPage(commits.slice(0, 3), null, {
+        is_repo: true,
+        page: 0,
+        commits: commits.slice(0, 3),
+        cursor: null,
+        has_more: false,
+        page_cursor: "side:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "side-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_REF_MERGE,
+          scope_fingerprint: "side-fp",
+        },
+      });
+      internals.renderPanel();
+      const sideList = tabGit.querySelector(".git-graph-list");
+      assertEqual(
+        "graph-side: defaults to left",
+        {
+          state: internals.getGraphSide(),
+          attr: sideList?.dataset.graphSide,
+        },
+        { state: "left", attr: "left" },
+      );
+      internals.setGraphSide("right");
+      assertEqual(
+        "graph-side: setGraphSide('right') swaps attribute immediately",
+        {
+          state: internals.getGraphSide(),
+          attr: sideList?.dataset.graphSide,
+        },
+        { state: "right", attr: "right" },
+      );
+      internals.teardown();
+      assertEqual("graph-side: teardown restores default left", internals.getGraphSide(), "left");
+    }
+
+    // Review B1 + B3 regressions:
+    // - B1: boundary row rebuilds its neighbor-dependent spline when the next page appends
+    //   a continuing diagonal shift (avoiding a stale vertical-exit C1 kink).
+    // - B3: calling setShowMerges while Commits is hidden invalidates mountedRange without
+    //   rendering against another tab's shared scroller offset.
+    {
+      const savedDisplay = tabGit.style.display;
+      const bState = internals.emptyState();
+      bState.headRevision = SHA_REF_MERGE;
+      internals.setStateForTests(bState);
+      // 3-row diagonal split across page 0 ([m1, m2, m3, b1, b2, c1, c2]) and page 1 ([c3, ...]).
+      const mk = (hex, parents) =>
+        commit(
+          hex.repeat(40),
+          parents.map((p) => p.repeat(40)),
+          `c-${hex}`,
+        );
+      const allDiag = [
+        mk("1", ["2", "a"]),
+        mk("2", ["3", "b"]),
+        mk("3", ["4", "c"]),
+        mk("4", ["5", "d"]),
+        mk("a", ["5"]),
+        mk("b", ["6"]),
+        mk("c", ["7"]),
+        mk("5", ["6"]),
+        mk("6", ["7"]),
+        mk("7", ["8"]),
+        mk("8", ["9"]),
+        mk("d", ["9"]),
+        mk("9", []),
+      ];
+      // Put c1 ("5") and c2 ("6") at the end of page 0, and c3 ("7") at the start of page 1.
+      const p0Commits = allDiag.slice(0, 9);
+      const p1Commits = allDiag.slice(9);
+      const pre = sandbox.MetabrowserGitGraph.computeSwimlanes(p0Commits, {
+        headRevision: p0Commits[0].id,
+      });
+      bState.headRevision = p0Commits[0].id;
+      internals.appendPage(p0Commits, "diag:1", {
+        is_repo: true,
+        page: 0,
+        commits: p0Commits,
+        cursor: "diag:1",
+        has_more: true,
+        page_cursor: "diag:0",
+        previous_cursor: null,
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "diag-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: p0Commits[0].id,
+          scope_fingerprint: "diag-fp",
+        },
+      });
+      tabGit.clientHeight = 66;
+      // Scroll so ordinal 8 (last row of page 0, "6") is mounted before page 1 arrives.
+      tabGit.scrollTop = bState.virtualWindow.rebaseToOrdinal(8, 66, "end");
+      internals.renderPanel();
+      const beforeRow = tabGit.querySelector(`.git-graph-row[data-ordinal="8"]`);
+      const beforePaths = beforeRow
+        ?.querySelector(".git-graph-svg")
+        ?.children.filter((c) => c.tagName === "path")
+        .map((c) => c.getAttribute("d") ?? "");
+      assertTrue(
+        "B1 setup: boundary row exits vertically (cubic C) before page 1 arrives",
+        Boolean(beforePaths?.some((d) => d.includes(" C "))) &&
+          !beforePaths?.some((d) => d.includes(" L ")),
+      );
+      // Append page 1 with checkpoint from page 0: boundary row 8 must rebuild to straight `L`!
+      internals.appendPage(p1Commits, null, {
+        is_repo: true,
+        page: 1,
+        commits: p1Commits,
+        cursor: null,
+        has_more: false,
+        page_cursor: "diag:1",
+        previous_cursor: "diag:0",
+        scope: "all",
+        scope_refs: [],
+        scope_fingerprint: "diag-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: pre.trailingSwimlanes,
+          color_index: pre.colorIndex,
+          head_revision: p0Commits[0].id,
+          scope_fingerprint: "diag-fp",
+        },
+      });
+      // Page 1 starts at pageNumber * LOG_LIMIT in appendPage; adjust startOrdinal for synthetic p0 size.
+      const p1Entry = bState.pageCache.peek(1);
+      if (p1Entry) {
+        p1Entry.startOrdinal = p0Commits.length;
+        bState.rowCount = allDiag.length;
+        bState.virtualWindow.setRowCount(allDiag.length);
+      }
+      internals.renderVirtualRows(true);
+      const afterRow = tabGit.querySelector(`.git-graph-row[data-ordinal="8"]`);
+      const afterPaths = afterRow
+        ?.querySelector(".git-graph-svg")
+        ?.children.filter((c) => c.tagName === "path")
+        .map((c) => c.getAttribute("d") ?? "");
+      assertTrue(
+        "B1: boundary row rebuilds to straight diagonal (L) once page 1 appends",
+        Boolean(afterPaths?.some((d) => /^M \d+ 0 L \d+ 22$/.test(d))),
+      );
+
+      // B3: hidden panel calling setShowMerges invalidates mountedRange without rendering.
+      internals.setShowMerges(true);
+      tabGit.style.display = "none";
+      tabGit.scrollTop = 9999;
+      internals.setShowMerges(false);
+      assertEqual(
+        "B3: setShowMerges while Commits is hidden skips rendering against shared scroller",
+        bState.mountedRange,
+        null,
+      );
+      tabGit.style.display = savedDisplay;
+      tabGit.scrollTop = 0;
+      internals.teardown();
+    }
+
+    document.byId.delete("nav-toolbar-git");
+    document.byId.delete("nav-metadata-git");
+    toolbar.remove();
+    metadata.remove();
+    tabGit.clientHeight = savedHeight;
+    sandbox.METABROWSER_SETTINGS.GIT_HISTORY_WINDOW_MAX_ROWS = savedMaxRows;
   }
 
   // ── B5: Page swimlanes cached across scroll ticks & .git-graph-more preserved ──

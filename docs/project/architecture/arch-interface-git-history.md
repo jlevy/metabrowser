@@ -43,17 +43,60 @@ under the highlight.
 What matters stays legible where it already is: `HEAD` by its lane color and its chip, a
 merge by the arcs converging on it.
 
+### Lane Curves
+
+**Shifting lanes use Fritsch–Carlson monotone Hermite splines.** When a passing lane
+shifts horizontally between rows, `renderCommitGraph` in `static/git-graph.js` computes
+neighbor-aware boundary slopes using the harmonic mean of adjacent row slopes.
+Rows continuing a same-direction diagonal draw straight segments (`L`) instead of wavy
+per-row S-curves, while rows entering from or exiting into vertical lanes round smoothly
+to vertical tangents with every cubic control point strictly inside
+`[min(x1, x2), max(x1, x2)]` (zero outward bulge or wiggle across both full-height and
+compact rows).
+
 ### History Rows
 
-A row is the graph, then the commit, then who and when:
+By default, each row starts with the graph gutter on the left (`data-graph-side="left"`
+on `.git-graph-list`) followed by the commit body (ref chips, subject, author icon, and
+age). Setting `data-graph-side="right"` (or
+`METABROWSER_SETTINGS.GIT_GRAPH_SIDE = "right"` / `setGraphSide("right")`) swaps to a
+left-aligned commit column with a horizontally mirrored right-aligned graph spine
+without rebuilding SVGs.
+
+Each row holds the graph gutter and the commit body:
 
 | Part | Sizing |
 | --- | --- |
-| Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
+| Graph gutter | Shrink-wraps **this row’s** lanes (`SWIMLANE_WIDTH` pitch in `static/git-graph.js`), left-aligned by default (`data-graph-side="left"`, swappable to `"right"`), so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
-| Subject | Bold, with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
+| Subject | Bold for ordinary commits and regular weight for merges (`.git-graph-row-merge`), with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
 | Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |
 | Age | Fixed, at the column’s end; never cut |
+
+#### Show Merges and Compact Merge Rows
+
+The Commits toolbar (`#nav-toolbar-git`) holds a **Show merges** checkbox (transient
+view state, unchecked by default), with the commit count tally in the
+`#nav-metadata-git` metadata band directly below it, matching the two-band layout of
+Files, Pulls, and Issues.
+
+- **Unchecked (default):** Plain merge commits (two or more parents, no refs) omit their
+  repetitive commit subject, author icon, and age, rendering as message-less graph
+  connector rows (`.git-graph-row-compact`) whose heights compress via an inverse-spring
+  schedule (`compactMergeRunHeight` and `computeRowHeights` in `static/git-graph.js`,
+  bounded between `COMPACT_MERGE_SINGLE_HEIGHT` for a lone merge and
+  `COMPACT_MERGE_MIN_HEIGHT` for longer consecutive runs, keeping the exact same
+  `CIRCLE_RADIUS` solid dot as every other commit).
+  Ref-bearing merges (such as `HEAD` or release tags) stay at `SWIMLANE_HEIGHT`
+  (`.git-graph-row-merge-refs-only`) showing only their ref chips so chips never clip.
+  Compact rows remain clickable, hoverable (showing the full commit summary tooltip),
+  selectable, and labeled for screen readers (`aria-label`); keyboard `J`/`K` navigation
+  steps across authored commits and ref-bearing merges, skipping bare unlabeled compact
+  merge rows.
+- **Checked:** Every merge commit renders at full `SWIMLANE_HEIGHT` with its non-bold
+  subject, author icon, and age, and `J`/`K` steps through every row.
+  Toggling the checkbox re-anchors the top visible commit immediately with zero network
+  requests.
 
 When a row cannot fit everything, the order it gives way in is **subject, then chips,
 never the author icon or the age**: an age pushed off the row is information lost, an
