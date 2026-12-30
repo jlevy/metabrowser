@@ -5,7 +5,7 @@ title: FDU-backed Code tab plugin and folder tab seams
 kind: epic
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-12-29-fdu-code-analysis-extension.md
 delegate: antigravity-c7a72ff5@spud10.local
 labels: []
@@ -25,7 +25,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-30T04:20:32.771Z
-updated_at: 2026-12-30T15:40:45.943Z
+updated_at: 2026-12-30T18:04:27.942Z
 started_at: 2026-12-30T15:40:45.941Z
 ---
 Build the zero-dependency built-in code_analysis plugin backed by external fdu >= 0.8.0 CLI (fdu.report/14 metrics + fdu.graph/1 code-structure graphs) as a dedicated Code folder tab (ignored=exclude default) with three vizz-inspired visualizations and five general folder-tab SDK / macOS ToolPaths seam upgrades per docs/project/specs/active/plan-2026-12-29-fdu-code-analysis-extension.md. Overview mini-section deferred post-MVP; decoupled from mb-14ro and linked to upstream jlevy/fdu#516.
+
+## Notes
+
+Phase 1 formal GitHub stack #1326: PR #1323 (availability/tool seams/macOS thin UI), PR #1324 (fdu status/self-disable/ToolPaths), PR #1325 (fdu.report/14 & fdu.graph/1 backend).
