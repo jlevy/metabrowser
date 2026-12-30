@@ -1,12 +1,11 @@
 # Design RFC: Phase 2 Unified Surface Retention Architecture (`MetabrowserSurfaceStore`)
 
-**Date:** 2026-12-29
+**Date:** 2026-12-29 (revised 2026-12-30 after adversarial technical design review A)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft — pending adversarial technical design review before implementation
-(`mb-nc8f`, under epic `mb-5j51`, implementing Phase 2 beads `mb-3b9a` and `mb-y2gx`
-from
+**Status:** Revised after adversarial design review A (`mb-nc8f`, under epic `mb-5j51`,
+implementing Phase 2 beads `mb-3b9a` and `mb-y2gx` from
 [instant navigation and smooth large-page scrolling](plan-2026-12-29-instant-navigation-and-smooth-scrolling.md))
 
 ## Overview
@@ -20,10 +19,11 @@ Switching among the four main tabs (`Files`, `Pulls`, `Issues`, `Commits`) and s
 among Pull Request or Stack sub-tabs suffers the same teardown-and-rebuild tax.
 
 This RFC specifies the Phase 2 **Unified Surface Retention** architecture (`H112`,
-paired with `H99a`, `H100`, and `H105`): a single bounded `MetabrowserSurfaceStore`
-owning preview-surface lifecycle, two-tier retention, `suspend()`/`resume()` hooks,
-DOM/ID isolation, staleness revalidation, and PR/Stack sub-tab retention, together with
-its interaction contracts across every existing Phase 1 client and server cache.
+paired with empirically gated `H99a`, `H100`, and strictly allowlisted `H105`): a single
+bounded `MetabrowserSurfaceStore` integrated directly with `previewPane` claim tokens,
+two-tier retention, opt-in per-kind reversible `suspend()`/`resume()` hooks, scoped
+`#preview-pane` consumers, split file-vs-render staleness revalidation, PR/Stack sibling
+sub-tab slots, and coherent invalidation across every Phase 1 and existing cache layer.
 
 ## Goals
 
@@ -32,26 +32,28 @@ its interaction contracts across every existing Phase 1 client and server cache.
   Requests, or Issues via clicks or Back/Forward paints the retained surface on the next
   frame with zero data requests and zero breathing boxes when still fresh.
 - **Exact functional, accessibility, print, and CLI/UI parity:** No stale content after
-  edits, SSE reconnects, manual Refresh, `head_moved`, ref moves, or `goHome()`.
-  Keyboard shortcuts, focus management, ARIA/ID uniqueness, `@media print`,
-  find-in-page, and directional history transitions behave identically to an uncached
-  mount.
-- **Bounded memory in both Chrome and macOS `WKWebView`:** Hard caps on retained surface
-  count and retained DOM/resource weight prevent unbounded growth during long browsing
-  sessions.
+  edits, embedded Markdown asset edits, SSE reconnects, manual Refresh, theme/fontset
+  changes, `diff.layout` toggles, `head_moved`, ref moves, `savedGitHubData` reset, or
+  `goHome()`. Keyboard shortcuts, focus management, ARIA/SVG IDs, `@media print`,
+  find-in-page, infinite scroll, and directional history transitions behave identically
+  to an uncached mount.
+- **Honest bounded memory in Chrome and macOS `WKWebView`:** Hard composite caps on
+  retained surface count, DOM nodes, raw payload bytes, and canvas/image backing stores
+  prevent unbounded RSS growth during long sessions.
 - **Zero blocking startup-script regression:** Keep `devtools/check_startup_scripts.py`
   under its 220 KB ceiling and preserve cold folder-open asset request counts.
-- **Single disposal by construction:** Every retained surface and sub-tab handle is
-  disposed at most once, even under overlapping async navigations, evictions, cache
-  clears, or `pagehide`.
+- **Single ownership and single disposal by construction:** Every surface commit and
+  resume binds to a `previewPane` claim token, at most one `active` and one `staged`
+  host exist at any moment, and every retained surface or sub-tab handle is disposed at
+  most once.
 
 ## Non-Goals
 
 - Changing visible layout, chrome geometry, URL grammar, or route semantics.
-- Retaining active/appending files (`activeFiles`) or bypassing ETag / `If-None-Match`
-  revalidation on dirty or invalidated paths.
-- Adding speculative compatibility shims; internal shell contracts update everywhere in
-  lockstep.
+- Retaining active/appending files (`activeFiles`), `<embed>` PDF views (`pdf`),
+  `<iframe sandbox>` HTML previews (`html`), or arbitrary unaudited plugin kinds.
+- Adding speculative compatibility shims; internal shell contracts and their browserless
+  test harnesses update in lockstep in the same commit.
 - Implementing Phase 3 PR server prefetch tiers or Phase 4 off-main-thread Highlight.js.
 
 ## Current Codebase Inventory (Merged `main` at `079fcfdf1`)
@@ -64,7 +66,7 @@ tab):
 
 | Main Tab | Key | Owned Routes | Nav Controller | Preview Claim Owner | Rendered Kinds |
 | --- | --- | --- | --- | --- | --- |
-| `files` | `F` | `/view/*` | `app.js` | `file` (`app.js#selectFile`) | All file & folder kinds via `view-composition.js` |
+| `files` | `F` | `/view/*` | `app.js` | `file` (`app.js#selectFile`) | File & folder kinds via `view-composition.js` (retention opt-in by kind) |
 | `pulls` | `P` | `/pulls`, `/pull/<n>[/<tab>[/<file\|sha>]]`, `/stack/<n>[/<tab>[/<file>]]` | `pulls-nav.js` | `pull-request` (`pull-route.js`) | `pull-request-list`, `pull-request`, `pull-stack` |
 | `issues` | `I` | `/issues`, `/issue/<n>` | `issues-nav.js` | `issue` (`issue-route.js`) | `issue-list`, `issue` |
 | `git` | `H` | `/commit/<rev>[/<file>]`, neutral `{gitLanding: true}` | `git-panel.js` | `git` (`git-panel.js`) | Commit summary + diff plugin |
@@ -72,403 +74,516 @@ tab):
 ### Sub-Tabs Inside Preview Surfaces
 
 - **File / Folder view tabs** (`view-composition.js`): `<div class="tab-bar">` plus
-  sibling `[data-tab-content]` panels, currently hidden with `style.display = "none"`
+  sibling `[data-tab-content]` panels, currently toggled via `style.display = "none"`
   and lazy-mounted on first click.
 - **PR sub-tabs** (`pull-page.js`): **6 tabs** — `guided` (`R`), `""`/`conversation`
   (`C`), `commits` (`M`), `docs` (`D`), `files`/Changes (`G`), `checks` (`E`). `paint()`
-  currently calls `disposeGuided()`, `disposeCommitsView()`, `disposeDiff()`, and
-  `body.replaceChildren(...)` on every tab switch; `docs` and `files` also share one
-  `diffHandle` and tear it down when switching between them.
+  currently tears down on every tab switch; `docs` and `files` also share one singleton
+  `diffHandle`.
 - **Stack sub-tabs** (`stack-page.js`): **3 tabs** — `guided`, `docs`, `changes`.
   `paintBody()` currently calls `disposeBody()` and `body.replaceChildren(...)` on every
   tab switch.
 - **Issue detail** (`issue-page.js`): single surface (no sub-tabs).
 
-### Direct-Child `#preview-pane > *` and Scroller Consumers
+### Complete `#preview-pane` and Global `document` Consumer Audit
 
-Wrapping retained surfaces inside `#preview-pane` must explicitly satisfy **every**
-existing shell and plugin consumer that queries `#preview-pane` or assumes direct-child
-relationships:
+Every shell module, plugin stylesheet, and DOM query that assumes `#preview-pane` holds
+only one active view directly under `#preview-pane` must migrate in lockstep in Layer 2
+via a single shared `activePreviewRoot(pane)` helper:
 
 1. **Core layout & reading inset (`static/styles.css`):**
-   `.container[data-nav-collapsed] .preview-pane > *` (`--reading-inset`),
-   `:is(.tree-pane, .preview-pane) > *`,
-   `:is(.preview-pane, .preview-file-stage) .tab-bar`, `#preview-pane` as
-   `container: kpress-doc tab-host / inline-size` and `data-kpress-viewport` scroll
-   root.
-2. **Plugin `:has(> ...)` layout selectors (6 plugin stylesheets):**
+   - `.container[data-nav-collapsed] .preview-pane > *` (`--reading-inset`) →
+     `.container[data-nav-collapsed] .preview-pane > .preview-surface-host[data-surface-state="active"] > *`
+   - `:is(.tree-pane, .preview-pane) > *` and
+     `:is(.preview-pane, .preview-file-stage) .tab-bar`
+   - `#preview-pane` remains `container: kpress-doc tab-host / inline-size` and the
+     `data-kpress-viewport` shared scroll root.
+2. **Plugin `:has(> ...)` and direct-child layout selectors (7 plugin stylesheets):**
+   All wide-band `--reading-unit` rules must target
+   `.preview-surface-host[data-surface-state="active"] > *` — the exact same element
+   where `--reading-inset` is computed — so registered `<length>` resolution matches
+   byte-for-byte:
    - `builtin_plugins/folder/activity.css`:
-     `.preview-pane:has(> .folder-activity-host[data-active-view="true"]) > *`
-   - `builtin_plugins/folder/overview.css`:
-     `.preview-pane:has(> .folder-overview-host[data-active-view="true"]) > *` (and 3
-     companion rules)
-   - `builtin_plugins/folder/pulse-tab.css`:
-     `.preview-pane:has(> .folder-pulse-host[data-active-view="true"]) > *`
-   - `builtin_plugins/folder/contributors.css`:
-     `.preview-pane:has(> .folder-contributors-host[data-active-view="true"]) > *`
-   - `builtin_plugins/folder/styles.css`:
-     `.preview-pane:has(> .folder-treemap-host[data-active-view="true"]) > *`
+     `.preview-pane:has(> .preview-surface-host[data-surface-state="active"] > .folder-activity-host[data-active-view="true"]) > .preview-surface-host[data-surface-state="active"] > *`
+   - `builtin_plugins/folder/overview.css`: all 4
+     `.preview-pane:has(> .folder-overview-host...)` rules
+   - `builtin_plugins/folder/pulse-tab.css`, `contributors.css`, `styles.css` (treemap)
    - `builtin_plugins/markdown/markdown.css`:
-     `.preview-pane:has(> .metabrowser-markdown-document[data-active-view="true"]) > *`
-     and `.preview-pane > .metabrowser-markdown-document`
+     `.preview-pane:has(> ... > .metabrowser-markdown-document...)` AND the two
+     direct-child `.preview-pane > .metabrowser-markdown-document` rules (wide tables
+     and sticky TOC grid)
    - `builtin_plugins/github/styles.css`: `.github-pull` inherits `--reading-inset` from
-     `.preview-pane > *`.
-3. **Print rules (`static/styles.css` `@media print`):**
-   `.preview-pane[data-printable="false"]::before`, `.preview-pane [data-tab-content]`,
-   and
-   `.preview-pane [data-tab-content][data-active-view="true"][data-printable="true"]` —
-   suspended hosts MUST be excluded from print (`display: none !important` under
-   `@media print`), even when they remain connected in `#preview-pane`.
-4. **Keyboard shortcuts (`static/shell-keymap.js`):** `committed()` inspects
-   `Array.from(pane()?.children ?? [])` to find `.tab-bar`, `.file-header`,
-   `.pull-request-host`, `.pull-stack-host`, and `.issue-host`.
-5. **Nav-collapse glide (`static/nav-collapse.js`):** `GLIDING_CONTENT` selects
-   `#preview-pane > .view-header`, `#preview-pane > .tab-bar`, and
-   `#preview-pane > .content-body`.
-6. **Page labels, refresh, and directional history transition (`static/page-labels.js`,
-   `static/refresh-plan.js`, `static/app.js`):**
-   - `app.js#startFolderHeaderSubscription` queries
-     `#preview-pane .folder-header-summary` (must scope to the **active** host so a
-     suspended folder surface is never patched instead of the active one).
-   - `app.js#showPreviewTab` reads `preview.dataset.renderedPath` and
-     `:scope > .tab-bar`.
-   - `app.js#startPreviewAtTop` manages `preview.scrollTop` and
-     `preview.dataset.scrollAddress`.
-   - `view-composition.js` checks `host.id === "preview-pane"` when applying active-view
-     metadata and printing state.
-   - `page-labels.js` reads `#preview-pane` heading/title and animates directional
-     Back/Forward history transitions on `#preview-pane`.
-   - `refresh-plan.js` inspects `#preview-pane` to decide which refresh providers are
-     currently on screen.
-   - Plugins (`pulls-page.js`, `issues-page.js`, `activity-view.js`,
-     `event-log-views.js`, `plugin-sdk-views.js`) use
-     `container.closest("#preview-pane")` as the shared scroll viewport.
+     the active surface host’s child.
+3. **Print rules (`static/styles.css` `@media print`):** Suspended and staged hosts set
+   `display: none !important` under `@media print`. Active-host printing reads
+   `.preview-pane[data-printable=...]` and
+   `.preview-surface-host[data-surface-state="active"] [data-tab-content][data-active-view="true"][data-printable="true"]`.
+4. **Keyboard shortcuts (`static/shell-keymap.js`):** `committed()` reads
+   `Array.from(activePreviewRoot(pane)?.children ?? [])`.
+5. **Nav-collapse glide (`static/nav-collapse.js`):** `GLIDING_CONTENT` targets
+   `#preview-pane > .preview-surface-host[data-surface-state="active"] > ...`.
+6. **Page labels and Back/Forward directional swipe (`static/page-labels.js`):**
+   - Update all 6 `:scope > .view-header` / `.github-pull` / `.issue-host` /
+     `.git-commit-stage` / `.pull-request-list-host` / `.issue-list-host` queries to
+     read from `activePreviewRoot(pane)`.
+   - `page-labels.js`’s `MutationObserver` only animates Back/Forward arrival on
+     `childList` `addedNodes`, which does **not** fire on Tier 1 resume or `H100`
+     attribute flips. Add an explicit `pageLabels.surfaceActivated(host)` notification
+     invoked by `MetabrowserSurfaceStore` on every `commit()` and `resume()` so
+     directional history animations and native title/icon bridging fire identically.
+7. **Shell DOM queries in `static/app.js` and `static/source-append.js`:**
+   - `loadMoreCurrentText` (`app.js`) and `source-append.js`: scope `appendSourceText`,
+     `syncTruncationWarning`, `syncLoadMoreFooter`, and
+     `MetabrowserSourceLineAnchors.refresh` to `activePreviewRoot(pane)` (never
+     `document`, which would append chunks into an earlier suspended source file).
+   - `metabrowser:view-print-state` listener (`app.js`): pass `activePreviewRoot(pane)`
+     (not `#preview-pane`) to `setActiveView`, and update `view-composition.js` so
+     `setActiveView` mirrors `dataset.activeView`, `dataset.printable`, and
+     `dataset.printProfile` onto `#preview-pane` when the host is the active surface
+     host inside `#preview-pane`.
+   - `beginPreviewNavigation` (`app.js`): inspect
+     `activePreviewRoot(pane)?.firstElementChild` (not `preview.firstElementChild`,
+     which hits the first suspended host) when checking for `.preview-empty` /
+     `[data-preview-empty]`.
+   - `startFolderHeaderSubscription` (`app.js`): scope `.folder-header-summary` lookup
+     to the active host.
+   - `flagRunEndedBadge` and `_mirrorActiveFromFsEntry` (`app.js`): scope
+     `.file-header-badge.badge-live` / `.badge-running` queries to
+     `activePreviewRoot(pane)` (not `document`).
+   - `enhanceCurrentFileAfterOptionalAsset` (`app.js`): pass `activePreviewRoot(pane)`
+     to `scheduleHighlightCode` so suspended hosts are never walked offscreen.
+   - `showPreviewTab` and `startPreviewAtTop` (`app.js`): read tab bar from
+     `activePreviewRoot(pane)`.
+8. **Refresh plan & infinite scroll (`static/refresh-plan.js`,
+   `static/plugin-sdk-views.js`):**
+   - `refresh-plan.js` continues reading `preview.dataset.previewOwner` (kept in sync by
+     unified claim/resume) and scopes any pane child lookup to
+     `activePreviewRoot(pane)`.
+   - `plugin-sdk-views.js#isHiddenInTree` MUST return `true` for any ancestor matching
+     `[data-surface-state="suspended"]`, `[data-surface-state="staged"]`,
+     `[data-subtab-state="suspended"]`, `[inert]`, or `.view-tab-panel-hidden`, so
+     infinite-scroll sentinels on suspended `pulls:list`, `issues:list`,
+     `folder:activity`, or `event-log` surfaces never fire while another surface
+     scrolls.
+   - Plugins using `container.closest("#preview-pane")` (`pulls-page.js`,
+     `issues-page.js`, `activity-view.js`, `event-log-views.js`, `plugin-sdk-views.js`)
+     continue finding `#preview-pane` cleanly as an ancestor.
 
 ## Proposed Architecture
 
-### 1. Module Placement and Startup-Script Budget
+### 1. Cold-Boot Contract, Module Placement, and Startup-Script Budget
 
 `devtools/check_startup_scripts.py` enforces a strict blocking `<head>` budget (25
-requests, 220 KB transferred; `main` currently sits a few hundred bytes below the
-ceiling), and `tests/test_preview_pane_state_js.py` and
-`tests/test_source_line_anchors.py` pin cold folder-open on-demand requests to
-`["view-composition.js", "plugin-sdk-views.js", "view-header.js"]`.
+requests, 220 KB transferred), and cold folder-open assertions in
+`tests/test_preview_pane_state_js.py` and `tests/test_source_line_anchors.py` pin
+`loadViewComposition()`’s request list.
 
-- Create **`src/metabrowser/static/surface-store.js`** under strict `tsconfig.json`,
-  exposing `window.MetabrowserSurfaceStore` with a pure browserless-testable state
-  machine plus thin DOM host helpers.
-- Register `"surface-store"` in `server.py` `on_demand_script_bundles`, and include
-  `surface-store.js` inside `"shell-tools"` and `"main-tabs"` (before `main-tabs.js`),
-  so it loads immediately after first paint and never enters the eager `<head>` startup
-  budget or adds a fourth request to cold `loadViewComposition()`.
-- Keep `app.js` integration hooks tiny (`surfaceStore()?.…`), and offset them (net
-  negative startup bytes) by moving preview staging helpers (`createFilePreviewStage`
-  and stage-commit plumbing) out of eager `app.js` into on-demand `view-composition.js`
-  while keeping verbatim-extracted `app.js` function boundaries compatible with
-  `tests/dom/preview-pane-state-session.js` and `tests/dom/view-tab-hold-session.js`.
+- **Frame-0 wrapper invariant (fixes cold-load race):** Every preview mount — cold or
+  warm, `/view/*`, `/pull/*`, `/stack/*`, `/issue/*`, `/commit/*` — ALWAYS mounts inside
+  a `<div class="preview-surface-host" data-surface-state="active">` child of
+  `#preview-pane` from frame 0. Scoped
+  `.preview-surface-host[data-surface-state="active"]` CSS selectors and
+  `activePreviewRoot(pane)` therefore work identically before and after
+  `surface-store.js` loads.
+- **Deterministic single-slot bootstrap adoption:** Create
+  **`src/metabrowser/static/surface-store.js`** under strict `tsconfig.json`, registered
+  as `"surface-store"` in `server.py` `on_demand_script_bundles` and included in
+  `"shell-tools"` and `"main-tabs"` (before `main-tabs.js`), keeping 0 bytes in eager
+  `<head>` scripts and 0 extra requests on cold `loadViewComposition()`.
+  - Before `window.MetabrowserSurfaceStore` loads, a tiny synchronous bootstrap helper
+    records at most one committed surface in `window.__metabrowserPendingSurface`
+    (`{ host, key, tab, kind, claim, validator, lifecycle, activeViewId, paneAttrs }`).
+  - If a second navigation commits before `surface-store.js` arrives, the bootstrap
+    helper deterministically disposes the prior pending entry and removes its host
+    before installing the new one.
+  - When `surface-store.js` evaluates, it immediately adopts
+    `window.__metabrowserPendingSurface` as its sole `active` entry (clearing the slot)
+    so the very first main-tab switch or navigation suspends and retains the cold-loaded
+    surface cleanly with zero double-active hosts and zero leaked disposers.
+- **Startup-script budget and test-harness lockstep:** Move `createFilePreviewStage` and
+  preview-staging commit helpers out of eager `app.js` into on-demand
+  `view-composition.js` / `surface-store.js` (net-negative eager startup bytes), and
+  update the internal shell test harnesses (`tests/dom/preview-pane-state-session.js`,
+  `tests/dom/view-tab-hold-session.js`, and `tests/test_browser_client_filestore.py`) in
+  lockstep in the same Layer 2 commit, per `AGENTS.md`.
 
-### 2. Surface Keys and Entry Model
+### 2. Surface Keys, Retention Opt-In, and Composite Weight Model
 
-Every rendered preview surface is a single `SurfaceEntry` in `MetabrowserSurfaceStore`,
-keyed by a canonical, source-qualified surface key:
+Retention is **opt-in by kind/capability** — never blindly retain arbitrary plugin views
+until audited for reversible `suspend()`/`resume()` and safe detachment:
+
+- **Retainable (by layer):**
+  - Layer 2: `markdown`, `mermaid`, `text`/source, `image`, `structured`, `delimited`/
+    `table`, `sqlite`/`fsqlite`, `binary`, `folder` (with per-view
+    `suspend()`/`resume()` guards), `event-log`, `agents`.
+  - Layer 3: `git` commits (`git-panel.js` + `diff-view.js`).
+  - Layer 4: `pull-request`, `pull-stack`, `pull-request-list`, `issue`, `issue-list`.
+- **Explicitly non-retainable (dispose on leave):**
+  - `pdf` (`<embed type="application/pdf">` pins a heavy viewer process and reloads on
+    detach/reattach).
+  - `html` (`<iframe sandbox=...>` reloads document state on detach/reattach).
+  - Active/appending files (`activeFiles.has(path)`).
+  - Any unknown/third-party plugin view that does not opt in (unless later audited) or
+    any single surface exceeding the single-surface weight ceiling.
+
+Every retained `SurfaceEntry` uses a canonical, source-qualified key:
 
 | Surface | Canonical Key | Notes |
 | --- | --- | --- |
-| File or folder | `file:<sourceScope>:<path>` | `<sourceScope>` binds the active source/pin (working tree vs `git:<rev>` vs `tree:<kind>:<selector>`), preventing cross-revision collisions |
-| Git commit | `git:<fullSha>` | Always keyed by resolved 40-hex commit OID, never a mutable branch ref |
-| Pull request | `pull:<number>` | Holds all 6 sub-tab sibling hosts internally |
-| Pull stack | `stack:<number>` | Holds all 3 sub-tab sibling hosts internally |
-| Pulls list | `pulls:list` | Overview list `/pulls` |
+| File or folder | `file:<sourceScope>:<path>` | `<sourceScope>` binds working tree vs `git:<rev>` vs `tree:<kind>:<selector>` |
+| Git commit | `git:<fullSha>` | Always keyed by 40-hex OID; `resume(ctx)` updates `stage.dataset.revision`, counterpart link, and optional `/commit/<rev>/<file>` target |
+| Pull request | `pull:<number>` | Holds per-sub-tab sibling slots internally |
+| Pull stack | `stack:<number>` | Holds per-sub-tab sibling slots internally |
+| Pulls list | `pulls:list` | `resume(ctx)` reconciles `location.search` filters/query and resets scroll on filter change |
 | Issue | `issue:<number>` | Detail page `/issue/<number>` |
-| Issues list | `issues:list` | Overview list `/issues` |
+| Issues list | `issues:list` | `resume(ctx)` reconciles `location.search` filters/query and resets scroll on filter change |
 
-Each `SurfaceEntry` holds:
+Each `SurfaceEntry` owns:
 
-- `key`, `tab` (`"files" | "pulls" | "issues" | "git"`), `kind`
+- `key`, `tab` (`"files" | "pulls" | "issues" | "git"`), `kind`, `retainable: boolean`
 - `host`:
   `<div class="preview-surface-host" data-surface-key="..." data-surface-state="staged|active|suspended">`
 - `scrollTop`: saved `#preview-pane.scrollTop` captured on `suspend()`
 - `activeViewId`: active view tab or sub-tab identifier
 - `validator`:
-  `{ etag?, trustMode?, sourceScope?, headSha?, recordRevision?, historyGeneration?, dirty: boolean }`
-- `weight`: measured DOM node count (`host.getElementsByTagName("*").length`) plus
-  optional heavy-resource estimate (e.g., canvas/PDF/image/Mermaid multiplier)
+  - `etag?: string | null`
+  - `trustMode: "active" | "inert"`
+  - `sourceScope: string`
+  - `themeEpoch: number`, `fontEpoch: number`
+  - `headSha?: string | null`, `recordRevision?: string | null`,
+    `historyGeneration?: number`
+  - `revalidateFile: boolean` — `/api/file` must be conditionally checked with
+    `If-None-Match`; a `304 Not Modified` may clear `revalidateFile` and resume the DOM
+    host in place if `!rerenderRequired`.
+  - `rerenderRequired: boolean` — rendered output may be stale even if `/api/file`
+    returns `304` (e.g., embedded Markdown image edited on disk changing `raw_versions`,
+    `renderCaches` cleared, SSE snapshot reconnect, manual Refresh, or `themeEpoch`/
+    `fontEpoch` change on a view that cannot patch in place).
+    Forces a fresh render pass (which hits server `_KPRESS_RENDER_CACHE` `304` if
+    `raw_versions` did not change, or `200` if it did).
+- `weight`: **composite memory model** (never DOM node count alone):
+  - `domNodes`: `host.getElementsByTagName("*").length`
+  - `rawPayloadBytes`: byte length of retained `ctx.raw` / text/JSON buffers captured by
+    the surface’s closures
+  - `backingBytes`: estimated GPU/decoded backing store for retained `<img>`
+    (`naturalWidth
+    * naturalHeight * 4`) and `<canvas>` (`width * height *
+      4`) elements (treemap `suspend()`zeroes its 4 HiDPI`<canvas>`backing stores via`zeroCanvas`
+      so a suspended treemap contributes ~0 backing bytes while keeping its layout
+      tree!)
 - `tier`: `"active" | "connected-hidden" | "detached"`
-- `suspendedIds`: `Array<[Element, string]>` (see Section 5)
+- `disposers`: per-`SurfaceEntry` disposer bag (replaces the singleton
+  `pluginViewLifecycle` in `app.js`!)
 - `lifecycle`: `{ suspend?(), resume?(ctx), dispose?(), flush?(), refresh?() }`
 - `disposed`: boolean enforcing single-disposal invariant
 - `lastUsedSeq`: monotonic sequence number for deterministic LRU ordering
 
-### 3. Frozen Public Contract (`window.MetabrowserSurfaceStore`)
+### 3. Unified Ownership State Machine (`MetabrowserSurfaceStore` + `previewPane`)
 
-To allow parallel implementation across Core/Files, GitHub, and Commits without merge
-conflicts, all consumers talk to one small frozen seam:
+`MetabrowserSurfaceStore` and `navigation.js#createPreviewPaneLifecycle()` are **one
+unified ownership machine**, not two competing ones:
+
+- **Claim-bound transitions:** Every `stage()`, `commit()`, and `resume()` takes the
+  current `previewPane` `claim` token.
+  - `stage({ key, tab, kind, claim, host? })` cancels and disposes any prior pending
+    stage before creating the new `SurfaceStage`.
+  - `commit(stage, meta)` checks `previewPane.isCurrent(stage.claim)` and
+    `!stage.cancelled`. If stale or cancelled, it safely disposes `stage` and returns
+    `null` (no-op). Otherwise it atomically suspends the prior `active` entry (or
+    disposes it if `!prior.retainable`), flips `stage.host` to `active`, mirrors
+    `paneAttrs` onto `#preview-pane`, updates `tabPinned`, calls
+    `pageLabels.surfaceActivated(entry.host)`, and enforces tier/eviction budgets.
+  - `resume(key, { claim, ... })` verifies `previewPane.isCurrent(claim)`, cancels any
+    pending stage, atomically suspends the prior `active` entry, activates `entry`,
+    settles `previewPane` (`previewPane.settle(claim, "content")` and
+    `preview.dataset.previewOwner`), reconciles `themeEpoch`/`fontEpoch`/route context,
+    calls `entry.lifecycle.resume?.(ctx)`, restores scroll (unless suppressed by
+    `#fragment` or filter change), and notifies
+    `pageLabels.surfaceActivated(entry.host)`.
+  - `suspendActive(reason?)` cancels any in-flight stage and suspends (or disposes if
+    non-retainable) the current `active` entry; idempotent when `active() === null`.
+  - `evict(keyOrPredicate?)` cleanly suspends and disposes every matching entry —
+    including the currently `active` entry if it matches (resetting `active()` to
+    `null`, required for source-pin, trust-mode, and `savedGitHubData` resets) — and is
+    re-entrancy-safe.
+- **Eliminate legacy conflicting ownership hooks:**
+  - Remove `retainedPullPageDispose` in `app.js`.
+  - Replace the singleton `pluginViewLifecycle` in `app.js` / `view-composition.js` with
+    per-`SurfaceEntry` disposer bags.
+  - Key `view-composition.js`’s `installedViews` `WeakMap` by `.preview-surface-host`
+    (never `#preview-pane`), so two retained folders never overwrite or delete each
+    other’s view state.
+  - Replace destructive `pullPageHost.release()` / `issuePageHost.release()` /
+    `gitPanel.cancelPending()` on tab switch with reversible `suspend()`; reserve
+    `dispose()` strictly for eviction, error, reset, or terminal teardown.
+- **Hard invariants (tested browserlessly in `tests/dom/surface-store-session.js`):**
+  1. At most **1** `data-surface-state="active"` host in `#preview-pane` at any moment.
+  2. At most **1** `data-surface-state="staged"` host in `#preview-pane` at any moment.
+  3. Every entry’s `dispose()` runs **at most once**, even under nested/re-entrant
+     `evict()` or `cancelStage()`.
+  4. `previewPane.holds(...)`, `preview.dataset.previewOwner`, and
+     `surfaceStore.active()` never disagree after any committed transition.
 
 ```ts
 interface MetabrowserSurfaceStore {
+  adopt(pending: PendingSurfaceRecord): SurfaceEntry;
   acquire(key: string): SurfaceEntry | null;
   stage(spec: {
     key: string;
     tab: MainTabId;
     kind: SurfaceKind;
+    claim: number;
+    retainable?: boolean;
     host?: HTMLElement;
   }): SurfaceStage;
   commit(
     stage: SurfaceStage,
     meta: {
-      validator?: SurfaceValidator;
+      validator: SurfaceValidator;
       lifecycle: SurfaceLifecycle;
+      disposers?: Array<() => void>;
       activeViewId?: string | null;
       paneAttrs?: Record<string, string | null>;
+      rawPayloadBytes?: number;
     },
-  ): SurfaceEntry;
-  cancelStage(stage: SurfaceStage): void;
+  ): SurfaceEntry | null;
+  cancelStage(stage?: SurfaceStage): void;
   resume(
     key: string,
-    options?: {
+    options: {
+      claim: number;
       restoreScroll?: boolean;
       scrollTop?: number;
+      routeContext?: Record<string, unknown>;
       paneAttrs?: Record<string, string | null>;
     },
   ): SurfaceEntry | null;
   suspendActive(reason?: string): void;
-  markDirty(keyOrPredicate: string | ((entry: SurfaceEntry) => boolean)): void;
+  markDirty(
+    keyOrPredicate: string | ((entry: SurfaceEntry) => boolean),
+    flags: { revalidateFile?: boolean; rerenderRequired?: boolean },
+  ): void;
   evict(keyOrPredicate?: string | ((entry: SurfaceEntry) => boolean)): void;
+  clearPins(): void;
   active(): SurfaceEntry | null;
   stats(): SurfaceStoreStats;
 }
 ```
 
-### 4. Two-Tier Bounded Retention and Memory Policy
+### 4. Two-Tier Bounded Retention, Shared In-Flow CSS Primitive, and Connected-Check Safety
 
-Retention separates **laid-out instant surfaces** from **detached DOM surfaces**:
+#### 4.1 Shared In-Flow Suspended-Panel CSS Primitive (No `position` Flip)
 
-1. **Per-Main-Tab Active Pins (`tabPinned: Map<MainTabId, string>`):** Each of the 4
-   main tabs pins its most recently active surface key so switching
-   `Files ↔ Pulls ↔ Issues ↔ Commits` never evicts another tab’s current destination.
-2. **Tier 1 — Connected-Hidden (`content-visibility: hidden`):**
-   - Bounded by two named constants defined beside `surface-store.js` (to be tuned by
-     Phase 2 Chrome + `WKWebView` measurements): a connected-surface count cap (target
-     starting point: 6 — 4 main-tab pins + 2 recent) and a connected DOM-node budget.
-   - Suspended Tier 1 hosts remain connected children of `#preview-pane` with
-     `data-surface-state="suspended"`, `inert = true`, `aria-hidden = "true"`, and CSS:
-     - `content-visibility: hidden` (skips paint and layout work while preserving
-       computed style/layout boxes where the engine supports it)
-     - `position: absolute; inset: 0; height: 0; min-height: 0; overflow: hidden; visibility: hidden; pointer-events: none; flex: 0 0 0;`
-       so a suspended host **never** inflates `#preview-pane.scrollHeight`, disturbs
-       scrollbar thumb geometry, intercepts pointer/scroll events, or appears in
-       `@media print` (where suspended hosts additionally set
-       `display: none !important`).
-   - **WebKit / `WKWebView` caveat (explicitly flagged for adversarial review):** Verify
-     `content-visibility: hidden` behavior in macOS 26 WebKit (including
-     `getBoundingClientRect()`, `IntersectionObserver`, `ResizeObserver`, sticky
-     headers, and memory retention of decoded images/canvases) before relying on it
-     blindly; keep a clean CSS feature/engine fallback (`visibility: hidden` / detached
-     Tier 2) if WebKit shows layout or memory pathologies.
-3. **Tier 2 — Detached LRU:**
-   - When Tier 1 count or node budget is exceeded, demote the least-recently-used
-     non-active entry (evicting unpinned entries before other tabs’ pins) by restoring
-     its `suspendedIds`, calling `host.remove()`, and setting `tier = "detached"`.
-   - Bounded by total retained surface count and total retained DOM-node /
-     heavy-resource caps (excluding the currently active surface, though an oversized
-     single surface may be marked non-retainable on leave so it disposes immediately
-     instead of blowing the budget).
-   - Eviction sets `entry.disposed = true` before invoking `entry.lifecycle.dispose()`
-     in a `try/finally`, removes `host`, releases any plugin shortcuts inside `host`,
-     and unregisters any `tabPinned` pointer.
-4. **Global teardown hooks:**
-   - On `pagehide` (`!event.persisted`), dispose all non-active surfaces cleanly.
-   - On root switch or full `metabrowser:file-cache-cleared`, evict or mark dirty all
-     affected file/folder surfaces.
-   - On browser memory pressure or heavy surfaces (e.g., giant PDFs, huge binary hex
-     views, or very large DOM trees above a single-surface retention ceiling), bypass
-     retention on leave and dispose immediately.
+Flipping an in-flow flex item to `position: absolute; height: 0` changes its formatting
+context and `ConstraintSpace`, forcing Blink to discard cached `NGLayoutResult`
+fragments and perform a full re-layout on resume — defeating Tier 1. Instead, Tier 1
+suspended surfaces, suspended PR/Stack sub-tab panels, and `H99a` hidden view-tab panels
+all share **one** in-flow CSS primitive:
 
-### 5. DOM, Selector, ID-Collision, and Focus Isolation
+- **Active surface host (`.preview-surface-host[data-surface-state="active"]`):**
+  `display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; min-width: 0;`
+  (preserves `position: sticky` headers/TOC over tall content AND satisfies
+  `height: 100%` children such as `.preview-empty` and Treemap).
+- **Suspended Tier 1 host / panel (`[data-surface-state="suspended"]`,
+  `[data-subtab-state="suspended"]`, `.view-tab-panel-hidden`):**
+  `content-visibility: hidden; flex: 0 0 0; min-height: 0; overflow: hidden; margin: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none;`
+  plus `inert = true` and `aria-hidden = "true"`. Because CSS Containment L2’s
+  `content-visibility: hidden` applies `contain: size layout style paint`, the suspended
+  host collapses cleanly to `0 px` block height **in-flow** with zero `position` flip
+  and identical inline container width, contributing `0 px` to
+  `#preview-pane.scrollHeight`. Under `@media print`, suspended and staged hosts add
+  `display: none !important`.
+- **Entry-gate micro-benchmark before locking Tier 1 / `H99a` / `H100` CSS:** Before
+  merging Layer 2, measure Tier 1 (`content-visibility: hidden` in-flow) vs Tier 2
+  (detached) and `H99a` vs `display: none` in both Chrome and macOS 26 `WKWebView`
+  (checking layout cache hits, `position: sticky`, `Cmd+F` find-in-page, and WebContent
+  RSS via `memory_guard.py` / `wkprobe.mjs`). If WebKit regresses RSS or layout under
+  `content-visibility: hidden`, demote suspended surfaces directly to Tier 2 on WebKit
+  behind one clean capability check.
 
-Retaining multiple `.preview-surface-host` nodes inside `#preview-pane` introduces four
-subtle failure modes that the design must close by construction:
+#### 4.2 No Suspend-Time DOM `id` Rewriting; Mount-Unique Generated IDs Instead
 
-1. **Direct-child `#preview-pane > *` CSS contract:** Every `.preview-pane > *` and
-   `.preview-pane:has(> ...)` selector listed in the inventory above must match the
-   **active** surface host cleanly and **never** match a suspended or staged sibling
-   host:
-   - Scope `.preview-pane` wrapper selectors to
-     `.preview-surface-host[data-surface-state="active"]` (for example,
-     `.preview-surface-host[data-surface-state="active"] > *` for `--reading-inset` and
-     `.preview-pane:has(> .preview-surface-host[data-surface-state="active"] > .folder-overview-host[data-active-view="true"])`).
-   - Update `shell-keymap.js`, `nav-collapse.js`, `app.js`, `view-composition.js`,
-     `page-labels.js`, and `refresh-plan.js` to resolve the active surface root via a
-     single shared helper (`activePreviewRoot(pane)`) rather than scanning all children
-     of `#preview-pane`.
-2. **Duplicate DOM `id` collisions across connected-hidden hosts:** Multiple Markdown
-   docs, PR conversations, or diff views can share identical heading IDs (`#overview`,
-   `#installation`), TOC anchors, or ARIA `id`s.
-   - On Tier 1 suspend, rewrite non-SVG element IDs (and evaluate `aria-labelledby`,
-     `aria-describedby`, `aria-controls`, `for`, and internal `<a href="#...">`
-     implications — **specifically flagged for adversarial review**: whether stripping
-     `id` breaks internal `use`/`clipPath`/`linearGradient` inside SVG or ARIA refs on
-     resume, and whether Tier 1 should only hold surfaces after IDs are scoped or
-     restore them synchronously before paint/fragment scroll).
-   - On resume or Tier 2 detach, restore original IDs deterministically before
-     `resume()` or fragment scrolling runs.
-3. **Focus, keyboard, and find-in-page isolation:**
-   - Suspended hosts carry `inert = true` and `aria-hidden = "true"`.
-   - Before suspending, if `document.activeElement` lies inside the leaving host, move
-     focus cleanly (or let the incoming navigation/tab claim focus) so focus never gets
-     trapped in an `inert` subtree.
-   - Check Chrome/WebKit `Cmd+F` / find-in-page interaction with
-     `content-visibility: hidden` (unlike `hidden="until-found"`,
-     `content-visibility: hidden` + `inert` + `aria-hidden="true"` should not match
-     find-in-page; verify in Chrome and WebKit).
-4. **Scoped plugin shortcuts:** `view-composition.js` and `shell-keymap.js` must
-   release/suspend pane-level plugin shortcuts when a surface suspends and re-bind them
-   on `resume()`, without losing registered shortcut handlers until true `dispose()`.
+Rewriting `[id]` attributes on suspend/resume invalidates style/layout across the
+subtree, risks desyncing `aria-labelledby`/`aria-describedby`/`aria-controls`/`for`, and
+still fails when SVG `<defs>`/`<marker>`/`<clipPath>`/`<linearGradient>` IDs collide
+across connected Mermaid diagrams.
 
-### 6. `suspend()` / `resume()` Lifecycle Contracts
+Instead, solve ID isolation **by construction at creation time**:
+1. **Scope all anchor/fragment lookups** in the shell and plugins (`#heading`, `#L10`,
+   TOC links, footnote jumps) to `activePreviewRoot(pane)` (never
+   `document.getElementById` or `document.querySelector("#...")`).
+2. **Make plugin-generated SVG and ARIA IDs mount-unique** via a monotonic per-mount
+   prefix (especially Mermaid SVG `<defs>`/`url(#...)` IDs and generated diff/guide ARIA
+   IDs), so two connected Tier 1 hosts can never hijack each other’s SVG markers,
+   gradients, clip paths, or ARIA targets.
 
-All `suspend()` and `resume()` hooks are additive on existing view/page handles;
-`dispose()` remains the terminal teardown path:
+#### 4.3 Tier 2 Detachment Safety (Fixing `!isConnected` Pruners and Global Listeners)
 
-- **Files / Folders (`app.js` + `view-composition.js`):**
-  - `suspend()`: capture `#preview-pane.scrollTop`; set
-    `MetabrowserViewState.setActive(activeView, false)` (pausing live
-    subscribers/timers); stop `folderHeaderSubscription`; close any live file stream;
-    call optional `handle.suspend?.()` on mounted plugin views; suspend pane shortcuts.
-  - `resume()`: re-attach if detached; restore IDs; flip `active`; mirror pane dataset
-    attributes (`renderedPath`, `activeView`, `printable`, `printProfile`); re-enable
-    `MetabrowserViewState.setActive(activeView, true)` and `handle.resume?.()`; restart
-    `folderHeaderSubscription` (for folders) and live stream (if applicable); restore
-    `scrollTop` unless a `#fragment` or fresh navigation overrides it; sync
-    `shellKeymap`.
-- **Commits (`git-panel.js` + `diff-view.js`):**
-  - `suspend()`: call `diffHandle.suspend()` (disconnects `IntersectionObserver` and
-    cancels pending hydration rAF ticks while preserving already-hydrated `.diff-file`
-    DOM); save `scrollTop`; release pane shortcuts.
-  - `resume()`: call `diffHandle.resume()` (re-attaches `IntersectionObserver` and
-    resumes hydration for any remaining unhydrated cards); if `historyGeneration` moved
-    since commit, run `revalidateMountedSummary()` in place to refresh ref badges;
-    restore `scrollTop`.
-  - `landOnNewestCommit`: if `ensureHistory({ backgroundHeadCheck: true })` resolves to
-    the same top `commit.id` already retained in `git:<sha>`, resume that surface
-    directly with zero diff rebuild.
-- **GitHub Pulls / Stacks / Issues (`pull-route.js`, `issue-route.js`, `pull-page.js`,
-  `stack-page.js`, `pulls-page.js`, `issue-page.js`, `issues-page.js`):**
-  - `suspend()`: flush `keepPlace` / `scrollPlace`; pause polling timers, timeline
-    backoff timers, idle comparison prefetch, `IntersectionObserver`, and active sub-tab
-    `diffHandle.suspend()` — reusing visibility-pause logic without aborting `owner` or
-    disposing controllers.
-  - `resume(routeTarget)`: reconnect observers, restore scroll/place, call
-    `land(routeTarget)` if the target sub-tab or file changed (e.g.,
-    `/pull/42/files/foo.py`), and trigger a quiet background `controller.poll()` if
-    `head_moved`, catalog record revision moved, or the surface slept longer than its
-    freshness TTL.
-- **Main-tab switching (`main-tabs.js` + `app.js`):**
-  - Replace destructive `deps.cancelPreview()` on tab switch and Back/Forward with
-    `deps.suspendPreview(leavingTab)`: aborts any *in-flight* preview fetch/stage,
-    suspends the currently committed surface into `MetabrowserSurfaceStore` (preserving
-    its DOM, scroll, and pin), and leaves its lifecycle alive.
-  - `goHome()` explicitly resets/evicts the root surface (or forces the default Home
-    view and top scroll position) to preserve exact Home semantics.
+Demoting a surface to Tier 2 (`host.remove()`) is safe **only** after closing two
+existing codebase traps in Layer 2:
 
-### 7. PR (6-Tab) and Stack (3-Tab) Sub-Tab Retention
+1. **Retention-aware pruners in `plugin-sdk-views.js`:**
+   - `MetabrowserSourceLineAnchors.prune()` currently disconnects `view.observer` and
+     deletes `view` whenever `!view.pre.isConnected`. Mark retained detached hosts with
+     `data-surface-retained="true"` (or a WeakSet queried by `isRetainedDetached(el)`)
+     so `prune()` skips retained detached views and deletes only genuinely disposed
+     ones; also wire explicit disposal in `SurfaceEntry.disposers`.
+   - `pruneDisconnectedRepoStandings()` follows the same retention-aware guard so
+     retained root folders never lose their `.view-header-standing` badge on Tier 2
+     demotion.
+2. **Reversible `suspend()`/`resume()` (or active-surface guards) on all retained
+   kinds:**
+   - `diff-view.js` (Layer 3): `suspend()` disconnects `IntersectionObserver`,
+     `ResizeObserver`, `#preview-pane` `scroll` listener (`notifyCurrentFile`), and
+     cancels pending hydration rAF ticks while preserving hydrated `.diff-file` DOM;
+     `resume()` reconnects observers, re-reads `prefs.get("diff.layout")`, re-runs
+     `fitLayout(view, currentWidth)`, and resumes hydration.
+   - `table-view.js` (Layer 2): `suspend()` pauses `popstate`,
+     `beforeprint`/`afterprint`, `visibilitychange`, `scroller` `scroll`, and
+     `ResizeObserver`; `resume()` restores them.
+   - `treemap.js` (Layer 2): `suspend()` pauses `window` `resize` + `ResizeObserver` and
+     calls `zeroCanvas()` on all 4 HiDPI `<canvas>` layers; `resume()` re-measures and
+     repaints from the retained layout tree.
+   - `markdown/print-indicator.js` (Layer 2): `suspend()` decrements
+     `holdLightPrintTheme` refcount and `resume()` restores it, so a suspended Markdown
+     doc never forces light print theme onto an unrelated dark-mode view.
+   - `markdown/link-enhancer.js` and `folder/{pulse,activity,contributors}-view.js`
+     (Layer 2): guard `window` listeners (`metabrowser:navigation-fragment`,
+     `metabrowser:pin-changed`, `data-theme`) so suspended hosts ignore global events
+     and reconcile lazily on `resume()`.
 
-Inside `pull-page.js` and `stack-page.js`:
+#### 4.4 Budgets, `goHome()`, and bfcache Lifecycle
 
-- Replace single-container `body.replaceChildren(...)` teardown with **per-sub-tab
-  sibling host elements** inside `body`:
-  - `pull-page.js`: 6 distinct hosts (`guided`, `conversation`, `commits`, `docs`,
-    `files`, `checks`), separating `docs` and `files` (`Changes`) into independent
-    `diffHandle` instances so `Docs ↔ Changes` never tears down and rebuilds.
-  - `stack-page.js`: 3 distinct hosts (`guided`, `docs`, `changes`).
-- Toggle sub-tab hosts via `data-subtab-state="active|suspended"` (same suspended CSS
-  and `inert` / `aria-hidden` rules, plus `diffHandle.suspend()`/`resume()` and
-  per-sub-tab `scrollTop` preservation coordinated with `keepPlace`).
-- Dispose a sub-tab host **only** when its underlying revision/comparison invalidates
-  (e.g., `head_moved` accepted, `comparison.key` changes) or when the enclosing PR/Stack
-  page is disposed.
+- **Per-main-tab active pins (`tabPinned: Map<MainTabId, string>`):** Each of the 4 main
+  tabs pins its latest surface key so cross-tab switches never evict another tab’s
+  active surface unless the composite weight cap forces demotion to Tier 2.
+- **Composite caps (constants defined beside `surface-store.js` with Chrome +
+  `WKWebView` measurements):** Separate Tier 1 (connected) and Tier 2 (total retained)
+  ceilings on `(surfaceCount, domNodes, rawPayloadBytes, backingBytes)`, plus a
+  single-surface cap above which a surface is marked non-retainable on leave.
+- **`goHome()` (`main-tabs.js`):** Calls `surfaceStore.clearPins()` and evicts/resets
+  the root and list surfaces so switching to Pulls or Issues after Home never resurrects
+  pre-Home detail state.
+- **bfcache (`pagehide` / `pageshow`):**
+  - `pagehide` with `!event.persisted`: dispose all non-active surfaces cleanly.
+  - `pagehide` with `event.persisted === true`: call `suspend()` on the active surface
+    so timers/observers pause while in bfcache; `pageshow` with
+    `event.persisted === true` calls `resume()` on the active surface.
 
-### 8. Single-Layout Staging (`H100`), `content-visibility` View Tabs (`H99a`), and Idle Pre-Mount (`H105`)
+### 5. PR (6-Tab) and Stack (3-Tab) Sibling Sub-Tab Retention (Layer 4)
 
-- **`H100` (Single-layout mount):** Stage new file/folder previews directly inside their
-  final `.preview-surface-host` (already appended to `#preview-pane` at full inline size
-  with `data-surface-state="staged"`,
-  `position: absolute; inset: 0; opacity: 0; pointer-events: none; inert`). On commit,
-  flip attributes (`staged → active`, previous `active → suspended`) with zero node
-  reparenting (`replaceChildren` eliminated), cutting Markdown/KPress layout passes from
-  2 to 1.
-- **`H99a` (`content-visibility: hidden` view tabs):** In `view-composition.js`, toggle
-  hidden `[data-tab-content]` panels using `.view-tab-panel-hidden`
-  (`content-visibility: hidden; position: absolute; inset: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none;`
-  \+ `inert` + `aria-hidden="true"`), with a DOM-node fallback to `display: none` if
-  hidden view tabs exceed the node cap.
-- **`H105` (Idle sibling view-tab pre-mount):** After the active view settles, schedule
-  one `window.metabrowser.whenIdle(...)` task (cancelled immediately on `suspend()`,
-  navigation, or `dispose()`) to pre-mount eligible lightweight sibling view tabs (e.g.,
-  folder `overview`/`treemap`, small/medium file `source`/`rendered` below a size cap),
-  marking them inactive (`MetabrowserViewState.setActive(el, false)`).
+Inside `pull-page.js` and `stack-page.js` (built on Layer 3’s proven
+`diffHandle.suspend()`/`resume()`):
 
-### 9. Complete Cache & Staleness Interaction Matrix (Phase 1 + Existing Caches)
+- **Explicit per-sub-tab slot model:**
+  `Map<SubTabId, { host: HTMLElement, dirty: boolean, renderedKey: string | null, scrollTop: number, handle?: SubTabHandle }>`
+  - `pull-page.js`: 6 independent slots (`guided`, `conversation`, `commits`, `docs`,
+    `files`, `checks`), with separate `docsDiffHandle` and `filesDiffHandle` (removing
+    singleton `diffHandle` collisions and preserving `texts` / `drawnConversation`
+    across switches).
+  - `stack-page.js`: 3 independent slots (`guided`, `docs`, `changes`).
+- **Scoped `keepPlace` binary search:** Pass an `activeRoot()` getter to `keepPlace` so
+  `PLACE_BLOCKS` queries ONLY the active sub-tab slot’s host (never scanning suspended
+  sibling sub-tabs whose `top = 0` boxes would break binary-search monotonicity).
+- **Scoped sidebar and health-provider ownership:**
+  - Wire `pull-files-tree.js` (`onCurrentFile`, `showFile`) exclusively to the currently
+    active diff slot (`docs` or `files`) and pause on PR `suspend()`.
+  - Move `mb.objects.registerHealthProvider("github-pull", ...)` into PR `resume()` /
+    `suspend()` (releasing the provider on `suspend()`, re-registering on `resume()`),
+    so retaining one pull request while viewing another never clobbers or unregisters
+    the active pull request’s health provider.
+- **Decoupled reversible `suspend()`/`resume()` vs terminal `dispose()`:**
+  - `suspend()` pauses polling timers, timeline backoff timers, idle comparison
+    prefetch, `keepPlace`, `sticky`, `tabKeys`, `headerNumbers`, `watchStacks`,
+    `visibilitychange`, `online`/`offline`, `metabrowser:connectivity`, `hashchange`,
+    and the active sub-tab handle — **without** calling `listening.abort()` or
+    `controller.dispose()`.
+  - `dispose()` remains the terminal teardown calling `listening.abort()`,
+    `controller.dispose()`, and disposing every mounted sub-tab slot once.
+- **Background poll reconciliation & sub-tab memory bound:**
+  - When `controller.poll()` delivers updated record/checks/commits/timeline data, mark
+    non-active sub-tab slots `dirty = true` (comparing against `renderedKey`); reconcile
+    lazily when the user activates that sub-tab (zero background DOM churn, zero stale
+    sub-tab content).
+  - Under composite weight pressure, evict inactive heavy diff sub-tab handles (`files`
+    or `docs`) inside suspended PR surfaces first before evicting the PR’s lightweight
+    shell/header and Conversation slot.
 
-Phase 2 adds a DOM-level cache **above** all existing client and server caches.
-Every invalidation path must stay coherent across every layer:
+### 6. Staging (`H100`), View Tabs (`H99a`), and Strictly Allowlisted Idle Pre-Mount (`H105`)
 
-| Existing Cache Layer | Owner / Scope | How Phase 2 Interacts & Invalidation Rule |
+- **`H100` (In-place staging without scrolled `scrollHeight` jump):** Stage a new
+  preview inside its `.preview-surface-host` with `data-surface-state="staged"` using an
+  isolated sizing/visibility strategy measured in Chrome and WebKit (comparing in-flow
+  `height: 0; overflow: hidden; opacity: 0` vs overlay staging when `scrollTop === 0`,
+  and proving in Chrome DevTools / `transitions.mjs` that commit genuinely eliminates
+  the second layout pass without jumping `scrollHeight` or the scrollbar thumb while
+  `scrollTop > 0`). If in-place staging cannot beat offscreen stage-and-swap cleanly at
+  `scrollTop > 0`, retain the existing `.preview-file-stage` handoff and mount directly
+  into the new `.preview-surface-host`.
+- **`H99a` (Unified suspended view-tab primitive):** Reuse Section 4.1’s single in-flow
+  suspended-panel CSS primitive, `isHiddenInTree` predicate, and
+  `MetabrowserSurfaceStore` composite budget rather than a separate `position: absolute`
+  rule or ad-hoc node cap.
+  Verify empirically in Chrome + `WKWebView` that `H99a` beats `display: none` on
+  `views.*.revisit` before keeping it.
+- **`H105` (Isolated optional Layer 5, strict zero-fetch allowlist):** Move `H105` out
+  of Layer 2 into its own optional, independently measured Layer 5. Restrict
+  pre-mounting to an **explicit allowlist of zero-fetch, non-canvas, non-iframe,
+  size-capped views** (starting strictly with cached `markdown` `source`/`rendered`
+  below `H105_MAX_BYTES`), explicitly prohibiting `treemap` (4 canvases + 0x0 hidden
+  layout + `watchTree`), `pulse`, `activity`, `contributors` (dynamic `import` +
+  Git/GitHub fetches), `html:preview`, `pdf:preview`, `table`, `sqlite`, and `charts`.
+
+### 7. Complete Cache & Staleness Coherence Matrix (Phase 1 + Existing Caches)
+
+Every invalidation signal across the shell, plugins, and Phase 1 caches maps cleanly
+onto `revalidateFile`, `rerenderRequired`, `evict()`, or `resume(ctx)` reconciliation:
+
+| Cache / State Source | Invalidation Trigger | Phase 2 Store Action & Resume Semantics |
 | --- | --- | --- |
-| `fileCache` + `fileETags` + `fileNeedsRevalidate` | `app.js` (working tree & pinned files; folders are no-store) | Before resuming `file:<scope>:<path>`: clean hit only if `!fileNeedsRevalidate.has(path) && !activeFiles.has(path) && fileCache.has(path) && entry.validator.etag === fileETags.get(path)` and `!entry.validator.dirty`. On dirty hit, keep retained host visible as handoff while `selectFile` sends `If-None-Match`; `304` clears dirty flag and resumes in place with 0 rebuild; `200` stages a fresh host and disposes the old entry. Active files (`activeFiles`) are never retained on leave. |
-| Folder live subscriptions & `fileStore` SSE | `app.js`, `view-composition.js` | Folders are no-store in `fileCache`. Any `fs.change` inside the folder, `fs.snapshot`, `rereadFiles`, or `metabrowser:file-ages-landed` marks the retained folder surface `dirty`. On resume, show retained host immediately if non-empty and run `composition.refresh()` / reread in place if dirty. |
-| `rendered.js` client Markdown LRU (`renderCaches`) + `metabrowser:inventory-change` / `refresh-plan.js` | `builtin_plugins/markdown/` | **Critical coherence hazard:** Editing an embedded image on disk changes `raw_versions` without changing the `.md` file’s own `fileETags` entry! Phase 1 D2 clears `renderCaches` on `fs.change`, `metabrowser:inventory-change` (`kind === "snapshot"`), and manual Refresh (`refresh-plan.js`). Phase 2 MUST mirror those exact signals onto retained Markdown/Mermaid surfaces (`markDirty` for Markdown surfaces on image/asset `fs.change`, SSE snapshot, and manual Refresh) so a retained Markdown DOM host never outlives a cleared `renderCaches` entry! |
-| Server `_KPRESS_RENDER_CACHE` (`GET /api/kpress/render`) | `server.py` | Varies by `active_content`, `raw_versions`, `BUILD_TAG`, and `kpress_asset_url_prefix()`. When a retained Markdown surface is marked dirty and re-rendered, conditional `ETag` returns `304` when neither source nor `raw_versions` changed, or `200` with fresh HTML when an embedded asset changed. |
-| `COMMIT_DETAIL_ANSWERS`, `COMMIT_MARKDOWN_ANSWERS`, `ComparisonCache` | `git/routes.py`, `diff/sidekick.py` | Commit content & diff for `<fullSha>` are immutable; only `refs` badges move with `historyGeneration`. Local-folder `.gitattributes` / config edits change `sidekick.py`’s `_folder_comparison_token` on the server; manual Refresh (`refresh-plan.js`) must evict retained `git:<sha>` surfaces on non-pinned folders so an attributes/textconv edit is visible after Refresh. |
-| `_NODES_PARSE_CACHE` (`structured?projection=nodes`, `/parsed`) | `builtin_plugins/structured/` | Keyed by root/subject identity + fingerprint. File dirty/revalidation signals on `file:<scope>:<path>` automatically revalidate structured surfaces via `If-None-Match`. |
-| `PullsNav`, `IssuesNav`, `mb.objects`, PR/Stack `controller.poll()` | `builtin_plugins/github/` | On PR/Stack/Issue resume, compare `entry.validator.recordRevision` against the nav/object store and `head_moved`. If newer metadata arrived while suspended, trigger quiet in-place refresh (`controller.poll()` / `paint()`) without flashing a skeleton; if `head_moved` invalidated comparisons, dispose stale diff sub-tab hosts and re-hydrate cleanly. |
-| Trust mode (`active_content`) & Source Pin (`METABROWSER_SOURCE_PIN` / `METABROWSER_TREE_SOURCE`) | `server.py`, `app.js` | Every surface key and validator records `sourceScope` and `trustMode`. Changing source/pin or trust state evicts all mismatched retained surfaces immediately (fail closed — never resume an active-content DOM host under an untrusted/inert context or vice versa). |
+| `fileCache` + `fileETags` + `fileNeedsRevalidate` (`app.js`) | `fs.change` on path, `fileNeedsRevalidate.add(path)` | `markDirty(key, { revalidateFile: true })`. On resume, keep retained host visible as handoff while `selectFile` sends `If-None-Match`: on `304` **and** `!rerenderRequired`, clear `revalidateFile` and resume in place (0 rebuild); on `200`, stage fresh host and dispose old entry. Active files (`activeFiles`) are never retained. |
+| Markdown embedded images & `rendered.js` `renderCaches` (`raw_versions`, `metabrowser:file-cache-cleared`, `metabrowser:inventory-change` `snapshot`, manual Refresh) | Embedded image/asset `fs.change`, SSE snapshot reconnect, `clearBrowserFileCache`, or `refresh-plan.js` manual Refresh | `markDirty(markdownKey, { revalidateFile: true, rerenderRequired: true })`. Even when `/api/file` returns `304 Not Modified`, `rerenderRequired === true` **forbids** skipping the render pass: re-runs `mountRenderedMarkdown` → `/api/kpress/render` (hits server `_KPRESS_RENDER_CACHE` `304` if `raw_versions` unchanged, or `200` with fresh HTML if an embedded image changed). |
+| Folder live subscriptions & `fileStore` (`app.js`, `view-composition.js`) | `fs.change` inside folder, `fs.snapshot`, `rereadFiles`, `metabrowser:file-ages-landed` | `markDirty(folderKey, { revalidateFile: true, rerenderRequired: true })`. On resume, show retained host as non-blank handoff and run `composition.refresh()` / reread in place. |
+| Theme, Fontset, and Prose-Font switches (`fontset-switch.js`, `data-theme`, `app.js`) | User switches light/dark theme or fontset while surfaces are suspended | Increment global `themeEpoch` / `fontEpoch` (do NOT walk suspended/detached hosts offscreen). On `resume()`, if `entry.validator.themeEpoch !== themeEpoch` or `fontEpoch` changed, re-run `kpressInitMath(host, { force: true })` / Mermaid theme sync / treemap repaint lazily on the now-visible host. |
+| Diff layout preference & viewport resize (`diff-settings.js`, `diff-view.js`, `nav-collapse.js`) | `prefs.get("diff.layout")` toggled (`Split` ↔ `Unified`), window resized, or `\` nav collapsed while suspended | `diffHandle.resume()` re-reads `prefs.get("diff.layout")` and re-runs `fitLayout(view, currentWidth)` before restoring scroll. |
+| Commits (`COMMIT_DETAIL_ANSWERS`, `COMMIT_MARKDOWN_ANSWERS`, `ComparisonCache`, `git-panel.js`) | `historyGeneration` change, ref alias (`/commit/HEAD`, `/commit/main`), `/commit/<rev>/<file>`, or manual Refresh on non-pinned folder | `resume(ctx)` updates `stage.dataset.revision`, re-mounts `View on GitHub` counterpart if needed, jumps to `ctx.file` if specified, and runs `revalidateMountedSummary()` when `historyGeneration` changed. Manual Refresh on a local folder evicts retained `git:<sha>` surfaces so `.gitattributes`/textconv edits take effect immediately. |
+| `_NODES_PARSE_CACHE` (`structured?projection=nodes`, `/parsed`) | File `fs.change`, SSE snapshot, manual Refresh | Covered by `file:<scope>:<path>` `revalidateFile` + `If-None-Match` on structured routes. |
+| GitHub PRs, Stacks, Issues, `PullsNav`, `IssuesNav`, `mb.objects` | `head_moved`, catalog `recordRevision` advance, TTL expiry, URL query params (`?state=`, `?q=`, `?sort=`, `?density=`), or `savedGitHubData` reset | On `resume(ctx)`: reconcile list URL query params (resetting `scrollTop = 0` when filters changed); trigger quiet background `controller.poll()` if `recordRevision` moved or TTL expired; mark non-active sub-tabs `dirty`; dispose stale diff sub-tabs on accepted `head_moved`. `savedGitHubData` reset evicts all `pull:*`, `stack:*`, `issue:*`, `pulls:list`, `issues:list`, and folder `pulse`/`activity`/`contributors` surfaces immediately. |
+| File route options (`?view=`, `?plain=1`, `#L10`, `#heading`) | Resuming `file:<scope>:<path>` with explicit view override or fragment | `resume(ctx)` switches to `preferredViewId` if it differs from `entry.activeViewId` and suppresses `restoreScroll` whenever a `#fragment` is present so `deliverNavigationFragment()` owns scroll position. |
+| Trust mode (`active_content`) & Source Pin (`METABROWSER_SOURCE_PIN` / `METABROWSER_TREE_SOURCE`) | Source pin switch or trust state transition | Every key and validator encodes `sourceScope` and `trustMode`. Mismatched surfaces are evicted immediately (fail closed). |
 
-## Adversarial Review Focus Checklist
+## Formal Implementation Stack (4+1 Reviewable Layers)
 
-Before any Phase 2 implementation code is written, an independent adversarial technical
-design review (`mb-nc8f`) must try to break this design across:
+Splitting along the frozen `MetabrowserSurfaceStore` seam isolates each failure domain
+and proves `diffHandle.suspend()`/`resume()` before touching the 11.8k-LOC PR page:
 
-1. **State-machine races and re-entrancy:** Overlapping `stage()` / `commit()` /
-   `suspendActive()` / `resume()` / `cancelStage()` / `evict()` calls; async file or PR
-   renders resolving after the user switched tabs twice; single-disposal guarantee.
-2. **Connected-hidden DOM hazards (Chrome and `WKWebView`):**
-   `content-visibility: hidden` layout/memory/observer quirks in WebKit,
-   `position: absolute; height: 0` effects on sticky headers and scroll restoration, SVG
-   `<defs>`/`clipPath` and ARIA ID scoping bugs, `@media print`, `Cmd+F` find-in-page,
-   focus trapping, and `getBoundingClientRect()` returning zeros inside suspended hosts.
-3. **`#preview-pane > *` consumer breakage:** Any missed CSS rule, plugin `:has(> ...)`,
-   `shell-keymap.js`, `nav-collapse.js`, `page-labels.js` directional swipe animation,
-   or `refresh-plan.js` visibility check.
-4. **Staleness and cache-coherence holes:** Embedded image edits in Markdown, folder
-   live updates, SSE reconnects, manual Refresh, `gitattributes`/textconv edits on
-   commits, PR `head_moved` and sub-tab cross-invalidation, `Back`/`Forward`,
-   `goHome()`, and trust-mode / source-pin transitions.
-5. **Memory & resource leaks:** Node count under-estimating Canvas/PDF/Mermaid/Image/JS
-   closure retention; detached DOM trees pinned by global listeners, timers, or
-   observers; `H105` idle pre-mount triggering unexpected network fetches or CPU spikes.
-6. **Budget and test-harness constraints:** Blocking `<head>` startup-script budget,
-   cold folder-open request assertions, and verbatim function extraction in
-   `tests/dom/preview-pane-state-session.js`, `tests/dom/view-tab-hold-session.js`, and
-   `tests/test_browser_client_filestore.py`.
-
-## Proposed Implementation Stack (After Design Review Sign-Off)
-
-Once all adversarial review findings are resolved in this RFC (Layer 1 of the formal
-`gh stack`), implementation lands in clean, reviewable layers on top of it:
-
-- **Layer 2 — Core `MetabrowserSurfaceStore`, Shell Lifecycle, and View Composition
-  (`mb-3b9a` core + `mb-y2gx`):** `surface-store.js`, `server.py` bundle wiring,
-  `view-composition.js` (`H99a`/`H100`/`H105`), `app.js`, `main-tabs.js`,
-  `shell-keymap.js`, `nav-collapse.js`, `page-labels.js`, `refresh-plan.js`,
-  `styles.css`
-  + plugin `:has(> ...)` CSS updates, `types.d.ts`, and browserless DOM sessions.
-- **Layer 3 — GitHub PR/Stack/Issues Surface & Sub-Tab Retention (`mb-3b9a` GitHub) and
-  Commits/Diff Surface Retention (`mb-3b9a` Git + `mb-y2gx` commit LRU):**
-  `pull-route.js`, `issue-route.js`, `pull-page.js` (6 sibling sub-tab hosts),
-  `stack-page.js` (3 sibling sub-tab hosts), `pulls-page.js`, `issue-page.js`,
-  `issues-page.js`, `git-panel.js`, `diff-view.js`, and focused DOM/Chrome tests +
-  interleaved `transitions.mjs` & memory-guard measurements.
+- **Layer 1 (#1311, this PR):** Hardened Phase 2 Technical Design RFC (`mb-nc8f`).
+- **Layer 2 — Core `MetabrowserSurfaceStore`, Unified Preview Lifecycle, `#preview-pane`
+  Consumer Scoping, and File/Folder Retention (`mb-3b9a` core + `mb-y2gx`):**
+  `surface-store.js`, `server.py` bundle wiring, frame-0 `.preview-surface-host` wrapper
+  and bootstrap adoption, `view-composition.js` (per-entry disposers, host-keyed
+  `installedViews`, measured `H99a`/`H100`), `app.js` + `source-append.js`,
+  `main-tabs.js`, `shell-keymap.js`, `nav-collapse.js`, `page-labels.js`
+  (`surfaceActivated`), `refresh-plan.js`, `plugin-sdk-views.js` (`isHiddenInTree` +
+  retention-aware pruners), core + 7 plugin CSS files, `table-view.js` / `treemap.js` /
+  `markdown/*` / `folder/*` reversible `suspend()`/`resume()`, `types.d.ts`, lockstep
+  DOM session updates + new `surface-store-session.js`, plus Chrome & `WKWebView`
+  `transitions.mjs` + `memory_guard.py` measurements.
+- **Layer 3 — `diff-view.js` Reversible `suspend()`/`resume()` and Commits Retention
+  (`mb-3b9a` Git + `mb-y2gx` commit LRU):** `diff-view.js` (`suspend()`/`resume()`,
+  `diff.layout` + `fitLayout` sync), `git-panel.js` (`git:<fullSha>`,
+  `landOnNewestCommit` resume, `stage.dataset.revision`, `/commit/<rev>/<file>`, ref
+  revalidation, local-folder Refresh eviction), and focused Git/Diff DOM tests.
+- **Layer 4 — GitHub Surface Retention and PR (6-Tab) / Stack (3-Tab) Sibling Sub-Tab
+  Hosts (`mb-3b9a` GitHub):** `pull-route.js`, `issue-route.js`, `pull-page.js` (6
+  sibling slots, separate `docsDiffHandle`/`filesDiffHandle`, active-root `keepPlace`,
+  reversible `suspend()`/`resume()`, scoped health provider), `stack-page.js` (3 sibling
+  slots), `pulls-page.js`, `issue-page.js`, `issues-page.js`, `github/styles.css`, and
+  GitHub DOM + Chrome tests + `transitions.mjs --journeys pulls` & memory-guard
+  measurements.
+- **Layer 5 (optional, independently measured) — Strictly Allowlisted `H105` Idle
+  Sibling Pre-Mount:** Zero-fetch, non-canvas, non-iframe, size-capped allowlist only,
+  gated on paired `transitions.mjs` evidence.
 
 ## References
 
