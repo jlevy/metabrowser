@@ -130,7 +130,7 @@ public nonisolated enum RuntimeDiscovery {
         }
 
         var runtime = await firstValid(cheapCandidates(env))
-        var tools = resolveTools(loginPath: nil, isExecutable: env.isExecutable)
+        var tools = resolveTools(loginPath: nil, home: env.home, isExecutable: env.isExecutable)
         let needsShell = runtime == nil || tools.gh == nil
             || !(tools.git.map { homebrewBins.contains(($0 as NSString).deletingLastPathComponent) } ?? false)
         var consulted: [String]?
@@ -139,7 +139,7 @@ public nonisolated enum RuntimeDiscovery {
             if runtime == nil {
                 runtime = await firstValid(loginPath.map { ($0 + "/metab", .loginShell) })
             }
-            tools = resolveTools(loginPath: loginPath, isExecutable: env.isExecutable)
+            tools = resolveTools(loginPath: loginPath, home: env.home, isExecutable: env.isExecutable)
         }
         return DiscoveryReport(
             setup: runtime.map { RuntimeSetup(runtime: $0, tools: tools) }, tried: tried, loginPath: consulted)
@@ -260,9 +260,13 @@ public nonisolated enum RuntimeDiscovery {
         return nil
     }
 
-    /// `git` and `gh` from the login shell's `PATH` when there is one, then Homebrew;
-    /// `git` falls back to `/usr/bin/git`, the Command Line Tools shim.
-    public static func resolveTools(loginPath: [String]?, isExecutable: (String) -> Bool) -> ToolPaths {
+    /// `git`, `gh`, and optional `fdu` from the login shell's `PATH` when there is one,
+    /// then Homebrew; `git` falls back to `/usr/bin/git` (the Command Line Tools shim),
+    /// and `fdu` also checks `~/.cargo/bin` and `~/.local/bin` when `home` is known so
+    /// Finder-launched servers find Cargo and uv tool installs.
+    public static func resolveTools(
+        loginPath: [String]?, home: String? = nil, isExecutable: (String) -> Bool
+    ) -> ToolPaths {
         func find(_ name: String, after extra: [String]) -> String? {
             var directories: [String] = []
             for directory in (loginPath ?? []) + homebrewBins + extra where !directories.contains(directory) {
@@ -270,7 +274,11 @@ public nonisolated enum RuntimeDiscovery {
             }
             return directories.lazy.map { $0 + "/" + name }.first(where: isExecutable)
         }
-        return ToolPaths(git: find("git", after: ["/usr/bin"]), gh: find("gh", after: []))
+        let userBins = home.map { [$0 + "/.cargo/bin", $0 + "/.local/bin"] } ?? []
+        return ToolPaths(
+            git: find("git", after: ["/usr/bin"]),
+            gh: find("gh", after: []),
+            fdu: find("fdu", after: userBins))
     }
 
     /// The `PATH` an interactive login shell builds, which is where Terminal finds

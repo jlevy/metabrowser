@@ -61,7 +61,7 @@ route-backed selections of `cli/show_cli.py` register them.
 
 | Kind | Matches | Views (default first) and keys | Model |
 | --- | --- | --- | --- |
-| `folder` | Directories | Agents `A`, the default, and Sessions `S` on a folder that is or holds an agent home; Overview `O`, Table where the SoftSchema collection offer accepts the local or pinned folder, Pulse `L`, Activity `Y`, and Contributors `C` on a Git repository’s root, then Treemap `M` | Folder envelope and [File Rollup Format](file-rollup-format/file-rollup-format.md); Agents and Sessions read the `agents` catalog routes; Table reads `softschema/collection` and the shared table routes; Pulse reads `/api/git/pulse`, `/api/git/pulse/commits`, `/api/source/refs`, and on GitHub repositories `github/activity`, `github/activity-refresh`, `github/repo-metadata`, `github/releases`, `github/releases-refresh`, `github/release-markdown`, and `github/contributors`; Activity reads `/api/updates`, `/api/updates/item`, and on GitHub repositories `github/activity`, `github/activity-refresh`, and `github/contributors`; Contributors reads `/api/git/contributors`, `/api/git/contributor`, and on GitHub repositories `github/contributors` and `github/contributors-refresh` |
+| `folder` | Directories | Agents `A`, the default, and Sessions `S` on a folder that is or holds an agent home; Overview `O`, Code `E` on local folders when `fdu >= 0.8.0` is available, Table where the SoftSchema collection offer accepts the local or pinned folder, Pulse `L`, Activity `Y`, and Contributors `C` on a Git repository’s root, then Treemap `M` | Folder envelope and [File Rollup Format](file-rollup-format/file-rollup-format.md); Agents and Sessions read the `agents` catalog routes; Code reads `code-analysis/status`; Table reads `softschema/collection` and the shared table routes; Pulse reads `/api/git/pulse`, `/api/git/pulse/commits`, `/api/source/refs`, and on GitHub repositories `github/activity`, `github/activity-refresh`, `github/repo-metadata`, `github/releases`, `github/releases-refresh`, `github/release-markdown`, and `github/contributors`; Activity reads `/api/updates`, `/api/updates/item`, and on GitHub repositories `github/activity`, `github/activity-refresh`, and `github/contributors`; Contributors reads `/api/git/contributors`, `/api/git/contributor`, and on GitHub repositories `github/contributors` and `github/contributors-refresh` |
 | `markdown` | `.md` | Document `V`, Source `S` | File envelope and KPress render. Frontmatter and verified YAML and JSON fences use `structured/parsed?projection=nodes` with `frontmatter=1` or `fence_line` for embedded Values, Tree and exact Source |
 | `mermaid` | `.mmd`, `.mermaid` | Diagram `V`, Source `S` | The file’s text as one `mermaid` fence through `/api/kpress/render`, drawn as a document’s diagrams are |
 | `html` | `.html`, `.htm` | Preview `V`, Source `S` | File envelope; sandboxed raw document |
@@ -267,11 +267,13 @@ counts is missing here; the asset routes are not counted.
 | `/api/fonts/fontsets`, `/api/fonts/fontsets/<id>.css`, `/api/fonts/fontsets/<id>/pull`, `/api/fonts/blobs/<sha256>.woff2` | Configurable fontset metadata, deterministic compiled CSS with live-reload ETags, on-demand `.woff2` pulls, and immutable content-addressed font blobs (`fonts/routes.py`) | [Font Themes Plan](../specs/active/plan-2026-12-28-font-themes-and-cache.md) |
 | `/api/plugin/<plugin>/<route>` | A plugin’s `[[data_hook]]` | [Plugin System](arch-plugin-system.md) |
 
-Plugin hooks currently registered: `diff/document`, `diff/children`, and
-`diff/comparison` ([Diff Pipeline](arch-diff-pipeline.md)); `fsqlite/info`,
-`fsqlite/schema`, and `fsqlite/children` (an fsqlite store, above); `binary/chunk`,
-`structured/parsed`, and `agents/charts` ([Plugin System](arch-plugin-system.md));
-`event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
+Plugin hooks currently registered: `code-analysis/status`
+([FDU Code Analysis Plan](../specs/active/plan-2026-12-29-fdu-code-analysis-extension.md));
+`diff/document`, `diff/children`, and `diff/comparison`
+([Diff Pipeline](arch-diff-pipeline.md)); `fsqlite/info`, `fsqlite/schema`, and
+`fsqlite/children` (an fsqlite store, above); `binary/chunk`, `structured/parsed`, and
+`agents/charts` ([Plugin System](arch-plugin-system.md)); `event-log/timeline`,
+`event-log/slowest`, `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
 `agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
 `agents/live`, the catalog of Claude Code and Codex sessions under a served folder

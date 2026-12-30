@@ -189,7 +189,7 @@ json = [
     "github.gh_minimum",
     "github.account",
 ]
-values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok", "network_error"] }
+values = { "checks[].state" = ["ok", "info", "warning", "problem"], "github.state" = ["ok", "network_error"] }
 shown = [
     "problems[]",
     "checks[].title",

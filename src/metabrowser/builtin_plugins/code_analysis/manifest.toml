@@ -1,0 +1,21 @@
+[plugin]
+name = "code-analysis"
+display_name = "Code Analysis"
+version = "0.0.1"
+sdk_version = "0.10"
+python_requires = ["starlette"]
+availability = "metabrowser.builtin_plugins.code_analysis.fdu_status:plugin_availability"
+
+[[view]]
+kind = "folder"
+id = "code"
+label = "Code"
+key = "e"
+before = "treemap"
+offer = "metabrowser.builtin_plugins.code_analysis.offer:offers_code_analysis"
+container_class = "content-body folder-code-analysis-host"
+
+[[data_hook]]
+route = "status"
+sidekick = "metabrowser.builtin_plugins.code_analysis.routes:status_handler"
+methods = ["GET"]

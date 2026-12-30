@@ -1,6 +1,7 @@
 ---
 path:
   - ../fixtures/github-status
+  - ../fixtures/fdu-status
   - ../../.venv/bin
 env:
   TERM: "dumb"
@@ -10,6 +11,7 @@ env:
 patterns:
   BUILTIN: '\S+/builtin_plugins'
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
+  FAKE_FDU: '[^\s"]+/fixtures/fdu-status/fdu'
 ---
 # Golden tests: plugin modes
 
@@ -31,6 +33,7 @@ NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEW
 ------------- ------- ------ ---------------------- ----------------------- ----- -----
 agents        builtin active agent-log,agent-thread structured                  8     6
 binary        builtin active -                      -                           1     1
+code-analysis builtin active -                      -                           1     1
 delimited     builtin active delimited              table                       2     -
 diff          builtin active diff                   structured,pdf,markdown     1     3
 event-log     builtin active event-log              agents                      5     4
@@ -118,6 +121,29 @@ $ metab plugins list --json
       "view_count": 1,
       "data_hooks": [
         "chunk"
+      ],
+      "disabled_data_hooks": []
+    },
+    {
+      "name": "code-analysis",
+      "display_name": "Code Analysis",
+      "version": "0.0.1",
+      "source": "builtin",
+      "enabled": true,
+      "availability_summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+      "remedy": null,
+      "static_root": "[BUILTIN]/code_analysis",
+      "kinds": [],
+      "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
+      "views": [
+        "code"
+      ],
+      "view_count": 1,
+      "data_hooks": [
+        "status"
       ],
       "disabled_data_hooks": []
     },
@@ -804,7 +830,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 18 plugin(s) OK
+metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -839,7 +865,7 @@ $ metab doctor >/dev/null
 $ metab doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 18,
+  "plugin_count": 19,
   "problems": [],
   "open_in": {
     "value": "browser",

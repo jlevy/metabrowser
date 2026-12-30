@@ -207,6 +207,7 @@ def test_every_builtin_loads_exactly_the_providers_it_declares() -> None:
     assert declared == {
         "agents": {"structured"},
         "binary": set(),
+        "code_analysis": set(),
         "delimited": {"table"},
         "diff": {"markdown", "pdf", "structured"},
         "event_log": {"agents"},

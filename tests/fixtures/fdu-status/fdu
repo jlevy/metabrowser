@@ -1,0 +1,39 @@
+#!/bin/sh
+# Deterministic fdu stand-in for tests and goldens (mirroring tests/fixtures/github-status/gh).
+# Controlled via FAKE_FDU_STATUS:
+#   ok               - fdu 0.8.1; refuses --extract=graph --ignored=exclude (matches real 0.8.1)
+#   ok-graph-ignored - fdu 0.9.0; accepts --extract=graph --ignored=exclude
+#   too-old          - fdu 0.7.0 (below FDU_MINIMUM = 0.8.0)
+#   failed           - exits 1 on --version
+variant="${FAKE_FDU_STATUS:-ok}"
+
+if [ "$1" = "--version" ]; then
+  case "$variant" in
+    ok) printf 'fdu 0.8.1\n' ;;
+    ok-graph-ignored) printf 'fdu 0.9.0\n' ;;
+    too-old) printf 'fdu 0.7.0\n' ;;
+    failed) echo "fake fdu: broken binary" >&2; exit 1 ;;
+    *) echo "fake fdu: unknown FAKE_FDU_STATUS $variant" >&2; exit 2 ;;
+  esac
+  exit 0
+fi
+
+# Capability probe: fdu --extract=graph --ignored=exclude ...
+has_graph=0
+has_ignored=0
+for arg in "$@"; do
+  case "$arg" in
+    --extract=graph) has_graph=1 ;;
+    --ignored=*) has_ignored=1 ;;
+  esac
+done
+
+if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ]; then
+  case "$variant" in
+    ok-graph-ignored) exit 0 ;;
+    *) echo "fdu: --extract=graph does not support --ignored" >&2; exit 2 ;;
+  esac
+fi
+
+echo "fake fdu: unexpected arguments: $*" >&2
+exit 2

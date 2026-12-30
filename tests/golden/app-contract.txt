@@ -49,6 +49,21 @@ exit: 0
       "requires": []
     },
     {
+      "name": "code-analysis",
+      "display_name": "<text>",
+      "version": "<text>",
+      "source": "builtin",
+      "enabled": false,
+      "availability_summary": "<text>",
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": "<text>"
+      },
+      "static_root": "<BUILTIN>/code_analysis",
+      "requires": []
+    },
+    {
       "name": "delimited",
       "display_name": "<text>",
       "version": "<text>",
@@ -961,6 +976,27 @@ exit: 0
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
     }
   ],
   "github": {
@@ -989,6 +1025,10 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -1242,6 +1282,31 @@ exit: 0
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "info",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": "<text>"
+      }
     }
   ],
   "github": {
@@ -1482,6 +1547,27 @@ exit: 1
           "name": "<text>",
           "value": "<text>"
         },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
         {
           "name": "<text>",
           "value": "<text>"

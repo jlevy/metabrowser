@@ -191,6 +191,18 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(found(nil) == ToolPaths(git: "/opt/homebrew/bin/git", gh: "/opt/homebrew/bin/gh"))
         let systemOnly = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: { $0 == "/usr/bin/git" })
         #expect(systemOnly == ToolPaths(git: "/usr/bin/git", gh: nil))
+
+        // fdu is found in login PATH, Homebrew, ~/.cargo/bin, or ~/.local/bin.
+        let cargoBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.cargo/bin/fdu"]
+        let withCargo = RuntimeDiscovery.resolveTools(
+            loginPath: nil, home: "/Volumes/Home", isExecutable: cargoBins.contains)
+        #expect(withCargo == ToolPaths(git: "/opt/homebrew/bin/git", gh: nil, fdu: "/Volumes/Home/.cargo/bin/fdu"))
+        #expect(withCargo.directories == ["/opt/homebrew/bin", "/Volumes/Home/.cargo/bin"])
+
+        let localBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.local/bin/fdu"]
+        let withLocal = RuntimeDiscovery.resolveTools(
+            loginPath: nil, home: "/Volumes/Home", isExecutable: localBins.contains)
+        #expect(withLocal.fdu == "/Volumes/Home/.local/bin/fdu")
     }
 }
 
@@ -254,7 +266,15 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func toolDirectoriesAreDistinctAndOrdered() {
         #expect(ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh").directories
             == ["/usr/bin", "/opt/homebrew/bin"])
+        #expect(ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", fdu: "/Volumes/Home/.local/bin/fdu").directories
+            == ["/usr/bin", "/opt/homebrew/bin", "/Volumes/Home/.local/bin"])
         #expect(ToolPaths().directories.isEmpty)
+    }
+
+    @Test func toolPathsDecodesLegacyJSONWithoutFdu() throws {
+        let legacy = Data(#"{"git":"/usr/bin/git","gh":"/opt/homebrew/bin/gh"}"#.utf8)
+        let decoded = try JSONDecoder().decode(ToolPaths.self, from: legacy)
+        #expect(decoded == ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", fdu: nil))
     }
 }
 

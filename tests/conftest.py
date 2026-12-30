@@ -36,6 +36,15 @@ from tests.required_tools import require_git, require_node
 # Test discovery imports the server from several module scopes. Never let an
 # operator's shell or dotenv configuration alter collection or load external plugins.
 os.environ["METABROWSER_PLUGINS_DIRS"] = ""
+# Isolate pytest collection and existing tests from a developer's locally installed fdu
+# binary so tests run identically whether or not fdu is installed on the host. Tests that
+# exercise fdu prepend tests/fixtures/fdu-status (or use the live_fdu marker).
+_NO_REAL_FDU_DIR = str(Path(__file__).resolve().parent / "no-real-fdu")
+_CURRENT_PATH = os.environ.get("PATH", "")
+if _NO_REAL_FDU_DIR not in _CURRENT_PATH.split(os.pathsep):
+    os.environ["PATH"] = (
+        f"{_NO_REAL_FDU_DIR}{os.pathsep}{_CURRENT_PATH}" if _CURRENT_PATH else _NO_REAL_FDU_DIR
+    )
 # No server a test starts is an open, so none records its root as a recent target: not in
 # a test's own configuration directory (`_isolated_configuration`), and not, from a
 # module- or session-scoped fixture that starts before any test's exists, in the list of
@@ -130,6 +139,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "live_github: an opt-in test that talks to github.com with the real gh"
+    )
+    config.addinivalue_line(
+        "markers", "live_fdu: an opt-in test that exercises a real fdu >= 0.8.0 on the host PATH"
     )
     config.addinivalue_line(
         "markers",
@@ -310,6 +322,16 @@ def _fresh_github_status() -> Generator[None]:  # pyright: ignore[reportUnusedFu
     forget_github_status()
     yield
     forget_github_status()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fdu_status() -> Generator[None]:  # pyright: ignore[reportUnusedFunction]
+    """Start each test with no kept fdu status answer or capability probe."""
+    from metabrowser.builtin_plugins.code_analysis.fdu_status import forget_fdu_status
+
+    forget_fdu_status()
+    yield
+    forget_fdu_status()
 
 
 @pytest.hookimpl(wrapper=True)
