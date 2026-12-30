@@ -200,18 +200,18 @@ def test_pull_page_subtab_diagram_suspend_theme_redraw_and_resume_invariant(
     assert step["diagramsBalancedAfterDispose"] is True
 
 
-def test_stack_page_guideless_guided_resume_activates_changes_and_theme_refresh(
+def test_stack_page_guideless_guided_resume_and_trim_remount(
     steps: dict[str, dict[str, Any]],
 ) -> None:
-    step = steps[
-        "stack-page E1 guideless guided-route resume activates changes and D2 single theme refresh"
-    ]
+    step = steps["stack-page E1 guideless guided-route resume and F1 trim-then-resume remount"]
     assert step["stateInitial"] == "active"
     assert step["stateWhileSuspended"] == "suspended"
     assert step["stateAfterGuidedResume"] == "active"
     assert step["eventsOnGuidedResume"] == ["resume"]
-    assert step["stateAfterThemeResume"] == "active"
-    assert step["eventsOnThemeResume"] == ["resume"]
+    assert step["trimmed"] is True
+    assert step["stateAfterTrimResume"] == "active"
+    assert step["eventsOnTrimResume"] == ["mount"]
+    assert step["textAfterTrimResume"] == "stack diff"
 
 
 def test_route_cold_load_non_retained_replaces_empty_placeholder_immediately(

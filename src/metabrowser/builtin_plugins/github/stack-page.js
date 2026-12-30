@@ -4281,15 +4281,11 @@ export function mountStackPage(container, ctx, mb) {
       failed,
       globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
     );
-    shown = plan.body;
     const action = plan.action;
-    body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
-    readGuideAhead();
-    if (shown.drawn !== null) {
-      disposeStaleSlots(shown.drawn.key);
-      void showSummary(shown.drawn);
-    }
     if (pageSuspended) {
+      if (shown.drawn !== null) {
+        disposeStaleSlots(shown.drawn.key);
+      }
       if (action.do === "mount") {
         const targetSlot = slots.get(action.tab);
         if (targetSlot !== undefined && targetSlot.comparisonKey !== action.comparison.key) {
@@ -4297,6 +4293,13 @@ export function mountStackPage(container, ctx, mb) {
         }
       }
       return;
+    }
+    shown = plan.body;
+    body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
+    readGuideAhead();
+    if (shown.drawn !== null) {
+      disposeStaleSlots(shown.drawn.key);
+      void showSummary(shown.drawn);
     }
     if (action.do === "keep") {
       // An edit of the description that carries the guide is read again while the
@@ -4845,6 +4848,7 @@ export function mountStackPage(container, ctx, mb) {
       setSubTabHostState(current.host, "active");
       scrollPlace?.invalidate?.();
       if (current.dirty || !current.mounted || current.comparisonKey !== shown.drawn?.key) {
+        shown = { ...shown, shown: "", ready: false };
         void paintBody();
       } else {
         resumeSlot(current);
@@ -4865,6 +4869,7 @@ export function mountStackPage(container, ctx, mb) {
         !visibleSlot.mounted ||
         visibleSlot.comparisonKey !== shown.drawn?.key
       ) {
+        shown = { ...shown, shown: "", ready: false };
         void paintBody();
       } else {
         resumeSlot(visibleSlot);
@@ -4903,6 +4908,9 @@ export function mountStackPage(container, ctx, mb) {
         (slot.handle !== null || slot.mounted || slot.host.childNodes.length > 0)
       ) {
         disposeSlot(id);
+        if (id === activeSlotId) {
+          shown = { ...shown, shown: "", ready: false };
+        }
         return true;
       }
     }

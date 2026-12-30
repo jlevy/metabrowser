@@ -2088,9 +2088,6 @@ async function runStackPageResumeRouteInvariantStep(stackPageMod, listMod) {
           resume() {
             diffEvents.push("resume");
           },
-          refreshTheme() {
-            diffEvents.push("refreshTheme");
-          },
           dispose() {
             diffEvents.push("dispose");
           },
@@ -2137,25 +2134,31 @@ async function runStackPageResumeRouteInvariantStep(stackPageMod, listMod) {
   const stateAfterGuidedResume = changesSlot?.getAttribute("data-subtab-state") ?? null;
   const eventsOnGuidedResume = diffEvents.slice(eventsBeforeGuidedResume);
 
-  // D2: Suspend again, then resume with `themeEpochChanged: true` -> single refreshTheme.
+  // F1: Suspend again, evict the suspended active `changes` slot via `trim()`, then
+  // resume with `{ route: { tab: "guided" } }` -> must remount `changes` cleanly instead
+  // of hitting `bodyPlan -> { do: "keep" }` with an empty host.
   handle.suspend();
-  const eventsBeforeThemeResume = diffEvents.length;
-  handle.resume({ themeEpochChanged: true, route: { number: 70, tab: "guided", file: "" } });
-  await settle(8);
-  const stateAfterThemeResume = changesSlot?.getAttribute("data-subtab-state") ?? null;
-  const eventsOnThemeResume = diffEvents.slice(eventsBeforeThemeResume);
+  const trimmed = handle.trim();
+  const eventsBeforeTrimResume = diffEvents.length;
+  handle.resume({ route: { number: 70, tab: "guided", file: "" } });
+  await settle(24);
+  const stateAfterTrimResume = changesSlot?.getAttribute("data-subtab-state") ?? null;
+  const eventsOnTrimResume = diffEvents.slice(eventsBeforeTrimResume);
+  const textAfterTrimResume = changesSlot?.textContent ?? "";
 
   handle.dispose();
   handle.dispose();
 
   return {
-    step: "stack-page E1 guideless guided-route resume activates changes and D2 single theme refresh",
+    step: "stack-page E1 guideless guided-route resume and F1 trim-then-resume remount",
     stateInitial,
     stateWhileSuspended,
     stateAfterGuidedResume,
     eventsOnGuidedResume,
-    stateAfterThemeResume,
-    eventsOnThemeResume,
+    trimmed,
+    stateAfterTrimResume,
+    eventsOnTrimResume,
+    textAfterTrimResume,
   };
 }
 
