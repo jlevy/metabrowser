@@ -2665,6 +2665,7 @@ icon_catalog:
     loading_tier: on-demand
     meaning: A table column sorted ascending, after its header’s label
     defined_in:
+    - builtin_plugins/code_analysis/code-analysis-view.js
     - builtin_plugins/table/table-view.js
     ink: '`--link`'
     size: The header’s
@@ -2677,6 +2678,7 @@ icon_catalog:
     loading_tier: on-demand
     meaning: A table column sorted descending, after its header’s label
     defined_in:
+    - builtin_plugins/code_analysis/code-analysis-view.js
     - builtin_plugins/table/table-view.js
     ink: '`--link`'
     size: The header’s

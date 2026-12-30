@@ -434,7 +434,8 @@ GOLDEN_RECORDERS := \
 	tests/test_github_pull_files_summary.py \
 	tests/test_github_pull_files_tree_session.py \
 	tests/test_inert_toc.py \
-	tests/test_inert_html.py
+	tests/test_inert_html.py \
+	tests/test_code_analysis_view_session.py
 GOLDEN_DRIVERS := \
 	tests/test_cli_golden.py \
 	tests/test_cli_inventory_moved_golden.py \
