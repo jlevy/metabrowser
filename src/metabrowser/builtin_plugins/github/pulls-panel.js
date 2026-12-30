@@ -211,11 +211,11 @@ export function isOverviewPrimarySettled(store) {
  *
  * @param {string} pathname
  * @param {boolean} shown
- * @param {boolean} refreshAhead
+ * @param {boolean} _refreshAhead
  * @param {MetabrowserObjectsApi | null | undefined} store
  */
-export function shouldDeferHiddenPullsStart(pathname, shown, refreshAhead, store) {
-  if (shown || !refreshAhead) {
+export function shouldDeferHiddenPullsStart(pathname, shown, _refreshAhead, store) {
+  if (shown) {
     return false;
   }
   const isOverviewRoute = pathname === "/view/" || pathname === "/view";

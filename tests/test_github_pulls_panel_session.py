@@ -1302,6 +1302,7 @@ const { pathToFileURL } = require("node:url");
       name === "git-pulse" ? { is_repo: true, progress: { state: "ready" } } : { ok: true },
   };
   assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, true, unsettledStore), true);
+  assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, false, unsettledStore), true);
   assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, true, settledStore), false);
   assert.equal(
     panel.shouldDeferHiddenPullsStart("/view/README.md", false, true, unsettledStore),
