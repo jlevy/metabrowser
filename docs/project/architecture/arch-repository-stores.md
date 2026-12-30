@@ -1,4 +1,4 @@
-# Repository Cache
+# Repository Stores and Cache Layout
 
 **Status:** Built: owner-only cache and configuration roots, source and store identity,
 the `f04` layout, migrations from earlier layouts, the runtime filesystem probe, and
@@ -14,9 +14,11 @@ Clearing it loses offline reading and fetched metadata, never configuration.
 How a store is filled and kept current is in
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the GitHub
 plugin’s records are in [GitHub Pull Requests](arch-plugin-github.md); what a pinned
-revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md); and
-the end-to-end map of all storage roots, SQLite schemas, blobs, and data flows is in
-[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md).
+revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md); the
+end-to-end map of all storage roots, SQLite schemas, blobs, and data flows is in
+[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md); and how
+repository stores sit inside the five-tier caching and prefetching architecture is in
+[Caching and Prefetching Architecture](../../arch-caching.md).
 
 ## Cache and Configuration Directories
 

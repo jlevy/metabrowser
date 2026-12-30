@@ -1135,7 +1135,7 @@ Migration preserves the downloaded mirrors.
 That first open writes to the cache, so it needs a cache you can write once; a read-only
 copy is not migrated.
 Stop older `metab` processes before migrating a shared cache.
-[The repository cache](project/architecture/arch-repository-cache.md) describes the
+[The repository cache](project/architecture/arch-repository-stores.md) describes the
 layout, and the repair for each refusal that concerns it.
 
 ### Repository Cache Cleanup

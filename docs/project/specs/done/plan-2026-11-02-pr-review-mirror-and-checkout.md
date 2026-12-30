@@ -634,7 +634,7 @@ Three written rules say an overlay is not allowed or read the checkout instead:
 - The same section’s Files changed case: “The commits are in the checkout.
   The page checks for the base and head commits with a read-only Git command and shows
   the diff through the existing comparison route”, which reads the checkout directly.
-- [Shared Repository Store](../../architecture/arch-repository-cache.md#repository-stores):
+- [Shared Repository Store](../../architecture/arch-repository-stores.md#repository-stores):
   “repository content is self-contained: every object is present, and nothing depends on
   alternates into a user-owned checkout or on the origin after acquisition”.
 
@@ -909,7 +909,7 @@ For a documentation agent, after step 1 and again after step 2:
   commands above, `--checkout`, what `borrowing objects from` means, the shallow note
   with `base_uncertain`, the printed suggestion, and `borrows` and `shallow` in the
   status envelope’s field list.
-- `docs/project/architecture/arch-repository-cache.md`,
+- `docs/project/architecture/arch-repository-stores.md`,
   `arch-mirror-acquisition-and-refresh.md`, and `arch-plugin-github.md`, which replaced
   the retired `arch-repository-sources-and-provider-mirrors.md` this list first named
   (the sections below are that document’s): the self-contained invariant under “Shared

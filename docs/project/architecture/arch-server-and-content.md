@@ -170,9 +170,10 @@ A `304` therefore means the index has not changed; what that says about the file
 is [Freshness](arch-live-delivery.md#freshness) in Live Delivery.
 During a scan the version moves on every write, so nothing is reused, which is correct:
 the answer is changing.
-See
+See [Caching and Prefetching Architecture](../../arch-caching.md) for the complete
+five-tier caching, prefetching, and invalidation map, and
 [HTTP Validators and Layered Caching](../../arch-performance.md#http-validators-and-layered-caching)
-for how these validators fit into the end-to-end backend caching and benchmark loop.
+for how these validators fit into the end-to-end performance benchmark loop.
 
 ## Content Trust Model
 

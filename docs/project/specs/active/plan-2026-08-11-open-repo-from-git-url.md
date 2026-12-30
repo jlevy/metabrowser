@@ -545,7 +545,7 @@ The implementation’s concurrent refresh/read/purge/reclaim tests replay those 
 The approved v0.12 layout separates cache and configuration, following uv and fdu on
 both macOS and Linux.
 Resolution, lifecycle, and safety rules are specified in
-[Cache and Configuration Directories](../../architecture/arch-repository-cache.md#cache-and-configuration-directories).
+[Cache and Configuration Directories](../../architecture/arch-repository-stores.md#cache-and-configuration-directories).
 
 ```text
 ~/.config/metabrowser/
@@ -756,7 +756,7 @@ github-com-pallets-flask-wl2qiw4376x
 
 (`f01` and `f02` spelled it `github-com--pallets--flask--e7b7fe0ffe8a`; `f03` joins the
 words with single dashes and writes the digest in base 36. See
-[Slugs](../../architecture/arch-repository-cache.md#slugs).)
+[Slugs](../../architecture/arch-repository-stores.md#slugs).)
 
 The full digest in `source.yml` is authoritative.
 If a path already contains a different digest, derivation extends the suffix
@@ -2368,7 +2368,7 @@ The first usable repository URL and branch phases are complete when:
 - [General diff rendering](plan-2026-08-17-general-diff-rendering.md) — shared
   comparison pipeline and its boundaries with durable acquisition and immutable revision
   subjects
-- [Repository Sources and Provider Mirrors](../../architecture/arch-repository-cache.md)
+- [Repository Sources and Provider Mirrors](../../architecture/arch-repository-stores.md)
   — shared Git store, attached checkout, provider mirror, and multi-client contract
 - [Git revision navigation performance](../done/plan-2026-08-25-git-revision-navigation-performance.md)
   — current revision loading and comparison behavior

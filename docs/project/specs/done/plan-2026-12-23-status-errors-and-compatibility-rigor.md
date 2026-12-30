@@ -393,7 +393,7 @@ and `DoctorReport.swift` reading `metab` binaries down to `minimumRelease`).
   / `grep`, and trim static-prose restatements from `tests/test_doctor.py`.
 - [x] (`mb-apd0`) Reconcile `docs/design-system-messages.md`, `docs/design-system.md`,
   `docs/dev-realtime-debugging.md`, `docs/project/architecture/arch-plugin-github.md`,
-  `docs/project/architecture/arch-repository-cache.md`, and
+  `docs/project/architecture/arch-repository-stores.md`, and
   `docs/project/architecture/arch-object-model.md`.
 - [x] Verify macOS **Help > Check Setup…** rendering (`CheckSetupPane.swift`,
   `DoctorReport.swift`) and update `tests/golden/app-contract.txt` if changed.
@@ -457,7 +457,7 @@ Include a user-visible changelog fragment in `changelog.d/` for each observable 
 - [Local SQLite WAL and Hybrid Blob Cache Plan](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md)
 - [GitHub Plugin Interface Architecture](../../architecture/arch-plugin-github-interface.md)
-- [Repository Cache Architecture](../../architecture/arch-repository-cache.md)
+- [Repository Cache Architecture](../../architecture/arch-repository-stores.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
 - [App Contract Architecture](../../architecture/arch-app-contract.md)
 

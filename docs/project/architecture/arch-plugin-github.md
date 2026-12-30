@@ -22,12 +22,14 @@ a pull request’s **data**, which `gh api` reads into files beside the source, 
 its **commits**, which Git fetches into the repository store, so a page reads both
 offline and neither waits on the network.
 The store, its layout, and its locks are in
-[Repository Cache](arch-repository-cache.md); the end-to-end map of all storage roots,
-SQLite schemas, blobs, and data flows is in
-[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md); fetching and
-refresh cadence are in
-[Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the comparison
-service the Changes tab uses is in [Diff Pipeline](arch-diff-pipeline.md).
+[Repository Stores and Cache Layout](arch-repository-stores.md); the end-to-end map of
+all storage roots, SQLite schemas, blobs, and data flows is in
+[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md); the
+cross-tier caching, prefetching, and invalidation map is in
+[Caching and Prefetching Architecture](../../arch-caching.md); fetching and refresh
+cadence are in [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md);
+the comparison service the Changes tab uses is in
+[Diff Pipeline](arch-diff-pipeline.md).
 The designs come from the
 [Pulls tab plan](../specs/done/plan-2026-10-01-github-pulls-tab.md) and the
 [pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md);

@@ -121,7 +121,7 @@ and virtual navigation containers are specified in
 [Hosted Review Model and Provider Boundary](https://github.com/jlevy/metabrowser/blob/reference/v012-hosted-review-2026-09-30/docs/project/architecture/arch-hosted-review-model.md).
 Shared Git stores, attached local checkouts, repository-scoped provider mirrors, and
 multi-client behavior are specified in
-[Repository Sources and Provider Mirrors](../../architecture/arch-repository-cache.md).
+[Repository Sources and Provider Mirrors](../../architecture/arch-repository-stores.md).
 The general entity/artifact/resource vocabulary, trusted registries, transparent
 Markdown/YAML formats, and external-system mapping workflow are specified in
 [External Resources, Artifact Contracts, and Views](https://github.com/jlevy/metabrowser/blob/reference/v012-hosted-review-2026-09-30/docs/project/architecture/arch-external-resources-and-views.md).

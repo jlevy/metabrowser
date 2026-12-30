@@ -286,6 +286,9 @@ the scope the log walks rather than `rev-list --all`. A repository with more ref
 than `MAX_REF_ENTRIES` gets no state and is answered afresh.
 `tests/test_git_route_memo.py` moves every covered input once, with the files backend
 and with reftable, from a main and from a linked worktree.
+See [Caching and Prefetching Architecture](../../arch-caching.md) for how Git route
+memos, `PulseIndexService`, and `FileAgesService` fit into the wider five-tier cache
+model.
 
 ## History Sessions
 
@@ -568,7 +571,7 @@ Every option that could move either number is pinned on the command line, the re
 and the repository’s configuration included, and `--no-reuse-object` keeps the store’s
 own packs out of the pack, so a size is a function of the two commit IDs and of the zlib
 Git is built with. A measured size is therefore never measured again: it is kept in
-memory, and for a [repository store](arch-repository-cache.md#layout) in its
+memory, and for a [repository store](arch-repository-stores.md#layout) in its
 `change-sizes/` bank, which a fresh server reads.
 A served folder keeps sizes in memory only, since browsing a folder never touches the
 cache. `pack-objects` is a store read only with `--stdout`, which `git/process.py`

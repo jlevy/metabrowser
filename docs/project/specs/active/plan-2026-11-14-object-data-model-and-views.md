@@ -747,7 +747,7 @@ persists exclusively through Metabrowser’s standard cache infrastructure.
 
 - **Local folder invariant:** browsing a local folder never initializes or touches the
   application cache
-  ([Repository Cache](../../architecture/arch-repository-cache.md#cache-and-configuration-directories),
+  ([Repository Cache](../../architecture/arch-repository-stores.md#cache-and-configuration-directories),
   enforced by
   `tests/test_cache_layout.py::test_local_browsing_in_process_never_calls_the_application_cache`).
   Derived Git caches for local checkouts stay strictly in memory (`git/route_memo.py`
@@ -829,7 +829,7 @@ persists exclusively through Metabrowser’s standard cache infrastructure.
 
 Each object, facet, collection, and projection sits in one of four caching tiers,
 matching the `repos/` versus `sources/` split in
-[Repository Cache](../../architecture/arch-repository-cache.md#layout) and the
+[Repository Cache](../../architecture/arch-repository-stores.md#layout) and the
 `change-sizes/` and `file_ages` precedents in
 [Git](../../architecture/arch-git.md#answers-kept-under-the-refs-state):
 
@@ -1123,7 +1123,7 @@ behavior:
 | Phase | Architecture and design documents updated when shipped |
 | --- | --- |
 | **Phase 1** (Primitives, `mb.objects`, `mountList`, `/pulls`) | New `docs/project/architecture/arch-object-model.md`, `arch-views-models-routes.md`, `arch-parity-registry.md`, `arch-browser-shell.md`, `arch-plugin-github.md`, `arch-server-and-content.md`, `arch-source-sessions-and-pins.md`, and `docs/design-system.md` (pane-list keyboard contract, object view frames, and single `refresh-plan.js` registration) |
-| **Phase 2** (Core types, `updates/`, Repository Pulse convergence) | `arch-object-model.md`, `arch-git.md` (pulse/contributor caches and `git/log` envelope), `arch-repository-cache.md` (`repos/<store key>/pulse-cache/`, unified flock-free WAL `sources/<slug>/pulls/catalog.sqlite3`, `ProviderBlobStore`, and the core-`flock` versus flock-free provider boundary), `arch-plugin-github.md`, `arch-live-delivery.md` (`recent.change` / readiness semantics), `arch-interface-files.md` (`Overview` compact slices and `Files` tab), `arch-views-models-routes.md`, `arch-parity-registry.md`, `docs/metabrowser-concepts.md`, and `docs/metabrowser-architecture.md` |
+| **Phase 2** (Core types, `updates/`, Repository Pulse convergence) | `arch-object-model.md`, `arch-git.md` (pulse/contributor caches and `git/log` envelope), `arch-repository-stores.md` (`repos/<store key>/pulse-cache/`, unified flock-free WAL `sources/<slug>/pulls/catalog.sqlite3`, `ProviderBlobStore`, and the core-`flock` versus flock-free provider boundary), `arch-plugin-github.md`, `arch-live-delivery.md` (`recent.change` / readiness semantics), `arch-interface-files.md` (`Overview` compact slices and `Files` tab), `arch-views-models-routes.md`, `arch-parity-registry.md`, `docs/metabrowser-concepts.md`, and `docs/metabrowser-architecture.md` |
 | **Phase 3** (Manifest declarations and registry) | `arch-object-model.md` (contract and declaration tables with checks), `arch-plugin-system.md`, `arch-views-models-routes.md`, `arch-parity-registry.md`, and `docs/plugin-sdk-reference.md` |
 | **Phase 4** (View State and Agent Control) | New `docs/project/architecture/arch-view-model.md` (checked contract table), `arch-live-delivery.md` (`?viewer=` on `/api/events`), `arch-views-models-routes.md`, `arch-parity-registry.md`, `docs/design-system.md` (applied-intent reveal and notice), `docs/guide-working-with-agents.md`, and `skills/metabrowser/SKILL.md` |
 
@@ -1541,7 +1541,7 @@ approved redesign simplifies and updates it as follows:
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md),
   [Plugin System](../../architecture/arch-plugin-system.md),
   [Browser Shell](../../architecture/arch-browser-shell.md),
-  [Repository Cache](../../architecture/arch-repository-cache.md),
+  [Repository Cache](../../architecture/arch-repository-stores.md),
   [Live Delivery](../../architecture/arch-live-delivery.md),
   [Server and Content](../../architecture/arch-server-and-content.md),
   [Source Sessions and Pins](../../architecture/arch-source-sessions-and-pins.md),

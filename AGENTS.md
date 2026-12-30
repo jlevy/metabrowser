@@ -2,8 +2,9 @@
 
 Start with [development](docs/dev-workflow.md),
 [supply-chain security](SUPPLY-CHAIN-SECURITY.md),
-[performance architecture](docs/arch-performance.md), and the documentation relevant to
-the change.
+[performance architecture](docs/arch-performance.md),
+[caching architecture](docs/arch-caching.md), and the documentation relevant to the
+change.
 
 ## Build and Test
 

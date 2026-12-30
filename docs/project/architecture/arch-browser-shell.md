@@ -142,8 +142,10 @@ or re-renders when a folder or dependent asset changed.
 `tests/dom/github-surface-retention-session.js`, and
 `tests/dom/diff-suspend-resume-session.js` verify the store, diff lifecycle, and shell
 integration browserlessly.
-See [Unified Surface Retention](../../arch-performance.md#unified-surface-retention) for
-how retention fits into the end-to-end performance architecture and testing loop.
+See [Caching and Prefetching Architecture](../../arch-caching.md) for how retained
+surfaces, client keeps, and prefetch schemes compose with server and disk tiers, and
+[Unified Surface Retention](../../arch-performance.md#unified-surface-retention) for how
+retention fits into the end-to-end performance architecture and testing loop.
 
 ### Composition and Disposal
 

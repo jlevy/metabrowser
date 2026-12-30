@@ -48,7 +48,9 @@ import cost. `tests/test_objects_common.py` pins every contract and boundary che
 
 `static/plugin-sdk-views.js` instantiates one `MetabrowserObjectStore` singleton at
 `window.metabrowser.objects` (on demand inside the `sdk-views` bundle, adding zero bytes
-to the eager startup path).
+to the eager startup path; see
+[Caching and Prefetching Architecture](../../arch-caching.md) for how it fits into Tier
+1 browser caching and invalidation).
 `tests/dom/object-store-session.js` (`cli-ui-object-store.tryscript.md`,
 `tests/test_object_store_session.py`) pins every invariant:
 

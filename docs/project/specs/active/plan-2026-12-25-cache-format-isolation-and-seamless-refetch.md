@@ -1446,7 +1446,7 @@ Each states what the plan takes until it is reviewed, then the alternative.
   admission,
   [Clearing the Cache](../../architecture/arch-plugin-github.md#clearing-the-cache), and
   what is drawn from disk.
-- [Repository Cache](../../architecture/arch-repository-cache.md): the layout, the
+- [Repository Cache](../../architecture/arch-repository-stores.md): the layout, the
   locks, and the cache-use lease.
 - [Parity Registry](../../architecture/arch-parity-registry.md): where a store’s birth
   and its transcript are registered, and the route field of Phase 4 is to be.

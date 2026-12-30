@@ -29,6 +29,7 @@ deeper reference rather than duplicating policy text.
 
 | Document | Scope |
 | --- | --- |
+| [Caching and Prefetching Architecture](arch-caching.md) | Five-tier caching map, top-down and intent-driven prefetching, concurrency contracts, unified invalidation, and cache invariants |
 | [Web Performance Framework](arch-web-performance.md) | Navigation-time recorder (`perf.js`), evidence contract, `performance-budgets.toml` policy, and the performance loops |
 | [Rendering Large Content](arch-large-content-rendering.md) | Browser cost shapes, the rendering strategy ladder, chunked loading policy, and the limits table |
 | [Engine Performance Model](arch-engine-performance-model.md) | Engine-independent per-entry rule for inventory providers |
@@ -185,35 +186,27 @@ Every retained renderer follows a two-phase lifecycle contract:
 ### Zero-Delay Prefetch and Warm-Up Strategy
 
 Post-load navigation feels instant when warm-up prepares likely next destinations
-without competing against first paint:
+without competing against first paint.
+[Top-Down and On-Demand Prefetching Schemes](arch-caching.md#top-down-and-on-demand-prefetching-schemes)
+maps every trigger (`T0`–`T5`), module, and concurrency rule; from a performance
+standpoint, three constraints govern every warm-up path:
 
-- **Post-paint idle warm-up:** After `metabrowser:first-view-settled`, the shell
-  schedules low-priority warm-up through `metabrowser.whenIdle` (for example, warming
-  Commits metadata and diff assets after the initial Files paint, or warming a pull
-  request’s initial comparison and Guided Review step 1).
-- **Pointer intent:** Hovering a tree row or link triggers intent-delayed prefetch after
-  `FILE_PREFETCH_HOVER_DELAY_MS` (`static/app.js`), warming both `/api/file` and
-  rendered Markdown payloads; `pointerdown` initiates immediate preparation ahead of
-  `click` release.
-- **Single-flight client coalescing:** In-flight maps per route join a user click onto
-  an already-running hover or idle prefetch rather than issuing a duplicate request, and
-  cancel or ignore superseded prefetches when selection moves elsewhere.
-- **Cache-key alignment invariant:** Every prefetch and its corresponding user-click
-  read MUST construct the exact same cache key—matching canonical path, query
-  parameters, envelope ETag, trust mode, and source pin—so a click never misses a warm
-  cache or re-uploads unchanged content (such as Markdown source).
-  Any mismatch surfaces immediately as `MISSED_PREFETCH` in `click-audit.mjs` or
-  duplicate subject-matching requests in `transitions.mjs`.
+- **Post-paint scheduling:** Background warm-up runs only after
+  `metabrowser:first-view-settled` through `metabrowser.whenIdle` while the tab is
+  visible, and yields immediately on user navigation or `pointerdown`.
+- **Single-flight click-join:** Hover (`FILE_PREFETCH_HOVER_DELAY_MS` in
+  `static/app.js`, `GIT_HOVER_DEBOUNCE_MS` in `settings.py`), `pointerdown`, and idle
+  prefetches coalesce into ref-counted in-flight maps so a real click joins active work
+  instead of issuing a duplicate request.
+- **Cache-key alignment invariant:** Every prefetch and its click read MUST construct
+  the exact same cache key (path, query parameters, ETag, trust mode, and source pin);
+  any drift fails immediately as `MISSED_PREFETCH` in `click-audit.mjs` or duplicate
+  subject-matching requests in `transitions.mjs`.
 
-**Active Phase 3 work (Top-Down Tiered Warm-Up Coordinator):** Rather than letting
-individual panels race on independent timers, Phase 3 consolidates repo-open and
-page-local prefetching behind one explicit, prioritized, preemptible warm-up ladder
-(`T0` active first paint and parallel `asset-loader.js` bundles → `T1` shell modals,
-`mb.objects.prefetchList()`, and top main-nav lists → `T2` visible root files, aligned
-Folder view tabs, top visible PRs/Stacks/Issues, and `/api/counterpart` server and
-client caching → `T3` active PR and Stack sibling sub-tabs including `pull-commits` →
-`T4` pointer hover and `pointerdown` preemption joining single-flight maps → `T5`
-`/api/events` push notifications retiring background polling loops), tracked in
+Active Phase 3 work—consolidating repo-open and page-local warm-up behind
+`warmup-scheduler.js` (`T0`–`T5`), adding `/api/counterpart` server and client caching,
+upgrading `pull_prefetch.py` to points-based tiered concurrency, and pushing GitHub
+refresh updates over `/api/events`—is tracked in
 [Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 ### Large-Page Rendering and Smooth Scrolling
@@ -323,35 +316,24 @@ minimal:
 
 `src/metabrowser/http_caching.py` (`build_scoped_etag`) is the single authority for HTTP
 validators, enforced by
-`tests/test_http_caching.py::test_no_module_builds_its_own_validator`
-([Validators and Caching](project/architecture/arch-server-and-content.md#validators-and-caching)).
-Every ETag folds in `BUILD_TAG` and the served root scope, paired with
-`Cache-Control: no-cache` for authoritative revalidation or `immutable` for stamped and
-content-addressed assets.
+`tests/test_http_caching.py::test_no_module_builds_its_own_validator`, folding
+`BUILD_TAG` and the served root or store scope into every ETag.
+[Caching and Prefetching Architecture](arch-caching.md#the-five-caching-tiers) owns the
+full five-tier cache inventory, bounds constants, and invalidation rules.
+On the backend performance path, three properties carry the load:
 
-- **Pre-decompression `If-None-Match` and Git-pin `304`:** `_api_file_impl` checks
-  `If-None-Match` before decompressing `.gz` artifacts, and Git revision content routes
-  short-circuit matching validators to `304 Not Modified` without streaming objects from
-  `git cat-file`.
-- **Bounded server memory caches (all cleared on root switch via
-  `register_root_callback`):**
-  - `_KPRESS_RENDER_CACHE` and `_KPRESS_POST_RENDER_CACHE` (`server.py`): completed
-    Markdown renders with ETag and `304` support.
-  - `_NODES_PARSE_CACHE` (`builtin_plugins/structured/nodes_route.py`): parsed JSON and
-    YAML trees for `structured?projection=nodes` and `/parsed` with ETag and `304`.
-  - `COMMIT_DETAIL_ANSWERS` and `COMMIT_MARKDOWN_ANSWERS` (`git/routes.py`): bounded
-    `GitAnswerMemo` caches for commit detail and rendered commit messages.
-  - `ComparisonCache` (`builtin_plugins/diff/sidekick.py` and `comparison_cache.py`):
-    bounded manifests and diff bodies for both mirrors and local folders, validated
-    against Git config and `.gitattributes` and served uncompressed on loopback.
-  - `MtimeCache` (`projections.py`): per-file projection memoization checked against
-    modification fingerprints on every read.
-- **Persistent SQLite WAL and sharded blobs:** GitHub repository metadata lives in a
-  format-isolated SQLite WAL catalog (`catalog.sqlite3`) opened exclusively through
-  `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`) for sub-millisecond indexed and FTS5
-  queries, while large detail payloads stay out of SQLite B-tree pages in Model 3
-  content-addressed sharded JSON files (`ProviderBlobStore` in
-  `cache/provider_blobs.py`)
+- **Short-circuit `304` revalidation:** `_api_file_impl` checks `If-None-Match` before
+  decompressing `.gz` artifacts, and Git revision content routes short-circuit matching
+  validators without streaming objects from `git cat-file`.
+- **Bounded root-isolated RAM caches:** Hot Markdown renders, structured node trees, Git
+  route and commit memos, store and local-folder comparisons (`ComparisonCache`),
+  per-file `MtimeCache` projections, and GitHub catalog overlays serve repeated reads
+  from memory and clear on root switch via `register_root_callback`.
+- **SQLite WAL and sharded Tier 2 blobs:** GitHub metadata lives in format-isolated
+  `catalog.sqlite3` opened exclusively through `LOCAL_SQLITE_POOL`
+  (`cache/local_sqlite.py`) for sub-millisecond indexed and FTS5 queries, while large
+  payloads stay out of SQLite B-tree pages in Model 3 `ProviderBlobStore` files
+  (`cache/provider_blobs.py`)
   ([Storage and Data Flow](project/architecture/arch-storage-and-data-flow.md#storage-taxonomy-and-non-overlap)).
 
 ### Single-Flight Coalescing and Stale-While-Revalidate

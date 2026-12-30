@@ -51,8 +51,8 @@ status.
   end-to-end map of the configuration, state, and cache roots, file formats, SQLite
   schemas, entity relationships, async refresh flows, locking layers, and rebuildability
   contracts
-- [Repository cache](architecture/arch-repository-cache.md): layout, identity, record
-  contracts, locks, and the sweep
+- [Repository stores and cache layout](architecture/arch-repository-stores.md): layout,
+  identity, record contracts, locks, and the sweep
 - [Mirror acquisition and refresh](architecture/arch-mirror-acquisition-and-refresh.md):
   transports, credentials, the lending checkout, and refresh cadence
 - [Plugin system](architecture/arch-plugin-system.md): manifests, discovery,
