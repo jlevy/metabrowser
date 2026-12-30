@@ -513,7 +513,7 @@ async function repositoryLinkReadiness() {
   const first = slow.ask();
   const second = slow.ask();
   await turn();
-  slow.answer();
+  slow.answer([], ["repository-links.js"]);
   await turn();
   const beforeDeadline = {
     states: [first.state, second.state],
@@ -530,8 +530,6 @@ async function repositoryLinkReadiness() {
 
   const retry = await readyPage(repository);
   const broken = retry.ask();
-  await turn();
-  retry.answer();
   await turn();
   retry.answer(["repository-links.js"]);
   await turn();

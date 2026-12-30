@@ -144,3 +144,10 @@ def test_wave_batched_parallel_script_loading_respects_requires_boundaries() -> 
     assert payload["mixedWave0HalfSettled"] == ["core.js", "helper.js"]
     assert payload["mixedWave1WhileHeld"] == ["core.js", "helper.js", "p1.js", "p2.js"]
     assert payload["mixedLoaded"] is True
+
+    # A failing script in a parallel wave waits for siblings to settle (Promise.allSettled)
+    # before rejecting and clearing `loading`, and a retry only re-appends the failed script.
+    assert payload["waveFailureSettledWhileSiblingPending"] is False
+    assert payload["waveFailureErrorAfterSiblingSettled"] == "Failed to load asset: first.js"
+    assert payload["waveFailureRetryAppends"] == ["first.js"]
+    assert payload["waveFailureRetryLoaded"] is True

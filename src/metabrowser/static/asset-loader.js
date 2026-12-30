@@ -194,7 +194,12 @@
             if (requires && !globals[requires]) {
               return undefined;
             }
-            return Promise.all(wave.map((entry) => ensureScript(entry))).then(() => undefined);
+            return Promise.allSettled(wave.map((entry) => ensureScript(entry))).then((results) => {
+              const failed = results.find((result) => result.status === "rejected");
+              if (failed) {
+                throw failed.reason;
+              }
+            });
           }),
         /** @type {Promise<void>} */ (Promise.resolve()),
       )

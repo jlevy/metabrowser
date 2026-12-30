@@ -328,7 +328,7 @@ class _OriginRef:
     default: bool = False
 
 
-type _CacheKey = tuple[str, str, str, str, str]
+type _CacheKey = tuple[str, str, str, str, str, TreeRoute | None]
 
 # Working-tree negative answers whose state can change via ``git add`` or file creation
 # without moving ``HEAD`` or ``refs/``. Never cached when serving the live working tree.
@@ -419,6 +419,7 @@ async def page_counterpart(
     answer, such as a timeout.
     """
 
+    generation = _cache_generation
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
     parsed = _parse(page, pin, tree=tree)
@@ -437,7 +438,7 @@ async def page_counterpart(
         return _none(page, "no_repository")
     host, clone_url = hosted
     origin_refs_stamp = None if git_executable() is None else await ref_state(repository.location)
-    if origin_refs_stamp is None:
+    if origin_refs_stamp is None or generation != _cache_generation:
         return await _resolve_counterpart(page, view, parsed, repository, host, clone_url)
 
     root_id = repository.location.identity
@@ -446,7 +447,7 @@ async def page_counterpart(
         if repository.pin is not None
         else repository.context["revision"]
     )
-    cache_key: _CacheKey = (root_id, head_oid, origin_refs_stamp, page, view)
+    cache_key: _CacheKey = (root_id, head_oid, origin_refs_stamp, page, view, tree)
     cached = _COUNTERPART_CACHE.get(cache_key)
     if cached is not None:
         _COUNTERPART_CACHE.move_to_end(cache_key)
@@ -459,7 +460,6 @@ async def page_counterpart(
     loop = asyncio.get_running_loop()
     task = _COUNTERPART_INFLIGHT.get(cache_key)
     if task is None or task.done() or task.get_loop() is not loop:
-        generation = _cache_generation
 
         async def _compute() -> CounterpartAnswer:
             answer = await _resolve_counterpart(page, view, parsed, repository, host, clone_url)

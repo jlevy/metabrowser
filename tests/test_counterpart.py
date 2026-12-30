@@ -610,6 +610,7 @@ def test_counterpart_server_cache_invalidation_and_mutable_worktree_bypass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser import counterpart as counterpart_mod
+    from metabrowser.git.process import run_git_at as real_run_git_at
 
     admit_installed_git(monkeypatch)
     checkout = build_checkout(tmp_path.resolve())
@@ -617,7 +618,6 @@ def test_counterpart_server_cache_invalidation_and_mutable_worktree_bypass(
     server._set_root_dir(checkout)
 
     git_calls = 0
-    real_run_git_at = counterpart_mod.run_git_at
 
     async def counting_run_git_at(*args: object, **kwargs: object) -> bytes:
         nonlocal git_calls
@@ -723,5 +723,47 @@ def test_counterpart_single_flight_coalesces_and_shields_from_caller_cancellatio
         assert answer["counterpart"]["url"] == f"{CANONICAL}/blob/topic/README.md"
         assert resolve_calls == 1
         assert len(counterpart_mod._COUNTERPART_INFLIGHT) == 0
+
+    asyncio.run(exercise())
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+def test_counterpart_cache_keys_on_tree_and_guards_pre_await_root_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser import counterpart as counterpart_mod
+    from metabrowser.view_routes import TreeRoute, TreeSource
+
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    server._set_root_dir(checkout)
+
+    async def exercise() -> None:
+        # 1. Explicit TreeRoute arguments must produce distinct cache keys even for identical page strings.
+        tree_a = TreeRoute(source=TreeSource(kind="worktree"), path=(b"README.md",))
+        tree_b = TreeRoute(source=TreeSource(kind="worktree"), path=(b"docs", b"guide.md"))
+        ans_a = await counterpart_mod.page_counterpart("/view/alias", None, tree=tree_a)
+        ans_b = await counterpart_mod.page_counterpart("/view/alias", None, tree=tree_b)
+        assert ans_a["counterpart"] is not None
+        assert ans_a["counterpart"]["url"].endswith("/README.md")
+        assert ans_b["counterpart"] is None or not ans_b["counterpart"]["url"].endswith(
+            "/README.md"
+        )
+
+        # 2. A root swap during `await _served_repository(...)` must NOT write stale entries into the cache.
+        counterpart_mod.clear_counterpart_cache()
+        real_served = counterpart_mod._served_repository
+
+        async def swapped_served(*args: object, **kwargs: object) -> object:
+            repo = await real_served(*args, **kwargs)  # type: ignore[arg-type]
+            counterpart_mod.clear_counterpart_cache()
+            return repo
+
+        monkeypatch.setattr(counterpart_mod, "_served_repository", swapped_served)
+        ans_swapped = await counterpart_mod.page_counterpart("/view/README.md", None)
+        assert ans_swapped["counterpart"] is not None
+        assert len(counterpart_mod._COUNTERPART_CACHE) == 0
 
     asyncio.run(exercise())

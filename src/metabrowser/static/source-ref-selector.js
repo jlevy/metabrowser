@@ -2642,10 +2642,12 @@
   }
 
   /** @typedef {"branch" | "tag"} CachedRefKind */
-  /** @type {Map<CachedRefKind, { refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string }>} */
+  /** @typedef {{ promise: Promise<MetabrowserSourceRefListing | null>, controller: AbortController | null, waiters: number, generation: number }} InflightRefsEntry */
+  /** @type {Map<CachedRefKind, { refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string, generation: number }>} */
   const cachedRefsByKind = new Map();
-  /** @type {Map<CachedRefKind, Promise<MetabrowserSourceRefListing | null>>} */
+  /** @type {Map<CachedRefKind, InflightRefsEntry>} */
   const inflightRefsByKind = new Map();
+  let refsCacheGeneration = 0;
 
   /** @returns {string} */
   function currentRefsRevision() {
@@ -2655,7 +2657,11 @@
   }
 
   function invalidateCachedRefs() {
+    refsCacheGeneration += 1;
     cachedRefsByKind.clear();
+    for (const entry of inflightRefsByKind.values()) {
+      entry.controller?.abort();
+    }
     inflightRefsByKind.clear();
   }
 
@@ -2663,18 +2669,29 @@
    * @param {string} kind
    * @param {MetabrowserSourceRefListing} body
    * @param {string} [revision]
+   * @param {number} [generation]
    */
-  function storeCachedRefs(kind, body, revision = currentRefsRevision()) {
+  function storeCachedRefs(
+    kind,
+    body,
+    revision = currentRefsRevision(),
+    generation = refsCacheGeneration,
+  ) {
     if ((kind !== "branch" && kind !== "tag") || !isListing(body)) {
       return;
     }
-    if (revision !== currentRefsRevision()) {
+    // Never cache a partial listing whose pull-request enrichment is still refreshing.
+    if (body.pull_requests?.refreshing === true) {
+      return;
+    }
+    if (generation !== refsCacheGeneration || revision !== currentRefsRevision()) {
       return;
     }
     cachedRefsByKind.set(kind, {
       refs: Array.isArray(body.refs) ? body.refs : [],
       body,
       revision,
+      generation,
     });
   }
 
@@ -2683,20 +2700,83 @@
    * or `null` on miss/staleness.
    *
    * @param {string} kind
-   * @returns {{ refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string } | null}
+   * @returns {{ refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string, generation: number } | null}
    */
   function readCachedRefs(kind) {
     if (kind !== "branch" && kind !== "tag") {
       return null;
     }
     const entry = cachedRefsByKind.get(kind);
-    if (!entry || entry.revision !== currentRefsRevision()) {
+    if (
+      !entry ||
+      entry.generation !== refsCacheGeneration ||
+      entry.revision !== currentRefsRevision()
+    ) {
       if (entry) {
         cachedRefsByKind.delete(kind);
       }
       return null;
     }
     return entry;
+  }
+
+  /**
+   * Wait for *entry* while observing an optional caller *signal* with reference-counted
+   * cancellation so aborting one caller never aborts or poisons a concurrent caller.
+   *
+   * @param {InflightRefsEntry} entry
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<MetabrowserSourceRefListing | null>}
+   */
+  function awaitInflightRefs(entry, signal) {
+    if (signal?.aborted) {
+      return Promise.resolve(null);
+    }
+    entry.waiters += 1;
+    let released = false;
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0) {
+        entry.controller?.abort();
+      }
+    };
+    if (!signal) {
+      return entry.promise.finally(() => {
+        if (!released) {
+          released = true;
+          entry.waiters = Math.max(0, entry.waiters - 1);
+        }
+      });
+    }
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        release();
+        resolve(null);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      entry.promise.then(
+        (result) => {
+          signal.removeEventListener("abort", onAbort);
+          if (!released) {
+            released = true;
+            entry.waiters = Math.max(0, entry.waiters - 1);
+          }
+          resolve(result);
+        },
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          if (!released) {
+            released = true;
+            entry.waiters = Math.max(0, entry.waiters - 1);
+          }
+          resolve(null);
+        },
+      );
+    });
   }
 
   /**
@@ -2708,7 +2788,6 @@
    * @returns {Promise<void>}
    */
   async function prefetchRefs(kinds = ["branch", "tag"], signal) {
-    const rev = currentRefsRevision();
     for (const kind of kinds) {
       if (signal?.aborted) {
         return;
@@ -2719,10 +2798,23 @@
       if (readCachedRefs(kind)) {
         continue;
       }
-      let pending = inflightRefsByKind.get(kind);
-      if (!pending) {
+      const rev = currentRefsRevision();
+      const gen = refsCacheGeneration;
+      let entry = inflightRefsByKind.get(kind);
+      if (!entry || entry.generation !== gen) {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
         const params = new URLSearchParams({ kind });
-        pending = fetch(`${REFS_ROUTE}?${params}`, { signal })
+        /** @type {InflightRefsEntry} */
+        const created = {
+          promise: Promise.resolve(null),
+          controller,
+          waiters: 0,
+          generation: gen,
+        };
+        created.promise = fetch(
+          `${REFS_ROUTE}?${params}`,
+          controller ? { signal: controller.signal } : undefined,
+        )
           .then(async (response) => {
             if (!response.ok) {
               return null;
@@ -2731,18 +2823,19 @@
             if (!isListing(body)) {
               return null;
             }
-            storeCachedRefs(kind, body, rev);
+            storeCachedRefs(kind, body, rev, gen);
             return body;
           })
           .catch(() => null)
           .finally(() => {
-            if (inflightRefsByKind.get(kind) === pending) {
+            if (inflightRefsByKind.get(kind) === created) {
               inflightRefsByKind.delete(kind);
             }
           });
-        inflightRefsByKind.set(kind, pending);
+        inflightRefsByKind.set(kind, created);
+        entry = created;
       }
-      await pending;
+      await awaitInflightRefs(entry, signal);
     }
   }
 
@@ -2764,12 +2857,16 @@
     let observedHeadAt = 0;
     /** @type {string | null} */
     let viewTip = null;
+    /** @type {(() => void) | null} */
+    let cancelRefsWarmup = null;
     const freshness = document.getElementById("source-freshness");
     selector = createSelector(
       {
         request(method, route, body, signal) {
           /** @param {AbortSignal | undefined} requestSignal */
           const send = async (requestSignal) => {
+            const reqRev = currentRefsRevision();
+            const reqGen = refsCacheGeneration;
             const response = await fetch(route, {
               method,
               signal: requestSignal,
@@ -2795,7 +2892,7 @@
               const queryParams = new URLSearchParams(route.slice(REFS_ROUTE.length + 1));
               const reqKind = queryParams.get("kind");
               if (!queryParams.has("q") && (reqKind === "branch" || reqKind === "tag")) {
-                storeCachedRefs(reqKind, parsed);
+                storeCachedRefs(reqKind, parsed, reqRev, reqGen);
               }
             }
             return { status: response.status, etag: null, body: parsed };
@@ -2820,6 +2917,10 @@
         schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
         cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
         render(model) {
+          if (model.open && cancelRefsWarmup) {
+            cancelRefsWarmup();
+            cancelRefsWarmup = null;
+          }
           viewTip = model.viewTip;
           paint(parts, model);
         },
@@ -3082,19 +3183,23 @@
       },
       { signal },
     );
-    /** @type {(() => void) | null} */
-    let cancelRefsWarmup = null;
     const mbSdk = /** @type {any} */ (window.metabrowser);
+    const runRefsWarmup = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (parts.disposed || !parts.panel.hidden) {
+        return;
+      }
+      return prefetchRefs(["branch", "tag"], warmSignal);
+    };
     if (typeof mbSdk?.warmup?.registerWarmup === "function") {
       cancelRefsWarmup = mbSdk.warmup.registerWarmup(
         "T1",
         "chrome:source-refs",
         (/** @type {{ signal: AbortSignal }} */ { signal: warmSignal }) =>
-          prefetchRefs(["branch", "tag"], warmSignal),
+          runRefsWarmup(warmSignal),
         { priority: 5 },
       );
     } else if (typeof mbSdk?.whenIdle === "function") {
-      cancelRefsWarmup = mbSdk.whenIdle(() => void prefetchRefs(["branch", "tag"]), {
+      cancelRefsWarmup = mbSdk.whenIdle(() => void runRefsWarmup(undefined), {
         timeout: 2000,
       });
     }

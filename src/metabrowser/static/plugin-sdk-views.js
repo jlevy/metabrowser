@@ -3898,12 +3898,15 @@
   const counterpartAsked = new WeakMap();
   /**
    * The pages answered or asked for lately, most recent last: the last answer, the
-   * revision + invalidation generation it was answered at, and the request in flight.
+   * server reason (so mutable negative answers like `untracked` or `not_on_origin`
+   * revalidate on the next mount instead of staying stale), the revision + invalidation
+   * generation it was answered at, and the request in flight.
    * Within one revision, a cached answer serves subsequent slots with zero fetches; when
    * the revision changes or `invalidateCounterpartCache()` fires, the stale answer is
    * drawn synchronously while a fresh request revalidates it.
    * @type {Map<string, {
    *   answer?: MetabrowserCounterpart | null,
+   *   reason?: string | null,
    *   revision?: string,
    *   generation?: number,
    *   asking?: Promise<MetabrowserCounterpart | null>,
@@ -3911,6 +3914,13 @@
    * }>}
    */
   const counterpartPages = new Map();
+  /**
+   * Negative reasons that remain immutable for the lifetime of a revision/session.
+   * Mutable working-tree / origin-reachability negatives (`uncommitted`, `untracked`,
+   * `ignored`, `missing`, `not_on_origin`) must revalidate rather than being served fresh
+   * from cache so `git add` / `git commit` / `git push` immediately surfaces View on GitHub.
+   */
+  const IMMUTABLE_NEGATIVE_COUNTERPART_REASONS = new Set(["no_repository", "not_a_page"]);
   /**
    * How many pages `counterpartPages` keeps: more than a session goes back to. An entry is
    * the address and the answer's three strings. In Node 24 on 2026-11-18, 64 entries of
@@ -3942,6 +3952,9 @@
   }
 
   global.addEventListener?.("metabrowser:pin-changed", () => {
+    invalidateCounterpartCache();
+  });
+  global.addEventListener?.("metabrowser:file-cache-cleared", () => {
     invalidateCounterpartCache();
   });
 
@@ -3984,6 +3997,12 @@
     if (!kept || kept.answer === undefined) {
       return false;
     }
+    if (
+      kept.answer === null &&
+      (typeof kept.reason !== "string" || !IMMUTABLE_NEGATIVE_COUNTERPART_REASONS.has(kept.reason))
+    ) {
+      return false;
+    }
     if (kept.revision !== revision || kept.generation !== generation) {
       return false;
     }
@@ -4013,7 +4032,7 @@
     const flightKey = `${revision}\0${generation}`;
     if (kept.asking === undefined || kept.askingKey !== flightKey) {
       const asking = (async () => {
-        /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
+        /** @type {{counterpart?: MetabrowserCounterpart | null, reason?: string | null} | null} */
         let answer = null;
         let ok = false;
         try {
@@ -4030,11 +4049,17 @@
         const counterpart = answer?.counterpart ?? null;
         const resolved =
           counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
-        return { ok, resolved };
+        const reason = typeof answer?.reason === "string" ? answer.reason : null;
+        return { ok, resolved, reason };
       })();
-      const resultPromise = asking.then(({ ok, resolved }) => {
-        if (ok && generation === counterpartCacheGeneration) {
+      const resultPromise = asking.then(({ ok, resolved, reason }) => {
+        if (
+          ok &&
+          generation === counterpartCacheGeneration &&
+          revision === currentCounterpartRevision()
+        ) {
           kept.answer = resolved;
+          kept.reason = reason;
           kept.revision = revision;
           kept.generation = generation;
         }
@@ -13604,6 +13629,9 @@
   async function loadKpressAssets(manifest) {
     _validateKpressAssetManifest(manifest);
     const entryPoints = manifest.assets.filter((asset) => asset?.entry_point === true);
+    // Install the import map before launching any async loads so a synchronous throw
+    // never leaves orphaned stylesheet or script promises with unhandled rejections.
+    _installKpressImportMap(manifest.import_map);
     /** @type {Promise<void>[]} */
     const styleLoads = [];
     for (const asset of entryPoints) {
@@ -13616,7 +13644,6 @@
       }
       styleLoads.push(_loadStylesheet(url));
     }
-    _installKpressImportMap(manifest.import_map);
     /** @type {Promise<void>[]} */
     const scriptLoads = [];
     for (const asset of entryPoints) {

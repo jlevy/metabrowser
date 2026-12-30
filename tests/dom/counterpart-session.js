@@ -636,7 +636,9 @@ async function mountSteps() {
     asked: [...asked],
     slot: afterInvalidate.querySelector(".counterpart-open").getAttribute("href"),
   });
-  // Explicit revalidate on a cached null working-tree /view/ path fetches even at same revision.
+  // Mutable negative null counterparts (`untracked`, `not_on_origin`, etc.) must NOT be
+  // cached as fresh: a new slot at the same revision revalidates without `{ revalidate: true }`
+  // so `git add` / `git push` immediately surfaces View on GitHub.
   answers.set("/view/notes.txt", { status: 200, body: { counterpart: null, reason: "untracked" } });
   const nullSlot = document.createElement("span");
   nullSlot.className = "view-header-end";
@@ -650,13 +652,16 @@ async function mountSteps() {
       "https://github.com/octo/demo/blob/fedcba9876543210fedcba9876543210fedcba98/notes.txt",
     ),
   );
+  const notesNextSlot = document.createElement("span");
+  notesNextSlot.className = "view-header-end";
+  document.body.append(notesNextSlot);
   asked.length = 0;
-  await mb.mountCounterpart(nullSlot, "/view/notes.txt", { revalidate: true });
+  await mb.mountCounterpart(notesNextSlot, "/view/notes.txt");
   told.push({
     step: "revalidating a cached null working-tree view path",
     initialAsked: notesFirstAsked,
     asked: [...asked],
-    slot: nullSlot.querySelector(".counterpart-open").getAttribute("href"),
+    slot: notesNextSlot.querySelector(".counterpart-open").getAttribute("href"),
   });
   answers.set(
     "/view/docs/",

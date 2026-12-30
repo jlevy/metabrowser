@@ -451,6 +451,41 @@ async function main() {
     held.get("p2.js")();
     await mixedDone;
     results.mixedLoaded = sandbox.MetabrowserAssets.assetLoaded("mixed");
+
+    // A failing script in a parallel wave must wait for its siblings to settle
+    // (Promise.allSettled) before rejecting and clearing `loading`, so an immediate
+    // retry never appends the failed script out of order while a sibling is still pending.
+    appended.length = 0;
+    held.clear();
+    const waveFailSandbox = makeSandbox(
+      {
+        pair: [{ src: "first.js" }, { src: "second.js" }],
+      },
+      {
+        hold: ["second.js"],
+        failCounts: { "first.js": 1 },
+      },
+    );
+    let pairSettled = false;
+    let pairError = null;
+    const pairPromise = waveFailSandbox.MetabrowserAssets.ensureAsset("pair").then(
+      () => {
+        pairSettled = true;
+      },
+      (err) => {
+        pairSettled = true;
+        pairError = err.message;
+      },
+    );
+    await flush();
+    results.waveFailureSettledWhileSiblingPending = pairSettled;
+    held.get("second.js")();
+    await pairPromise;
+    results.waveFailureErrorAfterSiblingSettled = pairError;
+    appended.length = 0;
+    await waveFailSandbox.MetabrowserAssets.ensureAsset("pair");
+    results.waveFailureRetryAppends = appended.slice();
+    results.waveFailureRetryLoaded = waveFailSandbox.MetabrowserAssets.assetLoaded("pair");
   }
 
   process.stdout.write(`${JSON.stringify(results)}\n`);

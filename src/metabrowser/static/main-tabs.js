@@ -932,18 +932,16 @@
     );
     registerWarmup(
       "T1",
-      "chrome:settings-menu",
-      () => assets.ensureAsset("settings-menu").catch(() => {}),
-      { priority: 25 },
-    );
-    registerWarmup(
-      "T1",
       "chrome:inert-and-links",
-      () =>
-        Promise.all([
-          assets.ensureAsset("inert-html").catch(() => {}),
-          assets.ensureAsset("repository-links").catch(() => {}),
-        ]),
+      () => {
+        /** @type {Promise<unknown>[]} */
+        const loads = [assets.ensureAsset("inert-html").catch(() => {})];
+        // A plain folder with no GitHub repository identity must never fetch repository-links.
+        if (window.METABROWSER_REPOSITORY_CONTEXT) {
+          loads.push(assets.ensureAsset("repository-links").catch(() => {}));
+        }
+        return Promise.all(loads);
+      },
       { priority: 20 },
     );
     if (opts.isPullRoute) {
@@ -966,12 +964,14 @@
    *
    * @param {{
    *   currentPath: () => string | null,
+   *   cacheGeneration?: () => number,
+   *   currentPin?: () => string,
    *   isActive: (path: string) => boolean,
    *   isCached: (path: string) => boolean,
    *   hasCleanRetained: (path: string) => boolean,
    *   shouldPrefetch: (item: HTMLElement) => boolean,
    *   extOf: (item: HTMLElement, path: string) => string,
-   *   cacheFile: (path: string, data: unknown, etag: string | null) => void,
+   *   cacheFile: (path: string, data: unknown, etag: string | null, gen: number, pin: string) => void,
    * }} opts
    */
   function scheduleTopRootFilesWarmup(opts) {
@@ -1001,6 +1001,12 @@
         if (!filesPanel || signal.aborted) {
           return;
         }
+        const startGen = opts.cacheGeneration?.() ?? 0;
+        const startPin = opts.currentPin?.() ?? "";
+        const isStillValid = () =>
+          !signal.aborted &&
+          (opts.cacheGeneration?.() ?? 0) === startGen &&
+          (opts.currentPin?.() ?? "") === startPin;
         const rows = /** @type {NodeListOf<HTMLElement>} */ (
           filesPanel.querySelectorAll(".tree-item.tree-file")
         );
@@ -1028,7 +1034,7 @@
           }
         }
         for (const kind of kindsToWarm) {
-          if (signal.aborted) {
+          if (!isStillValid()) {
             return;
           }
           try {
@@ -1038,7 +1044,7 @@
           }
         }
         for (const item of candidates) {
-          if (signal.aborted) {
+          if (!isStillValid()) {
             return;
           }
           const path = item.dataset.path;
@@ -1052,22 +1058,22 @@
           }
           try {
             const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { signal });
-            if (!resp.ok || signal.aborted) {
+            if (!resp.ok || !isStillValid()) {
               continue;
             }
             const etag = resp.headers?.get("etag") ?? null;
             const data = await resp.json();
-            if (signal.aborted || !data) {
+            if (!isStillValid() || !data) {
               continue;
             }
-            opts.cacheFile(path, data, etag);
-            if (data.kind === "markdown" && !signal.aborted) {
+            opts.cacheFile(path, data, etag, startGen, startPin);
+            if (data.kind === "markdown" && isStillValid()) {
               await warmMarkdown(path, data, signal);
             }
-            if (window.METABROWSER_REPOSITORY_CONTEXT && !signal.aborted) {
+            if (window.METABROWSER_REPOSITORY_CONTEXT && isStillValid()) {
               const hrefForPath = window.MetabrowserNavigationRoute?.href?.({ path });
               if (hrefForPath) {
-                void window.metabrowser?.prefetchCounterpart?.(hrefForPath);
+                await window.metabrowser?.prefetchCounterpart?.(hrefForPath)?.catch?.(() => {});
               }
             }
           } catch {
@@ -1081,6 +1087,584 @@
     );
   }
 
+  /**
+   * Build the pending-tally diagnostic payload (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {any} context
+   * @param {any} state
+   */
+  function collectPendingTallyDiagnostic(context, state) {
+    const collect = /** @type {any} */ (window).__metabrowserCollectPendingTallyDiagnostic;
+    if (typeof collect !== "function") {
+      return {
+        diagnostic_id: state.diagnosticId,
+        kind: "pending-folder-tallies",
+        elapsed_ms: context.elapsedMs,
+      };
+    }
+    return collect(context, state);
+  }
+
+  /**
+   * Wire pointerdown file-row pre-warming on `#tree-pane` after `shell-tools` loads
+   * (0 eager startup bytes).
+   *
+   * @param {HTMLElement | null} treePane
+   * @param {{
+   *   eventTargetElement: (e: Event) => Element | null,
+   *   currentPath: () => string | null,
+   *   isActive: (path: string) => boolean,
+   *   clearHoverTimer: () => void,
+   *   hasCleanRetained: (path: string) => boolean,
+   *   getCached: (path: string) => any,
+   *   needsRevalidate: (path: string) => boolean,
+   *   shouldPrefetch: (item: HTMLElement) => boolean,
+   *   startHoverPrefetch: (path: string) => void,
+   *   prefetchCounterpart: (path: string) => void,
+   * }} opts
+   */
+  function wireTreePointerPrefetch(treePane, opts) {
+    if (!treePane) {
+      return;
+    }
+    treePane.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (/** @type {PointerEvent} */ (e).button !== 0) {
+          return;
+        }
+        const item = /** @type {HTMLElement | null} */ (
+          opts.eventTargetElement(e)?.closest(".tree-item.tree-file")
+        );
+        const path = item?.dataset.path;
+        if (!item || !path || path === opts.currentPath() || opts.isActive(path)) {
+          return;
+        }
+        opts.clearHoverTimer();
+        /** @type {any} */ (window.metabrowser)?.warmup?.pauseForNavigation?.("file-pointerdown");
+        if (!opts.hasCleanRetained(path)) {
+          const cached = opts.getCached(path);
+          if (
+            cached
+              ? cached.kind === "markdown" && !opts.needsRevalidate(path)
+              : opts.shouldPrefetch(item)
+          ) {
+            opts.startHoverPrefetch(path);
+          }
+        }
+        opts.prefetchCounterpart(path);
+      },
+      true,
+    );
+  }
+
+  /**
+   * Open an issue from Quick Search (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {number} number
+   * @param {{
+   *   bumpIntent: () => number,
+   *   currentIntent: () => number,
+   *   snapshotClaim: () => number,
+   *   isCurrentClaim: (claim: number) => boolean,
+   *   loadIssueHost: () => Promise<any>,
+   *   remember: () => void,
+   *   revealAgain: () => void,
+   * }} opts
+   * @returns {Promise<any>}
+   */
+  async function openQuickSearchIssue(number, opts) {
+    if (window.METABROWSER_TREE_SOURCE !== undefined) {
+      window.location.assign(`/issue/${number}`);
+      return { status: "cancelled" };
+    }
+    const intent = opts.bumpIntent();
+    const claim = opts.snapshotClaim();
+    const host = await opts.loadIssueHost();
+    const routes = window.MetabrowserIssueRoute;
+    if (!routes) {
+      return { status: "cancelled" };
+    }
+    return routes.openQuickSearch(number, host, {
+      isStillCurrent: () => intent === opts.currentIntent() && opts.isCurrentClaim(claim),
+      remember: opts.remember,
+      revealAgain: opts.revealAgain,
+    });
+  }
+
+  /** @type {WeakMap<HTMLElement, { toggle: () => void }>} */
+  const mountedRootDetails = new WeakMap();
+
+  /**
+   * Mount the root-details info popover (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {{
+   *   details: HTMLElement,
+   *   trigger: HTMLElement,
+   *   icons: Record<string, string>,
+   *   hideTooltipWithin: (el: Element) => void,
+   *   externalLinkMenuItems: (url: string, opts: { onCopyResult: (result: string) => void }) => HTMLElement[],
+   * }} opts
+   * @returns {{ toggle: () => void } | null}
+   */
+  function mountRootDetails(opts) {
+    const existing = mountedRootDetails.get(opts.details);
+    if (existing) {
+      return existing;
+    }
+    const { details, trigger, icons, hideTooltipWithin, externalLinkMenuItems } = opts;
+    const panel = /** @type {HTMLElement | null} */ (document.querySelector("#root-details-panel"));
+    const status = /** @type {HTMLElement | null} */ (
+      details.querySelector(".root-details-status")
+    );
+    if (!panel || !status) {
+      return null;
+    }
+    const actions = details.querySelector(".root-details-actions");
+    const revision = details.querySelector(".git-commit-revision[data-revision]");
+    const tips = [document.getElementById("header-root-kind"), trigger].map((element) => ({
+      element,
+      text: element?.dataset.tipText,
+    }));
+    /** @param {boolean} open */
+    const setOpen = async (open) => {
+      if (open === !panel.hidden) {
+        return;
+      }
+      panel.hidden = !open;
+      trigger.ariaExpanded = String(open);
+      for (const { element, text } of tips) {
+        if (element && text) {
+          if (open) {
+            delete element.dataset.tipText;
+            hideTooltipWithin(element);
+          } else {
+            element.dataset.tipText = text;
+          }
+        }
+      }
+      const url = details.dataset.repositoryUrl;
+      if (!open) {
+        status.textContent = "";
+        return;
+      }
+      if (
+        !(url && actions && !actions.childElementCount) &&
+        !revision?.hasAttribute("data-revision")
+      ) {
+        return;
+      }
+      try {
+        await window.MetabrowserAssets?.ensureAsset("sdk-views");
+        if (panel.hidden) {
+          return;
+        }
+        const commit = revision?.getAttribute("data-revision");
+        if (revision && commit) {
+          const copy = document.createElement("button");
+          copy.className = "icon-btn icon-btn-reveal git-commit-revision-copy";
+          copy.type = "button";
+          copy.dataset.mbCopy = "text";
+          copy.dataset.mbCopyText = commit;
+          copy.dataset.mbCopyLabel = copy.dataset.tipText = "Copy revision";
+          copy.setAttribute("aria-label", "Copy revision");
+          copy.innerHTML = icons.copy ?? "";
+          window.metabrowser.ownDelegate(copy);
+          revision.append(copy);
+          revision.removeAttribute("data-revision");
+        }
+        if (!url || !actions || actions.childElementCount) {
+          return;
+        }
+        const items = externalLinkMenuItems(url, {
+          onCopyResult: (result) => {
+            status.textContent = result === "copied" ? "Link copied" : "Copy failed";
+          },
+        });
+        for (const item of items) {
+          item.removeAttribute("role");
+          item.removeAttribute("tabindex");
+          item.setAttribute("aria-describedby", "root-repository-url");
+        }
+        actions.append(...items);
+        actions.removeAttribute("hidden");
+      } catch (error) {
+        console.warn("Could not load repository link actions", error);
+        status.textContent = "Repository link actions are unavailable.";
+      }
+    };
+    const dismissal = window.metabrowser.menus?.dismissible({
+      name: "root-details-panel",
+      trigger,
+      inside: (node) => panel.contains(node),
+      isOpen: () => !panel.hidden,
+      close: () => void setOpen(false),
+    });
+    const toggle = () => {
+      void setOpen(Boolean(panel.hidden));
+      dismissal?.[panel.hidden ? "closed" : "opened"]();
+    };
+    trigger.addEventListener("click", toggle);
+    const handle = { toggle };
+    mountedRootDetails.set(details, handle);
+    return handle;
+  }
+
+  /**
+   * Check whether *path* has a clean retained surface in `MetabrowserSurfaceStore`
+   * (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {string} path
+   * @param {{
+   *   store: any,
+   *   isActive: boolean,
+   *   needsRevalidate: boolean,
+   *   hasCached: boolean,
+   *   etag: string | null,
+   * }} opts
+   */
+  function hasCleanRetainedFile(path, opts) {
+    const rt = window.MetabrowserSurfaceStore;
+    if (!rt || !path || opts.isActive || opts.needsRevalidate) {
+      return false;
+    }
+    const e = opts.store?.acquire(rt.fileSurfaceKey(path));
+    return Boolean(
+      e &&
+        !e.validator.revalidateFile &&
+        !e.validator.rerenderRequired &&
+        e.validator.sourceScope === rt.fileSurfaceScope() &&
+        e.validator.trustMode === rt.currentTrustMode() &&
+        (opts.hasCached ? e.validator.etag === opts.etag : e.kind === "folder"),
+    );
+  }
+
+  /**
+   * Whether the Files tab is already on a clean, unfiltered root home state whose
+   * retained root surface can be resumed directly (0 eager startup bytes).
+   *
+   * @param {{
+   *   filterOpenMenu: unknown,
+   *   filterDrawerOpen: boolean,
+   *   treeExpandedDirty: boolean,
+   *   filterState: any,
+   *   usesRecent: boolean,
+   *   usesGrouped: boolean,
+   *   cleanRoot: unknown,
+   * }} opts
+   */
+  function isFilesTreeCleanHome(opts) {
+    if (
+      opts.filterOpenMenu !== null ||
+      opts.filterDrawerOpen ||
+      opts.treeExpandedDirty ||
+      !opts.filterState ||
+      opts.usesRecent ||
+      opts.usesGrouped ||
+      !opts.cleanRoot
+    ) {
+      return false;
+    }
+    const current = opts.filterState.get();
+    const defaults = opts.filterState.DEFAULTS;
+    return (
+      Object.keys(defaults).every(
+        (key) => JSON.stringify(current[key]) === JSON.stringify(defaults[key]),
+      ) && document.getElementById("tab-files")?.querySelector(".tree-item") !== null
+    );
+  }
+
+  /**
+   * Select a view tab while pausing background warmups until any deferred mount settles
+   * (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {HTMLElement} bar
+   * @param {string} tabId
+   * @param {(warmup: any, pauseGen: number | undefined) => void} resumeIfCurrent
+   */
+  function selectPreviewTabWithWarmup(bar, tabId, resumeIfCurrent) {
+    const warmup = /** @type {any} */ (window.metabrowser)?.warmup;
+    const pauseGen = warmup?.pauseForNavigation?.("selectPreviewTab");
+    const host = bar?.parentElement;
+    let hasDeferredMount = false;
+    if (host) {
+      for (const content of host.querySelectorAll(":scope > [data-tab-content]")) {
+        if (
+          /** @type {HTMLElement} */ (content).dataset.tabContent === tabId &&
+          typeof (/** @type {any} */ (content)._metabrowserMount) === "function"
+        ) {
+          hasDeferredMount = true;
+          break;
+        }
+      }
+    }
+    try {
+      const selected = window.MetabrowserViewComposition.selectTab(bar, tabId);
+      if (!selected) {
+        resumeIfCurrent(warmup, pauseGen);
+      } else if (!hasDeferredMount) {
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => resumeIfCurrent(warmup, pauseGen));
+        } else {
+          queueMicrotask(() => resumeIfCurrent(warmup, pauseGen));
+        }
+      }
+      return selected;
+    } catch (error) {
+      resumeIfCurrent(warmup, pauseGen);
+      throw error;
+    }
+  }
+
+  /** @type {WeakSet<HTMLElement>} */
+  const mountedSettingsMenus = new WeakSet();
+
+  /**
+   * Wire the settings gear menu popover (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {boolean} [openImmediately]
+   */
+  function mountSettingsMenu(openImmediately = false) {
+    const wrap = document.getElementById("settings-control");
+    const btn = document.getElementById("settings-btn");
+    const menu = document.getElementById("settings-menu");
+    if (!wrap || !btn || !menu) {
+      return;
+    }
+    if (mountedSettingsMenus.has(wrap)) {
+      if (openImmediately) {
+        btn.click();
+      }
+      return;
+    }
+    mountedSettingsMenus.add(wrap);
+    const isOpen = () => wrap.getAttribute("aria-expanded") === "true";
+    /** @param {boolean} open */
+    const setOpen = (open) => {
+      wrap.setAttribute("aria-expanded", open ? "true" : "false");
+      menu.hidden = !open;
+      if (open) {
+        /** @type {any} */ (window).__metabrowserPositionSettingsMenu?.();
+      }
+    };
+    const dismissal = window.metabrowser.menus?.dismissible({
+      name: "settings-menu",
+      trigger: btn,
+      inside: (node) => wrap.contains(node) || menu.contains(node),
+      isOpen,
+      close: () => setOpen(false),
+    });
+    const toggle = () => {
+      if (isOpen()) {
+        setOpen(false);
+        dismissal?.closed();
+        return;
+      }
+      // E1: Always trigger ensureAsset("settings-menu") so sibling assets
+      // (remote-images.js, diff-settings.js) load even when shell-tools
+      // already loaded fontset-switch.js.
+      const load = window.MetabrowserAssets?.ensureAsset("settings-menu");
+      const openMenu = () => {
+        setOpen(true);
+        dismissal?.opened();
+      };
+      if (/** @type {any} */ (window).__metabrowserSettingsMenuWired || !load) {
+        openMenu();
+      } else {
+        void Promise.resolve(load).then(openMenu, openMenu);
+      }
+    };
+    btn.addEventListener("click", toggle);
+    if (openImmediately) {
+      toggle();
+    }
+  }
+
+  /**
+   * Create the shell's issue-page host (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {any} routes
+   * @param {any} deps
+   */
+  function createIssuePageHost(routes, deps) {
+    return routes.createShellHost({
+      sdk: window.metabrowser,
+      isCurrent: deps.isCurrent,
+      claim: deps.claim,
+      renderHtml: deps.renderHtml,
+      renderNode: deps.renderNode,
+      beginNavigation: deps.beginNavigation,
+      endNavigation: deps.endNavigation,
+      stageNode: deps.stageNode,
+      showLoadFailure: deps.showLoadFailure,
+      getSurfaceStore: deps.getSurfaceStore,
+      onNavigate: (/** @type {string} */ mode, /** @type {string} */ href) => {
+        deps.flushPullPage();
+        deps.bumpMainTabIntent();
+        window.history[mode === "push" ? "pushState" : "replaceState"](null, "", href);
+        deps.rememberTab();
+        void deps.revealTab(mode === "push" ? "open" : "nav");
+        window.MetabrowserPullsNav?.routeChanged();
+      },
+    });
+  }
+
+  /**
+   * Finish deferred shell-tools initialization after keyboard and quick-search setup
+   * (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {{
+   *   assets: NonNullable<Window["MetabrowserAssets"]>,
+   *   mainTabs: any,
+   *   isPullRoute: boolean,
+   *   firstViewSettled: () => boolean,
+   *   releaseCatalog: () => void,
+   *   treePane: HTMLElement | null,
+   *   pointerPrefetchOpts: Parameters<typeof wireTreePointerPrefetch>[1],
+   *   scheduleTopRootFilesWarmup: () => void,
+   * }} opts
+   */
+  async function finishShellToolsInit(opts) {
+    mountSettingsMenu(false);
+    window.MetabrowserPullsNav?.init().catch((error) => {
+      console.error("metabrowser pulls tab: init failed", error);
+    });
+    window.MetabrowserIssuesNav?.init().catch((error) => {
+      console.error("metabrowser issues tab: init failed", error);
+    });
+    await window.MetabrowserGitPanel?.init();
+    await opts.mainTabs?.finishGitDiscovery();
+    document.documentElement.dataset.shellToolsReady = "true";
+    wireTreePointerPrefetch(opts.treePane, opts.pointerPrefetchOpts);
+    scheduleChromeWarmups({
+      assets: opts.assets,
+      isPullRoute: opts.isPullRoute,
+      firstViewSettled: opts.firstViewSettled(),
+      releaseCatalog: opts.releaseCatalog,
+    });
+    if (opts.firstViewSettled()) {
+      opts.scheduleTopRootFilesWarmup();
+    }
+  }
+
+  /**
+   * Prefetch pending visible subtrees in bounded parallel lanes
+   * (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {Array<{ path: string, group: string }>} paths
+   * @param {(path: string, group: string) => Promise<unknown>} fetchSubtree
+   * @param {number} maxConcurrent
+   */
+  async function prefetchPendingSubtrees(paths, fetchSubtree, maxConcurrent) {
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length) {
+        const { path, group } = paths[next];
+        next += 1;
+        try {
+          await fetchSubtree(path, group);
+        } catch {
+          // Best-effort: a failed warm-up costs nothing, and the expansion
+          // that needs this folder reports its own failure.
+        }
+      }
+    };
+    const lanes = Math.min(maxConcurrent, paths.length);
+    await Promise.all(Array.from({ length: lanes }, worker));
+  }
+
+  /**
+   * Grouping-menu prefetch helpers (non-eager shell-tools helpers, 0 startup bytes).
+   *
+   * @param {Element} row
+   * @param {any} treeFilterModel
+   * @param {() => any} currentFilterSnapshot
+   * @param {() => any} treeFilterSizeFloors
+   */
+  function groupingRowPrefetchUrl(
+    row,
+    treeFilterModel,
+    currentFilterSnapshot,
+    treeFilterSizeFloors,
+  ) {
+    return treeFilterModel.groupPrefetchUrl(
+      row.hasAttribute("data-chip-any") ? "none" : row.getAttribute("data-chip-value") || "",
+      currentFilterSnapshot(),
+      treeFilterSizeFloors(),
+    );
+  }
+
+  /** @returns {string | null} */
+  function focusedGroupingValue() {
+    const row = document.activeElement?.closest?.(
+      '#filter-group-menu .chip-menu-item[data-chip-key="group"]',
+    );
+    if (!row) {
+      return null;
+    }
+    return row.hasAttribute("data-chip-any") ? "none" : row.getAttribute("data-chip-value");
+  }
+
+  /**
+   * @param {Event} event
+   * @param {any} opts
+   */
+  function prefetchPressedGrouping(event, opts) {
+    const row = /** @type {Element | null} */ (event.target)?.closest?.(
+      '#filter-group-menu .chip-menu-item[data-chip-key="group"]',
+    );
+    const url = row
+      ? groupingRowPrefetchUrl(
+          row,
+          opts.treeFilterModel,
+          opts.currentFilterSnapshot,
+          opts.treeFilterSizeFloors,
+        )
+      : null;
+    if (url) {
+      opts.groupsPrefetch.want(url);
+    }
+  }
+
+  /**
+   * @param {string} key
+   * @param {string | null} value
+   * @param {any} opts
+   */
+  function restOnGroupingRow(key, value, opts) {
+    if (key !== "group") {
+      return;
+    }
+    const url = opts.treeFilterModel.groupPrefetchUrl(
+      value ?? "none",
+      opts.currentFilterSnapshot(),
+      opts.treeFilterSizeFloors(),
+    );
+    opts.groupsPrefetch.rest(url, () => focusedGroupingValue() === (value ?? "none"));
+  }
+
+  /**
+   * Mount the nav-collapse shell controller once `shell-tools` has loaded
+   * (non-eager shell-tools helper, 0 startup bytes).
+   *
+   * @param {(event: MouseEvent) => void} onEarlyClick
+   * @param {() => void} closeFilterMenu
+   */
+  function mountNavCollapse(onEarlyClick, closeFilterMenu) {
+    return (
+      window.MetabrowserNavCollapse?.mountShell?.({
+        onEarlyClick,
+        onHide: () => {
+          closeFilterMenu();
+          /** @type {HTMLElement | null} */ (
+            document.querySelector(".root-details-trigger[aria-expanded=true]")
+          )?.click();
+          window.MetabrowserSourceRefSelector?.mounted()?.close();
+        },
+      }) ?? null
+    );
+  }
+
   window.MetabrowserMainTabs = /** @type {any} */ (
     Object.freeze({
       create,
@@ -1091,6 +1675,20 @@
       tabAtAddress,
       scheduleChromeWarmups,
       scheduleTopRootFilesWarmup,
+      collectPendingTallyDiagnostic,
+      wireTreePointerPrefetch,
+      openQuickSearchIssue,
+      mountRootDetails,
+      hasCleanRetainedFile,
+      isFilesTreeCleanHome,
+      selectPreviewTabWithWarmup,
+      mountSettingsMenu,
+      createIssuePageHost,
+      finishShellToolsInit,
+      prefetchPendingSubtrees,
+      prefetchPressedGrouping,
+      restOnGroupingRow,
+      mountNavCollapse,
     })
   );
 })();

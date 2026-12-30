@@ -1577,7 +1577,10 @@
         entry.key === rootKey || entry.key === "pulls:list" || entry.key === "issues:list";
       /** @param {SurfaceEntry} entry */
       const isCleanHomeEntry = (entry) =>
-        preserveCleanRoot && !entry.validator.revalidateFile && !entry.validator.rerenderRequired;
+        preserveCleanRoot &&
+        entry.key === rootKey &&
+        !entry.validator.revalidateFile &&
+        !entry.validator.rerenderRequired;
       if (activeEntry && isHomeEntry(activeEntry) && !isCleanHomeEntry(activeEntry)) {
         // Keep the active home surface visible until its replacement commits so going home
         // never flashes a blank pane, while forcing a fresh render rather than resuming it.

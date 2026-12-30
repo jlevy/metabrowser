@@ -367,13 +367,16 @@ sandbox.metabrowser
       .then(() => {
         settled = true;
       });
-    // Before any onload resolves, stylesheet, importmap, and both scripts must all be appended.
+    // Before any onload resolves, importmap, stylesheet, and both scripts must all be appended.
     assert(
       concurrentAppended.length === 4,
       `expected 4 concurrent appends before any onload, got ${concurrentAppended.length}`,
     );
-    assert(concurrentAppended[0].tagName === "LINK", "stylesheet should append first");
-    assert(concurrentAppended[1].type === "importmap", "importmap should install before scripts");
+    assert(
+      concurrentAppended[0].type === "importmap",
+      "importmap should install before async loads",
+    );
+    assert(concurrentAppended[1].tagName === "LINK", "stylesheet should append concurrently");
     assert(
       concurrentAppended[2].src === "/kpress-static/v0.3.0/js/extra-a.js" &&
         concurrentAppended[3].src === "/kpress-static/v0.3.0/js/extra-b.js",
@@ -386,5 +389,43 @@ sandbox.metabrowser
     }
     await loading;
     assert(settled, "loadKpressAssets should resolve after all concurrent loads finish");
+
+    // Verify a throwing import map installation never launches stylesheet loads (no orphan rejections).
+    const orphanAppends = [];
+    sandbox.document.head = {
+      appendChild(element) {
+        orphanAppends.push(element);
+        if (element.type === "importmap") {
+          throw new Error("importmap rejected");
+        }
+        return element;
+      },
+    };
+    sandbox.document.body = sandbox.document.head;
+    let importMapThrew = false;
+    try {
+      await sandbox.metabrowser.loadKpressAssets({
+        schema_version: "kpress-asset-manifest-v2",
+        assets: [
+          {
+            id: "css/orphan.css",
+            path: "css/orphan.css",
+            public_url: "/kpress-static/v0.3.0/css/orphan.css",
+            entry_point: true,
+            loading: "stylesheet",
+          },
+        ],
+        import_map: {
+          "/kpress-static/js/throw-test.js": "/kpress-static/v0.3.0/js/throw-test.js",
+        },
+      });
+    } catch (err) {
+      importMapThrew = String(err?.message || err).includes("importmap rejected");
+    }
+    assert(importMapThrew, "expected throwing importmap to reject loadKpressAssets");
+    assert(
+      !orphanAppends.some((el) => el.tagName === "LINK"),
+      "stylesheet must not be launched when importmap installation throws",
+    );
   })
   .catch((err) => fail(err?.stack ? err.stack : String(err)));

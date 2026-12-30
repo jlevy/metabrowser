@@ -4664,37 +4664,11 @@
       monitor.start();
     }
 
-    /** @type {(() => void) | null} */
-    let cancelEventLogWarmup = null;
-    if (!isolatedInstance && (deps.loadEventLogPlugin || typeof mb?.plugins?.load === "function")) {
-      const warmEventLog = () => {
-        if (disposed) {
-          return;
-        }
-        return loadEventLogExports().catch(() => {});
-      };
-      const warmup = /** @type {any} */ (mb)?.warmup;
-      if (typeof warmup?.registerWarmup === "function") {
-        cancelEventLogWarmup = warmup.registerWarmup(
-          "T1",
-          "chrome:event-log-plugin",
-          warmEventLog,
-          {
-            priority: 10,
-          },
-        );
-      } else if (typeof mb?.whenIdle === "function") {
-        cancelEventLogWarmup = mb.whenIdle(warmEventLog, { timeout: 2000 });
-      }
-    }
-
     function dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      cancelEventLogWarmup?.();
-      cancelEventLogWarmup = null;
       cancelLiveRefreshTimer();
       closePanel();
       activeOverlayClose?.();
