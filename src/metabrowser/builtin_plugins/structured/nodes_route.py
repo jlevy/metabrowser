@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import codecs
 import json
 import math
 import re
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
-from itertools import islice
 from typing import TYPE_CHECKING, Any, Final
 
 from starlette.datastructures import QueryParams
@@ -20,6 +18,7 @@ from metabrowser.builtin_plugins.structured.offer import offers_table
 from metabrowser.builtin_plugins.structured.parser import STRUCTURED_PARSE_MAX_BYTES
 from metabrowser.frontmatter_yaml import FRONTMATTER_MAX_BYTES, YAML_MAX_DEPTH
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -28,35 +27,34 @@ from metabrowser.plugin_api import (
     read_content_window,
     resolve_content,
 )
+from metabrowser.source import SubjectNotOpenError, get_source_session
+from metabrowser.structured_nodes import (
+    Format,
+    ParsedStructured,
+    parse_structured,
+    slice_structured,
+)
 
 if TYPE_CHECKING:
     from starlette.requests import Request
 
-    from metabrowser.structured_nodes import Format, _Value
-
 _MARKDOWN_METADATA_FENCE = re.compile(rb"^---[^\S\r\n]*(?:\r\n|\n|\r)")
 
+# Bounded by measured CPython retained heap (`ParsedStructured.retained_bytes`), not
+# raw input bytes. Measured 2026-12-30 with tracemalloc after replacing boxed
+# `list[int]` offsets with ASCII `None` / non-ASCII `array("I")`:
+#   90 KiB ASCII JSON (7,502 nodes)       -> 2.23 MiB actual (2.38 MiB accounted)
+#   91.5 KiB UTF-8 JSON (7,502 nodes)     -> 2.60 MiB actual (2.72 MiB accounted)
+#   60 KiB YAML keep_source=False (2,500) -> 0.76 MiB actual (0.79 MiB accounted)
+#   60 KiB YAML keep_source=True  (2,500) -> 3.16 MiB actual (3.26 MiB accounted)
 _NODES_PARSE_CACHE_MAX_ENTRIES: Final = 16
-_NODES_PARSE_CACHE_MAX_BYTES: Final = 4 * 1024 * 1024
-_NODES_PARSE_CACHE_MAX_ENTRY_BYTES: Final = 2 * 1024 * 1024
-
-
-@dataclass(frozen=True, slots=True)
-class _ParsedDocument:
-    """One parsed JSON/YAML document tree, reusable across node expansions."""
-
-    invalid_result: dict[str, Any] | None = None
-    text: str = ""
-    offsets: list[int] | None = None
-    docs: list[_Value] | None = None
-    truncated_yaml: bool = False
-    partial_collection: str | None = None
-    weight: int = 0
+_NODES_PARSE_CACHE_MAX_BYTES: Final = 16 * 1024 * 1024
+_NODES_PARSE_CACHE_MAX_ENTRY_BYTES: Final = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
 class _CachedStandalone:
-    parsed: _ParsedDocument | None
+    parsed: ParsedStructured | None
     window_bytes: int
     has_more: bool
     offers_table: bool
@@ -71,7 +69,7 @@ class _CachedFrontmatter:
     start: int
     first_line: int
     is_json_grammar: bool
-    parsed: _ParsedDocument | None
+    parsed: ParsedStructured | None
     weight: int
 
 
@@ -82,7 +80,7 @@ class _CachedFence:
     format: Format
     start: int
     first_line: int
-    parsed: _ParsedDocument | None
+    parsed: ParsedStructured | None
     weight: int
 
 
@@ -111,13 +109,18 @@ class _NodesParseCache:
             self._items.move_to_end(key)
         return entry
 
+    def delete(self, key: tuple[object, ...]) -> None:
+        removed = self._items.pop(key, None)
+        if removed is not None:
+            self._bytes -= max(1, removed.weight)
+
     def put(self, key: tuple[object, ...], entry: _CacheEntry) -> None:
         weight = max(1, entry.weight)
-        if weight > self._max_entry_bytes:
-            return
         replaced = self._items.pop(key, None)
         if replaced is not None:
             self._bytes -= max(1, replaced.weight)
+        if weight > self._max_entry_bytes:
+            return
         self._items[key] = entry
         self._bytes += weight
         while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
@@ -130,224 +133,41 @@ class _NodesParseCache:
 
 
 _NODES_PARSE_CACHE = _NodesParseCache()
+register_root_callback(_NODES_PARSE_CACHE.clear)
 
 
-def _parse_document(
-    data: bytes,
-    format: Format,
-    *,
-    truncated_yaml: bool = False,
-    expanded_yaml: bool = False,
-    keep_source: bool = False,
-) -> _ParsedDocument:
-    """Run the decode + offset-table + parse prefix of ``project_structured`` once."""
-    from ruamel.yaml.composer import MaxDepthExceededError
-    from ruamel.yaml.error import MarkedYAMLError, YAMLError
-
-    from metabrowser.frontmatter_yaml import _NodeBudgetError
-    from metabrowser.structured_nodes import (
-        _json,
-        _Refusal,
-        _yaml,
-        _yaml_preview_boundary,
-        projection_byte_limit,
-    )
-
-    if len(data) > projection_byte_limit(format, expanded_yaml=expanded_yaml):
-        return _ParsedDocument(
-            invalid_result={
-                "status": "too_large",
-                "diagnostic": "Projection input exceeds its budget",
-            },
-            weight=len(data),
-        )
-    unavailable = {"status": "too_large", "preview": True, "record_table": False}
-    partial_collection = None
+def structured_ref_scope(ref: ContentRef) -> str:
+    """Scope a structured cache key or ETag to the active subject and file inode."""
     try:
-        text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated_yaml)
-        if truncated_yaml:
-            boundary = _yaml_preview_boundary(text) if format == "yaml" else None
-            if boundary is None:
-                return _ParsedDocument(invalid_result=unavailable, weight=len(data))
-            cut, partial_collection = boundary
-            text = text[:cut]
-    except UnicodeDecodeError as exc:
-        return _ParsedDocument(
-            invalid_result={
-                "status": "invalid",
-                "diagnostic": "Invalid UTF-8",
-                "error_byte": exc.start,
-            },
-            weight=len(data),
-        )
-    except (YAMLError, AssertionError, ValueError, RecursionError):
-        return _ParsedDocument(invalid_result=unavailable, weight=len(data))
-
-    offsets = [0]
-    for char in text:
-        offsets.append(offsets[-1] + len(char.encode("utf-8")))
-    try:
-        docs = (
-            [_json(text, len(data))] if format == "json" else _yaml(text, keep_source=keep_source)
-        )
-    except _Refusal as exc:
-        return _ParsedDocument(
-            invalid_result={
-                "status": "too_large" if exc.budget else "invalid",
-                "diagnostic": str(exc),
-                "error_byte": offsets[exc.position],
-            },
-            weight=len(data),
-        )
-    except (_NodeBudgetError, MaxDepthExceededError, RecursionError):
-        if expanded_yaml and not truncated_yaml and format == "yaml":
-            return _parse_document(
-                data,
-                format,
-                truncated_yaml=True,
-                expanded_yaml=True,
-                keep_source=keep_source,
-            )
-        return _ParsedDocument(
-            invalid_result={
-                "status": "too_large",
-                "diagnostic": "Projection exceeds its node or depth budget",
-            },
-            weight=len(data),
-        )
-    except json.JSONDecodeError as exc:
-        return _ParsedDocument(
-            invalid_result={
-                "status": "invalid",
-                "diagnostic": exc.msg,
-                "error_byte": offsets[exc.pos],
-            },
-            weight=len(data),
-        )
-    except MarkedYAMLError as exc:
-        invalid_payload: dict[str, Any] = {"status": "invalid", "diagnostic": "Invalid YAML"}
-        if exc.problem_mark is not None:
-            invalid_payload["error_byte"] = offsets[min(exc.problem_mark.index, len(text))]
-        return _ParsedDocument(invalid_result=invalid_payload, weight=len(data))
-    except (YAMLError, AssertionError, ValueError, OverflowError):
-        return _ParsedDocument(
-            invalid_result={"status": "invalid", "diagnostic": "Invalid structured document"},
-            weight=len(data),
-        )
-
-    if truncated_yaml and docs:
-        root = docs[0]
-        root.partial = True
-        if partial_collection is not None and root.children and partial_collection in root.children:
-            root.children[partial_collection].partial = True
-
-    return _ParsedDocument(
-        text=text,
-        offsets=offsets,
-        docs=docs,
-        truncated_yaml=truncated_yaml,
-        partial_collection=partial_collection,
-        weight=len(data),
-    )
+        subject_identity = get_source_session().subject.identity
+    except SubjectNotOpenError:
+        subject_identity = ""
+    return f"{subject_identity}\0{ref.storage_tag}"
 
 
 def _slice_parsed_document(
-    parsed: _ParsedDocument,
+    parsed: ParsedStructured,
     selection: _Selection,
     *,
     presentation: Format | None = None,
 ) -> dict[str, Any]:
-    """Project one addressed node page from an already-parsed ``_ParsedDocument``."""
-    from metabrowser.structured_nodes import (
-        INLINE_DEPTH_MAX,
-        PAGE_MAX,
-        _copy_row,
-        _inline_rows,
-        _summary,
-        _tree_value,
-        _ValuesPreview,
+    """Project one addressed node page from an already-parsed ``ParsedStructured``."""
+    return slice_structured(
+        parsed,
+        document=selection.document,
+        path=selection.path,
+        offset=selection.offset,
+        limit=selection.limit,
+        depth=selection.depth,
+        copy_row=selection.copy_row,
+        tree=selection.tree,
+        presentation=presentation,
     )
-
-    if (
-        selection.document < 0
-        or selection.offset < 0
-        or not 1 <= selection.limit <= PAGE_MAX
-        or type(selection.depth) is not int
-        or not 1 <= selection.depth <= INLINE_DEPTH_MAX
-    ):
-        return {"status": "invalid", "diagnostic": "Invalid projection parameters"}
-    if len(selection.path) > YAML_MAX_DEPTH:
-        return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
-    if parsed.invalid_result is not None:
-        return dict(parsed.invalid_result)
-    assert parsed.docs is not None and parsed.offsets is not None
-    unavailable = {"status": "too_large", "preview": True, "record_table": False}
-    if parsed.truncated_yaml:
-        if selection.document:
-            return unavailable
-        partial_node = not selection.path or (
-            len(selection.path) == 1 and selection.path[0] == parsed.partial_collection
-        )
-        if partial_node and (selection.copy_row or selection.tree):
-            return unavailable
-
-    docs = parsed.docs
-    offsets = parsed.offsets
-    missing = {"status": "missing", "document_count": len(docs)}
-    if selection.document >= len(docs):
-        return missing
-    node = docs[selection.document]
-    parent = None
-    for part in selection.path:
-        if type(part) not in (str, int) or node.children is None or part not in node.children:
-            return unavailable if parsed.truncated_yaml else missing
-        parent, node = node, node.children[part]
-    children = node.children or {}
-    page = islice(
-        children.items(),
-        min(selection.offset, len(children)),
-        min(selection.offset + selection.limit, len(children)),
-    )
-    values = _ValuesPreview(presentation) if presentation else None
-    summary = _summary(node, offsets, values)
-    rows = _inline_rows(page, offsets, selection.depth, values)
-    return {
-        **(
-            {
-                "copy_text": _copy_row(
-                    parsed.text,
-                    node,
-                    selection.path[-1] if selection.path else None,
-                    parent,
-                )
-            }
-            if selection.copy_row
-            else {}
-        ),
-        **({"tree_value": _tree_value(node)} if selection.tree else {}),
-        "status": "ready",
-        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
-        **({"preview": True} if parsed.truncated_yaml else {"document_count": len(docs)}),
-        "record_table": (
-            len(docs) == 1
-            and not selection.path
-            and node.kind == "array"
-            and bool(children)
-            and all(child.kind == "object" for child in children.values())
-        ),
-        "node": summary,
-        "children": rows,
-        "next_offset": (
-            selection.offset + selection.limit
-            if selection.offset + selection.limit < len(children)
-            else None
-        ),
-    }
 
 
 def _excerpt_from_parsed(
     excerpt: bytes,
-    parsed: _ParsedDocument,
+    parsed: ParsedStructured,
     format: Format,
     start: int,
     first_line: int,
@@ -439,7 +259,7 @@ def _build_frontmatter_cache_entry(
             pass
         else:
             is_json_grammar = True
-    parsed = _parse_document(excerpt, "yaml", keep_source=keep_source)
+    parsed = parse_structured(excerpt, "yaml", keep_source=keep_source)
     return _CachedFrontmatter(
         status_override=None,
         excerpt=excerpt,
@@ -447,7 +267,7 @@ def _build_frontmatter_cache_entry(
         first_line=2,
         is_json_grammar=is_json_grammar,
         parsed=parsed,
-        weight=len(excerpt),
+        weight=parsed.retained_bytes + len(excerpt),
     )
 
 
@@ -463,10 +283,10 @@ def _build_fence_cache_entry(data: bytes, line: int, *, keep_source: bool) -> _C
             start=0,
             first_line=1,
             parsed=None,
-            weight=len(data),
+            weight=256,
         )
     excerpt = data[fence.start_byte : fence.end_byte]
-    parsed = _parse_document(
+    parsed = parse_structured(
         excerpt,
         fence.format,
         keep_source=keep_source and fence.format == "yaml",
@@ -478,7 +298,7 @@ def _build_fence_cache_entry(data: bytes, line: int, *, keep_source: bool) -> _C
         start=fence.start_byte,
         first_line=fence.opening_line + 1,
         parsed=parsed,
-        weight=len(excerpt),
+        weight=parsed.retained_bytes + len(excerpt),
     )
 
 
@@ -495,10 +315,10 @@ def _build_standalone_cache_entry(
     from metabrowser.structured_nodes import projection_byte_limit
 
     table_offered = offers_table(data, ext) if has_more else False
-    parsed: _ParsedDocument | None = None
+    parsed: ParsedStructured | None = None
     fallback_grid = False
     if need_parse or not has_more or (format == "yaml" and not table_offered):
-        parsed = _parse_document(
+        parsed = parse_structured(
             data,
             format,
             truncated_yaml=has_more,
@@ -522,7 +342,7 @@ def _build_standalone_cache_entry(
         has_more=has_more,
         offers_table=table_offered,
         fallback_grid=fallback_grid,
-        weight=len(data),
+        weight=parsed.retained_bytes if parsed is not None else 256,
     )
 
 
@@ -666,10 +486,12 @@ async def read_projection(
 
         max_bytes = MARKDOWN_DIFF_MAX_BYTES
     show_source = query.get("source") == "1"
+    scope_tag = structured_ref_scope(ref)
     etag = build_scoped_etag(
         "\0".join(
             (
                 "structured-nodes",
+                scope_tag,
                 ref.identity,
                 ref.logical_ext,
                 ref.fingerprint,
@@ -705,6 +527,7 @@ async def read_projection(
         if fence_line is not None:
             return (
                 "fence",
+                scope_tag,
                 ref.identity,
                 ref.fingerprint,
                 fence_line,
@@ -715,6 +538,7 @@ async def read_projection(
         if frontmatter:
             return (
                 "frontmatter",
+                scope_tag,
                 ref.identity,
                 ref.fingerprint,
                 max_bytes,
@@ -723,6 +547,7 @@ async def read_projection(
             )
         return (
             "file",
+            scope_tag,
             ref.identity,
             ref.logical_ext,
             ref.fingerprint,
@@ -731,6 +556,12 @@ async def read_projection(
             keep_source,
             reader_id,
         )
+
+    def _store_cached(entry: _CacheEntry) -> None:
+        if want_source:
+            # A keep_source=True entry subsumes keep_source=False for the same document.
+            _NODES_PARSE_CACHE.delete(_lookup_key(False))
+        _NODES_PARSE_CACHE.put(cache_key, entry)
 
     cache_key = _lookup_key(want_source)
     cached = _NODES_PARSE_CACHE.get(cache_key)
@@ -773,7 +604,7 @@ async def read_projection(
             fence_entry = await asyncio.to_thread(
                 _build_fence_cache_entry, data, fence_line, keep_source=want_source
             )
-            _NODES_PARSE_CACHE.put(cache_key, fence_entry)
+            _store_cached(fence_entry)
         elif ref.lease is not None:
             ref.lease.require_held()
         if fence_entry.missing or fence_entry.parsed is None:
@@ -804,7 +635,7 @@ async def read_projection(
                 truncated=has_more,
                 keep_source=want_source,
             )
-            _NODES_PARSE_CACHE.put(cache_key, fm_entry)
+            _store_cached(fm_entry)
         elif ref.lease is not None:
             ref.lease.require_held()
         if fm_entry.status_override is not None or fm_entry.parsed is None:
@@ -848,7 +679,7 @@ async def read_projection(
             keep_source=want_source,
             need_parse=bool(selection.path) and format == "yaml",
         )
-        _NODES_PARSE_CACHE.put(cache_key, standalone)
+        _store_cached(standalone)
     elif ref.lease is not None:
         ref.lease.require_held()
 

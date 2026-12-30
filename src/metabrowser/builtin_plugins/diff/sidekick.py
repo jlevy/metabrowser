@@ -40,6 +40,8 @@ import hashlib
 import logging
 import os
 import re
+import stat
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -87,6 +89,8 @@ from metabrowser.git.process import (
     GitTimeoutError,
     RepositoryStoreTarget,
     failure_detail,
+    git_environment,
+    run_git_at,
 )
 from metabrowser.git.repo import repo_info
 from metabrowser.git.routes import session_git_location
@@ -98,6 +102,7 @@ from metabrowser.http_caching import (
     store_tag,
 )
 from metabrowser.inventory_engine.contract import canonical_inventory_path
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.plugin_api import (
     ContentReadError,
     read_content_window,
@@ -149,6 +154,19 @@ MAX_LINES_SIDE_BYTES = TEXT_PREVIEW_REQUEST_MAX_BYTES
 _FULL_COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 _COMPARISONS = ComparisonCache()
+_MAX_REPLACE_REFS = 64
+_MAX_PENDING_BODY_ENCODES = 8
+_PENDING_BODY_ENCODES: dict[tuple[str, ...], asyncio.Task[None]] = {}
+_TRACKED_GITATTRIBUTES_CACHE: OrderedDict[Path, tuple[bytes, tuple[Path, ...]]] = OrderedDict()
+_MAX_TRACKED_GITATTRIBUTES_REPOS = 16
+
+
+def _clear_folder_caches() -> None:
+    _COMPARISONS.clear_folder_entries()
+    _TRACKED_GITATTRIBUTES_CACHE.clear()
+
+
+register_root_callback(_clear_folder_caches)
 
 
 async def shared_comparison_manifest(
@@ -287,57 +305,87 @@ def _path_stat_sig(path: Path) -> bytes:
     return f"{st.st_mode}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}".encode()
 
 
-def _folder_comparison_token(location: GitLocation) -> str:
-    """Stat-based fingerprint of the mutable Git config and attributes of a local folder.
-
-    Commit-to-commit diffs on a local checkout read immutable Git objects plus
-    the repository's config, attributes, grafts, shallow boundary, and replace
-    refs. Folding those stats into the folder token invalidates both the
-    in-memory comparison cache and HTTP validators on any config/attribute edit.
-    Returns ``""`` when the folder is not a recognizable Git repository.
-    """
-    if location.target is not None or location.cwd is None:
-        return ""
+def _replace_ref_paths(common: Path) -> set[Path] | None:
+    """Return regular file paths under ``refs/replace``, or ``None`` if unsafe to cache."""
+    replace_dir = common / "refs" / "replace"
+    if not replace_dir.exists():
+        return set()
+    if not replace_dir.is_dir():
+        return None
+    paths: set[Path] = set()
     try:
-        common, worktree = textconv._git_dirs(location)
-    except textconv._Unsure:
+        for child in replace_dir.iterdir():
+            if len(paths) >= _MAX_REPLACE_REFS:
+                return None
+            st = os.stat(child)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            paths.add(child)
+    except OSError:
+        return None
+    return paths
+
+
+async def _tracked_gitattributes_paths(
+    location: GitLocation, worktree: Path
+) -> tuple[Path, ...] | None:
+    """Discover tracked ``.gitattributes`` files (including subdirectories), cached by index stat."""
+    assert location.cwd is not None
+    index_path = worktree / "index"
+    index_sig = await asyncio.to_thread(_path_stat_sig, index_path)
+    cached = _TRACKED_GITATTRIBUTES_CACHE.get(location.cwd)
+    if cached is not None and cached[0] == index_sig:
+        _TRACKED_GITATTRIBUTES_CACHE.move_to_end(location.cwd)
+        return cached[1]
+    try:
+        out = await run_git_at(
+            ["ls-files", "-z", "--cached", "--", ":/**/.gitattributes", ":/.gitattributes"],
+            location,
+        )
+    except GitError:
+        return None
+    found = tuple(location.cwd / os.fsdecode(raw) for raw in out.split(b"\0") if raw)
+    _TRACKED_GITATTRIBUTES_CACHE[location.cwd] = (index_sig, found)
+    _TRACKED_GITATTRIBUTES_CACHE.move_to_end(location.cwd)
+    while len(_TRACKED_GITATTRIBUTES_CACHE) > _MAX_TRACKED_GITATTRIBUTES_REPOS:
+        _TRACKED_GITATTRIBUTES_CACHE.popitem(last=False)
+    return found
+
+
+def _hash_folder_token(
+    location: GitLocation,
+    common: Path,
+    worktree: Path,
+    config_digest: bytes,
+    extra_attr_paths: tuple[Path, ...],
+) -> str:
+    assert location.cwd is not None
+    replace_paths = _replace_ref_paths(common)
+    if replace_paths is None:
         return ""
-    env = textconv._environment(location)
+    env = git_environment(location.read_policy, target=location.target)
     paths: set[Path] = {
-        common / "config",
-        worktree / "config.worktree",
         common / "info" / "attributes",
         common / "info" / "grafts",
         common / "shallow",
         common / "packed-refs",
         common / "refs" / "replace",
         location.cwd / ".gitattributes",
-        *textconv._global_files(env),
+        *extra_attr_paths,
+        *replace_paths,
     }
     home = env.get("HOME", "")
     xdg = env.get("XDG_CONFIG_HOME") or (f"{home}/.config" if home else "")
     if xdg:
         paths.add(Path(xdg) / "git" / "attributes")
-    if "GIT_CONFIG" in env:
-        paths.add(Path(env["GIT_CONFIG"]))
-    replace_dir = common / "refs" / "replace"
-    if replace_dir.is_dir():
-        try:
-            for child in sorted(replace_dir.iterdir())[:64]:
-                paths.add(child)
-        except OSError:
-            return ""
     digest = hashlib.blake2b(digest_size=8)
+    digest.update(config_digest)
+    digest.update(b"\0")
     digest.update(os.fsencode(location.cwd))
     digest.update(b"\0")
     digest.update(os.fsencode(common))
     digest.update(b"\0")
     digest.update(os.fsencode(worktree))
-    digest.update(b"\0")
-    digest.update(location.read_policy.name.encode())
-    for arg in location.config_args:
-        digest.update(b"\0")
-        digest.update(arg.encode("utf-8", errors="surrogatepass"))
     try:
         for path in sorted(paths):
             digest.update(b"\0")
@@ -347,6 +395,29 @@ def _folder_comparison_token(location: GitLocation) -> str:
     except OSError:
         return ""
     return f"folder-{digest.hexdigest()}"
+
+
+async def _folder_comparison_token(location: GitLocation) -> str:
+    """Stat-based fingerprint of the mutable Git config and attributes of a local folder.
+
+    Reuses :func:`textconv.folder_config_stamp` for verified Git config, includes,
+    ``GIT_CONFIG*`` environment variables, and ``core.attributesFile``, then folds
+    repository/subdirectory ``.gitattributes``, ``info/attributes``, grafts, shallow
+    boundary, and bounded ``refs/replace`` entries. Fails closed (returns ``""``)
+    whenever Git's configuration or replace-ref inputs cannot be proven complete.
+    """
+    if location.target is not None or location.cwd is None:
+        return ""
+    config_stamp = await textconv.folder_config_stamp(location)
+    if config_stamp is None:
+        return ""
+    common, worktree, config_digest = config_stamp
+    tracked_attrs = await _tracked_gitattributes_paths(location, worktree)
+    if tracked_attrs is None:
+        return ""
+    return await asyncio.to_thread(
+        _hash_folder_token, location, common, worktree, config_digest, tracked_attrs
+    )
 
 
 def comparison_cache_key(
@@ -387,17 +458,36 @@ def _wants_gzip(request: Request) -> bool:
     return middleware_sends_gzip(request.headers.get("accept-encoding", ""))
 
 
-async def _encoded_response(request: Request, encoded: bytes, headers: dict[str, str]) -> Response:
-    """An answer kept compressed. It goes as it is when the delivery layer wants gzip,
-    and is unpacked off the event loop for loopback local clients or non-gzip clients."""
+async def _encoded_response(
+    request: Request,
+    data: bytes,
+    headers: dict[str, str],
+    *,
+    is_gzip: bool = True,
+    answer_key: tuple[str, ...] | None = None,
+    generation: object = None,
+) -> Response:
+    """An answer kept in ComparisonCache, served gzipped or unpacked per delivery policy."""
     if _wants_gzip(request):
+        if not is_gzip:
+            data = await asyncio.to_thread(encode_body, data)
+            if answer_key is not None and generation is not None:
+                _COMPARISONS.remember_body(
+                    answer_key, data, generation=generation, compressed=True, replace_only=True
+                )
         return Response(
-            encoded,
+            data,
             media_type="application/json",
             headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
         )
+    if not is_gzip:
+        return Response(
+            data,
+            media_type="application/json",
+            headers={**headers, "Vary": "Accept-Encoding"},
+        )
     return Response(
-        await asyncio.to_thread(gzip.decompress, encoded),
+        await asyncio.to_thread(gzip.decompress, data),
         media_type="application/json",
         headers={**headers, "Vary": "Accept-Encoding"},
     )
@@ -555,7 +645,7 @@ async def comparison_at(
         assert isinstance(location.target, RepositoryStoreTarget)
         store = store_tag(location.target.git_dir)
     elif location.target is None and location.cwd is not None:
-        store = await asyncio.to_thread(_folder_comparison_token, location)
+        store = await _folder_comparison_token(location)
     else:
         store = ""
     kept_key = comparison_cache_key(location, intent, store)
@@ -607,9 +697,17 @@ async def comparison_at(
                 return Response(status_code=304, headers=headers)
             revalidate = True
         else:
-            encoded = _COMPARISONS.body(answer_key)
-            if encoded is not None:
-                return await _encoded_response(request, encoded, headers)
+            cached_body = _COMPARISONS.body_entry(answer_key)
+            if cached_body is not None:
+                data, is_gzip = cached_body
+                return await _encoded_response(
+                    request,
+                    data,
+                    headers,
+                    is_gzip=is_gzip,
+                    answer_key=answer_key,
+                    generation=body_generation,
+                )
 
     context, _info = await repo_info(location)
     if context is None:
@@ -745,6 +843,46 @@ async def comparison_at(
     return await _send_body(request, body, answer_key, headers, body_generation)
 
 
+def _schedule_body_encode(
+    answer_key: tuple[str, ...], body: bytes, generation: object, *, replace_only: bool
+) -> None:
+    """Compress and compact *body* in ComparisonCache off the loopback response path."""
+    if (
+        answer_key in _PENDING_BODY_ENCODES
+        or len(_PENDING_BODY_ENCODES) >= _MAX_PENDING_BODY_ENCODES
+    ):
+        return
+
+    async def _run() -> None:
+        try:
+            encoded = await asyncio.to_thread(encode_body, body)
+            _COMPARISONS.remember_body(
+                answer_key,
+                encoded,
+                generation=generation,
+                compressed=True,
+                replace_only=replace_only,
+            )
+        except Exception:
+            log.debug("background comparison body encode failed", exc_info=True)
+
+    task = asyncio.create_task(_run())
+    _PENDING_BODY_ENCODES[answer_key] = task
+
+    def _done(finished: asyncio.Task[None]) -> None:
+        if _PENDING_BODY_ENCODES.get(answer_key) is finished:
+            _PENDING_BODY_ENCODES.pop(answer_key, None)
+
+    task.add_done_callback(_done)
+
+
+async def _drain_pending_body_encodes() -> None:
+    """Wait for any in-flight background body compression tasks (used by tests)."""
+    pending = tuple(_PENDING_BODY_ENCODES.values())
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 async def _send_body(
     request: Request,
     body: bytes,
@@ -756,15 +894,18 @@ async def _send_body(
 
     if answer_key is None:
         return Response(body, media_type="application/json")
-    encoded = await asyncio.to_thread(encode_body, body)
-    _COMPARISONS.remember_body(answer_key, encoded, generation=generation)
     if not _wants_gzip(request):
+        _COMPARISONS.remember_body(answer_key, body, generation=generation, compressed=False)
+        stored_uncompressed = _COMPARISONS.body(answer_key) is body
+        _schedule_body_encode(answer_key, body, generation, replace_only=stored_uncompressed)
         return Response(
             body,
             media_type="application/json",
             headers={**headers, "Vary": "Accept-Encoding"},
         )
-    return await _encoded_response(request, encoded, headers)
+    encoded = await asyncio.to_thread(encode_body, body)
+    _COMPARISONS.remember_body(answer_key, encoded, generation=generation, compressed=True)
+    return await _encoded_response(request, encoded, headers, is_gzip=True)
 
 
 def _type_tally_answer(

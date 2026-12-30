@@ -594,7 +594,7 @@ def test_structured_nodes_parse_cache_avoids_reread_and_reparse_and_supports_304
     parses = 0
     post_resolves = 0
     real_read = nodes_route.read_content_window  # pyright: ignore[reportPrivateImportUsage]
-    real_parse = nodes_route._parse_document
+    real_parse = nodes_route.parse_structured
     real_resolve = nodes_route.resolve_content  # pyright: ignore[reportPrivateImportUsage]
 
     async def counted_read(*args: Any, **kwargs: Any) -> Any:
@@ -613,7 +613,7 @@ def test_structured_nodes_parse_cache_avoids_reread_and_reparse_and_supports_304
         return await real_resolve(*args, **kwargs)
 
     monkeypatch.setattr(nodes_route, "read_content_window", counted_read)
-    monkeypatch.setattr(nodes_route, "_parse_document", counted_parse)
+    monkeypatch.setattr(nodes_route, "parse_structured", counted_parse)
     monkeypatch.setattr(nodes_route, "resolve_content", counted_resolve)
 
     plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
@@ -672,3 +672,226 @@ def test_structured_nodes_parse_cache_avoids_reread_and_reparse_and_supports_304
         assert fresh.json()["children"][0]["node"]["value"] == "99"
         assert fresh.headers["etag"] != etags[2]
         assert reads == 2 and parses == 2
+
+
+def test_structured_parse_cache_and_etags_isolate_roots_and_clear_on_root_switch(
+    tmp_path: Path,
+) -> None:
+    """Two roots with identical path, byte size, and mtime must not collide in cache or ETag."""
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    data_a = b'{"secret": "aaaa"}\n'
+    data_b = b'{"secret": "bbbb"}\n'
+    assert len(data_a) == len(data_b)
+    file_a = root_a / "config.json"
+    file_b = root_b / "config.json"
+    file_a.write_bytes(data_a)
+    file_b.write_bytes(data_b)
+    fixed_ns = 1_700_000_000_000_000_000
+    os.utime(file_a, ns=(fixed_ns, fixed_ns))
+    os.utime(file_b, ns=(fixed_ns, fixed_ns))
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        server._set_root_dir(root_a)
+        nodes_a = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "config.json", "projection": "nodes", "node": "[]"},
+        )
+        assert nodes_a.status_code == 200
+        assert nodes_a.json()["children"][0]["node"]["value"] == "aaaa"
+        assert len(nodes_route._NODES_PARSE_CACHE._items) == 1
+        etag_nodes_a = nodes_a.headers["etag"]
+
+        parsed_a = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "config.json"},
+        )
+        assert parsed_a.status_code == 200
+        etag_parsed_a = parsed_a.headers["etag"]
+
+        # Switching roots clears _NODES_PARSE_CACHE via register_root_callback and moves ETags.
+        server._set_root_dir(root_b)
+        assert len(nodes_route._NODES_PARSE_CACHE._items) == 0
+
+        nodes_b = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "config.json", "projection": "nodes", "node": "[]"},
+            headers={"if-none-match": etag_nodes_a},
+        )
+        assert nodes_b.status_code == 200
+        assert nodes_b.json()["children"][0]["node"]["value"] == "bbbb"
+        assert nodes_b.headers["etag"] != etag_nodes_a
+
+        parsed_b = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "config.json"},
+            headers={"if-none-match": etag_parsed_a},
+        )
+        assert parsed_b.status_code == 200
+        assert parsed_b.headers["etag"] != etag_parsed_a
+
+
+def test_structured_parsed_handler_304_requires_held_lease(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """parsed_handler must check ref.lease.require_held() before answering 304."""
+    from metabrowser.builtin_plugins import structured as structured_plugin
+    from metabrowser.source import ContentRef, SourceLease
+
+    target = tmp_path / "data.json"
+    target.write_text('{"k": 1}\n', encoding="utf-8")
+    server._set_root_dir(tmp_path)
+
+    lease = SourceLease(generation=1)
+    real_resolve = structured_plugin.resolve_content
+
+    async def leased_resolve(raw_path: str) -> ContentRef | None:
+        ref = await real_resolve(raw_path)
+        if ref is None:
+            return None
+        return ContentRef(
+            identity=ref.identity,
+            logical_ext=ref.logical_ext,
+            fingerprint=ref.fingerprint,
+            stored_size=ref.stored_size,
+            reader=ref.reader,
+            lease=lease,
+            storage_tag=ref.storage_tag,
+        )
+
+    monkeypatch.setattr(structured_plugin, "resolve_content", leased_resolve)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        first = client.get("/api/plugin/structured/parsed", params={"path": "data.json"})
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+
+        lease.release()
+        stale = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "data.json"},
+            headers={"if-none-match": etag},
+        )
+        assert stale.status_code == 409
+
+
+def test_structured_nodes_compact_offsets_and_keep_source_subsumption(tmp_path: Path) -> None:
+    """ASCII documents omit offsets; non-ASCII use array('I'); keep_source=True evicts False."""
+    from array import array
+
+    from metabrowser.structured_nodes import parse_structured
+
+    ascii_parsed = parse_structured(b'{"a": 1, "b": "hello"}', "json")
+    assert ascii_parsed.offsets is None
+    assert ascii_parsed.retained_bytes >= ascii_parsed.node_count * 320
+
+    utf8_parsed = parse_structured('{"a": "café"}'.encode(), "json")
+    assert isinstance(utf8_parsed.offsets, array)
+    assert utf8_parsed.offsets.typecode == "I"
+
+    yaml_file = tmp_path / "doc.yaml"
+    yaml_file.write_text("alpha:\n  x: 1\nbeta:\n  y: 2\n", encoding="utf-8")
+    server._set_root_dir(tmp_path)
+    nodes_route._NODES_PARSE_CACHE.clear()
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        r1 = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "doc.yaml", "projection": "nodes", "node": "[]"},
+        )
+        assert r1.status_code == 200
+        assert len(nodes_route._NODES_PARSE_CACHE._items) == 1
+
+        # copy=row inserts keep_source=True and must evict the subsumed keep_source=False entry.
+        r2 = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "doc.yaml", "projection": "nodes", "node": '["alpha"]', "copy": "row"},
+        )
+        assert r2.status_code == 200
+        assert "copy_text" in r2.json()
+        assert len(nodes_route._NODES_PARSE_CACHE._items) == 1
+        sole_entry = next(iter(nodes_route._NODES_PARSE_CACHE._items.values()))
+        assert isinstance(sole_entry, nodes_route._CachedStandalone)
+        assert sole_entry.parsed is not None
+        assert sole_entry.parsed.keep_source is True
+
+
+def test_kpress_render_cache_root_clear_post_isolation_and_oversized_eviction(
+    tmp_path: Path,
+) -> None:
+    """B4/C4/A8: root switch clears cache, POST overrides cannot evict GET entries, and oversized updates evict stale keys."""
+    from metabrowser.server import (
+        _KPRESS_POST_RENDER_CACHE,
+        _KPRESS_RENDER_CACHE,
+        _cached_kpress_render_entry,
+        _KpressRenderCache,
+    )
+
+    # 1. Weight accounting: empty embedded_paths drops base_payload (1x); non-empty keeps it (2x).
+    body = b'{"html":"<p>hi</p>"}'
+    no_embed = _cached_kpress_render_entry(
+        base_payload={"html": "<p>hi</p>"},
+        embedded_paths=(),
+        logical_size=10,
+        raw_versions={},
+        body_bytes=body,
+    )
+    assert no_embed.base_payload is None
+    assert no_embed.weight == len(body)
+
+    with_embed = _cached_kpress_render_entry(
+        base_payload={"html": "<p>hi</p>"},
+        embedded_paths=("pic.png",),
+        logical_size=10,
+        raw_versions={"pic.png": "v1"},
+        body_bytes=body,
+    )
+    assert with_embed.base_payload is not None
+    assert with_embed.weight == len(body) * 2
+
+    # 2. Oversized replacement evicts the stale key instead of leaving it pinned.
+    small_cache = _KpressRenderCache(max_entries=4, max_bytes=100, max_entry_bytes=50)
+    small_cache.put(("k",), no_embed)
+    assert small_cache.get(("k",)) is no_embed
+    oversized = _cached_kpress_render_entry(
+        base_payload={"html": "x" * 60},
+        embedded_paths=(),
+        logical_size=60,
+        raw_versions={},
+        body_bytes=b"x" * 60,
+    )
+    small_cache.put(("k",), oversized)
+    assert small_cache.get(("k",)) is None
+    assert small_cache._bytes == 0
+
+    # 3. GET and POST caches are partitioned and both clear on root switch.
+    doc = tmp_path / "readme.md"
+    doc.write_text("# Hello\n", encoding="utf-8")
+    server._set_root_dir(tmp_path)
+    _KPRESS_RENDER_CACHE.clear()
+    _KPRESS_POST_RENDER_CACHE.clear()
+
+    with TestClient(server.app) as client:
+        r_get = client.get("/api/kpress/render", params={"path": "readme.md"})
+        assert r_get.status_code == 200
+        assert len(_KPRESS_RENDER_CACHE._items) == 1
+        assert len(_KPRESS_POST_RENDER_CACHE._items) == 0
+
+        r_post = client.post(
+            "/api/kpress/render",
+            json={"path": "readme.md", "view": "document", "source_text": "# Override\n"},
+        )
+        assert r_post.status_code == 200
+        assert len(_KPRESS_RENDER_CACHE._items) == 1
+        assert len(_KPRESS_POST_RENDER_CACHE._items) == 1
+
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert len(_KPRESS_RENDER_CACHE._items) == 0
+    assert len(_KPRESS_POST_RENDER_CACHE._items) == 0

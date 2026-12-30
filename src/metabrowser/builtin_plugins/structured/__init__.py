@@ -32,7 +32,10 @@ import functools
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from metabrowser.builtin_plugins.structured.nodes_route import read_projection
+from metabrowser.builtin_plugins.structured.nodes_route import (
+    read_projection,
+    structured_ref_scope,
+)
 from metabrowser.builtin_plugins.structured.parser import (
     STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
@@ -117,11 +120,13 @@ async def parsed_handler(request: Request) -> Response:
                 status_code=400,
             )
         etag = build_scoped_etag(
-            f"structured-parsed\0{ref.identity}\0{ext}\0{ref.fingerprint}\0"
-            f"{STRUCTURED_PARSE_MAX_BYTES}"
+            f"structured-parsed\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
+            f"{ref.fingerprint}\0{STRUCTURED_PARSE_MAX_BYTES}"
         )
         headers = etag_headers(etag)
         if matches_if_none_match(request, etag, wildcard=False):
+            if ref.lease is not None:
+                ref.lease.require_held()
             return Response(status_code=304, headers=headers)
         payload = await load_structured_payload(ref)
     except ContentReadError as exc:

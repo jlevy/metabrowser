@@ -691,27 +691,37 @@ def test_commit_detail_memo_hits_304_and_invalidates_on_ref_move(repo: Path) -> 
         assert "v-detail-memo" in ref_names
 
 
-def test_commit_markdown_memo_is_immutable_and_survives_ref_moves(repo: Path) -> None:
+def test_commit_markdown_memo_revalidates_with_etag_and_invalidates_on_replace_ref(
+    repo: Path,
+) -> None:
     (repo / "body.txt").write_text("hello\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "subject line\n\nSome **markdown** body prose.\n")
-    oid = _git(repo, "rev-parse", "HEAD")
+    first_oid = _git(repo, "rev-parse", "HEAD")
+    (repo / "body2.txt").write_text("world\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "second\n\nReplacement **prose** body.\n")
+    second_oid = _git(repo, "rev-parse", "HEAD")
     with TestClient(app) as client:
-        first = client.get(f"/api/git/commit-markdown/{oid}")
+        first = client.get(f"/api/git/commit-markdown/{first_oid}")
         assert first.status_code == 200
         etag = first.headers.get("etag")
         assert etag
-        assert first.headers.get("cache-control") == "private, max-age=31536000, immutable"
+        # Unversioned URL must revalidate rather than pin immutable HTML for a year.
+        assert first.headers.get("cache-control") == "private, no-cache"
+        assert "immutable" not in first.headers.get("cache-control", "")
         assert "<strong>markdown</strong>" in first.json()["html"]
 
         spawns, patch = _counting()
         with patch:
-            again = client.get(f"/api/git/commit-markdown/{oid}")
-            held = client.get(f"/api/git/commit-markdown/{oid}", headers={"If-None-Match": etag})
-            # Moving refs does NOT invalidate an immutable commit OID's Markdown body.
+            again = client.get(f"/api/git/commit-markdown/{first_oid}")
+            held = client.get(
+                f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
+            )
+            # Moving ordinary refs does NOT invalidate a commit OID's Markdown body.
             _git(repo, "tag", "v-md-memo")
             after_tag = client.get(
-                f"/api/git/commit-markdown/{oid}", headers={"If-None-Match": etag}
+                f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
             )
         assert spawns.calls == [], "repeated commit-markdown ran Git"
         assert again.status_code == 200
@@ -720,7 +730,51 @@ def test_commit_markdown_memo_is_immutable_and_survives_ref_moves(repo: Path) ->
         assert held.status_code == 304
         assert after_tag.status_code == 304
 
+        # Adding a local replace ref moves the memo key and ETag.
+        _git(repo, "replace", first_oid, second_oid)
+        replaced = client.get(
+            f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
+        )
+        assert replaced.status_code == 200
+        assert replaced.headers["etag"] != etag
+        assert "<strong>prose</strong>" in replaced.json()["html"]
+
         # Unknown revision returns 404 and is never cached or marked immutable.
         missing = client.get(f"/api/git/commit-markdown/{'0' * 40}")
         assert missing.status_code == 404
         assert "immutable" not in missing.headers.get("cache-control", "")
+
+
+def test_prepare_initial_history_runs_summary_after_refs_and_textconv(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git import routes as git_routes
+
+    events: list[str] = []
+    real_textconv = git_routes._warm_textconv
+    real_refs = git_routes._warm_refs
+    real_summary = git_routes._warm_summary
+
+    async def tracked_textconv(*args: Any, **kwargs: Any) -> None:
+        events.append("textconv:start")
+        await real_textconv(*args, **kwargs)
+        events.append("textconv:end")
+
+    async def tracked_refs(*args: Any, **kwargs: Any) -> None:
+        events.append("refs:start")
+        await real_refs(*args, **kwargs)
+        events.append("refs:end")
+
+    async def tracked_summary(*args: Any, **kwargs: Any) -> None:
+        events.append("summary:start")
+        await real_summary(*args, **kwargs)
+        events.append("summary:end")
+
+    monkeypatch.setattr(git_routes, "_warm_textconv", tracked_textconv)
+    monkeypatch.setattr(git_routes, "_warm_refs", tracked_refs)
+    monkeypatch.setattr(git_routes, "_warm_summary", tracked_summary)
+    asyncio.run(prepare_initial_history())
+    assert "summary:start" in events
+    summary_start = events.index("summary:start")
+    assert events.index("textconv:end") < summary_start
+    assert events.index("refs:end") < summary_start

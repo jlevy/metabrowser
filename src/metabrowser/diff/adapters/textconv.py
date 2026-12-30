@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import os
 import re
 import stat
@@ -292,6 +293,21 @@ def _read(out: bytes, cwd: Path, env: dict[str, str]) -> tuple[bool, set[Path]]:
             submodule_diff = value.strip().lower() == b"diff"
         if name.startswith("includeif.onbranch:"):
             raise _Unsure("an include follows the branch")
+        if name == "core.attributesfile" and value:
+            attr_path = os.fsdecode(value)
+            if attr_path.startswith("%(") or (
+                attr_path.startswith("~") and not attr_path.startswith("~/")
+            ):
+                raise _Unsure(f"core.attributesFile is named {attr_path!r}")
+            if attr_path.startswith("~/"):
+                if not home:
+                    raise _Unsure("core.attributesFile names a home there is none of")
+                attr_path = home + attr_path[1:]
+            attr_target = Path(attr_path)
+            if not attr_target.is_absolute():
+                raise _Unsure("core.attributesFile is relative")
+            files.add(attr_target)
+            continue
         included = name == "include.path" or (
             name.startswith("includeif.") and name.endswith(".path")
         )
@@ -412,6 +428,48 @@ def _read_named_only(out: bytes) -> bool:
     ) or bool(submodule and submodule[-1].strip().lower() == b"diff")
 
 
+async def folder_config_stamp(location: GitLocation) -> tuple[Path, Path, bytes] | None:
+    """Return ``(common_dir, worktree_dir, config_digest)`` for a local folder, or ``None``.
+
+    Reuses the verified config/include/``core.attributesFile`` stamp from
+    :func:`textconv_answer` and folds every ``GIT_CONFIG*`` environment variable and
+    ``location.config_args`` into ``config_digest``. Fails closed (returns ``None``) when
+    ``GIT_CONFIG`` is set or when Git's full configuration input set cannot be proven.
+    """
+    if location.target is not None or location.cwd is None:
+        return None
+    env = _environment(location)
+    if "GIT_CONFIG" in env:
+        return None
+    await textconv_answer(location)
+    key = _key(location, env)
+    kept = _KEPT.get(key)
+    if kept is None:
+        return None
+    try:
+        common, worktree = await asyncio.to_thread(_git_dirs, location)
+    except _Unsure:
+        return None
+    digest = hashlib.blake2b(digest_size=16)
+    for part in key:
+        digest.update(part.encode("utf-8", errors="surrogatepass"))
+        digest.update(b"\0")
+    for path_str, file_state in kept.stamp:
+        digest.update(path_str.encode("utf-8", errors="surrogatepass"))
+        digest.update(b"=")
+        digest.update(repr(file_state).encode("ascii"))
+        digest.update(b"\0")
+    return common, worktree, digest.digest()
+
+
+def git_dirs_for(location: GitLocation) -> tuple[Path, Path] | None:
+    """Return ``(common_dir, worktree_dir)`` for *location*, or ``None`` if unsure."""
+    try:
+        return _git_dirs(location)
+    except _Unsure:
+        return None
+
+
 def forget() -> None:
     """Drop every kept answer, for a test that counts the processes of a cold one."""
     _KEPT.clear()
@@ -421,7 +479,9 @@ def forget() -> None:
 
 __all__ = [
     "MAX_KEPT_CONFIGURATIONS",
+    "folder_config_stamp",
     "forget",
+    "git_dirs_for",
     "kept_textconv_named",
     "read_textconv_named",
     "textconv_answer",

@@ -944,3 +944,115 @@ def test_body_admission_does_not_revive_after_lru_eviction_or_cache_replacement(
     replacement = ComparisonCache()
     replacement.remember_body(key, b"old", generation=current)
     assert replacement.sizes() == {"manifests": 0, "bodies": 0, "body_bytes": 0}
+
+
+def test_folder_comparison_token_hardening_and_root_switch_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folder token folds subdirectory .gitattributes & core.attributesFile, fails closed on GIT_CONFIG and >64/nested replace refs, and clears on root switch."""
+    import os
+
+    from metabrowser import server
+    from metabrowser.diff.adapters import textconv
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    base, target = build_diff_fixture(work)
+    sub = work / "sub"
+    sub.mkdir()
+    sub_attr = sub / ".gitattributes"
+    sub_attr.write_text("*.bin binary\n")
+    git(work, "add", "sub/.gitattributes")
+    git(work, "commit", "-qm", "add sub gitattributes")
+    location = GitLocation.filesystem(work)
+    textconv.forget()
+
+    token1 = asyncio.run(sidekick._folder_comparison_token(location))
+    assert token1.startswith("folder-")
+
+    # Editing tracked subdirectory .gitattributes moves the folder token.
+    sub_attr.write_text("*.py -diff\n")
+    st = sub_attr.stat()
+    os.utime(sub_attr, ns=(st.st_mtime_ns + 5_000_000_000, st.st_mtime_ns + 5_000_000_000))
+    token2 = asyncio.run(sidekick._folder_comparison_token(location))
+    assert token2.startswith("folder-") and token2 != token1
+
+    # GIT_CONFIG in environment fails closed (uncached).
+    monkeypatch.setenv("GIT_CONFIG", str(tmp_path / "custom.gitconfig"))
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    monkeypatch.delenv("GIT_CONFIG")
+
+    # Nested directory under refs/replace fails closed.
+    nested = work / ".git" / "refs" / "replace" / "nested"
+    nested.mkdir(parents=True)
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    nested.rmdir()
+
+    # >64 entries under refs/replace fails closed.
+    replace_dir = work / ".git" / "refs" / "replace"
+    for i in range(65):
+        (replace_dir / f"{i:040x}").write_text(f"{target}\n")
+    assert asyncio.run(sidekick._folder_comparison_token(location)) == ""
+    for i in range(65):
+        (replace_dir / f"{i:040x}").unlink()
+    assert asyncio.run(sidekick._folder_comparison_token(location)).startswith("folder-")
+
+    # Switching roots drops local-folder entries from _COMPARISONS via register_root_callback.
+    cache = ComparisonCache()
+    monkeypatch.setattr(sidekick, "_COMPARISONS", cache)
+    folder_key = (str(work), token1, base, target, "merge_base")
+    store_key = ("/store", "store-token", base, target, "merge_base")
+    gen = cache.body_generation()
+    cache.remember_body((*folder_key, "", "50"), b"folder-body", generation=gen)
+    cache.remember_body((*store_key, "", "50"), b"store-body", generation=gen)
+    assert cache.sizes()["bodies"] == 2
+    other_root = tmp_path / "other"
+    other_root.mkdir()
+    server._set_root_dir(other_root)
+    assert cache.body((*folder_key, "", "50")) is None
+    assert cache.body((*store_key, "", "50")) == b"store-body"
+
+
+def test_loopback_non_gzip_miss_returns_without_waiting_for_gzip_compress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3: non-gzip local response returns immediately before background gzip finishes."""
+    store, base, target = _store(tmp_path)
+    location = GitLocation.revision(repository_store_target(git_dir=store), target)
+    intent = {"left": base, "right": target, "base_policy": "merge_base"}
+    cache = ComparisonCache()
+    monkeypatch.setattr(sidekick, "_COMPARISONS", cache)
+
+    async def run() -> None:
+        entered = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        real_encode = sidekick.encode_body
+
+        def blocked_encode(body: bytes) -> bytes:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10), "encode barrier timed out"
+            return real_encode(body)
+
+        monkeypatch.setattr(sidekick, "encode_body", blocked_encode)
+        try:
+            # Must complete WITHOUT waiting for release.set()!
+            resp = await asyncio.wait_for(
+                sidekick.comparison_at(_plain_request(**intent), location),
+                timeout=5,
+            )
+            assert resp.status_code == 200
+            assert "content-encoding" not in resp.headers
+            assert cache.sizes()["bodies"] == 1
+            await asyncio.wait_for(entered.wait(), timeout=5)
+        finally:
+            release.set()
+        await sidekick._drain_pending_body_encodes()
+        # After background compression finishes, the cached entry is compacted to gzip.
+        key = sidekick.comparison_cache_key(location, intent, store_tag(store))
+        assert key is not None
+        answer_key = (*key, "", "50")
+        entry = cache.body_entry(answer_key)
+        assert entry is not None and entry[1] is True
+
+    asyncio.run(run())

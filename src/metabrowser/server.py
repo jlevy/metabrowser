@@ -4916,23 +4916,55 @@ def _frontmatter_detail(reason: str | None) -> dict[str, str]:
 _KPRESS_RENDER_CACHE_MAX_ENTRIES: Final = 64
 _KPRESS_RENDER_CACHE_MAX_BYTES: Final = 16 * 1024 * 1024
 _KPRESS_RENDER_CACHE_MAX_ENTRY_BYTES: Final = 4 * 1024 * 1024
+_KPRESS_POST_RENDER_CACHE_MAX_ENTRIES: Final = 8
+_KPRESS_POST_RENDER_CACHE_MAX_BYTES: Final = 4 * 1024 * 1024
+_KPRESS_POST_RENDER_CACHE_MAX_ENTRY_BYTES: Final = 2 * 1024 * 1024
 
 
 @dataclass(slots=True)
 class _CachedKpressRender:
     """One completed KPress render held in the parent process.
 
-    ``base_payload`` holds everything except ``raw_versions`` and is never mutated.
-    ``embedded_paths`` keeps the extracted ``/raw`` identities so repeat requests
-    re-stat embedded resources without re-parsing the HTML, and ``body_bytes`` holds
-    the serialized JSON for ``raw_versions`` so unchanged repeats skip encoding too.
+    ``base_payload`` holds everything except ``raw_versions`` and is retained only
+    when ``embedded_paths`` is non-empty (so an asset change can re-serialize without
+    re-rendering); ``weight`` accounts for both ``body_bytes`` and ``base_payload``
+    when both are retained (2x ``len(body_bytes)``, measured with tracemalloc).
     """
 
-    base_payload: dict[str, Any]
+    base_payload: dict[str, Any] | None
     embedded_paths: tuple[str, ...]
     logical_size: int
     raw_versions: dict[str, str]
     body_bytes: bytes
+    weight: int
+
+
+def _cached_kpress_render_entry(
+    *,
+    base_payload: dict[str, Any],
+    embedded_paths: tuple[str, ...],
+    logical_size: int,
+    raw_versions: dict[str, str],
+    body_bytes: bytes,
+) -> _CachedKpressRender:
+    kept_base = base_payload if embedded_paths else None
+    weight = len(body_bytes) * (2 if kept_base is not None else 1)
+    return _CachedKpressRender(
+        base_payload=kept_base,
+        embedded_paths=embedded_paths,
+        logical_size=logical_size,
+        raw_versions=raw_versions,
+        body_bytes=body_bytes,
+        weight=weight,
+    )
+
+
+def _encode_json_bytes(payload: dict[str, Any]) -> bytes:
+    return bytes(JSONResponse(payload).body)
+
+
+def _hash_source_override(source_override: str) -> str:
+    return hashlib.sha256(source_override.encode("utf-8")).hexdigest()
 
 
 class _KpressRenderCache:
@@ -4958,17 +4990,17 @@ class _KpressRenderCache:
         return entry
 
     def put(self, key: tuple[object, ...], entry: _CachedKpressRender) -> None:
-        weight = len(entry.body_bytes)
-        if weight > self._max_entry_bytes:
-            return
         replaced = self._items.pop(key, None)
         if replaced is not None:
-            self._bytes -= len(replaced.body_bytes)
+            self._bytes -= replaced.weight
+        weight = entry.weight
+        if weight > self._max_entry_bytes:
+            return
         self._items[key] = entry
         self._bytes += weight
         while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
             _, dropped = self._items.popitem(last=False)
-            self._bytes -= len(dropped.body_bytes)
+            self._bytes -= dropped.weight
 
     def clear(self) -> None:
         self._items.clear()
@@ -4976,6 +5008,15 @@ class _KpressRenderCache:
 
 
 _KPRESS_RENDER_CACHE = _KpressRenderCache()
+# Keep POST `source_override` renders in a separate small partition so arbitrary
+# POST bodies cannot evict cached GET renders.
+_KPRESS_POST_RENDER_CACHE = _KpressRenderCache(
+    max_entries=_KPRESS_POST_RENDER_CACHE_MAX_ENTRIES,
+    max_bytes=_KPRESS_POST_RENDER_CACHE_MAX_BYTES,
+    max_entry_bytes=_KPRESS_POST_RENDER_CACHE_MAX_ENTRY_BYTES,
+)
+_paths_safe.register_root_callback(_KPRESS_RENDER_CACHE.clear)
+_paths_safe.register_root_callback(_KPRESS_POST_RENDER_CACHE.clear)
 
 
 def _file_stat_fingerprint(stat: os.stat_result) -> str:
@@ -5135,8 +5176,9 @@ async def api_kpress_render(request: Request) -> Response:
     source_override_hash = (
         ""
         if source_override is None
-        else hashlib.sha256(source_override.encode("utf-8")).hexdigest()
+        else await asyncio.to_thread(_hash_source_override, source_override)
     )
+    render_cache = _KPRESS_RENDER_CACHE if source_override is None else _KPRESS_POST_RENDER_CACHE
     renderer_identity: object = (
         id(kpress_adapter.render_kpress_view) if trust_mode == "trusted" else id(shared_worker())
     )
@@ -5154,7 +5196,7 @@ async def api_kpress_render(request: Request) -> Response:
         renderer_identity,
     )
 
-    cached = _KPRESS_RENDER_CACHE.get(cache_key)
+    cached = render_cache.get(cache_key)
     if cached is not None and cached.logical_size <= _TEXT_PREVIEW_MAX_CHUNK_BYTES:
         if cached.embedded_paths:
             with server_timing.phase("read"):
@@ -5182,13 +5224,13 @@ async def api_kpress_render(request: Request) -> Response:
             response_headers = {"cache-control": "no-cache"}
         if raw_versions == cached.raw_versions:
             body_bytes = cached.body_bytes
-        else:
-            body_bytes = bytes(
-                JSONResponse({**cached.base_payload, "raw_versions": raw_versions}).body
+        elif cached.base_payload is not None:
+            body_bytes = await asyncio.to_thread(
+                _encode_json_bytes, {**cached.base_payload, "raw_versions": raw_versions}
             )
-            _KPRESS_RENDER_CACHE.put(
+            render_cache.put(
                 cache_key,
-                _CachedKpressRender(
+                _cached_kpress_render_entry(
                     base_payload=cached.base_payload,
                     embedded_paths=cached.embedded_paths,
                     logical_size=cached.logical_size,
@@ -5196,6 +5238,8 @@ async def api_kpress_render(request: Request) -> Response:
                     body_bytes=body_bytes,
                 ),
             )
+        else:
+            body_bytes = cached.body_bytes
         return Response(body_bytes, media_type="application/json", headers=response_headers)
 
     try:
@@ -5376,10 +5420,12 @@ async def api_kpress_render(request: Request) -> Response:
     with server_timing.phase("read"):
         embedded_paths, raw_versions = await asyncio.to_thread(_extract_raw_versions)
     base_payload = {**rendered, **_frontmatter_detail(frontmatter_error)}
-    body_bytes = bytes(JSONResponse({**base_payload, "raw_versions": raw_versions}).body)
-    _KPRESS_RENDER_CACHE.put(
+    body_bytes = await asyncio.to_thread(
+        _encode_json_bytes, {**base_payload, "raw_versions": raw_versions}
+    )
+    render_cache.put(
         cache_key,
-        _CachedKpressRender(
+        _cached_kpress_render_entry(
             base_payload=base_payload,
             embedded_paths=embedded_paths,
             logical_size=logical_size,
