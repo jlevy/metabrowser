@@ -111,11 +111,45 @@
   }
 
   /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (window)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
+  /**
    * Each mounted heading must match the current address. A connected, inert stage and
-   * the retained page it replaces can coexist while a read is in flight. Direct pane
-   * selectors exclude the stage, and identity matching excludes the retained page.
+   * the retained page it replaces can coexist while a read is in flight. Direct active-root
+   * selectors exclude stages and suspended sibling hosts, and identity matching excludes
+   * the retained page.
    */
   function describe() {
+    const root = activePreviewRoot(preview);
     const { pathname, search, hash } = window.location;
     const target = routes.parse(pathname, search, hash);
     if (target) {
@@ -129,7 +163,7 @@
         };
       }
       const path = target.path.replace(/\/$/, "");
-      const header = preview?.querySelector(fileHeader);
+      const header = root?.querySelector(fileHeader);
       const committed = header?.getAttribute("data-path") === path;
       const folder = committed
         ? header?.classList.contains("folder-header")
@@ -186,7 +220,7 @@
     const pull = pulls?.parsePull(pathname);
     const review = stack || pull;
     if (review) {
-      const heading = preview?.querySelector(pullHeader);
+      const heading = root?.querySelector(pullHeader);
       const host = /** @type {HTMLElement | null | undefined} */ (heading?.closest(".github-pull"));
       const number = `#${review.number}`;
       const committed =
@@ -212,16 +246,14 @@
         title: pullsList,
         icon: "gitPullRequest",
         context: listContext(list.state, search),
-        committed: !!preview?.querySelector(
-          ":scope > .pull-request-list-host > .github-pulls-page",
-        ),
+        committed: !!root?.querySelector(":scope > .pull-request-list-host > .github-pulls-page"),
       };
     }
 
     const issueRoutes = window.MetabrowserIssueRoute;
     const issue = issueRoutes?.parseIssue(pathname);
     if (issue) {
-      const heading = preview?.querySelector(issueHeader);
+      const heading = root?.querySelector(issueHeader);
       const host = /** @type {HTMLElement | null | undefined} */ (
         heading?.closest(".issue-host, .github-issue-page")
       );
@@ -248,13 +280,13 @@
         title: issuesList,
         icon: "circleDot",
         context: listContext(issueListRoute.state, search),
-        committed: !!preview?.querySelector(":scope > .issue-list-host"),
+        committed: !!root?.querySelector(":scope > .issue-list-host"),
       };
     }
 
     const commit = routes.parseCommit(pathname);
     if (commit) {
-      const stage = preview?.querySelector(commitStage);
+      const stage = root?.querySelector(commitStage);
       const committed = stage?.getAttribute("data-revision") === commit.revision;
       const short = committed
         ? stage?.querySelector(".git-commit-sha")?.textContent
@@ -346,8 +378,33 @@
     };
   }
 
-  /** @param {"back" | "forward"} direction */
-  function animateHistoryArrival(direction) {
+  /** @param {Node | null} node @returns {boolean} */
+  function isAnimatableNode(node) {
+    if (!(node instanceof Element)) {
+      return false;
+    }
+    if (
+      node.classList.contains("preview-file-stage") ||
+      node.classList.contains("loading") ||
+      /** @type {HTMLElement} */ (node).inert
+    ) {
+      return false;
+    }
+    if (node.classList.contains("preview-surface-host")) {
+      if (/** @type {HTMLElement} */ (node).dataset?.surfaceState !== "active") {
+        return false;
+      }
+      const children = node.children;
+      if (!children || typeof children.length !== "number") {
+        return false;
+      }
+      return Array.from(children).some((child) => isAnimatableNode(child));
+    }
+    return true;
+  }
+
+  /** @param {"back" | "forward"} direction @param {HTMLElement | null} [host] */
+  function animateHistoryArrival(direction, host = null) {
     cancelHistoryAnimations();
     if (!preview || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
       return;
@@ -355,13 +412,8 @@
     const rtl = window.getComputedStyle?.(preview)?.direction === "rtl";
     const sign = (direction === "back" ? -1 : 1) * (rtl ? -1 : 1);
     const offset = sign * HISTORY_TRANSITION_OFFSET_PX;
-    const targets = Array.from(preview.children ?? []).filter(
-      (child) =>
-        child instanceof Element &&
-        !child.classList.contains("preview-file-stage") &&
-        !child.classList.contains("loading") &&
-        !(/** @type {HTMLElement} */ (child).inert),
-    );
+    const root = host && host !== preview ? host : activePreviewRoot(preview);
+    const targets = Array.from(root?.children ?? []).filter((child) => isAnimatableNode(child));
     for (const target of targets) {
       if (typeof target.animate !== "function") {
         continue;
@@ -385,6 +437,44 @@
         { once: true },
       );
     }
+  }
+
+  /**
+   * Consume a pending Back/Forward transition at most once for the active surface.
+   *
+   * @param {HTMLElement | null} [host]
+   */
+  function consumeHistoryTransition(host = null) {
+    if (!pendingHistoryTransition?.popstateSeen) {
+      return false;
+    }
+    const root = host && host !== preview ? host : activePreviewRoot(preview);
+    if (!root || (root !== preview && !isAnimatableNode(root))) {
+      return false;
+    }
+    const targets = Array.from(root.children ?? []).filter((child) => isAnimatableNode(child));
+    if (targets.length === 0) {
+      return false;
+    }
+    const transition = pendingHistoryTransition;
+    pendingHistoryTransition = null;
+    if (Date.now() <= transition.expiresAt && transition.popstateHref === window.location.href) {
+      animateHistoryArrival(transition.direction, root);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Called by `MetabrowserSurfaceStore` when a surface commits (`H100`) or resumes
+   * (Tier 1 / Tier 2), so history arrival animations and page labels update even when
+   * activation flips attributes rather than adding `#preview-pane` child nodes.
+   *
+   * @param {HTMLElement | null} [host]
+   */
+  function surfaceActivated(host = null) {
+    consumeHistoryTransition(host);
+    addressChanged();
   }
 
   /** Stop suppressing repeats when traversing, including between equal URLs. */
@@ -436,32 +526,24 @@
   // Most subtree work is body content (a diff, Markdown, a live log). Only changes
   // near an app-owned header, or the installation of a new pane, can change its identity.
   new MutationObserver((changes) => {
+    const activeRoot = activePreviewRoot(preview);
     if (
       pendingHistoryTransition?.popstateSeen &&
       changes.some(
         (change) =>
-          change.target === preview &&
+          (change.target === preview || change.target === activeRoot) &&
           change.type === "childList" &&
-          Array.from(change.addedNodes ?? []).some(
-            (node) =>
-              node instanceof Element &&
-              !node.classList.contains("preview-file-stage") &&
-              !node.classList.contains("loading") &&
-              !(/** @type {HTMLElement} */ (node).inert),
-          ),
+          Array.from(change.addedNodes ?? []).some((node) => isAnimatableNode(node)),
       )
     ) {
-      const transition = pendingHistoryTransition;
-      pendingHistoryTransition = null;
-      if (Date.now() <= transition.expiresAt && transition.popstateHref === window.location.href) {
-        animateHistoryArrival(transition.direction);
-      }
+      consumeHistoryTransition(activeRoot);
     }
     if (
       changes.some(({ target }) => {
         const node = target instanceof Element ? target : target.parentElement;
         return (
           node === preview ||
+          node === activeRoot ||
           node?.matches(
             ".view-header, .github-pull, .pull-request-list-host, .issue-list-host, .issue-host, .github-issue-page",
           ) === true ||
@@ -478,13 +560,17 @@
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ["data-state", "data-page-icon", "data-preview-owner"],
+    attributeFilter: ["data-state", "data-page-icon", "data-preview-owner", "data-surface-state"],
   });
 
   window.addEventListener("popstate", restore);
   window.addEventListener("pageshow", restore);
   window.addEventListener("hashchange", handleHashChange);
   window.addEventListener("metabrowser:navigation-fragment", addressChanged);
-  window.MetabrowserPageLabels = Object.freeze({ addressChanged, prepareHistoryTransition });
+  window.MetabrowserPageLabels = Object.freeze({
+    addressChanged,
+    prepareHistoryTransition,
+    surfaceActivated,
+  });
   publish();
 })();

@@ -89,27 +89,35 @@ function restoreTheme() {
 
 /**
  * Print in the light theme while a rendered document is on the page (`printLight`), and
- * return its release. The window's two listeners are added for the first holder and
- * removed with the last. Where there is no window, as in a browserless session that mounts
- * a document to read its markup, nothing prints, and the release does nothing.
+ * return its release (with reversible `suspend()` / `resume()` hooks for retained surfaces).
+ * The window's two listeners are added for the first holder and removed with the last. Where
+ * there is no window, as in a browserless session that mounts a document to read its markup,
+ * nothing prints, and the release does nothing.
  *
- * @returns {() => void}
+ * @returns {(() => void) & {suspend(): void, resume(): void}}
  */
 export function holdLightPrintTheme() {
   if (typeof window === "undefined") {
-    return () => {};
+    return Object.assign(() => {}, { suspend() {}, resume() {} });
   }
-  printThemeHolders += 1;
-  if (printThemeHolders === 1) {
-    window.addEventListener("beforeprint", printLight);
-    window.addEventListener("afterprint", restoreTheme);
-  }
+  let holding = false;
   let released = false;
-  return () => {
-    if (released) {
+  const acquire = () => {
+    if (holding || released) {
       return;
     }
-    released = true;
+    holding = true;
+    printThemeHolders += 1;
+    if (printThemeHolders === 1) {
+      window.addEventListener("beforeprint", printLight);
+      window.addEventListener("afterprint", restoreTheme);
+    }
+  };
+  const drop = () => {
+    if (!holding) {
+      return;
+    }
+    holding = false;
     printThemeHolders -= 1;
     if (printThemeHolders === 0) {
       window.removeEventListener("beforeprint", printLight);
@@ -117,6 +125,22 @@ export function holdLightPrintTheme() {
       restoreTheme();
     }
   };
+  acquire();
+  const release = () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    drop();
+  };
+  return Object.assign(release, {
+    suspend() {
+      drop();
+    },
+    resume() {
+      acquire();
+    },
+  });
 }
 
 /**
@@ -152,12 +176,12 @@ export function documentCard(container) {
  * @param {Pick<MetabrowserPublicSdk, "ownDelegate">} mb
  * @param {{diagrams?: () => Promise<unknown> | null | undefined}} [options] `diagrams`
  *   returns the promise that settles once the document's diagrams are drawn, if any.
- * @returns {() => void}
+ * @returns {(() => void) & {suspend(): void, resume(): void}}
  */
 export function mountPrintIndicator(container, mb, options = {}) {
   const card = documentCard(container);
   if (!card) {
-    return () => {};
+    return Object.assign(() => {}, { suspend() {}, resume() {} });
   }
   const button = container.ownerDocument.createElement("button");
   button.type = "button";
@@ -167,11 +191,12 @@ export function mountPrintIndicator(container, mb, options = {}) {
   button.innerHTML = PRINT_GLYPH;
   mb.ownDelegate(button);
   let disposed = false;
+  let suspended = false;
   let preparing = false;
   // The print the browser runs for Command-P, and the macOS app for File > Print, which
   // answers a page's `window.print()` (apps/macos PagePrint.swift).
   const onClick = () => {
-    if (preparing) {
+    if (preparing || suspended || disposed) {
       return;
     }
     preparing = true;
@@ -184,19 +209,32 @@ export function mountPrintIndicator(container, mb, options = {}) {
       .then(() => {
         preparing = false;
         button.removeAttribute("aria-busy");
-        if (!disposed) {
+        if (!disposed && !suspended) {
           window.print();
         }
       });
   };
   button.addEventListener("click", onClick);
   card.append(button);
-  return () => {
+  const dispose = () => {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     button.removeEventListener("click", onClick);
     button.remove();
   };
+  return Object.assign(dispose, {
+    suspend() {
+      if (!disposed) {
+        suspended = true;
+      }
+    },
+    resume() {
+      if (!disposed) {
+        suspended = false;
+      }
+    },
+  });
 }

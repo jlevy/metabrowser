@@ -7,6 +7,7 @@
 (function mountFontsetSwitcher() {
   const host = /** @type {Window & {
     __metabrowserFontsetSwitchMounted?: boolean;
+    __metabrowserFontEpoch?: number;
     getStoredInterfaceFont?(): string;
     applyInterfaceFont?(font: string, persist: boolean): void;
   }} */ (window);
@@ -14,6 +15,42 @@
     return;
   }
   host.__metabrowserFontsetSwitchMounted = true;
+
+  /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (window)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
+  function bumpFontEpoch() {
+    host.__metabrowserFontEpoch = (host.__metabrowserFontEpoch || 0) + 1;
+  }
 
   /**
    * @typedef {{
@@ -100,11 +137,16 @@
 
   /** @param {Promise<void>} cssReady */
   function refreshRenderedMath(cssReady) {
-    if (!document.querySelector(".kpress-math-render")) {
+    const scope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+    if (!scope.querySelector(".kpress-math-render")) {
       return;
     }
     void cssReady.then(() => {
-      void window.metabrowser?.kpressInitMath?.(document, { force: true });
+      const currentScope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+      if (!currentScope.querySelector(".kpress-math-render")) {
+        return;
+      }
+      void window.metabrowser?.kpressInitMath?.(currentScope, { force: true });
     });
   }
 
@@ -128,6 +170,7 @@
         if (data.fontset && typeof data.fontset.id === "string") {
           fontsets[data.fontset.id] = data.fontset;
           if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
+            bumpFontEpoch();
             const cssReady = updateStylesheet(data.fontset.id);
             updateFontsetDetails(data.fontset.id);
             refreshRenderedMath(cssReady);
@@ -154,11 +197,16 @@
   function applyInterfaceFont(font, persist) {
     const root = document.documentElement;
     const meta = fontsets[font];
+    const previousFont = root.getAttribute("data-app-font");
+    const previousMathText = root.getAttribute("data-kpress-math-text");
     root.setAttribute("data-app-font", font);
     if (meta?.delivery === "system" || font === "system") {
       root.setAttribute("data-kpress-math-text", "katex");
     } else {
       root.removeAttribute("data-kpress-math-text");
+    }
+    if (previousFont !== font || previousMathText !== root.getAttribute("data-kpress-math-text")) {
+      bumpFontEpoch();
     }
     if (persist) {
       writeCookie(INTERFACE_FONT_KEY, font);
@@ -182,6 +230,20 @@
 
   host.getStoredInterfaceFont = getStoredInterfaceFont;
   host.applyInterfaceFont = applyInterfaceFont;
+
+  if (typeof MutationObserver === "function") {
+    let observedProseFont = document.documentElement.getAttribute("data-prose-font");
+    new MutationObserver(() => {
+      const nextProseFont = document.documentElement.getAttribute("data-prose-font");
+      if (nextProseFont !== observedProseFont) {
+        observedProseFont = nextProseFont;
+        bumpFontEpoch();
+      }
+    }).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-prose-font"],
+    });
+  }
 
   const active = document.documentElement.getAttribute("data-app-font") || "";
   const fontSelect = /** @type {HTMLSelectElement | null} */ (

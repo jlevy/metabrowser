@@ -579,6 +579,14 @@
       return true;
     }
 
+    function leavePreview() {
+      if (typeof deps.suspendPreview === "function") {
+        deps.suspendPreview();
+      } else {
+        deps.cancelPreview();
+      }
+    }
+
     /**
      * Push *href*, an address *panelId* holds, and apply it: *show* brings the panel to the
      * front, the shell shows what the address names in the pane, and the Commits panel
@@ -601,7 +609,7 @@
         return;
       }
       if (panelId !== activeNavPanelId) {
-        deps.cancelPreview();
+        leavePreview();
       }
       window.history.pushState(state, "", href);
       rememberMainTabAddress();
@@ -707,6 +715,7 @@
      */
     function goHome() {
       deps.flushPage();
+      deps.clearSurfacePins?.();
       gitOpenPending = false;
       mainTabDestinations.clear();
       navPanelScroll.clear();
@@ -748,7 +757,7 @@
         // A file claims the pane itself; what another tab showed there goes now, as a
         // tab click's does. A pull request's page claims it as it opens.
         if (plan.tab === "files") {
-          deps.cancelPreview();
+          leavePreview();
         }
         activateNavPanel(plan.tab);
       }
@@ -771,7 +780,7 @@
       const panel = mainTabAtAddress();
       const switched = panel !== null && panel !== activeNavPanelId;
       if (switched) {
-        deps.cancelPreview();
+        leavePreview();
         markMainTabLanding(panel, "history");
       }
       rememberMainTabAddress();

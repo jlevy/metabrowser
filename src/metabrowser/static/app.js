@@ -369,74 +369,11 @@ function getLogicalName(entry) {
   return entry?.name ? entry.name : "";
 }
 
-// ── Syntax highlighting (client-side via highlight.js) ──────────
+// ── Syntax highlighting (client-side via highlight.js, deferred to view-composition.js) ──
 
-/** @type {WeakSet<Document | Element>} */
-var scheduledHighlightRoots = new WeakSet();
-
-/** @param {Document | Element} root */
-function highlightCode(root = document) {
-  // Highlight.js is a prefetched vendored enhancement. If the optional asset
-  // failed to load, no-op rather than aborting the readable plain-text render.
-  if (typeof hljs === "undefined") {
-    return;
-  }
-  // Skip raw blocks inside collapsed log events; renderLogTab can ship
-  // 1000+ such elements and hljs.highlightElement runs in ~1 ms each,
-  // so eager highlighting torpedoes the first paint of a big log file.
-  // The toggleEvent handler highlights on first expand instead.
-  var nodes = root.querySelectorAll("pre code:not(.hljs)");
-  var meta = { blocks: nodes.length, skipped_collapsed_log_blocks: 0 };
-  return _perf.measure(
-    "highlightCode",
-    () => {
-      nodes.forEach((el) => {
-        var rawLogHost = el.closest(".log-event-raw");
-        if (rawLogHost && !rawLogHost.closest(".log-event.expanded")) {
-          meta.skipped_collapsed_log_blocks += 1;
-          return;
-        }
-        // KPress highlights its own code server-side; re-running hljs over those
-        // blocks double-highlights and trips hljs's "unescaped HTML" warning on
-        // the markup KPress already emitted. Leave the kpress host alone.
-        if (el.closest(".metabrowser-kpress-host")) {
-          meta.skipped_kpress_blocks = (meta.skipped_kpress_blocks || 0) + 1;
-          return;
-        }
-        if (el.classList.contains("no-highlight")) {
-          meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
-          return;
-        }
-        hljs.highlightElement(el);
-      });
-    },
-    meta,
-  );
-}
-
-/**
- * Schedule optional syntax work after the next browser paint.
- * @param {Document | Element} [root]
- */
+/** @param {Document | Element} [root] */
 function scheduleHighlightCode(root = document) {
-  if (scheduledHighlightRoots.has(root)) {
-    return;
-  }
-  scheduledHighlightRoots.add(root);
-  var afterFrame = () => {
-    setTimeout(() => {
-      scheduledHighlightRoots.delete(root);
-      if (root !== document && !root.isConnected) {
-        return;
-      }
-      highlightCode(root);
-    }, 0);
-  };
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(afterFrame);
-  } else {
-    afterFrame();
-  }
+  window.MetabrowserViewComposition?.scheduleHighlightCode?.(root, _perf);
 }
 
 function formatAge(mtimeSec, options) {
@@ -588,6 +525,7 @@ function applyThemeMode(mode, persist) {
   // theme-agnostic and its automatic manifest omits the standalone resolver.
   document.documentElement.setAttribute("data-kpress-resolved-theme", resolved);
   if (previousResolved !== resolved) {
+    window.__metabrowserThemeEpoch = (window.__metabrowserThemeEpoch || 0) + 1;
     window.MetabrowserTheme.notifyChanged({ mode: normalized, resolved: resolved });
   }
   if (persist) {
@@ -605,8 +543,12 @@ function applyProseFont(font, persist) {
     writePrefCookie(PROSE_FONT_KEY, normalized);
   }
   markChooserSegments("#settings-menu [data-font-choice]", "fontChoice", normalized);
-  if (previous !== normalized && document.querySelector(".kpress-math-render")) {
-    void window.metabrowser?.kpressInitMath?.(document, { force: true });
+  if (previous !== normalized) {
+    window.__metabrowserFontEpoch = (window.__metabrowserFontEpoch || 0) + 1;
+    var mathScope = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+    if (mathScope.querySelector(".kpress-math-render")) {
+      void window.metabrowser?.kpressInitMath?.(mathScope, { force: true });
+    }
   }
 }
 
@@ -4734,6 +4676,85 @@ var pullHistoryGeneration = 0;
 var previewPane = window.MetabrowserNavigationRoute.createPreviewPaneLifecycle();
 /** @type {(() => void) | null} */
 var pendingFilePreviewStageCleanup = null;
+/** @type {MetabrowserSurfaceStore | null} */
+var surfaceStore = null;
+var savedGitHubDataSubscribed = false;
+
+/** @param {HTMLElement | null} preview @returns {HTMLElement | null} */
+function activePreviewRoot(preview) {
+  if (!preview) {
+    return null;
+  }
+  const rt = window.MetabrowserSurfaceStore;
+  if (typeof rt?.activePreviewRoot === "function") {
+    return rt.activePreviewRoot(preview);
+  }
+  return (
+    /** @type {HTMLElement | null} */ (
+      Array.from(preview.children ?? []).find(
+        (el) =>
+          el.classList?.contains("preview-surface-host") &&
+          /** @type {HTMLElement} */ (el).dataset?.surfaceState === "active",
+      )
+    ) ?? preview
+  );
+}
+
+/** @returns {MetabrowserSurfaceStore | null} */
+function getSurfaceStore() {
+  const rt = window.MetabrowserSurfaceStore;
+  if (!rt) {
+    return null;
+  }
+  surfaceStore ??= rt.shell({
+    pane: document.getElementById("preview-pane"),
+    previewPane,
+    onActivated: (e) => window.MetabrowserPageLabels?.surfaceActivated?.(e.host),
+    onSyncPane: () => shellKeymap?.syncPane(),
+  });
+  return surfaceStore;
+}
+
+/** @param {HTMLElement} preview @param {HTMLElement | string} content @param {string} [reason] */
+function mountUnmanagedPreviewHost(preview, content, reason = "handoff") {
+  stopFolderHeaderSubscription();
+  window.MetabrowserViewComposition?.disposePendingSurface?.();
+  if (window.__metabrowserPendingSurface) {
+    window.__metabrowserPendingSurface.host?.remove?.();
+    window.__metabrowserPendingSurface = null;
+  }
+  const store = getSurfaceStore();
+  if (store) {
+    return store.mountUnmanaged(preview, content, reason);
+  }
+  if (!preview.children || typeof preview.appendChild !== "function") {
+    if (typeof content === "string") {
+      preview.innerHTML = content;
+    } else {
+      preview.replaceChildren?.(content);
+    }
+    return preview;
+  }
+  const host = document.createElement("div");
+  host.className = "preview-surface-host";
+  host.dataset.surfaceState = "active";
+  if (typeof content === "string") {
+    host.innerHTML = content;
+  } else {
+    host.appendChild(content);
+  }
+  preview.replaceChildren(host);
+  return host;
+}
+
+function clearSurfacePins() {
+  const store = getSurfaceStore();
+  if (store) {
+    store.clearHomePins();
+  } else {
+    window.MetabrowserViewComposition?.disposePendingSurface?.();
+  }
+}
 
 function cancelPendingFilePreviewStage() {
   const cleanup = pendingFilePreviewStageCleanup;
@@ -4864,7 +4885,7 @@ function beginPreviewNavigation(claim) {
     return false;
   }
   const preview = document.getElementById("preview-pane");
-  const child = preview?.firstElementChild;
+  const child = activePreviewRoot(preview)?.firstElementChild;
   if (
     !preview ||
     !child ||
@@ -4901,18 +4922,26 @@ function isGitHistoryLanding() {
   );
 }
 
-function cancelMainTabPreview() {
+function suspendMainTabPreview() {
   pullHistoryGeneration += 1;
   selectFileAbortController?.abort();
   selectFileAbortController = null;
   closeLiveStream();
+  stopFolderHeaderSubscription();
+  const store = getSurfaceStore();
+  if (store?.active()?.tab === "files") {
+    store.suspendActive("tab-switch");
+  }
   claimPreview("none");
 }
 
 function attachMainTabs() {
+  getSurfaceStore();
   mainTabs ??=
     window.MetabrowserMainTabs?.create({
-      cancelPreview: cancelMainTabPreview,
+      cancelPreview: suspendMainTabPreview,
+      suspendPreview: suspendMainTabPreview,
+      clearSurfacePins,
       filesShown: resumeRootSummaryRefresh,
       filesHidden: closeFilterMenu,
       flushPage: () => {
@@ -5014,7 +5043,8 @@ function goHome() {
  * @returns {Promise<unknown>}
  */
 function openHomeRoot() {
-  cancelMainTabPreview();
+  clearSurfacePins();
+  suspendMainTabPreview();
   return navigateToPath("");
 }
 
@@ -5140,7 +5170,13 @@ function stagePreviewNode(node, claim) {
   if (!preview) {
     return null;
   }
-  const stage = createFilePreviewStage(preview);
+  const stage =
+    window.MetabrowserViewComposition?.createStage?.(preview) ??
+    Object.assign(document.createElement("div"), { className: "preview-file-stage", inert: true });
+  if (!stage.parentElement) {
+    stage.setAttribute("aria-hidden", "true");
+    preview.appendChild(stage);
+  }
   stage.append(node);
   const cleanup = () => {
     stage.remove();
@@ -5152,7 +5188,7 @@ function stagePreviewNode(node, claim) {
   return cleanup;
 }
 
-// Dispose plugin views before replacing shell-owned preview HTML.
+// Suspend any retained file surface before replacing shell-owned preview HTML.
 function renderPreviewHtml(html, claim) {
   if (!isPreviewClaimCurrent(claim)) {
     return null;
@@ -5161,14 +5197,14 @@ function renderPreviewHtml(html, claim) {
   if (!preview) {
     return null;
   }
-  disposeActivePluginViews();
   delete preview.dataset.renderedPath;
-  preview.innerHTML = html;
+  const host = mountUnmanagedPreviewHost(preview, html, "handoff");
   finishRetainedPullPage();
+  window.MetabrowserPageLabels?.surfaceActivated?.(host);
   return preview;
 }
 
-// Atomically install a prepared view without reparsing its HTML.
+// Atomically install a prepared view inside an active surface host without reparsing its HTML.
 function renderPreviewNode(node, claim) {
   if (!isPreviewClaimCurrent(claim)) {
     return null;
@@ -5177,11 +5213,11 @@ function renderPreviewNode(node, claim) {
   if (!preview) {
     return null;
   }
-  disposeActivePluginViews();
   delete preview.dataset.renderedPath;
-  preview.replaceChildren(node);
+  const host = mountUnmanagedPreviewHost(preview, node, "handoff");
   finishRetainedPullPage();
   animatePreviewContentArrival(node);
+  window.MetabrowserPageLabels?.surfaceActivated?.(host);
   return preview;
 }
 
@@ -6568,19 +6604,20 @@ async function loadMoreCurrentText() {
       return;
     }
     const nextCached = sourceAppend.nextCacheValue(cached, chunk);
-    if (sourceAppend.appendSourceText(document, chunk.content || "", cached.content || "")) {
+    const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
+    if (sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")) {
       // The append skipped the plugin's render, so the banner it emitted still
       // reports the byte counts from the previous chunk. Sync it rather than
       // leaving a "content truncated" notice over a fully loaded file.
       sourceAppend.syncTruncationWarning(
-        document,
+        previewRoot,
         window.metabrowser?.renderTextTruncationWarning?.(nextCached) || "",
       );
       sourceAppend.syncLoadMoreFooter(
-        document,
+        previewRoot,
         window.metabrowser?.renderTextLoadMoreFooter?.(nextCached) || "",
       );
-      window.MetabrowserSourceLineAnchors?.refresh(document, nextCached);
+      window.MetabrowserSourceLineAnchors?.refresh(previewRoot, nextCached);
       commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
     } else {
       // The render replaces the whole file view; it keeps the tab the reader is on,
@@ -6590,7 +6627,10 @@ async function loadMoreCurrentText() {
         isCurrent: () => textChunkRequestOwnsPreview(path, previewClaim, cached),
         onCommit: () => {
           commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
-          window.MetabrowserSourceLineAnchors?.refresh(document, nextCached);
+          window.MetabrowserSourceLineAnchors?.refresh(
+            activePreviewRoot(document.getElementById("preview-pane")) ?? document,
+            nextCached,
+          );
         },
       });
     }
@@ -6633,11 +6673,9 @@ function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim, k
       clearTimeout(loadingIndicatorTimer);
       loadingIndicatorTimer = null;
     }
-    disposeActivePluginViews();
-    stopFolderHeaderSubscription();
     delete preview.dataset.stale;
     delete preview.dataset.renderedPath;
-    preview.innerHTML = previewErrorHtml(failure.summary, failure.detail);
+    mountUnmanagedPreviewHost(preview, previewErrorHtml(failure.summary, failure.detail), "error");
     finishRetainedPullPage();
   };
   const settleOptions = {
@@ -6721,6 +6759,53 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           return { status: "cancelled" };
         }
 
+        const store = getSurfaceStore();
+        const retainedEntry = store?.acquireValidFile(path) ?? null;
+        const cached = fileCache.get(path);
+        const needsRevalidate =
+          fileNeedsRevalidate.has(path) || Boolean(retainedEntry?.validator.revalidateFile);
+        const revalidationMarker = fileNeedsRevalidate.has(path)
+          ? fileNeedsRevalidate.capture(path)
+          : null;
+        /** @param {"clean" | "304"} mode */
+        const tryResumeRetained = (mode) =>
+          Boolean(
+            store?.resumeFile(retainedEntry, {
+              mode,
+              preview,
+              claim: previewClaim,
+              refreshMounted,
+              active: activeFiles.has(path),
+              needsRevalidate,
+              cached: Boolean(cached),
+              etag: fileETags.get(path) ?? null,
+              preferredViewId,
+              hasFragment: Boolean(
+                navigationController.current()?.fragment || window.location.hash,
+              ),
+              isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
+              onBeforeResume: () => {
+                if (loadingIndicatorTimer) {
+                  clearTimeout(loadingIndicatorTimer);
+                  loadingIndicatorTimer = null;
+                }
+                navigationController.canonicalizePath(path, retainedEntry?.kind === "folder");
+                finishRetainedPullPage();
+                preview.dataset.scrollAddress = window.location.pathname;
+              },
+              showTab: (tabId) => showPreviewTab(path, tabId),
+              onAfterResume: () => cached && maybeOpenLiveStream(path, cached),
+            }),
+          );
+        if (retainedEntry && tryResumeRetained("clean")) {
+          return openedFileOutcome(
+            path,
+            cached ?? { kind: retainedEntry.kind },
+            preview,
+            previewClaim,
+          );
+        }
+
         // Every file envelope uses the universal compositor. Begin that
         // independent request before /api/file so its transfer and evaluation
         // overlap the payload; renderFile awaits this exact promise and checks
@@ -6735,9 +6820,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
         //   - revalidate: in fileCache but flagged (file recently changed in
         //     activity poll) → send If-None-Match, accept 304 to confirm.
         //   - cold: not in fileCache → unconditional fetch.
-        const cached = fileCache.get(path);
-        const needsRevalidate = fileNeedsRevalidate.has(path);
-        const revalidationMarker = needsRevalidate ? fileNeedsRevalidate.capture(path) : null;
         if (cached && !needsRevalidate && !activeFiles.has(path)) {
           try {
             navigationController.canonicalizePath(path, cached.kind === "folder");
@@ -6755,7 +6837,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           clearTimeout(loadingIndicatorTimer);
         }
         if (!retainedPreview) {
-          if (!(cached && preview.dataset.renderedPath === path)) {
+          if (!(cached && preview.dataset.renderedPath === path) && !retainedEntry) {
             loadingIndicatorTimer = setTimeout(() => {
               loadingIndicatorTimer = null;
               var loading =
@@ -6765,10 +6847,8 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
               if (loading === null) {
                 return;
               }
-              disposeActivePluginViews();
-              stopFolderHeaderSubscription();
               delete preview.dataset.renderedPath;
-              preview.innerHTML = loading;
+              mountUnmanagedPreviewHost(preview, loading, "loading");
               finishRetainedPullPage();
               beginPreviewNavigation(previewClaim);
             }, LOADING_INDICATOR_DELAY_MS);
@@ -6798,12 +6878,15 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           });
           if (resp.status === 304 && cached) {
             // Server confirmed the cached payload is still fresh — zero-byte
-            // body, render from memory.
+            // body, resume retained DOM when render is still valid, else re-render.
             if (currentPath === path && isPreviewClaimCurrent(previewClaim)) {
               fileNeedsRevalidate.settle(path, revalidationMarker);
               if (loadingIndicatorTimer) {
                 clearTimeout(loadingIndicatorTimer);
                 loadingIndicatorTimer = null;
+              }
+              if (retainedEntry && tryResumeRetained("304")) {
+                return openedFileOutcome(path, cached, preview, previewClaim);
               }
               navigationController.canonicalizePath(path, cached.kind === "folder");
               if (!(await renderFile(cached, preferredViewId, previewClaim, renderOptions))) {
@@ -6988,7 +7071,10 @@ function startFolderHeaderSubscription(path) {
     if (currentPath !== path || data?.kind !== "folder") {
       return;
     }
-    var summaryEl = document.querySelector("#preview-pane .folder-header-summary");
+    var summaryEl =
+      activePreviewRoot(document.getElementById("preview-pane"))?.querySelector(
+        ".folder-header-summary",
+      ) ?? null;
     if (summaryEl) {
       var dir = data.dir && typeof data.dir === "object" ? data.dir : null;
       summaryEl.innerHTML = dir ? viewHeaderBuilders().folderHeaderSummaryHtml(dir) : "";
@@ -7001,13 +7087,12 @@ window.MetabrowserPluginHost?.registerLoadMoreAction?.("loadMoreCurrentText", lo
 
 document.addEventListener("metabrowser:view-print-state", () => {
   var preview = document.getElementById("preview-pane");
-  if (preview?.dataset.activeView) {
-    window.MetabrowserViewComposition.setActiveView(preview, preview.dataset.activeView);
+  var root = activePreviewRoot(preview);
+  if (root && preview?.dataset.activeView) {
+    window.MetabrowserViewComposition.setActiveView(root, preview.dataset.activeView);
   }
 });
 
-/** @type {ReturnType<Window["MetabrowserViewComposition"]["createLifecycle"]> | null} */
-var pluginViewLifecycle = null;
 /** @type {Readonly<MetabrowserViewHeaderBuilders> | null} */
 var viewHeader = null;
 
@@ -7059,29 +7144,16 @@ async function loadViewComposition() {
   if (!composition) {
     throw new Error("Metabrowser view compositor is unavailable");
   }
-  if (!pluginViewLifecycle) {
-    pluginViewLifecycle = composition.createLifecycle({
-      onDisposeError(error) {
-        console.error("plugin dispose error:", error);
-      },
+  composition.setOnTabSelected(() => shellKeymap?.syncPane());
+  if (!savedGitHubDataSubscribed && window.metabrowser?.savedGitHubData?.subscribe) {
+    savedGitHubDataSubscribed = true;
+    window.metabrowser.savedGitHubData.subscribe(() => {
+      getSurfaceStore()?.evict(
+        (entry) => entry.tab === "pulls" || entry.tab === "issues" || entry.kind === "folder",
+      );
     });
   }
-  return Object.freeze({ composition, lifecycle: pluginViewLifecycle });
-}
-
-function disposeActivePluginViews() {
-  stopFolderHeaderSubscription();
-  pluginViewLifecycle?.disposeActive();
-}
-
-/** @param {HTMLElement} preview */
-function createFilePreviewStage(preview) {
-  const stage = document.createElement("div");
-  stage.className = "preview-file-stage";
-  stage.setAttribute("aria-hidden", "true");
-  stage.inert = true;
-  preview.appendChild(stage);
-  return stage;
+  return Object.freeze({ composition });
 }
 
 /**
@@ -7130,6 +7202,7 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       if (!preview) {
         return false;
       }
+      const path = data.path || "";
       const ctx = {
         path: data.path,
         kind: compositionKind,
@@ -7143,7 +7216,7 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       var composition = await viewComposition.composition.prepare({
         kind: compositionKind,
         views: Array.isArray(data.views) ? data.views : [],
-        preferredViewId: takeAwaitedPreviewView(data.path || "") ?? preferredViewId,
+        preferredViewId: takeAwaitedPreviewView(path) ?? preferredViewId,
         ensureKindAssets(kind) {
           return _perf.measureAsync(
             "fileNavigation:assets",
@@ -7161,44 +7234,39 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       if (composition.status === "cancelled") {
         return false;
       }
+      const activeHost = activePreviewRoot(preview);
       const refreshingFolder =
         options.refreshMounted &&
         compositionKind === "folder" &&
-        preview.dataset.renderedPath === data.path;
+        activeHost &&
+        (activeHost.dataset.renderedPath ?? preview.dataset.renderedPath) === data.path;
       if (refreshingFolder) {
-        const refreshed = await viewComposition.composition.refresh(
-          preview,
-          composition.views,
+        const outcome = await viewComposition.composition.tryRefreshFolder({
+          host: activeHost,
+          views: composition.views,
           ctx,
-          renderIsCurrent,
-        );
-        if (!renderIsCurrent()) {
-          return false;
-        }
-        if (refreshed) {
-          window.metabrowser.folderContext.seed(
-            data.path,
-            /** @type {Parameters<Window["metabrowser"]["folderContext"]["seed"]>[1]} */ (data),
-          );
-          options.onCommit?.();
-          return true;
+          data,
+          isCurrent: renderIsCurrent,
+          store: getSurfaceStore(),
+          onCommit: options.onCommit,
+        });
+        if (outcome !== "rebuild") {
+          return outcome === "refreshed";
         }
       }
       /** @type {{current: MetabrowserPublicRenderContext}} */
       const viewContext = { current: ctx };
-      const stage = createFilePreviewStage(preview);
-      const stagedPluginLifecycle = viewComposition.lifecycle.begin();
-      const stagedPluginDisposers = stagedPluginLifecycle.disposers;
+      const staged = viewComposition.composition.beginFileStage({
+        preview,
+        store: getSurfaceStore(),
+        path,
+        kind: compositionKind,
+        claim: renderClaim,
+        activeFiles,
+      });
+      const stage = staged.stage;
       let installed = false;
-      let stageCleaned = false;
-      const cleanupStage = () => {
-        if (stageCleaned) {
-          return;
-        }
-        stageCleaned = true;
-        stagedPluginLifecycle.cancel();
-        stage.remove();
-      };
+      const cleanupStage = staged.cleanup;
       cancelPendingFilePreviewStage();
       pendingFilePreviewStageCleanup = cleanupStage;
       try {
@@ -7226,34 +7294,23 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
           esc,
         );
         if (composition.views.length === 0) {
-          if (data.type === "binary") {
-            html += `<div class="content-body"><div class="preview-empty">No preview is available for this binary file (${formatSize(data.size || 0)}).</div></div>`;
-          } else if (data.type === "error") {
-            html += `<div class="content-body">${previewErrorHtml("Could not preview this file.", data.error)}</div>`;
-          }
+          html += viewComposition.composition.emptyViewsHtml(data, formatSize, previewErrorHtml);
         }
 
         _perf.measure(
           "renderFile:mount",
           () => {
             stage.innerHTML = html;
-            stage.dataset.renderedPath = data.path || "";
+            stage.dataset.renderedPath = path;
           },
           filePerfMeta(data, { html_chars: html.length }),
         );
-        // The View on GitHub button's slot after the header's title, which view-header.js
-        // marks on a page whose repository is on github.com; the server says whether this
-        // page has a counterpart (plugin-sdk-views.js, mountCounterpart).
-        const counterpartSlot = stage.querySelector(".view-header-end[data-counterpart]");
-        if (counterpartSlot) {
-          void window.metabrowser?.mountCounterpart?.(counterpartSlot, location.pathname);
-        }
-        viewComposition.composition.setActiveView(stage, initialActiveView?.id ?? null);
+        staged.afterMarkup(initialActiveView?.id ?? null);
 
         // The stage is connected so renderers can measure layout, but remains
         // transparent and inert while the prior useful surface stays visible.
         // The active renderer and its optional readiness promise settle before
-        // the shell transfers the stage's children into the preview.
+        // the shell activates the staged surface host in place.
         /** @type {(() => Promise<unknown>) | null} */
         let mountInitialView = null;
         for (const { renderer, view } of composition.views) {
@@ -7266,7 +7323,7 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
               container,
               renderer,
               viewContext.current,
-              stagedPluginDisposers,
+              staged.liveDisposers(),
               {
                 afterMount: scheduleHighlightCode,
                 onError(error) {
@@ -7307,19 +7364,18 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         if (!renderIsCurrent()) {
           return false;
         }
-        const frontViewId = stage.dataset.activeView || null;
-        const replacementNodes = Array.from(stage.childNodes);
-        stopFolderHeaderSubscription();
         if (
-          !stagedPluginLifecycle.commit(() => {
-            preview.replaceChildren(...replacementNodes);
-            // The view tab letters and the header's keys move with what the pane
-            // commits, here and never while it is staged; a cancelled stage registered
-            // nothing, so nothing of the keymap goes into stagedPluginDisposers, which
-            // cancel() also runs.
-            shellKeymap?.commitViewTabs(shellKeymap.committedBar());
-            finishRetainedPullPage();
-            options.onCommit?.();
+          !staged.commit({
+            store: getSurfaceStore(),
+            data,
+            etag: fileETags.get(path) ?? null,
+            onStopFolderHeader: stopFolderHeaderSubscription,
+            onStartFolderHeader: startFolderHeaderSubscription,
+            onAfterCommit: () => {
+              shellKeymap?.commitViewTabs(shellKeymap.committedBar());
+              finishRetainedPullPage();
+              options.onCommit?.();
+            },
           })
         ) {
           return false;
@@ -7328,19 +7384,16 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         if (pendingFilePreviewStageCleanup === cleanupStage) {
           pendingFilePreviewStageCleanup = null;
         }
-        preview.dataset.renderedPath = data.path || "";
-        viewComposition.composition.setActiveView(preview, frontViewId);
         if (data.kind === "folder") {
           viewComposition.composition.retain(
-            preview,
+            stage,
             { views: composition.views, context: viewContext },
-            stagedPluginDisposers,
+            staged.liveDisposers(),
           );
           startFolderHeaderSubscription(data.path);
         }
-        scheduleHighlightCode(preview);
-        const arrived =
-          preview.querySelector(':scope > [data-active-view="true"]') ?? arrivalContent;
+        scheduleHighlightCode(stage);
+        const arrived = stage.querySelector(':scope > [data-active-view="true"]') ?? arrivalContent;
         if (arrived instanceof HTMLElement) {
           animatePreviewContentArrival(arrived);
         }
@@ -7435,7 +7488,11 @@ function showPreviewTab(path, tabId) {
   if (!tabId || !preview) {
     return;
   }
-  var shown = preview.dataset.renderedPath === path ? preview : null;
+  var activeRoot = activePreviewRoot(preview);
+  var shown =
+    activeRoot && (activeRoot.dataset.renderedPath ?? preview.dataset.renderedPath) === path
+      ? activeRoot
+      : null;
   var staged = window.MetabrowserViewComposition?.stagedFile(preview, path) ?? null;
   if (!shown && !staged) {
     var held = previewPane.snapshot();
@@ -7464,43 +7521,7 @@ function selectPreviewTab(bar, tabId) {
   return window.MetabrowserViewComposition.selectTab(bar, tabId);
 }
 
-// ── Pane resizing ───────────────────────────────────────────────
-
-function initPaneResize(handleId, paneSelector, minWidth, maxWidth) {
-  var handle = document.getElementById(handleId);
-  var pane = queryHtml(paneSelector);
-  if (!handle || !pane) {
-    return;
-  }
-  const resizePane = pane;
-  var isResizing = false,
-    startX = 0,
-    startWidth = 0;
-
-  handle.addEventListener("mousedown", (e) => {
-    isResizing = true;
-    startX = e.clientX;
-    startWidth = resizePane.offsetWidth;
-    document.body.classList.add("resizing");
-    e.preventDefault();
-  });
-  document.addEventListener("mousemove", (e) => {
-    if (!isResizing) {
-      return;
-    }
-    var w = Math.max(minWidth, startWidth + e.clientX - startX);
-    if (maxWidth) {
-      w = Math.min(maxWidth, w);
-    }
-    resizePane.style.width = `${w}px`;
-  });
-  document.addEventListener("mouseup", () => {
-    if (isResizing) {
-      isResizing = false;
-      document.body.classList.remove("resizing");
-    }
-  });
-}
+// ── Pane resizing (deferred to nav-collapse.js in shell-tools) ──
 
 // ── Activity polling ────────────────────────────────────────────
 
@@ -7668,7 +7689,13 @@ function appendLiveEvents(path, batch) {
 }
 
 function flagRunEndedBadge(clean) {
-  var badge = document.querySelector(".file-header-badge.badge-live");
+  var pane = document.getElementById("preview-pane");
+  var root =
+    window.MetabrowserSurfaceStore?.activePreviewRoot?.(pane) ??
+    pane?.querySelector?.(':scope > .preview-surface-host[data-surface-state="active"]') ??
+    pane ??
+    document;
+  var badge = root.querySelector(".file-header-badge.badge-live");
   if (badge) {
     if (clean === false) {
       badge.className = "file-header-badge badge-failed";
@@ -7720,6 +7747,9 @@ function rereadFiles() {
       fileNeedsRevalidate.add(path);
     }
   }
+  window.MetabrowserSurfaceStore?.shell()?.markAllFilesDirty({
+    foldersOnly: isGitRevisionSource(),
+  });
   var tree = loadTree({ reconcileMountedRoot: true });
   if (filesPanelUsesRecentSource()) {
     loadRecent(currentRecentFilterCursor());
@@ -7768,6 +7798,7 @@ function fileStoreApplySnapshotInner(scope, entries) {
   for (const path of fileCache.keys()) {
     fileNeedsRevalidate.add(path);
   }
+  window.MetabrowserSurfaceStore?.shell()?.markAllFilesDirty();
   knownFileCatalog?.observeEventSnapshot(entries);
   window.MetabrowserNavigationRoute.replaceFileSnapshot(fileStore, entries, {
     install: (next) => {
@@ -7901,6 +7932,9 @@ function invalidateFilePreviews(ops) {
       ancestor = ancestor.includes("/") ? ancestor.slice(0, ancestor.lastIndexOf("/")) : "";
     }
   }
+  if (changed.size > 0) {
+    window.MetabrowserSurfaceStore?.shell()?.markFilesDirty(changed);
+  }
   if (changed.size > 0 && typeof CustomEvent === "function") {
     window.dispatchEvent(
       new CustomEvent("metabrowser:file-cache-cleared", {
@@ -7934,12 +7968,30 @@ function _mirrorActiveFromFsEntry(entry) {
   var wasActive = activeFiles.has(entry.path);
   if (entry.active) {
     activeFiles.set(entry.path, { pid_alive: pidLabel });
+    const rt = window.MetabrowserSurfaceStore;
+    if (rt) {
+      const store = rt.shell();
+      const key = rt.fileSurfaceKey(entry.path);
+      const activeEntry = store.active();
+      if (activeEntry?.key === key) {
+        activeEntry.retainable = false;
+      } else {
+        store.evict(key);
+      }
+    }
     refreshActivityBadge(entry.path);
     // Inactive→active for the currently viewed file: switch the
     // header badge to "Live" and open the live stream if not
     // already running.
     if (!wasActive && currentPath === entry.path) {
-      var badge = document.querySelector(".file-header-badge.badge-running");
+      var badge =
+        (
+          window.MetabrowserSurfaceStore?.activePreviewRoot?.(
+            document.getElementById("preview-pane"),
+          ) ??
+          document.getElementById("preview-pane") ??
+          document
+        ).querySelector(".file-header-badge.badge-running") ?? null;
       if (badge) {
         badge.className = "file-header-badge badge-live";
         badge.textContent = "Live";
@@ -7951,6 +8003,11 @@ function _mirrorActiveFromFsEntry(entry) {
     }
   } else if (wasActive) {
     activeFiles.delete(entry.path);
+    if (window.MetabrowserSurfaceStore) {
+      window.MetabrowserSurfaceStore.shell().evict(
+        window.MetabrowserSurfaceStore.fileSurfaceKey(entry.path),
+      );
+    }
     refreshActivityBadge(entry.path);
     // Active→inactive for the currently viewed file: flag the file cache so
     // the next view reflects the now-frozen content.
@@ -8989,6 +9046,7 @@ function _createInventoryEventSource() {
         for (const path of fileCache.keys()) {
           fileNeedsRevalidate.add(path);
         }
+        window.MetabrowserSurfaceStore?.shell()?.markAllFilesDirty();
         retryFailedExpandedSubtrees(true);
         announceUnchangedSnapshot();
       }
@@ -9164,14 +9222,13 @@ function showNavigationLanding(prompt) {
   setSelectedPath(null);
   // Nothing is selected, so no earlier load may still land in the pane.
   var claim = claimPreview("none");
-  disposeActivePluginViews();
-  stopFolderHeaderSubscription();
   const preview = document.getElementById("preview-pane");
   if (preview) {
     delete preview.dataset.renderedPath;
-    preview.innerHTML = prompt
+    const html = prompt
       ? `<div class="preview-empty">${esc(prompt)}</div>`
       : (previewPlaceholderHtml(previewPane.placeholder(claim)) ?? "");
+    mountUnmanagedPreviewHost(preview, html, "landing");
     finishRetainedPullPage();
   }
 }
@@ -9184,7 +9241,7 @@ function settleUnclaimedPreview() {
   var html = previewPlaceholderHtml(previewPane.settleUnclaimed());
   var preview = document.getElementById("preview-pane");
   if (html !== null && preview) {
-    preview.innerHTML = html;
+    mountUnmanagedPreviewHost(preview, html, "landing");
     finishRetainedPullPage();
   }
 }
@@ -9228,14 +9285,12 @@ function isPullAddress(pathname) {
 }
 /** @param {string} pathname */
 function isIssueAddress(pathname) {
-  if (pathname === ISSUES_ROUTE) {
-    return true;
-  }
-  const routes = window.MetabrowserIssueRoute;
-  if (routes) {
-    return routes.parseIssue(pathname) !== null;
-  }
-  return /^\/issue\/[1-9][0-9]{0,9}\/?$/.test(pathname);
+  return (
+    pathname === ISSUES_ROUTE ||
+    (window.MetabrowserIssueRoute
+      ? window.MetabrowserIssueRoute.parseIssue(pathname) !== null
+      : /^\/issue\/[1-9][0-9]{0,9}\/?$/.test(pathname))
+  );
 }
 /** @type {ReturnType<NonNullable<Window["MetabrowserPullRoute"]>["createPullPageHost"]> | null} */
 var pullPageHost = null;
@@ -9264,6 +9319,16 @@ async function loadPullPageHost() {
   return pullPageHost;
 }
 
+/** @param {string} owner */
+function claimRoutePage(owner) {
+  closeLiveStream();
+  currentPath = "";
+  setSelectedPath(null);
+  var claim = claimPreview(owner);
+  stopFolderHeaderSubscription();
+  return claim;
+}
+
 async function loadIssuePageHost() {
   if (issuePageHost) {
     return issuePageHost;
@@ -9275,7 +9340,25 @@ async function loadIssuePageHost() {
   if (!routes) {
     throw new Error("Metabrowser issue routes are unavailable");
   }
-  issuePageHost ??= routes.createIssuePageHost(issuePageHostDeps(routes));
+  issuePageHost ??= routes.createShellHost({
+    sdk: window.metabrowser,
+    isCurrent: isPreviewClaimCurrent,
+    claim: () => claimRoutePage("issue"),
+    renderHtml: renderPreviewHtml,
+    renderNode: renderPreviewNode,
+    beginNavigation: beginPreviewNavigation,
+    endNavigation: endPreviewNavigation,
+    stageNode: stagePreviewNode,
+    showLoadFailure: showPullPageLoadFailure,
+    onNavigate: (mode, href) => {
+      pullPageHost?.page()?.flush?.();
+      mainTabIntent += 1;
+      window.history[mode === "push" ? "pushState" : "replaceState"](null, "", href);
+      mainTabs?.remember();
+      void mainTabs?.reveal(mode === "push" ? "open" : "nav");
+      window.MetabrowserPullsNav?.routeChanged();
+    },
+  });
   return issuePageHost;
 }
 
@@ -9317,20 +9400,17 @@ async function openQuickSearchIssue(number) {
   const intent = ++mainTabIntent;
   const claim = previewPane.snapshot().claim;
   const host = await loadIssuePageHost();
-  if (intent !== mainTabIntent || !isPreviewClaimCurrent(claim)) {
+  const routes = window.MetabrowserIssueRoute;
+  if (!routes) {
     return { status: "cancelled" };
   }
-  mainTabs?.remember();
-  const routes = window.MetabrowserIssueRoute;
-  const naming = () => routes?.parseIssue(window.location.pathname)?.number ?? null;
-  const shown = naming() === number;
-  const outcome = await host.open({ number });
-  if (outcome.status === "opened" && shown && naming() === number) {
-    void mainTabs?.reveal("open", { again: true });
-  }
-  return outcome.status === "opened"
-    ? { ...outcome, focusTarget: document.getElementById("preview-pane") }
-    : outcome;
+  return /** @type {Promise<QuickFileOpenOutcome>} */ (
+    routes.openQuickSearch(number, host, {
+      isStillCurrent: () => intent === mainTabIntent && isPreviewClaimCurrent(claim),
+      remember: () => mainTabs?.remember(),
+      revealAgain: () => void mainTabs?.reveal("open", { again: true }),
+    })
+  );
 }
 
 /**
@@ -9409,53 +9489,6 @@ function pullPageHostDeps(routes) {
       mainTabs?.remember();
       revealPullAddress(before, "nav");
       window.MetabrowserIssuesNav?.routeChanged();
-    },
-  };
-}
-
-function issuePageHostDeps(routes) {
-  var mountView = routes.createViewMount({
-    sdk: window.metabrowser,
-    isCurrent: isPreviewClaimCurrent,
-    renderHtml: renderPreviewHtml,
-    renderNode: (node, claim) => renderPreviewNode(node, claim),
-    beginNavigation: beginPreviewNavigation,
-    endNavigation: endPreviewNavigation,
-    stageNode: stagePreviewNode,
-    showLoadFailure: showPullPageLoadFailure,
-  });
-  return {
-    claim: () => {
-      closeLiveStream();
-      currentPath = "";
-      setSelectedPath(null);
-      var claim = claimPreview("issue");
-      stopFolderHeaderSubscription();
-      return claim;
-    },
-    isCurrent: isPreviewClaimCurrent,
-    mount: (claim, route, open) => mountView(claim, "issue", { number: route.number, open: open }),
-    mountList: (claim) => mountView(claim, "issue-list", {}),
-    pathname: () => window.location.pathname,
-    pushHref: (href) => {
-      if (typeof pullPageHost !== "undefined") {
-        pullPageHost?.page()?.flush?.();
-      }
-      mainTabIntent += 1;
-      window.history.pushState(null, "", href);
-      mainTabs?.remember();
-      void mainTabs?.reveal("open");
-      window.MetabrowserPullsNav?.routeChanged();
-    },
-    replaceHref: (href) => {
-      if (typeof pullPageHost !== "undefined") {
-        pullPageHost?.page()?.flush?.();
-      }
-      mainTabIntent += 1;
-      window.history.replaceState(null, "", href);
-      mainTabs?.remember();
-      void mainTabs?.reveal("nav");
-      window.MetabrowserPullsNav?.routeChanged();
     },
   };
 }
@@ -9593,25 +9626,18 @@ async function applyNavigationTarget(target, context) {
       }
     }
     if (typeof isIssueAddress === "function" && isIssueAddress(window.location.pathname)) {
-      var issueHost = null;
       try {
-        issueHost = await loadIssuePageHost();
+        var issueHost = await loadIssuePageHost();
+        if (!context.isCurrent() || !window.MetabrowserIssueRoute) {
+          return { status: "cancelled" };
+        }
+        return window.MetabrowserIssueRoute.applyRoute(window.location.pathname, issueHost);
       } catch (error) {
         console.error("metabrowser: the issue page could not load", error);
         if (context.isCurrent()) {
           showPullPageLoadFailure(undefined, "the issues page");
         }
         return { status: "cancelled" };
-      }
-      if (!context.isCurrent()) {
-        return { status: "cancelled" };
-      }
-      var issueRoute = window.MetabrowserIssueRoute?.parseIssue(window.location.pathname);
-      if (issueRoute) {
-        return issueHost.show(issueRoute);
-      }
-      if (window.location.pathname === ISSUES_ROUTE) {
-        return issueHost.showList();
       }
     }
     showNavigationLanding();
@@ -10267,12 +10293,20 @@ function clearBrowserFileCache(path) {
     fileETags.clear();
     fileNeedsRevalidate.clear();
   }
+  getSurfaceStore()?.evictFile(path);
+  if (!path || window.__metabrowserPendingSurface?.host?.dataset?.renderedPath === path) {
+    window.MetabrowserViewComposition?.disposePendingSurface?.();
+  }
   if (typeof window !== "undefined" && typeof CustomEvent === "function") {
     window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared", { detail: { path } }));
   }
 }
 
 if (typeof window !== "undefined") {
+  window.addEventListener("metabrowser:file-cache-cleared", (event) => {
+    getSurfaceStore()?.handleCacheCleared(/** @type {CustomEvent} */ (event).detail);
+  });
+
   window.metabrowser.debug = Object.freeze({
     clearFileCache: clearBrowserFileCache,
     pullPage: () => pullPageHost?.page() ?? null,
@@ -10280,7 +10314,7 @@ if (typeof window !== "undefined") {
   });
 
   function enhanceCurrentFileAfterOptionalAsset() {
-    scheduleHighlightCode(document);
+    scheduleHighlightCode(activePreviewRoot(document.getElementById("preview-pane")) ?? document);
   }
 
   window.addEventListener(
@@ -10301,6 +10335,7 @@ async function initDeferredShellTools() {
     throw new Error("Metabrowser asset loader is unavailable");
   }
   await _perf.measureAsync("loadShellTools", () => assets.ensureAsset("shell-tools"));
+  getSurfaceStore();
   attachMainTabs();
   // Before the keymap, whose backslash key targets the chevron.
   startNavCollapse();
@@ -10458,31 +10493,16 @@ function onEarlyNavCollapseClick(event) {
 
 /** Run the chevron with its module, once the `shell-tools` bundle has loaded it. */
 function startNavCollapse() {
-  if (navCollapse) {
+  if (navCollapse || !window.MetabrowserNavCollapse?.mountShell) {
     return navCollapse;
   }
-  var button = /** @type {HTMLButtonElement | null} */ (
-    document.getElementById("nav-collapse-toggle")
-  );
-  var pane = document.getElementById("tree-pane");
-  var frame = queryHtml(".preview-frame");
-  var container = queryHtml(".container");
-  if (!window.MetabrowserNavCollapse || !button || !pane || !frame || !container) {
-    return null;
-  }
-  button.removeEventListener("click", onEarlyNavCollapseClick);
-  navCollapse = window.MetabrowserNavCollapse.create({
-    button: button,
-    container: container,
-    focusFallback: () => document.getElementById("preview-pane"),
-    frame: frame,
-    // Close the hidden pane’s menus.
+  navCollapse = window.MetabrowserNavCollapse.mountShell({
+    onEarlyClick: onEarlyNavCollapseClick,
     onHide: () => {
       closeFilterMenu();
       queryHtml(".root-details-trigger[aria-expanded=true]")?.click();
       window.MetabrowserSourceRefSelector?.mounted()?.close();
     },
-    pane: pane,
   });
   return navCollapse;
 }
@@ -10537,7 +10557,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (filesPanelUsesRecentSource()) {
     loadRecent(currentRecentFilterCursor());
   }
-  initPaneResize("tree-resize", ".tree-pane", 180, null);
   if (initialPath) {
     const target = navigationController.current();
     revealInTree(initialPath, {

@@ -243,6 +243,8 @@ const CELL_PAD_PX = 20;
  * @typedef {{
  *   ready: Promise<void>,
  *   dispose(): void,
+ *   suspend(): void,
+ *   resume(): void,
  *   state(): TableState,
  *   refresh(options?: {generation?: string}): Promise<void>,
  * }} TableHandle
@@ -280,6 +282,7 @@ export function mountTable(container, ctx, host = {}) {
   const path = ctx.path;
   const abort = new AbortController();
   let disposed = false;
+  let suspended = false;
 
   // ── State ────────────────────────────────────────────────────
   /** @type {TableState} */
@@ -840,9 +843,9 @@ export function mountTable(container, ctx, host = {}) {
     scheduleLive();
   }
 
-  /** Whether the page is hidden, when nothing reads a refresh. */
+  /** Whether the page or retained surface is hidden, when nothing reads a refresh. */
   function pageHidden() {
-    return doc.visibilityState === "hidden";
+    return suspended || doc.visibilityState === "hidden";
   }
 
   function scheduleLive() {
@@ -3288,6 +3291,47 @@ export function mountTable(container, ctx, host = {}) {
   return {
     ready,
     state: () => state,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      flushPlace();
+      hideCard();
+      sdk.tooltip?.hide(root);
+      closeMenu(false);
+      if (frame) {
+        win.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      resize?.disconnect();
+      scroller.removeEventListener("scroll", onScroll);
+      win.removeEventListener("popstate", onPopState);
+      win.removeEventListener("beforeprint", onBeforePrint);
+      win.removeEventListener("afterprint", onAfterPrint);
+      doc.removeEventListener?.("visibilitychange", onVisibility);
+      win.removeEventListener("visibilitychange", onVisibilityChange);
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      resize?.observe(scroller);
+      scroller.addEventListener("scroll", onScroll, { passive: true });
+      win.addEventListener("popstate", onPopState);
+      win.addEventListener("beforeprint", onBeforePrint);
+      win.addEventListener("afterprint", onAfterPrint);
+      doc.addEventListener?.("visibilitychange", onVisibility);
+      win.addEventListener("visibilitychange", onVisibilityChange);
+      if (page && rows.length) {
+        refit(false);
+        scheduleWindow();
+      }
+      if (hiddenHeld && !pageHidden()) {
+        onVisibility();
+      }
+    },
     /**
      * Ask the current question again and draw its new answer in place: the focused row,
      * the row at the top of the view, and the selection stay, by key, when the answer
@@ -3326,6 +3370,7 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       disposed = true;
+      suspended = false;
       liveEpoch += 1;
       liveLoading = null;
       userLoading = null;
@@ -3346,6 +3391,7 @@ export function mountTable(container, ctx, host = {}) {
       sdk.tooltip?.hide(root);
       closeMenu(false);
       dismissal?.dispose();
+      scroller.removeEventListener("scroll", onScroll);
       win.removeEventListener("popstate", onPopState);
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);

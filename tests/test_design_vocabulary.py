@@ -4328,6 +4328,7 @@ _KPRESS_INFRASTRUCTURE = frozenset(
         "static/inert-html.js",  # defines `kpressProse`
         "static/plugin-sdk.js",  # SDK doc comments naming KPress helpers
         "static/plugin-sdk-views.js",  # defines `loadKpressAssets` and `fetchKpressRender`
+        "static/view-composition.js",  # highlightCode skips `.closest(".metabrowser-kpress-host")`
         "builtin_plugins/markdown/frontmatter-view.js",  # queries `article.kpress-doc`
         "builtin_plugins/markdown/print-indicator.js",  # queries `article.kpress`
         "builtin_plugins/markdown/render-refusal.js",  # removes `metabrowser-kpress-host`

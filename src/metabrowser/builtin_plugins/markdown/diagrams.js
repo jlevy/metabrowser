@@ -31,6 +31,9 @@ export const KPRESS_DIAGRAM_SELECTOR = '[data-kpress-diagram="mermaid"]';
 /** A Mermaid block in an inert render, as `inert_html.py` reduces the figure. */
 export const INERT_DIAGRAM_SELECTOR = 'pre[lang="mermaid"]';
 
+const DIAGRAMS_LIFECYCLE = Symbol.for("metabrowser.diagramsLifecycle");
+const DIAGRAMS_SUSPENDED = Symbol.for("metabrowser.diagramsSuspended");
+
 /**
  * Give a KPress control button the app's tooltip in place of the browser's.
  *
@@ -99,17 +102,47 @@ function subscribePageTheme(listener) {
  *   subscribeTheme?: (listener: () => void) => () => void,
  *   yieldBetween?: () => Promise<unknown>,
  * }} [options]
- * @returns {{dispose(): void, ready: Promise<void>, figures: HTMLElement[]}}
+ * @returns {{dispose(): void, suspend(): void, resume(): void, ready: Promise<void>, figures: HTMLElement[]}}
  */
 export function mountDiagrams(root, mb, options = {}) {
   const isolated = options.mode === "isolated";
   const placement = isolated || options.mode === "image" ? "image" : "document";
   const frame = isolated ? leaseDiagramFrame(mb) : null;
+  const getTheme = options.theme ?? documentTheme;
+  const rootRecord = /** @type {Record<symbol, unknown>} */ (/** @type {unknown} */ (root));
   /** @type {HTMLElement[]} */
   const figures = [];
   let disposed = false;
-  /** @type {{dispose(): void} | null} */
+  let suspended = rootRecord[DIAGRAMS_SUSPENDED] === true;
+  /** @type {"dark" | "light" | null} */
+  let themeWhenSuspended = suspended ? getTheme() : null;
+  /** @type {{dispose(): void, rerender?: () => void} | null} */
   let binding = null;
+  /** @type {(() => void) | null} */
+  let themeListener = null;
+  /** @type {(() => void) | null} */
+  let unsubscribeTheme = null;
+
+  /**
+   * Wrap the default page theme subscription so suspended surfaces unsubscribe completely
+   * and never redraw Mermaid SVGs offscreen on theme flips. Explicit caller-supplied
+   * `options.subscribeTheme` passes through verbatim.
+   *
+   * @param {() => void} listener
+   */
+  const pausableSubscribePageTheme = (listener) => {
+    themeListener = listener;
+    if (!suspended && !disposed) {
+      unsubscribeTheme = subscribePageTheme(listener);
+    }
+    return () => {
+      if (themeListener === listener) {
+        themeListener = null;
+      }
+      unsubscribeTheme?.();
+      unsubscribeTheme = null;
+    };
+  };
 
   async function bind() {
     const [diagrams, controls] = /** @type {[KpressDiagrams, KpressDiagramControls]} */ (
@@ -141,8 +174,8 @@ export function mountDiagrams(root, mb, options = {}) {
         ],
       },
       mermaid: frame ? () => frame.mermaid() : () => mb.ensureModule("mermaid"),
-      theme: options.theme ?? documentTheme,
-      subscribeTheme: options.subscribeTheme ?? subscribePageTheme,
+      theme: getTheme,
+      subscribeTheme: options.subscribeTheme ?? pausableSubscribePageTheme,
       placement,
       yieldBetween: options.yieldBetween,
       controls: controls.diagramControls({
@@ -161,6 +194,39 @@ export function mountDiagrams(root, mb, options = {}) {
     await bound.ready;
   }
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    themeWhenSuspended = getTheme();
+    unsubscribeTheme?.();
+    unsubscribeTheme = null;
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    const previousTheme = themeWhenSuspended;
+    themeWhenSuspended = null;
+    if (!options.subscribeTheme && themeListener && !unsubscribeTheme) {
+      unsubscribeTheme = subscribePageTheme(themeListener);
+    }
+    const currentTheme = getTheme();
+    if (previousTheme !== null && currentTheme !== previousTheme) {
+      if (binding && typeof binding.rerender === "function") {
+        binding.rerender();
+      } else {
+        themeListener?.();
+      }
+    }
+  }
+
+  const lifecycle = { suspend, resume };
+  rootRecord[DIAGRAMS_LIFECYCLE] = lifecycle;
+
   const ready = bind().catch((error) => {
     if (!disposed) {
       console.warn("metabrowser markdown: the diagrams could not be drawn", error);
@@ -169,8 +235,17 @@ export function mountDiagrams(root, mb, options = {}) {
   return {
     ready,
     figures,
+    suspend,
+    resume,
     dispose() {
       disposed = true;
+      suspended = false;
+      if (rootRecord[DIAGRAMS_LIFECYCLE] === lifecycle) {
+        delete rootRecord[DIAGRAMS_LIFECYCLE];
+      }
+      unsubscribeTheme?.();
+      unsubscribeTheme = null;
+      themeListener = null;
       binding?.dispose();
       binding = null;
       frame?.release();

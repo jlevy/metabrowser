@@ -3262,6 +3262,12 @@ async function scenarioShellOfflineResilienceInvariants() {
       settleHoverPrefetchForSelection: async () => {},
       beginViewCompositionLoad: () => Promise.resolve({ status: "ready", value: {} }),
       disposeActivePluginViews() {},
+      getSurfaceStore: () => null,
+      activePreviewRoot: (/** @type {any} */ p) => p,
+      mountUnmanagedPreviewHost: (/** @type {any} */ p, /** @type {any} */ html) => {
+        p.innerHTML = html;
+        return p;
+      },
       stopFolderHeaderSubscription() {},
       previewErrorHtml: (/** @type {string} */ s) => `<div class="err">${s}</div>`,
       finishRetainedPullPage() {},

@@ -588,8 +588,8 @@ def test_enhance_after_optional_asset_only_schedules_highlight() -> None:
 
     js = _read_app_js()
     fn_start = js.index("function enhanceCurrentFileAfterOptionalAsset()")
-    fn_block = js[fn_start : fn_start + 160]
-    assert "scheduleHighlightCode(document);" in fn_block
+    fn_block = js[fn_start : fn_start + 220]
+    assert "scheduleHighlightCode(activePreviewRoot(" in fn_block
     assert "renderFile(" not in fn_block
 
 
@@ -602,9 +602,9 @@ def test_plugin_mount_schedules_scoped_post_paint_highlighting() -> None:
     assert "await handle.ready" in mount_block
     assert "if (record.disposed)" in mount_block
     assert "handle?.dispose?.()" in mount_block
-    assert "requestAnimationFrame(afterFrame)" in js
-    assert "root !== document && !root.isConnected" in js
-    assert 'rawLogHost.closest(".log-event.expanded")' in js
+    assert "requestAnimationFrame(afterFrame)" in mount_block
+    assert "root !== document && !root.isConnected" in mount_block
+    assert 'rawLogHost.closest(".log-event.expanded")' in mount_block
 
     # The whole of renderFile, bounded by the function that follows it: a fixed
     # character window broke whenever code or comments grew above the last assertion.

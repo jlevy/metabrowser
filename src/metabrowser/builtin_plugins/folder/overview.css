@@ -234,7 +234,15 @@
        is hidden (`--reading-unit`, static/styles.css): the panels' card and, beside it, the
        companion rail of an expanded README, File Overview legend, or Repo Pulse About, as
        in an opened document (markdown.css). */
-    .preview-pane:has(> .folder-overview-host[data-active-view="true"]) > * {
+    .preview-pane:has(> .folder-overview-host[data-active-view="true"]) > :not(
+        .preview-surface-host
+      ),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .folder-overview-host[data-active-view="true"]
+      )
+      > .preview-surface-host[data-surface-state="active"]
+      > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem);
     }
 
@@ -246,6 +254,17 @@
           > .kpress-doc-layout
           > .kpress-toc
       )
+      > :not(.preview-surface-host),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .folder-overview-host[data-active-view="true"]
+          .folder-overview-panel-document:not(.folder-overview-panel-collapsed)
+          > .folder-overview-panel-body
+          > .kpress-doc
+          > .kpress-doc-layout
+          > .kpress-toc
+      )
+      > .preview-surface-host[data-surface-state="active"]
       > *,
     .preview-pane:has(
         > .folder-overview-host[data-active-view="true"]
@@ -253,6 +272,15 @@
           > .file-overview-body
           .file-type-summary-legend:not([hidden])
       )
+      > :not(.preview-surface-host),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .folder-overview-host[data-active-view="true"]
+          .folder-overview-panel:not(.folder-overview-panel-collapsed)
+          > .file-overview-body
+          .file-type-summary-legend:not([hidden])
+      )
+      > .preview-surface-host[data-surface-state="active"]
       > *,
     .preview-pane:has(
         > .folder-overview-host[data-active-view="true"]
@@ -260,6 +288,15 @@
           > .repo-pulse-body
           .repo-pulse-rail:not([hidden])
       )
+      > :not(.preview-surface-host),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .folder-overview-host[data-active-view="true"]
+          .folder-overview-panel:not(.folder-overview-panel-collapsed)
+          > .repo-pulse-body
+          .repo-pulse-rail:not([hidden])
+      )
+      > .preview-surface-host[data-surface-state="active"]
       > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + var(--companion-rail-span));
     }

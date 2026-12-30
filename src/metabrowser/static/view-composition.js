@@ -192,19 +192,23 @@
     }
     html += "</div>";
     for (const { renderer, view } of views) {
+      const isActive = view.id === activeId;
       const containerClass = view.container_class || "content-body";
-      const hidden = view.id === activeId ? "" : "display:none;";
+      const hiddenClass = isActive ? "" : " view-tab-panel-hidden";
+      const hiddenAttrs = isActive ? "" : ' inert aria-hidden="true"';
       const padding = view.id === "raw" || view.id === "source" ? "padding-block:0;" : "";
       html +=
         '<div class="' +
         containerClass +
+        hiddenClass +
         '" data-tab-content="' +
         view.id +
         '"' +
         (renderer ? ` data-plugin-view="${esc(view.id)}"` : "") +
         viewMetaAttrs(view, esc) +
         ' data-active-view="false"' +
-        (hidden || padding ? ` style="${hidden}${padding}"` : "") +
+        hiddenAttrs +
+        (padding ? ` style="${padding}"` : "") +
         ">" +
         (renderer
           ? ""
@@ -216,6 +220,524 @@
 
   /** @type {WeakMap<HTMLElement, NonNullable<MetabrowserPublicViewRenderHandle["refresh"]>>} */
   const refreshers = new WeakMap();
+  /** @type {WeakMap<HTMLElement, MetabrowserPublicViewRenderHandle>} */
+  const mountedHandles = new WeakMap();
+  /** @type {((host: HTMLElement, tabId: string) => void) | null} */
+  let onTabSelectedCallback = null;
+
+  /**
+   * True when `el` is `#preview-pane` or the active `.preview-surface-host` directly
+   * mounted inside `#preview-pane`.
+   *
+   * @param {Element | null | undefined} el
+   * @returns {boolean}
+   */
+  function isActivePreviewHost(el) {
+    const store = window.MetabrowserSurfaceStore;
+    if (typeof store?.isActivePreviewHost === "function") {
+      return store.isActivePreviewHost(el);
+    }
+    if (!el) {
+      return false;
+    }
+    if (el.id === "preview-pane") {
+      return true;
+    }
+    const htmlEl = /** @type {HTMLElement} */ (el);
+    return Boolean(
+      htmlEl.classList?.contains("preview-surface-host") &&
+        htmlEl.dataset?.surfaceState === "active" &&
+        htmlEl.parentElement?.id === "preview-pane",
+    );
+  }
+
+  /**
+   * @param {HTMLElement} host
+   * @returns {HTMLElement | null}
+   */
+  function previewPaneOf(host) {
+    if (host.id === "preview-pane") {
+      return host;
+    }
+    if (
+      host.classList?.contains("preview-surface-host") &&
+      host.parentElement?.id === "preview-pane"
+    ) {
+      return host.parentElement;
+    }
+    return null;
+  }
+
+  /**
+   * Create a connected, inert staging container inside `preview`.
+   *
+   * @param {HTMLElement} preview
+   * @param {{ surfaceHost?: boolean, key?: string }} [options]
+   * @returns {HTMLElement}
+   */
+  function createStage(preview, options = {}) {
+    const stage = document.createElement("div");
+    stage.className = options.surfaceHost
+      ? "preview-surface-host preview-file-stage"
+      : "preview-file-stage";
+    if (options.surfaceHost) {
+      stage.dataset.surfaceState = "staged";
+      if (options.key) {
+        stage.dataset.surfaceKey = options.key;
+      }
+    }
+    stage.setAttribute("aria-hidden", "true");
+    stage.inert = true;
+    preview.appendChild(stage);
+    return stage;
+  }
+
+  /**
+   * Collect retention metadata (`dependentPaths`, `preferDetached`) from every
+   * mounted view handle under `host`.
+   *
+   * @param {HTMLElement} host
+   * @returns {{ dependentPaths: Set<string>, preferDetached: boolean }}
+   */
+  function collectSurfaceMeta(host) {
+    /** @type {Set<string>} */
+    const dependentPaths = new Set();
+    let preferDetached = false;
+    for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
+      if (!(container instanceof HTMLElement)) {
+        continue;
+      }
+      const handle = mountedHandles.get(container);
+      if (!handle) {
+        continue;
+      }
+      if (handle.preferDetached === true) {
+        preferDetached = true;
+      }
+      if (handle.dependentPaths instanceof Set) {
+        for (const dep of handle.dependentPaths) {
+          if (typeof dep === "string" && dep) {
+            dependentPaths.add(dep);
+          }
+        }
+      }
+    }
+    if (!preferDetached && host.querySelector(".kpress-doc, .metabrowser-kpress-host")) {
+      preferDetached = true;
+    }
+    return { dependentPaths, preferDetached };
+  }
+
+  /**
+   * Pause active view state and reversible view handles inside `host` without
+   * disposing them.
+   *
+   * @param {HTMLElement} host
+   */
+  function suspend(host) {
+    if (!host) {
+      return;
+    }
+    for (const content of /** @type {NodeListOf<HTMLElement>} */ (
+      host.querySelectorAll(":scope > [data-tab-content]")
+    )) {
+      window.MetabrowserViewState.setActive(content, false);
+    }
+    for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
+      if (!(container instanceof HTMLElement)) {
+        continue;
+      }
+      mountedHandles.get(container)?.suspend?.();
+    }
+  }
+
+  /**
+   * Restore active view state and reversible view handles inside `host`.
+   *
+   * @param {HTMLElement} host
+   */
+  function resume(host) {
+    if (!host) {
+      return;
+    }
+    const activeId = host.dataset.activeView || null;
+    for (const content of /** @type {NodeListOf<HTMLElement>} */ (
+      host.querySelectorAll(":scope > [data-tab-content]")
+    )) {
+      const isActive = !!activeId && content.dataset.tabContent === activeId;
+      window.MetabrowserViewState.setActive(content, isActive);
+    }
+    for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
+      if (!(container instanceof HTMLElement)) {
+        continue;
+      }
+      mountedHandles.get(container)?.resume?.();
+    }
+  }
+
+  /**
+   * Dispose any pre-store pending surface record cleanly.
+   *
+   * @param {(error: unknown) => void} [onError]
+   */
+  function disposePendingSurface(onError) {
+    const pending = window.__metabrowserPendingSurface;
+    if (!pending) {
+      return;
+    }
+    window.__metabrowserPendingSurface = null;
+    const report = onError ?? ((error) => console.error("plugin dispose error:", error));
+    try {
+      pending.lifecycle?.dispose?.();
+    } catch (error) {
+      report(error);
+    }
+    if (Array.isArray(pending.disposers)) {
+      disposeAll(pending.disposers.splice(0), report);
+    }
+    pending.host?.remove?.();
+  }
+
+  /** @returns {string} */
+  function fileSurfaceScope() {
+    const runtime = window.MetabrowserSurfaceStore;
+    if (typeof runtime?.fileSurfaceScope === "function") {
+      return runtime.fileSurfaceScope();
+    }
+    const pin = window.METABROWSER_SOURCE_PIN;
+    if (pin && typeof pin === "object") {
+      const rev = pin.pin || pin.ref || "";
+      if (rev) {
+        return `git:${rev}`;
+      }
+    }
+    const tree = window.METABROWSER_TREE_SOURCE;
+    if (tree && typeof tree === "object") {
+      return `tree:${tree.oid || tree.href || ""}`;
+    }
+    return window.METABROWSER_SOURCE_KIND === "git_revision" ? "git" : "fs";
+  }
+
+  /**
+   * Remove unmanaged active hosts and direct non-stage placeholders inside `#preview-pane`
+   * without disturbing suspended Tier 1 `.preview-surface-host` siblings.
+   *
+   * @param {HTMLElement} preview
+   */
+  function clearUnmanagedHosts(preview) {
+    const rt = window.MetabrowserSurfaceStore;
+    if (typeof rt?.clearUnmanagedHosts === "function") {
+      rt.clearUnmanagedHosts(preview);
+      return;
+    }
+    for (const child of Array.from(preview.children ?? [])) {
+      const el = /** @type {HTMLElement} */ (child);
+      const isSurface = el.classList?.contains("preview-surface-host");
+      if (
+        (isSurface && el.dataset?.surfaceState === "active" && !el.dataset?.surfaceKey) ||
+        (!isSurface && !el.classList?.contains("preview-file-stage"))
+      ) {
+        el.remove?.();
+      }
+    }
+  }
+
+  /**
+   * Commit a staged file/folder `.preview-surface-host` into `MetabrowserSurfaceStore`
+   * (or into `window.__metabrowserPendingSurface` before `surface-store.js` loads).
+   *
+   * @param {{
+   *   preview: HTMLElement,
+   *   stage: HTMLElement,
+   *   surfaceStage: SurfaceStage | null,
+   *   store: MetabrowserSurfaceStore | null,
+   *   key: string,
+   *   kind: string,
+   *   path: string,
+   *   claim: number,
+   *   data: Record<string, any>,
+   *   etag: string | null,
+   *   retainable: boolean,
+   *   disposersRef: { current: Array<() => void> },
+   *   onStopFolderHeader: () => void,
+   *   onStartFolderHeader: (path: string) => void,
+   *   onClearUnmanaged?: (preview: HTMLElement) => void,
+   *   onAfterCommit: () => void,
+   * }} options
+   * @returns {boolean}
+   */
+  function commitFileSurface(options) {
+    const { preview, stage, surfaceStage, store, key, kind, path, claim, data } = options;
+    const frontViewId = stage.dataset.activeView || null;
+    const surfaceMeta = collectSurfaceMeta(stage);
+    /** @type {Record<string, string | null>} */
+    const paneAttrs = {
+      activeView: frontViewId,
+      renderedPath: path,
+      printable: stage.dataset.printable || "false",
+      printProfile: stage.dataset.printProfile || "plain",
+      renderRuntime: stage.dataset.renderRuntime || null,
+      kpressEnabled: stage.dataset.kpressEnabled || null,
+    };
+    /** @type {SurfaceLifecycle} */
+    const surfaceLifecycle = {
+      suspend() {
+        options.onStopFolderHeader();
+        suspend(stage);
+      },
+      resume(resumeCtx) {
+        resume(stage);
+        if (
+          (resumeCtx?.themeEpochChanged || resumeCtx?.fontEpochChanged) &&
+          stage.querySelector(".kpress-math-render")
+        ) {
+          void window.metabrowser?.kpressInitMath?.(stage, { force: true });
+        }
+        if (data.kind === "folder") {
+          options.onStartFolderHeader(path);
+        }
+      },
+    };
+    const validator = {
+      etag: options.etag,
+      trustMode:
+        window.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === true
+          ? /** @type {"active"} */ ("active")
+          : /** @type {"inert"} */ ("inert"),
+      sourceScope: fileSurfaceScope(),
+      dependentPaths: surfaceMeta.dependentPaths,
+      revalidateFile: false,
+      rerenderRequired: false,
+    };
+    const rawPayloadBytes =
+      typeof data.content === "string"
+        ? data.content.length * 2
+        : typeof data.body === "string"
+          ? data.body.length * 2
+          : 0;
+    options.onStopFolderHeader();
+    if (typeof options.onClearUnmanaged === "function") {
+      options.onClearUnmanaged(preview);
+    } else {
+      clearUnmanagedHosts(preview);
+    }
+    if (store && surfaceStage) {
+      stage.classList.remove("preview-file-stage");
+      const committed = store.commit(surfaceStage, {
+        validator,
+        lifecycle: surfaceLifecycle,
+        activeViewId: frontViewId,
+        paneAttrs,
+        previewOwner: "file",
+        rawPayloadBytes,
+        retainable: options.retainable,
+        ...(surfaceMeta.preferDetached ? { preferDetached: true } : {}),
+      });
+      if (!committed) {
+        return false;
+      }
+      options.disposersRef.current = committed.disposers;
+      setActiveView(stage, frontViewId);
+      options.onAfterCommit();
+      return true;
+    }
+    disposePendingSurface();
+    stage.classList.remove("preview-file-stage");
+    stage.dataset.surfaceState = "active";
+    stage.inert = false;
+    stage.removeAttribute("aria-hidden");
+    /** @type {PendingSurfaceRecord} */
+    const pending = {
+      host: stage,
+      key,
+      tab: "files",
+      kind,
+      claim,
+      retainable: options.retainable,
+      ...(surfaceMeta.preferDetached ? { preferDetached: true } : {}),
+      validator,
+      lifecycle: surfaceLifecycle,
+      disposers: options.disposersRef.current,
+      activeViewId: frontViewId,
+      paneAttrs,
+      previewOwner: "file",
+      rawPayloadBytes,
+    };
+    window.__metabrowserPendingSurface = pending;
+    if (store) {
+      const adopted = store.adopt(pending);
+      window.__metabrowserPendingSurface = null;
+      if (adopted) {
+        options.disposersRef.current = adopted.disposers;
+      }
+    }
+    setActiveView(stage, frontViewId);
+    options.onAfterCommit();
+    return true;
+  }
+
+  /**
+   * Build the fallback content body when a file declares no views.
+   *
+   * @param {Record<string, any>} data
+   * @param {(bytes: number) => string} formatSize
+   * @param {(summary: string, detail?: unknown) => string} previewErrorHtml
+   * @returns {string}
+   */
+  function emptyViewsHtml(data, formatSize, previewErrorHtml) {
+    if (data.type === "binary") {
+      return `<div class="content-body"><div class="preview-empty">No preview is available for this binary file (${formatSize(data.size || 0)}).</div></div>`;
+    }
+    if (data.type === "error") {
+      return `<div class="content-body">${previewErrorHtml("Could not preview this file.", data.error)}</div>`;
+    }
+    return "";
+  }
+
+  /**
+   * Attempt an in-place refresh of a mounted folder host.
+   *
+   * @param {{
+   *   host: HTMLElement | null,
+   *   views: MetabrowserPublicPreparedViewComposition["views"],
+   *   ctx: MetabrowserPublicRenderContext,
+   *   data: Record<string, any>,
+   *   isCurrent: () => boolean,
+   *   store: MetabrowserSurfaceStore | null,
+   *   onCommit?: () => void,
+   * }} options
+   * @returns {Promise<"refreshed" | "cancelled" | "rebuild">}
+   */
+  async function tryRefreshFolder(options) {
+    if (!options.host) {
+      return "rebuild";
+    }
+    const refreshed = await refresh(options.host, options.views, options.ctx, options.isCurrent);
+    if (!options.isCurrent()) {
+      return "cancelled";
+    }
+    if (!refreshed) {
+      return "rebuild";
+    }
+    window.metabrowser?.folderContext?.seed(
+      options.data.path,
+      /** @type {Parameters<Window["metabrowser"]["folderContext"]["seed"]>[1]} */ (options.data),
+    );
+    const activeEntry = options.store?.active();
+    if (activeEntry && activeEntry.host === options.host) {
+      activeEntry.validator.revalidateFile = false;
+      activeEntry.validator.rerenderRequired = false;
+    }
+    options.onCommit?.();
+    return "refreshed";
+  }
+
+  /**
+   * Begin staging a file/folder preview inside a `.preview-surface-host` element,
+   * wired to `MetabrowserSurfaceStore` when loaded or a pre-store disposer bag before then.
+   *
+   * @param {{
+   *   preview: HTMLElement,
+   *   store: MetabrowserSurfaceStore | null,
+   *   path: string,
+   *   kind: string,
+   *   claim: number,
+   *   activeFiles: { has(key: string): boolean },
+   * }} options
+   */
+  function beginFileStage(options) {
+    const rt = window.MetabrowserSurfaceStore;
+    const key = rt ? rt.fileSurfaceKey(options.path) : `file:${fileSurfaceScope()}:${options.path}`;
+    const retainable = rt
+      ? rt.isRetainableFile(options.kind, options.path, options.activeFiles)
+      : options.kind !== "pdf" &&
+        options.kind !== "html" &&
+        options.kind !== "error" &&
+        !options.activeFiles.has(options.path);
+    const stage = createStage(options.preview, { surfaceHost: true, key });
+    const surfaceStage = options.store
+      ? options.store.stage({
+          key,
+          tab: "files",
+          kind: options.kind,
+          claim: options.claim,
+          retainable,
+          host: stage,
+        })
+      : null;
+    /** @type {{ current: Array<() => void> }} */
+    const disposersRef = { current: surfaceStage ? surfaceStage.disposers : [] };
+    let cleaned = false;
+    return {
+      stage,
+      /** @param {string | null} initialViewId */
+      afterMarkup(initialViewId) {
+        const slot = stage.querySelector(".view-header-end[data-counterpart]");
+        if (slot) {
+          void window.metabrowser?.mountCounterpart?.(slot, location.pathname);
+        }
+        setActiveView(stage, initialViewId);
+      },
+      liveDisposers() {
+        const activeEntry = window.MetabrowserSurfaceStore?.shell()?.active();
+        return activeEntry?.host === stage ? activeEntry.disposers : disposersRef.current;
+      },
+      cleanup() {
+        if (cleaned) {
+          return;
+        }
+        cleaned = true;
+        if (options.store && surfaceStage) {
+          options.store.cancelStage(surfaceStage);
+        } else {
+          disposeAll(disposersRef.current.splice(0), (error) =>
+            console.error("plugin dispose error:", error),
+          );
+          stage.remove();
+        }
+      },
+      /**
+       * @param {{
+       *   store: MetabrowserSurfaceStore | null,
+       *   data: Record<string, any>,
+       *   etag: string | null,
+       *   onStopFolderHeader: () => void,
+       *   onStartFolderHeader: (path: string) => void,
+       *   onClearUnmanaged?: (preview: HTMLElement) => void,
+       *   onAfterCommit: () => void,
+       * }} commitOptions
+       */
+      commit(commitOptions) {
+        const liveRt = window.MetabrowserSurfaceStore;
+        const retainOnLeave = liveRt
+          ? liveRt.isRetainableFile(options.kind, options.path, options.activeFiles)
+          : retainable && !options.activeFiles.has(options.path);
+        return commitFileSurface({
+          preview: options.preview,
+          stage,
+          surfaceStage,
+          store: commitOptions.store,
+          key,
+          kind: options.kind,
+          path: options.path,
+          claim: options.claim,
+          data: commitOptions.data,
+          etag: commitOptions.etag,
+          retainable: retainOnLeave,
+          disposersRef,
+          onStopFolderHeader: commitOptions.onStopFolderHeader,
+          onStartFolderHeader: commitOptions.onStartFolderHeader,
+          onClearUnmanaged: commitOptions.onClearUnmanaged,
+          onAfterCommit: commitOptions.onAfterCommit,
+        });
+      },
+    };
+  }
+
+  /** @param {((host: HTMLElement, tabId: string) => void) | null} callback */
+  function setOnTabSelected(callback) {
+    onTabSelectedCallback = typeof callback === "function" ? callback : null;
+  }
 
   /**
    * @typedef {{
@@ -328,6 +850,7 @@
       }
       record.disposed = true;
       refreshers.delete(container);
+      mountedHandles.delete(container);
       // The net runs before the view's own dispose, which may take its DOM, and the keys
       // attached inside it, out of the container. Detaching twice is harmless.
       releaseShortcutsWithin(container);
@@ -351,11 +874,34 @@
         return "cancelled";
       }
       record.handle = handle;
+      if (handle) {
+        mountedHandles.set(container, handle);
+      }
       if (handle?.ready) {
         await handle.ready;
       }
       if (record.disposed) {
+        mountedHandles.delete(container);
         return "cancelled";
+      }
+      // Propagate metadata from lazily mounted tabs (e.g., clicking Rendered after Source)
+      // onto the owning surface entry so embedded asset edits invalidate it.
+      if (handle) {
+        const host = container.parentElement;
+        const activeEntry = window.MetabrowserSurfaceStore?.shell()?.active();
+        if (host && activeEntry && activeEntry.host === host) {
+          if (handle.preferDetached === true) {
+            activeEntry.preferDetached = true;
+          }
+          if (handle.dependentPaths instanceof Set) {
+            activeEntry.validator.dependentPaths ??= new Set();
+            for (const dep of handle.dependentPaths) {
+              if (typeof dep === "string" && dep) {
+                activeEntry.validator.dependentPaths.add(dep);
+              }
+            }
+          }
+        }
       }
       options.afterMount?.(container);
       if (typeof handle?.refresh === "function") {
@@ -506,9 +1052,52 @@
    */
   function stagedFile(pane, path) {
     const stage = /** @type {HTMLElement | null} */ (
-      pane.querySelector(":scope > .preview-file-stage")
+      pane.querySelector(
+        ':scope > .preview-file-stage, :scope > .preview-surface-host[data-surface-state="staged"]',
+      )
     );
     return stage && path !== undefined && stage.dataset.renderedPath === path ? stage : null;
+  }
+
+  /**
+   * Mirror active-view metadata from an active `.preview-surface-host` onto
+   * `#preview-pane` and sync the surface store entry or pending bootstrap record.
+   *
+   * @param {HTMLElement} host
+   * @param {string | null} viewId
+   */
+  function mirrorActiveHostToPane(host, viewId) {
+    /** @type {Record<string, string | null>} */
+    const paneAttrs = {
+      activeView: viewId ?? null,
+      printable: host.dataset.printable ?? "false",
+      printProfile: host.dataset.printProfile ?? "plain",
+      renderRuntime: host.dataset.renderRuntime ?? null,
+      kpressEnabled: host.dataset.kpressEnabled ?? null,
+    };
+    if (host.dataset.renderedPath !== undefined) {
+      paneAttrs.renderedPath = host.dataset.renderedPath;
+    }
+    const store = window.MetabrowserSurfaceStore?.shell();
+    if (store && store.active()?.host === host) {
+      store.updateActivePaneAttrs(paneAttrs, viewId ?? null);
+      return;
+    }
+    const pane = previewPaneOf(host);
+    if (pane && pane !== host) {
+      for (const [key, value] of Object.entries(paneAttrs)) {
+        if (typeof value === "string") {
+          pane.dataset[key] = value;
+        } else {
+          delete pane.dataset[key];
+        }
+      }
+    }
+    const pending = window.__metabrowserPendingSurface;
+    if (pending && pending.host === host) {
+      pending.activeViewId = viewId ?? null;
+      pending.paneAttrs = { ...(pending.paneAttrs ?? {}), ...paneAttrs };
+    }
   }
 
   /**
@@ -519,7 +1108,7 @@
    * rendered document's print button (builtin_plugins/markdown/print-indicator.js) all
    * print through it, so no shell control or command stands in front of it.
    *
-   * @param {HTMLElement} host The preview pane, or a stage.
+   * @param {HTMLElement} host The active preview host, preview pane, or a stage.
    * @param {string | null | undefined} viewId
    */
   function setActiveView(host, viewId) {
@@ -540,6 +1129,9 @@
       host.dataset.printProfile = "plain";
       delete host.dataset.renderRuntime;
       delete host.dataset.kpressEnabled;
+      if (isActivePreviewHost(host)) {
+        mirrorActiveHostToPane(host, null);
+      }
       return;
     }
     const printable = active.dataset.printable;
@@ -555,6 +1147,9 @@
       host.dataset.kpressEnabled = active.dataset.kpressEnabled;
     } else {
       delete host.dataset.kpressEnabled;
+    }
+    if (isActivePreviewHost(host)) {
+      mirrorActiveHostToPane(host, viewId);
     }
   }
 
@@ -592,13 +1187,19 @@
       host.querySelectorAll(":scope > [data-tab-content]")
     )) {
       const on = content.dataset.tabContent === tabId;
-      content.style.display = on ? "" : "none";
+      content.classList.toggle("view-tab-panel-hidden", !on);
+      content.inert = !on;
       if (on) {
+        content.removeAttribute("aria-hidden");
         chosen = content;
+      } else {
+        content.setAttribute("aria-hidden", "true");
       }
     }
-    const inPane = host.id === "preview-pane";
-    if (inPane || host.classList.contains("preview-file-stage")) {
+    const inPane = isActivePreviewHost(host);
+    const isStaged =
+      host.classList.contains("preview-file-stage") || host.dataset?.surfaceState === "staged";
+    if (inPane || isStaged) {
       setActiveView(host, tabId);
     }
     const mountChosen = chosen?._metabrowserMount;
@@ -606,12 +1207,85 @@
       chosen._metabrowserMount = null;
       mountChosen();
     }
-    const again = inPane ? stagedFile(host, host.dataset.renderedPath) : null;
+    const pane = inPane ? previewPaneOf(host) : null;
+    const again = pane
+      ? stagedFile(pane, host.dataset.renderedPath ?? pane.dataset.renderedPath)
+      : null;
     const againBar = /** @type {HTMLElement | null} */ (again?.querySelector(":scope > .tab-bar"));
     if (againBar) {
       selectTab(againBar, tabId);
     }
+    if (inPane) {
+      onTabSelectedCallback?.(host, tabId);
+    }
     return true;
+  }
+
+  /** @type {WeakSet<Document | Element>} */
+  const scheduledHighlightRoots = new WeakSet();
+
+  /**
+   * Highlight unhighlighted code blocks under `root` when highlight.js is present.
+   *
+   * @param {Document | Element} [root]
+   * @param {{ measure<T>(name: string, fn: () => T, meta?: Record<string, unknown>): T } | null} [perf]
+   */
+  function highlightCode(root = document, perf = null) {
+    if (typeof hljs === "undefined") {
+      return;
+    }
+    const nodes = root.querySelectorAll("pre code:not(.hljs)");
+    /** @type {Record<string, number>} */
+    const meta = { blocks: nodes.length, skipped_collapsed_log_blocks: 0 };
+    const run = () => {
+      for (const el of nodes) {
+        const rawLogHost = el.closest(".log-event-raw");
+        if (rawLogHost && !rawLogHost.closest(".log-event.expanded")) {
+          meta.skipped_collapsed_log_blocks += 1;
+          continue;
+        }
+        if (el.closest(".metabrowser-kpress-host")) {
+          meta.skipped_kpress_blocks = (meta.skipped_kpress_blocks || 0) + 1;
+          continue;
+        }
+        if (el.classList.contains("no-highlight")) {
+          meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
+          continue;
+        }
+        hljs.highlightElement(el);
+      }
+    };
+    if (perf && typeof perf.measure === "function") {
+      return perf.measure("highlightCode", run, meta);
+    }
+    return run();
+  }
+
+  /**
+   * Schedule optional syntax work after the next browser paint.
+   *
+   * @param {Document | Element} [root]
+   * @param {{ measure<T>(name: string, fn: () => T, meta?: Record<string, unknown>): T } | null} [perf]
+   */
+  function scheduleHighlightCode(root = document, perf = null) {
+    if (scheduledHighlightRoots.has(root)) {
+      return;
+    }
+    scheduledHighlightRoots.add(root);
+    const afterFrame = () => {
+      setTimeout(() => {
+        scheduledHighlightRoots.delete(root);
+        if (root !== document && !root.isConnected) {
+          return;
+        }
+        highlightCode(root, perf);
+      }, 0);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(afterFrame);
+    } else {
+      afterFrame();
+    }
   }
 
   /**
@@ -660,16 +1334,28 @@
 
   window.MetabrowserViewComposition = Object.freeze({
     FACE_WAIT_MS,
+    beginFileStage,
     bindTabs,
+    collectSurfaceMeta,
+    commitFileSurface,
     createLifecycle,
+    createStage,
+    disposePendingSurface,
+    emptyViewsHtml,
+    isActivePreviewHost,
     mount,
     prepare,
     refresh,
     renderTabs,
+    resume,
     retain,
+    scheduleHighlightCode,
     selectTab,
     setActiveView,
+    setOnTabSelected,
     settleFaces,
     stagedFile,
+    suspend,
+    tryRefreshFolder,
   });
 })();

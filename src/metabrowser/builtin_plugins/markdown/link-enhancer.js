@@ -66,7 +66,7 @@ const authorTitles = new WeakMap();
  * @param {HTMLElement} container
  * @param {string} sourcePath
  * @param {MetabrowserPublicSdk} mb
- * @param {{eventTarget?: Pick<Window, "addEventListener" | "removeEventListener">, schedule?: (callback: FrameRequestCallback) => number, cancel?: (handle: number) => void, signal?: AbortSignal, enhancementBudget?: ReturnType<typeof createMarkdownEnhancementBudget>, reconciliation?: ReturnType<typeof createMarkdownReconciliationCoordinator>, transclusionBudget?: ReturnType<typeof import("./transclusion.js").createTransclusionBudget>, transclusionChain?: ReadonlyArray<ReturnType<typeof import("./transclusion.js").transclusionKey>>, rawVersions?: unknown, pagePath?: string, workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner, repositoryLinks?: MetabrowserRepositoryLinksRuntime | null}=} options
+ * @param {{eventTarget?: Pick<Window, "addEventListener" | "removeEventListener">, schedule?: (callback: FrameRequestCallback) => number, cancel?: (handle: number) => void, signal?: AbortSignal, enhancementBudget?: ReturnType<typeof createMarkdownEnhancementBudget>, reconciliation?: ReturnType<typeof createMarkdownReconciliationCoordinator>, transclusionBudget?: ReturnType<typeof import("./transclusion.js").createTransclusionBudget>, transclusionChain?: ReadonlyArray<ReturnType<typeof import("./transclusion.js").transclusionKey>>, rawVersions?: unknown, pagePath?: string, workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner, repositoryLinks?: MetabrowserRepositoryLinksRuntime | null, onDependency?: (path: string) => void}=} options
  *   `repositoryLinks` is what a link into the served repository opens
  *   (`metabrowser.loadRepositoryLinks`), which `rendered.js` loads beside the render; without
  *   it, as on a page with no GitHub identity, such a link stays as written.
@@ -328,7 +328,9 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
             return;
           }
           if (resolved.status === "internal") {
-            const version = rawVersions.get(normalizedFilePath(resolved.path));
+            const normalizedResource = normalizedFilePath(resolved.path);
+            options.onDependency?.(normalizedResource);
+            const version = rawVersions.get(normalizedResource);
             const raw = rawResourceHref(resolved, version);
             const href = mb.navigation?.rawHref?.(raw) ?? raw;
             // Held only at an address that names its bytes: a versioned one, or any on a
@@ -376,11 +378,18 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
     signal: options.signal,
     workerClient,
     elements: admittedTargets.filter((element) => element.hasAttribute("data-mb-wiki-target")),
-    enhanceNested: (nestedContainer, nestedSourcePath, nestedOptions) =>
-      enhanceRenderedLinks(nestedContainer, nestedSourcePath, mb, {
+    enhanceNested: (nestedContainer, nestedSourcePath, nestedOptions) => {
+      options.onDependency?.(normalizedFilePath(nestedSourcePath));
+      if (nestedOptions.rawVersions && typeof nestedOptions.rawVersions === "object") {
+        for (const dep of Object.keys(nestedOptions.rawVersions)) {
+          options.onDependency?.(normalizedFilePath(dep));
+        }
+      }
+      return enhanceRenderedLinks(nestedContainer, nestedSourcePath, mb, {
         cancel,
         enhancementBudget,
         eventTarget,
+        onDependency: options.onDependency,
         reconciliation,
         schedule,
         signal: nestedOptions.signal,
@@ -389,7 +398,8 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
         rawVersions: nestedOptions.rawVersions,
         repositoryLinks,
         workerClient,
-      }),
+      });
+    },
   });
 
   /** @param {Event} event */
@@ -425,15 +435,43 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
     }
   }
 
+  /** Whether *container* sits inside a suspended, staged, inert, or detached host. */
+  function isHostSuspendedOrDetached() {
+    if (container.isConnected === false) {
+      return true;
+    }
+    if (typeof container.closest === "function") {
+      try {
+        if (
+          container.closest(
+            '[data-surface-state="suspended"], [data-surface-state="staged"], [inert]',
+          ) !== null
+        ) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support complex closest() selectors.
+      }
+    }
+    return false;
+  }
+
   /** @param {Event} event */
   function handleFragment(event) {
+    if (disposed || isHostSuspendedOrDetached()) {
+      return;
+    }
     const detail = /** @type {CustomEvent<{target?: NavigationTarget}>} */ (event).detail;
     scheduleFragment(detail?.target);
   }
 
   /** @param {NavigationTarget | null | undefined} target */
   function scheduleFragment(target) {
-    if (!target?.fragment || normalizedFilePath(target.path) !== normalizedFilePath(pagePath)) {
+    if (
+      !target?.fragment ||
+      isHostSuspendedOrDetached() ||
+      normalizedFilePath(target.path) !== normalizedFilePath(pagePath)
+    ) {
       return;
     }
     const fragment = target.fragment;
@@ -445,6 +483,7 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
       const current = mb.navigation.current();
       if (
         disposed ||
+        isHostSuspendedOrDetached() ||
         !current ||
         normalizedFilePath(current.path) !== normalizedFilePath(pagePath) ||
         current.fragment !== fragment

@@ -1,0 +1,689 @@
+// Exact browserless integration session for file and folder surface retention.
+//
+// Runs the production modules (`navigation.js`, `view-state.js`, `surface-store.js`,
+// `view-composition.js`, `main-tabs.js`) together with the verbatim `app.js` shell
+// functions (`selectFile`, `renderFile`, `suspendMainTabPreview`, `clearSurfacePins`,
+// `invalidateFilePreviews`, `clearBrowserFileCache`, `renderPreviewNode`, `openHomeRoot`,
+// etc.) over `key-reveal-dom.js`.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const { FakeDocument, FakeElement, element } = require("./key-reveal-dom.js");
+
+const repoRoot = path.resolve(__dirname, "../..");
+const staticDir = path.join(repoRoot, "src/metabrowser/static");
+const appSource = fs.readFileSync(path.join(staticDir, "app.js"), "utf8");
+
+/** @param {RegExp} pattern @param {string} label */
+function appDeclaration(pattern, label) {
+  const match = appSource.match(pattern);
+  if (!match) {
+    throw new Error(`app.js ${label} is not extractable`);
+  }
+  return match[0];
+}
+
+const SHELL_FUNCTIONS = [
+  "esc",
+  "queryHtml",
+  "queryHtmlAll",
+  "filePerfMeta",
+  "previewErrorHtml",
+  "responseErrorDetail",
+  "responseErrorSummary",
+  "boundMapSize",
+  "activePreviewRoot",
+  "getSurfaceStore",
+  "mountUnmanagedPreviewHost",
+  "clearSurfacePins",
+  "cancelPendingFilePreviewStage",
+  "clearPreviewNavigationState",
+  "claimPreview",
+  "isPreviewClaimCurrent",
+  "previewPlaceholderHtml",
+  "beginPreviewNavigation",
+  "endPreviewNavigation",
+  "isGitHistoryLanding",
+  "suspendMainTabPreview",
+  "attachMainTabs",
+  "openHomeRoot",
+  "finishRetainedPullPage",
+  "startPreviewAtTop",
+  "renderPreviewHtml",
+  "renderPreviewNode",
+  "fileSelectionFailureOutcome",
+  "beginViewCompositionLoad",
+  "selectFile",
+  "openedFileOutcome",
+  "renderFile",
+  "takeAwaitedPreviewView",
+  "showPreviewTab",
+  "selectPreviewTab",
+  "invalidateFilePreviews",
+  "clearBrowserFileCache",
+];
+
+const shellSource = [
+  appDeclaration(/^var previewPane = [^\n]*;$/m, "preview pane"),
+  appDeclaration(/^var pendingFilePreviewStageCleanup = null;$/m, "pending stage cleanup"),
+  appDeclaration(/^var surfaceStore = null;$/m, "surface store"),
+  appDeclaration(/^var savedGitHubDataSubscribed = false;$/m, "saved GitHub data flag"),
+  appDeclaration(/^var mainTabs = null;$/m, "main tabs"),
+  appDeclaration(/^var mainTabIntent = 0;$/m, "main tab intent"),
+  appDeclaration(/^var pullHistoryGeneration = 0;$/m, "pull history generation"),
+  appDeclaration(/^var pullPageHost = null;$/m, "pull page host"),
+  appDeclaration(/^var issuePageHost = null;$/m, "issue page host"),
+  appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull page dispose"),
+  appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
+  appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
+  appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
+  appDeclaration(/^var treeKeyboard = null;$/m, "tree keyboard"),
+  appDeclaration(/^var navScrollShadowUpdate = null;$/m, "nav scroll shadow"),
+  appDeclaration(/^var loadingIndicatorTimer = null;$/m, "loading timer"),
+  appDeclaration(/^var selectFileAbortController = null;$/m, "selectFile abort controller"),
+  appDeclaration(/^var LOADING_INDICATOR_DELAY_MS = \d+;$/m, "loading delay"),
+  ...SHELL_FUNCTIONS.map((name) =>
+    appDeclaration(
+      new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"),
+      `function ${name}`,
+    ),
+  ),
+].join("\n\n");
+
+function createShell(fetchHandler) {
+  const document = new FakeDocument();
+  const navBar = element(document, "div", { class: "nav-tab-bar" });
+  const filesBtn = element(document, "button", {
+    class: "tab-btn active",
+    "data-tab": "files",
+    "aria-selected": "true",
+  });
+  const pullsBtn = element(document, "button", {
+    class: "tab-btn",
+    "data-tab": "pulls",
+    "aria-selected": "false",
+  });
+  navBar.append(filesBtn, pullsBtn);
+  const treeContent = element(document, "div", { id: "tree-content" });
+  treeContent.scrollTop = 0;
+  treeContent.append(
+    element(document, "div", { id: "tab-files", "data-tab-content": "files" }),
+    element(document, "div", { id: "tab-pulls", "data-tab-content": "pulls" }),
+  );
+  const preview = element(document, "div", { class: "preview-pane", id: "preview-pane" });
+  preview.scrollTop = 0;
+  document.body.append(navBar, treeContent, preview);
+
+  const location = {
+    pathname: "/view/",
+    search: "",
+    hash: "",
+    get href() {
+      return `http://localhost${this.pathname}${this.search}${this.hash}`;
+    },
+  };
+  const history = {
+    state: null,
+    pushState(state, _title, url) {
+      this.state = state;
+      const parsed = new URL(String(url), "http://localhost");
+      location.pathname = parsed.pathname;
+      location.search = parsed.search;
+      location.hash = parsed.hash;
+    },
+    replaceState(state, _title, url) {
+      this.pushState(state, _title, url);
+    },
+  };
+
+  const listeners = new Map();
+  /** @type {Array<{path: string, ifNoneMatch: string | null}>} */
+  const requests = [];
+  /** @type {Array<string>} */
+  const lifecycleEvents = [];
+  /** @type {Record<string, number>} */
+  const renderCounts = {};
+  const mathRefreshCalls = [];
+  const folderSubCalls = [];
+  const surfaceActivatedHosts = [];
+
+  const renderers = {
+    markdown: {
+      rendered: {
+        render(container, ctx) {
+          const key = `md:rendered:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.innerHTML = `<article class="kpress-doc"><span class="kpress-math-render">x</span>${ctx.path}#${renderCounts[key]}</article>`;
+          const deps = new Set(ctx.raw.embedded_paths ?? []);
+          return {
+            dependentPaths: deps,
+            preferDetached: true,
+            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            resume: () => lifecycleEvents.push(`resume:${key}`),
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+      source: {
+        render(container, ctx) {
+          const key = `md:source:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `src:${ctx.path}#${renderCounts[key]}`;
+          return {
+            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            resume: () => lifecycleEvents.push(`resume:${key}`),
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+    },
+    text: {
+      source: {
+        render(container, ctx) {
+          const key = `text:source:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `${ctx.raw.content ?? ctx.path}#${renderCounts[key]}`;
+          return {
+            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            resume: () => lifecycleEvents.push(`resume:${key}`),
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+    },
+    folder: {
+      overview: {
+        render(container, ctx) {
+          const key = `folder:overview:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `folder:${ctx.path}#${renderCounts[key]}`;
+          return {
+            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            resume: () => lifecycleEvents.push(`resume:${key}`),
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+      treemap: {
+        render(container, ctx) {
+          const key = `folder:treemap:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `treemap:${ctx.path}#${renderCounts[key]}`;
+          return {
+            suspend: () => lifecycleEvents.push(`suspend:${key}`),
+            resume: () => lifecycleEvents.push(`resume:${key}`),
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+    },
+    pdf: {
+      preview: {
+        render(container, ctx) {
+          const key = `pdf:preview:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `pdf:${ctx.path}#${renderCounts[key]}`;
+          return {
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+    },
+    html: {
+      preview: {
+        render(container, ctx) {
+          const key = `html:preview:${ctx.path}`;
+          renderCounts[key] = (renderCounts[key] ?? 0) + 1;
+          container.textContent = `html:${ctx.path}#${renderCounts[key]}`;
+          return {
+            dispose: () => lifecycleEvents.push(`dispose:${key}`),
+          };
+        },
+      },
+    },
+  };
+
+  let currentRouteTarget = { path: "", query: "", fragment: "" };
+  const fileCache = new Map();
+  const fileETags = new Map();
+  const activeFiles = new Map();
+  const fileStore = new Map();
+  let currentPath = "";
+  let hoverPrefetchPath = null;
+
+  const sandbox = {
+    AbortController,
+    Array,
+    CustomEvent: class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    },
+    Element: FakeElement,
+    Error,
+    HTMLElement: FakeElement,
+    Map,
+    Number,
+    Object,
+    Promise,
+    Set,
+    String,
+    TypeError,
+    URL,
+    URLSearchParams,
+    clearTimeout,
+    console,
+    document,
+    history,
+    location,
+    setTimeout,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) ?? []) {
+        fn(event);
+      }
+      return true;
+    },
+    METABROWSER_SETTINGS: { CAPABILITIES: { active_content: false, mutations: false } },
+    MetabrowserPageLabels: {
+      addressChanged() {},
+      surfaceActivated(host) {
+        surfaceActivatedHosts.push(host?.dataset?.surfaceKey ?? "unmanaged");
+      },
+    },
+    _perf: {
+      measure: (_name, fn) => fn(),
+      measureAsync: (_name, fn) => fn(),
+    },
+    CACHE_MAX: 30,
+    ETAG_REVALIDATE_MAX: 512,
+    activeFiles,
+    fileCache,
+    fileETags,
+    fileStore,
+    get currentPath() {
+      return currentPath;
+    },
+    set currentPath(v) {
+      currentPath = v;
+    },
+    get hoverPrefetchPath() {
+      return hoverPrefetchPath;
+    },
+    set hoverPrefetchPath(v) {
+      hoverPrefetchPath = v;
+    },
+    cachePut: (map, key, value) => map.set(key, value),
+    evictFileCacheMetadata() {},
+    closeLiveStream() {},
+    resetTextChunkGrowth() {},
+    settleHoverPrefetchForSelection: async () => {},
+    maybeOpenLiveStream() {},
+    knownFileCatalog: null,
+    responsePerfMeta: () => ({}),
+    measureNextPaint: async () => {},
+    scheduleHighlightCode() {},
+    animatePreviewContentArrival() {},
+    startFolderHeaderSubscription(p) {
+      folderSubCalls.push(`start:${p}`);
+    },
+    stopFolderHeaderSubscription() {
+      folderSubCalls.push("stop");
+    },
+    isGitRevisionSource: () => false,
+    isPullAddress: (pathname) => pathname === "/pulls" || /^\/(pull|stack)\//.test(pathname),
+    resumeRootSummaryRefresh() {},
+    closeFilterMenu() {},
+    resetFilesTab() {},
+    revealFileRow: async () => true,
+    formatSize: (n) => `${n} B`,
+    viewHeaderBuilders: () => ({
+      renderFolderHeader: (data) => `<div class="view-header folder-header">${data.path}</div>`,
+      renderFileHeader: (data) => `<div class="view-header">${data.path}</div>`,
+    }),
+    metabrowser: {
+      ensureKindAssets: async () => {},
+      fetchPluginData: null,
+      folderContext: { seed() {} },
+      getRegisteredView: (kind, viewId) => renderers[kind]?.[viewId] ?? null,
+      kpressInitMath(root, opts) {
+        mathRefreshCalls.push({ root, force: Boolean(opts?.force) });
+      },
+    },
+    navigationController: {
+      current: () => currentRouteTarget,
+      canonicalizePath() {},
+      async restore() {
+        if (location.pathname === "/pulls") {
+          const claim = sandbox.claimPreview("pull-request");
+          const pullNode = element(document, "section", { class: "pull-request-list-host" });
+          pullNode.textContent = "Pull requests";
+          sandbox.renderPreviewNode(pullNode, claim);
+          return;
+        }
+        const parsed = sandbox.MetabrowserNavigationRoute.parse(
+          location.pathname,
+          location.search,
+          location.hash,
+        );
+        currentRouteTarget = parsed ?? { path: "", query: "", fragment: "" };
+        const p = (parsed?.path ?? "").replace(/\/$/, "");
+        await sandbox.selectFile(p);
+      },
+    },
+    async navigateToPath(p) {
+      const href = sandbox.MetabrowserNavigationRoute.href({ path: p });
+      history.pushState(null, "", href);
+      currentRouteTarget = { path: p, query: "", fragment: "" };
+      return sandbox.selectFile(p.replace(/\/$/, ""));
+    },
+    loadViewComposition: async () =>
+      Object.freeze({ composition: sandbox.MetabrowserViewComposition }),
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url), "http://localhost");
+      const reqPath = parsed.searchParams.get("path") ?? "";
+      const ifNoneMatch = init.headers?.["if-none-match"] ?? null;
+      requests.push({ path: reqPath, ifNoneMatch });
+      return fetchHandler(reqPath, ifNoneMatch);
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  for (const script of [
+    "navigation.js",
+    "view-state.js",
+    "surface-store.js",
+    "view-composition.js",
+    "main-tabs.js",
+  ]) {
+    const scriptPath = path.join(staticDir, script);
+    vm.runInContext(fs.readFileSync(scriptPath, "utf8"), sandbox, { filename: scriptPath });
+  }
+  sandbox.fileNeedsRevalidate =
+    sandbox.MetabrowserNavigationRoute.createFileRevalidationTracker(64);
+  vm.runInContext(shellSource, sandbox, { filename: path.join(staticDir, "app.js") });
+
+  // Mirror app.js's global listener for metabrowser:file-cache-cleared
+  sandbox.addEventListener("metabrowser:file-cache-cleared", (event) => {
+    sandbox.getSurfaceStore()?.handleCacheCleared(event.detail);
+  });
+
+  const tabs = sandbox.attachMainTabs();
+  tabs.register({ id: "pulls", label: "Pulls", onFirstShow: null });
+
+  return {
+    sandbox,
+    document,
+    preview,
+    location,
+    history,
+    tabs,
+    requests,
+    lifecycleEvents,
+    renderCounts,
+    mathRefreshCalls,
+    folderSubCalls,
+    surfaceActivatedHosts,
+    setRouteTarget(target) {
+      currentRouteTarget = target;
+      location.pathname = sandbox.MetabrowserNavigationRoute.href(target).split(/[?#]/)[0];
+      location.hash = target.fragment ? `#${target.fragment}` : "";
+    },
+  };
+}
+
+function makeResponse(status, body, etag = null) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (name) => (name.toLowerCase() === "etag" ? etag : null) },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+async function runAllScenarios() {
+  const responses = new Map([
+    [
+      "",
+      () =>
+        makeResponse(200, {
+          kind: "folder",
+          path: "",
+          views: [
+            { id: "overview", label: "Overview", default: true },
+            { id: "treemap", label: "Treemap" },
+          ],
+        }),
+    ],
+    [
+      "docs/guide.md",
+      (inm) =>
+        inm === '"md-v1"'
+          ? makeResponse(304, null, '"md-v1"')
+          : makeResponse(
+              200,
+              {
+                kind: "markdown",
+                path: "docs/guide.md",
+                content: "# Guide",
+                embedded_paths: ["docs/diagram.png"],
+                views: [
+                  { id: "rendered", label: "Document", default: true },
+                  { id: "source", label: "Source" },
+                ],
+              },
+              '"md-v1"',
+            ),
+    ],
+    [
+      "src/app.py",
+      (inm) =>
+        inm === '"py-v1"'
+          ? makeResponse(304, null, '"py-v1"')
+          : makeResponse(
+              200,
+              {
+                kind: "text",
+                path: "src/app.py",
+                content: "print(1)",
+                views: [{ id: "source", label: "Source", default: true }],
+              },
+              '"py-v1"',
+            ),
+    ],
+    [
+      "spec.pdf",
+      () =>
+        makeResponse(
+          200,
+          {
+            kind: "pdf",
+            path: "spec.pdf",
+            views: [{ id: "preview", label: "Preview", default: true }],
+          },
+          '"pdf-v1"',
+        ),
+    ],
+    [
+      "demo.html",
+      () =>
+        makeResponse(
+          200,
+          {
+            kind: "html",
+            path: "demo.html",
+            views: [{ id: "preview", label: "Preview", default: true }],
+          },
+          '"html-v1"',
+        ),
+    ],
+  ]);
+
+  const shell = createShell((reqPath, inm) => {
+    const handler = responses.get(reqPath);
+    assert.ok(handler, `unexpected fetch for ${reqPath}`);
+    return handler(inm);
+  });
+  const { sandbox, preview, tabs, requests, lifecycleEvents, renderCounts, mathRefreshCalls } =
+    shell;
+  const store = sandbox.getSurfaceStore();
+
+  // 1. Cold open docs/guide.md and src/app.py, then clean revisit -> 0 requests, 0 rebuild!
+  shell.setRouteTarget({ path: "docs/guide.md" });
+  const r1 = await sandbox.selectFile("docs/guide.md");
+  assert.equal(r1.status, "opened");
+  const guideHost = store.active().host;
+  assert.equal(renderCounts["md:rendered:docs/guide.md"], 1);
+  assert.equal(requests.length, 1);
+  preview.scrollTop = 340;
+
+  // Navigate to src/app.py -> docs/guide.md suspends (preferDetached -> Tier 2 detached!)
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  const pyHost = store.active().host;
+  assert.equal(renderCounts["text:source:src/app.py"], 1);
+  assert.equal(requests.length, 2);
+  assert.equal(store.acquire("file:fs:docs/guide.md").tier, "detached");
+  assert.equal(store.acquire("file:fs:docs/guide.md").scrollTop, 340);
+  assert.ok(lifecycleEvents.includes("suspend:md:rendered:docs/guide.md"));
+
+  // Bump themeEpoch while docs/guide.md is suspended, then revisit cleanly!
+  sandbox.__metabrowserThemeEpoch = 1;
+  shell.setRouteTarget({ path: "docs/guide.md" });
+  await sandbox.selectFile("docs/guide.md");
+  assert.equal(requests.length, 2, "clean revisit makes 0 network requests");
+  assert.equal(
+    renderCounts["md:rendered:docs/guide.md"],
+    1,
+    "clean revisit performs 0 DOM rebuild",
+  );
+  assert.equal(store.active().host, guideHost, "same retained DOM host is re-activated");
+  assert.equal(preview.scrollTop, 340, "saved scrollTop restored on clean resume");
+  assert.ok(lifecycleEvents.includes("resume:md:rendered:docs/guide.md"));
+  assert.equal(mathRefreshCalls.length, 1, "lazy kpressInitMath reconciled on themeEpoch change");
+  assert.equal(mathRefreshCalls[0].force, true);
+
+  // 2. Direct fs.change on src/app.py -> 304 + !rerenderRequired resumes IN PLACE (0 rebuild)!
+  sandbox.invalidateFilePreviews([
+    { op: "upsert", entry: { path: "src/app.py", type: "file", size: 8, mtime_ns: 2 } },
+  ]);
+  const pyEntry = store.acquire("file:fs:src/app.py");
+  assert.equal(pyEntry.validator.revalidateFile, true);
+  assert.equal(pyEntry.validator.rerenderRequired, false);
+  const reqsBefore304 = requests.length;
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  assert.equal(requests.length, reqsBefore304 + 1, "304 sends 1 conditional request");
+  assert.equal(requests.at(-1).ifNoneMatch, '"py-v1"');
+  assert.equal(renderCounts["text:source:src/app.py"], 1, "304 + !rerenderRequired -> 0 rebuild");
+  assert.equal(store.active().host, pyHost, "exact DOM host resumed in place");
+  assert.equal(pyEntry.validator.revalidateFile, false, "revalidateFile cleared after 304");
+
+  // 3. dependentPaths invalidation: editing docs/diagram.png forces re-render EVEN on /api/file 304!
+  sandbox.invalidateFilePreviews([
+    { op: "upsert", entry: { path: "docs/diagram.png", type: "file", size: 99, mtime_ns: 3 } },
+  ]);
+  const guideEntry = store.acquire("file:fs:docs/guide.md");
+  assert.equal(guideEntry.validator.revalidateFile, true);
+  assert.equal(guideEntry.validator.rerenderRequired, true);
+  const reqsBeforeDep = requests.length;
+  shell.setRouteTarget({ path: "docs/guide.md" });
+  await sandbox.selectFile("docs/guide.md");
+  assert.equal(requests.length, reqsBeforeDep + 1, "sends conditional /api/file request");
+  assert.equal(requests.at(-1).ifNoneMatch, '"md-v1"');
+  assert.equal(
+    renderCounts["md:rendered:docs/guide.md"],
+    2,
+    "dependentPaths forces fresh render despite /api/file 304",
+  );
+  assert.notEqual(store.active().host, guideHost, "fresh host committed");
+  assert.ok(lifecycleEvents.includes("dispose:md:rendered:docs/guide.md"), "old host disposed");
+  const guideHost2 = store.active().host;
+  preview.scrollTop = 512;
+
+  // 4. Files -> Pulls -> Files via real main-tabs.js -> instant resume (0 requests, 0 rebuild)!
+  tabs.remember();
+  const reqsBeforeTabSwitch = requests.length;
+  tabs.open("pulls");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tabs.active(), "pulls");
+  assert.equal(preview.dataset.renderedPath, undefined, "Pulls clears renderedPath");
+  assert.equal(preview.dataset.previewOwner, "pull-request");
+  assert.ok(store.acquire("file:fs:docs/guide.md"), "Files surface stayed retained on tab switch");
+
+  tabs.open("files");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tabs.active(), "files");
+  assert.equal(requests.length, reqsBeforeTabSwitch, "Files -> Pulls -> Files made 0 requests");
+  assert.equal(renderCounts["md:rendered:docs/guide.md"], 2, "0 DOM rebuild on return to Files");
+  assert.equal(store.active().host, guideHost2, "exact guide host resumed");
+  assert.equal(preview.dataset.renderedPath, "docs/guide.md");
+  assert.equal(preview.scrollTop, 512, "scroll restored after tab round-trip");
+
+  // 5. Non-retainable kinds (`pdf` and `html`) dispose immediately on leave!
+  shell.setRouteTarget({ path: "spec.pdf" });
+  await sandbox.selectFile("spec.pdf");
+  assert.equal(store.active().retainable, false);
+  shell.setRouteTarget({ path: "demo.html" });
+  await sandbox.selectFile("demo.html");
+  assert.equal(store.acquire("file:fs:spec.pdf"), null, "pdf disposed on leave");
+  assert.ok(lifecycleEvents.includes("dispose:pdf:preview:spec.pdf"));
+  assert.equal(store.active().retainable, false);
+  shell.setRouteTarget({ path: "src/app.py" });
+  await sandbox.selectFile("src/app.py");
+  assert.equal(store.acquire("file:fs:demo.html"), null, "html disposed on leave");
+  assert.ok(lifecycleEvents.includes("dispose:html:preview:demo.html"));
+
+  // 6. goHome() clears pins and evicts root so Home renders fresh at its default view!
+  shell.setRouteTarget({ path: "" });
+  await sandbox.selectFile("");
+  const rootHost1 = store.active().host;
+  assert.equal(renderCounts["folder:overview:"], 1);
+  // Switch root to Treemap before going Home
+  sandbox.showPreviewTab("", "treemap");
+  assert.equal(store.active().activeViewId, "treemap");
+  assert.equal(store.stats().pinnedKeys.files, "file:fs:");
+
+  await tabs.home();
+  assert.equal(
+    renderCounts["folder:overview:"],
+    2,
+    "goHome() evicts root and renders fresh default view",
+  );
+  assert.notEqual(store.active().host, rootHost1, "fresh root host created by goHome()");
+  assert.equal(store.active().activeViewId, "overview", "goHome() resets root to default view");
+  assert.ok(lifecycleEvents.includes("dispose:folder:overview:"), "old root surface disposed");
+
+  return {
+    ok: true,
+    requests: requests.length,
+    renderCounts,
+    mathRefreshCalls: mathRefreshCalls.length,
+  };
+}
+
+runAllScenarios()
+  .then((report) => {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  })
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

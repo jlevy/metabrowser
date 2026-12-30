@@ -23,6 +23,38 @@
   const VIEW_TAB_SELECTOR = ".tab-btn[data-view-key]";
   const BADGE_SELECTOR = ".kbd-badge";
 
+  /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (window)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
   /** What the shell lends the keymap; see types.d.ts. @typedef {MetabrowserPublicShellKeymapShell} ShellKeymapShell */
 
   /** The mounted branch and tag selector of a served mirror's pin, once its bundle has
@@ -273,8 +305,8 @@
     const pane = () => document.getElementById("preview-pane");
     const filterBar = () => document.getElementById("nav-filter-bar");
 
-    /** The main pane's own children, never what the inert stage holds. */
-    const committed = () => Array.from(pane()?.children ?? []);
+    /** The active surface's committed children, never suspended siblings or inert stages. */
+    const committed = () => Array.from(activePreviewRoot(pane())?.children ?? []);
 
     /** The view tab bar the main pane shows. */
     function committedBar() {

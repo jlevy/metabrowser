@@ -434,12 +434,50 @@
     }
   }
 
+  /**
+   * Whether *el* sits inside a surface host currently retained off-document by
+   * `MetabrowserSurfaceStore` (Tier 2 detachment), so `!el.isConnected` must not
+   * trigger pruner teardown. Works on detached subtrees and minimal DOM stubs.
+   *
+   * @param {Element | Node | null | undefined} el
+   * @returns {boolean}
+   */
+  function isRetainedDetached(el) {
+    if (!el) {
+      return false;
+    }
+    const element = /** @type {HTMLElement} */ (el);
+    if (typeof element.closest === "function") {
+      try {
+        if (element.closest('[data-surface-retained="true"]') !== null) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support attribute selectors in closest().
+      }
+    }
+    /** @type {Node | null} */
+    let cur = el;
+    while (cur) {
+      const node = /** @type {HTMLElement} */ (cur);
+      if (
+        node.dataset?.surfaceRetained === "true" ||
+        node.getAttribute?.("data-surface-retained") === "true"
+      ) {
+        return true;
+      }
+      cur = node.parentElement ?? node.parentNode ?? null;
+    }
+    return false;
+  }
+
   // A view leaves the registry once its container has been replaced. The shell
   // renders into a connected stage and moves the nodes into the pane, so a view is
-  // connected from mount until its file is closed.
+  // connected from mount until its file is closed; retained Tier 2 surfaces stay
+  // registered while detached and are disposed explicitly on eviction.
   function prune() {
     for (const view of views) {
-      if (!view.pre.isConnected) {
+      if (!view.pre.isConnected && !isRetainedDetached(view.pre)) {
         view.observer?.disconnect();
         views.delete(view);
       }
@@ -778,6 +816,15 @@
     }
     prune();
     for (const view of views) {
+      if (!view.pre.isConnected) {
+        continue;
+      }
+      if (
+        typeof view.pre.closest === "function" &&
+        view.pre.closest('[data-surface-state="suspended"], [data-surface-state="staged"]')
+      ) {
+        continue;
+      }
       if (filePath(target.path) === filePath(view.path)) {
         const fragment = target.fragment || "";
         const own = fragment === view.chosen;
@@ -5398,11 +5445,20 @@
     let cur = node;
     while (cur) {
       const el = /** @type {HTMLElement} */ (cur);
+      const surfaceState =
+        el.dataset?.surfaceState ?? el.getAttribute?.("data-surface-state") ?? null;
+      const subtabState = el.dataset?.subtabState ?? el.getAttribute?.("data-subtab-state") ?? null;
       if (
         el.hidden === true ||
         el.hasAttribute?.("hidden") === true ||
+        el.inert === true ||
+        el.hasAttribute?.("inert") === true ||
         el.style?.display === "none" ||
-        el.classList?.contains("preview-file-stage")
+        surfaceState === "suspended" ||
+        surfaceState === "staged" ||
+        subtabState === "suspended" ||
+        el.classList?.contains("preview-file-stage") ||
+        el.classList?.contains("view-tab-panel-hidden")
       ) {
         return true;
       }
@@ -12730,9 +12786,46 @@
   /** @type {Set<{element: HTMLElement, dispose: () => void, refresh: () => Promise<unknown>}>} */
   const activeRepoStandings = new Set();
 
+  /**
+   * Whether *el* sits inside a surface host retained off-document by
+   * `MetabrowserSurfaceStore` (Tier 2 detachment), so `!el.isConnected` must not
+   * trigger pruner teardown. Works on detached subtrees and minimal DOM stubs.
+   *
+   * @param {Element | Node | null | undefined} el
+   * @returns {boolean}
+   */
+  function isRetainedDetached(el) {
+    if (!el) {
+      return false;
+    }
+    const element = /** @type {HTMLElement} */ (el);
+    if (typeof element.closest === "function") {
+      try {
+        if (element.closest('[data-surface-retained="true"]') !== null) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support attribute selectors in closest().
+      }
+    }
+    /** @type {Node | null} */
+    let cur = el;
+    while (cur) {
+      const node = /** @type {HTMLElement} */ (cur);
+      if (
+        node.dataset?.surfaceRetained === "true" ||
+        node.getAttribute?.("data-surface-retained") === "true"
+      ) {
+        return true;
+      }
+      cur = node.parentElement ?? node.parentNode ?? null;
+    }
+    return false;
+  }
+
   function pruneDisconnectedRepoStandings() {
     for (const entry of [...activeRepoStandings]) {
-      if (entry.element.isConnected === false) {
+      if (entry.element.isConnected === false && !isRetainedDetached(entry.element)) {
         entry.dispose();
       }
     }

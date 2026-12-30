@@ -95,6 +95,7 @@ export function registerTreemap(mb, palette, rollupControls) {
     // is on says so until a tree with them arrives.
     let refreshFailed = false;
     let disposed = false;
+    let suspended = false;
     const parent = parentNavigation(ctx.path || "", mb.sourceKind());
     const parentControlHtml = parent
       ? '<div class="tm-parent-nav-row">' +
@@ -122,6 +123,12 @@ export function registerTreemap(mb, palette, rollupControls) {
         parentControl.addEventListener("click", openParent);
       }
       return Object.freeze({
+        suspend() {
+          if (!disposed) {
+            mb.tooltip.hide(container);
+          }
+        },
+        resume() {},
         dispose() {
           if (disposed) {
             return;
@@ -370,7 +377,7 @@ export function registerTreemap(mb, palette, rollupControls) {
      * a map nobody can see. The stub-tolerant checks treat missing
      * properties (vm harness) as visible. */
     function isVisible() {
-      return mb.viewState.isActive(container);
+      return !suspended && mb.viewState.isActive(container);
     }
     /** @param {unknown} error */
     function onRollupError(error) {
@@ -516,11 +523,59 @@ export function registerTreemap(mb, palette, rollupControls) {
     }
     window.addEventListener("resize", onWindowResize);
 
+    /** Zero all HiDPI `<canvas>` backing stores inside *viewport* while suspended. */
+    function zeroViewportCanvases() {
+      for (const canvas of viewport.querySelectorAll("canvas")) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
+    function suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      window.removeEventListener("resize", onWindowResize);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
+      map.releaseHover();
+      mb.tooltip.hide(container);
+      zeroViewportCanvases();
+    }
+
+    function resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      window.addEventListener("resize", onWindowResize);
+      if (resizeObserver) {
+        resizeObserver.observe(viewport);
+        const legendRow = legendList.parentElement;
+        if (legendRow) {
+          resizeObserver.observe(legendRow);
+        }
+      }
+      renderedGeometry = null;
+      relayout();
+      if (isVisible()) {
+        if (state.includeIgnored !== watchedIgnored) {
+          syncTreeWatch();
+        } else if (rereadOnReveal || watch.stale()) {
+          rereadOnReveal = false;
+          void watch.refresh();
+        }
+      }
+    }
+
     const dispose = () => {
       if (disposed) {
         return;
       }
       disposed = true;
+      suspended = false;
       watch.dispose();
       unsubscribeActive();
       unsubscribeControls();
@@ -545,6 +600,8 @@ export function registerTreemap(mb, palette, rollupControls) {
     };
     return Object.freeze({
       dispose,
+      suspend,
+      resume,
       /** @param {MetabrowserPublicRenderContext} next */
       async refresh(next) {
         if (notIndexedStatement(next.raw)) {
