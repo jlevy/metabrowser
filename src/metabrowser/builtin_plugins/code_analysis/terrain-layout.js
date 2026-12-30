@@ -101,6 +101,7 @@ const KDE_LEVELS = Object.freeze([0.16, 0.32, 0.5, 0.7, 0.86]);
  *   contour: string,
  *   upstream: string,
  *   downstream: string,
+ *   dnaColors?: Record<number, string>,
  *   fontSans: string,
  *   fileColor: (key: string) => string,
  * }} PlatePalette

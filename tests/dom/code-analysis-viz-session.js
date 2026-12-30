@@ -81,6 +81,7 @@ async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const terrain = await import(pathToFileURL(path.join(pluginDir, "terrain-layout.js")).href);
   const bowtie = await import(pathToFileURL(path.join(pluginDir, "bowtie-layout.js")).href);
+  const karyo = await import(pathToFileURL(path.join(pluginDir, "karyotype-layout.js")).href);
   const hostMod = await import(pathToFileURL(path.join(pluginDir, "plate-host.js")).href);
   const vizStage = await import(pathToFileURL(path.join(pluginDir, "viz-stage.js")).href);
   const esc = (s) =>
@@ -198,6 +199,50 @@ async function main() {
   bowtie.paintBowtieBase(emptyCtx, emptyBowtie, palette);
   assert.ok(emptyCtx.ops > 4);
 
+  // 2b. Codebase Karyotype & Symbol Micro-Locus Browser (#Lstart-Lend navigation target).
+  const kLayout = karyo.computeKaryotypeLayout(
+    recording.report_exclude,
+    recording.graph_exclude,
+    state,
+    { w: 760, h: 440 },
+  );
+  assert.ok(kLayout.tracks.length >= 1, "karyotype produces subdirectory tracks");
+  assert.ok(kLayout.bands.length >= 5, "karyotype places file loci bands");
+  assert.ok(kLayout.defaultBlocks.length >= 1, "default micro-locus strip has symbol blocks");
+
+  const firstBand = kLayout.bands[0];
+  const kBandHit = karyo.hitTestKaryotype(kLayout, firstBand.cx, firstBand.cy);
+  assert.equal(kBandHit?.type, "file");
+  assert.equal(kBandHit?.servedPath, firstBand.file.servedPath);
+  assert.ok(karyo.karyotypeTooltipHtml(kBandHit, esc).includes(firstBand.file.path));
+
+  const firstBlock = kLayout.defaultBlocks[0];
+  const kSymHit = karyo.hitTestKaryotype(
+    kLayout,
+    firstBlock.x + firstBlock.w * 0.5,
+    firstBlock.y + firstBlock.h * 0.5,
+  );
+  assert.equal(kSymHit?.type, "symbol");
+  assert.equal(kSymHit?.line, firstBlock.symbol.startLine);
+  assert.equal(kSymHit?.endLine, firstBlock.symbol.endLine);
+  assert.ok(karyo.karyotypeTooltipHtml(kSymHit, esc).includes(firstBlock.symbol.name));
+
+  const kCtx = makeMockCtx();
+  karyo.paintKaryotypeBase(kCtx, kLayout, palette);
+  karyo.paintKaryotypeOverlay(kCtx, kLayout, kSymHit, palette);
+  assert.ok(kCtx.ops > 20);
+
+  // Non-graph karyotype fallback still shows file loci without crashing.
+  const kNoGraph = karyo.computeKaryotypeLayout(recording.report_exclude, null, state, {
+    w: 760,
+    h: 440,
+  });
+  assert.ok(kNoGraph.tracks.length >= 1);
+  assert.equal(kNoGraph.defaultBlocks.length, 0);
+  const kNoGraphCtx = makeMockCtx();
+  karyo.paintKaryotypeBase(kNoGraphCtx, kNoGraph, palette);
+  assert.ok(kNoGraphCtx.ops > 5);
+
   // 3. 2-stage plate host + viz-stage bridge suspend/resume/dispose lifecycle.
   const bridgeHost = new FakeElement("section");
   const vizOpened = [];
@@ -242,6 +287,13 @@ async function main() {
   });
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "bowtie");
 
+  vizHandle.update({
+    report: recording.report_exclude,
+    graph: recording.graph_exclude,
+    state: model.withControl(state, { vizMode: "karyotype" }),
+  });
+  assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "karyotype");
+
   vizHandle.dispose();
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport), null);
 
@@ -264,6 +316,21 @@ async function main() {
           entry_downstream_reach: impactFromEntry
             ? [...impactFromEntry.downstreamHops.keys()].sort()
             : [],
+        },
+        karyotype: {
+          tracks: kLayout.tracks.length,
+          bands: kLayout.bands.length,
+          default_file: kLayout.defaultFile?.path ?? null,
+          default_symbols: kLayout.defaultBlocks.length,
+          symbol_hit: {
+            served_path: kSymHit.servedPath,
+            name: kSymHit.symbol.name,
+            fragment:
+              kSymHit.endLine > kSymHit.line
+                ? `L${kSymHit.line}-L${kSymHit.endLine}`
+                : `L${kSymHit.line}`,
+          },
+          non_graph_tracks: kNoGraph.tracks.length,
         },
         plate_host: {
           active_backing: [activeSnap.backingWidth, activeSnap.backingHeight],

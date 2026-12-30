@@ -147,6 +147,7 @@ WHEEL_SMOKE_SCRIPT = dedent(
         "builtin_plugins/code_analysis/plate-host.js",
         "builtin_plugins/code_analysis/terrain-layout.js",
         "builtin_plugins/code_analysis/bowtie-layout.js",
+        "builtin_plugins/code_analysis/karyotype-layout.js",
         "builtin_plugins/code_analysis/viz-stage.js",
         "builtin_plugins/folder/overview.js",
         "builtin_plugins/fsqlite/reader.py",

@@ -438,8 +438,8 @@ filename. Select a path and use **Edit → Copy** to copy it without truncation,
 to read the full path.
 Invisible characters are shown safely.
 
-- **Setup:** the selected `metab`, its path and discovery results, the `git` and `gh` it
-  hands each server, the **Folders** section, and whether the
+- **Setup:** the selected `metab`, its path and discovery results, the `git`, `gh`, and
+  optional `fdu` tools it hands each server, the **Folders** section, and whether the
   [last session](#the-last-session) reopens.
   **Refresh** reruns discovery and **Choose metab…** selects an executable.
   **Folders** shows the built-in plugins folder, the repository cache folder
@@ -449,7 +449,9 @@ Invisible characters are shown safely.
   The app offers Finder when it cannot serve a folder, including when the CLI is
   unavailable or the folder window’s server fails to start.
 - **Plugins:** the plugins a new server started with this runtime discovers, each with
-  its name, ID, version, source, and the plugins it requires, then any discovery errors.
+  its name, ID, version, source, availability status (marking disabled plugins with
+  their summary and a copyable install or upgrade command when available), and the
+  plugins it requires, then any discovery errors.
   The app runs [the CLI’s plugin inventory](plugin-sdk-reference.md#inspecting-plugins)
   with the same environment it uses to start its servers, and reuses the result across
   **Setup** and **Plugins** until **Refresh**, so the list is the inventory

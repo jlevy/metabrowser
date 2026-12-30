@@ -90,6 +90,13 @@ export function readPlatePalette(host, doc, mb) {
     "--ca-viz-downstream",
     isDark ? "oklch(74% 0.14 245)" : "oklch(52% 0.15 248)",
   );
+  const dnaColors = {
+    1: token("--ca-dna-type", isDark ? "oklch(76% 0.14 285)" : "oklch(52% 0.16 285)"),
+    2: token("--ca-dna-fn", isDark ? "oklch(74% 0.14 240)" : "oklch(50% 0.15 240)"),
+    3: token("--ca-dna-method", isDark ? "oklch(75% 0.13 175)" : "oklch(48% 0.13 175)"),
+    4: token("--ca-dna-const", isDark ? "oklch(78% 0.13 78)" : "oklch(56% 0.14 75)"),
+    5: token("--ca-dna-other", isDark ? "oklch(72% 0.11 335)" : "oklch(52% 0.13 335)"),
+  };
   const fontSans = token("--font-sans", "system-ui, sans-serif");
 
   /** @param {string} key */
@@ -117,6 +124,7 @@ export function readPlatePalette(host, doc, mb) {
     contour,
     upstream,
     downstream,
+    dnaColors,
     fontSans,
     fileColor,
   };
