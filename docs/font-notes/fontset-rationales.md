@@ -8,15 +8,15 @@ them optically. For individual typeface backgrounds, see
 
 | Fontset | Sans-Serif | Serif | Monospace | Summary |
 | --- | --- | --- | --- | --- |
-| KPress *(default)* | Source Sans 3 | PT Serif | SF Mono | Humanist-inflected American gothic UI paired with crisp wedge serifs and native macOS code. |
-| Public | Public Sans | Gelasio | Google Sans Code | Civic American gothic chrome, French-transitional prose, and closely matched variable code. |
+| KPress | Source Sans 3 | PT Serif | SF Mono | Humanist-inflected American gothic UI paired with crisp wedge serifs and native macOS code. |
+| Public *(default)* | Public Sans | Gelasio | Google Sans Code | Civic American gothic chrome, French-transitional prose, and closely matched variable code. |
 | Hanken | Hanken Grotesk | Charis SIL | Google Sans Code | Compact neo-grotesque chrome paired with Fournier-rooted book serifs and variable code. |
 | Hyperlegible | Atkinson Hyperlegible Next | Gelasio | Google Sans Code (`ss01`) | Low-vision-first interface disambiguation paired with warm screen serifs and single-story-`g` code. |
 | Noto | Noto Sans | Noto Serif | Google Sans Code (`ss01`) | Pan-Unicode humanist superfamily paired with Google’s matching variable coding monospace. |
 | Plex | IBM Plex Sans | IBM Plex Serif | IBM Plex Mono | One purpose-built corporate superfamily engineered from a single skeleton across all three roles. |
 | System | OS sans (`SF Pro`) | OS serif (`New York`) | OS mono (`SF Mono`) | Platform-native system typography with zero webfont downloads and automatic optical sizing. |
 
-## 1. KPress *(Default)*
+## 1. KPress
 
 - **Faces:** Source Sans 3 · PT Serif · SF Mono
 - **Summary:** Humanist-inflected American gothic UI paired with crisp editorial wedge
@@ -33,7 +33,7 @@ them optically. For individual typeface backgrounds, see
   moderating PT Serif’s bold weight—while applying tabular numerals and disabling
   monospace ligatures.
 
-## 2. Public
+## 2. Public *(Default)*
 
 - **Faces:** Public Sans · Gelasio · Google Sans Code
 - **Summary:** Civic American gothic chrome, French-transitional Georgia-metric prose,
@@ -45,12 +45,12 @@ them optically. For individual typeface backgrounds, see
   capital `A` almost one-for-one, keeping its native double-story `g` to agree with
   Public Sans.
 - **Harmony customizations:**
-  - Substitutes `Noto Sans` numerals (`U+0030–0039`, scaled slightly upward via
-    `size_adjust`) on Public Sans so tabular numbers stay compact and drop Public Sans’s
-    default slashed zero in UI prose.
+  - Substitutes `Arimo` numerals (`U+0030–0039`, scaled upward via `size_adjust`) on
+    Public Sans so tabular numbers stay compact and drop Public Sans’s default slashed
+    zero in UI prose.
   - Scales Gelasio upward via `size_adjust` to match Public Sans’s taller x-height and
     cap height, and moderates Gelasio’s bold weight.
-  - Scales Google Sans Code slightly downward via `size_adjust` and sets fuller regular
+  - Scales Google Sans Code slightly downward via `size_adjust` and tunes its regular
     and bold variable weights so inline code holds even darkness beside Public Sans’s
     heavier stems.
   - Opens prose line height and tightens uppercase label scaling so wrapped inline code
@@ -88,10 +88,10 @@ them optically. For individual typeface backgrounds, see
   Google Sans Code matches Atkinson’s single-story `g` so inline code echoes the
   surrounding sans anatomy.
 - **Harmony customizations:**
-  - Substitutes `Noto Sans` numerals (`U+0030–0039`, scaled downward via `size_adjust`
-    to match Atkinson’s x-height) on Atkinson Hyperlegible Next, replacing Atkinson’s
-    reverse-slashed zero with a quiet plain zero so prose digits do not clash with
-    code’s forward-slashed zero.
+  - Substitutes `Radio Canada` numerals (`U+0030–0039`, scaled downward via
+    `size_adjust` to match Atkinson’s x-height) on Atkinson Hyperlegible Next, replacing
+    Atkinson’s reverse-slashed zero with a quiet plain zero so prose digits do not clash
+    with code’s forward-slashed zero.
   - Enables OpenType `ss01` (single-story `g`) on Google Sans Code, scales it downward
     via `size_adjust`, and slightly lightens its variable weights to match Atkinson’s
     height and stem weight.

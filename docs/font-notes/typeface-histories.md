@@ -1,8 +1,8 @@
 # Typeface Histories
 
-Concise historical and licensing notes for the eighteen typefaces researched for
-Metabrowser’s curated and system fontsets (sixteen active across the seven fontsets,
-plus Arimo and Radio Canada as researched candidates).
+Concise historical and licensing notes for the eighteen typefaces used across
+Metabrowser’s curated and system fontsets (sixteen primary role faces across the seven
+fontsets, plus Arimo and Radio Canada as Unicode-range numeral overrides).
 
 | Typeface | Role | Designer and Foundry | Year | License | Lineage Root | Fontsets |
 | --- | --- | --- | ---: | --- | --- | --- |
@@ -13,8 +13,8 @@ plus Arimo and Radio Canada as researched candidates).
 | Noto Sans | Sans | Steve Matteson · Monotype for Google | 2013 | SIL OFL 1.1 | Frutiger → Droid Sans / Open Sans | Noto |
 | IBM Plex Sans | Sans | Mike Abbink and Bold Monday · IBM | 2017 | SIL OFL 1.1 | Franklin Gothic | Plex |
 | SF Pro | Sans | Apple Inc. | 2014 | Apple Font License | Helvetica / FF DIN | System |
-| Arimo | Sans | Steve Matteson · Ascender for Google | 2010 | SIL OFL 1.1 | Monotype Grotesque → Arial / Liberation Sans | Researched candidate |
-| Radio Canada | Sans | Charles Daoud, Coppers and Brasses, A. S. Demers, J. Le Bailly | 2017 | SIL OFL 1.1 | Humanist / neo-grotesque | Researched candidate |
+| Arimo | Sans | Steve Matteson · Ascender for Google | 2010 | SIL OFL 1.1 | Monotype Grotesque → Arial / Liberation Sans | Public (numerals) |
+| Radio Canada | Sans | Charles Daoud, Coppers and Brasses, A. S. Demers, J. Le Bailly | 2017 | SIL OFL 1.1 | Humanist / neo-grotesque | Hyperlegible (numerals) |
 | PT Serif | Serif | ParaType (Korolkova, Umpeleva, Yefimov) | 2010 | SIL OFL 1.1 | Baskerville / Russian Civil Type | KPress |
 | Gelasio | Serif | Eben Sorkin · Sorkin Type Co. | 2019 | SIL OFL 1.1 | French Transitional (Georgia metrics) | Public, Hyperlegible |
 | Charis SIL | Serif | SIL International (from Matthew Carter) | 2006 | SIL OFL 1.1 | Fournier → Bitstream Charter | Hanken |
@@ -98,7 +98,7 @@ plus Arimo and Radio Canada as researched candidates).
   DIN. Wider apertures, continuous optical sizing, and a single-story `g` keep small
   interface labels crisp while preserving the quiet neutrality of Apple’s system chrome.
 
-### Arimo *(Researched Candidate)*
+### Arimo
 
 - **Origin:** Steve Matteson · Ascender Corporation for Google, 2010 (variable edition
   2020\)
@@ -111,7 +111,7 @@ plus Arimo and Radio Canada as researched candidates).
   tabular numerals, and a 12° oblique italic, while offering cleaner on-screen outlines
   and a continuous Regular-to-Bold variable weight axis.
 
-### Radio Canada *(Researched Candidate)*
+### Radio Canada
 
 - **Origin:** Charles Daoud, Coppers and Brasses (Étienne Aubert Bonn), and Alexandre
   Saumier Demers; expanded by Jacques Le Bailly · for CBC/Radio-Canada, 2017

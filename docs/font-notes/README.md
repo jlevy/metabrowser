@@ -1,14 +1,13 @@
 # Font Notes
 
-Reference notes on the typefaces used in Metabrowser’s curated and system fontsets (plus
-additional researched candidates), why each fontset trio fits together, and the optical
-adjustments applied to harmonize sans-serif, serif, and monospace faces across the
-interface.
+Reference notes on the typefaces used in Metabrowser’s curated and system fontsets, why
+each fontset trio fits together, and the optical adjustments applied to harmonize
+sans-serif, serif, and monospace faces across the interface.
 
 - [Typeface Histories](typeface-histories.md) covers the origin, license, designer,
-  historical lineage, and defining letterforms of eighteen researched typefaces (nine
-  sans-serif, six serif, and three monospace—sixteen active across the seven fontsets
-  plus Arimo and Radio Canada as researched candidates).
+  historical lineage, and defining letterforms of eighteen active typefaces (nine
+  sans-serif—including Arimo and Radio Canada as numeral overrides—six serif, and three
+  monospace).
 - [Fontset Rationales](fontset-rationales.md) covers all seven fontsets in chooser order
   (`KPress`, `Public`, `Hanken`, `Hyperlegible`, `Noto`, `Plex`, and `System`),
   explaining why each trio pairs cleanly and listing the harmony adjustments applied to
@@ -36,9 +35,10 @@ fontset’s sans-serif anchor:
   uses a single-story `g` (`Hyperlegible` and `Noto`).
 - **Unicode-range numeral overrides (`U+0030–0039`):** Where a sans-serif ships wide
   tabular digits or a slashed or reverse-slashed zero in prose (`Public` and
-  `Hyperlegible`), the fontset substitutes `Noto Sans` numerals scaled via `size_adjust`
-  to match the sans-serif’s heights, yielding compact, plain tabular digits in UI tables
-  while leaving code’s forward-slashed zero distinct.
+  `Hyperlegible`), the fontset substitutes plain tabular numerals from `Arimo`
+  (`Public`) or `Radio Canada` (`Hyperlegible`), scaled via `size_adjust` to match the
+  sans-serif’s heights, yielding compact, plain tabular digits in UI tables while
+  leaving code’s forward-slashed zero distinct.
 - **Vertical rhythm, inline code, and tabular defaults:** Per-fontset prose line height,
   inline-code scaling, and uppercase label scaling keep wrapped inline code pills clear
   of neighboring lines and keep small-caps labels proportional.
