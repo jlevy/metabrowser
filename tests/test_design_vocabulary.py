@@ -2406,6 +2406,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"chip chip-menu-trigger counterpart-more disclosure-toggle"',
     ),
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
+    "agents/session.js": (
+        'class="section-disclosure-trigger disclosure-toggle agents-children-summary"',
+    ),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
     "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
@@ -2515,6 +2518,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
+    "agents/session.js": (
+        (
+            "<summary",
+            'class="section-disclosure-trigger disclosure-toggle agents-children-summary"',
+        ),
+    ),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
     "structured-node-table.js": (
         ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),

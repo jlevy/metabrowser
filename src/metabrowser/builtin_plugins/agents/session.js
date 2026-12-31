@@ -184,7 +184,7 @@ function headerHtml(mb, session, family) {
       : "") +
     (family.children.length > 0
       ? '<details class="agents-relatives agents-children-disclosure">' +
-        '<summary class="agents-children-summary disclosure-toggle">' +
+        '<summary class="section-disclosure-trigger disclosure-toggle agents-children-summary">' +
         '<span class="agents-stat-label">Children</span>' +
         `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${esc(mb.formatInteger(family.children_total))}</span></span>` +
         "</summary>" +
