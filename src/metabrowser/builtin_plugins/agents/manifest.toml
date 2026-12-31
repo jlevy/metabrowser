@@ -81,6 +81,8 @@ id = "session"
 label = "Session"
 key = "e"
 default = true
+# Session reads bounded native routes; it does not need the full JSONL projection.
+accepts_metadata = true
 container_class = "content-body agents-session-host"
 
 [[view]]
@@ -137,6 +139,21 @@ sidekick = "metabrowser.builtin_plugins.agents.routes:records_handler"
 methods = ["GET"]
 
 [[data_hook]]
+route = "conversation"
+sidekick = "metabrowser.builtin_plugins.agents.routes:conversation_handler"
+methods = ["GET"]
+
+[[data_hook]]
 route = "live"
 sidekick = "metabrowser.builtin_plugins.agents.routes:live_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "usage"
+sidekick = "metabrowser.builtin_plugins.agents.routes:usage_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "turn-activity"
+sidekick = "metabrowser.builtin_plugins.agents.routes:turn_activity_handler"
 methods = ["GET"]

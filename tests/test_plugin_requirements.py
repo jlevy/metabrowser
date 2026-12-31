@@ -215,6 +215,7 @@ def test_every_builtin_loads_exactly_the_providers_it_declares() -> None:
         "github": {"markdown", "diff"},
         "html": set(),
         "image": set(),
+        "log_tail": set(),
         "markdown": {"pdf"},
         "pdf": set(),
         "softschema": {"structured", "table"},

@@ -3097,10 +3097,8 @@ async function main() {
                 JSON.stringify({ textEnd: read.textEnd, numberEnd: read.numberEnd, clear }),
               );
               check(
-                width === 980
-                  ? `${where}: the reading column ends short of the button, so the title keeps its width`
-                  : `${where}: the reading column reaches the button, so the title leaves it its room`,
-                width === 980 ? read.titleRoom === 0 : near(read.titleRoom, tokens.room),
+                `${where}: the work-width header leaves room for the corner button`,
+                near(read.column, read.page) && near(read.titleRoom, tokens.room),
                 JSON.stringify({
                   titleRoom: read.titleRoom,
                   room: tokens.room,

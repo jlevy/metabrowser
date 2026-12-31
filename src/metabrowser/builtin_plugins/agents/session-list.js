@@ -22,7 +22,7 @@ import {
   withSort,
 } from "./session-list-state.js";
 import { COLUMNS, sessionTableHtml } from "./session-rows.js";
-import { agentLabel, ensureViewStyles, folderParam, openSessionLink, refusal } from "./support.js";
+import { ensureViewStyles, folderParam, openSessionLink, refusal } from "./support.js";
 
 /** @typedef {import("./session-rows.js").SessionRow} SessionRow */
 /** @typedef {import("./session-list-state.js").ListState} ListState */
@@ -33,7 +33,7 @@ import { agentLabel, ensureViewStyles, folderParam, openSessionLink, refusal } f
  * @property {number} total
  * @property {number} available
  * @property {{size_bytes: number, running: number}} totals
- * @property {{agent: Record<string, number>, origin: Record<string, number>, status: Record<string, number>, project: ReadonlyArray<[string, number]>, model: ReadonlyArray<[string, number]>}} facets
+ * @property {{origin: Record<string, number>, status: Record<string, number>, project: ReadonlyArray<[string, number]>, model: ReadonlyArray<[string, number]>}} facets
  * @property {import("./home-model.js").Progress} progress
  * @property {ReadonlyArray<SessionRow>} sessions
  */
@@ -103,14 +103,6 @@ export function mountSessionList(container, ctx, mb) {
       return;
     }
     const facets = answer?.facets;
-    const agentOptions = [
-      { value: "all", label: "Any agent" },
-      ...["claude", "codex"].map((agent) => ({
-        value: agent,
-        label: agentLabel(agent),
-        count: countOf(facets?.agent, agent),
-      })),
-    ];
     const originOptions = ORIGINS.map((origin) => ({
       value: origin,
       label: origin,
@@ -130,14 +122,6 @@ export function mountSessionList(container, ctx, mb) {
     const restore = fc.keepFocus(filtersEl);
     unbindFilters?.();
     filtersEl.innerHTML =
-      fc.groupHtml({
-        key: "agent",
-        select: "one",
-        layout: "joined",
-        label: "Agent",
-        options: agentOptions,
-        value: state.agent ?? "all",
-      }) +
       fc.groupHtml({
         key: "origin",
         select: "many",
@@ -186,9 +170,7 @@ export function mountSessionList(container, ctx, mb) {
       });
     unbindFilters = fc.bind(filtersEl, {
       onChange(key, value) {
-        if (key === "agent") {
-          change(withFilter(state, { agent: value === "all" ? null : value }));
-        } else if (key === "origin") {
+        if (key === "origin") {
           change(toggleOrigin(state, value));
         } else if (key === "status") {
           change(toggleStatus(state, value));

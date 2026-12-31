@@ -376,10 +376,23 @@ class HomeCatalog:
             else codex.discover(self.home, codex.DISCOVER_LIMIT, drift)
         )
         keyed = [(s, session_key(s, self.home.path)) for s in map(_bounded, found)]
+        listing_seconds = time.monotonic() - began
         with self._lock:
-            self._fast_seconds = time.monotonic() - began
+            self._fast_seconds = listing_seconds
         self._publish(keyed, drift.freeze(), stamp)
+        _LOG.debug(
+            "agents index: provider=%s phase=listing sessions=%d elapsed_ms=%.1f",
+            self.home.agent,
+            len(keyed),
+            listing_seconds * 1000,
+        )
+        summaries_started = time.monotonic()
         self._summarize(stamp)
+        _LOG.debug(
+            "agents index: provider=%s phase=summaries elapsed_ms=%.1f",
+            self.home.agent,
+            (time.monotonic() - summaries_started) * 1000,
+        )
 
     def _publish(
         self, keyed: list[tuple[SessionSummary, str]], drift: DriftSummary, stamp: float

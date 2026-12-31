@@ -705,9 +705,7 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
             f"{name}: {button} {view}"
         )
         assert abs(button["height"] - _px(tokens["--view-header-corner-height"])) <= TOLERANCE_PX
-        if page["pane"] >= 1180:
-            assert page["subjectRoom"] == 0, f"{name}: the subject keeps its width"
-        else:
-            assert page["subjectRoom"] == room, f"{name}: subject room {page['subjectRoom']}"
+        # The subject spans the work region at either width and reserves the corner.
+        assert page["subjectRoom"] == room, f"{name}: subject room {page['subjectRoom']}"
         assert page["subjectEnd"] <= button["left"] - _GAP_PX + TOLERANCE_PX, f"{name}: {page}"
         assert not page["paneScrolls"], name

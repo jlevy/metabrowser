@@ -21,7 +21,7 @@ from typing import Any, cast
 from metabrowser import server as proc_browser
 from metabrowser import sse
 from metabrowser.charts import _CHARTS_CACHE, extract_agent_charts
-from metabrowser.sse import _bound_pending_line, _read_slice, _tail_jsonl
+from metabrowser.sse import _read_slice, _tail_jsonl
 from tests.test_browser_projections import _bump_mtime
 
 
@@ -381,17 +381,6 @@ def test_sse_read_slice_uses_byte_offsets_for_utf8(tmp_path: Path) -> None:
     first_line_end = payload.index(b"\n") + 1
     assert _read_slice(log, 0, first_line_end) == "α🙂中\n".encode()
     assert _read_slice(log, first_line_end, len(payload)) == b"next\n"
-
-
-def test_sse_pending_line_buffer_stays_bounded_across_batches() -> None:
-    pending = b""
-    dropping = False
-    for _ in range(100):
-        pending, dropping = _bound_pending_line(pending + b"abcdefg", dropping, max_line_bytes=32)
-        assert len(pending) <= 32
-
-    assert dropping is True
-    assert pending == b""
 
 
 def test_sse_tail_preserves_utf8_split_across_byte_batches(

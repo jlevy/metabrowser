@@ -688,7 +688,7 @@ async function run() {
     "Checks shows the same delayed blocks",
   );
   assert.ok(body.querySelector(".github-pull-section-loading"));
-  assert.ok(body.classes.has("page-reading-column"), "Checks uses the reading column");
+  assert.ok(!body.classes.has("github-pull-conversation"), "Checks uses the work area");
   land("");
   assert.equal(markdownRequests, 1, "the preview asks once, for its own description's Markdown");
   const model = page.describePull(preview, { number: 7, tab: "", nowMs: Date.now() });

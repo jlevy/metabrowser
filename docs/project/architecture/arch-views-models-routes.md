@@ -64,19 +64,18 @@ route-backed selections of `cli/show_cli.py` register them.
 | `markdown` | `.md` | Document `V`, Source `S` | File envelope and KPress render. Frontmatter and verified YAML and JSON fences use `structured/parsed?projection=nodes` with `frontmatter=1` or `fence_line` for embedded Values, Tree and exact Source |
 | `mermaid` | `.mmd`, `.mermaid` | Diagram `V`, Source `S` | The file’s text as one `mermaid` fence through `/api/kpress/render`, drawn as a document’s diagrams are |
 | `html` | `.html`, `.htm` | Preview `V`, Source `S` | File envelope; sandboxed raw document |
-| `text` | Text files | Source | File envelope |
+| `text` | Text files | Source, Tail `L` on `.log`, `.out`, and `.err` | File envelope. Tail reads `log-tail/records`. |
 | `structured` | `.json`, `.yaml`, `.yml` | Values `A`, Tree `V`, Source `S` | File envelope and the `structured/parsed` hook. Values requests a page of addressed nodes with `projection=nodes` or opens the shared grid for a record list through `table/*` ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `delimited` | `.csv`, `.tsv` | Table `V`, Source `S` | File envelope; one table through the `table/*` hooks, which the table plugin’s view draws ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `diff` | `.patch`, `.diff` | Diff | [File Diff Format](file-diff-format/file-diff-format.md) |
 | `sqlite` | Any file that would otherwise be binary and starts with SQLite’s magic number, whatever its name (`magic`); `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` give the tree its chevron | Table `V`, Schema `S`, Info `I` | A container: the `sqlite/children` hook lists its tables, each at `<database>/<segment>`. Table is the overview at the database’s address, from `table/tables`, and the table plugin’s view at a table’s, through the `table/*` hooks ([Table Sources](arch-plugin-system.md#table-sources)); Schema reads `sqlite/schema` and Info `sqlite/info`, each read in a reader process |
 | `sqlite-store` | An `fsqlite.json` whose `format` is `fsqlite`: an [fsqlite](https://github.com/jlevy/fsqlite) store’s marker, whose folder the tree badges (`folder_marker`) | Table `V`, Schema `S`, Info `I` | A container whose tables are the tables of the snapshot its `current` pointer names, each at `<marker>/<segment>` as a database’s are, listed by the `fsqlite/children` hook and read through the `table/*` hooks by the SQLite source over that snapshot (`builtin_plugins/fsqlite/source.py`). Table and Schema are the `sqlite` kind’s, Schema reading `fsqlite/schema`; Info reads `fsqlite/info`: the store’s marker, its version, its pending transaction envelopes, and that snapshot as the `sqlite/info` hook models a database. Every read is a guest’s (`builtin_plugins/fsqlite/store.py`) |
-| `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records` |
+| `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S`, Tail `L` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records`. Tail reads `log-tail/records`. |
 | `agent-thread` | A compressed Codex rollout, `sessions/**/rollout-*.jsonl.zst`, claimed by its path | Session `E`, Log `V` | `agents/session` and `agents/records`, by the file’s path; the thread’s history store stands in for the unreadable rollout |
-| `unknown-jsonl` | Other `.jsonl` | Log `V`, Raw JSON `S` | File envelope |
+| `unknown-jsonl` | Other `.jsonl` | Log `V`, Raw JSON `S`, Tail `L` | File envelope. Tail reads `log-tail/records`. |
 | `event-log` | A `.jsonl` file named `events-*.jsonl`, in a served folder (`path_glob`; a Git blob of that name is generic JSONL) | Timeline `V`, Latency `L`, By kind `B`, Errors `E`, Raw JSON `S` | File envelope and the `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors` hooks over one segment of [the event log](../../dev-realtime-debugging.md#event-log) |
 | `image` | Browser image extensions | Image | File envelope; raw asset |
 | `pdf` | A file that starts with `%PDF-` and would otherwise be binary (`magic`), whatever its name, and any `.pdf` | PDF | File envelope; the raw asset in the browser’s own viewer, with Open (in the macOS app), Download, and Open in new tab, and the first page behind it while it loads; a diff’s binary `.pdf` change, and a Markdown document’s embed of a `.pdf`, show the first-page card instead of a viewer, the document’s with a link to the PDF’s view. The first page is a PNG the server draws: `/api/plugin/pdf/preview` (by `path`, or a blob by `oid`) and `/api/plugin/pdf/preview-image` ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)) |
-| `sqlite` | A file that would be `binary` and starts with `SQLite format 3\0` (a `magic` rule), whatever its name | Info | The `sqlite/info` hook: the database as a reader process read it ([Reading SQLite Databases](arch-plugin-system.md#reading-sqlite-databases)) |
 | `binary` | Non-text files | Bytes | The `binary/chunk` hook’s bounded byte windows |
 | `comparison` | No file; the Commits tab selects it for `/commit/<rev>[/<inner>]` | The `diff` kind’s views | `diff/comparison` document in File Diff Format |
 | `pull-request` | No file; the shell selects it for `/pull/<n>[/files[/<path>] or /checks]` | Pull request, which draws its own Conversation `C`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names; beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
@@ -222,7 +221,7 @@ counts is missing here; the asset routes are not counted.
 | Route | Serves | Contract |
 | --- | --- | --- |
 | `/api/file` | File or folder envelope. With `metadata=1`, returns a file’s size, available age timestamp, and any Markdown front-matter title without building a content preview | [Server and Content](arch-server-and-content.md) |
-| `/api/kpress/render`, `/api/kpress/export` | KPress rendering, reduced to inert HTML in the Markdown child under a deadline when active content is off, and export | [Server and Content](arch-server-and-content.md) |
+| `/api/kpress/render`, `/api/kpress/export` | KPress rendering and export. A bounded fragment POST and untrusted document renders use the inert Markdown child under a deadline | [Server and Content](arch-server-and-content.md) |
 | `/raw`, `/raw/<path>` | Bounded raw bytes with sandbox headers, and the document the HTML Preview frames | [Server and Content](arch-server-and-content.md) |
 | `/static/<path>`, `/plugin-static/<plugin>/<path>`, `/kpress-static/<path>` | Shell, plugin, and KPress assets at addresses stamped by content (`asset_stamps.py`) | [Server and Content](arch-server-and-content.md) |
 | `/api/routes` | Every route this build serves | [Server and Content](arch-server-and-content.md) |
@@ -250,11 +249,13 @@ counts is missing here; the asset routes are not counted.
 Plugin hooks currently registered: `diff/document`, `diff/children`, and
 `diff/comparison` ([Diff Pipeline](arch-diff-pipeline.md)); `fsqlite/info`,
 `fsqlite/schema`, and `fsqlite/children` (an fsqlite store, above); `binary/chunk`,
-`structured/parsed`, and `agents/charts` ([Plugin System](arch-plugin-system.md));
-`event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
+`structured/parsed`, `agents/charts`, and `log-tail/records`
+([Plugin System](arch-plugin-system.md)); `event-log/timeline`, `event-log/slowest`,
+`event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
-`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
-`agents/live`, the catalog of Claude Code and Codex sessions under a served folder
+`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`,
+`agents/conversation`, `agents/usage`, `agents/turn-activity`, and `agents/live`, the
+catalog of Claude Code and Codex sessions under a served folder
 ([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`, `table/rows`,
 `table/record`, and `table/card` ([Table Sources](arch-plugin-system.md#table-sources));
 `softschema/collection`, which reports a served folder’s index state and contract
@@ -278,7 +279,7 @@ the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code and Codex sessions under a served
-folder and answers five data hooks from it.
+folder. Its data hooks share that scope.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
 gives the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
@@ -291,7 +292,33 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `sessions` | `folder`; filters `agent`, `origin`, `status`, `project`, `model`, `since`, `until`; `sort`, `order`, `limit`, `offset` | Matching rows, `total`, `next_offset`, and facets over the whole folder |
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
-| `live` | `folder` | Sessions a pid file, an active turn, or a recent update vouches for |
+| `usage` | `folder`, `range`, optional live `bucket` and `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
+| `turn-activity` | `folder`, `range`, optional `now` and `sync` | Peak distinct Codex sessions with a recorded turn underway, agent-seconds per bucket, and coverage of the turn stores |
+| `live` | `folder` | Active sessions from process and native activity signals, and a bounded recent roster from the same catalog snapshot. Each row names its overview group. Recent excludes Active identities in the same agent home. |
+
+The live Usage hook samples the most recently active plain transcripts and rollouts in
+each home. Without `bucket`, the live response covers the trailing minute for Model
+history’s shortest range.
+Explicit widths in `LIVE_BUCKETS` use `LIVE_INTERVALS` to set the trailing window while
+holding the same source and per-file limits.
+Historical ranges index complete source generations on a background worker.
+It selects sessions whose catalog activity overlaps the start of the requested window,
+then places each response by its recorded completion time.
+Gzip is supported on every interpreter and Zstandard uses Python’s native decoder when
+available. `coverage.history_state` distinguishes an indexing pass from its finished
+result. `coverage.sources` lists inspected files up to the disclosure limit, and
+`coverage.notes` describes omissions.
+`builtin_plugins/agents/usage_index.py` retains normalized response evidence and append
+checkpoints in each served root’s private metering cache.
+The sampling and turn-context lookup bounds live beside their measurements in
+`builtin_plugins/agents/usage_sources.py`. In `usage.py`, a response ID belongs to one
+home and agent. An echoed response keeps its first observed completion time.
+A later revision replaces its counts, and `revised_responses` reports how many responses
+in the requested window had conflicting totals or model assignments.
+Each token subclass carries the number of responses that reported it.
+The live hook’s `recent` list carries the latest `RECENT_REQUESTS` completions from the
+same sampled sources, oldest first, with opaque IDs that stay stable as counts are
+revised. The list is independent of the chart’s time window and per-bar segment cap.
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s
@@ -325,12 +352,13 @@ of its own).
 | --- | --- | --- | --- |
 | Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code or Codex home, or a folder holding `.claude` or `.codex` | `catalog`, `sessions` for the recent rows, `live` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
-| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by the file’s `path`; a file in no agent home falls back to the Log |
+| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` identifies the transcript, then Conversation reads `conversation` for rollouts, indexed sessions, and subagents. Events reads `records` on selection or when the conversation source is unavailable. A file outside an agent home falls back to Log. |
 | Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |
 
 The views’ code and stylesheet (`agents-views.css`) are on demand: `index.js` registers
 a stub for each and imports the module the first time its view is shown, because the
 plugin’s own assets load for every folder page.
+The Session view imports the Conversation renderer and stylesheet only when selected.
 What the browser owns is in `session-list-state.js` (filters, sort, and paging),
 `poller.js` (when a page asks again), and `home-model.js` (what the home derives), each
 pinned browserlessly by `tests/dom/agents-views-session.js`. The

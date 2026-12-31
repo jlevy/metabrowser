@@ -4,7 +4,8 @@ Metabrowser’s interface is an information-dense developer tool.
 Its design system prioritizes readable file contents, stable spatial relationships,
 keyboard-sized controls, and consistent status cues over decorative chrome.
 
-Use the [token layers](#token-layers) for colors and spacing and the
+Use [Page Layout](#page-layout) for pane geometry, reading widths, and alignment, the
+[token layers](#token-layers) for colors and spacing, and the
 [control families](#control-families) for actions.
 The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
 object.
@@ -164,6 +165,9 @@ at the size of the text it sits in, a navigation row’s or a header line’s
 ([Type Scale](#type-scale)). Dense navigation uses the compact style (`<1m`, `5m`, `2h`,
 `3d`, `2w`). Full metadata and conversation cards use the relative style: `2h ago`,
 `just now`, or `in 2h` for a future timestamp.
+Repeated timestamps in dense transcripts and session lists sit in a `.compact-timestamp`
+container. It uses the shared small sans-serif size.
+The nested age label inherits that size and still draws its own freshness ink.
 Unknown times have no age label.
 The Pulls sidebar, file tree, compact Git history, and the ref selector’s list remain
 condensed navigation; PR headers, comments, reviews, full commit summaries and file and
@@ -450,6 +454,8 @@ Prefer truncation with an accessible full-value tooltip or allow a panel to scro
 Every page the main view shows opens with one block above its content, a **view
 header**, and each kind of page fills the same parts with what it has: a file, a folder,
 a pull request, and a commit.
+Its horizontal relationship to the body is defined by [Page Layout](#page-layout),
+including the current differences on mixed review pages.
 
 ```text
 +------------------------------------------------------------------------------+
@@ -893,6 +899,121 @@ root-size change near a responsive breakpoint can select a different heading tie
 Verify the type boundary at a pane width that stays in the same band and confirm
 computed sizes are identical at two browser root sizes.
 
+## Page Layout
+
+The shell gives each view a pane, an outer gutter, and a scroll context.
+The view decides which parts use that space and which hold a narrower reading column.
+A reading measure limits the text inside a card.
+The card’s inset, the pane’s gutter, and a table of contents rail are separate parts of
+its layout.
+
+The examples below describe current layouts.
+The [view-width plan](project/specs/active/plan-2026-12-04-view-widths.md) tracks the
+proposed migrations.
+
+### Choosing a Layout
+
+For a new view, choose the width of each meaningful region from what a reader does
+there:
+
+- Continuous prose uses the shared [reading measure](#reading-width), with the
+  surrounding card inset accounted for separately.
+- Columns, comparisons, and charts use the available work area when that room helps
+  scanning. A mixed page can hold both a reading column and a wider work region.
+- Media keeps its intrinsic figure sizing or the framed viewer’s own viewport behavior.
+
+Use the containing pane or region as the sizing basis.
+Apply the existing [alignment contract](#alignment-within-the-pane) and preserve the
+intended [scroll owner](#responsive-layout-and-scrolling).
+The examples below identify current exceptions.
+Changes to those existing views remain in the width plan until implemented and measured.
+
+### Layout Ownership
+
+| Layer | Current owner and responsibility | Detail |
+| --- | --- | --- |
+| Window and navigation | The shell divides the window between navigation and `.preview-frame`. Resizing or hiding navigation changes the main pane’s available width. | [Panels and Tabs](#panels-and-tabs), [Hiding the Navigation Pane](#hiding-the-navigation-pane) |
+| Main pane | `.preview-pane` owns the ordinary page scroll, a stable scrollbar gutter, and the named `kpress-doc` size container. | [Responsive Layout and Scrolling](#responsive-layout-and-scrolling) |
+| Outer page edge | `.content-body`, headers, and tabs consume `--content-padding-x`. The block counterpart is `--content-padding-y`. | [Main View Gutter](#main-view-gutter), [View Headers](#view-headers) |
+| Reading column | `--doc-measure` is the app’s resolved text length. KPress, `.page-reading-region`, and the fallback Markdown styles consume it in their own boxes. | [Reading Width](#reading-width) |
+| Content inside a region | KPress owns its card inset and ToC. Boxed PR and commit prose uses the shared prose inset. Tables, source, figures, and viewers own their local sizing and overflow. | [Rendered Markdown Layout](#rendered-markdown-layout), [Boxed Prose](#boxed-prose), [Responsive Layout and Scrolling](#responsive-layout-and-scrolling) |
+
+The pane gutter and a card’s internal padding have different purposes.
+Measure the text content box after subtracting actual padding and borders when checking
+the reading width. Boxed commit and PR prose uses `--boxed-prose-padding-inline`, with
+the card border outside that inset.
+
+### Alignment Within the Pane
+
+Rendered Markdown and folder Overview opt into the shell’s reading-column placement.
+With navigation shown, their column starts at the pane gutter.
+With navigation hidden, the complete reading group centers in the wide KPress band,
+where the pane can hold the docked table of contents.
+Narrower panes retain the gutter because the card already uses nearly all the space.
+The document’s ToC is part of the centered group.
+The standalone wide-table case places its rail at the pane’s trailing edge, as
+[Rendered Markdown Layout](#rendered-markdown-layout) describes.
+
+The header’s Up, icon, title, and first tab move with the reading column.
+The header’s trailing controls stay at the frame’s edge.
+The view declares the group’s width as `--reading-unit` on the main view’s children.
+The shell resolves it into `--reading-inset`, which the header rows, tab bar, and body
+add to their start. The Markdown plugin’s `markdown.css` and folder plugin’s
+`overview.css` supply those declarations.
+A view without that declaration keeps its normal placement without a centering inset
+when navigation hides.
+[Reading-column tests](../tests/test_reading_column_chrome.py) measure the group’s
+placement, its shared edge, and the transition with navigation.
+
+Width and alignment can differ within one page:
+
+| Current surface | Width and alignment | Source and detailed contract |
+| --- | --- | --- |
+| Markdown Document and folder Overview | A measured reading column and, where present, a rail. The shell places the group as described above. | [Rendered Markdown Layout](#rendered-markdown-layout), [Overview panel stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack) |
+| Commit, pull request, and stack | The header, tabs, Checks, and comparison frames use the work area. Commit messages and Conversation cards use a reading measure from the shared start edge. Guided Review gives its notes a reading measure and the excerpts the available width. | [Git commit summary](project/architecture/arch-interface-git-history.md#git-commit-summary), [PR layout](project/architecture/arch-plugin-github-interface.md#layout), [stack page](project/architecture/arch-plugin-github-interface.md#the-stack-page) |
+| Source, raw text, structured values, tables, logs, and dashboards | Use their host’s available work area and start edge. Catalog and database tables size their columns from their contents. Record fields stack inside narrow record panes. | [Data Tables](#data-tables), [Source](#source-and-syntax-colors), [table styles](../src/metabrowser/builtin_plugins/table/styles.css), [SQLite styles](../src/metabrowser/builtin_plugins/sqlite/styles.css) |
+| Rendered diff content | File frames and change bands fill the work area. Structured changes use the available space inside the change gutter. Markdown caps the inner prose column at the reading measure. | [Diff styles](../src/metabrowser/builtin_plugins/diff/styles.css), [Rendered Diff Spacing](#rendered-diff-spacing) |
+| Figures and viewers | Images fit within their host and keep their aspect ratio. Standalone Treemap uses its visual cap, `--tm-max-width`. HTML and PDF viewers fill a padding-free viewport below their action bar. | [Image styles](../src/metabrowser/builtin_plugins/image/styles.css), [Treemap styles](../src/metabrowser/builtin_plugins/folder/styles.css), [HTML styles](../src/metabrowser/builtin_plugins/html/styles.css), [PDF styles](../src/metabrowser/builtin_plugins/pdf/styles.css) |
+
+Full width means the space the host makes available.
+Short table columns and images can keep their natural sizes within that area.
+Overlays keep their [own viewport bounds](#overlays-menus-and-dialogs), and native macOS
+settings and status views keep their native layout.
+
+### Responsive Layout and Scrolling
+
+The preview pane is the `kpress-doc` query container because navigation can take space
+from the window.
+KPress’s document bands and the reading-group rules use that pane width.
+Nested components that establish a size container respond to their own space, as the
+event log’s rows do.
+The outer gutter deliberately follows the window instead, for the stability described in
+[Main View Gutter](#main-view-gutter).
+Embedded KPress type and root-relative layout lengths have different scaling contracts,
+documented in [KPress Base-Size Boundary](#kpress-base-size-boundary).
+
+The ordinary page scrolls in `.preview-pane`. Its sticky elements use that scroll root
+unless their component owns a separate scroll region.
+Common cases include the following.
+
+- Source code scrolls horizontally beside its line-number gutter.
+  Wide Markdown tables scroll within their table wrapper.
+- The table grid owns both-axis scrolling, sticky headers, and row windowing.
+  [Data Tables](#data-tables) defines how default and selected columns fit that box.
+- Split diffs retain their minimum side widths inside the file body’s horizontal
+  scroller. Rendered changes keep their full-width change bands.
+- Structured Tree and expanded log payloads have local scroll bounds.
+  Bytes reflows rows to the width of its own region.
+- HTML and PDF viewers own scrolling within the framed document.
+
+These owners are in [shell styles](../src/metabrowser/static/styles.css) and the
+component styles linked above.
+An embedding wrapper must preserve the intended scroll root for sticky ToCs and headers,
+and must not clip controls or their focus rings.
+Stable scrollbar allocation and initial region geometry are governed by
+[Regions Keep Their Boxes](#regions-keep-their-boxes).
+Loading, replacement, and resizing must be checked at the final region’s width.
+
 ### Main View Gutter
 
 The main view’s gutter, `--content-padding-x`, and its block pad, `--content-padding-y`,
@@ -931,16 +1052,21 @@ Document tokens live on `:root`.
 | `--doc-char-advance` | average glyph advance per em for the current reading face |
 | `--sans-char-advance` | the calibrated advance of the clean sans |
 | `--doc-measure` | the resolved length: base × chars × advance |
+| `--doc-sans-measure` | the resolved length for text that uses sans in either reading mode |
 
 `--doc-measure` converts the character setting to a length once.
 The KPress bridge, Overview cards, the commit and PR reading column, and the fallback
 `md-body` path use that length.
-The reading column adds the card inset and any pane gutter inside its box so the text
-can reach the same measure.
 Markdown rebuilt from an untrusted source goes through
 `MetabrowserInertHtml.kpressProse`, which sets it in KPress’s prose element with the
 classes the allowlist removed, so it reaches the same rules.
 `test_every_prose_surface_reads_the_measure` holds these.
+
+Use `.page-reading-region` for a bounded block of prose inside a work page.
+It caps the content box at the reading measure, with padding and borders outside that
+width. The region starts at its host’s existing gutter.
+The agent Session applies it to the Conversation host before its data or renderer is
+ready, using `--doc-sans-measure` as its `--reading-region-measure`.
 
 **Never read `--kpress-measure` from host CSS.** KPress declares that token on
 `:root, .kpress, …` from a stylesheet that loads after the app’s, so on `:root` the
@@ -960,9 +1086,8 @@ proportional face. KPress ships no per-face constants because a host may swap th
 Metabrowser pins its own faces, so it owns the conversion.
 Size and character-count changes are CSS inputs.
 
-Verify a width change by measuring the *text* box with padding excluded, in both the
-single-column and wide bands, and against the same file opened on its own.
-A card can be the right width while the text inside it is an inset-pair too narrow.
+Verify the text box as described in [Layout Ownership](#layout-ownership), in both the
+single-column and wide bands and against the same file opened on its own.
 
 ### Rendered Markdown Layout
 
@@ -986,15 +1111,25 @@ architecture document’s three-column table.
 
 In medium and narrow panes, tables follow KPress’s own layout, and the table of contents
 opens from the trailing gutter to keep the beginning of each line clear.
-The Folder Overview README shares the same prose edge and maximum measure, and its
-tables stay within its panel.
-Its panel headings and bodies follow the document card’s outer edge.
-Their text starts on the active tab’s label rather than at the README’s responsive inner
-inset; see
-[Folder Overview Is a Panel Stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack).
-It keeps the table of contents the same file has opened on its own: in the wide band the
-rail sits to the right of the card’s edge, and below it the overlay’s toggle keeps its
-trailing gutter; see [Embedded Document Navigation](#embedded-document-navigation).
+Overview renders the README at the same measure a reader gets opening that file on its
+own, with the same Markdown mount and pane gutter.
+Its tables stay within the panel.
+The panel’s width includes the document inset so the card border, section rules, and
+surface panels share an edge.
+Panel labels start on the active tab’s label, independent of the README’s responsive
+inner inset.
+[Folder Overview Is a Panel Stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack)
+describes that composition.
+
+A README with a table of contents takes the whole column, as the opened file does, and
+KPress’s rail sits beyond the card.
+Below the wide band, the floating toggle needs a trailing gutter.
+Where that gutter narrows the README card, the section rules and surface panels leave
+the same room and keep the card’s edge.
+See [Embedded Document Navigation](#embedded-document-navigation) for the toggle and
+fragment behavior. `test_one_document_surface_has_one_set_of_breakpoints` holds the
+shared layout rules, and `tests/test_overview_readme_toc_chrome.py` measures the prose,
+rail, and panel edges against the opened file in each band.
 
 ### Boxed Prose
 
@@ -1003,10 +1138,8 @@ A bordered box that holds prose gives that prose one inline padding, on each sid
 `--content-padding-x`, with the measurement that set it.
 It is the room between the box’s edge and the text, so a heading that opens a text is
 never nearer the border than a paragraph is.
-It replaced the pane inset, `--pane-header-padding-x`, which is the navigation column’s
-alignment inset and not a reading measure: with it, an h2 in a pull request’s
-description sat a few pixels inside the border and read as touching it (owner,
-2026-11-20). No box that holds prose writes its own literal.
+The navigation inset, `--pane-header-padding-x`, aligns navigation chrome and is not
+this card inset. No box that holds prose writes its own literal.
 
 | Box | How it takes the token |
 | --- | --- |
@@ -1021,9 +1154,9 @@ Four kinds of box keep their own padding, each for a reason:
   pads the text there by its band’s inset, wider than the token; below that the card is
   full-bleed and draws no border, so there is no edge for a heading to crowd
   ([Rendered Markdown Layout](#rendered-markdown-layout)).
-- **A rendered Markdown diff’s blocks.** They pad `--content-padding-x` inside the diff
-  file’s frame, a wider inset than the token, and their left edge is the change gutter,
-  not a reading box’s.
+- **A rendered Markdown diff’s blocks.** Their `--diff-rendered-inset` accounts for the
+  change gutter and the inner column, as
+  [Alignment Within the Pane](#alignment-within-the-pane) describes.
 - **A notice**, which holds the application’s own sentence and a control rather than a
   document’s prose, and sets its own padding ([Notices](#notices)).
 - **A toolbar, a header row, or a tree row** that carries `--pane-header-padding-x`:
@@ -1037,6 +1170,10 @@ it, and `tests/test_github_pull_text_chrome.py` measures the padding the boxes l
 in a wide and a narrow pane, with nothing padded twice and no overflow.
 
 ### Rendered Diff Spacing
+
+[Alignment Within the Pane](#alignment-within-the-pane) defines the full-width diff
+frame and its inner rendered column.
+The rules here govern the blocks’ vertical rhythm.
 
 Rendered diff table headers and alternating rows use the diff plugin’s
 `--diff-table-surface-bg`, a translucent version of KPress’s themed document surface.
@@ -1609,6 +1746,7 @@ state looks like.
 | One of a few values in a menu, where the glyph is the label | `.menu-chooser` of `.menu-seg` | `group` of `menuitemradio` with `aria-checked`; each a tab stop | Theme and reading font |
 | One of a long list | A named trigger over a `.menu` | `aria-haspopup`, `aria-expanded`; the panel’s pattern within | Filter dropdowns and the Files revision chooser for mirrors and checkouts |
 | A boolean whose polarity has to be legible | `.filter-check` | A real checkbox | Show ignored |
+| A labelled boolean | `.chip-toggle` | A button with `aria-pressed` | Follow live |
 | A boolean with no room for a word | `.icon-btn[aria-pressed]` | A button with an accessible action name | The filter drawer |
 | A boolean in the Metabrowser menu | `.menu-row` holding a real checkbox, `.menu-check` | A real checkbox, its label the row’s | Block remote images |
 
@@ -3108,6 +3246,15 @@ with hairline dividers.
 `.chip-group[data-layout="wrap"]` lays out a longer set as independently bordered pills
 with consistent gaps, so the set can wrap without drawing one frame around several rows.
 `.chip-toggle` is a standalone boolean.
+Keep its label stable and apply `aria-pressed` for the pressed state.
+Off uses a neutral gray fill and on uses the same blue fill and ink as a selected
+segmented choice. The border, type weight and size stay fixed across states.
+Pass a `label` and the shared Lucide `icon` to `toggleHtml` to put both in one control
+with a stable footprint.
+Use `filterControls.liveToggle(document, pressed)` for file following and live meters.
+It supplies the fixed Live label and the Lucide lightning icon.
+Off remains interactive.
+Use `disabled` when the action is unavailable.
 `.chip-menu` is a chip that opens a dropdown, single- or multi-select.
 `.chip-badge` carries a count, and `.chip-clear` is the quiet reset.
 
@@ -3137,9 +3284,10 @@ on a surface where scanning all values matters.
 Short sets use the joined layout.
 Sets that can exceed one line, such as agent-log event types, use the wrapping
 chip-cluster layout; segmented controls never wrap.
-The one exception is a joined group in a navigation toolbar, whose pane can be dragged
-narrower than a short set: while its whole line cannot hold it joined, it takes the
-cluster layout, and it takes the joined layout back once its line can.
+Navigation toolbars and content control rows can use the shared fit observer.
+On a content row, set `data-fit-joined` on the container passed to
+`filterControls.bind`. When the line cannot hold the joined group, the group takes the
+cluster layout. It rejoins when the line can fit it again.
 `filterControls.bind` keeps every such group fitted, and `data-fit="wrap"` on the group
 is how it asks for the cluster; the Pulls tab’s Show group is one
 ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). A `.chip-menu` costs a click to
@@ -3185,20 +3333,20 @@ section names a category and leads with its icon
 type everywhere else in the app, and tinting a whole column of labels makes the hues
 compete with the selected-state mark instead of helping anyone scan the list.
 
-### Selection Kind Is Visible Before the Click
+### Selected Chips Share the Accent
 
-A group declares its kind in `data-select`, and the two kinds look different:
+A group declares its kind in `data-select`. The group layout signals how choices
+combine.
 
 | Kind | ARIA | Selected fill |
 | --- | --- | --- |
 | `data-select="one"`: exclusive | `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--hover-bg` / `--text` |
+| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
 
-The accent fill for exclusive choices is the same treatment `.menu-seg[aria-checked]`
-uses for the theme and font pickers, so “accent means one of these” already means that
-elsewhere in the app.
-A user should never have to click a group to learn whether picking a second value
-replaces the first or adds to it.
+The accent matches `.menu-seg[aria-checked]` in the theme and font pickers.
+A joined control presents exclusive choices.
+Use independently bordered chips for additive choices, with a stable border and label
+weight when a choice toggles.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
@@ -3463,18 +3611,9 @@ rule, and the row grammar, from family parents to **N more**, is in
 `builtin_plugins/folder/file-type-summary-model.js` beside
 `VISIBLE_ROWS_PER_SUBSECTION`. Type labels are bold as the row’s scan anchor.
 
-Overview renders the README at the same measure a reader gets opening that file on its
-own, with the same Markdown mount and pane gutter, and the panel’s width includes the
-document inset so the card border, section rules, and surface panels share an edge;
-`test_one_document_surface_has_one_set_of_breakpoints` holds this.
-A README with a table of contents takes the whole column, as the opened file does, and
-KPress’s rail sits beyond the card.
-Below KPress’s wide band, KPress keeps a trailing gutter for the floating toggle, which
-takes the card in from the column’s edge where the pane is too narrow for the card’s
-full measure, so while that README is shown the section rules and surface panels leave
-the same gutter and keep the card’s edge.
-`tests/test_overview_readme_toc_chrome.py` measures the prose and rail against the
-opened file, and the shared edge in each band.
+Overview’s shared card edges, README measure, and ToC clearance are defined and tested
+under [Rendered Markdown Layout](#rendered-markdown-layout).
+The distribution legend occupies the rail beside that composition as described above.
 
 The **File Overview** section begins expanded: one control row with the Files / Bytes
 measure and the `.filter-check` **Show ignored** checkbox, the same as navigation’s,
@@ -3747,30 +3886,10 @@ back from where the frame is, for the share of the time that distance is.
 Under reduced motion the page moves at once.
 The state belongs to the page and is not kept across a reload.
 
-**With the pane hidden, a reading column is centered in the frame.** A column left at
-the gutter put all the room the pane gave up at its end, beside the text, and the point
-of hiding the pane is a calmer page to read.
-A rendered document and a folder’s Overview sit in the middle of the pane, the same room
-before them as after.
-The document’s table of contents is part of that group.
-A page with a top-level table in the Document view places the rail at the trailing edge
-to make room for tables beside the reading column.
-The header’s Up, icon, and title and the first tab move with the column, so the page
-keeps one reading edge, and what is flush right, the header’s corner and the eyebrow’s
-copy button, stays there.
-A view whose body is not a column, source, a table, a diff, or a log, keeps the gutter
-and the frame’s whole width.
-Only in the wide band, a main view wide enough for KPress to dock a document’s table of
-contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
-the pane holds, and with the pane shown every column starts at the gutter, as before.
+The layout after the toggle follows
+[Alignment Within the Pane](#alignment-within-the-pane).
 The column glides to its place with the frame’s slide, from where it was drawn, rather
 than jumping when the layout changes, and moves at once under reduced motion.
-
-A view opts in by stating its column’s width as `--reading-unit` on the main view’s
-children; the shell turns it into `--reading-inset` (`static/styles.css`), which the
-header’s rows, the tab bar, and the body add to their start.
-The Markdown plugin (`markdown.css`) and the folder plugin’s Overview (`overview.css`)
-state theirs.
 
 `static/nav-collapse.js` owns it, and `static/shell-keymap.js` binds the key.
 `tests/dom/key-reveal-session.js`, pinned by `cli-ui-nav-collapse.tryscript.md`, runs
@@ -5217,10 +5336,12 @@ it draws the rows, goes to the first, and puts the keyboard on it.
 The scroll position, the focused row and the selected rows (by key, or by position where
 rows have none), an open menu, and what is typed but not sent stay as they were, and a
 read whose rows are the same draws nothing.
-A **Live** `.btn` beside it, whose label is its state and whose accessible name is the
-action, pauses the table and then reads **Paused · 2 changes**; pressing it again reads
-once. An open record has its own, since the toolbar is hidden while it shows, and is
-drawn again only when its cells change, keeping the keyboard on its control.
+A **Live** [standalone toggle](#filter-controls) beside it uses the same lightning icon,
+label, and pressed colors as Tail and Conversation.
+Its tooltip and status report the held changes while paused.
+Resuming reads once.
+An open record has its own control and is drawn again only when its cells change,
+keeping the keyboard on its control.
 Both the offer and the Live control sit between the fit note and Columns, and once shown
 keep their slot while hidden, so the toolbar keeps its box
 ([Regions Keep Their Boxes](#regions-keep-their-boxes)). A read is spaced from the last
@@ -5229,8 +5350,8 @@ hidden; it reads once when shown.
 A read that fails keeps the rows on screen with a notice saying they are the last read,
 a watch the page could not register says the table is not following its file, and a
 column the address named that is gone is dropped from the address with a notice.
-The offer when it appears, Paused, and a failure until a read succeeds are each
-announced once in the view’s one polite live region.
+The view’s polite live region announces offers, changes to the follow status, and the
+first failure until a read succeeds.
 
 `tests/dom/table-view-session.js` runs the view’s behavior from the command line, and
 `tests/test_table_view_chrome.py` checks in Chrome what only layout and the browser’s
@@ -5257,8 +5378,30 @@ specs; SDK-created charts re-resolve token-bearing data and options in place.
 
 Charts must include text labels and usable summaries.
 Color alone cannot distinguish series, thresholds, or success and failure.
+Use the view SDK’s `formatNumber` for rates and compact axis ticks.
+Use its `formatInteger` for exact counts in chart summaries and accessible labels.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
+
+### Model Colors
+
+Use the theme-aware Files Overview palette for model series.
+Provider hue families distinguish providers at a glance.
+Within a provider, related names start in the same hue group.
+Vary the hue and shade across that group so several related releases remain
+distinguishable in one stack.
+Infer the provider and model family from name prefixes and use the reporting agent for
+unfamiliar prefixes.
+A new release gets a color from its name when it first appears.
+
+Use lighter shades for names that indicate a compact model, deeper shades for names that
+indicate a larger tier, and a middle band for the standard tier.
+This is a rough size and cost cue inferred from the name.
+Keep every displayed model’s color distinct within its shade band.
+Use the same assignment in the legend and in every chart, and retain it while the reader
+changes ranges. Text labels identify each series.
+The palette and inference rules live in
+[`usage-colors.js`](../src/metabrowser/builtin_plugins/agents/usage-colors.js).
 
 ### Hover Styles the Thing Under the Pointer
 
@@ -5364,8 +5507,9 @@ so it takes the lift alone.
   hovered container paints it over every rectangle inside it.
   `test_treemap_hover_never_promotes_a_container_over_nested_cells` holds that.
 
-A new chart mark that meets neither condition grows.
-One that meets either keeps the lift and states why here.
+Growth is opt-in through `--viz-hover-grow`. Files Overview uses it on the axis without
+a data value. Time plots and model totals keep the painted width and height on hover.
+Their shade uses `--viz-bar-hover-ink` to retain the series color in both themes.
 
 ## Motion
 
@@ -5546,6 +5690,7 @@ view scripts.
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
 Use `renderIndexProgress` in that status slot when a scan has a factual count to show.
+A progress bar for work still loading uses the shared neutral spinner with its status.
 
 ### Progress Spinners Stay Neutral
 
@@ -5820,7 +5965,9 @@ without freezing incidental wording throughout the codebase.
 When adding a component or plugin view:
 
 1. Identify the existing primitive and tokens it can reuse.
-2. Test narrow and wide panes, long paths, empty data, malformed data, and large data.
+2. Choose the region’s layout through [Page Layout](#choosing-a-layout) and check its
+   measure, alignment, and scroll owner in narrow and wide panes, with navigation shown
+   and hidden. Include long paths, empty data, malformed data, and large data.
    If the view can show part of its content, check that continuing is reachable from the
    bottom as well as the top.
 3. Review all chrome copy and adjacent text across supported states.
@@ -6038,6 +6185,15 @@ These references describe how specific features use the shared design rules abov
 #### Session Rows
 
 [Session Rows interface reference](project/architecture/arch-plugin-agents.md#session-rows).
+
+#### Session State Badges
+
+Keep the state name visible.
+Running uses a deep blue-green treatment, finished uses neutral gray, interrupted uses
+muted amber, and failures use the shared failure red.
+An unknown state uses the neutral pending treatment.
+Use the same badge tones in session tables, file headers, and child conversations.
+The overview sections communicate activity through their membership and headings.
 
 #### Session Links
 

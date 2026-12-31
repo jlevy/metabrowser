@@ -484,7 +484,7 @@ function proseHost(prose, className = "github-pull-text github-pull-guide-prose"
   article.append(prose);
   const host = element("div", "", "metabrowser-kpress-host");
   host.append(article);
-  const text = element("div", "", `${className} chrome-prose`);
+  const text = element("div", "", `${className} chrome-prose page-reading-region`);
   text.append(host, ...(refused === null ? [] : [refused]));
   return text;
 }
@@ -553,7 +553,7 @@ function groupNote(note, state, drawProse, refusalNote) {
   const typed = element(
     "p",
     note,
-    "github-pull-guide-group-note github-pull-guide-group-note-typed",
+    "github-pull-guide-group-note github-pull-guide-group-note-typed page-reading-region",
   );
   const refused = refusalLine(state.group_note_refusal, refusalNote);
   return refused === null ? [typed] : [typed, refused];
@@ -1192,7 +1192,11 @@ export function mountGuidedReview(host, introduction, subject, deps) {
   const reading = new Set();
   // The guide's steps, listed above the one shown: each names its step and goes to it, and
   // the arrows page through them in order.
-  const outline = element("nav", "", "page-card github-pull-card github-pull-guide-outline");
+  const outline = element(
+    "nav",
+    "",
+    "page-card github-pull-card github-pull-guide-outline page-reading-region",
+  );
   outline.setAttribute("aria-label", `${GUIDE} steps`);
   const outlineHead = element("div", "", "github-pull-card-head github-pull-guide-outline-head");
   const badge = guideBadge();
@@ -1218,16 +1222,16 @@ export function mountGuidedReview(host, introduction, subject, deps) {
   outline.append(outlineHead, list);
   outline.hidden = true;
   let detail = element("section", "", "github-pull-guide-step");
-  const notice = element("p", "", "github-pull-quiet");
+  const notice = element("p", "", "github-pull-quiet page-reading-region");
   notice.setAttribute("role", "status");
   // After a step, the way on names where it goes, so the reader need not scroll back up.
-  const pager = element("div", "", "github-pull-guide-pager");
+  const pager = element("div", "", "github-pull-guide-pager page-reading-region");
   const [back, backLabel] = arrowButton("previous", "github-pull-guide-pager-previous", true);
   const [onward, onwardLabel] = arrowButton("next", "github-pull-guide-pager-next", true);
   pager.append(back, onward);
   pager.hidden = true;
   // What an out-of-date guide says leads the page, above its steps.
-  const outdatedNote = element("div", "", "github-pull-guide-outdated");
+  const outdatedNote = element("div", "", "github-pull-guide-outdated page-reading-region");
   outdatedNote.hidden = true;
   notice.hidden = true;
   // Until the first answer is shown, the page's delayed loading block holds the guide's

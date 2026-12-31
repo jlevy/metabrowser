@@ -1574,7 +1574,7 @@ const PARTS = {
     );
 
     plain.open(files["session.jsonl"]);
-    steps.push(plain.record("an agent log has Log, Charts, and Raw JSON"));
+    steps.push(plain.record("an agent log has Log, Charts, Raw JSON, and Tail"));
 
     // The view tab letters follow the committed bar, and a stage that is cancelled before
     // it commits registers nothing, so the bar on screen keeps its keys. V is each kind's

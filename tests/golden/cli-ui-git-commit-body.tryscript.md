@@ -57,7 +57,7 @@ $ node tests/dom/git-commit-body-session.js
       "kpress:1"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "styled"
         }
@@ -78,7 +78,7 @@ $ node tests/dom/git-commit-body-session.js
       "kpress:1"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {
@@ -154,7 +154,7 @@ $ node tests/dom/git-commit-body-session.js
     "requests": [],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {
@@ -239,7 +239,7 @@ $ node tests/dom/git-commit-body-session.js
       "/api/git/commit-markdown/4444444444444444444444444444444444444444"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {
@@ -267,7 +267,7 @@ $ node tests/dom/git-commit-body-session.js
       "/api/git/commit-markdown/5555555555555555555555555555555555555555"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {
@@ -301,7 +301,7 @@ $ node tests/dom/git-commit-body-session.js
       "inert-html"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-trailers": "Signed-off-by: Test <test@example.com>"
         }
@@ -323,7 +323,7 @@ $ node tests/dom/git-commit-body-session.js
     ],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         },
@@ -347,7 +347,7 @@ $ node tests/dom/git-commit-body-session.js
     "requests": [],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         },
@@ -373,7 +373,7 @@ $ node tests/dom/git-commit-body-session.js
     ],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "slow"
         },
@@ -399,7 +399,7 @@ $ node tests/dom/git-commit-body-session.js
     ],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "slow"
         },
@@ -425,7 +425,7 @@ $ node tests/dom/git-commit-body-session.js
     ],
     "assets": [],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "offline"
         }
@@ -450,7 +450,7 @@ $ node tests/dom/git-commit-body-session.js
       "inert-html"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.git-commit-body-plain": "x"
         }
@@ -477,7 +477,7 @@ $ node tests/dom/git-commit-body-session.js
       "inert-html"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {
@@ -550,7 +550,7 @@ $ node tests/dom/git-commit-body-session.js
       "repository-links"
     ],
     "box": {
-      "div.git-commit-body.page-card.chrome-prose": [
+      "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
         {
           "div.metabrowser-kpress-host": [
             {

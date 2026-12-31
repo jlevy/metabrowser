@@ -32,8 +32,6 @@ them.
   Review and its guide stay, as the drawn comparison does, and the guide is mounted
   again only when the reader takes the comparison offered; a description that no longer
   carries the guide turns the front page to Changes.
-  `column` is the body’s column (`bodyInColumn`): the reading column, as a pull
-  request’s body takes it, except on a drawn Docs or Changes, which take the full pane.
 - `comparison` is what a new answer does to the comparison drawn (`answerAction`): the
   first is shown and the same one kept, and so is the one drawn when another looks the
   same, the same two commits and the same files, as 71’s does beside 70’s, since nothing
@@ -186,56 +184,49 @@ $ node tests/dom/github-stack-page-session.js
       "guide": null,
       "tab": "",
       "do": "notice",
-      "drawn": null,
-      "column": "reading"
+      "drawn": null
     },
     {
       "step": "current",
       "guide": "#10",
       "tab": "guided",
       "do": "mount guided",
-      "drawn": "current",
-      "column": "reading"
+      "drawn": "current"
     },
     {
       "step": "a member's push, fetched",
       "guide": "#10",
       "tab": "guided",
       "do": "keep",
-      "drawn": "current",
-      "column": "reading"
+      "drawn": "current"
     },
     {
       "step": "current again, another comparison",
       "guide": "#10",
       "tab": "guided",
       "do": "keep",
-      "drawn": "current",
-      "column": "reading"
+      "drawn": "current"
     },
     {
       "step": "the reader takes it",
       "guide": "#10",
       "tab": "guided",
       "do": "mount guided",
-      "drawn": "other",
-      "column": "reading"
+      "drawn": "other"
     },
     {
       "step": "the stack cannot be shown",
       "guide": "#10",
       "tab": "guided",
       "do": "keep",
-      "drawn": "other",
-      "column": "reading"
+      "drawn": "other"
     },
     {
       "step": "the guide's block removed",
       "guide": null,
       "tab": "changes",
       "do": "mount changes",
-      "drawn": "other",
-      "column": "full pane"
+      "drawn": "other"
     }
   ],
   "comparison": [
@@ -1319,7 +1310,6 @@ $ node tests/dom/github-stack-page-session.js
       "do": "notice",
       "messages": [],
       "drawn": null,
-      "column": "reading",
       "notices": []
     },
     {
@@ -1327,14 +1317,12 @@ $ node tests/dom/github-stack-page-session.js
       "do": "notice",
       "messages": [],
       "drawn": null,
-      "column": "reading",
       "notices": []
     },
     {
       "step": "current",
       "do": "mount changes",
       "drawn": "current",
-      "column": "full pane",
       "notices": []
     },
     {
@@ -1342,14 +1330,12 @@ $ node tests/dom/github-stack-page-session.js
       "do": "scroll",
       "file": "docs/draft.md",
       "drawn": "current",
-      "column": "full pane",
       "notices": []
     },
     {
       "step": "current again, top revision moved",
       "do": "keep",
       "drawn": "current",
-      "column": "full pane",
       "notices": []
     },
     {
@@ -1357,21 +1343,18 @@ $ node tests/dom/github-stack-page-session.js
       "do": "scroll",
       "file": "docs/draft.md",
       "drawn": "current",
-      "column": "full pane",
       "notices": []
     },
     {
       "step": "a member added on top, pending",
       "do": "keep",
       "drawn": "current",
-      "column": "full pane",
       "notices": []
     },
     {
       "step": "its fetch failed",
       "do": "keep",
       "drawn": "current",
-      "column": "full pane",
       "notices": [
         "Could not fetch #11 from GitHub. [retry]"
       ]
@@ -1380,7 +1363,6 @@ $ node tests/dom/github-stack-page-session.js
       "step": "8 leaves instead: another comparison, offered",
       "do": "keep",
       "drawn": "current",
-      "column": "full pane",
       "notices": [
         "#8 left the stack. [take]"
       ]
@@ -1389,14 +1371,12 @@ $ node tests/dom/github-stack-page-session.js
       "step": "the reader takes it",
       "do": "mount changes",
       "drawn": "other",
-      "column": "full pane",
       "notices": []
     },
     {
       "step": "the stack can no longer be shown as one",
       "do": "keep",
       "drawn": "other",
-      "column": "full pane",
       "notices": [
         "This stack’s changes cannot be shown together. Open each pull request for its changes."
       ]
@@ -1405,7 +1385,6 @@ $ node tests/dom/github-stack-page-session.js
       "step": "the reader opens Docs",
       "do": "mount docs",
       "drawn": "other",
-      "column": "full pane",
       "notices": [
         "This stack’s changes cannot be shown together. Open each pull request for its changes."
       ]
@@ -1422,7 +1401,6 @@ $ node tests/dom/github-stack-page-session.js
         }
       ],
       "drawn": null,
-      "column": "reading",
       "notices": []
     },
     {
@@ -1437,7 +1415,6 @@ $ node tests/dom/github-stack-page-session.js
         }
       ],
       "drawn": null,
-      "column": "reading",
       "notices": []
     }
   ],

@@ -24,9 +24,10 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import os
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Final
 
@@ -38,6 +39,7 @@ from .model import (
     Home,
     LiveSession,
     SessionSummary,
+    Status,
     merge_drift,
     parse_timestamp,
 )
@@ -55,7 +57,7 @@ from .readers import (
 AGENT: Final = "codex"
 
 # The measure families a Codex summary holds, each with its schema version.
-FAMILY_VERSIONS: Final = {"session": 1, "drift": 1}
+FAMILY_VERSIONS: Final = {"session": 2, "drift": 1}
 
 # The most threads one discovery reads, newest first, by an indexed read that never scans.
 # Measured on the maintainer's machine (see `catalog.py`, "Measurements"): one real store
@@ -243,27 +245,31 @@ def rollout_thread_id(name: str) -> str | None:
     return match["tid"] if match else None
 
 
-def _generation(home: Home, prefix: str) -> Path | None:
+def _generation(home: Home, prefix: str, entry_limit: int | None = None) -> Path | None:
     """The newest ``<prefix>_<N>.sqlite`` in the home, by its generation number."""
 
     pattern = re.compile(rf"^{re.escape(prefix)}_(\d+)\.sqlite$")
     best: tuple[int, Path] | None = None
     try:
-        for entry in home.path.iterdir():
-            match = pattern.match(entry.name)
-            if match and (best is None or int(match.group(1)) > best[0]):
-                best = (int(match.group(1)), entry)
+        with os.scandir(home.path) as entries:
+            for count, entry in enumerate(entries):
+                if entry_limit is not None and count >= entry_limit:
+                    return None
+                match = pattern.match(entry.name)
+                if match and (best is None or int(match.group(1)) > best[0]):
+                    best = (int(match.group(1)), Path(entry.path))
     except OSError:
         return None
     return best[1] if best else None
 
 
-def _state_db(home: Home) -> Path | None:
+def state_db(home: Home) -> Path | None:
     return _generation(home, "state")
 
 
-def _history_db(home: Home) -> Path | None:
-    return _generation(home, "thread_history")
+def history_db(home: Home, *, entry_limit: int | None = None) -> Path | None:
+    """The newest history database for this Codex home."""
+    return _generation(home, "thread_history", entry_limit)
 
 
 def _query(
@@ -305,7 +311,7 @@ def _rollout_files(
     return files
 
 
-def _history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
+def history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
     """The history ids of a thread's segments: the thread id first, then later ones."""
 
     ids = [session_id]
@@ -324,8 +330,26 @@ def _seconds(ms: object, seconds: object) -> float | None:
     return parse_timestamp(seconds)
 
 
+def _thread_origin(source: str | None, *, has_parent: bool) -> str:
+    """Classify the origin from Codex's stored source and observed lineage."""
+
+    if has_parent or source == "subagent":
+        return "subagent"
+    if source == "guardian_review":
+        return "review"
+    if source in ("pull_request_fix_automation", "agent_created_thread"):
+        return "automation"
+    # An absent source in a thread row is the legacy interactive default.
+    return "human" if not source or source in ("user", "vscode") else "unknown"
+
+
 def discover(
-    home: Home, limit: int = DISCOVER_LIMIT, drift: DriftCollector | None = None
+    home: Home,
+    limit: int = DISCOVER_LIMIT,
+    drift: DriftCollector | None = None,
+    *,
+    since: float | None = None,
+    allowed: Callable[[Path, Home], str | None] | None = None,
 ) -> list[SessionSummary]:
     """The fast pass: the newest *limit* threads by indexed read, with sizes by ``stat``.
 
@@ -336,7 +360,10 @@ def discover(
     """
 
     drift = drift if drift is not None else DriftCollector()
-    path = _state_db(home)
+    path = state_db(home)
+    if allowed and path and allowed(path, home) is None:
+        drift.read_error("state.threads")
+        return []
     conn = open_readonly(path, drift) if path else None
     if conn is None:
         return []
@@ -345,20 +372,58 @@ def discover(
         if actual is None:
             return []
         wanted = [c for c in _THREAD_COLUMNS if c in actual]
-        order = next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
-        rows = _query(
-            conn,
-            f"SELECT {_select_list(wanted)} FROM threads ORDER BY {order} DESC LIMIT ?",
-            (limit,),
-            drift,
-            "state.threads",
-        )
+        if {"updated_at_ms", "updated_at"} <= actual:
+            # Match _seconds: a NULL millisecond clock falls back to seconds. Limit
+            # each disjoint, timestamp-ordered branch before merging so the final
+            # sort sees at most twice the limit, without sorting the whole catalog
+            # by a COALESCE expression that cannot use either timestamp index.
+            milliseconds = " AND updated_at_ms >= ?" if since is not None else ""
+            seconds = " AND updated_at >= ?" if since is not None else ""
+            params = (
+                (since * 1000, limit, since, limit, limit)
+                if since is not None
+                else (limit, limit, limit)
+            )
+            rows = [
+                row[:-1]
+                for row in _query(
+                    conn,
+                    f"""SELECT * FROM (
+                            SELECT {_select_list(wanted)}, updated_at_ms AS discovery_time
+                            FROM threads WHERE updated_at_ms IS NOT NULL{milliseconds}
+                            ORDER BY updated_at_ms DESC LIMIT ?
+                        ) UNION ALL SELECT * FROM (
+                            SELECT {_select_list(wanted)}, updated_at * 1000 AS discovery_time
+                            FROM threads WHERE updated_at_ms IS NULL{seconds}
+                            ORDER BY updated_at DESC LIMIT ?
+                        ) ORDER BY discovery_time DESC LIMIT ?""",
+                    params,
+                    drift,
+                    "state.threads",
+                )
+            ]
+        else:
+            order = next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
+            bounded = since is not None and order != "rowid"
+            where = f" WHERE {order} >= ?" if bounded else ""
+            params = (
+                (since * (1000 if order == "updated_at_ms" else 1), limit)
+                if since is not None and bounded
+                else (limit,)
+            )
+            rows = _query(
+                conn,
+                f"SELECT {_select_list(wanted)} FROM threads{where} ORDER BY {order} DESC LIMIT ?",
+                params,
+                drift,
+                "state.threads",
+            )
         parents: dict[str, str] = {}
         children: dict[str, list[str]] = {}
         edge_cols = check_table(
             conn, "state", "thread_spawn_edges", EDGES_EXPECTED, EDGES_REQUIRED, drift
         )
-        if edge_cols is not None and edge_cols >= EDGES_REQUIRED:
+        if since is None and edge_cols is not None and edge_cols >= EDGES_REQUIRED:
             for parent, child in _query(
                 conn,
                 "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges LIMIT ?",
@@ -378,19 +443,22 @@ def discover(
         thread_id = as_str(record.get("id"))
         if thread_id is None:
             continue
-        files = _rollout_files(as_str(record.get("rollout_path")), thread_id, cache)
+        raw = as_str(record.get("rollout_path"))
+        if allowed and raw:
+            directory = Path(raw).parent
+            if (
+                not any(
+                    directory.is_relative_to(home.path / d)
+                    for d in ("sessions", "archived_sessions")
+                )
+                or directory.resolve() != directory
+            ):
+                raw = None
+        files = _rollout_files(raw, thread_id, cache)
         size = 0
         for file in files:
             with contextlib.suppress(OSError):
                 size += file.stat().st_size
-        source = as_str(record.get("thread_source"))
-        origin = (
-            "subagent"
-            if thread_id in parents
-            else "review"
-            if source == "guardian_review"
-            else "human"
-        )
         model = as_str(record.get("model"))
         sessions.append(
             SessionSummary(
@@ -399,7 +467,9 @@ def discover(
                 title=as_str(record.get("name")) or as_str(record.get("title")),
                 parent_id=parents.get(thread_id),
                 child_ids=tuple(sorted(children.get(thread_id, ()))),
-                origin=origin,
+                origin=_thread_origin(
+                    as_str(record.get("thread_source")), has_parent=thread_id in parents
+                ),
                 cwd=as_str(record.get("cwd")),
                 git_branch=as_str(record.get("git_branch")),
                 started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
@@ -414,11 +484,63 @@ def discover(
     return sessions
 
 
+def file_summary(home: Home, file: Path, state: Path | None) -> SessionSummary | None:
+    """Read one addressed rollout and its thread metadata without discovering the home."""
+
+    if file.relative_to(home.path).parts[0] not in ("sessions", "archived_sessions"):
+        return None
+    identifier = rollout_thread_id(file.name)
+    if identifier is None:
+        return None
+    try:
+        info = file.stat()
+    except OSError:
+        return None
+
+    record: dict[str, object] = {}
+    conn = open_readonly(state) if state is not None else None
+    if conn is not None:
+        try:
+            actual = check_table(
+                conn, "state", "threads", THREADS_EXPECTED, THREADS_REQUIRED, DriftCollector()
+            )
+            if actual is not None:
+                columns = [column for column in _THREAD_COLUMNS if column in actual]
+                rows = _query(
+                    conn,
+                    f"SELECT {_select_list(columns)} FROM threads WHERE id = ? LIMIT 1",
+                    (identifier,),
+                )
+                if rows:
+                    record = dict(zip(columns, rows[0], strict=True))
+        finally:
+            conn.close()
+    model = as_str(record.get("model"))
+    return SessionSummary(
+        agent=AGENT,
+        session_id=identifier,
+        title=as_str(record.get("name")) or as_str(record.get("title")),
+        origin=(
+            _thread_origin(as_str(record.get("thread_source")), has_parent=False)
+            if record
+            else "unknown"
+        ),
+        cwd=as_str(record.get("cwd")),
+        git_branch=as_str(record.get("git_branch")),
+        started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
+        last_activity=_seconds(record.get("updated_at_ms"), record.get("updated_at"))
+        or info.st_mtime,
+        size_bytes=info.st_size,
+        models=(model,) if model else (),
+        source_paths=(str(file),),
+    )
+
+
 def schema_drift(home: Home) -> DriftSummary:
     """Columns outside or missing from the schemas this provider was written against."""
 
     drift = DriftCollector()
-    state = _state_db(home)
+    state = state_db(home)
     conn = open_readonly(state) if state else None
     if conn is not None:
         try:
@@ -426,7 +548,7 @@ def schema_drift(home: Home) -> DriftSummary:
             check_table(conn, "state", "thread_spawn_edges", EDGES_EXPECTED, EDGES_REQUIRED, drift)
         finally:
             conn.close()
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history) if history else None
     if conn is not None:
         try:
@@ -741,11 +863,11 @@ def _events(
     drift: DriftCollector | None,
 ) -> Iterator[Event]:
     emitted = False
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history, drift) if history else None
     if conn is not None:
         try:
-            for event in _history_events(conn, session_id, _history_ids(session_id, paths), drift):
+            for event in _history_events(conn, session_id, history_ids(session_id, paths), drift):
                 emitted = True
                 yield event
         finally:
@@ -759,7 +881,8 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     """Stream the thread's events and its turns, and fill in what discovery left out.
 
     Status comes from the last turn: ``failed`` when it has an error, ``unknown`` while
-    it is ``inProgress`` (an orphan until :func:`live` says otherwise), else ``finished``.
+    it is ``inProgress`` (an orphan until :func:`live` says otherwise), ``interrupted``
+    when the source explicitly says so, else ``finished``.
     """
 
     drift = DriftCollector()
@@ -770,7 +893,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     turns, status = _turns(home, session, drift)
     updated = dataclasses.replace(
         session,
-        ended_at=session.last_activity if status in ("finished", "failed") else None,
+        ended_at=session.last_activity if status in ("finished", "interrupted", "failed") else None,
         records=records,
         turns=turns,
         status=status,
@@ -779,14 +902,14 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     return updated, merge_drift([drift.freeze(), schema_drift(home)])
 
 
-def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, str]:
+def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, Status]:
     """(turn count, status) from the thread's turns, segment by segment.
 
     Ordinals are not assumed to continue across segments, so turns are read per segment
     in history-id order and each segment by ordinal; the last turn is the last segment's.
     """
 
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history, drift) if history else None
     if conn is None:
         return 0, "unknown"
@@ -796,7 +919,7 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
         cols = check_table(conn, "history", "thread_turns", TURNS_EXPECTED, TURNS_REQUIRED, scratch)
         if cols is None or not cols >= TURNS_REQUIRED:
             return 0, "unknown"
-        for segment in _history_ids(session.session_id, session.source_paths):
+        for segment in history_ids(session.session_id, session.source_paths):
             rows.extend(
                 _query(
                     conn,
@@ -816,13 +939,15 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
         return len(rows), "failed"
     if last_status == "inProgress":
         return len(rows), "unknown"
+    if last_status == "interrupted":
+        return len(rows), "interrupted"
     return len(rows), "failed" if last_status == "failed" else "finished"
 
 
 def stream(home: Home, session_id: str) -> Iterator[Event]:
     """Yield a thread's events: history rows by segment, else its plain rollouts."""
 
-    state = _state_db(home)
+    state = state_db(home)
     conn = open_readonly(state) if state else None
     paths: tuple[str, ...] = ()
     if conn is not None:
@@ -873,7 +998,7 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
     """
 
     collector = drift if drift is not None else DriftCollector()
-    state = _state_db(home)
+    state = state_db(home)
     state_conn = open_readonly(state, collector) if state else None
     found: dict[str, LiveSession] = {}
     actual = (

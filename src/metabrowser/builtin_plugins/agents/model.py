@@ -21,10 +21,10 @@ from pathlib import Path
 from typing import Final, Literal
 
 Agent = Literal["claude", "codex"]
-Status = Literal["running", "finished", "failed", "unknown"]
+Status = Literal["running", "finished", "failed", "interrupted", "unknown"]
 
 # The origins a session can have; a provider picks the one its files support.
-ORIGINS: Final = ("human", "scheduled", "subagent", "review", "automation")
+ORIGINS: Final = ("human", "scheduled", "subagent", "review", "automation", "unknown")
 
 # How long a `ps` probe may take before the pid is judged by `kill(pid, 0)` alone.
 _PS_TIMEOUT_SECONDS: Final = 2.0

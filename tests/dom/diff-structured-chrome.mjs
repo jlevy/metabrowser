@@ -472,6 +472,12 @@ try {
       return { wide, narrow, full, midpoint, closed, clip,
         hiddenDisplay: getComputedStyle(tree).display };
     })()`);
+    check(
+      "a wider diff gives all additional space to the tree",
+      Math.abs(geometry.wide.startInset - geometry.narrow.startInset) < 0.5 &&
+        Math.abs(geometry.wide.endInset - geometry.narrow.endInset) < 0.5,
+      JSON.stringify(geometry),
+    );
     for (const [size, measured] of [
       ["wide", geometry.wide],
       ["narrow", geometry.narrow],
@@ -490,11 +496,6 @@ try {
         JSON.stringify(measured),
       );
     }
-    check(
-      "the wide diff box has larger margins than the narrow box",
-      geometry.wide.startInset > geometry.narrow.startInset,
-      JSON.stringify(geometry),
-    );
     check(
       "Source hides the rendered tree",
       geometry.hiddenDisplay === "none",

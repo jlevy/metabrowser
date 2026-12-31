@@ -476,6 +476,18 @@ function startupScriptPaths(list) {
     dom_interactive_ms: Math.round(nav.domInteractive || 0),
     dcl_ms: Math.round(nav.domContentLoadedEventEnd || 0),
     load_ms: Math.round(nav.loadEventEnd || 0),
+    // Give part and plugin startup spans the same offset and wall-duration units.
+    // These are readiness boundaries inside the application, not browser paint entries.
+    startup_spans: labelTotals
+      .filter((row) => row.label.startsWith("startup:"))
+      .map(({ label, first_end_ms, first_duration_ms }) => ({
+        label,
+        first_end_ms,
+        first_duration_ms,
+      })),
+    navigation_server_phases: Object.fromEntries(
+      (nav.serverTiming || []).map(({ name, duration }) => [name, Math.round(duration)]),
+    ),
     first_row_ms: firstAt("renderTreeNodes:root"),
     first_row_render_ms: firstTook("renderTreeNodes:root"),
     load_tree_ms: firstTook("loadTree"),

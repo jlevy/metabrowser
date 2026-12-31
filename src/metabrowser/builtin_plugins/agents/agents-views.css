@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--content-padding-y);
-  padding: var(--content-padding-y) var(--content-padding-x);
+  min-inline-size: 0;
 }
 
 .agents-sections {
@@ -18,7 +18,22 @@
   gap: var(--content-padding-y);
 }
 
+.agents-home {
+  container: agents-home / inline-size;
+}
+
+.agents-session-mode {
+  padding-inline-start: 0;
+}
+
+.agents-session-conversation {
+  --reading-region-measure: var(--doc-sans-measure);
+  container: agents-transcript / inline-size;
+}
+
 .agents-sections[hidden],
+.agents-session-mode[hidden],
+.agents-session-reading-conversation :is(.agents-stats, .agents-relatives),
 .agents-table-wrap[hidden],
 .agents-pager[hidden],
 .agents-more[hidden],
@@ -63,6 +78,25 @@
   gap: 4px;
 }
 
+.agents-home-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.agents-home-identity,
+.agents-home-facts {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-home-facts {
+  flex: none;
+  max-inline-size: 100%;
+}
+
 .agents-agent {
   font-weight: var(--weight-bold);
 }
@@ -73,6 +107,11 @@
 
 .agents-live-note {
   margin: 0 0 8px;
+}
+
+.agents-session-rows {
+  --agents-row-gap: 2px;
+  --agents-row-padding: 6px;
 }
 
 .agents-empty {
@@ -109,11 +148,44 @@
   font-variant-numeric: var(--tabular-numerals);
 }
 
+.agents-totals .agents-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.agents-totals .agents-stat-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agents-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  align-content: start;
+  min-block-size: 2lh;
   color: var(--muted);
+}
+
+/* The shared crawler mark fits beside the label while the status reserves its height. */
+.agents-index-status {
+  position: relative;
+}
+.agents-index-status:where(.index-progress) {
+  display: block;
+  min-block-size: 1lh;
+  padding-inline-start: calc(var(--icon-glyph) + 8px);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.agents-index-status > .index-progress-spinner {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0.5lh;
+  translate: 0 -50%;
+}
+.agents-index-status > .index-progress-text {
+  white-space: inherit;
 }
 
 /* A session's link: the design's Link, in every view that draws one (docs/design-system.md,
@@ -136,7 +208,7 @@ a.agents-session-link:focus-visible {
 }
 
 /* A session as two lines (session-rows.js#sessionRowsHtml), in the manner of the Pulls tab's
-   rows: the first holds the agent, the title, and the age at its end; the second, muted,
+   rows: the first holds the title, provider, and age at its end; the second, muted,
    holds a status badge where there is one, the project, and the model. Each part that can
    run long is cut with an ellipsis, and the age never wraps or moves, so a long path never
    pushes it onto a line of its own. */
@@ -146,13 +218,27 @@ a.agents-session-link:focus-visible {
   padding: 0;
 }
 
-.agents-session-row {
+.agents-session-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--agents-row-gap);
   min-inline-size: 0;
-  padding: 6px 0;
+  padding: var(--agents-row-padding) var(--menu-row-inset);
   border-bottom: 1px solid var(--border);
+}
+
+a.agents-session-item:any-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.agents-session-item:is(:hover, :focus-visible),
+.agents-table tbody tr:has(a[data-agents-open]):is(:hover, :focus-within) {
+  background: var(--hover-bg);
+}
+
+.agents-table tbody tr:has(a[data-agents-open]) {
+  cursor: pointer;
 }
 
 .agents-row-line,
@@ -166,7 +252,7 @@ a.agents-session-link:focus-visible {
   gap: 8px;
 }
 
-.agents-row-line > .agents-agent,
+.agents-row-provider,
 .agents-row-meta > .file-header-badge {
   flex: none;
 }
@@ -177,6 +263,7 @@ a.agents-session-link:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--weight-bold);
 }
 
 .agents-row-age {
@@ -217,15 +304,41 @@ a.agents-session-link:focus-visible {
   padding: 0;
   display: flex;
   align-items: flex-end;
-  gap: 2px;
+  /* Keep each day in view while the navigation pane leaves a narrow reader. */
+  gap: min(2px, 0.5%);
   block-size: 96px;
 }
 
 .agents-bar {
   flex: 1 1 0;
-  min-inline-size: 2px;
-  block-size: max(var(--agents-bar-size), 2px);
+  min-inline-size: 0;
+  block-size: var(--agents-bar-size);
   background: var(--chart-series-info);
+}
+
+.agents-activity-description {
+  margin: 8px 0 0;
+  min-block-size: 1lh;
+}
+
+@container agents-home (max-width: 560px) {
+  /* A home path and its advancing totals each keep their own caption line. */
+  .agents-home-item {
+    display: grid;
+    gap: 0;
+  }
+
+  .agents-totals .agents-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agents-home .agents-progress {
+    min-block-size: 4lh;
+  }
+
+  .agents-activity-description {
+    min-block-size: 2lh;
+  }
 }
 
 /* Session sizes: one row a bucket, its bar as long as its share of the fullest bucket. */
@@ -248,6 +361,10 @@ a.agents-session-link:focus-visible {
 .agents-histogram-track {
   display: block;
   block-size: 10px;
+}
+
+.agents-histogram-label {
+  white-space: nowrap;
 }
 
 .agents-histogram-fill {
@@ -416,4 +533,574 @@ th[aria-sort="descending"] .agents-sort::after {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
+}
+
+/* The live meter and its history share the Agents page's document flow. Container
+   queries respond to splits and the file tree as well as the window's width. */
+.agents-meter {
+  container-type: inline-size;
+  min-inline-size: 0;
+}
+.agents-meter-head {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block-end: 0;
+}
+.agents-meter-history-controls {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.agents-meter-bucket {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.agents-meter-lanes {
+  --agents-meter-bin-gap: 1px;
+  --agents-meter-plot-band: calc(2 * var(--icon-btn-size));
+  --agents-meter-token-break: 6px;
+  display: grid;
+  grid-template-columns: 11ch minmax(0, 1fr) clamp(14ch, 24cqi, 22ch);
+  column-gap: 6px;
+  row-gap: 8px;
+}
+.agents-meter-lane {
+  --meter-ink: var(--mb-distribution-other);
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 4px;
+  min-inline-size: 0;
+}
+.agents-meter-lane .section-heading {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agents-meter-reading {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-reading strong {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--page-title-font-size);
+  line-height: 1;
+  font-weight: var(--weight-bold);
+}
+.agents-meter-reading span,
+.agents-meter-scale {
+  min-block-size: 1lh;
+  color: var(--muted);
+}
+.agents-meter-reading span {
+  line-height: 1.25;
+}
+.agents-meter-token-readings {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  row-gap: var(--agents-meter-token-break);
+  min-inline-size: 0;
+}
+.agents-meter-ruler {
+  position: relative;
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-ruler > span {
+  position: absolute;
+  inset-inline: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-meter-ruler > :first-child {
+  inset-block-start: 0;
+}
+.agents-meter-ruler > :last-child {
+  inset-block-end: 0;
+}
+.agents-meter-ruler > [data-axis="zero"][data-metric="input"] {
+  inset-block-end: calc(50% + var(--agents-meter-token-break) / 2);
+}
+.agents-meter-ruler > [data-axis="zero"][data-metric="output"] {
+  inset-block-start: calc(50% + var(--agents-meter-token-break) / 2);
+}
+.agents-meter-plot {
+  display: flex;
+  align-items: stretch;
+  block-size: 36px;
+  gap: 2px;
+  background: var(--mb-distribution-track);
+  border-block-end: 1px solid var(--border);
+}
+.agents-meter-lanes .agents-meter-plot {
+  block-size: var(--agents-meter-plot-band);
+  gap: var(--agents-meter-bin-gap);
+  background: none;
+}
+.agents-meter-lanes .agents-meter-token-plot {
+  position: relative;
+  block-size: calc(2 * var(--agents-meter-plot-band) + var(--agents-meter-token-break));
+  border-block-end: 0;
+}
+.agents-meter-zero {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  border-block-start: 1px solid var(--muted);
+  pointer-events: none;
+}
+.agents-meter-zero[data-metric="input"] {
+  inset-block-start: calc((100% - var(--agents-meter-token-break)) / 2);
+}
+.agents-meter-zero[data-metric="output"] {
+  inset-block-start: calc((100% + var(--agents-meter-token-break)) / 2 - 1px);
+}
+.agents-meter-half {
+  position: relative;
+  display: flex;
+  align-items: end;
+  min-block-size: 0;
+  overflow: hidden;
+}
+.agents-meter-half[data-metric="output"] {
+  --agents-meter-output-inset: 12.5%;
+  align-items: start;
+  justify-content: center;
+}
+/* The fractional fill retains its measured extent. A separate neutral hairline only
+   signals a nonzero amount below one display pixel; its tooltip names that distinction. */
+.agents-meter-half[data-subpixel]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 2px;
+  block-size: 1px;
+  background: var(--mb-distribution-other);
+  pointer-events: none;
+}
+.agents-meter-half[data-metric="output"][data-subpixel]::after {
+  inset-inline: var(--agents-meter-output-inset);
+  inset-block-start: 2px;
+  inset-block-end: auto;
+}
+.agents-meter-bin {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  position: relative;
+  display: flex;
+  align-items: end;
+}
+:where(.agents-meter-token-plot) > .agents-meter-bin {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  row-gap: var(--agents-meter-token-break);
+  align-items: stretch;
+}
+.agents-meter-bin[data-current] {
+  background: color-mix(in oklab, var(--meter-ink) 14%, transparent);
+}
+.agents-meter-fill {
+  display: flex;
+  flex-flow: column-reverse;
+  inline-size: 100%;
+}
+.agents-meter-fill:where([data-metric="output"]) {
+  flex-direction: column;
+  inline-size: calc(100% - 2 * var(--agents-meter-output-inset));
+}
+.agents-meter-segment {
+  flex-basis: 0;
+  min-block-size: 0;
+  position: relative;
+  background: var(--mb-distribution-color);
+  transform-origin: bottom;
+}
+.agents-meter-segment + .agents-meter-segment::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  block-size: min(var(--mb-distribution-segment-gap), 35%);
+  background: var(--mb-distribution-track);
+}
+.agents-meter-half[data-metric="output"] .agents-meter-segment + .agents-meter-segment::after {
+  inset: 0 0 auto;
+}
+.agents-meter-half[data-metric="output"] .agents-meter-segment {
+  transform-origin: top;
+}
+.agents-meter-bin:hover .agents-meter-fill {
+  filter: brightness(var(--viz-bar-hover-ink));
+}
+.agents-meter-scale {
+  font-size: var(--ui-small-font-size);
+  margin-block-start: 3px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-lanes .agents-meter-scale {
+  grid-column: 2 / -1;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-meter-feed {
+  --agents-meter-feed-row: 1.15lh;
+  display: grid;
+  grid-column: 1 / 3;
+  grid-template-areas: "requests";
+  inline-size: min(44ch, 100%);
+  align-items: center;
+  min-inline-size: 0;
+  line-height: 1.35;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-feed > ol {
+  display: grid;
+  grid-area: requests;
+  grid-auto-rows: var(--agents-meter-feed-row);
+  align-content: end;
+  block-size: calc(5 * var(--agents-meter-feed-row));
+  overflow: clip;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  mask-image: linear-gradient(to bottom, transparent, black var(--agents-meter-feed-row));
+}
+.agents-meter-feed > ol > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, min(12ch, 30%));
+  align-items: center;
+  column-gap: 8px;
+  white-space: nowrap;
+}
+.agents-meter-feed-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agents-meter-feed > ol > li > :not(:first-child) {
+  color: var(--muted);
+  text-align: end;
+}
+.agents-meter-feed-status {
+  grid-area: requests;
+  margin: 0;
+}
+.agents-meter-feed-status[hidden] {
+  display: none;
+}
+.agents-meter-flow {
+  display: grid;
+  grid-column: 3;
+  place-self: center;
+  justify-items: center;
+  align-items: center;
+  inline-size: calc(2 * var(--icon-btn-size) + 2px);
+  gap: 2px;
+  color: var(--muted);
+}
+.agents-meter-flow svg {
+  /* These devices form the diagram rather than accompanying a text label. */
+  inline-size: calc(1.5 * var(--icon-glyph));
+  block-size: calc(1.5 * var(--icon-glyph));
+}
+.agents-flow-arrows {
+  display: flex;
+  gap: 2px;
+  font-size: var(--body-font-size);
+  line-height: var(--icon-btn-size);
+}
+.agents-flow-arrows > span {
+  --agents-flow-marker-size: calc(var(--icon-glyph) / 3);
+  position: relative;
+  inline-size: var(--icon-btn-size);
+  block-size: var(--icon-btn-size);
+  color: var(--mb-distribution-color);
+}
+.agents-chart-heading {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+}
+.agents-meter-coverage {
+  margin: 0;
+}
+.agents-meter-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
+  margin-block-start: 8px;
+}
+.agents-meter-history-head .agents-heading {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.agents-meter-range {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.agents-turn-activity {
+  margin-block-start: 12px;
+}
+.agents-turn-description,
+.agents-turn-scale {
+  margin: 4px 0;
+  min-block-size: 1lh;
+}
+.agents-turn-plot {
+  --meter-ink: var(--chart-series-info);
+  block-size: 72px;
+  gap: min(2px, 0.5%);
+}
+.agents-turn-fill {
+  background: var(--meter-ink);
+}
+.agents-history-note,
+.agents-history-progress {
+  margin: 5px 0;
+  min-block-size: 1lh;
+}
+.agents-history-plots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px var(--content-padding-x);
+}
+.agents-chart-heading {
+  margin: 4px 0;
+}
+.agents-history-canvas {
+  position: relative;
+  block-size: 110px;
+}
+.agents-history-model-bars {
+  /* Leave a line and breathing room for every model, plus the numeric axis. */
+  block-size: max(
+    110px,
+    calc(1.5 * (var(--agents-history-model-rows, 0) + 1) * var(--body-font-size))
+  );
+}
+.agents-chart-anchor {
+  position: absolute;
+  inset-block: 0;
+  left: clamp(0px, var(--agents-chart-anchor-x, 0px), calc(100% - 1px));
+  inline-size: 1px;
+  pointer-events: none;
+}
+.agents-history-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  grid-column: 1 / -1;
+  color: var(--muted);
+  align-content: start;
+  min-block-size: 1lh;
+  overflow-wrap: anywhere;
+}
+.agents-model-mark {
+  display: inline-block;
+  inline-size: 0.65em;
+  block-size: 0.65em;
+  margin-inline-end: 4px;
+  border-radius: var(--radius-circle);
+  background-color: var(--mb-distribution-color);
+}
+
+.agents-history-plots > section:first-of-type {
+  grid-column: 1 / -1;
+}
+@container (max-width: 560px) {
+  .agents-meter-history-head {
+    display: grid;
+    justify-items: start;
+  }
+}
+@container (max-width: 340px) {
+  /* The shared chooser fits its chips after mounting. Reserve its wrapped
+     second row in the 233px reader measured by the Chrome layout test. */
+  .agents-meter-range {
+    min-block-size: calc(2 * var(--chip-height) + var(--chip-cluster-gap));
+  }
+}
+@container (max-width: 400px) {
+  .agents-meter-lanes {
+    /* Reserve room for rate labels when the right column wraps. */
+    --agents-meter-plot-band: calc(2.5 * var(--icon-btn-size));
+  }
+  .agents-meter-reading strong {
+    font-size: var(--body-font-size);
+  }
+  /* A 233px reading pane fits the rate summary on three lines and its three
+     model keys on separate rows. Keep the charts in place while ranges load. */
+  .agents-history-note {
+    min-block-size: 4lh;
+  }
+  .agents-turn-description {
+    min-block-size: 2lh;
+  }
+  .agents-history-progress {
+    min-block-size: 2lh;
+  }
+  .agents-history-legend {
+    min-block-size: calc(3lh + 6px);
+  }
+  .agents-history-plots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Keep the source disclosure's two-line space before the meter fills. */
+  .agents-meter-coverage summary {
+    min-block-size: 2lh;
+  }
+}
+.agents-meter-head .agents-heading {
+  border: 0;
+  padding: 0;
+}
+.agents-flow-arrows i {
+  position: absolute;
+  inset-block-start: calc((100% - var(--agents-flow-marker-size)) / 2);
+  inline-size: var(--agents-flow-marker-size);
+  block-size: var(--agents-flow-marker-size);
+  border-radius: var(--radius-circle);
+  background: currentColor;
+  pointer-events: none;
+  opacity: 0;
+}
+.agents-flow-arrows > :first-child {
+  text-align: end;
+}
+.agents-flow-arrows > :last-child {
+  text-align: start;
+}
+.agents-flow-arrows > :first-child i {
+  inset-inline-start: calc((var(--icon-glyph) - var(--agents-flow-marker-size)) / 2);
+}
+.agents-flow-arrows > :last-child i {
+  inset-inline-end: calc((var(--icon-glyph) - var(--agents-flow-marker-size)) / 2);
+}
+.agents-turn-fill {
+  transition: height 240ms ease-out;
+}
+.agents-meter-plot {
+  overflow: hidden;
+}
+.agents-meter-coverage ul {
+  margin: 4px 0;
+  padding-inline-start: 20px;
+}
+.agents-meter-coverage summary {
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-turn-fill {
+    transition: none;
+  }
+}
+.agents-meter-source-paths {
+  overflow-wrap: anywhere;
+}
+.agents-meter-coverage p {
+  margin: 4px 0;
+}
+
+/* Overview rosters share their groups and entity rows. Unconfirmed origins remain
+   explicit within the right column rather than creating a third column. */
+.agents-session-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+.agents-session-group {
+  min-inline-size: 0;
+}
+.agents-origin-unconfirmed {
+  margin-block-start: 10px;
+}
+.agents-unconfirmed-heading {
+  margin: 0 0 4px;
+}
+.agents-group-heading {
+  margin: 0 0 6px;
+  font-size: inherit;
+}
+.agents-session-group > .agents-empty {
+  margin: 0;
+  padding: var(--agents-row-padding, 6px) var(--menu-row-inset);
+}
+/* Chrome fixture, 2026-12-04: 1280px viewport gives two 448.5px columns;
+   640px gives one 281px column, including full-row links, with no horizontal overflow. */
+@container agents-home (max-width: 44rem) {
+  .agents-session-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Section disclosure: Files Overview's typography, trailing chevron, focus ring and
+   motion. Content stays mounted, and overflow:clip adds no nested scroll container. */
+.agents-section-toggle {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.agents-section-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.agents-section-body {
+  min-inline-size: 0;
+  interpolate-size: allow-keywords;
+  height: auto;
+  overflow: clip;
+  transition:
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
+}
+.agents-section-body-collapsed {
+  height: 0;
+  visibility: hidden;
+}
+.agents-disclosure-head {
+  margin-block-end: 8px;
+}
+.agents-meter > .agents-disclosure-section + .agents-disclosure-section {
+  margin-block-start: var(--content-padding-y);
+}
+.agents-disclosure-head.agents-meter-history-head {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+.agents-disclosure-head.agents-meter-history-head .agents-heading {
+  padding-block-end: var(--section-heading-divider-gap);
+  border-block-end: 1px solid var(--border);
+}
+.agents-section-collapsed > .agents-disclosure-head {
+  margin-block-end: 0;
+}
+.agents-section-collapsed > .agents-disclosure-head .agents-heading {
+  margin-block-end: 0;
+  padding-block-end: 0;
+  border-block-end: 0;
 }

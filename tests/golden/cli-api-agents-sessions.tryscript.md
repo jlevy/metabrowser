@@ -711,6 +711,11 @@ status: 200
 
 ## Test: live sessions
 
+The same snapshot assigns origin groups and selects Recent sessions outside the active
+roster by agent, session ID, and home.
+The recent rows retain recorded status for CLI inspection; overview headings communicate
+current versus recent membership.
+
 ```console
 $ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/live?sync=1&now=1800000000'
 api: /api/plugin/agents/live?sync=1&now=1800000000
@@ -724,6 +729,8 @@ status: 200
       "agent": "codex",
       "session_id": "00000000-0000-4000-8000-000000000006",
       "home": ".codex",
+      "group": "human",
+      "origin": "human",
       "source": "active-chat-turn",
       "status": "busy",
       "project": "/work/gamma",
@@ -741,6 +748,8 @@ status: 200
       "agent": "codex",
       "session_id": "00000000-0000-4000-8000-000000000005",
       "home": ".codex",
+      "group": "human",
+      "origin": "human",
       "source": "recent-update",
       "status": "idle",
       "project": "/work/gamma",
@@ -754,7 +763,239 @@ status: 200
       "pid": null,
       "updated_at": 1799999970.0
     }
-  ]
+  ],
+  "recent": {
+    "total": 11,
+    "limit": 8,
+    "sessions": [
+      {
+        "agent": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000004",
+        "home": ".codex",
+        "title": "title 4",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "human",
+        "project": "/work/gamma",
+        "git_branch": "main",
+        "started_at": 1799997600.0,
+        "ended_at": 1799998200.0,
+        "last_activity": 1799998200.0,
+        "duration_seconds": 600.0,
+        "size_bytes": 120,
+        "records": 4,
+        "replayed_records": 0,
+        "turns": 2,
+        "models": [
+          "gpt-test-2"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T02-00-00-00000000-0000-4000-8000-000000000004.jsonl.zst",
+          ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T03-00-00-00000000-0000-4000-8000-000000000004_00000000-0000-4000-8000-0000000000a4.jsonl.zst"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000003",
+        "home": ".codex",
+        "title": "title 3",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "review",
+        "project": "/work/gamma",
+        "git_branch": "main",
+        "started_at": 1799996400.0,
+        "ended_at": null,
+        "last_activity": 1799997000.0,
+        "duration_seconds": null,
+        "size_bytes": 30,
+        "records": 0,
+        "replayed_records": 0,
+        "turns": 0,
+        "models": [
+          "gpt-test-1"
+        ],
+        "status": "unknown",
+        "summarized": true,
+        "source_paths": [
+          ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T01-00-00-00000000-0000-4000-8000-000000000003.jsonl.zst"
+        ],
+        "group": "automated"
+      },
+      {
+        "agent": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000002",
+        "home": ".codex",
+        "title": "title 2",
+        "parent_id": "00000000-0000-4000-8000-000000000001",
+        "child_ids": [],
+        "origin": "subagent",
+        "project": "/work/gamma",
+        "git_branch": "main",
+        "started_at": 1799995900.0,
+        "ended_at": null,
+        "last_activity": 1799996500.0,
+        "duration_seconds": null,
+        "size_bytes": 0,
+        "records": 1,
+        "replayed_records": 0,
+        "turns": 0,
+        "models": [
+          "gpt-test-1"
+        ],
+        "status": "unknown",
+        "summarized": true,
+        "source_paths": [],
+        "group": "automated"
+      },
+      {
+        "agent": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "home": ".codex",
+        "title": "Gamma thread",
+        "parent_id": null,
+        "child_ids": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "origin": "human",
+        "project": "/work/gamma",
+        "git_branch": "main",
+        "started_at": 1799995800.0,
+        "ended_at": 1799996400.0,
+        "last_activity": 1799996400.0,
+        "duration_seconds": 600.0,
+        "size_bytes": 40,
+        "records": 11,
+        "replayed_records": 0,
+        "turns": 2,
+        "models": [
+          "gpt-test-1"
+        ],
+        "status": "failed",
+        "summarized": true,
+        "source_paths": [
+          ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000008",
+        "home": ".codex",
+        "title": "title 8",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "human",
+        "project": "/work/gamma",
+        "git_branch": "main",
+        "started_at": 1799994400.0,
+        "ended_at": null,
+        "last_activity": 1799995000.0,
+        "duration_seconds": null,
+        "size_bytes": 2832,
+        "records": 21,
+        "replayed_records": 0,
+        "turns": 0,
+        "models": [
+          "gpt-test-1"
+        ],
+        "status": "unknown",
+        "summarized": true,
+        "source_paths": [
+          ".codex/root/.codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "claude",
+        "session_id": "22222222-2222-4222-8222-222222222222",
+        "home": ".claude",
+        "title": null,
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "scheduled",
+        "project": "/work/beta",
+        "git_branch": "dev",
+        "started_at": 1799917200.0,
+        "ended_at": 1799917201.0,
+        "last_activity": 1799917201.0,
+        "duration_seconds": 1.0,
+        "size_bytes": 471,
+        "records": 2,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [],
+        "status": "failed",
+        "summarized": true,
+        "source_paths": [
+          ".claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl"
+        ],
+        "group": "automated"
+      },
+      {
+        "agent": "claude",
+        "session_id": "11111111-1111-4111-8111-111111111111",
+        "home": ".claude",
+        "title": "Synthetic session",
+        "parent_id": null,
+        "child_ids": [
+          "agent-aaa"
+        ],
+        "origin": "human",
+        "project": "/work/alpha",
+        "git_branch": "main",
+        "started_at": 1799913600.0,
+        "ended_at": 1799913631.0,
+        "last_activity": 1799913640.0,
+        "duration_seconds": 31.0,
+        "size_bytes": 3346,
+        "records": 17,
+        "replayed_records": 2,
+        "turns": 2,
+        "models": [
+          "claude-test-1",
+          "claude-test-2"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111.jsonl"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "claude",
+        "session_id": "agent-bbb",
+        "home": ".claude",
+        "title": "Nested",
+        "parent_id": "agent-aaa",
+        "child_ids": [],
+        "origin": "subagent",
+        "project": null,
+        "git_branch": null,
+        "started_at": 1799913626.0,
+        "ended_at": 1799913626.0,
+        "last_activity": 1799913627.0,
+        "duration_seconds": 0.0,
+        "size_bytes": 236,
+        "records": 1,
+        "replayed_records": 0,
+        "turns": 0,
+        "models": [
+          "claude-sub-2"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111/subagents/agent-bbb.jsonl"
+        ],
+        "group": "automated"
+      }
+    ]
+  }
 }
 ? 0
 ```

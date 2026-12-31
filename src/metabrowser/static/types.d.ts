@@ -1489,11 +1489,15 @@ type MetabrowserFilterControls = {
     current: MetabrowserFilterSelection,
     value: string,
   ): MetabrowserFilterSelection;
+  /** The standard fixed-label, lightning-icon Live control. The caller owns follow state. */
+  liveToggle?(doc: Document, pressed: boolean): HTMLButtonElement;
+  setTogglePressed(button: HTMLButtonElement, pressed: boolean): void;
   toggleHtml(spec: {
     ariaLabel?: string;
     badge?: number;
     className?: string;
     controls?: string;
+    disabled?: boolean;
     icon?: string;
     key: string;
     label?: string;
@@ -2001,6 +2005,8 @@ type MetabrowserSdk = {
   ): Promise<string>;
   fileCatalog: MetabrowserPublicFileCatalogApi;
   fileTypes: MetabrowserFileTypeTaxonomyRuntime;
+  /** A frozen copy of the host palette's theme colors, or null for an unknown key. */
+  distributionColor(key: string): Readonly<{ light: string; dark: string }> | null;
   fileTypeClass(path: string): string;
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;
@@ -2134,6 +2140,8 @@ type MetabrowserSdk = {
   formatSize(value: number): string;
   formatFileCount(value: number): string;
   formatInteger(value: number): string;
+  /** Localized fractional readings or compact chart labels. Use formatInteger for exact counts. */
+  formatNumber(value: number, style?: "decimal" | "one-decimal" | "compact"): string;
   getRegisteredView(kind: string, view: string): MetabrowserViewSpec | undefined;
   icons: MetabrowserIconRegistry;
   highlightSyntax(
@@ -2241,6 +2249,10 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: Parameters<typeof import("./structured-excerpt.js").mountStructuredExcerpt>[2],
   ): Promise<ReturnType<typeof import("./structured-excerpt.js").mountStructuredExcerpt>>;
+  mountMarkdownFragment(
+    host: HTMLElement,
+    options: { path: string; sourceText: string; signal?: AbortSignal },
+  ): Promise<{ dispose(): void }>;
   renderSourceView(
     container: HTMLElement,
     data: Record<string, unknown> & { content?: string; ext?: string },
@@ -3882,6 +3894,7 @@ declare global {
   }
   /** What a file's view header reads from its `/api/file` envelope. */
   type MetabrowserViewHeaderFile = {
+    projection_limited?: boolean;
     path: string;
     compressed?: boolean;
     /** The compression's name, as `gzip`, where the file is compressed on disk. */
@@ -4369,7 +4382,12 @@ declare global {
     outsideLink(href: string | null, base: string | null): string | null;
     remoteImage(src: string | null, base: string | null): string | null;
     kpressProse(nodes: Node[], doc: Document): HTMLElement;
-    sanitizeHtml(html: string, base: string | null, keepPathRelative?: boolean): Node[];
+    sanitizeHtml(
+      html: string,
+      base: string | null,
+      keepPathRelative?: boolean,
+      options?: { allowImages?: boolean },
+    ): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
       doc: Pick<Document, "createElement" | "createTextNode">,

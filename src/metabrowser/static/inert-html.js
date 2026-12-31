@@ -577,12 +577,13 @@
    * @param {string | null} base A pull request's github.com page, or null for a
    *   document inside the served tree.
    * @param {boolean} [keepPathRelative] Copy the server-issued PR file-link marker.
+   * @param {boolean} [allowImages] Whether image addresses can load content.
    * @returns {Node[]}
    */
-  function sanitizeNodes(nodes, doc, base, keepPathRelative = false) {
+  function sanitizeNodes(nodes, doc, base, keepPathRelative = false, allowImages = true) {
     /** @type {Heading[]} */
     const headings = [];
-    const out = rebuild(nodes, doc, base, headings, [], false, keepPathRelative);
+    const out = rebuild(nodes, doc, base, headings, [], false, keepPathRelative, allowImages);
     const anchor = createAnchors();
     for (const heading of headings) {
       heading.element.setAttribute("id", anchor(heading.text.join(""), heading.arrived));
@@ -600,9 +601,10 @@
    * @param {Heading[]} open The headings the text written now belongs to.
    * @param {boolean} inLink Whether the nodes are the content of a link.
    * @param {boolean} keepPathRelative
+   * @param {boolean} allowImages
    * @returns {Node[]}
    */
-  function rebuild(nodes, doc, base, headings, open, inLink, keepPathRelative) {
+  function rebuild(nodes, doc, base, headings, open, inLink, keepPathRelative, allowImages) {
     /** @type {Node[]} */
     const out = [];
     /** @param {string} text */
@@ -630,7 +632,7 @@
       if (tag === "img") {
         // An image from the web is kept unless the reader has turned them off.
         const fetched = remoteImage(read("src"), base) !== null;
-        if (keepsImage(read("src"), base) && !(fetched && blocksRemoteImages())) {
+        if (allowImages && keepsImage(read("src"), base) && !(fetched && blocksRemoteImages())) {
           out.push(element(doc, "img", allowedAttributes("img", read, base)));
           continue;
         }
@@ -650,7 +652,16 @@
       }
       if (!ALLOWED_TAGS.includes(tag)) {
         out.push(
-          ...rebuild(source.childNodes, doc, base, headings, open, inLink, keepPathRelative),
+          ...rebuild(
+            source.childNodes,
+            doc,
+            base,
+            headings,
+            open,
+            inLink,
+            keepPathRelative,
+            allowImages,
+          ),
         );
         continue;
       }
@@ -679,6 +690,7 @@
           inside,
           inLink || tag === "a",
           keepPathRelative,
+          allowImages,
         ),
       );
       out.push(clean);
@@ -693,15 +705,22 @@
    * @param {string} html
    * @param {string | null} base
    * @param {boolean} [keepPathRelative]
+   * @param {{allowImages?: boolean}} [options]
    * @returns {Node[]}
    */
-  function sanitizeHtml(html, base, keepPathRelative = false) {
+  function sanitizeHtml(html, base, keepPathRelative = false, options = {}) {
     const template = document.createElement("template");
     template.innerHTML = html;
     // Built in a document of their own: an image there loads nothing until the page
     // adopts it, after its caller has resolved or dropped its address.
     const scratch = document.implementation.createHTMLDocument("");
-    return sanitizeNodes(template.content.childNodes, scratch, base, keepPathRelative);
+    return sanitizeNodes(
+      template.content.childNodes,
+      scratch,
+      base,
+      keepPathRelative,
+      options.allowImages,
+    );
   }
 
   /**

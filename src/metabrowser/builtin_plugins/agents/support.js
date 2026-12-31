@@ -91,6 +91,55 @@ export function ensureLogStyles(doc = document) {
   return ensureSheet("agent-log.css", doc);
 }
 
+/** @param {Document} doc */
+export function ensureConversationStyles(doc) {
+  return ensureSheet("conversation.css", doc);
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {Record<string, string>} query @param {AbortSignal} signal */
+export async function readConversation(mb, query, signal) {
+  return /** @type {import("./conversation-state.js").ConversationPage} */ (
+    /** @type {unknown} */ (
+      await mb.perf.measureAsync("agents:conversationRead", () =>
+        mb.fetchPluginData("agents", "conversation", query, { signal }),
+      )
+    )
+  );
+}
+
+/** @param {Document} doc @param {string} label */
+export function conversationLoadingIndicator(doc, label) {
+  const node = doc.createElement("div");
+  node.className = "loading mb-delayed-loading";
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-label", label);
+  node.innerHTML = '<div class="spinner" aria-hidden="true"></div>';
+  return node;
+}
+
+/**
+ * Keep an inline status in its slot while the shared Files crawler atom reports work.
+ * Repeated progress updates retain its spinner and the loading quiet period.
+ * @param {HTMLElement} node
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} message
+ * @param {boolean} busy
+ */
+export function paintIndexStatus(node, mb, message, busy) {
+  node.classList.add("agents-index-status");
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-live", "polite");
+  node.classList.toggle("mb-delayed-loading", busy);
+  if (busy) {
+    mb.renderIndexProgress(node, message);
+    return;
+  }
+  node.classList.remove("index-progress");
+  if (node.textContent !== message || node.firstElementChild) {
+    node.textContent = message;
+  }
+}
+
 /**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).
@@ -112,12 +161,20 @@ export function ensureViewStyles(doc = document) {
  * @returns {boolean} True when the click was handled.
  */
 export function openSessionLink(mb, event, root) {
-  const target = /** @type {Element | null} */ (event.target);
-  const anchor = target?.closest?.("a[data-agents-open]");
-  if (!anchor || !root.contains(anchor)) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
     return false;
   }
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+  const target = /** @type {Element | null} */ (event.target);
+  let anchor = target?.closest?.("a[data-agents-open]");
+  // The table's title remains a real link. Plain clicks on the rest of its row
+  // use the same destination, while controls and selected text keep their behavior.
+  if (!anchor && !target?.closest?.("a, button, input, select, textarea")) {
+    const row = target?.closest?.("tr[data-session]");
+    if (row && root.ownerDocument.getSelection?.()?.type !== "Range") {
+      anchor = row.querySelector("a[data-agents-open]");
+    }
+  }
+  if (!anchor || !root.contains(anchor)) {
     return false;
   }
   const path = anchor.getAttribute("data-agents-open");
@@ -125,8 +182,14 @@ export function openSessionLink(mb, event, root) {
     return false;
   }
   event.preventDefault();
-  void mb.navigation.open({ path });
+  void mb.navigation.open({ path }, { viewId: "session" });
   return true;
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {string} path */
+export function sessionLinkAttributes(mb, path) {
+  const href = mb.escapeHtml(mb.navigation.href({ path }));
+  return `href="${href}" data-agents-open="${mb.escapeHtml(path)}"`;
 }
 
 /**
@@ -142,8 +205,7 @@ export function sessionLinkHtml(mb, title, path, className = "agents-session-lin
   if (!path) {
     return `<span class="${className} agents-no-file">${text}</span>`;
   }
-  const href = mb.escapeHtml(mb.navigation.href({ path }));
-  return `<a class="${className}" href="${href}" data-agents-open="${mb.escapeHtml(path)}">${text}</a>`;
+  return `<a class="${className}" ${sessionLinkAttributes(mb, path)}>${text}</a>`;
 }
 
 /**

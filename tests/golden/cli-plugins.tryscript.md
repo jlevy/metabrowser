@@ -29,7 +29,7 @@ The setup checks that end the report depend on the host, so they are elided here
 $ metab --plugins
 NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
 -------------  -------  ----------------------  -----------------------  -----  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,live
+agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,conversation,live,usage,turn-activity
 binary         builtin  -                       -                        1      chunk
 delimited      builtin  delimited               table                    2      -
 diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
@@ -39,6 +39,7 @@ fsqlite        builtin  sqlite-store            sqlite,table             3      
 github         builtin  -                       markdown,diff            3      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,guided-review,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,stack,stack-comparison,labels,labels-refresh,pull-files,pull-files-summary,pull-statuses,pull-files-refresh,pulls-prefetch,cache-clear,status,gh-requests
 html           builtin  html                    -                        2      -
 image          builtin  -                       -                        1      -
+log-tail       builtin  -                       -                        3      records
 markdown       builtin  markdown,mermaid        pdf                      4      -
 pdf            builtin  pdf                     -                        1      preview,preview-image
 softschema     builtin  -                       structured,table         1      collection
@@ -91,7 +92,10 @@ $ metab --plugins --json
         "sessions",
         "session",
         "records",
-        "live"
+        "conversation",
+        "live",
+        "usage",
+        "turn-activity"
       ],
       "disabled_data_hooks": []
     },
@@ -330,6 +334,28 @@ $ metab --plugins --json
       ],
       "view_count": 1,
       "data_hooks": [],
+      "disabled_data_hooks": []
+    },
+    {
+      "name": "log-tail",
+      "display_name": "Log Tail",
+      "version": "0.0.1",
+      "source": "builtin",
+      "static_root": "[BUILTIN]/log_tail",
+      "kinds": [],
+      "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
+      "views": [
+        "tail",
+        "tail",
+        "tail"
+      ],
+      "view_count": 3,
+      "data_hooks": [
+        "records"
+      ],
       "disabled_data_hooks": []
     },
     {
@@ -634,7 +660,10 @@ $ metab --plugin markdown --json
         "container_class": "content-body metabrowser-kpress-host md-body",
         "printable": true,
         "print_profile": "document",
-        "render_runtime": "kpress"
+        "render_runtime": "kpress",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "markdown",
@@ -645,7 +674,10 @@ $ metab --plugin markdown --json
         "container_class": "content-body metabrowser-source-host",
         "printable": true,
         "print_profile": "source",
-        "render_runtime": "client"
+        "render_runtime": "client",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -656,7 +688,10 @@ $ metab --plugin markdown --json
         "container_class": "content-body metabrowser-kpress-host md-body",
         "printable": false,
         "print_profile": "plain",
-        "render_runtime": "kpress"
+        "render_runtime": "kpress",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -667,7 +702,10 @@ $ metab --plugin markdown --json
         "container_class": "content-body metabrowser-source-host",
         "printable": true,
         "print_profile": "source",
-        "render_runtime": "client"
+        "render_runtime": "client",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       }
     ],
     "data_hooks": [],
@@ -722,7 +760,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab --doctor 2>/dev/null
 metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+metab --doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -757,7 +795,7 @@ $ metab --doctor >/dev/null
 $ metab --doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 18,
+  "plugin_count": 19,
   "problems": [],
   "open_in": {
     "value": "browser",

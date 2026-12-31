@@ -570,11 +570,19 @@ def test_a_row_above_the_reader_is_offered_and_the_focus_follows_its_row(
     paused = session[
         "live: sorted, scrolled two rows down, a row focused, and paused: changes counted, not read"
     ]
-    assert (paused["pill"], paused["requests"]) == ("Paused · 2 changes", [])
+    assert paused["requests"] == []
+    assert paused["pill"] == {
+        "label": "Live",
+        "pressed": "false",
+        "tooltip": "Paused · 2 changes. Press to resume live updates",
+    }
+    assert paused["announced"] == "Paused · 2 changes"
     resumed = session[
         "live: resumed: the row that sorts above the reader's place offered, the one below "
         "drawn, the focus kept"
     ]
+    assert resumed["pill"]["label"] == paused["pill"]["label"]
+    assert resumed["pill"]["pressed"] == "true"
     assert (resumed["offer"], resumed["scrollTop"]) == ("1 new row", 66)
     assert resumed["focus"] == paused["focus"]
     taken = session[
@@ -700,7 +708,14 @@ def test_a_record_read_again_unchanged_is_left_as_drawn_and_can_pause(
     assert again["record pane drawn again"] is False
     assert again["focus"] == "the record's Live control"
     paused = session["live: the record's Live control pressed: paused there, a change held back"]
-    assert (paused["requests"], paused["record pill"]) == ([], "Paused · 1 change")
+    assert again["record pill"]["pressed"] == "true"
+    assert paused["requests"] == []
+    assert paused["record pill"] == {
+        "label": again["record pill"]["label"],
+        "pressed": "false",
+        "tooltip": "Paused · 1 change. Press to resume live updates",
+    }
+    assert paused["record pill"]["label"] == "Live"
 
 
 def test_a_windowed_refresh_leaves_no_rows_above_the_window_as_last_read(

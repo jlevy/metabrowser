@@ -311,12 +311,13 @@ def _make_data_hook_handler(
             # itself async, so calling them inline would execute their full
             # (bounded, but real) parse/read work on the event loop —
             # Starlette's own sync-endpoint path offloads the same way.
-            if iscoroutinefunction(sidekick):
-                result: Response | Any = await sidekick(request)
-            else:
-                result = await run_in_threadpool(sidekick, request)
-                if isawaitable(result):
-                    result = await result
+            with server_timing.phase("plugin-data"):
+                if iscoroutinefunction(sidekick):
+                    result: Response | Any = await sidekick(request)
+                else:
+                    result = await run_in_threadpool(sidekick, request)
+                    if isawaitable(result):
+                        result = await result
         except Exception as exc:
             LOG.exception(
                 "metabrowser data-hook %s/%s raised %s",
@@ -335,7 +336,8 @@ def _make_data_hook_handler(
                 )
                 return _plugin_error_response(_response_detail(result))
             return result
-        return JSONResponse(result)
+        with server_timing.phase("encode"):
+            return JSONResponse(result)
 
     return handler
 

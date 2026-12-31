@@ -387,6 +387,11 @@ async function main() {
   assert(rebuilt(tree, pullRequest) === commentMode, "no setting changed the comment");
   assert(!blockedDocument.includes("referrerpolicy"), "a blocked image loaded in a document");
   assert(!blockedComment.includes("referrerpolicy"), "a blocked image loaded in a comment");
+  const fragment = serialize(
+    inert.sanitizeNodes(templateNodes(tree), pageDocument, null, false, false),
+  );
+  assert(!fragment.includes("<img"), "an inert Markdown fragment cannot fetch images");
+  assert(fragment.includes("mb-image-fallback"), "fragment images keep their source affordance");
   console.log(
     JSON.stringify(
       {

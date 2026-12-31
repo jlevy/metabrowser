@@ -370,6 +370,9 @@ def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     # height, and with it the grid (Columns, then the fit note, then the toolbar height).
     toolbar = measured["toolbar"]
     assert toolbar["pillLive"] is True, toolbar
+    assert toolbar["enabledState"] == "true" and toolbar["pausedState"] == "false", toolbar
+    assert toolbar["matchesSelected"] and toolbar["distinguishesPaused"], toolbar
+    assert toolbar["usesLightning"] and toolbar["stable"], toolbar
     assert toolbar["live"] == toolbar["waiting"] == toolbar["offered"] == toolbar["taken"], toolbar
     assert measured["exceptions"] == []
     assert measured["sqliteRefresh"] is True

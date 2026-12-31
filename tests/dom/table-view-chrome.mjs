@@ -374,6 +374,37 @@ async function main() {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       const pillLive = !pill.hidden;
+      const geometry = () => {
+        const rect = pill.getBoundingClientRect();
+        const css = getComputedStyle(pill);
+        return [rect.width, rect.height, css.borderTop, css.fontWeight, pill.textContent];
+      };
+      const palette = (button) => {
+        const css = getComputedStyle(button);
+        return [css.color, css.backgroundColor].join(" / ");
+      };
+      const sample = document.createElement("div");
+      sample.innerHTML = window.metabrowser.filterControls.groupHtml({
+        key: "sample", label: "Sample", select: "one", value: "a",
+        options: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+      });
+      document.body.append(sample);
+      const selected = sample.querySelector('[aria-checked="true"]');
+      const enabled = palette(pill);
+      const matchesSelected = selected !== null && enabled === palette(selected);
+      sample.remove();
+      const enabledGeometry = geometry();
+      const enabledState = pill.getAttribute("aria-pressed");
+      const glyph = pill.querySelector("svg path");
+      const usesLightning = glyph !== null && glyph.getAttribute("d") ===
+        window.metabrowser.filterControls.liveToggle(document, true).querySelector("svg path")?.getAttribute("d");
+      pill.click();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const pausedState = pill.getAttribute("aria-pressed");
+      const stable = JSON.stringify(enabledGeometry) === JSON.stringify(geometry());
+      const distinguishesPaused = enabled !== palette(pill);
+      pill.click();
+      await frame();
       const live = box();
       // The watch drops to waiting, as on a reconnect: the pill hides in its slot.
       pill.hidden = true;
@@ -389,7 +420,10 @@ async function main() {
       offer.hidden = true;
       await frame();
       const taken = box();
-      return { pillLive, live, waiting, offered, taken };
+      return {
+        pillLive, enabledState, pausedState, matchesSelected, usesLightning, stable,
+        distinguishesPaused, live, waiting, offered, taken,
+      };
     })()`);
     await shot("4-fit");
     // `cols` names one field a parameter, repeated (docs/plugin-sdk-reference.md, "Table Sources").
@@ -448,6 +482,35 @@ async function main() {
     measured.records.trees = await chrome.evaluate(
       `__t().qa(".table-record-json .structured-tree").map((tree) => tree.textContent.replace(/\\s+/g, " ").trim())`,
     );
+    const recordGeometry = `(() => {
+      const record = __t().q('.table-record');
+      const label = record.querySelector('dt').getBoundingClientRect();
+      const value = record.querySelector('dd').getBoundingClientRect();
+      return { width: record.clientWidth, sameLine: Math.abs(label.top - value.top) < 1,
+        stacked: Math.abs(label.left - value.left) < 1 && value.top >= label.bottom,
+        fits: record.scrollWidth <= record.clientWidth + 1 };
+    })()`;
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 1920,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await chrome.waitFor("innerWidth === 1920");
+    const wide = await chrome.evaluate(recordGeometry);
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 600,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await chrome.waitFor("innerWidth === 600");
+    const narrow = await chrome.evaluate(recordGeometry);
+    assert.ok(
+      wide.sameLine && wide.width > narrow.width && narrow.stacked && wide.fits && narrow.fits,
+      `record uses wide and stacked layouts: ${JSON.stringify({ wide, narrow })}`,
+    );
+    await chrome.send("Emulation.clearDeviceMetricsOverride");
     await shot("6-record");
     await chrome.send("Page.navigate", { url: `${base}/view/mapping.json` });
     await chrome.waitFor(
@@ -957,11 +1020,19 @@ async function main() {
       initialise(writer, "first WAL entry");
       await open("active.sqlite/events", 1);
       await waitForCell("first WAL entry");
+      const follow = '__t().q(".table-live-pill")';
+      await chrome.waitFor(
+        `!${follow}.hidden && ${follow}.getAttribute("aria-pressed") === "true"`,
+      );
+      await chrome.evaluate(`${follow}.click()`);
       const checkpoint = fs.readFileSync(livePath);
       const walBytes = fs.statSync(`${livePath}-wal`).size;
       writer.prepare("INSERT INTO events VALUES (?, ?)").run(2, "WAL-only update");
       assert.ok(fs.statSync(`${livePath}-wal`).size > walBytes);
       assert.deepEqual(fs.readFileSync(livePath), checkpoint);
+      await chrome.waitFor(`${follow}.dataset.tipText.includes(" change")`);
+      assert.equal(await chrome.evaluate(hasCell("WAL-only update")), false);
+      await chrome.evaluate(`${follow}.click()`);
       await waitForCell("WAL-only update");
     } finally {
       writer.close();

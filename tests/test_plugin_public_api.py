@@ -42,6 +42,11 @@ PLUGIN_API_EXPORTS = {
     "ContentStat",
     "ContentUnavailableError",
     "ContentWindow",
+    "FollowChangedError",
+    "FollowLine",
+    "FollowPage",
+    "FOLLOW_ANCHOR_BYTES",
+    "FOLLOW_PAGE_BYTES",
     "JsonlParseLimitError",
     "LogEvent",
     "LogParser",
@@ -51,8 +56,11 @@ PLUGIN_API_EXPORTS = {
     "detect_adapter",
     "extract_agent_charts_cached",
     "read_content_window",
+    "read_live_file",
     "register_log_adapter",
     "open_content",
+    "open_follow_file",
+    "open_source_file",
     "register_root_callback",
     "relativize_path",
     "require_source_capability",
@@ -122,6 +130,7 @@ PLUGIN_API_EXPORTS = {
     "positional_cursor",
     "real_cell",
     "stat_generation",
+    "stat_result_generation",
     "stored_cell",
     "text_cell",
     "PluginCacheUnavailableError",
@@ -188,6 +197,25 @@ def test_public_import_does_not_load_schema_dependencies() -> None:
         text=True,
     )
 
+    assert result.returncode == 0, result.stderr
+
+
+def test_public_import_leaves_the_posix_directory_reader_unloaded() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, sys\n"
+                "if hasattr(os, 'O_DIRECTORY'): del os.O_DIRECTORY\n"
+                "import metabrowser\n"
+                "assert 'metabrowser.filesystem_directory' not in sys.modules"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
     assert result.returncode == 0, result.stderr
 
 

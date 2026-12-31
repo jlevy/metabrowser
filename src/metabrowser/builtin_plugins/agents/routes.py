@@ -1,10 +1,8 @@
-"""The ``agents`` plugin's catalog routes: ``catalog``, ``sessions``, ``session``,
-``records``, and ``live``.
+"""Catalog, conversation, metering and liveness routes for the ``agents`` plugin.
 
-Each is a synchronous data-hook handler, so it runs in the server's threadpool, and none
-reads a transcript to answer except ``records``, which streams one session within its
-scan bound. Every other route answers from the catalog's snapshot (see :mod:`.catalog`)
-and starts a background pass when the last one is old.
+Each synchronous data hook runs in the server's threadpool. Catalog and liveness
+queries answer from the catalog's snapshot (see :mod:`.catalog`). Records, conversation
+and usage also read the requested source within their own bounds.
 
 Parameters name a folder (``folder``, a served-root-relative directory that is or holds a
 home) and, for one session, either ``agent`` with ``id`` or ``path``, the session's source
@@ -23,6 +21,8 @@ session that is not there.
 
 from __future__ import annotations
 
+import heapq
+import math
 import os
 import time
 from bisect import bisect_right
@@ -32,6 +32,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -45,7 +46,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
-from . import claude, codex
+from . import claude, codex, conversation, usage, usage_history, usage_sources
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
@@ -66,6 +67,9 @@ from .readers import clip
 PAGE_DEFAULT: Final = 100
 PAGE_MAX: Final = 500
 
+# The overview's recent roster stays short; every active session is shown separately.
+RECENT_ROWS: Final = 8
+
 # Events a `records` page returns by default, and the most it will.
 RECORDS_DEFAULT: Final = 200
 RECORDS_MAX: Final = 2000
@@ -74,8 +78,7 @@ RECORDS_MAX: Final = 2000
 # rarely stops here with `truncated` and a `next_cursor` to continue from.
 RECORDS_SCAN_MAX: Final = 100_000
 
-# The most live sessions and children one response lists.
-LIVE_MAX: Final = 200
+# The most children one response lists.
 CHILDREN_MAX: Final = 200
 
 # The most characters of a live session's name or project, which come from a pid file.
@@ -109,7 +112,7 @@ SORTS: Final = (
     "status",
     "model",
 )
-STATUSES: Final = ("running", "finished", "failed", "unknown")
+STATUSES: Final = ("running", "finished", "failed", "interrupted", "unknown")
 AGENTS: Final = ("claude", "codex")
 
 # Which measure families each engine computes. Only the built-in engine exists yet.
@@ -195,7 +198,10 @@ def _moment(request: Request, name: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        seconds = float(raw)
+        if not math.isfinite(seconds):
+            raise _bad(name, f"{name} must be finite")
+        return seconds
     except ValueError:
         pass
     parsed = parse_timestamp(raw)
@@ -303,6 +309,7 @@ def _scope(
     homes: list[Home] | None = None,
     folder: str | None = None,
     wait: bool = True,
+    summaries: bool = True,
 ) -> _Scope:
     if homes is None or folder is None:
         folder, homes = _resolve_homes(_text(request, "folder") or "")
@@ -320,7 +327,9 @@ def _scope(
     try:
         for home in homes:
             catalog = catalogs.catalog_for(home, generation)
-            if waiting:
+            if waiting and not summaries:
+                catalog.refresh(0)
+            elif waiting:
                 catalog.complete(max(0.0, deadline - time.monotonic()))
             else:
                 catalog.refresh(catalogs.FIRST_PASS_WAIT_SECONDS if wait else 0.0)
@@ -679,8 +688,10 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     """
 
     if any(snap.fast_at is None for snap in scope.snapshots):
+        # The plugin host treats 5xx as unexpected failures and discards the
+        # hook's typed body. Report the catalog's current state as a conflict.
         return _Refusal(
-            503,
+            409,
             "catalog_incomplete",
             "The session catalog is still being read; ask again",
             param,
@@ -689,11 +700,13 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     return _Refusal(404, "session_not_found", message, param)
 
 
-def _locate(request: Request) -> _Located:
+def _locate(request: Request, *, qualified: bool = False, direct_file: bool = False) -> _Located:
     """The session a request names, by ``path`` or by ``agent`` and ``id``."""
 
     path_param = _text(request, "path")
     if path_param is not None:
+        if qualified and any(name in request.query_params for name in ("agent", "id", "home")):
+            raise _bad("path", "name a session either by path or by agent, id, and home")
         try:
             target = resolve_path(path_param)
         except UnsupportedSourceCapabilityError:
@@ -705,7 +718,12 @@ def _locate(request: Request) -> _Located:
         home = home_of(target, served_root())
         if home is None:
             raise _Refusal(404, "no_agent_homes", "This file is not inside an agent home", "path")
-        scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
+        # A plain transcript can page its own records. An indexed-only rollout needs
+        # the catalog's segment and lineage metadata before the history store can answer.
+        direct_file = direct_file and target.suffix == ".jsonl"
+        scope = _scope(
+            request, homes=[home], folder=_relative(home.path) or "", wait=not direct_file
+        )
         stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
         for snap in scope.snapshots:
             for entry in snap.entries:
@@ -719,16 +737,56 @@ def _locate(request: Request) -> _Located:
         thread = codex.rollout_thread_id(target.name)
         for snap in scope.snapshots:
             for entry in snap.entries:
-                if snap.home.agent == "claude" and entry.summary.session_id == stem:
+                if (
+                    not direct_file
+                    and snap.home.agent == "claude"
+                    and entry.summary.session_id == stem
+                ):
                     return replace(_located(scope, snap, entry), source=target)
                 if snap.home.agent == "codex" and entry.summary.session_id == thread:
                     return replace(_located(scope, snap, entry), source=target)
+        # Conversation cursors for an addressed file name that exact source. A
+        # catalog can enrich it later without changing what those cursors read.
+        if direct_file:
+            if home.agent == "claude":
+                summary = claude.file_summary(home, target)
+            else:
+                state = codex.state_db(home)
+                if state is not None and _home_source(state, home) is None:
+                    state = None
+                summary = codex.file_summary(home, target, state)
+            if summary is not None:
+                entry = catalogs.CatalogEntry(
+                    replace(summary, title=_clipped(summary.title)), key=""
+                )
+                return replace(_located(scope, scope.snapshots[0], entry), source=target)
         raise _not_found(scope, "No session in the catalog has that file", "path")
     agent = _choice(request, "agent", AGENTS)
     identifier = _text(request, "id")
     if agent is None or identifier is None:
         raise _bad("id", "name a session with path, or with agent and id")
-    scope = _scope(request)
+    if qualified:
+        if "home" not in request.query_params:
+            raise _bad("home", "an agent and id require the served-relative home")
+        try:
+            target = resolve_directory(_text(request, "home") or "")
+        except UnsupportedSourceCapabilityError:
+            raise _Refusal(
+                400, "unsupported_source", "Agent sessions are read from a served folder", "home"
+            ) from None
+        home = (
+            next(
+                (item for item in homes_in(target) if item.path == target and item.agent == agent),
+                None,
+            )
+            if target
+            else None
+        )
+        if home is None:
+            raise _Refusal(404, "no_agent_homes", "No matching agent home", "home")
+        scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
+    else:
+        scope = _scope(request)
     for snap in scope.snapshots:
         if snap.home.agent != agent:
             continue
@@ -742,7 +800,7 @@ def _locate(request: Request) -> _Located:
 def session_handler(request: Request) -> dict[str, object]:
     """One session's summary, its parent and children, and its drift."""
 
-    found = _locate(request)
+    found = _locate(request, direct_file=True)
     session, scope = found.session, found.scope
     by_id = {s.session_id: (s, done) for s, _, done in scope.rows(found.snap)}
     children = [by_id[c] for c in session.child_ids if c in by_id]
@@ -832,13 +890,134 @@ def _open_stream(found: _Located) -> Iterator[Event]:
     )
 
 
+def _home_source(path: Path, home: Home) -> str | None:
+    if not path.is_absolute() or not path.is_relative_to(home.path):
+        return None
+    relative = _relative(path)
+    if not relative:
+        return None
+    target = resolve_path(relative)
+    return relative if target is not None and target == path and target.is_file() else None
+
+
+@_guarded
+def conversation_handler(request: Request) -> dict[str, object]:
+    """Recent, earlier, or appended conversation rows and their observed subagents."""
+    before, after = _text(request, "before"), _text(request, "after")
+    if before is not None and after is not None:
+        raise _bad("before", "use either before or after")
+    limit = _integer(request, "limit", conversation.DEFAULT_LIMIT, 1, conversation.MAX_LIMIT)
+    found = _locate(request, qualified=True, direct_file=True)
+    session, home, relative = found.session, found.home, found.relative
+    selected = _relative(found.source) if found.source else None
+    scope = conversation.cursor_scope(home, session, selected)
+    cursor = None
+    direction = "before" if before is not None else "after"
+    if (token := before or after) is not None:
+        try:
+            cursor = conversation.Cursor.decode(token, scope, direction)
+        except ValueError as exc:
+            raise _bad(direction, str(exc)) from exc
+
+    def allowed(path: Path) -> str | None:
+        return _home_source(path, home)
+
+    candidates = (
+        (found.source,) if found.source is not None else tuple(map(Path, session.source_paths))
+    )
+    paths = tuple(path for candidate in candidates if (path := allowed(candidate)) is not None)
+    page = conversation.read_page(home, session, paths, scope, cursor, limit, allowed)
+    known = {item.session_id: item for item, _, _ in found.scope.rows(found.snap)}
+    direct = frozenset(session.child_ids)
+    result_sources: dict[str, Path | None] = {}
+
+    def descriptor(identifier: str, recovered: Path | None = None) -> dict[str, object]:
+        summary = known.get(identifier)
+        mismatch = (
+            recovered is not None
+            and summary is not None
+            and str(recovered) not in summary.source_paths
+        )
+        if mismatch:
+            summary = None
+        sources = summary.source_paths if summary else (str(recovered),) if recovered else ()
+        return {
+            "agent": home.agent,
+            "session_id": identifier,
+            "home": relative,
+            "title": _clipped(summary.title) if summary else None,
+            "status": summary.status if summary else "unknown",
+            "last_activity": summary.last_activity if summary else None,
+            "source_paths": _source_files(sources),
+            "unavailable_reason": None if summary or recovered else "catalog_entry_unavailable",
+        }
+
+    def observed_child(identifier: str, spawn: bool) -> dict[str, object] | None:
+        if identifier == session.session_id:
+            return None
+        recovered = None
+        if identifier not in direct:
+            if home.agent == "claude" and found.source is not None:
+                # Several result blocks may share one record's agent ID. Authorize
+                # each ID only once within the bounded record page.
+                if identifier not in result_sources:
+                    candidate = claude.result_child_source(home, found.source, identifier)
+                    try:
+                        candidate = (
+                            candidate if candidate is not None and allowed(candidate) else None
+                        )
+                    except OSError:
+                        candidate = None
+                    result_sources[identifier] = candidate
+                recovered = result_sources[identifier]
+                if recovered is None:
+                    return None
+            else:
+                if home.agent != "codex" or not spawn or identifier in known:
+                    return None
+                try:
+                    if str(UUID(identifier)) != identifier:
+                        return None
+                except ValueError:
+                    return None
+        return {
+            **descriptor(identifier, recovered),
+            "relation_kind": "spawn"
+            if spawn
+            else "reference"
+            if home.agent == "codex"
+            else "result",
+            "relation_source": "result_record"
+            if recovered is not None
+            else "spawn_record"
+            if spawn
+            else "catalog_and_record",
+        }
+
+    return {
+        "session": _row(session, relative, found.summarized),
+        "source": page.source(),
+        "before": page.before,
+        "after": page.after,
+        "more": page.more,
+        "reset": page.reset,
+        "rows": conversation.project_rows(page, session, observed_child),
+        "family": {
+            "parent": descriptor(session.parent_id) if session.parent_id else None,
+            "children": [descriptor(identifier) for identifier in session.child_ids[:CHILDREN_MAX]],
+            "children_total": len(session.child_ids),
+        },
+    }
+
+
 @_guarded
 def live_handler(request: Request) -> dict[str, object]:
-    """Sessions something vouches for now, with what the catalog knows of each."""
+    """Active and recent rosters from one liveness and catalog snapshot."""
 
     scope = _scope(request, wait=False)
+    sessions = scope.sessions()
     known = {
-        (session.agent, session.session_id, rel): session for session, rel, _ in scope.sessions()
+        (session.agent, session.session_id, rel): (session, done) for session, rel, done in sessions
     }
     rows: list[dict[str, object]] = []
     ordered = sorted(
@@ -846,12 +1025,15 @@ def live_handler(request: Request) -> dict[str, object]:
     )
     for home, item in ordered:
         relative = scope.homes[(home.agent, str(home.path))]
-        session = known.get((item.agent, item.session_id, relative))
+        found = known.get((item.agent, item.session_id, relative))
+        session, done = found if found else (None, False)
         rows.append(
             {
                 "agent": item.agent,
                 "session_id": item.session_id,
                 "home": relative,
+                "group": _overview_group(session, done),
+                "origin": session.origin if session else None,
                 "source": item.source,
                 "status": item.status,
                 "project": _clipped(_project(item.cwd)),
@@ -864,9 +1046,137 @@ def live_handler(request: Request) -> dict[str, object]:
                 "updated_at": item.updated_at,
             }
         )
+    active = {(row["agent"], row["session_id"], row["home"]) for row in rows}
+    recent = [row for row in sessions if (row[0].agent, row[0].session_id, row[1]) not in active]
+    # Select the short roster from the existing snapshot, without sorting the full
+    # catalog or reading any additional source files on the live polling path.
+    newest = heapq.nsmallest(
+        RECENT_ROWS,
+        recent,
+        key=lambda row: (
+            -(row[0].last_activity if row[0].last_activity is not None else float("-inf")),
+            row[0].agent,
+            row[0].session_id,
+            row[1],
+        ),
+    )
     return {
         "folder": scope.folder,
         "now": scope.now,
         "total": len(rows),
-        "sessions": rows[:LIVE_MAX],
+        # The providers bound discovery independently. Return the same set we count.
+        "sessions": rows,
+        "recent": {
+            "total": len(recent),
+            "limit": RECENT_ROWS,
+            "sessions": [
+                {**_row(session, home, done), "group": _overview_group(session, done)}
+                for session, home, done in newest
+            ],
+        },
     }
+
+
+def _overview_group(session: SessionSummary | None, summarized: bool) -> str:
+    """Classify recorded origin, never a title or a stale running status.
+
+    Claude's discovery pass cannot distinguish a scheduled first prompt from a human
+    prompt. Keep that origin unknown until the summary pass reads it.
+    """
+    if session is None:
+        return "unknown"
+    if session.parent_id or session.origin in ("subagent", "review", "scheduled", "automation"):
+        return "automated"
+    if session.origin == "human" and (session.agent != "claude" or summarized):
+        return "human"
+    return "unknown"
+
+
+@_guarded
+def usage_handler(request: Request) -> dict[str, object]:
+    """Metered responses in a trailing time range across the selected homes."""
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    live_bucket = _choice(request, "bucket", tuple(usage.LIVE_BUCKETS))
+    if live_bucket is not None and period != "live":
+        raise _bad("bucket", "bucket applies to the live range")
+    deadline = time.monotonic() + catalogs.SYNC_TIMEOUT_SECONDS
+    scope = _scope(request, wait=False, summaries=period == "live")
+    covered: Counter[str] = Counter()
+    sources: set[str] = set()
+    facts: list[tuple[str, usage.Observation]] = []
+    for snap in scope.snapshots:
+        covered["pending_homes"] += int(snap.fast_at is None)
+        covered["empty_codex_catalogs"] += int(
+            snap.home.agent == "codex" and snap.fast_at is not None and not snap.entries
+        )
+        covered["limited_homes"] += int(
+            snap.home.agent == "codex" and snap.total >= codex.DISCOVER_LIMIT
+        )
+        covered["discovery_errors"] += int(snap.state == "error" or bool(snap.drift.read_errors))
+        if period != "live":
+            continue
+        running = {item.session_id for home, item in scope.live if home == snap.home}
+        entries = [entry.summary for entry in snap.entries]
+        if snap.fast_at is None and snap.home.agent == "codex":
+            # The startup meter can sample the newest sources while the full
+            # catalog is still discovering. Keep coverage partial until it publishes.
+            entries = codex.discover(
+                snap.home,
+                limit=usage_sources.FILES_PER_HOME,
+                since=scope.now - usage.LIVE_INTERVALS * max(usage.LIVE_BUCKETS.values()),
+                allowed=_home_source,
+            )
+        facts.extend(
+            usage_sources.sample_home(
+                snap.home,
+                entries,
+                running,
+                _home_source,
+                covered,
+                sources,
+            )
+        )
+    if period != "live":
+        result = usage_history.query(
+            served_root(),
+            scope.folder,
+            period,
+            scope.now,
+            _text(request, "now") is not None,
+            scope.snapshots,
+            {(home, item.session_id) for home, item in scope.live},
+            _home_source,
+            covered,
+            max(0, deadline - time.monotonic()) if _flag(request, "sync") else 0,
+        )
+        return {"folder": scope.folder, **result}
+    result = usage.reduce_usage(facts, period, scope.now, live_bucket=live_bucket)
+    return {
+        "folder": scope.folder,
+        **result,
+        "coverage": usage_sources.coverage_json(covered, sources),
+    }
+
+
+@_guarded
+def turn_activity_handler(request: Request) -> dict[str, object]:
+    """Peak distinct Codex sessions with a recorded turn underway, by clock interval."""
+    from . import turn_history
+
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    folder, homes = _resolve_homes(_text(request, "folder") or "")
+    requested = _moment(request, "now")
+    now = catalogs.CLOCK() if requested is None else requested
+    if not 0 <= now <= 253402300799:
+        raise _bad("now", "expected an epoch time between 1970 and 9999")
+    result = turn_history.query(
+        served_root(),
+        folder,
+        period,
+        now,
+        requested is not None,
+        homes,
+        _home_source,
+        turn_history.QUERY_SECONDS if _flag(request, "sync") else 0,
+    )
+    return {"folder": folder, **result}

@@ -149,3 +149,20 @@ def test_a_failed_pragma_is_a_read_error(tmp_path: Path) -> None:
     conn.close()
     assert drift.freeze().read_errors == {"db.t": 1}
     assert drift.truncated
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+def test_reader_rejects_a_linked_companion_before_opening_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    path = tmp_path / "db.sqlite"
+    path.touch()
+    path.with_name(path.name + suffix).symlink_to(tmp_path / "dummy")
+
+    def unexpected_open(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("SQLite was given a linked companion")
+
+    monkeypatch.setattr("sqlite3.connect", unexpected_open)
+    drift = DriftCollector()
+    assert readers.open_readonly(path, drift) is None
+    assert drift.freeze().read_errors == {"open.db.sqlite": 1}

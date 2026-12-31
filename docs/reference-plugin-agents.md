@@ -30,8 +30,10 @@ beside it. Any other folder keeps its Overview.
   Claude Code sessions qualify while their registered process is alive.
   Codex threads qualify when the desktop records a fresh active turn or when the thread
   was updated in the last two minutes.
-  **Latest sessions** shows the latest eight sessions by recorded activity and can
-  include sessions from the live list.
+  **Recent sessions** shows the newest sessions absent from Active sessions.
+  Both lists separate human-started work from subagents, reviews, and other automation.
+  Sessions with an unconfirmed origin appear under that label in the right column.
+  Section headings use the Files Overview disclosure controls and start expanded.
   On first load the plugin discovers sessions, then reads local records to fill in
   details such as turn counts and status.
   It reuses cached results when the source is unchanged.
@@ -47,20 +49,56 @@ beside it. Any other folder keeps its Overview.
   until you choose their origin.
 - **A session:** choose a title and its file opens on **Session**: a header with the
   agent, status, origin, project, models, times, size, and its parent and children (a
-  subagent’s file links to its parent, and the parent’s lists them), above its events.
-  Every event carries one of ten kinds, which keep the same color wherever they appear:
+  subagent’s file links to its parent, and the parent’s lists them).
+  Conversation is first, followed by Events.
+  Conversation shows prompts and replies with collapsible activity.
+  Assistant Markdown uses Metabrowser’s KPress formatting.
+  Use the braces on a row to inspect its recorded value in the shared structured Tree or
+  open its JSON source.
+  Events shows the full sequence, with one of ten kinds per event and consistent colors:
   prompt, text, thinking, tool call, tool result, metering, control, context, error, and
   unknown. A tool call also names its tool, in the color of its family: shell, read,
   edit, search, web, MCP, subagent, or other.
   Events a resumed session copied from the one it continues are marked as replayed.
+  A large recognized session keeps Session and Tail when the full-file preview reaches
+  its budget. Conversation and Events read bounded pages through the session’s own
+  routes.
 - **Compressed Codex rollouts:** the rollouts Codex has compressed with zstd open too.
-  Metabrowser reads no zstd, so the page reads the thread’s events from Codex’s own
-  history store, and the file has **Session** and **Log** views.
+  The **Session** and **Log** views read thread events from Codex’s history store.
+  Historical usage can also read bounded rollout records when Python provides Zstandard
+  decompression.
 
 The agent and the origin are shown as words, never as colors, so a page that mixes
 Claude Code and Codex reads like a page of one.
 A session file that is in no home, such as an exported transcript, opens on the same
 Session tab with the Log it always had.
+
+### Token Speedometer
+
+The Agents page counts completed requests when their responses are recorded.
+The live charts share one time axis.
+The gray completed-request bars sit above the model-colored token bars, with per-minute
+readings on the right.
+Input rises from its zero line and output falls from its own zero line, with a small
+break and narrower output bars.
+Each scale grows independently to fit new peaks and stays steady as activity slows.
+The bar interval chooser sets the duration of each bar and the length of the live
+window. The readings alongside the chart are per-minute averages over that window.
+The Live button beside the Model history range controls whether history and turn
+activity keep updating.
+The speedometer stays live.
+Models share their colors between the live chart, the transfer diagram, and model
+history. A named model appears by itself unless two providers report the same name.
+The completed-requests total uses a single color.
+The laptop and server diagram compares the two directions for the latest recorded
+completion. Circle areas are proportional to the counts within that response, with a
+minimum size for small positive values.
+The diagram’s tooltip gives the exact token counts.
+Input includes any reported reused input in the total.
+The detailed counts for reused input, stored input, and reasoning are shown when the log
+reports them. Model history uses [model colors](design-system.md#model-colors) to
+distinguish the series in the charts and legend.
+Use the history range chooser for older activity.
 
 Each of these is a route, so an agent reads the same data without a browser:
 
@@ -70,6 +108,8 @@ metab ~ --api '/api/plugin/agents/sessions?agent=claude&sort=size&limit=10' --fo
 metab ~ --api '/api/plugin/agents/session?path=.claude/projects/PROJECT/ID.jsonl' --format json
 metab ~ --api '/api/plugin/agents/records?path=.claude/projects/PROJECT/ID.jsonl&kind=error' --format json
 metab ~ --api '/api/plugin/agents/live' --format json
+metab ~ --api '/api/plugin/agents/usage?range=live&bucket=10s' --format json
+metab ~ --api '/api/plugin/agents/usage?range=15m' --format json
 ```
 
 Add `sync=1` to wait until every session is summarized, which the page does not.

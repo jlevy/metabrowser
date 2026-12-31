@@ -20,6 +20,20 @@ from metabrowser.directory_content import (
     DirectoryRef,
     resolve_content_directory,
 )
+from metabrowser.follow_file import (
+    ANCHOR_BYTES as FOLLOW_ANCHOR_BYTES,
+)
+from metabrowser.follow_file import (
+    PAGE_BYTES as FOLLOW_PAGE_BYTES,
+)
+from metabrowser.follow_file import (
+    FollowChangedError,
+    FollowLine,
+    FollowPage,
+    open_follow_file,
+    open_source_file,
+    read_live_file,
+)
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -118,6 +132,7 @@ from metabrowser.table_source import (
     positional_cursor,
     real_cell,
     stat_generation,
+    stat_result_generation,
     stored_cell,
     text_cell,
 )
@@ -308,6 +323,11 @@ __all__ = [
     "TableSourceAdapter",
     "TableSourceError",
     "UnsupportedSourceCapabilityError",
+    "FOLLOW_ANCHOR_BYTES",
+    "FOLLOW_PAGE_BYTES",
+    "FollowChangedError",
+    "FollowLine",
+    "FollowPage",
     "blob_cell",
     "bound_cache_worker",
     "coerce_filter_value",
@@ -322,6 +342,8 @@ __all__ = [
     "extract_agent_charts_cached",
     "integer_cell",
     "open_content",
+    "open_follow_file",
+    "open_source_file",
     "page_columns",
     "page_row_limit",
     "parse_position_key",
@@ -333,6 +355,7 @@ __all__ = [
     "lookup_agent_charts",
     "plugin_cache_directory",
     "read_content_window",
+    "read_live_file",
     "real_cell",
     "register_log_adapter",
     "registered_log_adapters",
@@ -349,6 +372,7 @@ __all__ = [
     "source_capabilities",
     "stat_content",
     "stat_generation",
+    "stat_result_generation",
     "stored_cell",
     "text_cell",
 ]

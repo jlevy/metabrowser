@@ -145,8 +145,9 @@ files changed: 4 added, 28 modified; 1,921 lines added, 160 deleted”, and not 
 letters and marks.
 
 The full subject uses `.page-heading` at `--page-title-font-size`, the PR title’s scale.
-Its summary starts at the pane’s content edge and uses `.page-reading-column` for the
-maximum reading width.
+Its summary starts at the pane’s content edge.
+The message uses `.page-reading-region` for the maximum text width, and the comparison
+uses the available pane.
 The full summary’s lines and the compact subject, author, age, and change line use
 `--body-font-size`. The ref badges are chips, at the chip’s [one size](#one-size).
 Among the row’s text the revision is the one deliberate exception: it is monospace, at

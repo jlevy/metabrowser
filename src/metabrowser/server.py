@@ -278,6 +278,7 @@ from metabrowser.source import (
     require_filesystem_hooks,
     require_filter_capabilities,
     require_source_capability,
+    resolve_content,
     resolve_session_identity,
     session_filesystem_root,
     unsupported_source_payload,
@@ -1739,7 +1740,8 @@ async def index(
     """
     # Every asset address on the page names the stamps taken here, in a thread for a live
     # tree, so this comes before the first one is written.
-    plugin_asset_config, kpress_prefix = await _shell_asset_config()
+    with server_timing.phase("shell-assets"):
+        plugin_asset_config, kpress_prefix = await _shell_asset_config()
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
@@ -2156,22 +2158,23 @@ async def index(
         )
         try:
             runtime = _inventory_runtime_for(request)
-            initial_read = await runtime.coordinator.read(
-                ReadRequest(
-                    queries=(
-                        *(
-                            DirectoryQuery(
-                                query_id=f"initial-tree-{index}",
-                                path=path,
-                                max_depth=1,
-                                max_rows=_INLINE_INITIAL_TREE_ROWS,
-                            )
-                            for index, path in enumerate(["", *ancestors])
-                        ),
-                        EntryQuery(query_id="initial-root", path=""),
+            with server_timing.phase("inline-tree"):
+                initial_read = await runtime.coordinator.read(
+                    ReadRequest(
+                        queries=(
+                            *(
+                                DirectoryQuery(
+                                    query_id=f"initial-tree-{index}",
+                                    path=path,
+                                    max_depth=1,
+                                    max_rows=_INLINE_INITIAL_TREE_ROWS,
+                                )
+                                for index, path in enumerate(["", *ancestors])
+                            ),
+                            EntryQuery(query_id="initial-root", path=""),
+                        )
                     )
                 )
-            )
             root_entry = initial_read.result.completed_projection("initial-root")
             if not isinstance(root_entry, EntryProjection):
                 raise TypeError("the initial-root read returned the wrong projection")
@@ -4180,8 +4183,22 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         return _file_unavailable_response(subpath, target)
 
     artifact = ArtifactPath(target)
-    file_mtime = _file_mtime(target)
     ext = artifact.logical_ext
+    root = session.subject.filesystem_root
+    native = native_inventory_path(subpath)
+    # The registered live reader opens the requested path without following aliases.
+    local_ext = (
+        ext
+        if os.name == "posix"
+        and root is not None
+        and native is not None
+        and target.is_relative_to(root)
+        and target.relative_to(root).as_posix() == native
+        and canonical_inventory_path(native) == subpath
+        and not artifact.is_compressed
+        else None
+    )
+    file_mtime = _file_mtime(target)
     logical_size: int | None
     try:
         disk_size = artifact.disk_size
@@ -4299,15 +4316,31 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     # in this branch the same as ``foo.jsonl``.
     if ext == ".jsonl":
         try:
+            from metabrowser.jsonl_view import JsonlParseLimitError, sniff_jsonl_file_adapter
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
             )
 
             with server_timing.phase("read"):
-                parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
-                adapter = parsed.get("summary", {}).get("adapter")
-                kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind)
+                try:
+                    parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
+                except JsonlParseLimitError:
+                    if local_ext is None:
+                        raise
+                    adapter = await asyncio.to_thread(sniff_jsonl_file_adapter, target)
+                    kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                    views = _views_for_kind(kind, local_ext=local_ext, metadata_only=True)
+                    if not views:
+                        raise
+                    parsed = {
+                        "events": [],
+                        "summary": {"adapter": adapter},
+                        "projection_limited": True,
+                    }
+                else:
+                    adapter = parsed.get("summary", {}).get("adapter")
+                    kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                    views = _views_for_kind(kind, local_ext=local_ext)
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -4339,7 +4372,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             {
                 "type": "image",
                 "kind": "image",
-                "views": _views_for_kind("image"),
+                "views": _views_for_kind("image", local_ext=local_ext),
                 "path": subpath,
                 "size": disk_size,
                 **_mtime_field(file_mtime),
@@ -4450,7 +4483,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             classified = _classify_with_plugins(target, ext, file_ctx=ctx)
             return (
                 classified,
-                _views_for_kind(classified, target=target),
+                _views_for_kind(classified, target=target, local_ext=local_ext),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -4495,7 +4528,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         {
             "type": "binary",
             "kind": binary_kind,
-            "views": _views_for_kind(binary_kind),
+            "views": _views_for_kind(binary_kind, local_ext=local_ext),
             "path": subpath,
             "size": disk_size,
             **_mtime_field(file_mtime),
@@ -4565,6 +4598,55 @@ def _frontmatter_detail(reason: str | None) -> dict[str, str]:
     return {} if reason is None else {"frontmatter_error_detail": reason}
 
 
+async def _kpress_fragment(request: Request, subpath: str, content: str, size: int) -> Response:
+    """Render supplied text with an existing source identity as its context."""
+    try:
+        source = await resolve_content(subpath)
+    except ContentReadError as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    if source is None:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    key = await asyncio.to_thread(text_identity, content)
+    try:
+        with server_timing.phase("render"):
+            rendered = await unless_disconnected(
+                request,
+                shared_worker().render_inert(
+                    InertRender(
+                        source_text=content,
+                        source_path=subpath,
+                        identity=key,
+                        kind="markdown",
+                        view="document",
+                        ext=".md",
+                        mtime_hash=key,
+                        size=size,
+                        include_toc="off",
+                    )
+                ),
+            )
+    except InertRenderRefused as refused:
+        return JSONResponse(
+            kpress_refusal_payload(refused, subpath),
+            status_code=refused.http_status,
+            headers={"cache-control": "no-cache"},
+        )
+    except kpress_adapter.KPressInvalidRequestError as exc:
+        return _kpress_render_refusal(str(exc))
+    except kpress_adapter.KPressRenderError as exc:
+        return JSONResponse(
+            {
+                "type": "kpress_render_error",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+                "detail": str(exc),
+            },
+            status_code=502,
+        )
+    if rendered is None:
+        return Response(status_code=CLIENT_CLOSED)
+    return JSONResponse(rendered, headers={"cache-control": "no-cache"})
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -4592,12 +4674,14 @@ async def api_kpress_render(request: Request) -> Response:
         view = body.get("view", "document")
         profile_value = body.get("profile")
         source_override = body.get("source_text")
+        fragment = body.get("fragment", False)
         # Same JSON-type contract as export: an absent or null profile means
         # the default, and a present one must be a string. `false` or `0` is a
         # malformed body, not a request for the default.
         if (
             not all(isinstance(value, str) for value in (subpath, view))
             or not isinstance(source_override, str)
+            or not isinstance(fragment, bool)
             or (profile_value is not None and not isinstance(profile_value, str))
         ):
             return _kpress_render_refusal("Invalid render body fields")
@@ -4616,6 +4700,10 @@ async def api_kpress_render(request: Request) -> Response:
                 },
                 status_code=413,
             )
+        if fragment:
+            if view != "document" or profile is not None:
+                return _kpress_render_refusal("Fragments use the document view without a profile")
+            return await _kpress_fragment(request, subpath, source_override, source_size)
     else:
         subpath = request.query_params.get("path", "")
         view = request.query_params.get("view", "document")
@@ -5483,7 +5571,14 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
             CompiledKindRule(rule=_kr, plugin_name=_plugin.name, discovery_index=_idx)
         )
     for _view in _plugin.manifest.view:
-        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(view_entry(_view))
+        _entry = view_entry(_view)
+        if _view.local_file:
+            _entry["local_file"] = True
+        if _view.local_file_exts is not None:
+            _entry["local_file_exts"] = frozenset(_view.local_file_exts)
+        if _view.accepts_metadata:
+            _entry["accepts_metadata"] = True
+        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(_entry)
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
 _FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
@@ -5740,6 +5835,8 @@ def _views_for_kind(
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
+    local_ext: str | None = None,
+    metadata_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -5769,8 +5866,33 @@ def _views_for_kind(
     entry passes neither, so its kind's offered views are never kept, and the first such
     answer logs a warning for the plugin's author. Reading *target* touches the disk, so
     a caller on the event loop that passes it runs this in a thread.
+
+    *local_ext* is the logical extension (possibly empty) of an uncompressed
+    local file opened through a direct path. Other file envelopes leave it absent.
+    *metadata_only* keeps only views that can mount without a decoded projection.
     """
-    merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
+    plugin_views = _PLUGIN_VIEWS_BY_KIND.get(kind, [])
+    if metadata_only or any(
+        view.get("local_file") or view.get("accepts_metadata") for view in plugin_views
+    ):
+        plugin_views = [
+            {
+                key: value
+                for key, value in view.items()
+                if key not in ("local_file", "local_file_exts", "accepts_metadata")
+            }
+            for view in plugin_views
+            if (not metadata_only or view.get("accepts_metadata"))
+            and (
+                not view.get("local_file")
+                or (
+                    local_ext is not None
+                    and ("local_file_exts" not in view or local_ext in view["local_file_exts"])
+                )
+            )
+        ]
+    builtin = [] if metadata_only else VIEW_REGISTRY.get(kind, [])
+    merged = merge_views(builtin, plugin_views)
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         out = _offered_folder_views(out, target)

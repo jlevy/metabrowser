@@ -94,6 +94,9 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Consistent view widths](specs/active/plan-2026-12-04-view-widths.md): an inventory of
+  registered views and shell surfaces, shared rules for reading measure and wide work
+  areas, and a migration and browser measurement plan.
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
@@ -131,8 +134,13 @@ Implementation, review, and measurement work currently tracked.
   a draft for one modeled object per file, folder, commit, and pull request, drawn in
   several view shapes; its key decisions are open
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
-  agent homes, sessions, logs, and charts shipped; later usage and latency views remain
-  planned.
+  agent homes, sessions, logs, and charts have merged.
+  The plan tracks the remaining cross-session timeline, tools, latency, errors, and
+  provider-specific views.
+- [Live agent usage and conversations](specs/active/plan-2026-12-03-live-agent-sessions.md):
+  the native Agents meter, historical charts, Conversation, and single-file Tail are in
+  a draft stack. Its delivery table links provider qualification, folder following, and
+  the remaining history work to their beads.
 - [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
   the icon and release pipeline, warm folder switching, host mode and the agent front
   door, and the app-managed runtime

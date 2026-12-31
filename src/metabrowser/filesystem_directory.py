@@ -67,6 +67,18 @@ class FilesystemDirectoryReader:
         finally:
             os.close(fd)
 
+    @contextmanager
+    def open_regular(self, parts: PathParts) -> Generator[int]:
+        """Open a regular file by descriptor under the captured root."""
+        with self.directory(parts[:-1]) as directory:
+            fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=directory)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("the selected path is not a regular file")
+                yield fd
+            finally:
+                os.close(fd)
+
     async def lookup(self, parts: PathParts) -> _DirectoryRecord | None:
         return await asyncio.to_thread(self._lookup, parts)
 
@@ -137,17 +149,12 @@ class _FilesystemDirectoryFile:
     @contextmanager
     def _open(self) -> Generator[int]:
         try:
-            with self.backend.directory(self.parts[:-1]) as directory:
-                fd = os.open(self.parts[-1], _FILE_FLAGS, dir_fd=directory)
-                try:
-                    status = os.fstat(fd)
-                    if not stat.S_ISREG(status.st_mode) or _stamp(status) != self.stamp:
-                        raise OSError("the listed file changed")
-                    yield fd
-                    if _stamp(os.fstat(fd)) != self.stamp:
-                        raise OSError("the listed file changed during the read")
-                finally:
-                    os.close(fd)
+            with self.backend.open_regular(self.parts) as fd:
+                if _stamp(os.fstat(fd)) != self.stamp:
+                    raise OSError("the listed file changed")
+                yield fd
+                if _stamp(os.fstat(fd)) != self.stamp:
+                    raise OSError("the listed file changed during the read")
         except OSError as exc:
             raise ContentUnavailableError(self.backend.identity(self.parts)) from exc
 

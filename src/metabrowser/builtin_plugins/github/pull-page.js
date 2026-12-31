@@ -4976,7 +4976,7 @@ export function pageHeaderParts() {
   const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);
   const list = h("div", { class: "github-pull-label-list" });
   return {
-    header: h("div", { class: "github-pull-header page-header page-reading-column" }),
+    header: h("div", { class: "github-pull-header page-header" }),
     opened: h("div", { class: "github-pull-opened page-header-line inline-text-row" }),
     meta: {
       row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),
@@ -6002,9 +6002,9 @@ export function mountPullPage(container, ctx, mb) {
     state: listedState(stackIdentity?.source ?? null, target)?.state ?? null,
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
-  // Follow the reading column at every width; Files changed keeps the full pane.
+  // Every presentation shares the work page's header and tab edges.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
-  const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
+  const tabColumn = h("div", { class: "github-pull-tabs" }, [tabBar]);
   container.replaceChildren(header, body, live);
 
   /** @type {PullModel | null} */
@@ -9813,7 +9813,11 @@ export function mountPullPage(container, ctx, mb) {
       guideReads.prefetch(guideAsks({ kind: "pull", number }), 1, model.recordRevision, moved);
     }
     // The description shows with the guide's first answer, as its overview.
-    const introduction = h("div", { hidden: "" }, []);
+    const introduction = h(
+      "div",
+      { class: "github-pull-guide-description-slot page-reading-region", hidden: "" },
+      [],
+    );
     const host = h(
       "section",
       { class: "github-pull-guided-review", "aria-label": "Guided Review" },
@@ -10032,9 +10036,7 @@ export function mountPullPage(container, ctx, mb) {
     askDocs(model);
     readGuideAhead(model);
     paintStacks(model);
-    // Conversation, Guided Review, and Checks use the reading column. Changes and Docs use the
-    // full pane.
-    body.classList.toggle("page-reading-column", model.pull === null || !diffTab(model.tab));
+    body.classList.toggle("github-pull-conversation", conversation);
     if (model.pull === null) {
       disposeDiff();
       paintSummaryWait(model);

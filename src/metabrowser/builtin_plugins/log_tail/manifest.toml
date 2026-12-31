@@ -1,0 +1,38 @@
+[plugin]
+name = "log-tail"
+display_name = "Log Tail"
+version = "0.0.1"
+sdk_version = "0.8"
+python_requires = ["starlette"]
+
+[[view]]
+kind = "text"
+id = "tail"
+label = "Tail"
+key = "l"
+local_file = true
+local_file_exts = [".log", ".out", ".err"]
+render_runtime = "client"
+
+[[view]]
+kind = "unknown-jsonl"
+id = "tail"
+label = "Tail"
+key = "l"
+local_file = true
+accepts_metadata = true
+render_runtime = "client"
+
+[[view]]
+kind = "agent-log"
+id = "tail"
+label = "Tail"
+key = "l"
+local_file = true
+accepts_metadata = true
+render_runtime = "client"
+
+[[data_hook]]
+route = "records"
+sidekick = "metabrowser.builtin_plugins.log_tail.routes:records"
+methods = ["GET"]

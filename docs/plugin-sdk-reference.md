@@ -249,12 +249,26 @@ render_runtime = "client"
 ```
 
 View order in the manifest is tab order.
+Use `content-body` in `container_class` when the shell should supply the outer pane
+gutter. Apply `.page-reading-region` to a prose block inside that host to size its text
+box at the user’s reading measure.
+For a block that always uses the app’s sans face, set
+`--reading-region-measure: var(--doc-sans-measure)` on that block.
+See [Page Layout](design-system.md#page-layout) for alignment and scroll ownership.
+
 At most one view per kind may set `default = true`. A plugin may register a view for a
 kind declared by another plugin, which is useful for composing generic renderers.
 `render_runtime` documents what renders the view; it is descriptive only, since the
 view’s registration still dispatches.
 A printable view declares a `print_profile`. The values each field accepts are its
-`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`.
+`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`. A file view may
+set `local_file = true` to require a directly readable, uncompressed filesystem file.
+The server omits the view on symbolic links, paths through linked directories, pinned
+Git blobs, and container entries.
+With this flag, `local_file_exts` can restrict the view to listed logical extensions
+without reading file content.
+A view that can mount from file metadata may set `accepts_metadata = true` to stay
+available when a decoded projection is unavailable.
 
 A view may set `offer = "module:function"`, a Python predicate that decides where the
 view is served; one that raises is logged and its view left out, and an operator
@@ -443,6 +457,21 @@ checks containment and supplies the correct identity.
 `directory.ancestor(depth)` opens an ancestor identified by its depth from the source
 root. Use `directory.relative_identity(relative_bytes)` to encode a known name for a
 source link without an extra lookup.
+For one actively written text file, `read_live_file(identity, after=cursor)` returns a
+bounded page of complete lines and a continuation cursor.
+Pass the page’s generation to `metabrowser.watchFile` and resume with the cursor on
+invalidation.
+A replacement or detected rewrite returns a new recent page with `reset`; a
+file that changes during the read raises `FollowChangedError` so a caller can retry.
+This helper reads uncompressed regular files on an attached filesystem.
+Synchronous data hooks whose format needs its own bounded positional reader can use
+`open_follow_file(identity)` as a context manager.
+It supplies a read-only descriptor using the same regular-file and path checks.
+Use `stat_result_generation(os.fstat(fd))` to identify a snapshot in a file watch.
+A plugin that decodes an archive can use `open_source_file(identity)` to open its
+on-disk bytes with the same descriptor and containment checks.
+The caller bounds its decompression work.
+
 Read regular files through `read_content_window`. If the selected source changes during
 the request, directory and derived file reads fail with `source_changed`.
 
@@ -831,6 +860,10 @@ Useful helpers include:
   `2h ago`, while its default compact style suits dense navigation, and its label is for
   words, such as an accessible name; `{now}` tells an age as of a time in epoch seconds
   rather than the clock’s;
+- `formatNumber(value)` for a localized fractional reading,
+  `formatNumber(value, "one-decimal")` to show exactly one fractional digit, and
+  `formatNumber(value, "compact")` for a short chart label.
+  Use `formatInteger` for exact counts, including the counts behind compact labels;
 - `ageLabel(epochSeconds, options)` and `ageLabelHtml(epochSeconds, options)` for an age
   a view shows, the host’s one age builder: a span of its label in its freshness class,
   which alone sets its color, weight, and numerals, after `options.className`, your own
@@ -888,6 +921,10 @@ Useful helpers include:
   groups in the order the app lists them for a reader, Documentation first, which a view
   that lists groups uses; compare a rollup’s `registry` identity before combining it
   with labels or colors from here;
+- `distributionColor(key)` for a frozen copy of the host palette’s `{light, dark}` CSS
+  colors for a distribution key, such as `family:go`. It returns `null` when the key or
+  host palette is absent.
+  Use this helper instead of reading shell settings;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
   exclusive choice among labelled values;
@@ -1065,6 +1102,14 @@ This is trusted host chrome, so never pass user-provided markup through it.
   navigation target, forwarding an optional abort signal.
 - `fetchKpressRender(ctx, view, options)` requests a KPress-rendered view, and
   `loadKpressAssets()` loads the KPress browser assets once.
+- `mountMarkdownFragment(element, {path, sourceText, signal})` renders bounded Markdown
+  in the context of a served source path.
+  It uses the inert document renderer for the supplied text, including when that path
+  names binary or oversized content.
+  It mounts KPress prose through the shared inert HTML allowlist and shows image links
+  without fetching images.
+  Abort when the fragment leaves the view and dispose the returned handle when removing
+  it.
 - `loadChangedFilesTree()` loads the shell’s tree of a change set’s files once, on
   demand: folders built from paths with their line counts rolled up, the visible rows,
   which folders are open, a change set’s header text, and `displayPath`. A diff’s Diff

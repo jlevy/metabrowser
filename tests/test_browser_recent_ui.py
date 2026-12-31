@@ -1052,6 +1052,7 @@ def test_startup_gives_the_tree_request_priority_over_preview_plugins() -> None:
     handler_start = js.rindex('addEventListener("DOMContentLoaded", async () =>')
     handler_block = js[handler_start : handler_start + 3000]
 
-    assert handler_block.index("await loadTree();") < handler_block.index(
-        "navigationController.start()"
-    )
+    tree_started = handler_block.index("loadTree();")
+    preview_started = handler_block.index("navigationController.start()")
+    tree_joined = handler_block.index("await treeReady;")
+    assert tree_started < preview_started < tree_joined

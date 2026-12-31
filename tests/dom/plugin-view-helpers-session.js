@@ -13,6 +13,7 @@
 // when it chooses, so the steps show what is requested together, what waits for what,
 // and what the page is left with when the bundle cannot be fetched.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -275,6 +276,14 @@ async function withoutACompositor() {
   page.answer();
   await turn();
   const loaded = { loading: loading.settled, pluginCode: [...page.fixtureLog] };
+
+  const { formatNumber } = page.sandbox.metabrowser;
+  const localized = new Intl.NumberFormat();
+  const decimal = localized.formatToParts(1.5).find((part) => part.type === "decimal").value;
+  assert.deepEqual(
+    [25, 25.5, 25.55].map((rate) => formatNumber(rate, "one-decimal")),
+    [0, 5, 6].map((digit) => [localized.format(25), localized.format(digit)].join(decimal)),
+  );
 
   const view = page.sandbox.metabrowser.getRegisteredView("fixture-kind", "fixture");
   if (!view) {

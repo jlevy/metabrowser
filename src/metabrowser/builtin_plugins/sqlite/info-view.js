@@ -43,7 +43,7 @@ export function drawInfo(root, model) {
     box.dataset.severity = notice.severity;
     box.setAttribute("role", notice.severity === "error" ? "alert" : "status");
     box.append(element("strong", "sqlite-info-notice-title", notice.title));
-    box.append(element("span", "sqlite-info-notice-text", notice.text));
+    box.append(element("span", "sqlite-info-notice-text page-reading-region", notice.text));
     root.append(box);
   }
   for (const section of model.sections) {

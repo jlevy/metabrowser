@@ -11,10 +11,17 @@
 export const PAGE_SIZE = 50;
 
 /** The origins, in the route's order. `review` is what Codex's automatic reviews are. */
-export const ORIGINS = Object.freeze(["human", "scheduled", "subagent", "review", "automation"]);
+export const ORIGINS = Object.freeze([
+  "human",
+  "scheduled",
+  "subagent",
+  "review",
+  "automation",
+  "unknown",
+]);
 
 /** The statuses a session can have, in the route's order. */
-export const STATUSES = Object.freeze(["running", "finished", "failed", "unknown"]);
+export const STATUSES = Object.freeze(["running", "finished", "failed", "interrupted", "unknown"]);
 
 /** Automatic reviews are most Codex threads, so the list starts without them. */
 export const DEFAULT_HIDDEN_ORIGINS = Object.freeze(["review"]);
@@ -47,7 +54,6 @@ export const WINDOWS = Object.freeze({
 
 /**
  * @typedef {object} ListState
- * @property {string | null} agent
  * @property {ReadonlyArray<string>} origins The origins shown; empty means every origin.
  * @property {ReadonlyArray<string>} statuses
  * @property {string | null} project
@@ -61,7 +67,6 @@ export const WINDOWS = Object.freeze({
 /** @returns {ListState} */
 export function initialState() {
   return {
-    agent: null,
     origins: ORIGINS.filter((origin) => !DEFAULT_HIDDEN_ORIGINS.includes(origin)),
     statuses: [],
     project: null,
@@ -78,7 +83,7 @@ export function initialState() {
  * the new filter may not have.
  *
  * @param {ListState} state
- * @param {Partial<Pick<ListState, "agent" | "origins" | "statuses" | "project" | "model" | "window">>} change
+ * @param {Partial<Pick<ListState, "origins" | "statuses" | "project" | "model" | "window">>} change
  * @returns {ListState}
  */
 export function withFilter(state, change) {
@@ -167,9 +172,6 @@ export function queryOf(state, folder, now) {
   const query = { folder, sort: state.sort, order: state.order, limit: PAGE_SIZE };
   if (state.offset > 0) {
     query.offset = state.offset;
-  }
-  if (state.agent) {
-    query.agent = state.agent;
   }
   if (state.origins.length > 0 && state.origins.length < ORIGINS.length) {
     query.origin = state.origins.join(",");

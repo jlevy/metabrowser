@@ -473,7 +473,7 @@
     const compact = options.compact === true;
     const summaryClass = compact
       ? "git-commit-summary git-commit-summary-compact"
-      : "git-commit-summary page-reading-column";
+      : "git-commit-summary";
     const subjectTag = compact ? "div" : "h1";
     const subjectClass = compact ? "git-commit-subject" : "git-commit-subject page-heading";
     let html = `<section class="${summaryClass}" aria-label="Commit summary">`;
@@ -551,7 +551,7 @@
       // The message as written, until its Markdown replaces it (`placeCommitBody`): a
       // description's place on a pull request's page, in its type and face.
       html +=
-        '<div class="git-commit-body page-card chrome-prose">' +
+        '<div class="git-commit-body page-card chrome-prose page-reading-region">' +
         `<div class="git-commit-body-plain">${escapeHtml(detail.body)}</div></div>`;
     }
     html += "</section>";

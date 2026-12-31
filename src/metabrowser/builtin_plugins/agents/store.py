@@ -9,6 +9,8 @@ is what the summary was computed from, so a stale file is never wrong, only unus
 - every source file's home-relative path, size, and modification time in nanoseconds;
 - the fast pass's last-activity time (a Codex summary also reads database rows that no
   source file's ``stat`` shows);
+- the fast pass's parent and child IDs (Claude sidecars and child directories can
+  change without touching the session's transcript);
 - each measure family's schema version.
 
 A file that is absent, unreadable, too large, malformed, or of another format is a miss,
@@ -55,7 +57,7 @@ _PRIVATE_DIRECTORY: Final = 0o700
 # A temporary file older than this is a crashed write's leftover, safe to remove.
 _TEMPORARY_MIN_AGE_SECONDS: Final = 60.0
 
-_STATUSES: Final = ("running", "finished", "failed", "unknown")
+_STATUSES: Final = ("running", "finished", "failed", "interrupted", "unknown")
 
 
 def session_key(summary: SessionSummary, home: Path) -> str:
@@ -75,7 +77,15 @@ def session_key(summary: SessionSummary, home: Path) -> str:
         except OSError:
             files.append([_home_relative(path, home), None, None])
     blob = json.dumps(
-        [summary.agent, summary.session_id, files, summary.last_activity, sorted(families.items())],
+        [
+            summary.agent,
+            summary.session_id,
+            files,
+            summary.last_activity,
+            summary.parent_id,
+            summary.child_ids,
+            sorted(families.items()),
+        ],
         separators=(",", ":"),
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:32]

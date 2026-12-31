@@ -687,7 +687,7 @@ $ node tests/dom/key-reveal-session.js
       "did": ["went home"]
     },
     {
-      "step": "an agent log has Log, Charts, and Raw JSON",
+      "step": "an agent log has Log, Charts, Raw JSON, and Tail",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -700,6 +700,7 @@ $ node tests/dom/key-reveal-session.js
         ["V","view-tabs.v","Log tab"],
         ["C","view-tabs.c","Charts tab"],
         ["S","view-tabs.s","Raw JSON tab"],
+        ["L","view-tabs.l","Tail tab"],
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
