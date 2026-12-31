@@ -30,8 +30,13 @@
   // that appears, read from the stylesheet when a slide starts: a duration, then an easing.
   const MOTION_TOKEN = "--motion-reveal";
   const COLLAPSED_ATTRIBUTE = "data-nav-collapsed";
-  // The centered column's offset, a registered length, so it reads back in pixels.
+  // The centered column's offset and the main frame's responsive gutter, both registered
+  // lengths, so they read back in pixels. On Show, `--content-padding-x-shown` computes
+  // the exact gutter the pane will settle to once the nav returns to layout.
   const INSET_TOKEN = "--reading-inset";
+  const GUTTER_TOKEN = "--content-padding-x";
+  const SHOWN_GUTTER_TOKEN = "--content-padding-x-shown";
+  const RESTORE_WIDTH_TOKEN = "--nav-pane-restore-width";
   // An inset that changed less than half a pixel is the same place (layout rounds to a 64th).
   const MOVE_TOLERANCE_PX = 0.5;
   // What the column's centering moves: the boxes that start at the header's rows', the tab
@@ -135,10 +140,17 @@
     function applyLayout() {
       container.toggleAttribute(COLLAPSED_ATTRIBUTE, collapsed);
       pane.toggleAttribute("inert", collapsed);
+      if (!collapsed) {
+        const preview = frame.querySelector(".preview-pane") ?? frame.firstElementChild;
+        if (preview instanceof HTMLElement && typeof preview.style?.removeProperty === "function") {
+          preview.style.removeProperty(RESTORE_WIDTH_TOKEN);
+        }
+      }
     }
 
     /**
-     * Each box the centering moves in the frame, with the inset its layout has and the
+     * Each box the centering or responsive gutter moves in the frame, with the total
+     * start inset its layout has (`--content-padding-x` + `--reading-inset`) and the
      * inset it is drawn at, a glide in progress included, so a toggle that turns one back
      * picks it up where it is.
      *
@@ -152,10 +164,29 @@
       }
       for (const box of frame.querySelectorAll(GLIDING_CONTENT)) {
         const style = view.getComputedStyle(box);
-        const laid = Number.parseFloat(style.getPropertyValue(INSET_TOKEN)) || 0;
+        const laid =
+          (Number.parseFloat(style.getPropertyValue(GUTTER_TOKEN)) || 0) +
+          (Number.parseFloat(style.getPropertyValue(INSET_TOKEN)) || 0);
         insets.set(box, { laid, drawn: laid + translationX(style.transform || "none") });
       }
       return insets;
+    }
+
+    /**
+     * The main pane's responsive `--content-padding-x` once the nav pane returns to the
+     * layout, resolved by CSS from `--nav-pane-restore-width` without duplicating the ramp.
+     */
+    function shownGutter() {
+      const preview = frame.querySelector(".preview-pane") ?? frame.firstElementChild;
+      if (!preview || typeof view.getComputedStyle !== "function") {
+        return 0;
+      }
+      if (preview instanceof HTMLElement && typeof preview.style?.setProperty === "function") {
+        preview.style.setProperty(RESTORE_WIDTH_TOKEN, `${pane.offsetWidth}px`);
+      }
+      return (
+        Number.parseFloat(view.getComputedStyle(preview).getPropertyValue(SHOWN_GUTTER_TOKEN)) || 0
+      );
     }
 
     /** Stop the content's glides, each at its end, where layout already has it. */
@@ -190,18 +221,20 @@
     }
 
     /**
-     * Glide each content box from the inset it was drawn at (`before`) to the one it ends
-     * at, `0` for a show, which ends with the pane back in the layout; the layout's inset
-     * now is where a transform of 0 draws it. A show's glide holds its end until the slide
-     * settles, which ends the glides as it applies the layout.
+     * Glide each content box from the total inset it was drawn at (`before`) to the one it
+     * ends at: `now.laid` for a hide (layout already applied) or `shownGutter()` for a
+     * show (which ends with the pane back in the layout and `--reading-inset: 0`). A show's
+     * glide holds its end until the slide settles, which ends the glides as it applies the
+     * layout.
      *
      * @param {Map<Element, { laid: number, drawn: number }>} before
      * @param {{ duration: number, easing: string }} timing
      */
     function glideContent(before, timing) {
+      const target = collapsed ? 0 : shownGutter();
       for (const [box, now] of contentInsets()) {
         const from = (before.get(box)?.drawn ?? now.laid) - now.laid;
-        const to = (collapsed ? now.laid : 0) - now.laid;
+        const to = (collapsed ? now.laid : target) - now.laid;
         if (
           (Math.abs(from) < MOVE_TOLERANCE_PX && Math.abs(to) < MOVE_TOLERANCE_PX) ||
           typeof box.animate !== "function"

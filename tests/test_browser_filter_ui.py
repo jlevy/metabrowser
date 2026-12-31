@@ -1429,15 +1429,16 @@ def test_the_navigation_column_shares_one_left_inset() -> None:
     nav_tab_block = css[nav_tab_start : css.index("}", nav_tab_start)]
     assert "calc(var(--pane-header-padding-x) - var(--tab-padding-x))" in nav_tab_block
 
-    # Tree row: 10px padding + 2px selection bar = the same 12px at the top
-    # level, plus one --tree-indent per level of nesting. The depth is in the
-    # padding, never in the box, so the row still spans the whole panel.
+    # Tree row: (column inset - 2px) padding + 2px selection bar = the shared
+    # --pane-header-padding-x at every pane width, plus one --tree-indent per level
+    # of nesting. The depth is in the padding, never in the box, so the row still
+    # spans the whole panel.
     row_start = css.index(".tree-item {")
     row_block = css[row_start : css.index("}", row_start)]
     row_norm = " ".join(row_block.split())
     assert (
-        "padding: 2px var(--pane-header-padding-x) 2px calc(10px + (var(--tree-depth, 1) - 1)"
-        in row_norm
+        "padding: 2px var(--pane-header-padding-x) 2px"
+        " calc(var(--pane-header-padding-x) - 2px + (var(--tree-depth, 1) - 1)" in row_norm
     )
     assert (
         "margin-left"
