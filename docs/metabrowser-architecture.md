@@ -1,7 +1,8 @@
 # Metabrowser Technical Architecture
 
 **Status:** This overview describes the implemented system.
-The [roadmap](../TODO.md) tracks work in progress.
+Active plans and records live under [project records](project/README.md#project-records)
+and in `tbd` beads.
 
 Metabrowser serves a folder or a Git revision through a Python process.
 A browser tab and a native macOS window read the same routes and load the same views.

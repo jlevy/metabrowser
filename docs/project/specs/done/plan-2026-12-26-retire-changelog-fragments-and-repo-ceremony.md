@@ -4,9 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 implemented; Phase 2 planned (epic `mb-solg`; Phase 1: `mb-rxm8`,
-`mb-0vkr`, `mb-ovf7`; Phase 2: `mb-hiuu`, `mb-i0rj`, plus existing `mb-dbue`, `mb-p6wg`,
-and `mb-u1df`). All three Open Questions were settled on 2026-12-26 as recommended.
+**Status:** Implemented across a two-layer pull request stack (epic `mb-solg`; Phase 1:
+`mb-rxm8`, `mb-0vkr`, `mb-ovf7`; Phase 2: `mb-hiuu`, `mb-i0rj`, `mb-dbue`, `mb-p6wg`;
+`mb-u1df` stays open for its remaining `branch_on_origin` SDK cleanup).
+All three Open Questions were settled on 2026-12-26 as recommended.
 
 ## Overview
 
@@ -249,9 +250,10 @@ Apply three rules consistently across both phases:
   tokens, private paths, private issue prefixes, dangling legacy doc names, stale
   implementation markers, double-encoded UTF-8), and move or consolidate the
   `common-doc-guidelines.md` footer check into one single-sourced test in
-  `tests/test_docs_discipline.py` over `_authored_markdown(repo)` (deleting
-  `find_documentation_findings()`, its duplicate exemption sets in `public_hygiene.py`,
-  and the redundant architecture-only footer test).
+  `tests/test_docs_discipline.py` over `_durable_footer_docs(repo)` (executed inside
+  `devtools/lint.py::_repo_check_commands()` so `docs-only` CI runs enforce it too),
+  deleting `find_documentation_findings()`, its duplicate exemption sets in
+  `public_hygiene.py`, and the redundant architecture-only footer test.
 
 #### 4. Slim Project Indexing and Spec Hygiene
 
@@ -347,33 +349,32 @@ PR boundary: one standalone pull request covering `mb-rxm8`, `mb-0vkr`, and `mb-
 
 ### Phase 2: Clean Up Adjacent Repository Ceremony
 
-PR boundary: one standalone pull request covering `mb-hiuu`, `mb-i0rj`, `mb-dbue`,
-`mb-p6wg`, and `mb-u1df`.
+PR boundary: one standalone pull request covering `mb-hiuu`, `mb-i0rj`, `mb-dbue`, and
+`mb-p6wg` (`mb-u1df` stays open for its remaining `branch_on_origin` SDK cleanup).
 
-- [ ] (`mb-hiuu`) Single-source `make lint` and `make lint-check` repo checks inside
+- [x] (`mb-hiuu`) Single-source `make lint` and `make lint-check` repo checks inside
   `devtools/lint.py` so `Makefile` has one check list and both targets run identical
   checks.
-- [ ] (`mb-hiuu`) Consolidate the `common-doc-guidelines.md` footer check into one test
+- [x] (`mb-hiuu`) Consolidate the `common-doc-guidelines.md` footer check into one test
   in `tests/test_docs_discipline.py` and remove `find_documentation_findings()` from
   `devtools/public_hygiene.py` (updating `tests/test_public_hygiene.py`).
-- [ ] (`mb-i0rj`) Retire `TODO.md`, slim `docs/project/README.md` to durable
+- [x] (`mb-i0rj`) Retire `TODO.md`, slim `docs/project/README.md` to durable
   architecture, format, and QA-checklist docs plus directory pointers, narrow the
   project-index reachability test in `tests/test_docs_discipline.py` to
   architecture/format docs, and move superseded/shipped specs
   (`plan-2026-11-16-fast-ci.md`,
   `plan-2026-12-01-readme-demo-video-release-artifact.md`) out of `specs/active/`.
-- [ ] (`mb-dbue`) Unfork redundant shortcuts in `docs/tbd/shortcuts/` via
+- [x] (`mb-dbue`) Unfork redundant shortcuts in `docs/tbd/shortcuts/` via
   `tbd docs unfork`, keeping any genuinely needed Metabrowser-specific PR-sizing
   sentence in `docs/dev-workflow.md#pull-requests`.
-- [ ] (`mb-p6wg`, `mb-u1df`) Demote `startup_script_transfer_kb` (`220 KB`) to an
-  informational trend in `devtools/check_startup_scripts.py` and
-  `performance-budgets.toml` while preserving the eager-tier isolation and script-count
-  gates.
-- [ ] (`mb-i0rj`) Fix stale flat-CLI flag references in `AGENTS.md` and
+- [x] (`mb-p6wg`) Demote `startup_script_transfer_kb` (`220 KB`) to an informational
+  trend in `devtools/check_startup_scripts.py` and `performance-budgets.toml` while
+  preserving the eager-tier isolation and script-count gates.
+- [x] (`mb-i0rj`) Fix stale flat-CLI flag references in `AGENTS.md` and
   `docs/project/architecture/arch-views-models-routes.md`, remove the duplicate `sqlite`
   row, and point plugin-hook enumeration to `arch-parity-registry.md` (simplifying
   `tests/test_views_models_routes.py`).
-- [ ] Run `make format` and `make verify`.
+- [x] Run `make format` and `make verify`.
 
 ## Testing Strategy
 
@@ -438,7 +439,7 @@ All three open questions were settled on 2026-12-26:
 - [The macOS App’s Contract with metab](../../architecture/arch-app-contract.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
-- [Fast Two-Minute CI and Release Engineering Overhaul](../done/plan-2026-12-23-fast-ci-and-release-engineering.md)
+- [Fast Two-Minute CI and Release Engineering Overhaul](plan-2026-12-23-fast-ci-and-release-engineering.md)
 - Related beads: `mb-a4fa` (original `changelog.d/` introduction), `mb-dbue` (stale
   local `tbd` shortcut forks), `mb-p6wg` and `mb-u1df` (startup-script byte gate).
 

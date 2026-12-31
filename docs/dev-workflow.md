@@ -106,11 +106,12 @@ The quality, test, audit, and build targets depend on a file-backed environment 
 Python or npm lockfile changes or `node_modules` is absent, and Make keeps the stages
 ordered under parallel jobs.
 Run `make install` to force a fresh install unconditionally.
-`make lint` applies the ordinary auto-fixes and then runs the repository’s own checks
-(public hygiene, file-type colors, tooltips, supply chain, CI workflow coverage,
-artifact contracts, parity, the macOS app’s contract, and goldens); `make lint-check`
-runs the same checks without changing files, plus the startup-script budget and a
-Flowmark check.
+`make lint` applies auto-fixes, runs the shared concurrent repository invariant suite
+(`devtools.lint --repo-checks`: parity, doc discipline, public hygiene, startup-script
+checks, plugin deps, tooltips, goldens, artifact contracts, icon catalog, macOS app
+contract, file-type colors, CI workflow coverage, and supply chain), and formats
+Markdown with Flowmark; `make lint-check` runs the exact same checks read-only with a
+Flowmark `--check`.
 
 ### Keeping an Active Preview Current
 
@@ -266,7 +267,7 @@ Set the same preparation for both builds in a code comparison.
 Use `--cache-seed DIR` for cases that need previously fetched data, such as a cached PR
 record. Each server gets its own copy of that cache before its startup clock starts.
 Use a snapshot from an isolated preparation run and keep it fixed across the series.
-CLI `--api` golden transcripts provide the semantic contract.
+CLI `metab api` golden transcripts provide the semantic contract.
 Their timings do not include this HTTP path.
 Use the browser transition scenario for paint and visual continuity.
 
@@ -812,8 +813,7 @@ Three conventions apply to every document:
 - **Describe the present.** Write what is, not what it replaced; Git holds the history.
   Planned work is labeled as planned and links its plan.
 - **No tracker IDs in user guides.** Bead IDs and branch names change state without the
-  document changing, so they belong in specs, records, `TODO.md`, and architecture
-  status lines.
+  document changing, so they belong in specs, records, and architecture status lines.
 
 ### Agent Skills
 
@@ -849,7 +849,8 @@ Name the file for the reader’s job.
 [Metabrowser System Design](metabrowser-system-design.md) owns product-wide rationale.
 [Metabrowser Technical Architecture](metabrowser-architecture.md) owns the
 implementation map. Dated plans use `plan-YYYY-MM-DD-*.md`; the
-[project index](project/README.md) lists plans, research, and reviews.
+[project index](project/README.md) indexes architecture documents, current QA
+checklists, and the directories for plans, research, and reviews.
 
 Released agent skills link to [`installation.md`](installation.md),
 [`command-line.md`](command-line.md),
@@ -879,8 +880,10 @@ Architecture documents are reference material, so their layout is a convention, 
 ### Public Hygiene
 
 `devtools/public_hygiene.py` rejects references to private trees, personal absolute
-paths, and other non-public residue, and checks the footer; `make lint-check` runs it on
-every change. Run it directly only when changing repository visibility:
+paths, and other non-public residue; `make lint-check` runs it on every change, while
+`tests/test_docs_discipline.py` enforces the shared `common-doc-guidelines.md` footer on
+durable guides and architecture documents.
+Run public hygiene directly when changing repository visibility:
 
 ```shell
 uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
@@ -990,10 +993,12 @@ Experiment and campaign files follow the
 ## Pull Requests
 
 [Git](../AGENTS.md#git) in `AGENTS.md` lists the handoff steps and the rule against
-stopping on red CI. Start from current `main` on a focused branch, add the failing test
-before a regression fix where practical, keep implementation, documentation, and
-public-hygiene changes together when they describe one contract, and review the wheel
-contents as well as the diff for unintended files or private residue.
+stopping on red CI. Start from current `main` on a focused branch, size each pull
+request as a complete review unit (use formal `gh stack` stacks only when dependent
+layers each have their own acceptance boundary), add the failing test before a
+regression fix where practical, keep implementation, documentation, and public-hygiene
+changes together when they describe one contract, and review the wheel contents as well
+as the diff for unintended files or private residue.
 
 **Recovering failing, cancelled, or conflicting CI.** When a pull request or stack you
 own has a failing check, a cancelled run, or a conflict against `main`:

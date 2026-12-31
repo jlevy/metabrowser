@@ -77,8 +77,8 @@ prefetching, concurrency, and invalidation model; together they link to
 - The [security policy](../SECURITY.md) and
   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) cover trust, reporting, and
   dependencies.
-- [Changelog](../CHANGELOG.md), [roadmap](../TODO.md), and
-  [project records](project/README.md) track releases, planned work, and evidence.
+- [Changelog](../CHANGELOG.md) and [project records](project/README.md) track releases,
+  architecture, plans, and evidence.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

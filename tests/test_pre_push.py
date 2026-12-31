@@ -131,7 +131,6 @@ def test_browser_paths_are_single_sourced_from_ci_gate() -> None:
         ("README.md", True),
         ("AGENTS.md", True),
         ("CLAUDE.md", True),
-        ("TODO.md", True),
         ("CHANGELOG.md", True),
         ("SUPPLY-CHAIN-SECURITY.md", True),
         ("explorations/performance-loop/README.md", True),

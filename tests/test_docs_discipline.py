@@ -17,15 +17,18 @@ findable, the links and paths that name it true, and its status honest.
    Markdown file under `docs/` outside `docs/project/` and `docs/tbd/`, without passing
    through a record (`docs/project/`, `explorations/`): a reader does not find a guide by
    way of a plan. Following them from `docs/project/README.md`, within `docs/project/`,
-   reaches every Markdown file there.
+   reaches every durable architecture and format document under
+   `docs/project/architecture/`.
 3. **No tracker IDs in user guides.** `README.md`, the top-level `docs/*.md` guides,
    `skills/metabrowser/SKILL.md`, and `apps/macos/README.md` name no bead, matched as a
    whole token so that `data-mb-copy` is not one. A bead changes state without the guide
    changing. The architecture documents in `docs/` may cite one in their status line, as
    every architecture document may.
-4. **Architecture discipline everywhere.** The status, footer, and named-check rules that
-   cover `docs/project/architecture/` also cover `docs/metabrowser-architecture.md` and the standards
-   in `docs/` (:data:`ARCHITECTURE_IN_DOCS`).
+4. **Architecture discipline and durable footers.** The status and named-check rules that
+   cover `docs/project/architecture/` also cover `docs/metabrowser-architecture.md` and the
+   standards in `docs/` (:data:`ARCHITECTURE_IN_DOCS`), and one consolidated footer check
+   verifies the shared `common-doc-guidelines.md` footer across all durable root guides,
+   `docs/*.md`, and `docs/project/architecture/**/*.md`.
 
 "In the repository" means a file git tracks, or an untracked one it does not ignore: an
 ignored file is not on github.com, so a link to one is broken there whatever a checkout
@@ -56,7 +59,6 @@ from tests.required_tools import require_git
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHITECTURE_DIR = REPO_ROOT / "docs/project/architecture"
-PROJECT_INDEX = REPO_ROOT / "docs/project/README.md"
 FOOTER = "This document follows common-doc-guidelines.md."
 
 # Architecture documents that live in docs/ rather than docs/project/architecture/: the
@@ -71,10 +73,31 @@ ARCHITECTURE_IN_DOCS = (
     "docs/arch-engine-performance-model.md",
 )
 
+# Durable root, index, checklist, and README documents held to the shared footer.
+DURABLE_FOOTER_EXACT = (
+    "README.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "NOTICE.md",
+    "SECURITY.md",
+    "SUPPLY-CHAIN-SECURITY.md",
+    "apps/macos/README.md",
+    "apps/macos/AppIcon/README.md",
+    "apps/macos/Resources/Fonts/README.md",
+    "skills/metabrowser/SKILL.md",
+    "docs/project/README.md",
+    "docs/project/qa/qa-2026-11-14-manual-browser-checks.md",
+    "docs/project/qa/qa-macos-app-hand-checks.md",
+    "explorations/README.md",
+    "explorations/performance-loop/README.md",
+)
+
 # Markdown this repository does not write by hand, so its links are not checked. Links
 # into it are.
 NOT_AUTHORED = (
-    "docs/tbd/",  # tbd's forked guidelines, which `tbd docs` rewrites
+    "docs/tbd/",  # optional locally forked tbd guidelines, which `tbd docs` rewrites
     "tests/golden/",  # CLI captures, which `make golden-update` rewrites
     ".tbd/",  # tbd's own state and document forks
     "tests/fixtures/",  # inputs to renderer tests, whose odd links are the point
@@ -513,7 +536,9 @@ def _unreachable_from_readme(tree: _Tree) -> list[str]:
 def _unreachable_from_project_index(tree: _Tree) -> list[str]:
     index = "docs/project/README.md"
     reached = _reached(tree, index, lambda name: name.startswith("docs/project/"))
-    required = (n for n in tree.files if n.startswith("docs/project/") and n.endswith(".md"))
+    required = (
+        n for n in tree.files if n.startswith("docs/project/architecture/") and n.endswith(".md")
+    )
     return sorted(set(required) - reached)
 
 
@@ -526,7 +551,7 @@ def test_readme_reaches_every_guide(repo: _Tree) -> None:
     )
 
 
-def test_project_index_reaches_every_record(repo: _Tree) -> None:
+def test_project_index_reaches_every_architecture_doc(repo: _Tree) -> None:
     missing = _unreachable_from_project_index(repo)
     assert not missing, _report(
         "Not reachable by links from docs/project/README.md; add each to that index:",
@@ -560,7 +585,7 @@ def _tracker_id_findings(
                 f"{name}:{text.count(chr(10), 0, match.start()) + 1}",
                 match.group(0),
                 "a tracker ID in a user guide; describe what ships, and leave the bead to "
-                "the spec, record, or TODO.md that tracks it",
+                "the spec or record that tracks it",
             )
         )
     return findings
@@ -640,12 +665,9 @@ def test_architecture_documents_in_docs_exist() -> None:
     assert not missing, f"{missing} moved or were removed; update ARCHITECTURE_IN_DOCS"
 
 
-def test_every_architecture_doc_is_linked_from_the_project_index() -> None:
-    """A reader must reach every document from an obvious root."""
-    index = PROJECT_INDEX.read_text(encoding="utf-8")
-    for doc in _architecture_docs():
-        relative = doc.relative_to(PROJECT_INDEX.parent).as_posix()
-        assert relative in index, f"{relative} is not linked from docs/project/README.md"
+def test_durable_footer_exact_paths_exist(repo: _Tree) -> None:
+    missing = sorted(set(DURABLE_FOOTER_EXACT) - repo.files)
+    assert not missing, f"{missing} moved or were removed; update DURABLE_FOOTER_EXACT"
 
 
 def test_every_architecture_doc_states_its_status() -> None:
@@ -653,9 +675,32 @@ def test_every_architecture_doc_states_its_status() -> None:
     assert not findings, _report("Architecture documents without a status:", findings)
 
 
-def test_every_architecture_doc_carries_the_shared_footer() -> None:
-    findings = _discipline_findings(_footer_problem)
-    assert not findings, _report("Architecture documents without the footer:", findings)
+def _durable_footer_docs(tree: _Tree) -> list[str]:
+    """Durable guides and architecture docs required to carry the shared footer."""
+
+    docs = {name for name in DURABLE_FOOTER_EXACT if name in tree.files}
+    docs |= {
+        name
+        for name in tree.files
+        if name.startswith("docs/")
+        and not name.startswith(("docs/project/", "docs/tbd/"))
+        and name.endswith(".md")
+    }
+    docs |= {
+        name
+        for name in tree.files
+        if name.startswith("docs/project/architecture/") and name.endswith(".md")
+    }
+    return sorted(docs)
+
+
+def test_durable_docs_carry_the_shared_footer(repo: _Tree) -> None:
+    findings = [
+        f"{name} {problem}"
+        for name in _durable_footer_docs(repo)
+        if (problem := _footer_problem(repo.read(name))) is not None
+    ]
+    assert not findings, _report("Durable documents without the footer:", findings)
 
 
 def test_documents_that_tabulate_registered_surfaces_name_their_check() -> None:
@@ -791,10 +836,11 @@ def test_the_reachability_check_sees_what_it_must() -> None:
             "docs/via-exploration.md": "",
             "docs/tbd/generated.md": "",
             "explorations/e.md": "[v](../docs/via-exploration.md)",
-            "docs/project/README.md": "[r](specs/r.md) [v](../via-project.md)",
-            "docs/project/specs/r.md": "[s](s.md)",
-            "docs/project/specs/s.md": "",
-            "docs/project/lost.md": "",
+            "docs/project/README.md": "[a](architecture/a.md) [v](../via-project.md)",
+            "docs/project/architecture/a.md": "[b](b.md)",
+            "docs/project/architecture/b.md": "",
+            "docs/project/architecture/lost.md": "",
+            "docs/project/specs/active/plan.md": "",
         }
     )
     assert _unreachable_from_readme(tree) == [
@@ -802,7 +848,7 @@ def test_the_reachability_check_sees_what_it_must() -> None:
         "docs/via-exploration.md",
         "docs/via-project.md",
     ]
-    assert _unreachable_from_project_index(tree) == ["docs/project/lost.md"]
+    assert _unreachable_from_project_index(tree) == ["docs/project/architecture/lost.md"]
 
 
 def test_the_tracker_id_check_sees_what_it_must() -> None:
@@ -843,3 +889,19 @@ def test_the_architecture_rules_see_what_they_must() -> None:
     assert _footer_problem(kept) is None
     assert _named_check_problem(kept) is None
     assert _named_check_problem("| Contract ID |\n") is not None
+    tree = _sample(
+        {
+            "README.md": "",
+            "docs/guide.md": "",
+            "docs/project/README.md": "",
+            "docs/project/architecture/arch-x.md": "",
+            "docs/project/specs/active/plan-x.md": "",
+            "tests/golden/sample.tryscript.md": "",
+        }
+    )
+    assert _durable_footer_docs(tree) == [
+        "README.md",
+        "docs/guide.md",
+        "docs/project/README.md",
+        "docs/project/architecture/arch-x.md",
+    ]

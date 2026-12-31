@@ -57,7 +57,7 @@ Every user-visible functional aspect is also runnable from a command line.
   There is no blanket view-layer exemption.
 
 - Prefer adding a route to adding a CLI mode.
-  `--api` reaches every registered route by construction, so a surface exposed as a
+  `metab api` reaches every registered route by construction, so a surface exposed as a
   route is inspectable and golden-pinned for free.
 
 - `devtools/check_parity.py` enforces route and functional evidence and names what is
