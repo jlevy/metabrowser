@@ -44,7 +44,8 @@ Settled with the maintainer on 2026-12-29 and 2026-12-30, including the report-o
 release scope agreed during review:
 
 1. **Default to `ignored=exclude`.** The **Code** tab excludes gitignored entries by
-   default. Checked-in dependencies and generated files can still contribute lines.
+   default. The report, file list, and graph exclude Git metadata under `.git` in every
+   mode. Checked-in dependencies and generated files can still contribute lines.
    The browser offers **Show ignored** to include them and uses apparent bytes and
    modified time, matching the other folder views.
    The API retains all ignore, size, and time choices.

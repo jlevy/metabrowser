@@ -25,9 +25,11 @@ worked. When [`fdu`](guide-installation.md#code-analysis-setup-fdu) is installed
 `PATH`, **Code** (`E`) shows measured code, comment, and blank lines with analysis
 coverage. Compare languages in the table and use the bars to see where the code lives.
 **Other paths** includes files in the selected folder itself and subfolders outside the
-list. Gitignored files are excluded until you select **Show ignored**. Expand
-**Diagnostics** to inspect analysis details, and use **Refresh** to update the report
-after files change. If a report fails, select **Retry** in the view.
+list. **Show ignored** includes files matched by `.gitignore`. Git metadata under `.git`
+stays out of the counts in either mode.
+Expand **Diagnostics** to inspect analysis details, and use **Refresh** to update the
+report after files change.
+If a report fails, select **Retry** in the view.
 
 Open a Markdown report and follow a link to its data or logs.
 Switch to **Source** to check the exact text.

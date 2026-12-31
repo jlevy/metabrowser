@@ -92,8 +92,8 @@ $ node tests/dom/code-analysis-view-session.js
     ]
   },
   "partial": {
-    "summary": "4 code lines6 comment lines1 blank lines",
-    "coverage": "2 of 3 source files measured · 1 unsupported · 1 missing records",
+    "summary": "4 code lines6 comment lines1 blank line",
+    "coverage": "2 of 3 source files measured · 1 unsupported · 1 missing record",
     "notes": [
       "Partial report: totals cover only the files FDU could inspect.",
       "1 scan error may have left out some paths."
@@ -142,7 +142,7 @@ $ node tests/dom/code-analysis-view-session.js
       "commentLines": 6,
       "blankLines": 1,
       "complete": false,
-      "coverageText": "2 of 3 source files measured · 1 unsupported · 1 missing records",
+      "coverageText": "2 of 3 source files measured · 1 unsupported · 1 missing record",
       "notes": [
         "Partial report: totals cover only the files FDU could inspect.",
         "1 scan error may have left out some paths."

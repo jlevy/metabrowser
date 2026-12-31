@@ -104,13 +104,15 @@ function coverageText(counts, formatInteger) {
     return "Source-file coverage unavailable";
   }
   const parts = [
-    `${formatInteger(counts.analyzedFiles)} of ${formatInteger(counts.sourceFiles)} source files measured`,
+    `${formatInteger(counts.analyzedFiles)} of ${formatInteger(counts.sourceFiles)} source ${counts.sourceFiles === 1 ? "file" : "files"} measured`,
   ];
   if (counts.unsupportedFiles !== null && counts.unsupportedFiles > 0) {
     parts.push(`${formatInteger(counts.unsupportedFiles)} unsupported`);
   }
   if (counts.missingRecords !== null && counts.missingRecords > 0) {
-    parts.push(`${formatInteger(counts.missingRecords)} missing records`);
+    parts.push(
+      `${formatInteger(counts.missingRecords)} missing ${counts.missingRecords === 1 ? "record" : "records"}`,
+    );
   }
   return parts.join(" · ");
 }

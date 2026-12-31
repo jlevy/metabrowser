@@ -197,6 +197,13 @@ def _cache_flags(cache_dir: Path | None) -> list[str]:
     return ["--cache=auto", f"--cache-dir={cache_dir}"]
 
 
+def _selection_flags(ignored: IgnoredMode) -> tuple[str, str]:
+    # FDU treats .git as unignored by default, including Git's sample hooks.
+    # A basename glob also covers nested repositories without hiding .github.
+    # Graph extraction takes its allowed files from this same report selection.
+    return f"--ignored={ignored}", "--exclude=.git"
+
+
 def _map_tool_error(
     exc: ToolExecutionError,
     *,
@@ -418,7 +425,7 @@ async def run_fdu_report(
             f"--type-mix={type_mix}",
             f"--depth={depth}",
             f"--limit={limit}",
-            f"--ignored={ignored}",
+            *_selection_flags(ignored),
             f"--size={size}",
             f"--time={time_mode}",
             f"--words-per-page={words_per_page}",
@@ -456,7 +463,7 @@ async def run_fdu_report(
                 "--analyze=metrics",
                 "--sort=code_lines",
                 f"--limit={viz_limit}",
-                f"--ignored={ignored}",
+                *_selection_flags(ignored),
                 f"--size={size}",
                 f"--time={time_mode}",
                 f"--words-per-page={words_per_page}",
@@ -760,7 +767,7 @@ async def run_fdu_graph(
             "--view=files",
             "--full",
             "--analyze=code",
-            f"--ignored={ignored}",
+            *_selection_flags(ignored),
             *_cache_flags(cache_dir),
             "--allow-partial",
             "--format=json",

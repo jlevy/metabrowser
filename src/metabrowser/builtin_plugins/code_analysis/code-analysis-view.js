@@ -189,7 +189,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           "span",
           { class: "ca-summary-metric" },
           el(doc, "strong", { text: formatCount(value) }),
-          ` ${label} lines`,
+          ` ${label} ${value === 1 ? "line" : "lines"}`,
         ),
       );
     }
