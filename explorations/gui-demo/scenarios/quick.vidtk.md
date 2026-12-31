@@ -236,7 +236,7 @@ steps:
       title: Browse any directory — extensible with any coding agent
       body: |-
         PDFs, CSVs, Parquet, SQLite, JSON, YAML, Markdown, PRs, commits, and more.
-        CLI: uv tool install metabrowser@latest · then run metab serve
+        CLI: uv tool install metabrowser@latest · then run metab serve .
         Or download the native macOS app at github.com/jlevy/metabrowser
       surface: backdrop
       position: center
