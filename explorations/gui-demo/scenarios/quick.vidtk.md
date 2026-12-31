@@ -17,7 +17,7 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 6, quality: 72, compression_level: 6, width: 1200 }
+  webp: { fps: 5, quality: 68, compression_level: 6, width: 1080 }
   still: { at: 0 }
 stage:
   style: studio
@@ -218,18 +218,11 @@ steps:
       body: Press T for Quick Search, or hold Shift to see every keyboard shortcut.
       seconds: 2.1
     hold: 0.4
-  - chapter: Plugins
+  - chapter: And More
     callout:
-      eyebrow: EXTENSIBLE PLUGINS
-      title: Dozens of plugins for any file type
-      body: |-
-        Code, Markdown, JSON, YAML, Parquet, images, logs, and more.
-        Easily extended with your own plugins.
-      surface: backdrop
-      position: center
-      size: medium
-      fade_in: 0.85
-      fade_out: 0.85
+      title: Built for every file type — and extensible by agents
+      body: PDFs, CSVs, Parquet, SQLite databases, JSON, YAML, images, logs — easily extended with any coding agent.
+      seconds: 2.3
     hold: 2.3
   - chapter: Outro
     callout:
@@ -253,10 +246,12 @@ steps:
 
 The main overview of Metabrowser for the README and sharing: local web app and native
 macOS app scaling to millions of files, repository overview (summary, activity, file
-mix, and rendered README), directory treemap, thousands of cached GitHub pull requests
-and PR stacks working offline with fast local diffs, local Git commit history, followed
-by Quick Search (`T`), full-featured Markdown (tables, LaTeX math, Mermaid), Hold
-`Shift` keyboard shortcuts, and extensible file plugins.
+mix, and rendered README), directory treemap, local Git commit history, Quick Search
+(`T`) to `docs/design-system.md` (with distraction-free docked outline and KaTeX LaTeX
+math) and `docs/arch-caching.md` (live Mermaid diagrams), cached GitHub pull requests
+and PR stacks working offline with fast local diffs, Hold `Shift` keyboard shortcuts,
+and a closing summary of built-in formats (PDFs, CSVs, Parquet, SQLite databases, JSON,
+YAML, images, logs) plus plugins easily extended with a coding agent.
 
 ## Regenerate
 
