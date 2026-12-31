@@ -449,14 +449,19 @@ def _parse_commits(raw: bytes, query: UpdateSourceRequest, byte_limit: int) -> l
     return commits
 
 
-def _trace_first_parent_oids(tip_oid: str, commits: Sequence[_Commit]) -> frozenset[str] | None:
+def _trace_first_parent_oids(
+    tip_oid: str, commits: Sequence[_Commit], *, require_complete: bool
+) -> frozenset[str] | None:
     parents = {c.oid: c.parents for c in commits}
     spine: set[str] = set()
     cursor = tip_oid
     while cursor not in spine:
         if cursor not in parents:
-            # A time filter can remove even an intermediate member of the spine.
-            return None
+            # Only squash pairing needs Git to look beyond a gap. An excluded
+            # parent can still have an in-window ancestor with a newer clock.
+            if require_complete:
+                return None
+            break
         spine.add(cursor)
         if not parents[cursor]:
             break
@@ -481,7 +486,9 @@ class CommitsUpdateSource:
     def kinds(self) -> frozenset[str]:
         return frozenset({"commit"})
 
-    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+    async def read(
+        self, query: UpdateSourceRequest, *, needs_squash_pairing: bool = True
+    ) -> UpdateSourceResult:
         location = query.location
         context = query.repo_context
         if location is None or context is None:
@@ -575,7 +582,12 @@ class CommitsUpdateSource:
 
         default_oids: frozenset[str] | None = frozenset()
         if default_tip is not None and commits:
-            spine = await asyncio.to_thread(_trace_first_parent_oids, default_tip, commits)
+            spine = await asyncio.to_thread(
+                _trace_first_parent_oids,
+                default_tip,
+                commits,
+                require_complete=needs_squash_pairing,
+            )
             default_oids = (
                 spine
                 if spine is not None

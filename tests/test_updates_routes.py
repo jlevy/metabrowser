@@ -674,6 +674,39 @@ def test_sparse_actor_reuses_the_walk_only_within_one_request(
         assert walks == n + 1
 
 
+def test_recent_commits_without_a_selected_merge_source_walk_history_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S - 90_000, ""), ("main", NOW_S - 10, "")])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+
+    class Merges:
+        id = "pull-requests"
+        kinds = frozenset({"merged"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            return UpdateSourceResult(coverage=SourceCoverage(id=self.id, state="ready"))
+
+    register_update_source(Merges())
+    walks: list[str] = []
+    run = updates_sources.run_git_at
+
+    async def counted(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        walks.extend(arg for arg in args if arg in ("log", "rev-list"))
+        return await run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(updates_sources, "run_git_at", counted)
+    for sources in ("commits", "commits,refs"):
+        walks.clear()
+        params = {"sources": sources, "window": "24h", "now": str(NOW_S)}
+        body = client.get("/api/updates", params=params).json()
+        assert [row["title"] for row in body["rows"]] == ["2"]
+        assert body["complete"] and not body["truncated"]
+        assert walks == ["log"]
+
+
 @pytest.mark.parametrize("change", ["branch", "probe"])
 def test_commit_cursor_rejects_changed_squash_pairing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str

@@ -226,13 +226,17 @@ async def _run_single_source(
     source: UpdateSource,
     query: UpdateSourceRequest,
     commit_index: CommitIndex | None,
+    needs_squash_pairing: bool,
 ) -> UpdateSourceResult:
     try:
-        result = (
-            await asyncio.to_thread(commit_index.page, query.commit_offset)
-            if commit_index is not None and isinstance(source, CommitsUpdateSource)
-            else await source.read(query)
-        )
+        if isinstance(source, CommitsUpdateSource):
+            result = (
+                await asyncio.to_thread(commit_index.page, query.commit_offset)
+                if commit_index is not None
+                else await source.read(query, needs_squash_pairing=needs_squash_pairing)
+            )
+        else:
+            result = await source.read(query)
         result = await asyncio.to_thread(_validate_source_result, result)
     except asyncio.CancelledError:
         raise
@@ -485,10 +489,16 @@ async def _collect_composed(
     else:
         selected_sources = available
 
+    # Pairing precedes kind filtering, including on raw rows with parent links.
+    needs_squash_pairing = any("merged" in source.kinds for source in selected_sources)
     tasks: list[asyncio.Task[UpdateSourceResult]] = []
     async with asyncio.TaskGroup() as tg:
         for source in selected_sources:
-            tasks.append(tg.create_task(_run_single_source(source, query, commit_index)))
+            tasks.append(
+                tg.create_task(
+                    _run_single_source(source, query, commit_index, needs_squash_pairing)
+                )
+            )
     results = tuple(task.result() for task in tasks)
 
     suppressed_pairs: set[tuple[str, str]] = set()
