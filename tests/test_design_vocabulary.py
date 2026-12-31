@@ -1925,6 +1925,7 @@ def test_a_pill_is_the_pill_token_and_means_a_filter() -> None:
 # surface reaches for the renderer, so it never appears here.
 _TOGGLE_SOURCES: dict[str, str] = {
     "filter-controls.js": "the chip family's renderer",
+    "plugin-sdk-views.js": "filterControls.liveToggle and setTogglePressed (on-demand chip toggle helpers)",
     "app.js": ".menu-seg's checked mark and the drawer's .icon-btn toggle",
     "server.py": ".menu-seg in the shell's menu",
     "source-ref-selector.js": "marks a chip of its groupHtml in place",

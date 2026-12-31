@@ -59,7 +59,7 @@ export async function mount(mb, container, context, signal) {
   const toggle = controls.liveToggle(doc, true);
   const earlierBtn = doc.createElement("button");
   earlierBtn.type = "button";
-  earlierBtn.className = "btn-secondary log-tail-earlier";
+  earlierBtn.className = "chip log-tail-earlier";
   earlierBtn.textContent = "Load earlier";
   earlierBtn.hidden = true;
   toolbar.append(toggle, earlierBtn, status);
