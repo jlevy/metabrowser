@@ -28,7 +28,7 @@ For adjacent storage and caching details, see
 ```mermaid
 flowchart TD
     subgraph External["External Read-Only Databases (Never Written by Metabrowser)"]
-        USERDB["User-browsed .sqlite / .sqlite3 / .db\nand fSQLite snapshot stores"]
+        USERDB["User-browsed SQLite 3 files\n(magic header; .sqlite/.sqlite3/.db/.db3/.s3db)\nand fSQLite snapshot stores"]
         WORKER["Isolated python -I reader pool\nsqlite_readers.py + sqlite_access.py\n(builtin_plugins/sqlite, fsqlite)"]
         CODEXDB["External ~/.codex stores\n(state_<N>.sqlite, thread_history_<N>.sqlite,\nsqlite/codex.db)"]
         AGENTSRO["In-process read-only opener\nbuiltin_plugins/agents/readers.py\n(open_readonly, PRAGMA query_only = 1)"]
@@ -52,7 +52,7 @@ allowlist entry below.
 
 | Surface | Role | On-Disk Path | Connection Boundary | Key Checks |
 | --- | --- | --- | --- | --- |
-| User SQLite databases | External read-only | User-selected `.sqlite`, `.sqlite3`, `.db` (working tree or Git blob) | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/sqlite/reader.py`) | `tests/test_sqlite_access.py`, `tests/test_sqlite_guest_access.py`, `tests/test_sqlite_tables.py` |
+| User SQLite databases | External read-only | Any file starting with the SQLite 3 magic header (nav-tree extensions `.sqlite`, `.sqlite3`, `.db`, `.db3`, `.s3db` in `builtin_plugins/sqlite/manifest.toml`; working tree or Git blob) | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/sqlite/reader.py`) | `tests/test_sqlite_access.py`, `tests/test_sqlite_guest_access.py`, `tests/test_sqlite_tables.py` |
 | fSQLite snapshot stores | External read-only | User-selected `fsqlite.json` snapshot database | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/fsqlite/reader.py`) | `tests/test_fsqlite_store.py`, `tests/test_sqlite_pool_boundary.py` |
 | Codex agent history stores | External read-only | `~/.codex/{state_<N>.sqlite, thread_history_<N>.sqlite, sqlite/codex.db}` | `builtin_plugins/agents/readers.py::open_readonly` (called by `builtin_plugins/agents/codex.py`) | `tests/test_sqlite_pool_boundary.py` |
 | GitHub provider catalog | Internal writable WAL cache | `sources/<slug>/provider/<format-id>/catalog.sqlite3` | `LOCAL_SQLITE_POOL` (`builtin_plugins/github/pull_catalog.py`, `issue_catalog.py`) | `tests/test_local_sqlite_wal.py`, `tests/test_github_pull_list.py`, `tests/test_github_drawn_from_disk.py`, `tests/test_sqlite_pool_boundary.py` |
@@ -86,16 +86,22 @@ Two read-only paths currently exist in `src/metabrowser/`:
 - **In-process read-only Codex history reader
   (`src/metabrowser/builtin_plugins/agents/readers.py::open_readonly`):**
   `builtin_plugins/agents/codex.py` reads Codex’s `~/.codex/state_<N>.sqlite`,
-  `thread_history_<N>.sqlite`, and `sqlite/codex.db` on the background `HomeCatalog`
-  worker thread (`builtin_plugins/agents/catalog.py`). To avoid creating `-wal` or
+  `thread_history_<N>.sqlite`, and `sqlite/codex.db` in-process on both the background
+  `HomeCatalog` worker thread (`codex.discover` and `codex.summarize` in
+  `builtin_plugins/agents/catalog.py`) and Starlette HTTP request threadpool threads
+  (`HomeCatalog.live()` via `_scope` in `builtin_plugins/agents/routes.py` for
+  `state_<N>.sqlite` and `sqlite/codex.db`, plus `records_handler` → `_open_stream` →
+  `codex.stream_paths()` for `thread_history_<N>.sqlite`). To avoid creating `-wal` or
   `-shm` sidecars beside an idle Codex store, `open_readonly` opens `?mode=ro` only when
   both `-wal` and `-shm` already exist on disk and uses `?mode=ro&immutable=1`
   otherwise, immediately sets `PRAGMA query_only = 1` with `SQLITE_BUSY_SECONDS`,
   decodes text tolerantly, checks column drift via `check_table`, and caps query work
-  with explicit SQL limits (`DISCOVER_LIMIT`, `TITLE_READ_CHARS`, `EDGE_LIMIT`,
-  `MAX_ITEMS`, `MAX_ITEM_CHARS`, `MAX_THREAD_CHARS` in `codex.py`). Unlike
-  `sqlite_readers.py`, this reader runs in-process on the background agent catalog
-  worker and is explicitly allowlisted in `tests/test_sqlite_pool_boundary.py`.
+  with explicit SQL limits (`DISCOVER_LIMIT`, `LIVE_THREAD_LIMIT`, `TITLE_READ_CHARS`,
+  `EDGE_LIMIT`, `MAX_ITEMS`, `MAX_ITEM_CHARS`, `MAX_THREAD_CHARS` in `codex.py`).
+  Because this reader runs in-process across the background worker and concurrent
+  request threads (sharing the server’s POSIX `(process, inode)` lock table when
+  `?mode=ro` is active), it is explicitly allowlisted in
+  `tests/test_sqlite_pool_boundary.py`.
 
 ### Internal Writable WAL Caches
 
@@ -165,7 +171,11 @@ Apply three rules before introducing any new SQLite table or database:
 
 ## Mandatory `LOCAL_SQLITE_POOL` Contract
 
-Every Metabrowser-owned SQLite database obeys the eight requirements below.
+Every Metabrowser-owned SQLite database is governed by the eight requirements below.
+`LOCAL_SQLITE_POOL` enforces its core pool invariants automatically; caller-supplied
+schema-admission, recovery, and maintenance hooks are built in GitHub’s catalog and
+tracked for SoftSchema parity in
+[Format Isolation and SoftSchema Parity Status](#8-format-isolation-and-softschema-parity-status).
 
 ### 1. Boundary Enforcement
 
@@ -206,11 +216,11 @@ to every pooled connection before any caller query executes:
   (`BUSY_TIMEOUT_MS`), `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`,
   `PRAGMA foreign_keys = ON`, `PRAGMA temp_store = MEMORY`, and
   `PRAGMA wal_autocheckpoint`. On SQLite libraries at or above
-  `AUTOCHECKPOINT_MIN_LIBRARY` (SQLite 3.51.3, which fixed the 3.7.0–3.51.2 concurrent
-  WAL-reset race), autocheckpoint is set to `WAL_AUTOCHECKPOINT_PAGES`. On older SQLite
-  libraries, `wal_autocheckpoint` is set to `0`, and `_maybe_fallback_checkpoint` runs a
-  `DirLock`-serialized `passive_checkpoint(...)` once `-wal` reaches
-  `WAL_FALLBACK_CHECKPOINT_BYTES`.
+  `AUTOCHECKPOINT_MIN_LIBRARY` (`src/metabrowser/cache/local_sqlite.py`, whose inline
+  comment records the upstream concurrent WAL-reset race threshold), autocheckpoint is
+  set to `WAL_AUTOCHECKPOINT_PAGES`. On older SQLite libraries, `wal_autocheckpoint` is
+  set to `0`, and `_maybe_fallback_checkpoint` runs a `DirLock`-serialized
+  `passive_checkpoint(...)` once `-wal` reaches `WAL_FALLBACK_CHECKPOINT_BYTES`.
 - **Transaction and retry discipline:** Connections open with `isolation_level = None`
   and `cached_statements = _CACHED_STATEMENTS` (disabling CPython’s per-connection LRU
   statement cache so cross-thread closes on free-threaded Python `3.14t` never defer
@@ -235,21 +245,30 @@ to every pooled connection before any caller query executes:
 
 ### 3. Exact Schema Admission and Zero SQL Triggers
 
-Every writable database validates its file header and schema before writing a byte:
+The pool enforces baseline file-header checks on every cold open, and caller-supplied
+admission hooks validate journal format, `user_version`, and exact schema before writing
+a byte (built in `pull_catalog.py`; tracked for `softschema/indexer.py` in
+[Format Isolation and SoftSchema Parity Status](#8-format-isolation-and-softschema-parity-status)):
 
-- **100-byte header inspection (`inspect_header`):** Cold opens read `HEADER_BYTES`
-  (`sqlite_access.py`) before calling `sqlite3.connect`, rejecting non-SQLite files
-  (`NotSqliteDatabaseError`), zero-byte reads (`EmptyDatabaseError`), unsupported
-  journal formats (`header[18:20]`), and newer `user_version` numbers (`header[60:64]`).
+- **Pool-enforced 100-byte header check (`_validate_header`) and caller
+  `inspect_header`:** Every cold open reads `HEADER_BYTES` (`sqlite_access.py`) before
+  calling `sqlite3.connect` and rejects non-SQLite files (`NotSqliteDatabaseError`) and
+  zero-byte reads (`EmptyDatabaseError`). When a caller supplies `inspect_header` (such
+  as `_inspect_catalog_header` in `pull_catalog.py`), `_validate_header` also checks
+  unsupported journal formats (`header[18:20]`) and newer `user_version` numbers
+  (`header[60:64]`).
 - **Read-only write preflight (`_preflight_admit_read_only`):** When a caller provides
-  `admit_write`, a cold writer executes it read-only before opening `?mode=rw` or
-  switching to WAL so a newer or unknown database is refused with zero disk mutations.
+  `admit_write` (such as `_admit_catalog_write` in `pull_catalog.py`), a cold writer
+  executes it read-only before opening `?mode=rw` or switching to WAL so a newer or
+  unknown database is refused with zero disk mutations.
 - **Exact `sqlite_schema` verification:** `pull_catalog.py` checks
   `PRAGMA main.user_version` against `CATALOG_SCHEMA` (and known `_UPGRADES`) and
   compares `SELECT type, name, tbl_name, sql FROM main.sqlite_schema` (excluding only
   `_SQLITE_INTERNAL_SCHEMA` for `sqlite_stat1`) against `_EXPECTED_SCHEMAS`, pinned by
   `tests/test_github_pull_list.py`. Unrecognized objects, views, or unexpected tables
   are refused (`CatalogUnusableError` / `UnknownCatalogError`) rather than executed.
+  (`softschema/indexer.py` does not yet pass `inspect_header` or `admit_write`; adding
+  them is part of `mb-2xxh` and `mb-jv7n`.)
 - **Zero SQL triggers:** Metabrowser-owned databases never define `CREATE TRIGGER`.
   External-content FTS5 tables (`pulls_fts`, `issues_fts`) update explicitly in Python
   inside the same `BEGIN IMMEDIATE` transaction, keeping all SQL deterministic under
@@ -403,11 +422,12 @@ Browsing repositories, folders, or user `.sqlite` files stored on NFS or SMB is 
 long as `METABROWSER_CACHE_DIR` points to a local filesystem:
 
 - Plain local-folder browsing never touches `METABROWSER_CACHE_DIR`.
-- User-browsed `.sqlite`/`.sqlite3`/`.db` files on a network mount open read-only
-  through `sqlite_readers.py` and `sqlite_access.py`: quiescent files use
-  `?mode=ro&immutable=1` (zero locks and zero sidecar writes), and dirty unowned WAL
-  files copy into a local private `0700` `$TMPDIR` folder bounded by `COPY_MAX_BYTES`
-  before SQLite opens them.
+- User-browsed SQLite 3 files (any file starting with the SQLite 3 magic header, with
+  nav-tree extensions `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` declared in
+  `builtin_plugins/sqlite/manifest.toml`) on a network mount open read-only through
+  `sqlite_readers.py` and `sqlite_access.py`: quiescent files use `?mode=ro&immutable=1`
+  (zero locks and zero sidecar writes), and dirty unowned WAL files copy into a local
+  private `0700` `$TMPDIR` folder bounded by `COPY_MAX_BYTES` before SQLite opens them.
 - Metabrowser’s own WAL caches (`catalog.sqlite3` and `plugins/softschema/*.sqlite`)
   stay on the local cache filesystem.
 
@@ -425,11 +445,21 @@ home with `PrivateStorageViolation.UNVERIFIABLE` and advises setting
 Two gaps remain in this probe-only defense:
 
 1. Some NFSv4 mounts pass single-host `flock` probes while still breaking SQLite WAL
-   `-shm` semantics, and `plugins/softschema/` does not yet run an OS mount-locality
-   check before calling `LOCAL_SQLITE_POOL`.
-2. User configuration writers in `~/.config/metabrowser/`
-   (`src/metabrowser/recent_targets.py` and `src/metabrowser/user_settings.py`)
-   currently serialize with `flock`, which fails or hangs when `$HOME` is on NFS.
+   `-shm` semantics, and `plugin_cache_directory()` (`src/metabrowser/plugin_api.py`)
+   initializes plugin caches via `open_plugin_cache()`
+   (`src/metabrowser/cache/layout.py`), which skips `probe_application_cache()`
+   completely (only `open_cache()` runs the probe)—leaving `plugins/softschema/` with
+   neither `probe.py` nor OS mount-locality enforcement before calling
+   `LOCAL_SQLITE_POOL`.
+2. User configuration writers in `~/.config/metabrowser/` depend on `flock` at two
+   layers, both of which fail or hang when `$HOME` is on NFS: their outer writer locks
+   (`recent_targets.py`’s local `flock` and `user_settings.py`’s
+   `cache/locks.py::application_cache_lock`), and the inner directory and
+   per-temporary-file `flock` calls inside
+   `src/metabrowser/home.py::write_private_file_atomic` (`_temporaries_lock`,
+   `_hold_temporary`, and `_remove_if_unlocked`, where `_hold_temporary` and
+   `_remove_if_unlocked` catch only `BlockingIOError` rather than unsupported-lock
+   errnos).
 
 **Planned enforcement (`mb-9jfz`, Phase 1 of
 [Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)):**
@@ -454,10 +484,17 @@ Two gaps remain in this probe-only defense:
   degrade cleanly (raising `PluginCacheUnavailableError` for plugin caches and avoiding
   WAL writes on NFS) while pointing the operator at `METABROWSER_CACHE_DIR` and
   `metab doctor`.
-- **`~/.config/metabrowser/` `DirLock`:** Replace `flock` in `recent_targets.py` and
-  `user_settings.py` with `DirLock` (keeping `~/.config/metabrowser/` in `$HOME` even on
-  NFS, while preserving kernel `flock` for core bare Git store locks in
-  `src/metabrowser/cache/locks.py`).
+- **`~/.config/metabrowser/` `DirLock` and lock-free atomic publication:** Replace the
+  outer `flock` locks in `recent_targets.py` and `user_settings.py` (which currently
+  uses `cache/locks.py::application_cache_lock`) with `DirLock`, and remove the inner
+  temporary-file `flock` dependency in
+  `src/metabrowser/home.py::write_private_file_atomic` for `DirLock`-serialized config
+  roots (either via a `DirLock`-owned atomic file writer modeled on
+  `DirLock._write_owner_atomic` in `cache/local_sqlite.py` or a lock-free temporary-file
+  mode on `write_private_file_atomic` where the held `DirLock` serializes writers and
+  sweeps stale temporaries).
+  This keeps `~/.config/metabrowser/` safely in `$HOME` even on NFS while preserving
+  kernel `flock` for core bare Git store locks in `src/metabrowser/cache/locks.py`.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

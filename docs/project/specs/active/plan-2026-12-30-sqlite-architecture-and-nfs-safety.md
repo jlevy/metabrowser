@@ -1,10 +1,10 @@
 # Feature: Unified SQLite Architecture, NFS Safety, and Cache Parity
 
-**Date:** 2026-12-30 (last updated 2026-12-30)
+**Date:** 2026-12-30 (last updated 2026-12-31)
 
 **Author:** Joshua Levy (github.com/jlevy) with Antigravity
 
-**Status:** Draft
+**Status:** In Progress (Phase 0 complete)
 
 ## Overview
 
@@ -20,7 +20,8 @@ mount-locality protection against running SQLite WAL on NFS or other network mou
 This plan establishes one authoritative SQLite architecture document (Phase 0), enforces
 central NFS and network-filesystem safety across `LOCAL_SQLITE_POOL` and `~/.config`
 (Phase 1, implementing `mb-9jfz`), and brings SoftSchema’s durable SQLite cache to full
-infrastructure parity with `pull_catalog.py` (Phase 2, aligned with `mb-jv7n`).
+infrastructure parity with `pull_catalog.py` (Phase 2, tracked in `mb-2xxh` and aligned
+with `mb-jv7n`).
 
 ## Goals
 
@@ -42,7 +43,10 @@ infrastructure parity with `pull_catalog.py` (Phase 2, aligned with `mb-jv7n`).
   exists, or degrading cleanly without corrupting WAL and pointing the user at
   `METABROWSER_CACHE_DIR`).
 - Make plain local-folder browsing work cleanly on an NFS `$HOME` by replacing `flock`
-  on `~/.config/metabrowser/` (`recent_targets.py`, `user_settings.py`) with `DirLock`.
+  on `~/.config/metabrowser/`—both the outer locks (`recent_targets.py` and
+  `user_settings.py`’s `cache/locks.py::application_cache_lock`) and the inner
+  temporary-file `flock` calls in `home.py::write_private_file_atomic`—with `DirLock`
+  and `DirLock`-serialized atomic file publication.
 - Hold every Metabrowser-owned SQLite database (`catalog.sqlite3` and
   `plugins/softschema/<hash>.sqlite`) to the exact same strict `LOCAL_SQLITE_POOL`
   discipline: WAL profile, `PRAGMA user_version` + exact `sqlite_schema` admission, zero
@@ -73,13 +77,15 @@ infrastructure parity with `pull_catalog.py` (Phase 2, aligned with `mb-jv7n`).
 An audit of `src/metabrowser/` shows all SQLite use falls into two categories:
 
 1. **External read-only SQLite databases** (never written by Metabrowser):
-   - User-opened `.sqlite`/`.sqlite3`/`.db` files (`builtin_plugins/sqlite/`) and
-     fSQLite stores (`builtin_plugins/fsqlite/`), read via isolated subprocess workers
-     in `src/metabrowser/sqlite_readers.py` and `src/metabrowser/sqlite_access.py`.
+   - User-opened SQLite 3 files (matched by SQLite 3 magic header, with nav-tree
+     extensions `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` in
+     `builtin_plugins/sqlite/manifest.toml`) and fSQLite stores
+     (`builtin_plugins/fsqlite/`), read via isolated subprocess workers in
+     `src/metabrowser/sqlite_readers.py` and `src/metabrowser/sqlite_access.py`.
    - Codex agent history stores (`builtin_plugins/agents/codex.py` reading
      `state_<N>.sqlite`, `thread_history_<N>.sqlite`, and `sqlite/codex.db` in-process
-     on its background catalog worker via
-     `builtin_plugins/agents/readers.py::open_readonly` with `?mode=ro` /
+     on both the background `HomeCatalog` worker thread and Starlette request threadpool
+     threads via `builtin_plugins/agents/readers.py::open_readonly` with `?mode=ro` /
      `?mode=ro&immutable=1` and `PRAGMA query_only = 1`).
 2. **Metabrowser-owned writable SQLite WAL caches**, both opened through
    `LOCAL_SQLITE_POOL` (`src/metabrowser/cache/local_sqlite.py`):
@@ -124,13 +130,22 @@ structural boundary:
      disk (and user `.sqlite` files on NFS open read-only via `immutable=1` or a bounded
      local `$TMPDIR` copy).
    - However, when `$HOME` or `METABROWSER_CACHE_DIR` itself lives on NFS,
-     `src/metabrowser/cache/probe.py` only probes `flock` and no-replace rename.
-     Some NFSv4 configurations pass single-host `flock` checks while still breaking
-     SQLite WAL `-shm` shared memory across hosts or reboots, and `plugins/softschema/`
-     does not run an OS mount-locality check before calling `LOCAL_SQLITE_POOL`.
-   - User config files in `~/.config/metabrowser/` (`recent_targets.py`,
-     `user_settings.py`) still use `flock`, which fails or hangs on NFS `$HOME` mounts.
-3. **SoftSchema `LOCAL_SQLITE_POOL` parity gaps (`mb-jv7n`):**
+     `src/metabrowser/cache/probe.py` only probes `flock` and no-replace rename, and
+     only `open_cache()` (`src/metabrowser/cache/layout.py`) runs
+     `probe_application_cache()`. Some NFSv4 configurations pass single-host `flock`
+     checks while still breaking SQLite WAL `-shm` shared memory across hosts or
+     reboots, and `plugin_cache_directory()` (`src/metabrowser/plugin_api.py`) calls
+     `open_plugin_cache()`, which skips `probe_application_cache()` completely—leaving
+     `plugins/softschema/` with neither `probe.py` nor OS mount-locality enforcement
+     before calling `LOCAL_SQLITE_POOL`.
+   - User config writes in `~/.config/metabrowser/` still rely on `flock` at two layers,
+     which fails or hangs on NFS `$HOME` mounts: outer locks in `recent_targets.py`
+     (local `flock`) and `user_settings.py` (`cache/locks.py::application_cache_lock`),
+     plus the inner directory and per-temporary-file `flock` calls inside
+     `src/metabrowser/home.py::write_private_file_atomic` (`_temporaries_lock`,
+     `_hold_temporary`, and `_remove_if_unlocked`, where the file locks catch only
+     `BlockingIOError` and not unsupported-lock errnos).
+3. **SoftSchema `LOCAL_SQLITE_POOL` parity gaps (`mb-2xxh`, `mb-jv7n`):**
    - `softschema/indexer.py` currently skips `PRAGMA user_version` and exact
      `sqlite_schema` admission, catches `sqlite3.Error` by silently disabling disk
      caching instead of replacing damaged databases via
@@ -179,12 +194,16 @@ Apply one strict SQLite discipline across the entire codebase through three laye
     against known local filesystems (`apfs`, `hfs`, `ufs`, `tmpfs`, `devfs`) while
     rejecting network and FUSE types (`nfs`, `smbfs`, `afpfs`, `webdav`, `osxfuse`,
     `macfuse`).
-  - **Linux:** `/proc/self/mountinfo` selecting the last matching mount prefix using
-    `len(mount) >= len(best)` (so over-mounts shadow underlying roots), accepting known
-    local SQLite-WAL-safe filesystems (`ext2`/`ext3`/`ext4`, `xfs`, `btrfs`, `zfs`,
-    `tmpfs`, `overlay` when backed locally, `f2fs`, `bcachefs`) while classifying `nfs`,
-    `nfs4`, `cifs`, `smb3`, `9p`, `fuse.sshfs`, `fuse.gcsfuse`, `fuse.s3fs`, `autofs`,
-    and unverified FUSE types as unsupported for live SQLite WAL.
+  - **Linux:** `/proc/self/mountinfo` after resolving symlinks (`os.path.realpath`),
+    unescaping octal mountinfo sequences (`\040`, `\011`, `\012`, `\134`) in mount
+    points, and matching mount prefixes on **path-component boundaries** (so `/mnt/nfs`
+    matches `/mnt/nfs` and `/mnt/nfs/...` without shadowing `/mnt/nfs-local`) while
+    selecting the last longest match with `len(mount) >= len(best)` (so over-mounts
+    shadow underlying roots).
+    Accepts known local SQLite-WAL-safe filesystems (`ext2`/`ext3`/`ext4`, `xfs`,
+    `btrfs`, `zfs`, `tmpfs`, `overlay` when backed locally, `f2fs`, `bcachefs`) while
+    classifying `nfs`, `nfs4`, `cifs`, `smb3`, `9p`, `fuse.sshfs`, `fuse.gcsfuse`,
+    `fuse.s3fs`, `autofs`, and unverified FUSE types as unsupported for live SQLite WAL.
   - **Decision policy:** When default `~/.cache/metabrowser` is on an unsupported
     filesystem and `METABROWSER_CACHE_DIR` is unset, relocate to a verified owner-only
     (`0700`, `O_NOFOLLOW`, `st_uid == os.getuid()`, verified SQLite-WAL-safe local)
@@ -214,14 +233,22 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   locality into `application_cache()`, `plugin_cache_directory()`, and
   `LOCAL_SQLITE_POOL` open guards; skip `probe.py`’s subprocess `flock` probe when mount
   inspection already proves a root non-local.
-- **`src/metabrowser/recent_targets.py`, `src/metabrowser/user_settings.py`:** Replace
-  `flock` with `DirLock` (reusing `local_sqlite.py`’s `DirLock` with `owner.json`,
-  same-host `ESRCH`/`pid_start` instant reclaim, cross-host heartbeat expiry, and
-  token-checked release) so `~/.config/metabrowser/` remains safely in `$HOME` even on
-  NFS.
+- **`src/metabrowser/recent_targets.py`, `src/metabrowser/user_settings.py`, and
+  `src/metabrowser/home.py`:** Replace the outer `flock` locks (`recent_targets.py`’s
+  local `flock` and `user_settings.py`’s `cache/locks.py::application_cache_lock`) with
+  `DirLock` (reusing `local_sqlite.py`’s `DirLock` with `owner.json`, same-host
+  `ESRCH`/`pid_start` instant reclaim, cross-host heartbeat expiry, and token-checked
+  release), and remove the inner temporary-file `flock` calls inside
+  `home.py::write_private_file_atomic` (`_temporaries_lock`, `_hold_temporary`,
+  `_remove_if_unlocked`) for `DirLock`-serialized config roots—either via a
+  `DirLock`-owned atomic file writer (modeled on `DirLock._write_owner_atomic` in
+  `cache/local_sqlite.py`) or a lock-free temporary-file mode on
+  `write_private_file_atomic` where the held `DirLock` serializes writers and cleans
+  stale temporaries—so `~/.config/metabrowser/` remains safely in `$HOME` even on NFS.
 - **`src/metabrowser/builtin_plugins/softschema/indexer.py`:** Bring
-  `plugins/softschema/<hash>.sqlite` to full `LOCAL_SQLITE_POOL` parity (coordinating
-  directly with `mb-jv7n` in the Table and SoftSchema overhaul):
+  `plugins/softschema/<hash>.sqlite` to full `LOCAL_SQLITE_POOL` parity (tracked in
+  `mb-2xxh` and coordinating directly with `mb-jv7n` in the Table and SoftSchema
+  overhaul):
   - Normalized tables (`meta`, `files`, `schemas`, `records`, `problems`, `ref_edges`)
     with atomic generation commits and per-file stat / reverse-schema-digest
     invalidation.
@@ -269,10 +296,12 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 ### Phase 1: OS Mount-Locality Detection, NFS Cache Relocation, and `~/.config` `DirLock` (`mb-9jfz`)
 
 - [ ] Implement read-only OS filesystem and mount-locality detection in
-  `src/metabrowser/cache/mount_locality.py` (macOS `statfs` `MNT_LOCAL` + `f_fstypename`
-  allow/deny classification; Linux `/proc/self/mountinfo` last longest prefix with `>=`)
-  returning a structured `CacheFilesystemReport` with full unit coverage for
-  over-mounts, symlinks, and local vs.
+  `src/metabrowser/cache/mount_locality.py` (macOS `statfs` `MNT_LOCAL` and
+  `f_fstypename` allow/deny classification; Linux `/proc/self/mountinfo` with
+  `os.path.realpath`, octal unescaping, path-component boundary prefix matching, and
+  last longest match using `>=`) returning a structured `CacheFilesystemReport` with
+  full unit coverage for over-mounts, octal-escaped mount paths, prefix-boundary
+  collisions, symlinks, and local vs.
   network/FUSE filesystem classifications.
 - [ ] Add a first-class **`Cache filesystem`** check to `metab doctor` (text, `--json`,
   `--yaml`) and `metab cache status` using `mount_locality.py`, reporting mount point,
@@ -285,12 +314,16 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   diagnostic note; refuse live SQLite WAL on explicitly configured non-local
   `METABROWSER_CACHE_DIR` with clean RAM-only / degraded behavior and the same
   actionable reconfiguration advice.
-- [ ] Replace `flock` in `src/metabrowser/recent_targets.py` and
-  `src/metabrowser/user_settings.py` with `DirLock` (reusing `local_sqlite.py`’s
-  `DirLock` with `owner.json`, same-host dead-PID reclaim, heartbeat expiry, and
-  token-checked release) and add concurrency/reclaim tests.
+- [ ] Replace the outer `flock` locks in `src/metabrowser/recent_targets.py` and
+  `src/metabrowser/user_settings.py` (`cache/locks.py::application_cache_lock`) with
+  `DirLock` (reusing `local_sqlite.py`’s `DirLock` with `owner.json`, same-host dead-PID
+  reclaim, heartbeat expiry, and token-checked release), remove the inner temporary-file
+  `flock` dependency in `src/metabrowser/home.py::write_private_file_atomic` for
+  `DirLock`-serialized config roots (via a `DirLock`-owned atomic writer or lock-free
+  temporary-file mode that cleans stale temporaries under the held `DirLock`), and add
+  concurrency, reclaim, and `flock`-free config-write tests.
 
-### Phase 2: SoftSchema SQLite Cache Parity with `LOCAL_SQLITE_POOL` (`mb-jv7n`)
+### Phase 2: SoftSchema SQLite Cache Parity with `LOCAL_SQLITE_POOL` (`mb-2xxh`, `mb-jv7n`)
 
 - [ ] Implement normalized per-table SoftSchema SQLite storage (`meta`, `files`,
   `schemas`, `records`, `problems`, `ref_edges`) in `softschema/indexer.py` with
@@ -313,11 +346,13 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 - **Structural gate:** AST test verifies `LOCAL_SQLITE_POOL` is the sole writable SQLite
   entry point for Metabrowser-owned caches.
 - **Mount-locality and NFS unit tests:** Synthetic `/proc/self/mountinfo` (including
-  over-mount `>=` shadowing), mocked macOS `statfs` results, symlinked home paths,
+  over-mount `>=` shadowing, octal-escaped mount paths, and path-component boundary
+  collisions such as `/mnt/nfs` vs.
+  `/mnt/nfs-local`), mocked macOS `statfs` results, symlinked home paths,
   auto-relocation target verification (`0700`, owner check, local check), explicit
   non-local `METABROWSER_CACHE_DIR` refusal with clean RAM fallback for both GitHub and
-  SoftSchema, and `DirLock` reclaim/contention tests for `recent_targets.py` and
-  `user_settings.py`.
+  SoftSchema, and `DirLock` reclaim/contention plus `flock`-free atomic write tests for
+  `recent_targets.py`, `user_settings.py`, and `home.py`.
 - **SoftSchema SQLite parity tests:** Corrupt DB replacement under `DirLock`, tampered
   `sqlite_schema` / unexpected trigger refusal, `user_version` mismatch recovery,
   large-collection persistence past the former single-cell limit, single-file edit
@@ -331,7 +366,8 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 - **Phase 1 (`mb-9jfz`)** lands independently and immediately protects both GitHub
   `catalog.sqlite3` and `plugins/softschema/*.sqlite` plus `~/.config/metabrowser/` on
   NFS `$HOME` environments.
-- **Phase 2 (`mb-jv7n`)** lands as part of (or coordinated directly with) Phase 4 of the
+- **Phase 2 (`mb-2xxh`, `mb-jv7n`)** lands as part of (or coordinated directly with)
+  Phase 4 of the
   [Standalone Table Platform and SoftSchema Layering Overhaul](plan-2026-12-30-table-and-softschema-overhaul.md).
 
 ## Open Questions
