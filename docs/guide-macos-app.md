@@ -8,8 +8,8 @@ by the `metab` the app runs for that folder.
 
 For a compatible app and CLI pair, check the
 [release status](guide-installation.md#release-status).
-The [installation guide](guide-installation.md#the-macos-app) covers the published
-alpha, the signed release path and source builds.
+The [installation guide](guide-installation.md#the-macos-app) covers downloading the
+signed, notarized release, guided CLI setup, and building from source.
 Once the app is open:
 
 - Press **Command-O** to open a folder or file.
