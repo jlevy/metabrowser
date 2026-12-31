@@ -5,7 +5,7 @@ title: Post-v0.1 MetaBrowser core roadmap
 kind: epic
 status: in_progress
 priority: 2
-version: 36
+version: 37
 spec_path: TODO.md
 refs:
   - kind: pr
@@ -46,10 +46,11 @@ child_order_hints:
   - is-01m03tsgc3m7e530qfhpdj92tb
   - is-01m7ckp6950rtaehpvzv0cg2wd
   - is-01m7p9mbrvcda53samf39e6xq0
+  - is-01mb566n42rj23gsv8d3zq5wyg
 hold: null
 hold_until: null
 created_at: 2026-07-16T16:48:44.719Z
-updated_at: 2026-11-30T02:35:26.513Z
+updated_at: 2026-12-31T04:37:17.045Z
 started_at: 2026-11-30T02:35:20.544Z
 extensions:
   linear:
