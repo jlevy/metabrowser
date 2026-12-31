@@ -5,7 +5,11 @@ title: Fix Public WebKit monospace 1ex inflation, unbox heading/table inline cod
 kind: task
 status: in_progress
 priority: 2
-version: 2
+version: 3
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1384
+    at: 2026-12-31T17:57:26.369Z
 delegate: antigravity-52589921@spud10
 labels: []
 dependencies: []
@@ -13,7 +17,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-31T17:45:29.508Z
-updated_at: 2026-12-31T17:45:42.595Z
+updated_at: 2026-12-31T17:57:26.371Z
 started_at: 2026-12-31T17:45:42.593Z
 ---
 Fix WebKit 1ex inflation on prepended unicode-range overrides via primary-first range subtraction (css.py & Playground tuner.js); restore Step 2 0.935x boxed inline-code calibration on Public/Hanken; unbox inline code in headings and tables with --inline-code-unboxed-lift (0.970x geometric mean); implement 5-part systematic Markdown table wrapping (whole-word min-content, no header hyphenation, zero cell floor, numeric nowrap, server-side <wbr> technical-delimiter breaks); update docs/design-system.md and explorations/performance-loop/design-rule-measurements.md.
