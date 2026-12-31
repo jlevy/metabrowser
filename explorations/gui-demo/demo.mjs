@@ -76,6 +76,7 @@ export const DEMOS = {
     scenario: "quick.vidtk.md",
     set: [],
     deliver: ["--webp", "--still"],
+    pulls: [974],
     about:
       "the hero README demo: studio-framed macOS window with drop-in titles, bottom-left keycaps, and lower-right frosted callouts",
   },
@@ -103,6 +104,7 @@ export const DEMOS = {
     scenario: "quick.vidtk.md",
     set: ["video.backend=chrome", "video.camera.frame=false"],
     deliver: [],
+    pulls: [974],
     about: "the hero demo in headless Chrome",
   },
   "transitions-chrome": {

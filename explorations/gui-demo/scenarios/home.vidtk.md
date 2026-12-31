@@ -14,6 +14,10 @@ window: { width: 1280, height: 1100, theme: light }
 targets: targets.yaml
 pointer: { seed: 3 }
 typing: { seed: 5 }
+hygiene:
+  allow:
+    - text: "Joshua Levy"
+      reason: the repository's public Git commit author in Overview's Top Contributors card, not the operator's account
 lead_in: 0.5
 tail: 0.3
 steps:

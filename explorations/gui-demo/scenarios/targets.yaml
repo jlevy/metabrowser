@@ -16,7 +16,7 @@ targets:
   # A row of the file tree, by its path from the served folder (app.js, `tree-item`).
   tree.row: '#tab-files .tree-item[data-path="$1"]'
   # A file's or folder's view tabs: rendered, source, overview, treemap (view-composition.js).
-  view.tab: '#preview-pane > .tab-bar > .tab-btn[data-tab="$1"]'
+  view.tab: '#preview-pane > .tab-bar > .tab-btn[data-tab="$1"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="$1"]'
   # Quick Search (search-palette.js).
   palette.input: ".search-palette-overlay:not([hidden]) .search-palette-input"
   palette.dialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
@@ -25,12 +25,17 @@ targets:
   # request. A press on the title opens the pull request; one on the row's change counts
   # shows its files instead, so the point is in the first line.
   pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
-  # A pull request page's tab, by its label: Conversation, Docs, Changes, Commits, Checks
-  # (github/pull-page.js). The tabs carry a role and a label and no data attribute.
-  pull.tab: { role: tab, name: "$1", within: "#preview-pane > .pull-request-host" }
+  # A pull request page's tab, by its visible label: Guided Review, Conversation, Commits,
+  # Docs, Changes, Checks (github/pull-page.js). Uses `text` matching rather than `role/name`
+  # because count-badged tabs set `aria-label="Changes, N"` etc.
+  pull.tab:
+    selector: '#preview-pane > .pull-request-host [role="tab"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host [role="tab"]'
+    text: "$1"
   # The nth commit title link in a pull request's Commits (`M`) tab, counting from 1
   # (github/pull-commits-view.js).
-  pull.commit.row: { selector: ".github-pull-commits-page .github-commit-row-title", nth: "$1" }
+  pull.commit.row:
+    selector: '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-commits-page .github-commit-row-title, #preview-pane > :not(.preview-surface-host) .github-pull-commits-page .github-commit-row-title'
+    nth: "$1"
   # The nth issue row of the Issues list (`I`), counting from 1 (github/issues-panel.js).
   issues.row: { selector: ".github-issues-row[data-issue-number]", nth: "$1", at: [0.5, 0.35] }
   # A row of the Commits list, by its place from the newest, counting from 0 (git-panel.js,
@@ -38,28 +43,32 @@ targets:
   commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
   # A file type in a folder overview's legend, by its family key: python, javascript,
   # markdown (file-type-summary.js, `data-legend-key`). Its tooltip counts its files.
-  overview.type: '#preview-pane [data-active-view="true"] .file-type-summary-legend-item[data-legend-key="family:$1"]'
+  overview.type: '#preview-pane > [data-active-view="true"] .file-type-summary-legend-item[data-legend-key="family:$1"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .file-type-summary-legend-item[data-legend-key="family:$1"]'
   # A cell of a folder overview's treemap, by its label: `src/`, `tests/`
   # (folder-treemap.js, `tm-cell-label`). The point is the label: a folder's middle is
   # covered by the cells of what is in it. The treemap's viewport lies over every cell and
   # finds the one under the pointer itself.
   overview.cell:
-    selector: '#preview-pane [data-active-view="true"] .tm-cell-label'
+    selector: '#preview-pane > [data-active-view="true"] .tm-cell-label, #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .tm-cell-label'
     text: "$1"
     under: ".tm-viewport"
   # Overview Files / Bytes segmented toggle (folder/rollup-controls.js).
-  overview.metric: '#preview-pane [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"]'
+  overview.metric: '#preview-pane > [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"]'
   # Files tree Group-by dropdown trigger and its menu rows (app.js, filter-controls.js).
   filter.group: '#nav-filter-bar .chip-menu-trigger[data-chip-menu-toggle="group"]'
   filter.group.option: '#filter-group-menu .chip-menu-item[data-chip-value="$1"]'
   # Diff toolbar File-type filter dropdown trigger and preset rows (diff/diff-type-filter.js).
-  diff.type: "#preview-pane .diff-type-control [data-chip-menu-toggle]"
-  diff.type.preset: '#preview-pane .diff-type-control .chip-menu-item[data-chip-preset="$1"]'
+  diff.type: '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .diff-type-control [data-chip-menu-toggle], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .diff-type-control [data-chip-menu-toggle], #preview-pane > :not(.preview-surface-host) .diff-type-control [data-chip-menu-toggle]'
+  diff.type.preset: '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .diff-type-control .chip-menu-item[data-chip-preset="$1"], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .diff-type-control .chip-menu-item[data-chip-preset="$1"], #preview-pane > :not(.preview-surface-host) .diff-type-control .chip-menu-item[data-chip-preset="$1"]'
   # A Guided Review step button in the outline, counting from 1 (1 is Overview, 2 is Step 1;
   # github/guided-review.js).
-  guide.step: { selector: ".github-pull-guided-review .github-pull-guide-steps-link", nth: "$1" }
+  guide.step:
+    selector: '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-steps-link, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-steps-link'
+    nth: "$1"
   # A heading link in the docked Markdown Contents outline rail (markdown/inert-toc.js).
-  doc.toc: { selector: '#preview-pane > [data-active-view="true"] .kpress-toc .toc-link', text: "$1" }
+  doc.toc:
+    selector: '#preview-pane > [data-active-view="true"] .kpress-toc .toc-link, #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .kpress-toc .toc-link'
+    text: "$1"
   # The main pane, for a wheel gesture over what is shown.
   preview.pane: "#preview-pane"
   # The navigation sidebar scroller (Files, Pulls, Issues, and Commits lists).
@@ -72,12 +81,14 @@ waits:
   # The main pane shows a view and no navigation is pending (app.js,
   # `beginPreviewNavigation` and `clearPreviewNavigationState`).
   preview.ready:
-    present: ['#preview-pane > [data-active-view="true"]']
+    present:
+      - '#preview-pane > [data-active-view="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
   # The main pane shows the file or folder at a path; the served folder's is empty
   # (app.js, `dataset.renderedPath`).
   preview.shows:
-    present: ['#preview-pane[data-rendered-path="$1"] > [data-active-view="true"]']
+    present:
+      - '#preview-pane[data-rendered-path="$1"] > [data-active-view="true"], #preview-pane[data-rendered-path="$1"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
   # The file tree has its rows (app.js, `aria-busy` on `#tab-files`).
   tree.ready:
@@ -92,7 +103,8 @@ waits:
   # The main pane shows this view of what is open: overview, treemap, source, and the
   # rest of a view tab's `data-tab` (view-composition.js; the pane's `data-active-view`).
   view.on:
-    present: ['#preview-pane[data-active-view="$1"] > [data-active-view="true"]']
+    present:
+      - '#preview-pane[data-active-view="$1"] > [data-active-view="true"], #preview-pane[data-active-view="$1"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
   # The Commits list shows commits (git-panel.js, `git-graph-list`), and the main pane has
   # settled on what showing it opened.
@@ -107,7 +119,7 @@ waits:
   commit.shows:
     present:
       - '#tab-git .git-graph-row.selected[data-ordinal="$1"]'
-      - '#preview-pane[data-preview-owner="git"] .git-commit-header'
+      - '#preview-pane[data-preview-owner="git"] > .git-commit-header, #preview-pane[data-preview-owner="git"] > :not(.preview-surface-host) .git-commit-header, #preview-pane[data-preview-owner="git"] > .preview-surface-host[data-surface-state="active"] .git-commit-header'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
   # A tooltip is up and says this (app.js, `custom-tooltip`).
@@ -142,14 +154,24 @@ waits:
   # The Pulls list shows pull requests.
   pulls.listed:
     present: ['.nav-tab-bar .tab-btn.active[data-tab="pulls"]', ".github-pulls-row[data-number]"]
-  # A switch to Pulls lands on the top pull request (main-tabs.js, `openMainTab`): the list
-  # is drawn and that pull request's page has its header, with nothing still loading and
-  # no refresh it says it runs, which it says only for news (pull-page.js, `news`).
+  # A switch to Pulls lands on the `/pulls` overview list (main-tabs.js, `openMainTab`):
+  # both the sidebar list and the main pane's overview header are drawn, with nothing
+  # still loading or refreshing.
   pulls.landed:
     present:
       - '.nav-tab-bar .tab-btn.active[data-tab="pulls"]'
       - ".github-pulls-row[data-number]"
-      - "#preview-pane > .pull-request-host > .github-pull-header"
+      - '#preview-pane > :not(.preview-surface-host) .view-header-title, #preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-title'
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # Any pull request page has its header and body drawn in the active surface.
+  pull.ready:
+    present:
+      - '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
+      - '#preview-pane > .pull-request-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body > *'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -161,9 +183,13 @@ waits:
   # A refresh from GitHub, which opening a pull request starts, is waited out: its row
   # says "Refreshing…" until it ends (source-freshness.js, `data-tone`).
   pull.header:
-    present: ["#preview-pane > .pull-request-host > .github-pull-header"]
+    present:
+      - '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
     text:
-      - ["#preview-pane > .pull-request-host > .github-pull-header .github-pull-number", "#$1"]
+      - [
+          '#preview-pane > .pull-request-host > .github-pull-header .github-pull-number, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header .github-pull-number',
+          "#$1",
+        ]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -172,11 +198,14 @@ waits:
   # This pull request's page has its header AND its Guided Review numbered steps drawn.
   pull.guide:
     present:
-      - "#preview-pane > .pull-request-host > .github-pull-header"
-      - ".github-pull-guided-review .github-pull-guide-steps-number"
-      - ".github-pull-guided-review .github-pull-guide-step"
+      - '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-steps-number, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-steps-number'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-step, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-step'
     text:
-      - ["#preview-pane > .pull-request-host > .github-pull-header .github-pull-number", "#$1"]
+      - [
+          '#preview-pane > .pull-request-host > .github-pull-header .github-pull-number, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header .github-pull-number',
+          "#$1",
+        ]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -185,8 +214,12 @@ waits:
   # A pull request's page is on the tab with this label, with what the tab shows drawn.
   pull.on:
     text:
-      - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "$1"]
-    present: ["#preview-pane > .pull-request-host .github-pull-body > *"]
+      - [
+          '#preview-pane > .pull-request-host [role="tab"][aria-selected="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host [role="tab"][aria-selected="true"]',
+          "$1",
+        ]
+    present:
+      - '#preview-pane > .pull-request-host .github-pull-body > *, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body > *'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -195,8 +228,12 @@ waits:
   # A pull request's Commits (`M`) tab has its commit rows drawn (github/pull-commits-view.js).
   pull.commits.ready:
     text:
-      - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "Commits"]
-    present: [".github-pull-commits-page .github-commit-row-title"]
+      - [
+          '#preview-pane > .pull-request-host [role="tab"][aria-selected="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host [role="tab"][aria-selected="true"]',
+          "Commits",
+        ]
+    present:
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-commits-page .github-commit-row-title, #preview-pane > :not(.preview-surface-host) .github-pull-commits-page .github-commit-row-title'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -206,8 +243,8 @@ waits:
   # A pull request's single-commit detail view has its header and diff drawn.
   pull.commit.detail:
     present:
-      - ".github-commit-detail-page .github-commit-detail-header"
-      - ".github-commit-diff-host.metabrowser-diff-host .diff-file"
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-commit-detail-page .github-commit-detail-header, #preview-pane > :not(.preview-surface-host) .github-commit-detail-page .github-commit-detail-header'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-commit-diff-host.metabrowser-diff-host .diff-file, #preview-pane > :not(.preview-surface-host) .github-commit-diff-host.metabrowser-diff-host .diff-file'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -219,7 +256,7 @@ waits:
     present:
       - '.nav-tab-bar .tab-btn.active[data-tab="issues"]'
       - ".github-issues-row[data-issue-number]"
-      - "#preview-pane .view-header-title"
+      - '#preview-pane > :not(.preview-surface-host) .view-header-title, #preview-pane > .preview-surface-host[data-surface-state="active"] .view-header-title'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -228,8 +265,8 @@ waits:
   # An issue's detail page (`/issue/<n>`) has its header and metadata rail drawn.
   issue.page.ready:
     present:
-      - "#preview-pane > .github-issue-page > .github-pull-header"
-      - ".github-issue-page .github-rail-slot"
+      - '#preview-pane > .issue-host > .github-pull-header, #preview-pane > .github-issue-page > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .issue-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .github-issue-page > .github-pull-header'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-issue-page .github-rail-slot, #preview-pane > :not(.preview-surface-host) .github-issue-page .github-rail-slot'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -239,12 +276,12 @@ waits:
   home:
     present:
       - '.nav-tab-bar .tab-btn.active[data-tab="files"]'
-      - '#preview-pane[data-rendered-path=""] > [data-active-view="true"]'
+      - '#preview-pane[data-rendered-path=""] > [data-active-view="true"], #preview-pane[data-rendered-path=""] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
   # Overview rollup metric (`files` or `size`) is active.
   overview.metric.on:
     present:
-      - '#preview-pane [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"][aria-checked="true"]'
+      - '#preview-pane > [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"][aria-checked="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .chip[data-chip-key="folder-rollup-metric"][data-chip-value="$1"][aria-checked="true"]'
   # Group-by menu is open in the Files navigation pane.
   filter.group.open:
     present: ['#nav-filter-bar .chip-menu[data-chip-menu="group"][aria-expanded="true"]']
@@ -256,7 +293,7 @@ waits:
   # A Markdown document's Mermaid diagram has finished rendering (markdown/diagrams.js).
   diagram.rendered:
     present:
-      - '#preview-pane[data-rendered-path="$1"] > [data-active-view="true"] [data-kpress-diagram="mermaid"][data-kpress-diagram-status="rendered"]'
+      - '#preview-pane[data-rendered-path="$1"] > [data-active-view="true"] [data-kpress-diagram="mermaid"][data-kpress-diagram-status="rendered"], #preview-pane[data-rendered-path="$1"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] [data-kpress-diagram="mermaid"][data-kpress-diagram-status="rendered"]'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
   # Hold-Shift shortcut reveal is showing live badges across the UI (key-reveal.js).
   key.reveal:
@@ -264,7 +301,7 @@ waits:
   # Repository Pulse view is mounted with its KPI grid and charts (folder/pulse-view.js).
   pulse.ready:
     present:
-      - '#preview-pane[data-active-view="pulse"] > [data-active-view="true"] .folder-pulse-kpi-grid'
+      - '#preview-pane[data-active-view="pulse"] > [data-active-view="true"] .folder-pulse-kpi-grid, #preview-pane[data-active-view="pulse"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-pulse-kpi-grid'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
@@ -274,7 +311,7 @@ waits:
   # Repository Activity feed is mounted with its rows (folder/activity-view.js).
   activity.ready:
     present:
-      - '#preview-pane[data-active-view="activity"] > [data-active-view="true"] .folder-activity-feed'
+      - '#preview-pane[data-active-view="activity"] > [data-active-view="true"] .folder-activity-feed, #preview-pane[data-active-view="activity"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-activity-feed'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
@@ -284,7 +321,7 @@ waits:
   # Repository Contributors view is mounted with contributor rows (folder/contributors-view.js).
   contributors.ready:
     present:
-      - '#preview-pane[data-active-view="contributors"] > [data-active-view="true"] .folder-contributors-row'
+      - '#preview-pane[data-active-view="contributors"] > [data-active-view="true"] .folder-contributors-row, #preview-pane[data-active-view="contributors"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .folder-contributors-row'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
@@ -294,8 +331,8 @@ waits:
   # Guided Review outline and current step card are drawn (github/guided-review.js).
   guide.ready:
     present:
-      - ".github-pull-guided-review .github-pull-guide-steps-number"
-      - ".github-pull-guided-review .github-pull-guide-step"
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-steps-number, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-steps-number'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-step, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-step'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -305,10 +342,11 @@ waits:
   guide.step.active:
     text:
       - [
-          '.github-pull-guided-review .github-pull-guide-steps-link[aria-current="step"] .github-pull-guide-steps-number',
+          '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-steps-link[aria-current="step"] .github-pull-guide-steps-number, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-steps-link[aria-current="step"] .github-pull-guide-steps-number',
           "$1",
         ]
-    present: [".github-pull-guided-review .github-pull-guide-step"]
+    present:
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] .github-pull-subtab[data-subtab-state="active"] .github-pull-guided-review .github-pull-guide-step, #preview-pane > :not(.preview-surface-host) .github-pull-guided-review .github-pull-guide-step'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -317,27 +355,29 @@ waits:
   # Diff view is showing layout $1 (`split` or `unified`; diff/diff-view.js).
   diff.layout:
     present:
-      - '#preview-pane .chip[data-chip-key="diff-layout"][data-chip-value="$1"][aria-checked="true"]'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .chip[data-chip-key="diff-layout"][data-chip-value="$1"][aria-checked="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .chip[data-chip-key="diff-layout"][data-chip-value="$1"][aria-checked="true"], #preview-pane > :not(.preview-surface-host) .chip[data-chip-key="diff-layout"][data-chip-value="$1"][aria-checked="true"]'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
   # Diff file-type filter menu is open or closed (diff/diff-type-filter.js).
   diff.type.open:
-    present: ['#preview-pane .diff-type-control .chip-menu[aria-expanded="true"]']
+    present:
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .diff-type-control .chip-menu[aria-expanded="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .diff-type-control .chip-menu[aria-expanded="true"], #preview-pane > :not(.preview-surface-host) .diff-type-control .chip-menu[aria-expanded="true"]'
   diff.type.closed:
-    present: ['#preview-pane .diff-type-control .chip-menu[aria-expanded="false"]']
+    present:
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .diff-type-control .chip-menu[aria-expanded="false"], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .diff-type-control .chip-menu[aria-expanded="false"], #preview-pane > :not(.preview-surface-host) .diff-type-control .chip-menu[aria-expanded="false"]'
   # Diff file-type preset $1 (e.g. `family:javascript`) is active and its diff files are drawn.
   diff.type.on:
     present:
-      - '#preview-pane .diff-type-control .chip-menu-item[data-chip-preset="$1"][aria-checked="true"]'
-      - "#preview-pane .metabrowser-diff-host .diff-file"
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .diff-type-control .chip-menu-item[data-chip-preset="$1"][aria-checked="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .diff-type-control .chip-menu-item[data-chip-preset="$1"][aria-checked="true"], #preview-pane > :not(.preview-surface-host) .diff-type-control .chip-menu-item[data-chip-preset="$1"][aria-checked="true"]'
+      - '#preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-subtab[data-subtab-state="active"] .metabrowser-diff-host .diff-file, #preview-pane > .preview-surface-host[data-surface-state="active"] > :not(.pull-request-host) .metabrowser-diff-host .diff-file, #preview-pane > :not(.preview-surface-host) .metabrowser-diff-host .diff-file'
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
   # Full folder Treemap is active and its directory cells are rendered (folder-treemap.js).
   treemap.ready:
     present:
-      - '#preview-pane[data-active-view="treemap"] > [data-active-view="true"] .tm-cell-label'
+      - '#preview-pane[data-active-view="treemap"] > [data-active-view="true"] .tm-cell-label, #preview-pane[data-active-view="treemap"] > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .tm-cell-label'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
 
@@ -348,10 +388,11 @@ regions:
   navTabs: ".nav-tab-bar"
   treeContent: "#tree-content"
   previewPane: "#preview-pane"
-  viewTabs: "#preview-pane > .tab-bar"
-  activeView: '#preview-pane > [data-active-view="true"]'
-  prHeader: "#preview-pane > .pull-request-host > .github-pull-header"
-  prBody: "#preview-pane > .pull-request-host .github-pull-body"
+  viewTabs: '#preview-pane > .tab-bar, #preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar'
+  activeView: '#preview-pane > [data-active-view="true"], #preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]'
+  commitHeader: '#preview-pane > :not(.preview-surface-host) .git-commit-header, #preview-pane > .preview-surface-host[data-surface-state="active"] .git-commit-header'
+  prHeader: '#preview-pane > .pull-request-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host > .github-pull-header'
+  prBody: '#preview-pane > .pull-request-host .github-pull-body, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-request-host .github-pull-body'
   pulls: "#tab-pulls .github-pulls-list"
   commits: "#tab-git .git-history-window"
   paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"

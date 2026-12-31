@@ -32,13 +32,33 @@ hygiene:
 lead_in: 0
 tail: 0.5
 warmup:
-  reload: true
+  reload: false
   timeout: 60
   steps:
     - key: P
       wait: pulls.landed
+    - key: "#"
+      wait: palette.ready
+    - type: "974"
+      wait: "palette.selected(#974)"
+    - key: Enter
+      wait: pull.guide(974)
+    - click: guide.step(2)
+      wait: guide.step.active(1)
+    - click: guide.step(3)
+      wait: guide.step.active(2)
+    - key: M
+      wait: pull.commits.ready
+    - key: D
+      wait: pull.on(Docs)
+    - key: G
+      wait: pull.on(Changes)
     - key: I
       wait: issues.listed
+    - click: issues.row(1)
+      wait: issue.page.ready
+    - key: "0"
+      wait: home
 steps:
   - chapter: Intro
     callout:

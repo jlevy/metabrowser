@@ -14,6 +14,12 @@ window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 11 }
 typing: { seed: 23 }
+hygiene:
+  allow:
+    - text: "Joshua Levy"
+      reason: the repository's public Git commit and pull-request author, not the operator's account
+    - text: "joshua@cal.berkeley.edu"
+      reason: the repository's public Git author email in commit history, not private data
 captions: { min_seconds: 2.5 }
 lead_in: 0.8
 tail: 1.5

@@ -31,9 +31,23 @@ hygiene:
 lead_in: 0
 tail: 0.5
 warmup:
-  steps: scenario
-  reload: true
+  reload: false
   timeout: 60
+  steps:
+    - key: M
+      wait: treemap.ready
+    - click: tree.row(biome.json)
+      wait: preview.shows(biome.json)
+    - key: V
+      wait: view.on(tree)
+    - key: T
+      wait: palette.open
+    - type: diff-syntax-highlighting
+      wait: palette.searched(plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
+    - key: Enter
+      wait: diagram.rendered(docs/project/specs/done/plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
+    - key: "0"
+      wait: home
 steps:
   - chapter: Intro
     callout:
