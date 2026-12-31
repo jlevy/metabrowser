@@ -1,0 +1,17 @@
+created_at: 2026-12-31T05:28:36.896Z
+ops:
+  - bead_id: is-01kxnx985gd2k5epmcswersqdk
+    block: |-
+      ⟦tbd⟧
+      `mb-08aj` · epic · in_progress · P2
+      Spec: [TODO.md](https://github.com/jlevy/metabrowser/blob/main/TODO.md)
+      Children: 25 (17 ready)
+      Bead: `tbd show mb-08aj`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 4bf23327-faca-40ed-b28b-0b3870993e50
+    kind: splice_description
+provider: linear
+run_id: 01mb594mrzarhxrx6qpsyjv9ve
+type: in
