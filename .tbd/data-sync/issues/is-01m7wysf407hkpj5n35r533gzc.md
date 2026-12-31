@@ -5,7 +5,7 @@ title: "Design system: icon catalog, shared view header, and visual consistency"
 kind: epic
 status: in_progress
 priority: 2
-version: 135
+version: 136
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/489
@@ -287,7 +287,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:43.967Z
-updated_at: 2026-12-31T22:54:06.491Z
+updated_at: 2026-12-31T23:09:54.476Z
 started_at: 2026-12-02T22:43:23.219Z
 extensions:
   linear:
@@ -300,4 +300,4 @@ What remains: icon-catalog gaps (mb-5t9t, mb-slm3, mb-12ky, mb-d06k, mb-59j2); c
 
 ## Notes
 
-Stack #1392 PRs: #1390 (fix_toc_accent), #1391 (hover_expand_scrollbars), #1393 (responsive_gutters), #1394 (fix_github_list_search_input_size); Layer 5 bead mb-dco4
+Stack #1392 PRs: #1390 (fix_toc_accent), #1391 (hover_expand_scrollbars), #1393 (responsive_gutters), #1394 (fix_github_list_search_input_size), #1395 (rearrange_nav_header_and_meter)
