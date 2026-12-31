@@ -109,4 +109,130 @@ import Testing
         #expect(report.loginPath == ["/Volumes/Home/bin", "/usr/bin"])
         #expect(report.consultedLoginShell)
     }
+
+    @Test func commandConstantsNameTheUvAndMetabInstallCommands() {
+        #expect(SetupGuide.uvInstallCommand == "curl -LsSf https://astral.sh/uv/install.sh | sh")
+        #expect(SetupGuide.uvHomebrewCommand == "brew install uv")
+        #expect(SetupGuide.metabInstallCommand == "uv tool install metabrowser@latest")
+    }
+
+    @Test func guideClassifiesSituationTailorsHeadingAndFlagsAppUpdateHint() {
+        let missing = guide()
+        #expect(missing.situation == .missing)
+        #expect(missing.heading == "Install the metab CLI")
+        #expect(!missing.suggestsAppUpdate)
+
+        let outdated = guide(tried: [
+            CandidateOutcome(path: bin + "/metab", source: .localBin, result: .tooOld(version: "0.12.0")),
+        ])
+        #expect(outdated.situation == .outdated(foundVersion: "0.12.0", path: "~/.local/bin/metab", shortfall: nil))
+        #expect(outdated.heading == "Update metab to \(MetabRequirement.minimum) or later")
+        #expect(!outdated.suggestsAppUpdate)
+
+        let untrusted = guide(tried: [
+            CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
+        ])
+        #expect(untrusted.heading == "Choose or install metab \(MetabRequirement.minimum) or later")
+        #expect(!untrusted.suggestsAppUpdate)
+
+        let rejected = guide(tried: [
+            CandidateOutcome(path: bin + "/metab", source: .localBin, result: .rejected("unexpected output")),
+        ])
+        #expect(rejected.heading == "Choose or install metab \(MetabRequirement.minimum) or later")
+        #expect(rejected.suggestsAppUpdate)
+    }
+
+    @Test func agentInstructionsCoverMissingOutdatedUntrustedRejectedAndConnectedScenarios() {
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "release",
+        ])
+
+        let missingText = guide().agentInstructions(app: app)
+        for required in [
+            "Metabrowser",
+            "0.2.0",
+            MetabRequirement.minimum,
+            "No usable `metab` CLI was found",
+            "command -v uv",
+            ProjectLinks.uvInstallation.absoluteString,
+            SetupGuide.uvInstallCommand,
+            SetupGuide.uvHomebrewCommand,
+            "uv tool update-shell",
+            SetupGuide.metabInstallCommand,
+            "metab --version",
+            ">= \(MetabRequirement.minimum)",
+            "metab doctor",
+            "Refresh",
+            "Metabrowser → Settings → CLI Setup",
+            "~/.local/bin",
+            ProjectLinks.macosSetupGuide.absoluteString,
+            "Review local paths",
+        ] {
+            #expect(missingText.contains(required), "missing text lacked: \(required)")
+        }
+        #expect(!missingText.contains(ProjectLinks.releases.absoluteString))
+
+        let outdatedText = guide(tried: [
+            CandidateOutcome(path: bin + "/metab", source: .localBin, result: .tooOld(version: "0.12.0")),
+            CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
+        ]).agentInstructions(app: app)
+        #expect(outdatedText.contains("Found outdated `metab` 0.12.0 at `~/.local/bin/metab`"))
+        #expect(outdatedText.contains("Automatic discovery skipped `/opt/homebrew/bin/metab`: group writable"))
+
+        let rejectedText = guide(tried: [
+            CandidateOutcome(path: bin + "/metab", source: .localBin, result: .rejected("probe failed")),
+        ]).agentInstructions(app: app)
+        #expect(rejectedText.contains("~/.local/bin/metab could not be used: probe failed."))
+        #expect(rejectedText.contains(ProjectLinks.releases.absoluteString))
+
+        let connected = RuntimeSetup(
+            runtime: Runtime(executable: bin + "/metab", version: "0.19.0", source: .localBin),
+            tools: ToolPaths())
+        let upgradeText = SetupGuide.agentInstructions(
+            app: app, currentSetup: connected, tried: [], binDirectory: bin, home: "/Volumes/Home")
+        #expect(upgradeText.contains("currently using `metab` 0.19.0 at `~/.local/bin/metab` (found: ~/.local/bin)"))
+        #expect(upgradeText.contains(SetupGuide.metabInstallCommand))
+        #expect(!upgradeText.contains(ProjectLinks.releases.absoluteString))
+    }
+
+    @Test func agentInstructionsNotePendingPyPIReleaseWhenNotYetReleased() {
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "dev",
+        ])
+        let text = guide(released: false).agentInstructions(app: app)
+        #expect(text.contains("0.2.0-dev"))
+        #expect(text.contains("pending on PyPI"))
+        #expect(text.contains(".venv/bin/metab"))
+        #expect(text.contains("Choose metab…"))
+    }
+
+    @Test func agentInstructionsSanitizeControlCharactersInPathsAndMetadata() {
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Meta\u{1B}[31mbrowser",
+            "CFBundleShortVersionString": "0.2.0\nEvil",
+            AppIdentity.variantKey: "release",
+        ])
+        let dirtyBin = "/Volumes/Home/.local/\u{1B}[31mbin\nrm -rf /"
+        let dirtyCandidate = CandidateOutcome(
+            path: "/Volumes/Home/bad\u{202E}\npath/metab",
+            source: .loginShell,
+            result: .rejected("err\u{0000}\u{1B}[2J\ninjected"))
+        let text = SetupGuide(
+            tried: [dirtyCandidate], binDirectory: dirtyBin, home: "/Volumes/Home"
+        ).agentInstructions(app: app)
+
+        #expect(!text.contains("\u{1B}"))
+        #expect(!text.contains("\u{202E}"))
+        #expect(!text.contains("\u{0000}"))
+        #expect(text.contains("\u{FFFD}"))
+        // Newlines inside dynamic inputs must not create standalone injected lines.
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(!lines.contains { $0.hasPrefix("rm -rf /") })
+        #expect(!lines.contains { $0.hasPrefix("injected") })
+        #expect(!lines.contains { $0.hasPrefix("Evil") })
+    }
 }

@@ -105,6 +105,12 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [macOS first-run CLI setup, five-tab Settings redesign, and bidirectional compatibility](specs/active/plan-2026-12-30-macos-first-run-and-settings-redesign.md):
+  non-modal startup CLI setup prompt for missing or outdated `metab`, five-tab Settings
+  redesign (**CLI Setup**, **General**, **Folders**, **Plugins**, **Check Setup**) with
+  Astral `uv` guidance, copyable `uv tool install metabrowser@latest` and agent-ready
+  instructions, symmetric CLI-to-app `MINIMUM_MACOS_APP_VERSION` checks in `metab open`
+  and `metab doctor`, and aligned `README.md` and installation docs
 - [Unified SQLite architecture, NFS safety, and cache parity](specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
   three-phase plan establishing `docs/project/architecture/arch-sqlite.md` and a
   `LOCAL_SQLITE_POOL` structural boundary gate (Phase 0), OS mount-locality detection,

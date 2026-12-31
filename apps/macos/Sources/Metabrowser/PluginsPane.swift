@@ -92,7 +92,7 @@ struct PluginsView: View {
                     }
                 }
             } else {
-                Text("No metab is selected, so no plugins are listed. Settings > Setup finds or chooses one.")
+                Text("No metab is selected, so no plugins are listed. Settings > CLI Setup finds or chooses one.")
                     .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

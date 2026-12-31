@@ -88,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var restoreAfterDiscovery = false
     /// Metabrowser > Settings…, made the first time it is shown and kept.
     private var settingsWindow: SettingsWindowController?
+    /// Governs when the non-modal startup CLI setup prompt opens, defers behind
+    /// `LaunchLocationNotice`, or closes without stacking over Settings.
+    private var startupPromptPolicy = StartupPromptPolicy()
+    /// Non-modal startup prompt shown when launch discovery finds no usable `metab`.
+    private var cliSetupPromptWindow: CLISetupPromptWindowController?
     /// The last standard About panel shown, ordered out before opening a refreshed one
     /// when the connected `metab` CLI version changes (`close()` on AppKit's standard
     /// About panel crashes on the next run-loop turn).
@@ -156,7 +161,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        startupPromptPolicy.launchNoticeWillShow()
         LaunchLocationNotice.showIfNeeded()
+        handleStartupPromptAction(startupPromptPolicy.launchNoticeDidClose())
         FolderPage.sweepOpenedCopies()
         if folderSessions.isEmpty {
             WebViewPrewarmer.shared.warm { FolderPage.makePrewarmedWebView() }
@@ -643,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static let openURLRuntimeUnavailable =
-        "Metabrowser needs a server runtime to open this URL. Find or choose metab in Settings, then try again."
+        "Metabrowser needs a server runtime to open this URL. Find or choose metab in Settings > CLI Setup, then try again."
 
     private func failEnteredRuntimeWait() {
         guard let request = waitingEnteredLink else { return }
@@ -1105,7 +1112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Runtime
 
-    /// A search the launch, Refresh in Settings > Setup, or the watch starts
+    /// A search the launch, Refresh in Settings > CLI Setup, or the watch starts
     /// (`RuntimeOperations`). It counts as running before this returns, so a folder
     /// requested in the same run-loop turn waits for it.
     private func beginDiscovery() {
@@ -1152,10 +1159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastLoginPath = report.loginPath
             failEnteredRuntimeWait()
             await prepareGuide()
-            showRuntimeSettings()
+            // A runtime may have been adopted while `prepareGuide()` awaited `uv`.
+            guard selection.setup == nil, !isQuitting else { return }
+            let prompt = StartupSetupPrompt(tried: report.tried, home: DiscoveryEnvironment.live(saved: nil).home)
+            let action = startupPromptPolicy.discoveryNotFound(
+                prompt, isSettingsVisible: settingsWindow?.isWindowVisible == true)
+            handleStartupPromptAction(action)
         case (.recheck(let path, let result), .notFound):
             AppLog.app.error(
-                "\(path, privacy: .public) is no longer usable (\(RuntimeView.describe(result), privacy: .public)); searching again"
+                "\(path, privacy: .public) is no longer usable (\(CLISetupView.describe(result), privacy: .public)); searching again"
             )
         case (.choice(let path), .rejected(.tooOld(let version))):
             runtimeModel.notice = MetabRequirement.flagShortfall(version).map {
@@ -1163,7 +1175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } ?? "\(path) is metab \(version), and Metabrowser needs \(MetabRequirement.minimum) or later."
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.choice(let path), .rejected(let rejected)):
-            runtimeModel.notice = "\(path) is not a working metab: \(RuntimeView.describe(rejected))."
+            runtimeModel.notice = "\(path) is not a working metab: \(CLISetupView.describe(rejected))."
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.search, _):
             AppLog.app.info("a search finished after a newer choice; its result is dropped")
@@ -1184,6 +1196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         warmFontsIfNeeded(for: found)
         runtimeModel.guide = nil
+        handleStartupPromptAction(startupPromptPolicy.runtimeAdopted())
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
             restoreLastSession()
@@ -1242,13 +1255,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: nil)
     }
 
-    /// Settings > Setup, where a missing or rejected `metab` is explained and another
+    /// Settings > CLI Setup, where a missing or rejected `metab` is explained and another
     /// found or chosen: what every start, link, and menu item that needs a runtime opens.
     func showRuntimeSettings() {
-        showSettings(tab: .setup)
+        showSettings(tab: .cliSetup)
+    }
+
+    private func handleStartupPromptAction(_ action: StartupPromptPolicy.Action) {
+        switch action {
+        case .none:
+            break
+        case .showPrompt(let prompt):
+            showCLISetupPrompt(prompt)
+        case .openOrKeepSettings:
+            showSettings(tab: .cliSetup)
+        case .closePrompt:
+            cliSetupPromptWindow?.closePrompt()
+        case .closePromptAndOpenCLISetup:
+            cliSetupPromptWindow?.closePrompt()
+            showSettings(tab: .cliSetup)
+        }
+    }
+
+    private func showCLISetupPrompt(_ prompt: StartupSetupPrompt) {
+        if cliSetupPromptWindow == nil {
+            let controller = CLISetupPromptWindowController()
+            controller.onContinue = { [weak self] in
+                guard let self else { return }
+                self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
+            }
+            controller.onDismiss = { [weak self] in
+                guard let self else { return }
+                self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+            }
+            cliSetupPromptWindow = controller
+        }
+        cliSetupPromptWindow?.show(prompt)
     }
 
     private func showSettings(tab: SettingsTab?) {
+        handleStartupPromptAction(startupPromptPolicy.settingsWillOpen())
         if settingsWindow == nil {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
@@ -1266,7 +1312,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     logsDirectory: appIdentity.logsDirectory(),
                     openBuiltinPlugins: { [weak self] in self?.openAppFile($0) },
                     openCacheFolder: { [weak self] in self?.openCacheFolder(nil) },
-                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }))
+                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }),
+                app: appIdentity)
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
             window.onShow = { [weak self] shown in
                 if shown == .checkSetup { self?.runCheckSetup() }
@@ -1564,9 +1611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let alert = NSAlert()
         alert.messageText = "Metabrowser needs metab to open this location"
-        alert.informativeText = "Choose a working metab in Settings > Setup to browse \(url.lastPathComponent). "
+        alert.informativeText = "Choose a working metab in Settings > CLI Setup to browse \(url.lastPathComponent). "
             + "You can also reveal it in Finder while repairing the runtime.\n\n\(path)"
-        alert.addButton(withTitle: "Open Setup…")
+        alert.addButton(withTitle: "Open CLI Setup…")
         alert.addButton(withTitle: "Reveal in Finder")
         alert.addButton(withTitle: "Cancel")
         switch alert.runModal() {

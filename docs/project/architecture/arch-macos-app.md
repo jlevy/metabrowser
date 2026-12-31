@@ -30,11 +30,11 @@ Paths are under `apps/macos/`.
 | --- | --- |
 | `Sources/ShellCore/Supervision/` | Spawning a server, what it says as it starts, recognizing it as ready, checking its health, and stopping it |
 | `Sources/ShellCore/Runtime/` | Finding `metab`, settling which one runs, and the child environment |
-| `Sources/ShellCore/Setup/` | The version floor, the first-run discovery status, the doctor’s report for Check Setup…, file watches, the restart offer after an upgrade, and the launch notice |
+| `Sources/ShellCore/Setup/` | The version floor, the startup prompt model and policy (`StartupSetupPrompt`, `StartupPromptPolicy`), guided CLI setup (`SetupGuide`), the doctor’s report for Check Setup…, file watches, the restart offer after an upgrade, and the launch notice |
 | `Sources/ShellCore/Logs/`, `Folders/`, `Web/` | Server logs; folder identity, titles, files opened inside folders, GitHub links, their failures, and File > Open URL…, and the saved session; the navigation policy, web view configuration, background page discards, reloads, downloads, the host descriptor, Open links and the files they open, and the web panes’ sites, policy, state, popover layout, and data store |
-| `Sources/ShellCore/App/` | Which build is running (`AppIdentity`), and the title-bar mark |
+| `Sources/ShellCore/App/` | Which build is running (`AppIdentity`), project destination links (`ProjectLinks`), and the title-bar mark |
 | `Sources/ShellViews/` | `DropAwareWebView` and `WebContainerView`, a library of their own so that the WebKit gate’s driver builds the same views, and `TitleLineMenuItem`, the chooser’s menu item, which the tests reach here because `ShellCore` imports no AppKit |
-| `Sources/Metabrowser/` | The AppKit app: lifecycle, menus, folder sessions, windows, and the SwiftUI status and settings views |
+| `Sources/Metabrowser/` | The AppKit app: lifecycle, menus, folder sessions, windows, the startup CLI setup prompt window (`CLISetupPromptWindow`), and the SwiftUI status and five-tab settings views |
 | `webkit-gate/` | The WebKit measurement gate and its driver, which no product ships |
 
 `ShellCore` holds every decision that can be tested without a window, and imports no
@@ -120,9 +120,10 @@ file; a file `--path` names arrives after its ROOT, in one `application(_:open:)
 so `request` opens the root first and then places the file in the most specific open
 folder, which is that root unless a folder inside it holding the file is open.
 It sends only to a bundle at one of `APP_INSTALL_LOCATIONS` whose `Info.plist` names it
-Metabrowser and sets `MetabrowserOpensURLs` to true, so a build that cannot yet open a
-URL, a build registered where it was built, or another app receives nothing, and it
-learns nothing back.
+Metabrowser, sets `MetabrowserOpensURLs` to true, and declares a
+`CFBundleShortVersionString` meeting `MINIMUM_MACOS_APP_VERSION`, so a build that cannot
+yet open a URL, an older app build (`app_too_old`), a build registered where it was
+built, or another app receives nothing, and it learns nothing back.
 
 `ServerLaunch` is the seam for host mode: it owns the arguments, the stdin line, the
 readiness parser and URL, and what a window installs before loading
@@ -289,7 +290,7 @@ and the server, which resolves the link against its mirror, announces the right 
   A network failure can come minutes into a first clone’s fetch (`timed_out`), which a
   retry would start again from zero while holding the repository launch gate; a rate
   limit asks for fewer requests; a server error is GitHub’s to fix; and without `gh`
-  nothing changes until Refresh in Settings > Setup, which restarts nothing.
+  nothing changes until Refresh in Settings > CLI Setup, which restarts nothing.
   The recheck runs the start again, since no route reports the sign-in yet, so each
   switch back to the app while a not-found failure stands costs GitHub that failure’s
   requests: the provider’s size check, when `gh` is found, and the probe of the origin,
@@ -413,7 +414,7 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
+`RuntimeDiscovery.discover` runs on the first launch and from Settings > CLI Setup >
 Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
 `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
 shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
@@ -466,6 +467,15 @@ During alpha, each app release uses the latest published CLI as its floor, as de
 in [Choosing a Version](../../dev-publishing.md#choosing-a-version).
 `accepts` compares the release segments, so a development build can meet the floor.
 
+Compatibility is checked symmetrically in the other direction as well:
+`MINIMUM_MACOS_APP_VERSION` in `src/metabrowser/cli/present.py` declares the oldest
+`CFBundleShortVersionString` compatible with the CLI’s handoff and app contract.
+`metab open` refuses an older bundle with `app_too_old` (falling back to a browser under
+`open_in: auto`), and `metab doctor` (`metab_check` in `src/metabrowser/cli/doctor.py`)
+flags it with a warning and a `Remedy` linking to GitHub Releases.
+`tests/test_macos_app_pins.py` pins `MINIMUM_MACOS_APP_VERSION` at or below
+`apps/macos/VERSION` so a CLI bump cannot lock out the app in the same checkout.
+
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
 inode, size, modification time, and mode), compared every `SetupWatch.interval` and when
 the app becomes active.
@@ -477,11 +487,25 @@ running servers’ environment before the app notices.
 
 ### First Run
 
-When a search finds no usable `metab`, Settings > Setup shows the required version, any
-discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The app
+When startup discovery finds no usable `metab`, `StartupSetupPrompt` classifies the
+outcomes into `.missing`, `.outdated`, or `.unavailable` (setting `suggestAppUpdate`
+when a candidate was rejected so GitHub Releases is surfaced alongside Settings), and
+`StartupPromptPolicy` governs presentation: it defers behind `LaunchLocationNotice` when
+launched from a disk image, suppresses re-popping while Settings is visible (including
+during in-Settings **Refresh**), closes on **Continue** to open **Settings > CLI
+Setup**, and closes automatically when a runtime is adopted.
+`CLISetupPromptWindowController` (`CLISetupPromptWindow.swift`) renders the prompt in a
+non-modal `NSWindow` using `SettingsTypography`, selectable prose, and `ExternalLink`
+(`ProjectLinks.uvHome`, `ProjectLinks.macosSetupGuide`, and `ProjectLinks.releases`).
+
+**Settings > CLI Setup** (`CLISetupView` and `SetupGuideView`) displays the required
+version, discovery notices, Astral `uv` install steps (`ProjectLinks.uvInstallation`),
+the copyable `uv tool install metabrowser@latest` command
+(`SetupGuide.metabInstallCommand`), and a **Copy Instructions for Agent** button backed
+by `SetupGuide.agentInstructions(app:)` (sanitized via `DoctorRun.display`). The app
 asks a uv that passes `ExecutableTrust` where `metab` will appear (`uv tool dir --bin`),
-watches there and every place discovery looks, and when `metab` appears searches again
-and opens the folders that were waiting.
+watches there and every place discovery looks, and when `metab` appears searches again,
+dismisses any open startup prompt, and opens the folders that were waiting.
 
 ### Check Setup…
 
@@ -573,8 +597,11 @@ Applications.
 - **Size.** `NewWindowFrame` sizes new windows to 92% of the screen’s visible height and
   cascades the next window from the window placed last.
 - **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
-  shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
-  pane in its own hosting controller.
+  shows five toolbar tabs (`SettingsTab`): **CLI Setup** (`CLISetupPane.swift`,
+  `terminal`), **General** (`GeneralPane.swift`, `gearshape`), **Folders**
+  (`FoldersPane.swift`, `folder`), **Plugins** (`PluginsPane.swift`,
+  `puzzlepiece.extension`), and **Check Setup** (`CheckSetupPane.swift`, `stethoscope`),
+  each a SwiftUI pane in its own hosting controller.
   AppKit owns the resizable viewport; the hosting controllers do not propagate their
   preferred content sizes.
   `SettingsWindowController.initialContentSize` and `minimumContentSize` define the
@@ -585,14 +612,17 @@ Applications.
   `PathText` keeps path values on one line with middle truncation while retaining the
   full displayed value for native selection, copying, help tags, and accessibility.
   It uses `DoctorRun.display` for invisible characters.
-  All informational text across Settings, status views, and dialogs remains selectable
-  ([Native macOS App](../../design-system.md#native-macos-app)). Settings… shows the tab
-  it showed last; Help > Check Setup… and a status view’s Setup… open their
-  corresponding tabs. The Plugins pane runs `metab plugins list --json`
-  (`PluginInventory`) when it first shows a runtime and on Refresh, and keeps the answer
-  while other tabs show (`PluginListModel`). `SettingsWindowTests` opens the window,
-  presses its tabs through accessibility, checks actual frame and scroll behavior, and
-  copies full paths and part of the setup report.
+  All informational text across Settings, the startup prompt, status views, and dialogs
+  remains selectable ([Native macOS App](../../design-system.md#native-macos-app)).
+  Settings… shows the tab it showed last (or **CLI Setup** on first launch); Help >
+  Check Setup… opens **Check Setup**, and the startup prompt’s **Continue** and a status
+  view’s **CLI Setup…** / **Open CLI Setup…** open **CLI Setup**. The Folders and
+  Plugins panes lazily share `PluginListModel`, which runs `metab plugins list --json`
+  (`PluginInventory`) when either pane first shows a runtime and on Refresh (leaving
+  **CLI Setup** free of plugin discovery) and keeps the answer while other tabs show.
+  `SettingsWindowTests` opens the window, presses all five tabs through accessibility,
+  checks typography, `ExternalLink` usage, actual frame and scroll behavior, and copies
+  full paths, install commands, agent instructions, and part of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are

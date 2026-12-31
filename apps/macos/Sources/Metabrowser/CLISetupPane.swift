@@ -2,8 +2,8 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// What Settings > Setup shows: the `metab` in use, the tools handed to it, and what
-/// discovery looked at. The Plugins pane reads `setup` too.
+/// What Settings > CLI Setup shows: the `metab` in use, the tools handed to it, and what
+/// discovery looked at. The Folders and Plugins panes read `setup` too.
 @Observable final class RuntimeModel {
     var setup: RuntimeSetup?
     var tried: [CandidateOutcome] = []
@@ -23,7 +23,7 @@ struct RuntimeActions {
     var choose: () -> Void
 }
 
-/// The local directories surfaced in Settings > Setup (and Plugins) with direct open actions.
+/// The local directories surfaced in Settings > Folders (and Plugins) with direct open actions.
 struct SettingsFolders {
     var cacheDirectory: URL
     var logsDirectory: URL
@@ -32,12 +32,12 @@ struct SettingsFolders {
     var openLogsFolder: () -> Void
 }
 
-/// Settings > Setup.
-struct RuntimeView: View {
+/// Settings > CLI Setup: finding, installing, updating, and choosing `metab`.
+struct CLISetupView: View {
     let model: RuntimeModel
-    let plugins: PluginListModel
     let actions: RuntimeActions
-    let folders: SettingsFolders
+    let app: AppIdentity
+    @State private var showsUpgradeInstructions = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -46,7 +46,7 @@ struct RuntimeView: View {
                     Text("Runtime").font(SettingsTypography.heading)
                     found(setup)
                 } else if let guide = model.guide {
-                    SetupGuideView(guide: guide)
+                    SetupGuideView(guide: guide, app: app)
                 } else {
                     Text("Runtime").font(SettingsTypography.heading)
                     activity(RuntimeActivity(
@@ -57,19 +57,14 @@ struct RuntimeView: View {
                     Text(notice).font(SettingsTypography.body).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack {
-                    // Disabled while a search runs, which a press would only wait for.
-                    Button("Refresh", action: actions.refresh).disabled(model.isSearching)
-                    Button("Choose metab…", action: actions.choose)
+                actionRow
+                if let setup = model.setup {
+                    upgradeDisclosure(for: setup)
                 }
-                ExternalLink("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
-                Divider()
-                foldersSection
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Preferences").font(SettingsTypography.heading)
-                    WindowPreferencesView().textSelection(.disabled)
-                }
+                ExternalLink(
+                    "Installation and troubleshooting on GitHub",
+                    destination: ProjectLinks.macosSetupGuide,
+                    font: SettingsTypography.smallNSFont)
                 // The pane is the one scroll owner, including long discovery results.
                 if !model.tried.isEmpty {
                     Divider()
@@ -91,82 +86,56 @@ struct RuntimeView: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onAppear { plugins.show(model.setup) }
-        .onChange(of: model.setup) { _, setup in plugins.show(setup) }
     }
 
-    enum BuiltinPluginsStatus: Equatable {
-        case directory(URL)
-        case noRuntime
-        case locating
-        case unavailable
-    }
-
-    var builtinPluginsStatus: BuiltinPluginsStatus {
-        guard let setup = model.setup else { return .noRuntime }
-        if plugins.isDiscovering || plugins.setup != setup || plugins.answer == nil {
-            return .locating
+    @ViewBuilder private var actionRow: some View {
+        HStack {
+            // Disabled while a search runs, which a press would only wait for.
+            if model.setup == nil {
+                Button("Refresh", action: actions.refresh)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isSearching)
+            } else {
+                Button("Refresh", action: actions.refresh)
+                    .disabled(model.isSearching)
+            }
+            Button("Choose metab…", action: actions.choose)
         }
-        if case .inventory(let inventory) = plugins.answer, let directory = inventory.builtinPluginsDirectory {
-            return .directory(directory)
-        }
-        return .unavailable
     }
 
-    var builtinPluginsDirectory: URL? {
-        guard case .directory(let directory) = builtinPluginsStatus else { return nil }
-        return directory
-    }
-
-    func openBuiltinPlugins() {
-        if let directory = builtinPluginsDirectory { folders.openBuiltinPlugins(directory) }
-    }
-
-    private var foldersSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Folders").font(SettingsTypography.heading)
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
-                    Text("Plugins").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    switch builtinPluginsStatus {
-                    case .directory(let directory):
-                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.bodyNSFont)
-                    case .noRuntime:
-                        Text("Select metab to locate built-in plugins")
-                            .font(SettingsTypography.small).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    case .locating:
-                        Text("Locating built-in plugins…")
-                            .font(SettingsTypography.small).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    case .unavailable:
-                        Text("Built-in plugins folder unavailable")
-                            .font(SettingsTypography.small).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+    private func upgradeDisclosure(for setup: RuntimeSetup) -> some View {
+        DisclosureGroup(isExpanded: $showsUpgradeInstructions) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Install or upgrade metab via uv:")
+                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ExternalLink(
+                    "Install uv (docs.astral.sh/uv)",
+                    destination: ProjectLinks.uvInstallation,
+                    font: SettingsTypography.smallNSFont)
+                CopyableCommand(text: SetupGuide.metabInstallCommand)
+                HStack(spacing: 8) {
+                    CopyActionButton(label: "Copy Instructions for Agent") {
+                        let env = DiscoveryEnvironment.live(saved: nil)
+                        let binDirectory = model.guide?.binDirectory ?? RuntimeDiscovery.uvToolBinDirectory(env)
+                        return SetupGuide.agentInstructions(
+                            app: app,
+                            currentSetup: setup,
+                            tried: model.tried,
+                            binDirectory: binDirectory,
+                            home: env.home)
                     }
-                    Button("Open", action: openBuiltinPlugins)
-                        .disabled(builtinPluginsDirectory == nil)
-                        .accessibilityLabel("Open Built-in Plugins Folder")
-                }
-                GridRow {
-                    Text("Cache").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    PathText(path: PathText.displayPath(folders.cacheDirectory), font: SettingsTypography.bodyNSFont)
-                    Button("Open", action: folders.openCacheFolder)
-                        .accessibilityLabel("Open Cache Folder")
-                }
-                GridRow {
-                    Text("Logs").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    PathText(path: PathText.displayPath(folders.logsDirectory), font: SettingsTypography.bodyNSFont)
-                    Button("Open", action: folders.openLogsFolder)
-                        .accessibilityLabel("Open Logs Folder")
+                    Text("Paste into a coding agent to upgrade and verify metab.")
+                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text(
-                "Use the Metabrowser CLI (metab) to inspect or clean cached repositories, "
-                    + "or ask an agent to manage the cache for you."
-            )
-            .font(SettingsTypography.small).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.top, 6)
+        } label: {
+            Text("Install or Upgrade Instructions")
+                .font(SettingsTypography.body)
+                .textSelection(.disabled)
         }
     }
 
@@ -217,7 +186,7 @@ struct RuntimeView: View {
         }
     }
 
-    /// Setup and the no-runtime diagnostic report describe the same discovery outcomes.
+    /// CLI Setup and the no-runtime diagnostic report describe the same discovery outcomes.
     static func placesLooked(_ tried: [CandidateOutcome]) -> String {
         tried.map { "\(DoctorRun.display($0.path)) — \(DoctorRun.display(describe($0.result)))" }.joined(separator: "\n")
     }

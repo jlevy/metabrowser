@@ -23,12 +23,13 @@ Once the app is open:
   request timings and errors.
   See [Browsing the Log](dev-realtime-debugging.md#browsing-the-log).
 
-The CLI is the app’s runtime: install and verify it first with `metab doctor`. Git and
-GitHub CLI are separate tools, not bundled with the app.
+The CLI is the app’s runtime: you can install `metab` beforehand or open the app first
+and follow its guided CLI setup in **Settings > CLI Setup**. Git and GitHub CLI are
+separate tools, not bundled with the app.
 Local files need no GitHub account; Git history and public clones need Git, while
 private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
 [Git and GitHub Setup](guide-installation.md#git-and-github-setup), then use **Settings
-\> Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
+\> CLI Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
 **Help > Metabrowser Documentation** opens the project’s starting guide.
 
 ## Opening Folders and Files
@@ -55,7 +56,7 @@ shows it; each of those windows shows the folder open in the background that you
 at last, or closes if there is none.
 While a dialog or panel is open on one of those windows, it does nothing.
 If a server stops answering or fails to start, the window says so and offers Retry, Open
-Server Log, and **Setup…**.
+Server Log, and **CLI Setup…**.
 
 Opening a folder in Desktop, Documents, Downloads, iCloud Drive, or on another volume
 asks once for access, in Metabrowser’s name, because the app starts the server that
@@ -93,8 +94,9 @@ report, exit codes, and `--dry-run`, which checks a target without sending it.
 - **Only the installed app:** `metab open` sends only to a current build installed in
   the system’s or your own Applications folder, so install the app there and open it
   once. A build elsewhere, such as one left where it was built, is refused with
-  `app_not_installed`, and an older build, or another app an override names, with
-  `app_not_marked`, rather than send what it would drop or run.
+  `app_not_installed`, a build without the handoff marker or another app an override
+  names with `app_not_marked`, and an older app release below the CLI’s minimum
+  compatible app version with `app_too_old`, rather than send what it would drop or run.
   [The command-line guide](reference-cli.md#presenting-a-target-metab-open) lists the
   checks and the developer setting that lifts the first.
 - **A file:** a file named alone joins the most specific folder the app has open that
@@ -196,7 +198,7 @@ the app, and so does `open -b io.github.jlevy.metabrowser URL`
   switch back: Metabrowser tries again by itself, as Retry does, and the window says so.
   Any other failure waits for Retry, since trying again on every switch could restart a
   long clone from the beginning or ask GitHub again while it asks for fewer requests.
-  After installing GitHub CLI, choose Refresh in Settings > Setup first, so that
+  After installing GitHub CLI, choose Refresh in Settings > CLI Setup first, so that
   Metabrowser finds it, then Retry.
 - **A link `metab` refuses**, such as an issues page, shows `metab`’s message, which
   says what to do. A link to another site, an `http` link, and a link with a user name, a
@@ -244,8 +246,8 @@ the app, and so does `open -b io.github.jlevy.metabrowser URL`
 - **Links:** a link to the same server stays in the window, and Command-click opens it
   in a new window of the same folder, which shares its server.
   Links to other sites open in your default browser.
-  Turn on **External URL clicks open as preview popover** in Settings → Setup to preview
-  those links in Metabrowser.
+  Turn on **External URL clicks open as preview popover** in **Settings > General** to
+  preview those links in Metabrowser.
   The preview keeps navigation on the original site and suppresses JavaScript dialogs.
   The preview’s **Open in Browser** button opens the original URL in your default
   browser. Hover over a link to see its destination.
@@ -422,30 +424,41 @@ The servers start one at a time, the front window’s first.
   If no window was open, the one you looked at last opens in a window of its own.
 - **The budget:** a launch rebuilds at most the front 20 windows and 50 pages, a folder
   in the background counting as one.
-- **Turning it off:** clear Settings > Setup > “Reopen the last session’s folders when
-  Metabrowser opens”. The session is still saved.
+- **Turning it off:** clear **Settings > General** > “Reopen the last session’s folders
+  when Metabrowser opens”.
+  The session is still saved.
 
 A restore brings back windows, frames, and pages, but not full screen, Spaces, minimized
 windows, or each window’s Back and Forward history.
 
 ## Settings
 
-**Metabrowser → Settings…** opens at the last selected tab, or **Setup** on first
+**Metabrowser > Settings…** opens at the last selected tab, or **CLI Setup** on first
 launch. Resize the window in either direction; changing tabs or loading a report keeps
 the size you chose. Each pane scrolls when its contents need more room.
 Path values stay on one line, with the middle shortened when necessary to retain the
-filename. Select a path and use **Edit → Copy** to copy it without truncation, or hover
+filename. Select a path and use **Edit > Copy** to copy it without truncation, or hover
 to read the full path.
 Invisible characters are shown safely.
 
-- **Setup:** the selected `metab`, its path and discovery results, the `git`, `gh`, and
-  optional `fdu` tools it hands each server, the **Folders** section, and whether the
-  [last session](#the-last-session) reopens.
-  **Refresh** reruns discovery and **Choose metab…** selects an executable.
-  **Folders** shows the built-in plugins folder, the repository cache folder
-  (`~/.cache/metabrowser`), and the app’s logs folder, each with an **Open** button to
-  browse it in Metabrowser, plus a note pointing to the Metabrowser CLI (`metab`) or an
-  agent for cache management.
+- **CLI Setup:** the selected `metab`, its version, path, how it was found, and the
+  `git` and `gh` tools it hands each server.
+  When no usable `metab` is selected, it shows Astral uv install steps, a copyable
+  `uv tool install metabrowser@latest` command, a **Copy Instructions for Agent**
+  button, and the directory Metabrowser watches automatically; once a runtime is
+  connected, **Install or Upgrade Instructions** keeps the same commands and agent
+  handoff close at hand.
+  **Refresh** reruns discovery, **Choose metab…** selects an executable, and **Places
+  looked** lists every location checked.
+- **General:** everyday window and link preferences under **Windows & Links**: **Reopen
+  the last session’s folders when Metabrowser opens**
+  ([The Last Session](#the-last-session)) and **External URL clicks open as preview
+  popover** ([Windows](#windows)).
+- **Folders:** the local directories Metabrowser uses—**Plugins** (the built-in plugins
+  folder for the selected runtime), **Cache** (`~/.cache/metabrowser`), and **Logs**
+  (`~/Library/Logs/Metabrowser`)—each with an **Open** button to browse it in
+  Metabrowser, plus a note pointing to the Metabrowser CLI (`metab`) or a coding agent
+  for cache management.
   The app offers Finder when it cannot serve a folder, including when the CLI is
   unavailable or the folder window’s server fails to start.
 - **Plugins:** the plugins a new server started with this runtime discovers, each with
@@ -454,20 +467,21 @@ Invisible characters are shown safely.
   plugins it requires, then any discovery errors.
   The app runs [the CLI’s plugin inventory](plugin-sdk-reference.md#inspecting-plugins)
   with the same environment it uses to start its servers, and reuses the result across
-  **Setup** and **Plugins** until **Refresh**, so the list is the inventory
+  **Folders** and **Plugins** until **Refresh**, so the list is the inventory
   `metab plugins list` reports for that runtime.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
-- **Check Setup:** the [setup report](#checking-the-setup).
+- **Check Setup:** the [setup report](#checking-the-setup), matching **Help > Check
+  Setup…**.
 
-**Metabrowser → About Metabrowser** shows the native app build, the connected `metab`
+**Metabrowser > About Metabrowser** shows the native app build, the connected `metab`
 CLI version when a verified runtime is available, and links to the
 [Metabrowser GitHub repository](https://github.com/jlevy/metabrowser).
 
 ## Choosing a metab
 
-At first launch, and again on Settings > Setup > Refresh, the app looks for `metab` in
-several places, among them the one it used last, `METABROWSER_METAB`, and where uv and
-Homebrew install commands; Places looked lists them in the order tried.
+At first launch, and again on Settings > CLI Setup > Refresh, the app looks for `metab`
+in several places, among them the one it used last, `METABROWSER_METAB`, and where uv
+and Homebrew install commands; Places looked lists them in the order tried.
 Your login shell’s `PATH` comes last: the login shell runs only when the other places
 miss `metab`, `git`, or `gh`, and it runs your shell’s startup files in the app’s name,
 which can take seconds.
@@ -478,7 +492,7 @@ which can take seconds.
   upgrade an older installation.
 - **Trust:** the app runs a `metab` it found only if no other account can change it.
   A standard Homebrew prefix, writable by the `admin` group, fails that rule.
-  **Settings > Setup** lists each file the app skips and explains why.
+  **Settings > CLI Setup** lists each file the app skips and explains why.
 - **Choose metab…** runs the file you pick even so, such as a source checkout’s
   `.venv/bin/metab`. `open --env METABROWSER_METAB=/path/to/metab -a Metabrowser`
   instead names a `metab` for the search to try, under the same trust rule.
@@ -495,7 +509,9 @@ which can take seconds.
 uses for its servers.
 The tab shows the selected `metab` path, version, and command.
 Use the results to see which capabilities are available, which need attention, and what
-to do next. **Run Doctor Again** repeats the checks after a fix or a runtime change.
+to do next (including if the running app is older than the selected `metab` requires,
+with a link to [GitHub Releases](https://github.com/jlevy/metabrowser/releases)). **Run
+Doctor Again** repeats the checks after a fix or a runtime change.
 
 If you want help from an agent, use **Copy Report** and include the action that failed.
 The report identifies the app and runtime and shows the command and results.
@@ -507,14 +523,28 @@ output. Without a selected CLI, **Copy Report** includes runtime discovery resul
 
 ## What the App Shows Without a Usable metab
 
-If discovery finds no usable `metab`, Settings > Setup shows the required version and
-why it skipped or rejected any runtimes it found.
-**Installation and troubleshooting on GitHub** opens the
-[README](https://github.com/jlevy/metabrowser#installation) for installing or updating
-the CLI. After setup, use **Refresh** or **Choose metab…** to select your runtime.
+When automatic discovery at launch finds no usable `metab`, Metabrowser shows a
+non-modal **Metabrowser CLI Setup** prompt window explaining what happened: whether
+`metab` is missing, older than the app requires (naming the detected version and path),
+or unusable (skipped by the trust check or rejected during validation).
+The prompt links to [uv](https://docs.astral.sh/uv/) and
+[the installation guide](guide-installation.md#the-macos-app), and links to
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases) if a newer `metab`
+failed validation and may require a newer app build.
 
-The app keeps watching, and when a usable `metab` appears, it opens the folders you
-asked for by itself.
+Click **Continue** to open **Settings > CLI Setup** (or **Not Now** to dismiss the
+prompt). **Settings > CLI Setup** shows the required version, why discovery skipped or
+rejected any candidates it found, Astral uv installation commands, the copyable
+`uv tool install metabrowser@latest` command, and **Copy Instructions for Agent** to
+copy self-contained setup and verification instructions for a coding agent.
+**Installation and troubleshooting on GitHub** opens
+[the macOS installation guide](guide-installation.md#the-macos-app).
+After installing or updating `metab`, click **Refresh** or use **Choose metab…** to
+select your runtime.
+
+Because the startup prompt is non-modal, the app keeps watching while you install or
+update `metab`: as soon as a usable `metab` appears, the prompt closes automatically and
+the app restores your session or opens the folders waiting to start.
 It only runs uv to locate the tool directory, using an executable that passes its trust
 check.
 

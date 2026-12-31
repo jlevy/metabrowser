@@ -2,44 +2,188 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// The first-run screen without a usable metab.
+/// Guided installation and upgrade steps shown in Settings > CLI Setup when no usable `metab`
+/// is selected.
 struct SetupGuideView: View {
     let guide: SetupGuide
+    let app: AppIdentity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Metabrowser needs metab \(MetabRequirement.minimum) or later").font(SettingsTypography.heading)
-            Text("Use Choose metab… to select a compatible runtime, or Refresh to look for one again.")
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(guide.heading)
+                    .font(SettingsTypography.heading)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
+                    Text(notice)
+                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if guide.suggestsAppUpdate {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(
+                            "If a newer metab CLI requires a newer Metabrowser app, download the latest release:"
+                        )
+                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        ExternalLink(
+                            "Check Metabrowser Releases on GitHub",
+                            destination: ProjectLinks.releases,
+                            font: SettingsTypography.smallNSFont)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("1. Install uv").font(SettingsTypography.body).bold()
+                Text(
+                    "The metab CLI is a Python package installed via uv, Astral’s fast Python tool manager. If you don’t have uv yet, install it in your terminal:"
+                )
                 .font(SettingsTypography.body)
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
-                Text(notice).font(SettingsTypography.small).foregroundStyle(.secondary)
+                ExternalLink(
+                    "Install uv (docs.astral.sh/uv)",
+                    destination: ProjectLinks.uvInstallation,
+                    font: SettingsTypography.smallNSFont)
+                CopyableCommand(text: SetupGuide.uvInstallCommand)
+                Text("Or with Homebrew: \(SetupGuide.uvHomebrewCommand) (then run uv tool update-shell once).")
+                    .font(SettingsTypography.small).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Watching for metab in:").font(SettingsTypography.small).foregroundStyle(.secondary)
-            PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("2. Install or update metab").font(SettingsTypography.body).bold()
+                Text("Install or update the Metabrowser CLI in your terminal:")
+                    .font(SettingsTypography.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                CopyableCommand(text: SetupGuide.metabInstallCommand)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("3. Discover the CLI").font(SettingsTypography.body).bold()
+                Text(
+                    "After installing, click Refresh below to discover metab—or wait a moment while Metabrowser watches for it automatically. Then you’re all set."
+                )
+                .font(SettingsTypography.body)
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Watching for metab in:").font(SettingsTypography.small).foregroundStyle(.secondary)
+                    PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Using a coding agent?").font(SettingsTypography.body).bold()
+                Text(
+                    "Copy the complete setup instructions and paste them into a coding agent (such as Claude Code, Codex, or Antigravity) to install and verify metab for you."
+                )
+                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                CopyActionButton(label: "Copy Instructions for Agent") {
+                    guide.agentInstructions(app: app)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
         }
         .textSelection(.enabled)
     }
 }
 
-/// A command shown in a monospaced box, with a button that copies it.
+/// A command shown in a monospaced box, with a button that copies it synchronously.
 struct CopyableCommand: View {
     let text: String
 
     var body: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(text)
-                .font(.system(.body, design: .monospaced))
+                .font(SettingsTypography.smallMonospaced)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 4))
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: .separatorColor)))
+            CopyActionButton(label: "Copy", accessibilityLabel: "Copy \(text)") { text }
+        }
+    }
+}
+
+/// Button that copies plain text synchronously to `NSPasteboard.general` and briefly confirms
+/// with a `"Copied"` label.
+struct CopyActionButton: View {
+    let label: String
+    var accessibilityLabel: String?
+    let payload: () -> String
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        NativePushButton(
+            title: copied ? "Copied" : label,
+            accessibilityLabel: accessibilityLabel ?? label
+        ) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(payload(), forType: .string)
+            copied = true
+            resetTask?.cancel()
+            resetTask = Task {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else { return }
+                copied = false
             }
         }
+        .onDisappear { resetTask?.cancel() }
+    }
+}
+
+/// Native AppKit push button wrapper so VoiceOver labels, dialog key equivalents (`\r` and
+/// `\u{1b}`), and live window click tests behave consistently across SwiftUI panes.
+struct NativePushButton: NSViewRepresentable {
+    let title: String
+    var accessibilityLabel: String?
+    var keyEquivalent: String = ""
+    var isProminent: Bool = false
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: title, target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
+        button.bezelStyle = .push
+        button.font = SettingsTypography.bodyNSFont
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .vertical)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .vertical)
+        updateNSView(button, context: context)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        if button.title != title {
+            button.title = title
+            button.invalidateIntrinsicContentSize()
+        }
+        button.keyEquivalent = keyEquivalent
+        button.bezelColor = isProminent ? .controlAccentColor : nil
+        button.setAccessibilityLabel(accessibilityLabel ?? title)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSButton, context: Context) -> CGSize? {
+        button.intrinsicContentSize
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked(_ sender: Any?) { action() }
     }
 }

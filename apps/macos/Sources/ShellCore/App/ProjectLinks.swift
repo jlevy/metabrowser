@@ -16,6 +16,11 @@ public nonisolated enum ProjectLinks {
     public static var installationGuide: URL { readmeSection("installation") }
     public static let setupHelp = URL(
         string: "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")!
+    public static let uvHome = URL(string: "https://docs.astral.sh/uv/")!
+    public static let uvInstallation = URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!
+    public static let macosSetupGuide = URL(
+        string: "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#the-macos-app")!
+    public static let releases = URL(string: "https://github.com/jlevy/metabrowser/releases")!
 
     private static func readmeSection(_ fragment: String) -> URL {
         var components = URLComponents(url: repository, resolvingAgainstBaseURL: false)

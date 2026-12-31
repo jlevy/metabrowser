@@ -140,7 +140,7 @@ struct CheckSetupView: View {
                 ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
             if !model.hasRuntime {
-                Button("Open Setup", action: openSetup)
+                Button("Open CLI Setup", action: openSetup)
             } else if let command {
                 Button("Copy Command") { Self.copy(command) }
             }
@@ -173,10 +173,10 @@ struct CheckSetupView: View {
         if runtime.tried.isEmpty {
             lines.append("No runtime discovery outcomes are available yet.")
         } else {
-            lines += ["Places looked:", RuntimeView.placesLooked(runtime.tried)]
+            lines += ["Places looked:", CLISetupView.placesLooked(runtime.tried)]
         }
         if let notice = runtime.notice { lines.append("Runtime notice: \(DoctorRun.display(notice))") }
-        lines += ["Open Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
+        lines += ["Open CLI Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -214,7 +214,7 @@ struct CheckSetupView: View {
         if !model.hasRuntime {
             Label("No usable metab is selected; Doctor has not run.", systemImage: "info.circle")
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open Setup", action: openSetup)
+            Button("Open CLI Setup", action: openSetup)
         } else if model.isRunning {
             Text("Running metab doctor…").foregroundStyle(.secondary)
         } else {

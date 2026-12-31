@@ -32,6 +32,7 @@ import Testing
     struct Fixture {
         let controller: SettingsWindowController
         let window: NSWindow
+        let app: AppIdentity
         let runtime: RuntimeModel
         let plugins: PluginListModel
         let checkSetup: CheckSetupModel
@@ -53,6 +54,11 @@ import Testing
         pluginStatus: Int32 = 0
     ) async -> Fixture {
         await runAppKitEventLoop()
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "release",
+        ])
         let runs = Recorder<LaunchSpec>()
         let openedPlugins = Recorder<URL>()
         let openedCache = Recorder<Bool>()
@@ -76,18 +82,19 @@ import Testing
                 logsDirectory: logsDirectory,
                 openBuiltinPlugins: { openedPlugins.append($0) },
                 openCacheFolder: { openedCache.append(true) },
-                openLogsFolder: { openedLogs.append(true) }))
+                openLogsFolder: { openedLogs.append(true) }),
+            app: app)
         let shown = Recorder<SettingsTab>()
         controller.onShow = { shown.append($0) }
         controller.window?.animationBehavior = .none
         return Fixture(
-            controller: controller, window: controller.window!, runtime: runtime, plugins: plugins,
+            controller: controller, window: controller.window!, app: app, runtime: runtime, plugins: plugins,
             checkSetup: checkSetup, runs: runs, openedPlugins: openedPlugins, openedCache: openedCache,
             openedLogs: openedLogs, cacheDirectory: cacheDirectory, logsDirectory: logsDirectory,
             shownRecorder: shown)
     }
 
-    /// The toolbar's tab titled `label`, found as assistive apps find it.
+    /// A button or toolbar tab titled `label`, found as assistive apps find it.
     private func tab(_ label: String, in window: NSWindow) -> NSAccessibilityProtocol? {
         var found: NSAccessibilityProtocol?
         func visit(_ element: Any) {
@@ -121,16 +128,18 @@ import Testing
     @Test func aClickOnThePluginsTabListsThePlugins() async throws {
         let fixture = await fixture()
         let window = fixture.window
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { window.orderOut(nil) }
         #expect(await eventually(within: .seconds(10)) { tab("Plugins", in: window) != nil })
-        let general = window.frame
-        // Setup discovers plugins once to populate the Folders section's built-in plugins path.
-        #expect(await eventually(within: .seconds(10)) { fixture.plugins.answer != nil })
-        #expect(fixture.runs.all.count == 1)
+        let initialFrame = window.frame
+        // CLI Setup alone does not run plugin discovery.
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(fixture.runs.all.isEmpty)
+        #expect(fixture.plugins.answer == nil)
 
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
+        #expect(await eventually(within: .seconds(10)) { fixture.plugins.answer != nil })
         #expect(fixture.shown.last == .plugins)
         guard case .inventory(let listed) = fixture.plugins.answer else {
             Issue.record("the pane did not list the plugins: \(String(describing: fixture.plugins.answer))")
@@ -139,12 +148,14 @@ import Testing
         #expect(listed.plugins.map(\.name) == ["agents", "binary", "sqlite"])
         #expect(fixture.runs.all.map(\.arguments) == [PluginInventory.arguments])
         #expect(fixture.runs.all.first?.executable == Self.setup.runtime.executable)
-        #expect(window.frame == general, "discovering a list keeps the chosen viewport")
+        #expect(window.frame == initialFrame, "discovering a list keeps the chosen viewport")
         #expect(window.title == "Plugins")
 
-        // Switching between Setup and Plugins reuses the cached list; Refresh discovers again.
-        try click(tab("Setup", in: window))
-        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .setup })
+        // Switching across CLI Setup, Folders, and Plugins reuses the cached list; Refresh discovers again.
+        try click(tab("CLI Setup", in: window))
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .cliSetup })
+        try click(tab("Folders", in: window))
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .folders })
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.runs.all.count == 1)
@@ -152,15 +163,14 @@ import Testing
         #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
     }
 
-    @Test func setupFoldersSectionShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
+    @Test func foldersTabShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
         let fixture = await fixture()
         let window = fixture.window
         let expectedPlugins = "/opt/metab/lib/metabrowser/builtin_plugins"
         let expectedCache = "/Volumes/Home/.cache/metabrowser"
         let expectedLogs = "/Volumes/Home/Library/Logs/Metabrowser"
-        let view = RuntimeView(
-            model: fixture.runtime, plugins: fixture.plugins,
-            actions: RuntimeActions(refresh: {}, choose: {}),
+        let view = FoldersSettingsView(
+            runtime: fixture.runtime, plugins: fixture.plugins,
             folders: SettingsFolders(
                 cacheDirectory: fixture.cacheDirectory,
                 logsDirectory: fixture.logsDirectory,
@@ -168,14 +178,19 @@ import Testing
                 openCacheFolder: { fixture.openedCache.append(true) },
                 openLogsFolder: { fixture.openedLogs.append(true) }))
 
+        // Showing CLI Setup alone never triggers plugin discovery.
+        fixture.controller.show(.cliSetup)
+        defer { window.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(fixture.runs.all.isEmpty)
+
         // Before discovery starts for the active runtime, status is locating (never unavailable).
         #expect(view.builtinPluginsStatus == .locating)
         #expect(view.builtinPluginsDirectory == nil)
         view.openBuiltinPlugins()
         #expect(fixture.openedPlugins.all.isEmpty)
 
-        fixture.controller.show(.setup)
-        defer { window.orderOut(nil) }
+        fixture.controller.show(.folders)
         #expect(await eventually(within: .seconds(10)) {
             let paths = Set(views(NSTextField.self, in: window.contentView).map(\.stringValue))
             return paths.contains(expectedPlugins) && paths.contains(expectedCache) && paths.contains(expectedLogs)
@@ -195,12 +210,11 @@ import Testing
 
         // When plugin discovery fails, status settles to unavailable and opening stays disabled.
         let failed = await self.fixture(inventory: ["boom"], pluginStatus: 1)
-        failed.controller.show(.setup)
+        failed.controller.show(.folders)
         defer { failed.window.orderOut(nil) }
         #expect(await eventually(within: .seconds(10)) { failed.plugins.answer != nil })
-        let failedView = RuntimeView(
-            model: failed.runtime, plugins: failed.plugins,
-            actions: RuntimeActions(refresh: {}, choose: {}),
+        let failedView = FoldersSettingsView(
+            runtime: failed.runtime, plugins: failed.plugins,
             folders: SettingsFolders(
                 cacheDirectory: failed.cacheDirectory,
                 logsDirectory: failed.logsDirectory,
@@ -213,12 +227,21 @@ import Testing
 
         // Without any runtime, Cache and Logs folders remain rendered while Plugins stays withheld.
         let noRuntime = await self.fixture(setup: nil)
-        noRuntime.controller.show(.setup)
+        noRuntime.controller.show(.folders)
         defer { noRuntime.window.orderOut(nil) }
         #expect(await eventually(within: .seconds(10)) {
             let paths = Set(views(NSTextField.self, in: noRuntime.window.contentView).map(\.stringValue))
             return paths.contains(expectedCache) && paths.contains(expectedLogs) && !paths.contains(expectedPlugins)
         })
+        let noRuntimeView = FoldersSettingsView(
+            runtime: noRuntime.runtime, plugins: noRuntime.plugins,
+            folders: SettingsFolders(
+                cacheDirectory: noRuntime.cacheDirectory,
+                logsDirectory: noRuntime.logsDirectory,
+                openBuiltinPlugins: { noRuntime.openedPlugins.append($0) },
+                openCacheFolder: {},
+                openLogsFolder: {}))
+        #expect(noRuntimeView.builtinPluginsStatus == .noRuntime)
     }
 
     @Test func renderedSettingsTextUsesOnlyBodyAndSmallPlainTextSizes() async throws {
@@ -239,36 +262,71 @@ import Testing
 
         let allowed: Set<CGFloat> = [NSFont.systemFontSize, NSFont.smallSystemFontSize]
         var observed: Set<CGFloat> = []
-
-        fixture.controller.show(.setup)
-        #expect(await eventually(within: .seconds(10)) {
-            let fields = views(NSTextField.self, in: window.contentView)
-            return fields.contains { $0.stringValue == "/opt/metab/lib/metabrowser/builtin_plugins" }
-                && fields.contains { $0.stringValue == "/opt/missing/bin/metab" }
-        })
-        for field in views(NSTextField.self, in: window.contentView) {
-            if let size = field.font?.pointSize { observed.insert(size) }
+        func recordSizes(in root: NSView?) {
+            for field in views(NSTextField.self, in: root) {
+                if let size = field.font?.pointSize { observed.insert(size) }
+            }
         }
 
+        // Tab 1: CLI Setup (connected)
+        fixture.controller.show(.cliSetup)
+        #expect(await eventually(within: .seconds(10)) {
+            let fields = views(NSTextField.self, in: window.contentView)
+            return fields.contains { $0.stringValue == "metab \(MetabRequirement.minimum)" }
+                && fields.contains { $0.stringValue == "/opt/missing/bin/metab" }
+        })
+        recordSizes(in: window.contentView)
+
+        // Tab 1: CLI Setup (disconnected guide with copyable commands and agent card)
+        let disconnected = await self.fixture(setup: nil)
+        let home = "/Volumes/Home"
+        let rejected = [
+            CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .rejected("bad output"))
+        ]
+        disconnected.runtime.tried = rejected
+        disconnected.runtime.guide = SetupGuide(tried: rejected, binDirectory: "\(home)/.local/bin", home: home)
+        disconnected.controller.show(.cliSetup)
+        defer { disconnected.window.orderOut(nil) }
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: disconnected.window.contentView).contains {
+                $0.stringValue == SetupGuide.metabInstallCommand
+            }
+        })
+        recordSizes(in: disconnected.window.contentView)
+
+        // Tab 2: General
+        fixture.controller.show(.general)
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == "Windows & Links" }
+        })
+        recordSizes(in: window.contentView)
+
+        // Tab 3: Folders
+        fixture.controller.show(.folders)
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue == "/opt/metab/lib/metabrowser/builtin_plugins"
+            }
+        })
+        recordSizes(in: window.contentView)
+
+        // Tab 4: Plugins
         fixture.controller.show(.plugins)
         #expect(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains {
                 $0.stringValue == "/opt/metab/lib/metabrowser/builtin_plugins"
             }
         })
-        for field in views(NSTextField.self, in: window.contentView) {
-            if let size = field.font?.pointSize { observed.insert(size) }
-        }
+        recordSizes(in: window.contentView)
 
+        // Tab 5: Check Setup (structured + raw report)
         fixture.controller.show(.checkSetup)
         #expect(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains {
                 $0.stringValue == "/Volumes/Home/.config/metabrowser"
             }
         })
-        for field in views(NSTextField.self, in: window.contentView) {
-            if let size = field.font?.pointSize { observed.insert(size) }
-        }
+        recordSizes(in: window.contentView)
 
         fixture.checkSetup.showsRawReport = true
         #expect(await eventually(within: .seconds(10)) {
@@ -280,15 +338,34 @@ import Testing
             observed.insert(font.pointSize)
         }
 
+        // Startup CLI setup prompt window (both missing and unavailable with detailText)
+        let promptController = CLISetupPromptWindowController()
+        promptController.window?.animationBehavior = .none
+        defer { promptController.closePrompt() }
+        for prompt in [
+            StartupSetupPrompt(tried: [], home: home),
+            StartupSetupPrompt(tried: rejected, home: home),
+        ] {
+            promptController.show(prompt)
+            #expect(await eventually(within: .seconds(10)) {
+                views(NSTextField.self, in: promptController.window?.contentView).contains {
+                    $0.stringValue == prompt.headline
+                }
+            })
+            recordSizes(in: promptController.window?.contentView)
+        }
+
         #expect(observed == allowed)
     }
 
     @Test func everyTabKeepsTheUserSizedWindowAndItsNativeToolbar() async throws {
+        #expect(SettingsTab.allCases.map(\.label) == ["CLI Setup", "General", "Folders", "Plugins", "Check Setup"])
+
         let fixture = await fixture()
         let window = fixture.window
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { window.orderOut(nil) }
-        #expect(await eventually(within: .seconds(10)) { tab("Setup", in: window) != nil })
+        #expect(await eventually(within: .seconds(10)) { tab("CLI Setup", in: window) != nil })
         #expect(window.styleMask.contains(.resizable))
         #expect(window.contentMinSize == SettingsWindowController.minimumContentSize)
         var resized = window.frame
@@ -304,9 +381,9 @@ import Testing
             try? await Task.sleep(for: .milliseconds(200))
             #expect(window.frame == first)
         }
-        // Setup came on screen with the window; each other pane once, as it was pressed.
-        #expect(fixture.shown.first == .setup)
-        #expect(Array(fixture.shown.drop(while: { $0 == .setup })) == [.plugins, .checkSetup])
+        // CLI Setup came on screen with the window; each other pane once, as it was pressed.
+        #expect(fixture.shown.first == .cliSetup)
+        #expect(Array(fixture.shown.drop(while: { $0 == .cliSetup })) == [.general, .folders, .plugins, .checkSetup])
         window.close()
         fixture.controller.show(nil)
         #expect(window.frame == first, "reopening preserves the chosen size too")
@@ -314,7 +391,7 @@ import Testing
 
     @Test func firstPresentationFitsTheUsableDisplayEvenBelowTheUsualMinimum() async {
         let fixture = await fixture()
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { fixture.window.orderOut(nil) }
         let visible = NSRect(x: 120, y: 160, width: 500, height: 340)
         SettingsWindowController.place(fixture.window, within: visible)
@@ -344,14 +421,15 @@ import Testing
             logsDirectory: URL(filePath: path + "-logs", directoryHint: .isDirectory),
             inventory: longInventory)
         let window = fixture.window
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { window.orderOut(nil) }
         window.setContentSize(SettingsWindowController.minimumContentSize)
         let frame = window.frame
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-path-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
 
-        for pane in [SettingsTab.setup, .checkSetup] {
+        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 3), (.folders, 3), (.checkSetup, 2)]
+        for (pane, expectedCount) in expectedCounts {
             fixture.controller.show(pane)
             if pane == .checkSetup {
                 fixture.checkSetup.answer = .report(DoctorReport(ok: true, rows: [
@@ -361,10 +439,10 @@ import Testing
             }
             #expect(await eventually(within: .seconds(10)) {
                 let fields = views(NSTextField.self, in: window.contentView).filter { $0.stringValue.hasPrefix(path) }
-                return fields.count == (pane == .setup ? 6 : 2) && fields.allSatisfy { $0.frame.width > 0 }
+                return fields.count == expectedCount && fields.allSatisfy { $0.frame.width > 0 }
             })
             let fields = views(NSTextField.self, in: window.contentView).filter { $0.stringValue.hasPrefix(path) }
-            #expect(fields.count == (pane == .setup ? 6 : 2))
+            #expect(fields.count == expectedCount)
             let narrowWidth = try #require(fields.first).frame.width
             window.setContentSize(NSSize(width: SettingsWindowController.initialContentSize.width + 150, height: 500))
             #expect(await eventually(within: .seconds(10)) { fields.first!.frame.width > narrowWidth + 200 })
@@ -407,7 +485,7 @@ import Testing
         let view = CheckSetupView(model: fixture.checkSetup, runtime: fixture.runtime, actions: .init(refresh: {}), openSetup: {})
         defer { window.orderOut(nil) }
         fixture.checkSetup.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
-        for pane in [SettingsTab.setup, .checkSetup] {
+        for pane in [SettingsTab.cliSetup, .checkSetup] {
             fixture.controller.show(pane)
             try #require(await eventually(within: .seconds(10)) {
                 views(NSTextField.self, in: window.contentView).contains { $0.stringValue == shown }
@@ -476,10 +554,10 @@ import Testing
         // Asked for again while it shows, as Help > Check Setup… is: it runs again.
         fixture.controller.show(.checkSetup)
         #expect(fixture.shown == [.checkSetup, .checkSetup])
-        fixture.controller.show(.setup)
-        #expect(fixture.shown.last == .setup)
+        fixture.controller.show(.cliSetup)
+        #expect(fixture.shown.last == .cliSetup)
         fixture.controller.show(nil)
-        #expect(fixture.shown.last == .setup)
+        #expect(fixture.shown.last == .cliSetup)
         #expect(window.isVisible)
     }
 
@@ -657,7 +735,7 @@ import Testing
         fixture.runtime.guide = SetupGuide(
             tried: tried, binDirectory: "\(home)/.local/bin", home: home, minimumIsReleased: false)
         try #require(fixture.runtime.guide?.notices.count == 3)
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { window.orderOut(nil) }
         window.setContentSize(SettingsWindowController.minimumContentSize)
         let frame = window.frame
@@ -685,6 +763,9 @@ import Testing
         try? await Task.sleep(for: .milliseconds(300))
         #expect(fixture.runs.all.isEmpty)
         #expect(fixture.plugins.answer == nil)
+        #expect(views(NSTextField.self, in: window.contentView).contains {
+            $0.stringValue.contains("Settings > CLI Setup")
+        })
         fixture.runtime.tried = [
             CandidateOutcome(path: "/opt/older/bin/metab", source: .chosen, result: .tooOld(version: "0.11.0"))
         ]
@@ -702,6 +783,7 @@ import Testing
         #expect(report.string.contains("Doctor: not run"))
         #expect(report.string.contains("/opt/older/bin/metab — metab 0.11.0"))
         #expect(report.string.contains("The chosen metab cannot run this app."))
+        #expect(report.string.contains("Open CLI Setup"))
         #expect(report.string.contains(ProjectLinks.setupHelp.absoluteString))
         #expect(report.isSelectable)
         #expect(fixture.runs.all.isEmpty, "the recovery report starts no command")
@@ -737,14 +819,15 @@ import Testing
         #expect(longView.fittingSize.height > 2 * shortView.fittingSize.height)
     }
 
-    /// mb-3v6v: Settings > Setup previously rendered the selected metab CLI version (and
+    /// mb-3v6v: Settings > CLI Setup previously rendered the selected metab CLI version (and
     /// adjacent informational labels) without `.textSelection(.enabled)`, so users could not
     /// drag-select and copy the version string with the mouse. Every informational label
-    /// across Settings panes and Open URL must be selectable and copyable.
+    /// across Settings panes, the startup CLI setup prompt, and Open URL must be selectable
+    /// and copyable.
     @Test func settingsInformationalTextIncludingCLIVersionIsMouseSelectableAndCopyable() async throws {
         let fixture = await fixture()
         let window = fixture.window
-        fixture.controller.show(.setup)
+        fixture.controller.show(.cliSetup)
         defer { window.orderOut(nil) }
         let versionText = "metab \(MetabRequirement.minimum)"
         try #require(await eventually(within: .seconds(10)) {
@@ -775,6 +858,30 @@ import Testing
             })
         #expect(missingGhField.isSelectable && !missingGhField.isEditable)
 
+        fixture.controller.show(.general)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue.contains("Session restore reopens")
+            }
+        })
+        let generalHelper = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue.contains("Session restore reopens")
+            })
+        #expect(generalHelper.isSelectable && !generalHelper.isEditable)
+
+        fixture.controller.show(.folders)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue.contains("inspect or clean cached repositories")
+            }
+        })
+        let foldersHelper = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue.contains("inspect or clean cached repositories")
+            })
+        #expect(foldersHelper.isSelectable && !foldersHelper.isEditable)
+
         fixture.controller.show(.checkSetup)
         let selectedCLILabel = "Selected CLI: \(versionText)"
         try #require(await eventually(within: .seconds(10)) {
@@ -793,6 +900,23 @@ import Testing
             views(NSTextField.self, in: window.contentView).first { $0.stringValue == pluginsSubtitle })
         #expect(pluginsSubtitleField.isSelectable && !pluginsSubtitleField.isEditable)
 
+        // Startup CLI setup prompt informational text is selectable too.
+        let promptController = CLISetupPromptWindowController()
+        promptController.window?.animationBehavior = .none
+        let prompt = StartupSetupPrompt(tried: [], home: "/Volumes/Home")
+        promptController.show(prompt)
+        defer { promptController.closePrompt() }
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: promptController.window?.contentView).contains {
+                $0.stringValue == prompt.leadText
+            }
+        })
+        let promptLead = try #require(
+            views(NSTextField.self, in: promptController.window?.contentView).first {
+                $0.stringValue == prompt.leadText
+            })
+        #expect(promptLead.isSelectable && !promptLead.isEditable)
+
         // Open URL informational prompt and examples are selectable too.
         let openURL = OpenURLWindowController(onOpen: { _ in }, onDrop: { _ in })
         let openURLWindow = try #require(openURL.window)
@@ -810,8 +934,9 @@ import Testing
 
     /// mb-3v6v: Bare SwiftUI `Link(...)` views on macOS show no hover underline, pointing
     /// cursor, or outward-arrow icon. Every external link in native SwiftUI views must go
-    /// through `ExternalLink`, and Settings' GitHub link must expose link accessibility and
-    /// its destination tooltip.
+    /// through `ExternalLink`, and every external link in Settings > CLI Setup and the
+    /// startup CLI setup prompt must expose hover underline, arrow icon, link accessibility,
+    /// destination tooltip, and click dispatch.
     @Test func nativeExternalLinksUseSharedExternalLinkPrimitiveWithArrowAndTooltip() async throws {
         let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -825,34 +950,206 @@ import Testing
         }
         #expect(offenders.isEmpty, "use ExternalLink instead of bare Link in \(offenders.map(\.lastPathComponent))")
 
-        let fixture = await fixture()
-        let window = fixture.window
-        fixture.controller.show(.setup)
-        defer { window.orderOut(nil) }
-        let linkTitle = "Installation and troubleshooting on GitHub"
-        try #require(await eventually(within: .seconds(10)) {
-            views(ExternalLinkButton.self, in: window.contentView).contains { $0.linkTitle == linkTitle }
-        })
-        let link = try #require(
-            views(ExternalLinkButton.self, in: window.contentView).first { $0.linkTitle == linkTitle })
-        #expect(link.image != nil)
-        #expect(link.imagePosition == .imageTrailing)
-        #expect(link.toolTip == ProjectLinks.installationGuide.absoluteString)
-        #expect(link.accessibilityRole() == .link)
-
         func underlineStyle(of button: ExternalLinkButton) -> Int {
             button.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int ?? 0
         }
-        #expect(underlineStyle(of: link) == 0, "resting external link is not underlined")
-        link.setHovered(true)
-        #expect(underlineStyle(of: link) == NSUnderlineStyle.single.rawValue, "hover underlines the link")
-        link.setHovered(false)
-        #expect(underlineStyle(of: link) == 0)
 
-        let opened = Recorder<URL>()
-        link.openURL = { opened.append($0) }
-        link.performClick(nil)
-        #expect(opened.all == [ProjectLinks.installationGuide])
+        func verifyLink(title: String, expectedURL: URL, in root: NSView?) async throws {
+            try #require(await eventually(within: .seconds(10)) {
+                views(ExternalLinkButton.self, in: root).contains { $0.linkTitle == title }
+            })
+            let link = try #require(views(ExternalLinkButton.self, in: root).first { $0.linkTitle == title })
+            #expect(link.image != nil)
+            #expect(link.imagePosition == .imageTrailing)
+            #expect(link.toolTip == expectedURL.absoluteString)
+            #expect(link.accessibilityRole() == .link)
+            #expect(underlineStyle(of: link) == 0, "resting external link is not underlined")
+            link.setHovered(true)
+            #expect(underlineStyle(of: link) == NSUnderlineStyle.single.rawValue, "hover underlines the link")
+            link.setHovered(false)
+            #expect(underlineStyle(of: link) == 0)
+
+            let opened = Recorder<URL>()
+            link.openURL = { opened.append($0) }
+            link.performClick(nil)
+            #expect(opened.all == [expectedURL])
+        }
+
+        // CLI Setup tab (disconnected guide with app-update Releases link + uv + GitHub guide)
+        let home = "/Volumes/Home"
+        let rejected = [
+            CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .rejected("probe failed"))
+        ]
+        let fixture = await fixture(setup: nil)
+        fixture.runtime.tried = rejected
+        fixture.runtime.guide = SetupGuide(tried: rejected, binDirectory: "\(home)/.local/bin", home: home)
+        let window = fixture.window
+        fixture.controller.show(.cliSetup)
+        defer { window.orderOut(nil) }
+
+        try await verifyLink(
+            title: "Install uv (docs.astral.sh/uv)",
+            expectedURL: ProjectLinks.uvInstallation,
+            in: window.contentView)
+        try await verifyLink(
+            title: "Check Metabrowser Releases on GitHub",
+            expectedURL: ProjectLinks.releases,
+            in: window.contentView)
+        try await verifyLink(
+            title: "Installation and troubleshooting on GitHub",
+            expectedURL: ProjectLinks.macosSetupGuide,
+            in: window.contentView)
+
+        // Startup CLI setup prompt window (unavailable state exposing all three links)
+        let promptController = CLISetupPromptWindowController()
+        promptController.window?.animationBehavior = .none
+        let prompt = StartupSetupPrompt(tried: rejected, home: home)
+        promptController.show(prompt)
+        defer { promptController.closePrompt() }
+
+        try await verifyLink(
+            title: "About uv (docs.astral.sh/uv)",
+            expectedURL: ProjectLinks.uvHome,
+            in: promptController.window?.contentView)
+        try await verifyLink(
+            title: "Setup instructions on github.com/jlevy/metabrowser",
+            expectedURL: ProjectLinks.macosSetupGuide,
+            in: promptController.window?.contentView)
+        try await verifyLink(
+            title: "Metabrowser Releases on GitHub",
+            expectedURL: ProjectLinks.releases,
+            in: promptController.window?.contentView)
+    }
+
+    @Test func cliSetupCopyButtonsWriteCommandsAndAgentInstructionsToPasteboard() async throws {
+        let home = "/Volumes/Home"
+        let tried = [
+            CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .tooOld(version: "0.12.0"))
+        ]
+        let guide = SetupGuide(tried: tried, binDirectory: "\(home)/.local/bin", home: home)
+        let fixture = await fixture(setup: nil)
+        fixture.runtime.tried = tried
+        fixture.runtime.guide = guide
+        let window = fixture.window
+        fixture.controller.show(.cliSetup)
+        defer { window.orderOut(nil) }
+
+        let uvCopyLabel = "Copy \(SetupGuide.uvInstallCommand)"
+        let metabCopyLabel = "Copy \(SetupGuide.metabInstallCommand)"
+        let agentCopyLabel = "Copy Instructions for Agent"
+        try #require(await eventually(within: .seconds(10)) {
+            let buttons = views(NSButton.self, in: window.contentView)
+            return buttons.contains { $0.accessibilityLabel() == uvCopyLabel }
+                && buttons.contains { $0.accessibilityLabel() == metabCopyLabel }
+                && buttons.contains { $0.accessibilityLabel() == agentCopyLabel }
+        })
+
+        let uvButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == uvCopyLabel })
+        uvButton.performClick(nil)
+        #expect(NSPasteboard.general.string(forType: .string) == SetupGuide.uvInstallCommand)
+
+        let metabButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == metabCopyLabel })
+        metabButton.performClick(nil)
+        #expect(NSPasteboard.general.string(forType: .string) == SetupGuide.metabInstallCommand)
+        #expect(await eventually(within: .seconds(10)) { metabButton.title == "Copied" })
+
+        let agentButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == agentCopyLabel })
+        agentButton.performClick(nil)
+        #expect(NSPasteboard.general.string(forType: .string) == guide.agentInstructions(app: fixture.app))
+        #expect(await eventually(within: .seconds(10)) { agentButton.title == "Copied" })
+    }
+
+    @Test func cliSetupPromptWindowRendersSituationsAndManagesCallbacks() async throws {
+        await runAppKitEventLoop()
+        let home = "/Volumes/Home"
+        let controller = CLISetupPromptWindowController()
+        let window = try #require(controller.window)
+        window.animationBehavior = .none
+        defer { controller.closePrompt() }
+
+        let continued = Recorder<Bool>()
+        let dismissed = Recorder<Bool>()
+        controller.onContinue = { continued.append(true) }
+        controller.onDismiss = { dismissed.append(true) }
+
+        // 1. Missing CLI
+        let missing = StartupSetupPrompt(tried: [], home: home)
+        controller.show(missing)
+        #expect(window.isVisible)
+        #expect(window.title == missing.windowTitle)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == missing.headline }
+        })
+        #expect(!views(ExternalLinkButton.self, in: window.contentView).contains {
+            $0.destination == ProjectLinks.releases
+        })
+
+        // 2. Outdated CLI
+        let outdated = StartupSetupPrompt(
+            tried: [CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .tooOld(version: "0.12.0"))],
+            home: home)
+        controller.show(outdated)
+        try #require(await eventually(within: .seconds(10)) {
+            let fields = views(NSTextField.self, in: window.contentView)
+            return fields.contains { $0.stringValue == outdated.headline }
+                && fields.contains { $0.stringValue == outdated.detailText }
+        })
+
+        // 3. Unavailable (rejected) CLI with Releases link and unclipped layout
+        let unavailable = StartupSetupPrompt(
+            tried: [CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .rejected("probe failed"))],
+            home: home)
+        controller.show(unavailable)
+        try #require(await eventually(within: .seconds(10)) {
+            views(ExternalLinkButton.self, in: window.contentView).contains {
+                $0.destination == ProjectLinks.releases
+            }
+        })
+        let contentBounds = try #require(window.contentView).bounds
+        for button in views(NSButton.self, in: window.contentView) {
+            let rect = button.convert(button.bounds, to: window.contentView)
+            #expect(rect.minY >= 0 && rect.maxY <= contentBounds.height + 0.5)
+        }
+
+        // Clicking Continue closes the prompt and fires onContinue without firing onDismiss.
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == unavailable.primaryActionLabel }
+        })
+        let continueButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == unavailable.primaryActionLabel })
+        continueButton.performClick(nil)
+        #expect(!window.isVisible)
+        #expect(continued.all.count == 1)
+        #expect(dismissed.all.isEmpty)
+
+        // Programmatic closePrompt() closes without firing onDismiss.
+        controller.show(missing)
+        #expect(window.isVisible)
+        controller.closePrompt()
+        #expect(!window.isVisible)
+        #expect(continued.all.count == 1)
+        #expect(dismissed.all.isEmpty)
+
+        // Clicking Not Now closes and fires onDismiss once.
+        controller.show(missing)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == missing.secondaryActionLabel }
+        })
+        let notNowButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == missing.secondaryActionLabel })
+        notNowButton.performClick(nil)
+        #expect(!window.isVisible)
+        #expect(dismissed.all.count == 1)
+
+        // Closing via window close button fires onDismiss once.
+        controller.show(missing)
+        #expect(window.isVisible)
+        window.close()
+        #expect(!window.isVisible)
+        #expect(dismissed.all.count == 2)
     }
 
     /// mb-3v6v: About previously reported only the native macOS app version without naming

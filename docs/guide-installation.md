@@ -1,10 +1,11 @@
 # Installation
 
-To open a folder in a web browser, install the Python package `metabrowser` with uv and
-run its command, `metab`. The [native macOS preview](#the-macos-app) uses the same
-command to serve its windows.
-The [agent skill](#the-agent-skill) lets a coding agent open the same files and reviews
-for you.
+You can start with Metabrowser in either of two ways: install the `metab` CLI with uv
+and browse folders in your web browser (with no Mac app needed), or download and launch
+the [native macOS preview](#the-macos-app) and follow its guided CLI setup.
+Both use the same `metab` runtime and can be installed or upgraded independently.
+The optional [agent skill](#the-agent-skill) lets a coding agent inspect repositories
+and open the same files and reviews for you.
 
 ## Release Status
 
@@ -56,7 +57,16 @@ Homebrew does neither: after `brew install uv` and `uv tool install`, run
 
 ## Install metab
 
-To open a folder once, let uv run the latest release in a tool environment:
+To install `metab` for everyday use—or update an existing uv tool install to the latest
+release—run:
+
+```shell
+uv tool install metabrowser@latest
+metab serve ./path/to/directory
+```
+
+To open a folder once without installing, let uv run the latest release in a temporary
+tool environment:
 
 ```shell
 uvx metabrowser@latest serve ./path/to/directory
@@ -69,8 +79,10 @@ reviewed:
 uvx 'metabrowser@<version>' serve ./path/to/directory
 ```
 
-On macOS and on x86-64 or ARM64 Linux, install `metab` with the YAML accelerator for
-everyday use. The native parser speeds up indexing folders with many YAML records.
+### Optional YAML accelerator
+
+On macOS and on x86-64 or ARM64 Linux, you can install `metab` with the native YAML
+accelerator to speed up indexing folders with many YAML records:
 
 ```shell
 uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
@@ -78,21 +90,22 @@ metab serve ./path/to/directory
 ```
 
 The `3.14+gil` selector chooses a standard, GIL-enabled CPython build with a parser
-wheel. On other platforms, use `uv tool install metabrowser` for the pure-Python parser.
-To keep a free-threaded Python, use the plain install with its interpreter selector,
-such as `--python 3.14t`.
+wheel. On other platforms, `uv tool install metabrowser@latest` uses the pure-Python
+parser. To keep a free-threaded interpreter, use the plain install with its interpreter
+selector, such as `--python 3.14t`.
 
 The package installs both `metab` and `metabrowser`. The second name lets `uvx` run the
-package by name. To upgrade an accelerated install, name the reviewed release and keep
-the accelerator in the requirement:
+package by name. To upgrade an accelerated install, keep the accelerator in the
+requirement (replacing `<version>` with a reviewed release if pinning):
 
 ```shell
 uv tool install --upgrade --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'
 ```
 
-For a plain install, use `uv tool install --upgrade 'metabrowser==<version>'`. For a
-pipx install, use `pipx upgrade metabrowser`. To repair a uv install, add `--reinstall`
-to the matching install command and check it with `metab doctor`.
+For a plain uv install, run `uv tool install metabrowser@latest` (or
+`uv tool install --upgrade 'metabrowser==<version>'` for a pinned release).
+For a pipx install, use `pipx upgrade metabrowser`. To repair a uv install, add
+`--reinstall` to the matching install command and check it with `metab doctor`.
 
 Metabrowser installs KPress, its Markdown renderer, at the exact version that
 `pyproject.toml` and `uv.lock` record.
@@ -149,7 +162,7 @@ If the problem is in the desktop app, run
 [Check Setup](guide-macos-app.md#checking-the-setup).
 The app may select a different executable or environment from your terminal.
 If `metab` itself cannot run, use
-[Setup](guide-macos-app.md#what-the-app-shows-without-a-usable-metab) or
+[CLI Setup](guide-macos-app.md#what-the-app-shows-without-a-usable-metab) or
 [repair the installation](#install-metab).
 
 When asking an agent for help, give it the operation that failed, the selected
@@ -350,24 +363,50 @@ See
 
 ### Choose the runtime and open a folder
 
+If a compatible `metab` is already installed, the app discovers it automatically on
+launch. If `metab` is missing, older than the app requires, or skipped during automatic
+discovery, the app opens a welcome CLI setup prompt; click **Continue** to open
+**Settings > CLI Setup**, which provides Astral uv installation instructions, a copyable
+`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
+and **Refresh** (while also watching for `metab` to appear automatically).
+
 If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
 install or upgrade it where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > Setup > Choose
-metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…** to
-open a folder. The app starts its server and displays its files in a window.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > CLI Setup >
+Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
+to open a folder. The app starts its server and displays its files in a window.
 
 If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
 the app uses. If you installed or updated `metab` while the app was running, use
-**Settings > Setup > Refresh**. Restart any folder servers the app offers to restart.
-See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and trust
-checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the report.
+**Settings > CLI Setup > Refresh**. Restart any folder servers the app offers to
+restart. See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and
+trust checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the
+report.
 
-To update the preview, rebuild it from an updated checkout.
-The CLI updates separately.
+To update the preview, download a newer disk image from GitHub Releases or rebuild it
+from an updated checkout.
 A disk image you build with `make macos-dmg` is signed for the Mac that built it.
 Drag the app from the image to Applications and open it there.
 The [macOS build guide](../apps/macos/README.md) has the build, test, and signing
 details.
+
+### Independent Updates and Compatibility
+
+The `metab` CLI and `Metabrowser.app` release separately and can be installed or
+upgraded in either order at any time:
+
+- **App newer than CLI:** the app’s startup CLI setup prompt and **Settings > CLI
+  Setup** (as well as `metab doctor`) report the required minimum `metab` version and
+  guide upgrading with `uv tool install metabrowser@latest`.
+- **CLI newer than app (compatible):** the app detects the updated `metab` executable
+  automatically, uses it for new windows, and offers **Restart Servers** for
+  already-open windows.
+- **CLI newer than app (incompatible):** `metab open` refuses handoff to the older app
+  bundle with `app_too_old` (falling back to your web browser when `open_in` is `auto`),
+  and `metab doctor` and **Help > Check Setup…** flag the older app bundle with a link
+  to [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+  If a newer `metab` fails validation on launch, the startup prompt and **Settings > CLI
+  Setup** link to GitHub Releases as well.
 
 ## The Agent Skill
 

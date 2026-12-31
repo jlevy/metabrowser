@@ -1712,11 +1712,35 @@ icon_catalog:
     usages:
     - status-check-setup
     render_mode: symbol
+  - id: terminal
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: Settings > CLI Setup
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
   - id: gearshape
     table: status-settings-tabs
     source: SF Symbol
     loading_tier: native
-    meaning: Settings > Setup
+    meaning: Settings > General
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
+  - id: folder
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: Settings > Folders
     defined_in:
     - apps/macos/Sources/Metabrowser/SettingsWindow.swift
     ink: AppKit’s toolbar ink for a template image
