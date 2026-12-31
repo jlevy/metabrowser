@@ -5077,6 +5077,26 @@ a.tab-btn {
   background: var(--highlight-bg);
   color: var(--link);
 }
+/* Labelled toggle with a leading glyph (e.g. Live). The parent `.chip` stays
+   `display: inline-block` with `text-box: var(--text-box-trim)` so label text trims
+   onto `capMid` beside the `--inline-icon-cap-align` glyph, matching `.chip-menu-caret`. */
+.chip-toggle-icon {
+  display: inline-flex;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  align-items: center;
+  justify-content: center;
+  vertical-align: var(--inline-icon-cap-align);
+  margin-inline-end: 4px;
+}
+.chip-toggle-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+:is(.chip-toggle, .icon-btn[data-chip-key]):disabled {
+  opacity: var(--dimmed-content-opacity);
+  cursor: default;
+}
 /* ── Multi-select dropdown ───────────────────────────────────────
    A chip trigger over the shared .menu surface, with
    role="menuitemcheckbox" rows. The app had a single-choice .menu and

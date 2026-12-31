@@ -1873,16 +1873,21 @@ type MetabrowserFilterControls = {
     current: MetabrowserFilterSelection,
     value: string,
   ): MetabrowserFilterSelection;
+  /** Render the shared Live follow toggle chip (`zap` icon + `Live` label). */
+  liveToggle?(doc: Document, pressed: boolean): HTMLButtonElement;
+  /** Sync `aria-pressed` on a standalone toggle button. */
+  setTogglePressed?(button: HTMLButtonElement, pressed: boolean): void;
   toggleHtml(spec: {
     ariaLabel?: string;
     badge?: number;
     className?: string;
     controls?: string;
+    disabled?: boolean;
     icon?: string;
     key: string;
     label?: string;
     pressed?: boolean;
-    /** Budgeted leading check mark on text toggles (default true; false emits `data-check="off"`, ignored when `icon` is set). */
+    /** Budgeted leading check mark on text toggles (default true; false emits `data-check="off"`, defaults to false when `icon` is set). */
     showCheck?: boolean;
     /** The tooltip, as `data-tip-text`; filter-controls.js reads `tip`, never `title`. */
     tip?: string;
@@ -2716,6 +2721,8 @@ type MetabrowserSdk = {
     viewId?: string,
     options?: Record<string, unknown>,
   ): Promise<KpressRenderPayload>;
+  /** Fetch a JSONL envelope through `/api/file?path=...`. */
+  fetchJsonl(path: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** GET a data hook; an array value repeats its parameter, one value each. */
   fetchPluginData(
     plugin: string,
@@ -2735,6 +2742,7 @@ type MetabrowserSdk = {
   formatSize(value: number): string;
   formatFileCount(value: number): string;
   formatInteger(value: number): string;
+  formatNumber(value: number, style?: "decimal" | "one-decimal" | "compact"): string;
   getRegisteredView(kind: string, view: string): MetabrowserViewSpec | undefined;
   icons: MetabrowserIconRegistry;
   highlightSyntax(
@@ -2862,6 +2870,10 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: Parameters<typeof import("./structured-excerpt.js").mountStructuredExcerpt>[2],
   ): Promise<ReturnType<typeof import("./structured-excerpt.js").mountStructuredExcerpt>>;
+  mountMarkdownFragment(
+    host: HTMLElement,
+    options: { path: string; sourceText: string; signal?: AbortSignal },
+  ): Promise<{ dispose(): void }>;
   renderSourceView(
     container: HTMLElement,
     data: Record<string, unknown> & { content?: string; ext?: string },
@@ -4591,6 +4603,10 @@ declare global {
     type?: string;
     /** A run's adapter, and whether and how the run ended. */
     summary?: { adapter?: string; is_done?: boolean; is_error?: boolean } | null;
+    /** True when the JSONL envelope omitted full parsing in favor of metadata views. */
+    metadata_only?: boolean;
+    /** True when the file exceeded the full-parse ceiling and fell back to metadata views. */
+    projection_limited?: boolean;
     /** The YAML parser's message for a leading block it could not parse. */
     frontmatter_error?: string;
   };
@@ -5548,11 +5564,18 @@ declare global {
     outsideLink(href: string | null, base: string | null): string | null;
     remoteImage(src: string | null, base: string | null): string | null;
     kpressProse(nodes: Node[], doc: Document): HTMLElement;
-    sanitizeHtml(html: string, base: string | null, keepPathRelative?: boolean): Node[];
+    sanitizeHtml(
+      html: string,
+      base: string | null,
+      keepPathRelative?: boolean,
+      options?: { allowImages?: boolean },
+    ): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
       doc: Pick<Document, "createElement" | "createTextNode">,
       base: string | null,
+      keepPathRelative?: boolean,
+      allowImages?: boolean,
     ): Node[];
   }>;
 

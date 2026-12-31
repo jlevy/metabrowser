@@ -179,7 +179,15 @@ def test_api_file_envelopes_match_modulo_volatile_fields(tmp_path: Path) -> None
     plain_env = _api_file("events.jsonl")
     gz_env = _api_file("events.jsonl.gz")
 
-    # Strip volatile fields and assert the contract-shape matches exactly.
+    # Only the uncompressed file can expose Tail. Its other views stay in the same order.
+    assert [view["id"] for view in plain_env["views"]] == [
+        *(view["id"] for view in gz_env["views"]),
+        "tail",
+    ]
+    assert all(view["id"] != "tail" for view in gz_env["views"])
+    plain_env["views"] = plain_env["views"][:-1]
+
+    # The content and the rest of its contract match after excluding volatile fields.
     assert _strip_volatile(plain_env) == _strip_volatile(gz_env)
 
     # Volatile fields behave per spec:

@@ -1797,6 +1797,28 @@ icon_catalog:
       y: 2.0
       width: 20.0
       height: 20.0
+  - id: zap
+    table: ui-chrome-and-actions
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Follow live in Tail and live session views
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: Inherits the toggle’s ink
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: zap
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 2.0
+      width: 18.0
+      height: 20.0
   - id: chevron.down
     table: ui-chrome-and-actions
     source: SF Symbol

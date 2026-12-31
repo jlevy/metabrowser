@@ -94,6 +94,7 @@ id = "session"
 label = "Session"
 key = "e"
 default = true
+accepts_metadata = true
 container_class = "content-body agents-session-host"
 
 [[view]]

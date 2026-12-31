@@ -30,8 +30,49 @@ const fc = filterControls;
 
 // ── Per-view filter and raw-payload state ───────────────────────
 const logViewStates = new WeakMap();
+const logLoadGenerations = new WeakMap();
+const rawLoadGenerations = new WeakMap();
 const chartsRenderGenerations = new WeakMap();
 const chartsAbortControllers = new WeakMap();
+
+function nextGeneration(map, container) {
+  const generation = (map.get(container) || 0) + 1;
+  map.set(container, generation);
+  return generation;
+}
+
+function renderMetadataNotice(container, message) {
+  container.innerHTML = `<div class="notice" role="status">${mb.escapeHtml(message)}</div>`;
+}
+
+function loadFullJsonl(container, ctx, generationMap, renderWithData) {
+  const generation = nextGeneration(generationMap, container);
+  if (ctx.raw?.projection_limited) {
+    renderMetadataNotice(
+      container,
+      "This file is larger than the full-parse ceiling. Use Session or Tail to inspect it.",
+    );
+    return;
+  }
+  container.innerHTML =
+    '<div class="preview-empty mb-delayed-loading"><span class="sr-only">Loading log…</span></div>';
+  mb.fetchJsonl(ctx.path, { projection: "full" })
+    .then((fullData) => {
+      if (generation !== generationMap.get(container)) {
+        return;
+      }
+      renderWithData(fullData);
+    })
+    .catch((err) => {
+      if (generation !== generationMap.get(container)) {
+        return;
+      }
+      renderMetadataNotice(
+        container,
+        `Could not load full log: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+}
 
 function nextChartsRenderGeneration(container) {
   const previous = chartsAbortControllers.get(container);
@@ -422,12 +463,12 @@ function renderRawHtml(data) {
   );
 }
 
-function renderLog(container, ctx) {
+function mountLogData(container, data) {
   disposeLog(container);
   const state = newLogViewState();
   logViewStates.set(container, state);
   mb.perf.measure("renderAgentLog:log", () => {
-    container.innerHTML = renderLogHtml(ctx.raw, state);
+    container.innerHTML = renderLogHtml(data, state);
     const unbindFilters = bindFilterBar(container, state);
     // One delegated listener opens an event, rather than an inline handler on each
     // header: the page policy for an untrusted source runs no inline handler.
@@ -466,10 +507,22 @@ function renderLog(container, ctx) {
   });
 }
 
+function renderLog(container, ctx) {
+  disposeLog(container);
+  if (ctx.raw?.metadata_only) {
+    loadFullJsonl(container, ctx, logLoadGenerations, (fullData) => {
+      mountLogData(container, fullData);
+    });
+    return;
+  }
+  mountLogData(container, ctx.raw);
+}
+
 function disposeLog(container) {
   if (!container) {
     return;
   }
+  nextGeneration(logLoadGenerations, container);
   const state = logViewStates.get(container);
   if (!state) {
     return;
@@ -487,9 +540,24 @@ function renderLogEvent(container, event, index) {
 }
 
 function renderRaw(container, ctx) {
+  nextGeneration(rawLoadGenerations, container);
+  if (ctx.raw?.metadata_only) {
+    loadFullJsonl(container, ctx, rawLoadGenerations, (fullData) => {
+      mb.perf.measure("renderAgentLog:raw", () => {
+        container.innerHTML = renderRawHtml(fullData);
+      });
+    });
+    return;
+  }
   mb.perf.measure("renderAgentLog:raw", () => {
     container.innerHTML = renderRawHtml(ctx.raw);
   });
+}
+
+function disposeRaw(container) {
+  if (container) {
+    nextGeneration(rawLoadGenerations, container);
+  }
 }
 
 async function renderCharts(container, ctx) {
@@ -548,4 +616,4 @@ mb.registerView("agent-log", "charts", {
   render: renderCharts,
   dispose: disposeCharts,
 });
-mb.registerView("agent-log", "raw", { render: renderRaw });
+mb.registerView("agent-log", "raw", { render: renderRaw, dispose: disposeRaw });

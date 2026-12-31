@@ -7253,6 +7253,7 @@ _PRE_CLASS_OWNERS = {
     "event-log-attrs": ".event-log-attrs",
     "github-commit-body-pre": ".github-commit-body-pre",
     "github-pull-hunk": ".github-pull-hunk",
+    "log-tail-output": ".log-tail-output",
 }
 _STYLING_PRE_CLASSES = frozenset(_PRE_CLASS_OWNERS)
 _HTML_CLASS_ATTR = re.compile(r"""\bclass\s*=\s*["']([^"']*)["']""")

@@ -64,7 +64,7 @@ A source checkout may keep its Python virtual environment on an external scratch
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 19 plugin(s) OK
+metab doctor: 20 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -144,7 +144,7 @@ This is the report the app’s Check Setup… reads.
 $ metab doctor --json
 {
   "ok": true,
-  "plugin_count": 19,
+  "plugin_count": 20,
   "problems": [],
   "open_in": {
     "value": "browser",
@@ -175,11 +175,11 @@ $ metab doctor --json
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "19 plugins and the packaged cache record contracts check out",
+      "summary": "20 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "19"
+          "value": "20"
         }
       ],
       "remedy": null
@@ -600,7 +600,7 @@ cache: ok: the cache directory is private and writable
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor --json 2>/dev/null
 {
   "ok": false,
-  "plugin_count": 19,
+  "plugin_count": 20,
   "problems": [
     "cache: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components."
   ],
@@ -633,11 +633,11 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "19 plugins and the packaged cache record contracts check out",
+      "summary": "20 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "19"
+          "value": "20"
         }
       ],
       "remedy": null

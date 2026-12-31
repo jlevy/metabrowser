@@ -6803,10 +6803,13 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           // A rejected fetch received no response at all: the server stopped or
           // the connection was refused. Mark it here, where it cannot be
           // confused with an HTTP error or a renderer exception.
-          const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, {
-            headers: headers,
-            signal: selectFileSignal,
-          }).catch((error) => {
+          const resp = await fetch(
+            `/api/file?path=${encodeURIComponent(path)}${/\.jsonl(?:\.gz)?$/i.test(path) ? "&projection=metadata" : ""}`,
+            {
+              headers: headers,
+              signal: selectFileSignal,
+            },
+          ).catch((error) => {
             throw window.MetabrowserNavigationRoute.requestFailure(error);
           });
           if (resp.status === 304 && cached) {
@@ -7452,7 +7455,7 @@ function maybeOpenLiveStream(path, data) {
   // file's writer is still alive per the activity poll. Anything else
   // is wasted overhead — and the server would close immediately on a
   // dead writer anyway.
-  if (data?.type !== "jsonl") {
+  if (data?.type !== "jsonl" || data.metadata_only) {
     return;
   }
   if (currentLiveStream) {

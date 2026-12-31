@@ -18,6 +18,7 @@ import json
 import logging
 from collections.abc import Iterable
 from dataclasses import asdict
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,30 @@ _JSONL_PARSE_MAX_BYTES = 64 * 1024 * 1024
 
 class JsonlParseLimitError(ValueError):
     """A JSONL artifact exceeded the parser's decompressed-input ceiling."""
+
+
+def sniff_jsonl_file_adapter(filepath: Path) -> str:
+    """Classify a live JSONL file from complete lines in one bounded prefix."""
+    artifact = ArtifactPath(filepath)
+    if artifact.is_compressed:
+        with artifact.open_text(errors="replace", max_output_bytes=_MAX_LINE_LEN) as stream:
+            lines: list[str] = []
+            for raw_line in stream:
+                stripped = raw_line.strip()
+                if stripped:
+                    lines.append(stripped)
+                    if len(lines) >= 20:
+                        break
+    else:
+        with filepath.open("rb") as stream:
+            prefix = stream.read(_MAX_LINE_LEN)
+        complete = prefix.rpartition(b"\n")[0] if b"\n" in prefix else prefix
+        decoded = (line.decode(errors="replace").strip() for line in io.BytesIO(complete))
+        lines = list(islice((line for line in decoded if line), 20))
+    try:
+        return detect_adapter(lines)
+    except RecursionError:
+        return "unknown"
 
 
 def parse_jsonl_bytes(data: bytes) -> dict[str, Any]:

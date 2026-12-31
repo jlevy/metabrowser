@@ -56,14 +56,14 @@ def test_api_file_returns_jsonl_envelope(tmp_path: Path) -> None:
 
 def test_plugin_sdk_fetchJsonl_uses_api_file() -> None:
     """The advertised SDK helper must hit a real endpoint."""
-    sdk_js = (
-        Path(__file__).resolve().parent.parent / "src" / "metabrowser" / "static" / "plugin-sdk.js"
-    ).read_text()
+    static_dir = Path(__file__).resolve().parent.parent / "src" / "metabrowser" / "static"
+    sdk_js = (static_dir / "plugin-sdk.js").read_text()
+    views_js = (static_dir / "plugin-sdk-views.js").read_text()
     # Negative: no /api/jsonl reference (was the broken target)
-    assert "/api/jsonl" not in sdk_js, (
+    assert "/api/jsonl" not in sdk_js and "/api/jsonl" not in views_js, (
         "fetchJsonl must not target /api/jsonl — that route doesn't exist"
     )
-    # Positive: helper routes through /api/file
-    assert "/api/file" in sdk_js
+    # Positive: helper routes through /api/file in the on-demand view SDK bundle
+    assert "/api/file" in views_js
     # Helper still defined on window.metabrowser
-    assert "fetchJsonl" in sdk_js
+    assert "fetchJsonl" in views_js

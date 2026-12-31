@@ -674,33 +674,6 @@
 
   const PLUGIN_DATA_FAILED = "Could not load this view's data.";
 
-  async function fetchJsonl(path, opts) {
-    // Plugins fetch JSONL content through the same /api/file endpoint the
-    // shell uses; it returns ``{type: "jsonl", events, summary, ...}`` for
-    // .jsonl files, including built-in and plugin-registered adapters plus
-    // the "unknown-jsonl" catch-all. Optional `opts` keys are forwarded
-    // as query params so callers can pass through pagination / filters
-    // when they're added server-side.
-    const url = new URL("/api/file", global.location.origin);
-    url.searchParams.set("path", path);
-    if (opts && typeof opts === "object") {
-      for (const [k, v] of Object.entries(opts)) {
-        if (v !== undefined && v !== null) {
-          url.searchParams.set(k, String(v));
-        }
-      }
-    }
-    const resp = await fetch(url.toString());
-    if (!resp.ok) {
-      throw new Error(`fetchJsonl ${path}: ${resp.status}`);
-    }
-    const data = await resp.json();
-    if (data && data.type !== "jsonl") {
-      throw new Error(`fetchJsonl ${path}: expected JSONL, got type=${data.type || "?"}`);
-    }
-    return data;
-  }
-
   async function fetchCompleteText(ctx, opts) {
     const path = ctx?.path;
     const raw = ctx?.raw && typeof ctx.raw === "object" ? ctx.raw : {};
@@ -1486,7 +1459,6 @@
     render: render,
     escapeHtml: escapeHtml,
     fetchPluginData: fetchPluginData,
-    fetchJsonl: fetchJsonl,
     fetchCompleteText: fetchCompleteText,
     fetchText: fetchText,
     fetchRollup: fetchRollup,

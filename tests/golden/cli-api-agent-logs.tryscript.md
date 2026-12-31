@@ -28,7 +28,7 @@ show: claude-transcript.jsonl
 route: /view/claude-transcript.jsonl
 object: file claude-transcript.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=10570
 ? 0
 ```
@@ -41,7 +41,7 @@ show: codex-rollout.jsonl
 route: /view/codex-rollout.jsonl
 object: file codex-rollout.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=6611
 ? 0
 ```

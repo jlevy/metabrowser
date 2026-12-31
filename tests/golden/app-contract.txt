@@ -168,6 +168,17 @@ exit: 0
       "requires": []
     },
     {
+      "name": "log-tail",
+      "display_name": "<text>",
+      "version": "<text>",
+      "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
+      "static_root": "<BUILTIN>/log_tail",
+      "requires": []
+    },
+    {
       "name": "markdown",
       "display_name": "<text>",
       "version": "<text>",

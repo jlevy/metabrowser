@@ -1229,6 +1229,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/log-tail/records",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/pdf/preview",
       "methods": [
         "GET",
@@ -1566,7 +1574,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 147
+  "count": 148
 }
 ? 0
 ```

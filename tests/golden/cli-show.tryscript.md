@@ -135,7 +135,7 @@ show: session.jsonl
 route: /view/session.jsonl
 object: file session.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=66
 ? 0
 ```
@@ -148,7 +148,7 @@ show: events.jsonl
 route: /view/events.jsonl
 object: file events.jsonl
 kind: unknown-jsonl
-views: log (default, key V), table (key A), raw (key S)
+views: log (default, key V), table (key A), raw (key S), tail (key L)
 model: jsonl envelope; size=35
 ? 0
 ```
