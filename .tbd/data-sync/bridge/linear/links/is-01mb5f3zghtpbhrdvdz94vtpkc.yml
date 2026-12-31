@@ -1,0 +1,17 @@
+base:
+  assignee: null
+  description_hash: sha256v7:f04fc65cf4ddeda935f81fff45c1237628e8f0c626fe477678892c69aef05519
+  labels:
+    - linear
+    - Feature
+  priority: 2
+  status: in_progress
+  title: Metabrowser website and quick start at metabrowser.dev
+bead_id: is-01mb5f3zghtpbhrdvdz94vtpkc
+external_id: c26dc898-763b-4a32-9a29-5cffa03e7823
+external_key: OS-645
+external_url: https://linear.app/finterm-ai/issue/OS-645/metabrowser-website-and-quick-start-at-metabrowserdev
+remote_updated_at: 2026-12-31T07:13:53.771Z
+state: linked
+synced_at: 2026-12-31T07:13:53.955Z
+type: lk
