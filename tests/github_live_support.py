@@ -24,7 +24,7 @@ def gh_json(*args: str, expect_denied_user: bool = False) -> Any:
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
-        timeout=60,
+        timeout=50,
     )
     response = parse_included_response(result.stdout)
     if response is None:
