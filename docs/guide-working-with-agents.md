@@ -20,7 +20,9 @@ holding `@latest` to releases past the cool-off.
 The skill itself is [skills/metabrowser/SKILL.md](../skills/metabrowser/SKILL.md).
 
 The skill uses `metab --help` for the commands your build supports.
-For a matching skill and CLI, use the skill from the CLI’s release tag.
+When upgrading, [refresh the skill](guide-installation.md#the-agent-skill) from the
+CLI’s release tag. An agent that still tries flat mode flags with 0.19.0 or later may
+have an older copy loaded.
 The skill on `main` can use features from a newer source checkout.
 See [Release Status](guide-installation.md#release-status) for the published CLI and the
 native app preview.

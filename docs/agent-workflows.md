@@ -25,9 +25,10 @@ window.
 `<invocation>` below means whichever of those two commands applies.
 Run `<invocation> --help` (or `<invocation> help <command>`) before the first operation
 when the required options are not already clear.
-Every operation is an explicit subcommand (`open`, `serve`, `show`, `api`, `walk`,
-`diff`, `fetch`, `config`, `cache`, `recent`, `plugins`, `logs`, `doctor`, `check`,
-`docs`).
+Use explicit subcommands such as `metab open`, `metab serve`, `metab doctor` and
+`metab docs` with 0.19.0 and later.
+Check `metab font pull --help` before using `--builtins-only`. The font commands came
+after 0.19.0.
 
 A cool-off decides which release `@latest` resolves to, so treat `--help` as
 authoritative rather than assuming this document matches the installed build.
@@ -35,16 +36,18 @@ A release older than the subcommand CLI uses flat mode flags instead of subcomma
 report that and use its own help if the environment resolves one.
 
 The bundled manuals match the installed `metab`. Use `metab --version` to identify that
-build.
-The Unreleased section of the [changelog](../CHANGELOG.md) lists changes since the
-newest release. If you need an unreleased feature, follow
+build. The [release queue](../changelog.d/) lists changes since the newest release.
+If you need an unreleased feature, follow
 [Install metab](guide-installation.md#install-metab) for the code on `main` and use the
 checkout’s `.venv/bin/metab`. When a command here fails with `No such command` or
 `No such option`, or `metab api` answers 404 for a route named here, check the build’s
 own `--help` and report any version mismatch.
-Use one build for one cache: an older `metab` reads a record a newer one wrote as
-`absent`, with the reason `schema_mismatch` or `unreadable`. The macOS app is a separate
-front end over the same server.
+See the [upgrade and rollback instructions](guide-installation.md#upgrade-and-roll-back)
+before changing builds.
+GitHub provider formats have separate stores.
+A new store can copy earlier lists and recent payloads on first use.
+Keep the previous store for offline use and rollback.
+The macOS app is a separate front end over the same server.
 Use `metab open` to hand it a page.
 See the [current macOS runtime requirement](guide-installation.md#release-status).
 

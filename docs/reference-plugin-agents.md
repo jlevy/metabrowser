@@ -14,9 +14,9 @@ A home is `~/.claude` or `~/.codex`, and serving a folder that holds either, suc
 `~`, reaches both:
 
 ```shell
-metab ~/.claude
-metab ~/.codex
-metab ~
+metab serve ~/.claude
+metab serve ~/.codex
+metab serve ~
 ```
 
 A folder that is, or holds, a home opens on its **Agents** page, with **Sessions**

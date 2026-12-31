@@ -211,7 +211,7 @@ See [Metabrowser Concepts](metabrowser-concepts.md).
 
 Give agents a documented CLI for the same tasks readers can do in the interface.
 Check that both clients agree on answers such as matching rows and changed files.
-Use `metab TARGET --present` to open the selected file, log, or review in the reader’s
+Use `metab open TARGET` to open the selected file, log, or review in the reader’s
 browser or Mac app. See [Agent Workflows](agent-workflows.md),
 [Presenting Targets](agent-presenting-targets.md), and the
 [Parity Registry](project/architecture/arch-parity-registry.md).

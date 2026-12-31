@@ -5,9 +5,9 @@ pull request. Use the same tabs in a web browser or the [Mac app](guide-macos-ap
 
 ## Open a Project
 
-From a terminal, run `metab .` in a repository or folder.
+From a terminal, run `metab serve .` in a repository or folder.
 In the Mac app, choose **File > Open Folder…**. For a repository you have yet to clone,
-open its GitHub URL with `metab` or use **File > Open URL…**. See
+open its GitHub URL with `metab open URL` or use **File > Open URL…**. See
 [Installation](guide-installation.md) if you need the CLI or GitHub access.
 
 The navigation pane starts on **Files**. **Commits** is available at a Git repository

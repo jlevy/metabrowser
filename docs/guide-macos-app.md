@@ -6,9 +6,10 @@ windows when you next launch the app.
 Each window shows the same files, history, and pull requests as the web browser, served
 by the `metab` the app runs for that folder.
 
-The app is a developer preview.
-To build it and select a compatible `metab`, follow
-[the installation guide](guide-installation.md#the-macos-app).
+For a compatible app and CLI pair, check the
+[release status](guide-installation.md#release-status).
+The [installation guide](guide-installation.md#the-macos-app) covers the published
+alpha, the signed release path and source builds.
 Once the app is open:
 
 - Press **Command-O** to open a folder or file.

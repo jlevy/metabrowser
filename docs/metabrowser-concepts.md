@@ -10,9 +10,9 @@ A **view** determines how Metabrowser presents the selection.
 
 A **target** is what you ask to open, such as a folder, a file, or a GitHub pull-request
 URL. The **root** is what one server serves and what the page belongs to.
-Running `metab ./repo/docs/README.md` serves the file’s parent folder and selects the
-file. Use `metab ./repo --path docs/README.md` to select that file while serving the
-whole repository.
+Running `metab serve ./repo/docs/README.md` serves the file’s parent folder and selects
+the file. Use `metab serve ./repo --path docs/README.md` to select that file while
+serving the whole repository.
 
 | What you are browsing | Where the content comes from | What can change |
 | --- | --- | --- |
@@ -105,15 +105,15 @@ From a repository root, use the CLI to inspect the same path in a working tree, 
 revision, or in a comparison.
 
 ```shell
-metab . --show README.md
-metab . --ref HEAD --show README.md
-metab . --show /commit/HEAD/README.md
+metab show README.md -C .
+metab show README.md -C . --ref HEAD
+metab show /commit/HEAD/README.md -C .
 ```
 
 The first describes the working-tree file and its available views.
 The second describes the file committed at `HEAD`, using the same file-selection model.
 The third selects the README’s entry in the commit’s comparison, if the commit changed
-it. For the model behind a view, use `--api` to query its route directly.
+it. For the model behind a view, use `metab api` to query its route directly.
 See [Command Line](reference-cli.md) and [Agent Workflows](agent-workflows.md).
 
 ## What Opening a File Allows
@@ -121,7 +121,7 @@ See [Command Line](reference-cli.md) and [Agent Workflows](agent-workflows.md).
 The served root bounds which files a page can request.
 A separate trust decision determines what their content may do.
 For example, an HTML file in a trusted local folder can run scripts in a sandboxed
-preview. Opening the folder with `metab . --untrusted` disables active content.
+preview. Opening the folder with `metab serve . --untrusted` disables active content.
 A pinned Git revision always uses the untrusted profile, even when the repository is on
 your disk.
 

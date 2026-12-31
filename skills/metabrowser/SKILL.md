@@ -49,9 +49,10 @@ window.
 `<invocation>` below means whichever of those two commands applies.
 Run `<invocation> --help` (or `<invocation> help <command>`) before the first operation
 when the required options are not already clear.
-Every operation is an explicit subcommand (`open`, `serve`, `show`, `api`, `walk`,
-`diff`, `fetch`, `config`, `cache`, `recent`, `plugins`, `logs`, `doctor`, `check`,
-`docs`).
+Use explicit subcommands such as `metab open`, `metab serve`, `metab doctor` and
+`metab docs` with 0.19.0 and later.
+Check `metab font pull --help` before using `--builtins-only`. The font commands came
+after 0.19.0.
 
 A cool-off decides which release `@latest` resolves to, so treat `--help` as
 authoritative rather than assuming this document matches the installed build.
@@ -61,17 +62,23 @@ report that and use its own help if the environment resolves one.
 This skill is tested against the `metab` built from the same commit of its repository,
 so a skill installed from a release tag matches that release.
 The skill on `main` can name a command, flag, or route that no release has yet.
-`metab --version` names the build you have, and the Unreleased section of the
-[changelog](https://github.com/jlevy/metabrowser/blob/main/CHANGELOG.md) lists what the
-source has that the newest release lacks.
+`metab --version` identifies your build.
+Check the [release queue](https://github.com/jlevy/metabrowser/tree/main/changelog.d)
+for changes since the
+[latest release](https://github.com/jlevy/metabrowser/releases/latest).
 If you need an unreleased feature, follow
 [Install metab](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#install-metab)
 for the code on `main` and use the checkout’s `.venv/bin/metab`. When a command here
 fails with `No such command` or `No such option`, or `metab api` answers 404 for a route
 named here, check the build’s own `--help` and report any version mismatch.
-Use one build for one cache: an older `metab` reads a record a newer one wrote as
-`absent`, with the reason `schema_mismatch` or `unreadable`. The macOS app is a separate
-front end over the same server, and this skill hands it pages with `metab open`. See the
+See the
+[upgrade and rollback instructions](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#upgrade-and-roll-back)
+before changing builds.
+GitHub provider formats have separate stores.
+A new store can copy earlier lists and recent payloads on first use.
+Keep the previous store for offline use and rollback.
+The macOS app is a separate front end over the same server, and this skill hands it
+pages with `metab open`. See the
 [current macOS runtime requirement](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#release-status).
 
 ## Route the Task

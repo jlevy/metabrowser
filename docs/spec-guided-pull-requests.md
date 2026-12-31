@@ -194,10 +194,10 @@ The same answer is the `guided-review` route’s, which this prints from the cac
 request:
 
 ```shell
-metab https://github.com/owner/repo/pull/123 \
-  --api '/api/plugin/github/guided-review?number=123' --format json
-metab https://github.com/owner/repo/pull/123 \
-  --api '/api/plugin/github/guided-review?number=123&step=1' --format json
+metab api '/api/plugin/github/guided-review?number=123' \
+  -C https://github.com/owner/repo/pull/123 --json
+metab api '/api/plugin/github/guided-review?number=123&step=1' \
+  -C https://github.com/owner/repo/pull/123 --json
 ```
 
 Read the route’s `state` and the returned pins, then request each step to check its
@@ -245,8 +245,8 @@ current comparison or at one the stack’s page named, by the `left`, `right`, a
 of its `comparison`:
 
 ```shell
-metab https://github.com/owner/repo/pull/123 \
-  --api '/api/plugin/github/guided-review?stack=45' --format json
+metab api '/api/plugin/github/guided-review?stack=45' \
+  -C https://github.com/owner/repo/pull/123 --json
 ```
 
 The [stack workflow](agent-pull-request-workflows.md#write-a-stack-guide) has the recipe
