@@ -63,6 +63,9 @@ BUTTON_CLASS_ALLOWLIST = {
     # A histogram bar slot inside the Activity tab's commit-cadence chart: it is a data-mark
     # hit target whose height encodes commit volume, not a bordered control-family box.
     "folder-activity-cadence-slot": "an Activity commit-cadence histogram bar toggling a bucket filter",
+    # "A text action ... on <a> and <button> alike": an inline file-path button in Code
+    # Analysis tables, Cycle Inspector loops, and Spatial Review Notes that opens the file.
+    "ca-inline-file-link": "a Code Analysis inline file-path text action opening a file",
 }
 
 # A shell button whose class is not a primitive, and why that is right. Each is a control of

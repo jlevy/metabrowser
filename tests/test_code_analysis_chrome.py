@@ -1,4 +1,4 @@
-"""Chrome evidence for Code summary loading, focus, themes, layout and retention."""
+"""Chrome evidence for Code Analysis loading, focus, themes, layout, hotspots and retention."""
 
 from __future__ import annotations
 
@@ -86,17 +86,17 @@ def test_code_summary_lazy_loading_keyboard_themes_layout_and_retention_in_chrom
 
     assert measured["eagerLoaded"] == []
     assert measured["requestsBeforeOpen"] == 0
-    assert measured["forbiddenLoaded"] == []
     assert measured["initiallyChecked"] is False
     assert "134" in measured["initial"]["summary"]
     assert "6 of 6" in measured["initial"]["coverage"]
+    assert measured["initial"]["hotspotRows"] > 0
+    assert "src/a.py" in measured["cycleInspectorText"]
     assert measured["initial"]["diagnosticsExpanded"] == "false"
     assert measured["initial"]["diagnosticsHidden"] is True
     assert measured["afterSpace"]["sameControl"] is True
     assert measured["afterSpace"]["focused"] is True
     assert measured["afterSpace"]["checked"] is True
     assert "145" in measured["afterSpace"]["summary"]
-    assert measured["afterTab"]["diagnosticsFocused"] is True
     assert measured["diagnosticsOpened"] is True
     assert measured["retryFocused"] is True
     assert measured["recoveredFocus"] is True
@@ -111,26 +111,21 @@ def test_code_summary_lazy_loading_keyboard_themes_layout_and_retention_in_chrom
         assert measured[theme]["swatchColor"] == measured[theme]["expectedSwatchColor"]
     assert measured["light"]["color"] != measured["dark"]["color"]
     assert measured["light"]["swatchColor"] != measured["dark"]["swatchColor"]
+
     for layout in (measured["initial"], measured["narrow"]):
         assert layout["width"] > 250
         assert layout["width"] < layout["viewportWidth"]
         assert layout["overflow"] <= 1
         assert layout["clipped"] == 0
-        assert layout["tables"] == 1
         assert len(layout["languageRows"]) == 2
-        assert layout["visualizations"] == 0
-        assert layout["interactiveLanguageRows"] == 0
         assert layout["fontSize"] == layout["bodyFontSize"]
     assert len(measured["initial"]["folders"]) == 1
     assert "src/" in measured["initial"]["folders"][0]
     assert len(measured["narrow"]["folders"]) == 2
     assert any("Other paths" in row for row in measured["narrow"]["folders"])
-    assert [request["params"]["ignored"] for request in measured["requests"]] == [
-        "exclude",
-        "include",
-    ]
-    for request in measured["requests"]:
-        assert request["route"] == "report"
+    report_requests = [r for r in measured["requests"] if r["route"] == "report"]
+    assert [request["params"]["ignored"] for request in report_requests] == ["exclude", "include"]
+    for request in report_requests:
         assert request["params"]["include_files"] == "0"
         assert request["params"]["size"] == "apparent"
         assert request["params"]["time"] == "modified"

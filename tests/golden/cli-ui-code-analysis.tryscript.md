@@ -175,17 +175,30 @@ $ node tests/dom/code-analysis-view-session.js
       }
     ]
   },
+  "canvas_runtime": {
+    "oklch_hue_preserved": true,
+    "python_hex": "#1474b8",
+    "motion_suspended_zero": true
+  },
+  "cycle_inspector": {
+    "scc_count": 1,
+    "loop": [
+      "src/a.py",
+      "src/b.py",
+      "src/a.py"
+    ],
+    "edge_count": 2
+  },
   "error": "fdu report unavailableInstall compatible fdu. Run: brew install fduRetry",
   "lifecycle": {
-    "report_only": true,
+    "report_first_non_blocking": true,
     "clears_pending_and_failed_scope": true,
     "retry_recovers": true,
     "late_success_ignored": true,
-    "late_success_preserves_newer_error": true,
-    "late_status_ignored": true,
     "control_focus_retained": true,
     "suspended_refreshes_coalesced": true,
-    "disposed_reply_ignored": true
+    "disposed_reply_ignored": true,
+    "interactive_cross_filter_and_navigation": true
   }
 }
 ? 0

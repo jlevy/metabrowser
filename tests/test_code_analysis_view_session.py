@@ -20,6 +20,7 @@ from tests.golden_harness import check_recording, run_session
 
 TRANSCRIPT = "cli-ui-code-analysis.tryscript.md"
 RECORDING = "code-analysis-responses.json"
+GRAPH_RECORDING = "code-analysis-graph-responses.json"
 _FIXTURE_FDU_DIR = Path(__file__).parent / "fixtures" / "fdu-status"
 
 
@@ -51,12 +52,22 @@ def _record_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
         rep_include = client.get(
             "/api/plugin/code-analysis/report", params={**params, "ignored": "include"}
         ).json()
+        graph_exclude = client.get(
+            "/api/plugin/code-analysis/graph", params={"ignored": "exclude"}
+        ).json()
+        graph_include = client.get(
+            "/api/plugin/code-analysis/graph", params={"ignored": "include"}
+        ).json()
+        history = client.get("/api/plugin/code-analysis/history").json()
         status_ok = client.get("/api/plugin/code-analysis/status").json()
         # Normalize fixture fdu_path so recording stays machine-independent.
         status_ok["fdu_path"] = "/fixtures/fdu-status/fdu"
         return {
             "report_exclude": rep_exclude,
             "report_include": rep_include,
+            "graph_exclude": graph_exclude,
+            "graph_include": graph_include,
+            "history": history,
             "status": status_ok,
         }
 
@@ -67,7 +78,26 @@ def test_recorded_answers_match_code_analysis_routes(
     recorded = _record_answers(tmp_path, monkeypatch)
     assert recorded["report_exclude"]["request"]["ignored"] == "exclude"
     assert recorded["report_include"]["request"]["ignored"] == "include"
-    check_recording(RECORDING, recorded, transcript=TRANSCRIPT)
+    assert recorded["graph_exclude"]["totals"]["cycles"] == 1
+    assert recorded["history"]["git_available"] is False
+    check_recording(
+        RECORDING,
+        {
+            "report_exclude": recorded["report_exclude"],
+            "report_include": recorded["report_include"],
+            "status": recorded["status"],
+        },
+        transcript=TRANSCRIPT,
+    )
+    check_recording(
+        GRAPH_RECORDING,
+        {
+            "graph_exclude": recorded["graph_exclude"],
+            "graph_include": recorded["graph_include"],
+            "history": recorded["history"],
+        },
+        transcript=TRANSCRIPT,
+    )
 
 
 def test_code_analysis_view_session_invariants() -> None:
@@ -78,4 +108,8 @@ def test_code_analysis_view_session_invariants() -> None:
     assert out["edge_cases"]["unknown_code_lines"] is None
     assert out["edge_cases"]["empty_code_lines"] == 0
     assert out["edge_cases"]["unsupported_code_lines"] is None
+    assert out["canvas_runtime"]["oklch_hue_preserved"] is True
+    assert out["canvas_runtime"]["motion_suspended_zero"] is True
+    assert out["cycle_inspector"]["scc_count"] == 1
+    assert out["cycle_inspector"]["loop"] == ["src/a.py", "src/b.py", "src/a.py"]
     assert all(out["lifecycle"].values())

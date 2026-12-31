@@ -1,8 +1,27 @@
-/* Report-only Code tab, loaded on demand. Typography, colors and disclosures use
-   the host design tokens; only data proportions are computed locally. */
+/* Code Analysis folder tab stylesheet, loaded on demand.
+   All colors consume host OKLCH tokens or define paired light/dark OKLCH tokens
+   with matching hues; chrome stays strictly in --font-sans with --tabular-numerals. */
+
+:root {
+  --ca-barcode-empty: oklch(93% 0.004 260);
+  --ca-barcode-type: oklch(54% 0.14 252);
+  --ca-barcode-fn: oklch(52% 0.13 160);
+  --ca-barcode-method: oklch(55% 0.13 200);
+  --ca-barcode-const: oklch(58% 0.13 70);
+  --ca-barcode-other: oklch(56% 0.12 300);
+}
+
+[data-theme="dark"] {
+  --ca-barcode-empty: oklch(30% 0.008 260);
+  --ca-barcode-type: oklch(72% 0.12 252);
+  --ca-barcode-fn: oklch(72% 0.12 160);
+  --ca-barcode-method: oklch(72% 0.11 200);
+  --ca-barcode-const: oklch(76% 0.11 70);
+  --ca-barcode-other: oklch(74% 0.11 300);
+}
 
 .preview-pane:has(> .folder-code-analysis-host[data-active-view="true"])
-> :not(.preview-surface-host),
+  > :not(.preview-surface-host),
 .preview-pane:has(
     > .preview-surface-host[data-surface-state="active"]
       > .folder-code-analysis-host[data-active-view="true"]
@@ -17,7 +36,7 @@
   container-name: code-analysis-pane;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   width: 100%;
   max-width: var(--content-wide-max-width);
   min-width: 0;
@@ -28,23 +47,63 @@
   font-variant-numeric: var(--tabular-numerals);
 }
 
-.ca-root .ca-controls,
+.ca-root .ca-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.ca-root .ca-controls-group,
+.ca-root .ca-controls-meta,
 .ca-root .ca-chip-slot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
 }
 
 .ca-root .ca-controls[hidden],
+.ca-root .ca-viz-slot[hidden],
+.ca-root .ca-cycle-host[hidden],
 .ca-root .ca-diagnostics-body[hidden],
 .ca-root .ca-status-region:empty,
-.ca-root .ca-report:empty {
+.ca-root .ca-report:empty,
+.ca-root .ca-hotspots-host:empty,
+.ca-root .ca-diagnostics-host:empty {
   display: none;
+}
+
+.ca-root .ca-active-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ca-root .ca-dag-pill {
+  color: var(--status-success-text);
+  font-weight: var(--weight-medium);
+}
+
+.ca-root .ca-cycle-badge-warn {
+  color: var(--status-warning-text);
 }
 
 .ca-root .ca-report {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 20px;
+  min-width: 0;
+}
+
+.ca-root .ca-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 24px 32px;
+  align-items: start;
   min-width: 0;
 }
 
@@ -79,6 +138,8 @@
 .ca-root .ca-folder-share,
 .ca-root .ca-row-coverage,
 .ca-root .ca-remedy,
+.ca-root .ca-cycle-loop-label,
+.ca-root .ca-cycle-sep,
 .ca-root .ca-diag-list dt {
   color: var(--muted);
 }
@@ -96,6 +157,26 @@
 
 .ca-root .section-heading {
   margin: 0;
+}
+
+.ca-root .ca-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-bottom: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--border);
+}
+
+.ca-root .ca-heading-row > .section-heading {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.ca-root .ca-subheading {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .ca-root .ca-table-wrap {
@@ -116,8 +197,45 @@
   background: transparent;
 }
 
+.ca-root .ca-table tbody tr.ca-row-interactive {
+  cursor: pointer;
+}
+
+.ca-root .ca-table tbody tr.ca-row-interactive:hover {
+  background: var(--hover-bg);
+}
+
+.ca-root .ca-table tbody tr.ca-row-interactive.is-selected {
+  background: var(--highlight-bg);
+}
+
 .ca-root .ca-language-label {
   font-weight: var(--weight-normal);
+}
+
+.ca-root .ca-lang-filter-btn,
+.ca-root .ca-folder-link,
+.ca-root .ca-inline-file-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.ca-root .ca-folder-link,
+.ca-root .ca-inline-file-link {
+  color: var(--link);
+}
+
+.ca-root .ca-folder-link:hover,
+.ca-root .ca-inline-file-link:hover {
+  text-decoration: underline;
 }
 
 .ca-root .ca-swatch-label {
@@ -178,6 +296,97 @@
   background: var(--mb-distribution-other);
 }
 
+/* Symbol-DNA barcode inside Structural Hotspots */
+.ca-root .ca-barcode {
+  display: inline-grid;
+  grid-template-columns: repeat(16, 4px);
+  gap: 1px;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.ca-root .ca-barcode-cell {
+  display: block;
+  width: 4px;
+  height: 10px;
+  border-radius: var(--swatch-radius);
+  background: var(--ca-barcode-empty);
+}
+
+.ca-root .ca-barcode-k1 {
+  background: var(--ca-barcode-type);
+}
+
+.ca-root .ca-barcode-k2 {
+  background: var(--ca-barcode-fn);
+}
+
+.ca-root .ca-barcode-k3 {
+  background: var(--ca-barcode-method);
+}
+
+.ca-root .ca-barcode-k4 {
+  background: var(--ca-barcode-const);
+}
+
+.ca-root .ca-barcode-k5 {
+  background: var(--ca-barcode-other);
+}
+
+/* Shared Canvas2D stage framing and anchored tooltip helper */
+.ca-root .ca-stage-frame {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--viz-border);
+  border-radius: 0;
+  background: var(--viz-surface);
+  overflow: hidden;
+}
+
+.ca-root .ca-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ca-root .ca-tip-anchor {
+  position: absolute;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* Code Cycle Inspector */
+.ca-root .ca-cycle-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--viz-border);
+  border-radius: 0;
+  background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-cycle-header,
+.ca-root .ca-cycle-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.ca-root .ca-cycle-loop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ca-root .ca-cycle-more-btn {
+  align-self: flex-start;
+}
+
 .ca-root .ca-diagnostics-collapsed > .section-heading {
   padding-bottom: 0;
   border-bottom: 0;
@@ -209,6 +418,12 @@
   gap: 6px;
 }
 
+@container code-analysis-pane (width < 52rem) {
+  .ca-root .ca-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @container code-analysis-pane (width < 34rem) {
   .ca-root .ca-folder-list {
     grid-template-columns: minmax(0, 1fr) max-content max-content;
@@ -226,7 +441,8 @@
 
 @media (forced-colors: active) {
   .ca-root .ca-swatch,
-  .ca-root .ca-folder-bar {
+  .ca-root .ca-folder-bar,
+  .ca-root .ca-barcode-cell {
     border: 1px solid CanvasText;
   }
 }
