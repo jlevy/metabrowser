@@ -5,7 +5,7 @@ title: "Epic: instant transitions and stable layout for the native app"
 kind: epic
 status: open
 priority: 1
-version: 100
+version: 101
 spec_path: docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md
 refs:
   - kind: pr
@@ -102,8 +102,9 @@ child_order_hints:
   - is-01m7pfyp9qqhp6cg721a6cqp7r
   - is-01maw5n6q1f7qt1ar0mqrbhswn
   - is-01mb4xrjn8dkctwfqzme5c817n
+  - is-01mb5cnd419mk9j2f5hgzzngsv
 created_at: 2026-11-12T05:46:57.364Z
-updated_at: 2026-12-31T02:09:47.162Z
+updated_at: 2026-12-31T06:30:11.839Z
 extensions:
   linear:
     id: 57ee4dd2-2bff-4f11-b020-ab1f399ec740
