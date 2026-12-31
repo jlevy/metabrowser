@@ -5140,10 +5140,14 @@ scrub without widening nested scrollers inside the pane.
   everywhere KPress renders.
 - **Stable gutters and intentional hides.** Primary panes (`.tree-content`,
   `.preview-pane`, and `.network-status-body`) reserve their gutter with
-  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
-  Surfaces whose scrollbars are intentionally hidden—the wide-band docked KPress table
-  of contents ([Embedded Document Navigation](#embedded-document-navigation)) and the
-  horizontal network-status tab strip—pair `scrollbar-width: none` with
+  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)) and
+  pair it with `overflow-y: scroll` inside `@supports selector(::-webkit-scrollbar)` so
+  WebKit and Chromium always reserve the custom `::-webkit-scrollbar` width whether
+  overflowing or not while transparent tracks paint nothing when idle; Firefox retains
+  `overflow-y: auto; scrollbar-gutter: stable;`. Surfaces whose scrollbars are
+  intentionally hidden—the wide-band docked KPress table of contents
+  ([Embedded Document Navigation](#embedded-document-navigation)) and the horizontal
+  network-status tab strip—pair `scrollbar-width: none` with
   `::-webkit-scrollbar { display: none; }` so both engine paths keep them hidden while
   the narrow overlay table-of-contents drawer retains its slim visible bar.
 - **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
@@ -5153,7 +5157,9 @@ scrub without widening nested scrollers inside the pane.
 
 `tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
 exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
-headless Chrome; `tests/test_reserved_chrome.py` and
+headless Chrome; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift`
+verifies stable WebKit gutters and Files nav right-edge alignment across overflow
+transitions; and `tests/test_reserved_chrome.py` and
 `tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
