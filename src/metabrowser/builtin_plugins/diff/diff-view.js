@@ -95,6 +95,8 @@ function repositoryLinksSdk(api) {
  * @property {GapLines} gapLines What has been read of them.
  * @property {FullSource | null} fullSource
  * @property {(() => HTMLElement) | null} patchNotice The mounted comparison's recovery action.
+ * @property {boolean} [pendingIntralineApply] Set when intraline refinement completed while a mount was interrupted (e.g. `suspend()`), so `resume()` still paints the refined hosts/layout.
+ * @property {boolean} [pendingSplitLayoutChanged] Retained alongside `pendingIntralineApply` when similarity pairing altered split row alignment.
  * @property {{rows: DiffLine[] | null, message: string, stop: (() => void) | null}} full
  * @property {boolean} enhanced Whether intraline and syntax enhancement have completed.
  */
@@ -1680,6 +1682,10 @@ function refreshTextHosts(state) {
  * @param {FileViewState} state
  */
 function refreshSplitHosts(state) {
+  /** @type {Set<Element>} */
+  const refinedRows = new Set();
+  /** @type {Set<Element>} */
+  const changeRows = new Set();
   for (const { host, line, side } of state.textHosts) {
     const runs = sideTokens(line, side);
     const ranges = sideIntralineRanges(line, side);
@@ -1690,8 +1696,14 @@ function refreshSplitHosts(state) {
     splitSide?.classList.toggle("diff-line-refined", line.intralineRefined);
     const splitRow = splitSide?.closest(".diff-split-row") ?? host.closest(".diff-split-row");
     if (splitRow?.classList.contains("diff-split-change")) {
-      splitRow.classList.toggle("diff-line-refined", line.intralineRefined);
+      changeRows.add(splitRow);
+      if (line.intralineRefined) {
+        refinedRows.add(splitRow);
+      }
     }
+  }
+  for (const splitRow of changeRows) {
+    splitRow.classList.toggle("diff-line-refined", refinedRows.has(splitRow));
   }
 }
 
@@ -1712,11 +1724,20 @@ async function enhanceFileIntraline(state, api, signal, isCurrent, currentLayout
         refineFileChangedRuns(state.renderModel, { maxWork: INTRALINE_WORK_BUDGET }, signal),
       { hunk_count: state.renderModel.hunks.length },
     );
-    if (!enhanced || !isCurrent()) {
+    if (enhanced) {
+      state.pendingIntralineApply = true;
+      if (splitLayoutChanged) {
+        state.pendingSplitLayoutChanged = true;
+      }
+    }
+    if ((!enhanced && !state.pendingIntralineApply) || !isCurrent()) {
       return;
     }
+    const layoutChanged = splitLayoutChanged || Boolean(state.pendingSplitLayoutChanged);
+    state.pendingIntralineApply = false;
+    state.pendingSplitLayoutChanged = false;
     if (currentLayout() === "split") {
-      if (splitLayoutChanged || state.drawn !== "split") {
+      if (layoutChanged || state.drawn !== "split") {
         renderFileBody(state, "split");
       } else {
         refreshSplitHosts(state);
@@ -4021,7 +4042,7 @@ export const JUMP_QUIET_MS = 50;
  *   takeHeld?(id: string): unknown | null,
  *   orderNearby?(ids: string[]): string[],
  *   beginBatch?(): unknown,
- *   endBatch?(anchor: unknown): void,
+ *   endBatch?(anchor: unknown, applyAnchor?: boolean): void,
  *   frameBudgetMs?: number,
  *   fail(id: string, error: unknown): void,
  *   abandon(id: string): void,
@@ -4065,6 +4086,7 @@ export function createHydrationScheduler(deps) {
   let requests = 0;
   let disposed = false;
   let paused = false;
+  let flushing = false;
 
   /** @param {JumpOutcome} outcome */
   function settleTarget(outcome) {
@@ -4225,7 +4247,7 @@ export function createHydrationScheduler(deps) {
    */
   function flushHeldBatch() {
     heldFrame = null;
-    if (disposed || paused || active !== null || arrived !== null || target !== null) {
+    if (disposed || paused || flushing || active !== null || arrived !== null || target !== null) {
       return;
     }
     const queue = orderedNearby();
@@ -4239,9 +4261,14 @@ export function createHydrationScheduler(deps) {
     }
     const budgetMs = deps.frameBudgetMs ?? HYDRATION_FRAME_BUDGET_MS;
     const startedAt = deps.now();
-    const anchor = deps.beginBatch?.();
+    flushing = true;
+    /** @type {unknown} */
+    let anchor = null;
+    let batchBegun = false;
     let hydrated = 0;
     try {
+      anchor = deps.beginBatch?.();
+      batchBegun = true;
       for (let index = 0; index < queue.length; index += 1) {
         if (disposed || paused || target !== null) {
           break;
@@ -4267,23 +4294,41 @@ export function createHydrationScheduler(deps) {
         }
       }
     } finally {
-      if (hydrated > 0) {
-        deps.endBatch?.(anchor);
+      flushing = false;
+      if (batchBegun) {
+        deps.endBatch?.(anchor, hydrated > 0 && !disposed && !paused);
       }
     }
-    if (disposed || paused || target !== null || nearby.size === 0) {
+    if (disposed || paused) {
       return;
     }
-    const remaining = nextNearby();
-    if (remaining !== null) {
-      if (deps.takeHeld && deps.takeHeld(remaining.id) !== null) {
-        heldFrame = deps.frame(flushHeldBatch);
-      } else if (continuation === null) {
-        continuation = deps.frame(() => {
-          continuation = null;
-          pump();
-        });
+    if (target !== null) {
+      pump();
+      return;
+    }
+    // Avoid calling `orderNearby()` synchronously right after batch DOM insertion: check
+    // pending entries without layout reads and defer ordering to the next animation frame.
+    let hasPending = false;
+    let hasHeldPending = false;
+    for (const entry of nearby) {
+      if (entry.state === "pending") {
+        hasPending = true;
+        if (deps.takeHeld && deps.takeHeld(entry.id) !== null) {
+          hasHeldPending = true;
+          break;
+        }
       }
+    }
+    if (!hasPending) {
+      return;
+    }
+    if (hasHeldPending) {
+      heldFrame = deps.frame(flushHeldBatch);
+    } else if (continuation === null) {
+      continuation = deps.frame(() => {
+        continuation = null;
+        pump();
+      });
     }
   }
 
@@ -4291,6 +4336,7 @@ export function createHydrationScheduler(deps) {
     if (
       disposed ||
       paused ||
+      flushing ||
       active !== null ||
       arrived !== null ||
       heldFrame !== null ||
@@ -5023,8 +5069,19 @@ function hydrationHost(view) {
       if (pane === null) {
         return ids;
       }
-      const paneRect = pane.getBoundingClientRect();
-      if (paneRect.height <= 0) {
+      const isDocumentScroller =
+        typeof document !== "undefined" &&
+        (pane === document.scrollingElement ||
+          pane === document.documentElement ||
+          pane === document.body);
+      const paneRect = isDocumentScroller ? null : pane.getBoundingClientRect();
+      const paneTop = paneRect ? paneRect.top : 0;
+      const paneBottom = paneRect
+        ? paneRect.bottom
+        : typeof window !== "undefined"
+          ? window.innerHeight
+          : 0;
+      if (paneBottom <= paneTop) {
         return ids;
       }
       /** @type {string[]} */
@@ -5039,9 +5096,9 @@ function hydrationHost(view) {
           continue;
         }
         const rect = file.section.getBoundingClientRect();
-        if (rect.bottom <= paneRect.top) {
+        if (rect.bottom <= paneTop) {
           above.push(id);
-        } else if (rect.top >= paneRect.bottom) {
+        } else if (rect.top >= paneBottom) {
           below.push(id);
         } else {
           visible.push(id);
@@ -5052,10 +5109,18 @@ function hydrationHost(view) {
     },
     beginBatch() {
       inBatch = true;
-      return view.pinned === null ? placeOfTopFile(view, true) : null;
+      try {
+        return view.pinned === null ? placeOfTopFile(view, true) : null;
+      } catch (error) {
+        inBatch = false;
+        throw error;
+      }
     },
-    endBatch(anchor) {
+    endBatch(anchor, applyAnchor = true) {
       inBatch = false;
+      if (!applyAnchor) {
+        return;
+      }
       holdPlace(view, /** @type {Place | null} */ (anchor));
       view.notifyCurrentFile();
     },
