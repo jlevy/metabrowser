@@ -18,6 +18,7 @@ import yaml
 
 from metabrowser.fonts import (
     DEFAULT_FONT_CACHE_STORAGE,
+    FONTSET_MAX_BYTES,
     WOFF2_MAGIC,
     FontCacheStorage,
     FontDownloadError,
@@ -44,7 +45,12 @@ from metabrowser.fonts.cache import (
     manifest_path,
     write_font_cache_file,
 )
-from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH, CACHEDIR_TAG_SIGNATURE
+from metabrowser.home import (
+    CACHEDIR_TAG_CONTENT,
+    CACHEDIR_TAG_PATH,
+    CACHEDIR_TAG_SIGNATURE,
+    PrivateFileTooLargeError,
+)
 
 
 def _fake_woff2(tag: bytes) -> bytes:
@@ -1063,6 +1069,84 @@ def test_obsolete_or_failed_pull_does_not_sweep_another_manifests_faces(
         pull_fontset(current, cache_root=root, fetch_bytes=download, force=True)
     assert path.read_bytes() == (prior if event == "failed_sync" else other)
     assert offline.read_bytes() == _fake_woff2(b"previous")
+
+
+def test_cached_reset_checks_manifest_growth_before_replacing_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import cache
+
+    root = tmp_path / "cache"
+    stock = load_builtin_fontset_text("public")
+    edited = stock + "# local customization\n"
+
+    def fetch(url: str, _limit: int) -> bytes:
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return _fake_woff2(b"offline")
+
+    pull_fontset(
+        parse_fontset_text(edited), source_yaml_text=edited, cache_root=root, fetch_bytes=fetch
+    )
+    path = manifest_path(root, "public")
+    prior = path.read_bytes()
+    # Reset adds the packaged digest even when it can reuse every cached face.
+    monkeypatch.setattr(cache, "MANIFEST_MAX_BYTES", len(prior))
+    with pytest.raises(PrivateFileTooLargeError, match="manifest"):
+        pull_fontset(
+            load_builtin_fontset("public"),
+            source_yaml_text=stock,
+            packaged_sha256=packaged_yaml_digest(stock),
+            cache_root=root,
+            overwrite_installed=True,
+            fetch_bytes=lambda *_: pytest.fail("a cached reset must not download"),
+        )
+    assert path.read_bytes() == prior
+    assert installed_fontset_path(root, "public").read_bytes() == edited.encode()
+
+
+def test_oversized_resolved_manifest_keeps_the_previous_offline_fontset(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    doc = yaml.safe_load(load_builtin_fontset_text("system"))
+    doc.update(id="studio", delivery="cached")
+    sans = doc["roles"]["sans"]
+    sans["faces"] = [{"url": "https://fonts.gstatic.com/base.woff2"}]
+    original = yaml.safe_dump(doc)
+    offline = _fake_woff2(b"offline")
+    pull_fontset(
+        parse_fontset_text(original),
+        source_yaml_text=original,
+        cache_root=root,
+        fetch_bytes=lambda *_: offline,
+    )
+    manifest = manifest_path(root, "studio")
+    prior = manifest.read_bytes()
+    # A small definition expands each override's Unicode range into every resolved face.
+    sans["overrides"] = [
+        {
+            "family": "Donor",
+            "unicode_range": ",".join(f"U+{start + n:04X}" for n in range(450)),
+            "faces": [{"url": f"https://fonts.gstatic.com/{i}.woff2"} for i in range(32)],
+        }
+        for start in (0, 500, 1000)
+    ]
+    replacement = yaml.safe_dump(doc)
+    assert len(replacement.encode()) < FONTSET_MAX_BYTES
+    with pytest.raises(PrivateFileTooLargeError, match="manifest"):
+        pull_fontset(
+            parse_fontset_text(replacement),
+            source_yaml_text=replacement,
+            cache_root=root,
+            overwrite_installed=True,
+            force=True,
+            fetch_bytes=lambda *_: _fake_woff2(b"replacement"),
+        )
+    assert manifest.read_bytes() == prior
+    assert installed_fontset_path(root, "studio").read_bytes() == original.encode()
+    assert [p.read_bytes() for p in (root / "fonts/blobs").iterdir()] == [offline]
+    assert (
+        FontsetRegistry(cache_root=root).read_blob(hashlib.sha256(offline).hexdigest()) == offline
+    )
 
 
 @pytest.mark.parametrize("area", ["installed", "manifests", "blobs"])

@@ -1158,6 +1158,18 @@ def _dump_manifest_yaml(manifest: FontsetManifest) -> str:
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
 
 
+def _encode_manifest(manifest: FontsetManifest) -> bytes:
+    """Check the exact bytes both verification and rollback must be able to read."""
+
+    data = _dump_manifest_yaml(manifest).encode("utf-8")
+    if len(data) > MANIFEST_MAX_BYTES:
+        raise PrivateFileTooLargeError(
+            f"Resolved manifest for {manifest.fontset_id!r} exceeds {MANIFEST_MAX_BYTES} bytes. "
+            "Reduce the number of faces or shorten the Unicode ranges and retry."
+        )
+    return data
+
+
 def packaged_yaml_digest(content: str | bytes) -> str:
     """Return a canonical SHA-256 digest of a packaged built-in fontset YAML document."""
 
@@ -1232,7 +1244,7 @@ def _publish_pull_unlocked(
     *,
     installed: _InstalledCopy | None,
     previous: bytes | None,
-    manifest: FontsetManifest | None,
+    manifest_bytes: bytes | None,
     materialize: bool,
     overwrite_installed: bool,
     source_yaml_text: str | None,
@@ -1253,26 +1265,28 @@ def _publish_pull_unlocked(
             overwrite_installed=overwrite_installed,
             storage=storage,
         )
-    if manifest is not None:
+    if manifest_bytes is not None:
         name = f"{fontset.id}.yml"
         directory = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}"
         rel = f"{directory}/{name}"
-        data = _dump_manifest_yaml(manifest).encode("utf-8")
         if _manifest_bytes(base, fontset.id, storage=storage) != previous:
             raise OSError(changed)
         # Manifests have a single writer under the store lock. Definitions
         # don't. Validate after the rename, restoring the offline mapping
         # if an editor saved during the write or the directory sync failed.
         try:
-            storage.write_file_atomic(base, rel, data, replace=previous is not None)
-            if _manifest_bytes(base, fontset.id, storage=storage) != data or (
+            storage.write_file_atomic(base, rel, manifest_bytes, replace=previous is not None)
+            if _manifest_bytes(base, fontset.id, storage=storage) != manifest_bytes or (
                 _installed_copy(base, fontset.id, storage=storage) != installed
             ):
                 raise OSError(changed)
         except FileExistsError as error:
             raise OSError(changed) from error
         except STORAGE_REFUSAL_ERRORS:
-            if previous != data and _manifest_bytes(base, fontset.id, storage=storage) == data:
+            if (
+                previous != manifest_bytes
+                and _manifest_bytes(base, fontset.id, storage=storage) == manifest_bytes
+            ):
                 if previous is None:
                     with storage.open_directory(base, directory, shared="keep") as handle:
                         handle.unlink_regular(name)
@@ -1425,15 +1439,18 @@ def pull_fontset(
             and manifest_blobs_present(base, existing, storage=backend)
         ):
             if needs_materialize or origin != existing.packaged_sha256:
+                updated = None
+                if origin != existing.packaged_sha256:
+                    updated = _encode_manifest(
+                        existing.model_copy(update={"packaged_sha256": origin})
+                    )
                 with font_store_lock(base, storage=backend):
                     inst_path = _publish_pull_unlocked(
                         base,
                         fontset,
                         installed=installed_copy,
                         previous=previous,
-                        manifest=existing.model_copy(update={"packaged_sha256": origin})
-                        if origin != existing.packaged_sha256
-                        else None,
+                        manifest_bytes=updated,
                         materialize=needs_materialize,
                         source_yaml_text=source_yaml_text,
                         overwrite_installed=overwrite_installed,
@@ -1459,6 +1476,33 @@ def pull_fontset(
             is_offline=is_offline,
         )
 
+        # An override's Unicode range expands into every resolved face. A
+        # bounded definition can therefore produce an unreadable manifest.
+        # Serialize it once before publishing any part of the download.
+        resolved = [
+            ResolvedFontFace(
+                role=face.role,
+                override_index=face.override_index,
+                weight=face.weight,
+                style=face.style,
+                unicode_range=face.unicode_range,
+                stretch=face.stretch,
+                sha256=face.sha256,
+                size_bytes=len(face.data),
+                source_url=face.source_url,
+            )
+            for face in downloaded
+        ]
+        manifest_bytes = _encode_manifest(
+            FontsetManifest(
+                fontset_id=fontset.id,
+                sources_digest=expected_digest,
+                packaged_sha256=origin,
+                pulled_at=_utc_now(),
+                faces=resolved,
+            )
+        )
+
         # Serialize blob publication, manifest commit, installed YAML write, and orphan sweep
         # under the short store lock so a concurrent pull/remove of another fontset can never
         # sweep freshly written blobs before their manifest lands.
@@ -1482,7 +1526,6 @@ def pull_fontset(
             )
             published: set[str] = set()
             new_bytes = 0
-            resolved: list[ResolvedFontFace] = []
             for face in downloaded:
                 blob_name = f"{face.sha256}.woff2"
                 if blob_name not in published:
@@ -1496,34 +1539,14 @@ def pull_fontset(
                         backend.write_file_atomic(base, f"{blobs_rel}/{blob_name}", face.data)
                         new_bytes += len(face.data)
                     published.add(blob_name)
-                resolved.append(
-                    ResolvedFontFace(
-                        role=face.role,
-                        override_index=face.override_index,
-                        weight=face.weight,
-                        style=face.style,
-                        unicode_range=face.unicode_range,
-                        stretch=face.stretch,
-                        sha256=face.sha256,
-                        size_bytes=len(face.data),
-                        source_url=face.source_url,
-                    )
-                )
 
-            new_manifest = FontsetManifest(
-                fontset_id=fontset.id,
-                sources_digest=expected_digest,
-                packaged_sha256=origin,
-                pulled_at=_utc_now(),
-                faces=resolved,
-            )
             m_rel = f"{manifests_rel}/{fontset.id}.yml"
             inst_path = _publish_pull_unlocked(
                 base,
                 fontset,
                 installed=installed_copy,
                 previous=previous,
-                manifest=new_manifest,
+                manifest_bytes=manifest_bytes,
                 materialize=needs_materialize,
                 source_yaml_text=source_yaml_text,
                 overwrite_installed=overwrite_installed,
