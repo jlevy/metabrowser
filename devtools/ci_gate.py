@@ -45,15 +45,17 @@ NAMED_PATHS: Final = 8
 
 # Shard counts per tier, chosen from measured Phase 1 CI runs (pull request #1157, run 51436383297):
 # - unit: 4 shards took 2m38s-3m19s on PR before splitting weights refreshed; 5 brings
-#   routine PRs near ~2m while main uses 2 per interpreter (4 x 2 = 8 jobs).
-# - goldens: decoupled from serial (~55s), 3 shards on PR finish ~1m35s; 2 per interpreter
-#   on main (4 x 2 = 8 jobs) finish ~2m10s-2m45s.
+#   routine PRs near ~2m.
+# - goldens: decoupled from serial (~55s), 3 shards on PR finish ~1m35s.
+# - main: across 18 pushes from 002cbb8ef through 2575a82ce, the slowest of two
+#   shards per interpreter reached p90 9.8 min for unit and 4.9 min for goldens.
+#   Both exceeded the 80% warning threshold, so split each tier three ways.
 # - chrome: with shared warm Chrome per shard (1 launch/shard), 6 shards took 3m59s-4m53s;
 #   8 shards on PR bring browser PRs near ~2m30s; 5 on main (1 Python) keep main lean.
 # - admitted-git: 2 shards per release took 2m24s-3m49s on 2.43.7.
-UNIT_SHARDS_MAIN: Final = 2
+UNIT_SHARDS_MAIN: Final = 3
 UNIT_SHARDS_PR: Final = 5
-GOLDENS_SHARDS_MAIN: Final = 2
+GOLDENS_SHARDS_MAIN: Final = 3
 GOLDENS_SHARDS_PR: Final = 3
 CHROME_SHARDS_MAIN: Final = 5
 CHROME_SHARDS_PR: Final = 8
