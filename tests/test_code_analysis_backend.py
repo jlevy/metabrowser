@@ -461,6 +461,13 @@ def test_graph_accumulator_resolves_all_five_languages_sccs_and_barcodes() -> No
     assert len(by_path["src/pkg/mid.py"]["barcode"]) == BARCODE_BUCKETS
     assert all(b == 1 for b in by_path["src/pkg/mid.py"]["barcode"])
 
+    # Only the two files with measured code counts can contribute SLOC, even
+    # when a different file has a symbol whose span reaches far down the page.
+    folders: Any = result["subdirectories"]
+    assert sum(folder["total_sloc"] for folder in folders) == sum(
+        file["code_lines"] or 0 for file in by_path.values()
+    )
+
     ext_pkgs = {(e["language"], e["package"]) for e in result["external_deps"]}  # type: ignore[index]
     assert ("python", "httpx") in ext_pkgs
     assert ("typescript", "@scope/pkg") in ext_pkgs
@@ -717,6 +724,14 @@ def test_routes_report_and_graph_happy_paths_and_refusals(
         "halo": 1,
     }
 
+    # Limiting the displayed files must not change totals for the selected graph.
+    limited = client.get("/api/plugin/code-analysis/graph?max_files=1").json()
+    assert limited["totals"]["files_truncated"]
+    assert len(limited["files"]) == limited["totals"]["shown_files"] == 1
+    for metric in ("files", "symbols", "regions", "edges", "cycles", "cycle_files"):
+        assert limited["totals"][metric] == graph["totals"][metric]
+    assert limited["languages"] == graph["languages"]
+
     # Parameter validation (400) and missing path (404).
     r_bad = client.get("/api/plugin/code-analysis/report?depth=99")
     assert r_bad.status_code == 400
@@ -826,6 +841,13 @@ def test_live_fdu_report_and_graph_exclude_gitignored_trees(
     (tmp_path / "src" / "cyc_b.py").write_text("from .cyc_a import a\ndef b(): return a()\n")
     (tmp_path / ".venv" / "lib").mkdir(parents=True)
     (tmp_path / ".venv" / "lib" / "vendored.py").write_text("def secret_vendor(): return 1\n")
+    # Git's sample hooks are source files and are not normally covered by .gitignore.
+    for root in (tmp_path, tmp_path / "nested"):
+        hooks = root / ".git" / "hooks"
+        hooks.mkdir(parents=True)
+        (hooks / "hook.py").write_text("def hook(): return 1\n")
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "task.py").write_text("def task(): return 1\n")
 
     client = _build_client(tmp_path)
 
@@ -849,6 +871,17 @@ def test_live_fdu_report_and_graph_exclude_gitignored_trees(
     file_paths = {f["path"] for f in rep["files"]}
     assert "src/core.py" in file_paths
     assert ".venv/lib/vendored.py" not in file_paths
+    assert ".github/task.py" in file_paths
+    assert not any(".git" in Path(path).parts for path in file_paths)
+    assert rep["views"]["code"]["code"]["selected"]["code_lines"] == sum(
+        row["code_lines"] or 0 for row in rep["files"]
+    )
+    included = client.get("/api/plugin/code-analysis/report?ignored=include&include_files=1").json()
+    included_paths = {row["path"] for row in included["files"]}
+    assert included_paths == file_paths | {".venv/lib/vendored.py"}
+    assert included["views"]["code"]["code"]["selected"]["code_lines"] == (
+        rep["views"]["code"]["code"]["selected"]["code_lines"] + 1
+    )
 
     r_graph = client.get("/api/plugin/code-analysis/graph")
     assert r_graph.status_code == 200
@@ -858,6 +891,7 @@ def test_live_fdu_report_and_graph_exclude_gitignored_trees(
     g_paths = {f["path"] for f in graph["files"]}
     assert {"src/app.py", "src/core.py", "src/util.py", "src/cyc_a.py", "src/cyc_b.py"} <= g_paths
     assert ".venv/lib/vendored.py" not in g_paths
+    assert not any(".git" in Path(path).parts for path in g_paths)
     edges = {(e["source"], e["target"]) for e in graph["edges"]}
     assert ("src/app.py", "src/core.py") in edges
     assert ("src/core.py", "src/util.py") in edges

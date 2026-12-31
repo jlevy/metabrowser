@@ -207,8 +207,8 @@ $ metab api '/api/plugin/code-analysis/report?ignored=include' -C coderoot --jso
         "share_metric": "code_lines",
         "analyzed_languages": 2,
         "selected": {
-          "source_files": 6,
-          "analyzed_files": 6,
+          "source_files": 7,
+          "analyzed_files": 7,
           "code_lines": 145,
           ...
         },

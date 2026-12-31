@@ -2406,7 +2406,6 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"chip chip-menu-trigger counterpart-more disclosure-toggle"',
     ),
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
-    "code_analysis/viz-stage.js": ('summary.className = "disclosure-toggle"',),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
     "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
@@ -2439,6 +2438,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/activity-view.js": (
         '"section-disclosure-trigger disclosure-toggle folder-activity-sub-disclosure"',
     ),
+    "code_analysis/code-analysis-view.js": ('"section-disclosure-trigger disclosure-toggle"',),
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
@@ -2516,9 +2516,6 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
-    "code_analysis/viz-stage.js": (
-        ('createElement("summary")', 'summary.className = "disclosure-toggle"'),
-    ),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
     "structured-node-table.js": (
         ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
