@@ -152,6 +152,13 @@ Implementation, review, and measurement work currently tracked.
   inline and block optical x-height scaling via `font-size-adjust` across any monospace
   face, and keeping the `Clean` monospace face decision (`mb-yw7h` Q5) decoupled for
   evaluation in the Design System Playground
+- [Retire changelog fragments and needless repository ceremony](specs/active/plan-2026-12-26-retire-changelog-fragments-and-repo-ceremony.md):
+  draft plan (`mb-solg`) retiring `changelog.d/` and `apps/macos/changelog.d/` in favor
+  of judgment-based release-time synthesis from Git history and beads, replacing
+  fragment-marker app-contract checks with direct previous-tag comparison, and cleaning
+  up duplicated lint runners, drifting roadmap/record indexes, stale `tbd` shortcut
+  forks (`mb-dbue`), duplicate doc-footer checks, and the brittle `220 KB`
+  startup-script byte gate (`mb-p6wg`)
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by

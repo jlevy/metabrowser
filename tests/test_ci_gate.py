@@ -122,8 +122,7 @@ def test_real_wheel_bundled_docs_reads_pyproject() -> None:
     [
         ("docs/dev-workflow.md", True),
         ("README.md", True),
-        ("changelog.d/mb-1234.md", True),
-        ("apps/macos/changelog.d/mb-1234.md", True),
+        ("CHANGELOG.md", True),
         ("explorations/perf/README.md", True),
         ("pyproject.toml", False),
         ("tests/golden/cli-doctor.tryscript.md", False),

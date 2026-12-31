@@ -1,10 +1,8 @@
 # Changelog
 
 All notable changes to Metabrowser are documented here.
-
-## Unreleased
-
-New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
+Release sections are written at release time from Git history and project beads; see
+[Release Notes](docs/dev-publishing.md#release-notes).
 
 ## 0.19.0
 
@@ -4623,11 +4621,10 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   and why.
 
 - Changelog entries for unreleased changes are files under `changelog.d/`, one per
-  change, which a release folds into this changelog
-  ([changelog.d/README.md](changelog.d/README.md)). A pull request that adds an entry to
-  the Unreleased section directly fails `make lint-check`, and
-  `python -m devtools.changelog show` prints the Unreleased section with every pending
-  entry folded in.
+  change, which a release folds into this changelog (`changelog.d/README.md`). A pull
+  request that adds an entry to the Unreleased section directly fails `make lint-check`,
+  and `python -m devtools.changelog show` prints the Unreleased section with every
+  pending entry folded in.
 
 - An agent log event’s chevron and a code block’s copy button draw the app’s one chevron
   and copy icon. The chevron was larger and thinner than every other one, and the copy

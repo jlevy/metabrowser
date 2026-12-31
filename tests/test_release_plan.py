@@ -57,13 +57,15 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _init_release_repo(tmp_path: Path) -> tuple[Path, str]:
+def _init_release_repo(tmp_path: Path, *, version: str = "0.19.0") -> tuple[Path, str]:
     repo = tmp_path / "repo"
     repo.mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
     (repo / "pyproject.toml").write_text('[project]\nname = "metabrowser"\n', encoding="utf-8")
-    (repo / "changelog.d").mkdir()
-    (repo / "changelog.d" / "README.md").write_text("# Queue\n", encoding="utf-8")
+    (repo / "CHANGELOG.md").write_text(
+        f"# Changelog\n\n## {version}\n\n### Features\n\n- Added a feature.\n",
+        encoding="utf-8",
+    )
     (repo / "README.md").write_text("Use `uvx metabrowser@latest`.\n", encoding="utf-8")
     for name in ("skills/metabrowser/SKILL.md", "docs/guide-installation.md"):
         (repo / name).parent.mkdir(parents=True)
@@ -98,7 +100,7 @@ def test_release_refuses_a_tag_moved_since_the_event(tmp_path: Path) -> None:
         )
 
 
-def test_validate_tag_rejects_bad_tag_mismatch_sources_fragments_and_stale_pins(
+def test_validate_tag_rejects_bad_tag_mismatch_sources_changelog_and_stale_pins(
     tmp_path: Path,
 ) -> None:
     repo, sha = _init_release_repo(tmp_path)
@@ -113,18 +115,42 @@ def test_validate_tag_rejects_bad_tag_mismatch_sources_fragments_and_stale_pins(
             commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.18.0"
         )
 
-    # Leftover changelog fragment fails closed.
-    (repo / "changelog.d" / "mb-1234.md").write_text("- pending\n", encoding="utf-8")
-    with pytest.raises(ReleaseError, match="unreleased fragments"):
-        validate_tag(
-            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
-        )
-    (repo / "changelog.d" / "mb-1234.md").unlink()
-
     def commit_candidate() -> str:
         _git(repo, "commit", "-qam", "candidate")
         _git(repo, "tag", "-f", "v0.19.0")
         return _git(repo, "rev-parse", "HEAD")
+
+    # Missing, empty, comment-only, subheading-only, or fenced-only CHANGELOG.md sections fail closed.
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\n## 0.18.0\n\n- Old.\n", encoding="utf-8")
+    sha = commit_candidate()
+    with pytest.raises(ReleaseError, match="has no `## 0.19.0` section"):
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
+    for bad_changelog in (
+        "# Changelog\n\n## 0.19.0\n\n## 0.18.0\n\n- Old.\n",
+        "# Changelog\n\n## 0.19.0\n\n<!-- This document follows common-doc-guidelines.md. -->\n",
+        "# Changelog\n\n## 0.19.0\n\n### Features\n\n### Fixes\n\n## 0.18.0\n\n- Old.\n",
+    ):
+        (repo / "CHANGELOG.md").write_text(bad_changelog, encoding="utf-8")
+        sha = commit_candidate()
+        with pytest.raises(ReleaseError, match="has no release-note entries"):
+            validate_tag(
+                commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+            )
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n```markdown\n## 0.19.0\n\n- Fenced only.\n```\n\n## 0.18.0\n\n- Old.\n",
+        encoding="utf-8",
+    )
+    sha = commit_candidate()
+    with pytest.raises(ReleaseError, match="has no `## 0.19.0` section"):
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.19.0\n\n- Added a feature.\n", encoding="utf-8"
+    )
+    sha = commit_candidate()
 
     # [tool.uv.sources] set fails closed.
     (repo / "pyproject.toml").write_text(
@@ -145,6 +171,99 @@ def test_validate_tag_rejects_bad_tag_mismatch_sources_fragments_and_stale_pins(
         validate_tag(
             commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
         )
+
+
+def test_validate_tag_rejects_patch_release_when_app_contract_surface_changed(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _init_release_repo(tmp_path, version="0.18.0")
+    real_root = Path(__file__).resolve().parents[1]
+    declaration = (real_root / "apps/macos/metab-contract.toml").read_text(encoding="utf-8")
+    (repo / "apps/macos").mkdir(parents=True)
+    (repo / "tests/golden").mkdir(parents=True)
+    (repo / "apps/macos/metab-contract.toml").write_text(declaration, encoding="utf-8")
+    (repo / "tests/golden/app-contract.txt").write_text("# golden\n", encoding="utf-8")
+    (repo / "tests/golden/app-contract-copies.txt").write_text(
+        "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n", encoding="utf-8"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "v0.18.0")
+    _git(repo, "tag", "v0.18.0")
+
+    # Mutate a copied constant and try to tag patch v0.18.1 -> fails closed.
+    (repo / "tests/golden/app-contract-copies.txt").write_text(
+        "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 16\n", encoding="utf-8"
+    )
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.18.1\n\n- Changed port count.\n\n## 0.19.0\n\n- Changed port count.\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "contract change")
+    sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "-f", "v0.18.1")
+
+    with pytest.raises(ReleaseError, match="App contract changed since v0.18.0"):
+        validate_tag(
+            commit_sha=sha, tag="v0.18.1", root=repo, main_ref="main", actual_version="0.18.1"
+        )
+
+    # Same tree tagged as minor v0.19.0 passes.
+    _git(repo, "tag", "-f", "v0.19.0")
+    out = validate_tag(
+        commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+    )
+    assert out["version"] == "0.19.0"
+
+
+def test_validate_tag_patch_warns_stdout_on_golden_only_and_fails_without_prior_tag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Tagless checkout fails closed on patch releases above 0.0.Z.
+    tagless, tagless_sha = _init_release_repo(tmp_path / "tagless", version="0.18.1")
+    _git(tagless, "tag", "-d", "v0.19.0")
+    _git(tagless, "tag", "v0.18.1")
+    with pytest.raises(ReleaseError, match="no prior v\\* release tag"):
+        validate_tag(
+            commit_sha=tagless_sha,
+            tag="v0.18.1",
+            root=tagless,
+            main_ref="main",
+            actual_version="0.18.1",
+        )
+
+    # Golden-only delta on a patch release passes validate-tag and emits ::warning:: on stdout.
+    repo, _ = _init_release_repo(tmp_path / "golden_only", version="0.18.0")
+    _git(repo, "tag", "-d", "v0.19.0")
+    real_root = Path(__file__).resolve().parents[1]
+    declaration = (real_root / "apps/macos/metab-contract.toml").read_text(encoding="utf-8")
+    (repo / "apps/macos").mkdir(parents=True)
+    (repo / "tests/golden").mkdir(parents=True)
+    (repo / "apps/macos/metab-contract.toml").write_text(declaration, encoding="utf-8")
+    (repo / "tests/golden/app-contract.txt").write_text("# golden\n", encoding="utf-8")
+    (repo / "tests/golden/app-contract-copies.txt").write_text(
+        "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n", encoding="utf-8"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "v0.18.0")
+    _git(repo, "tag", "v0.18.0")
+
+    (repo / "tests/golden/app-contract.txt").write_text("# golden bug fix\n", encoding="utf-8")
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.18.1\n\n- Fixed contract bug.\n", encoding="utf-8"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "golden-only patch fix")
+    sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "v0.18.1")
+
+    out = validate_tag(
+        commit_sha=sha, tag="v0.18.1", root=repo, main_ref="main", actual_version="0.18.1"
+    )
+    assert out["version"] == "0.18.1"
+    captured = capsys.readouterr()
+    assert "::warning::app-contract.txt changed since v0.18.0" in captured.out
+    assert "::warning::" not in captured.err
 
 
 def test_validate_rehearsal_requires_full_sha_on_main(tmp_path: Path) -> None:

@@ -51,7 +51,6 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from devtools.changelog import CHANGELOG, NATIVE_FRAGMENTS, is_fragment
 from metabrowser.inert_html import ANCHOR_PREFIX, harden_document, heading_slug
 from tests.required_tools import require_git
 
@@ -248,7 +247,10 @@ def repo() -> _Tree:
 
 def _authored_markdown(tree: _Tree) -> list[str]:
     return sorted(
-        name for name in tree.files if name.endswith(".md") and not name.startswith(NOT_AUTHORED)
+        name
+        for name in tree.files
+        if name.endswith(".md")
+        and (name.startswith(".agents/skills/mb-") or not name.startswith(NOT_AUTHORED))
     )
 
 
@@ -303,14 +305,8 @@ def _target_problem(tree: _Tree, target: str, fragment: str) -> str | None:
 def _link_findings(tree: _Tree, sources: Iterable[str]) -> list[_Finding]:
     findings: list[_Finding] = []
     for source in sources:
-        # A changelog fragment's bullets land in CHANGELOG.md unchanged, so its links are
-        # written from there (devtools/changelog.py).
-        if is_fragment(source, NATIVE_FRAGMENTS):
-            written_in = "README.md"
-        else:
-            written_in = CHANGELOG if is_fragment(source) else source
         for line, href in tree.links(source):
-            resolved = _resolve(written_in, href)
+            resolved = _resolve(source, href)
             if resolved is None:
                 continue
             problem = _target_problem(tree, *resolved)
@@ -719,30 +715,6 @@ def test_the_link_check_sees_what_it_must() -> None:
         ("README.md:14", "docs/ref.md"),
     ]
     assert "closest: #usage" in findings[2].problem
-
-
-def test_a_changelog_fragment_links_from_the_changelog() -> None:
-    fragment = "- [usage](docs/guide.md#usage) [up](../docs/guide.md) [own](#changelog)\n"
-    tree = _sample(
-        {"CHANGELOG.md": "# Changelog\n", "docs/guide.md": GUIDE, "changelog.d/a.md": fragment},
-        "changelog.d/README.md",
-    )
-    assert [(f.where, f.subject) for f in _link_findings(tree, ["changelog.d/a.md"])] == [
-        ("changelog.d/a.md:1", "../docs/guide.md"),
-    ]
-
-
-def test_native_changelog_fragment_links_from_the_repository_root() -> None:
-    fragment = "apps/macos/changelog.d/window.md"
-    tree = _sample(
-        {
-            fragment: "- [Guide](docs/guide.md#usage) [Missing](docs/gone.md)\n",
-            "docs/guide.md": GUIDE,
-        }
-    )
-    assert [(f.where, f.subject) for f in _link_findings(tree, [fragment])] == [
-        (f"{fragment}:1", "docs/gone.md"),
-    ]
 
 
 def test_front_matter_is_not_a_heading() -> None:

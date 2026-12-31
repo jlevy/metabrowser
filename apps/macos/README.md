@@ -483,8 +483,8 @@ A `macos-v*` tag starts four jobs.
 Each checks out the push commit by SHA.
 
 1. **`check`** verifies that the tag still identifies the approved commit on `main` and
-   matches `apps/macos/VERSION`. It requires release notes, a cleared app changelog
-   queue, a released CLI minimum and no existing release assets.
+   matches `apps/macos/VERSION`. It requires release notes, a released CLI minimum and
+   no existing release assets.
 2. **`test`** runs the app’s commands against the development CLI and the declared
    minimum from PyPI. It also runs the native and LaunchServices tests.
 3. **`sign`** requires approval in the `macos-release` environment.
@@ -554,9 +554,11 @@ and the notes updated before tagging.
 Previous releases include [0.2.0](release-notes/0.2.0.md) and
 [0.1.0](release-notes/0.1.0.md).
 
-Review the [native fragments](changelog.d/README.md) and the delta from the previous
-`macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
-requires. Group user-facing changes as described in
+Draft the notes in the release-preparation PR from
+`git log --first-parent <prev-macos-tag>..HEAD -- apps/macos` and referenced `tbd`
+beads, following `tbd guidelines release-notes-guidelines`. State the app’s OS and
+hardware requirements and the CLI version it requires.
+Group user-facing changes as described in
 [Release Notes](../../docs/dev-publishing.md#release-notes), then give the checksum and
 release-asset verification commands.
 Link the same-product comparison, or the tag’s source for the first release.

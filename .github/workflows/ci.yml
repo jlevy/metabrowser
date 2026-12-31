@@ -86,7 +86,7 @@ jobs:
     # 90th percentile 1.9-2.8 minutes; 5 minutes provides ~1.8x headroom.
     timeout-minutes: 5
     steps:
-      # Full history for changelog and app-contract checks against origin/main.
+      # Full history for git-backed repository checks.
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

@@ -36,7 +36,8 @@ A release older than the subcommand CLI uses flat mode flags instead of subcomma
 report that and use its own help if the environment resolves one.
 
 The bundled manuals match the installed `metab`. Use `metab --version` to identify that
-build. The [release queue](../changelog.d/) lists changes since the newest release.
+build. The [changelog](../CHANGELOG.md) documents published releases, and `git log` on
+`main` shows changes since the newest release.
 If you need an unreleased feature, follow
 [Install metab](guide-installation.md#install-metab) for the code on `main` and use the
 checkout’s `.venv/bin/metab`. When a command here fails with `No such command` or
