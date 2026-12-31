@@ -109,6 +109,10 @@
           return false;
         }
       });
+    // Leave a narrow window to the preview until the reader asks for the tree.
+    // The split width and the last wide-window choice survive a round trip.
+    const narrow = view.matchMedia?.("(width < 560px)");
+    let wideCollapsed = false;
     let collapsed = false;
     /** @type {Animation | null} */
     let slide = null;
@@ -264,15 +268,19 @@
      * Hide or show the pane.
      *
      * @param {boolean} next
+     * @param {boolean} [animate] Slide for a user toggle, settle immediately on resize.
      */
-    function setCollapsed(next) {
+    function setCollapsed(next, animate = true) {
+      if (!narrow?.matches) {
+        wideCollapsed = next;
+      }
       if (next === collapsed) {
         return;
       }
       // A slide in progress is picked up where the frame is now, not where it was going,
       // and its content where it is drawn now.
       const offset = slide ? currentOffset() : null;
-      const before = contentInsets();
+      const before = animate ? contentInsets() : new Map();
       if (slide) {
         settleSlide = null;
         slide.cancel();
@@ -294,12 +302,18 @@
           (options.focusFallback?.() ?? button).focus({ preventScroll: true });
         }
         // The frame now starts at the window's edge; it slides there from the pane's.
-        slideFrame(offset ?? width, 0, () => {}, before);
+        if (animate) {
+          slideFrame(offset ?? width, 0, () => {}, before);
+        }
       } else {
         pane.removeAttribute("inert");
         // The pane is back under the frame, still out of the flow; the frame slides off
         // it and then the pane takes its place in the layout.
-        slideFrame(offset ?? 0, width, applyLayout, before);
+        if (animate) {
+          slideFrame(offset ?? 0, width, applyLayout, before);
+        } else {
+          applyLayout();
+        }
       }
       for (const listener of listeners) {
         listener();
@@ -316,6 +330,13 @@
       toggle();
     }
 
+    function fitWindow() {
+      finishSlide();
+      setCollapsed(narrow?.matches || wideCollapsed, false);
+    }
+
+    narrow?.addEventListener("change", fitWindow);
+    fitWindow();
     button.addEventListener("click", onClick);
     renderButton();
 
@@ -331,6 +352,7 @@
       },
       dispose() {
         finishSlide();
+        narrow?.removeEventListener("change", fitWindow);
         button.removeEventListener("click", onClick);
         listeners.clear();
       },

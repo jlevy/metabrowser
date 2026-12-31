@@ -64,6 +64,9 @@ def test_the_chevron_and_backslash_hide_and_show_the_navigation_pane_in_chrome(
     (folder / "docs").mkdir(parents=True)
     (folder / "README.md").write_text("# A folder\n\nIts pane is hidden.\n", encoding="utf-8")
     (folder / "docs" / "notes.txt").write_text("notes\n", encoding="utf-8")
+    (folder / "people.csv").write_text(
+        "name,place,memo\nAda,River,first\nBeth,River,second\nCy,Lake,third\n", encoding="utf-8"
+    )
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env["METABROWSER_CACHE_DIR"] = str(_private(tmp_path / "cache"))
     env["METABROWSER_CONFIG_DIR"] = str(_private(tmp_path / "config"))

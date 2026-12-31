@@ -504,6 +504,62 @@ try {
       Math.abs(instant.frame.left - instant.pane.right) <= 1,
     JSON.stringify(instant),
   );
+
+  phase("minimum window");
+  await browser.send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-reduced-motion", value: "reduce" },
+      { name: "prefers-color-scheme", value: "dark" },
+    ],
+  });
+  await browser.evaluate(`window.metabrowser.navigation.open({ path: "people.csv" }).then(() => {
+    document.documentElement.style.fontSize = "19px";
+    document.getElementById("tree-pane").style.width = "510px";
+    return true;
+  })`);
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width: 480,
+    height: 320,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const atMinimum = `(() => {
+    const tree = document.getElementById("tree-pane");
+    const chevron = document.getElementById("nav-collapse-toggle");
+    const row = document.querySelector('[data-surface-state="active"] .table-scroll tbody tr:not(.table-spacer)');
+    const reachable = (node) => {
+      if (!node) return false;
+      const { left, top, bottom, height } = node.getBoundingClientRect();
+      return top >= 0 && bottom <= innerHeight &&
+        node.contains(document.elementFromPoint(left + 12, top + height / 2));
+    };
+    return {
+      collapsed: tree.inert && chevron.getAttribute("aria-expanded") === "false",
+      toggle: reachable(chevron),
+      row: reachable(row),
+    };
+  })()`;
+  await browser.waitFor(`${atMinimum}.collapsed && ${atMinimum}.row`, STEP_MS);
+  const narrow = await browser.evaluate(atMinimum);
+  check(
+    "the first row and tree toggle are in reach",
+    narrow.toggle && narrow.row,
+    JSON.stringify(narrow),
+  );
+  await pressBackslash(false);
+  const revealed = await browser.evaluate(atMinimum);
+  check(
+    "the chevron stays in reach with a wide split",
+    !revealed.collapsed && revealed.toggle,
+    JSON.stringify(revealed),
+  );
+  await pressBackslash(false);
+  await browser.send("Emulation.clearDeviceMetricsOverride");
+  await browser.waitFor(`!document.getElementById("tree-pane").inert`, STEP_MS);
+  check(
+    "widening restores the chosen split",
+    (await browser.evaluate('document.getElementById("tree-pane").offsetWidth')) === 510,
+  );
 } finally {
   await browser.close();
 }

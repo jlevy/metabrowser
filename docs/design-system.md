@@ -4483,6 +4483,11 @@ character it types.
 On UK and German keyboards, the key in that position types `#`, which
 opens Quick Search for pull requests in a GitHub repository.
 
+Below 560 px, the navigation pane closes so the preview has the full width.
+The chevron and Backslash still open it.
+Widening the window restores the previous split and whether the pane was open.
+The change on resize takes effect immediately.
+
 The chevron is the shared disclosure chevron in an icon button
 ([Every Icon-Only Control Is the Same Control](#every-icon-only-control-is-the-same-control)),
 muted at rest with the hover surface, pointing left at the pane it hides.
