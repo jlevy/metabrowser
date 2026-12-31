@@ -462,7 +462,7 @@ redundant re-fetches or DOM teardown—while never serving stale data.
 - **Browser-side retention (`MetabrowserSurfaceStore` + per-collection table cache):**
   - Integrate folder and file table surfaces cleanly with
     [`surface-store.js`](../../../../src/metabrowser/static/surface-store.js)
-    ([Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)),
+    ([Phase 2 surface retention architecture](../done/plan-2026-12-29-phase2-surface-retention-architecture.md)),
     verifying `suspend()`/`resume()` keeps the live grid, scroll offset, active filters,
     and selection intact when switching to a source file or sibling view tab and
     returning.

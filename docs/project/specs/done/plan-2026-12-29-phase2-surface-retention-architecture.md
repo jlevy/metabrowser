@@ -4,9 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Revised after adversarial design review A (`mb-nc8f`, under epic `mb-5j51`,
-implementing Phase 2 beads `mb-3b9a` and `mb-y2gx` from
-[instant navigation and smooth large-page scrolling](plan-2026-12-29-instant-navigation-and-smooth-scrolling.md))
+**Status:** Done — shipped across Stack #1314 (#1311, #1313, `b976ef698`) and Stack
+#1321 (#1318, #1319, `5dd939056`), closing `mb-nc8f`, `mb-3b9a`, and `mb-y2gx` under
+epic `mb-5j51`
+([instant navigation and smooth large-page scrolling](plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)).
 
 ## Overview
 
@@ -627,7 +628,7 @@ and proves `diffHandle.suspend()`/`resume()` before touching the 11.8k-LOC PR pa
 ## References
 
 - [Instant navigation and smooth large-page scrolling](plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
-- [Instant transitions and stable layout](plan-2026-11-11-ui-apparent-performance.md)
+- [Instant transitions and stable layout](../active/plan-2026-11-11-ui-apparent-performance.md)
 - [Browser shell architecture](../../architecture/arch-browser-shell.md)
 - [Live delivery architecture](../../architecture/arch-live-delivery.md)
 - [Storage, caching, schemas, and data flow](../../architecture/arch-storage-and-data-flow.md)

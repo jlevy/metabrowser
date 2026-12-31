@@ -1058,6 +1058,26 @@ The page is the one any browser opens, and the app handles what WebKit does diff
 - **`javaScriptCanOpenWindowsAutomatically`** defaults to on in macOS, so
   `WebConfiguration.restrict` turns it off and a previewed HTML file cannot open tabs by
   itself.
+- **Ready-time page reveal, launch prewarming, and inactive scheduling.** `FolderPage`
+  holds its opaque `StatusView` cover past `didCommit` until the SPA dispatches
+  `metabrowser:first-view-settled` (bridged by `PageReadyRequests` in `.defaultClient`,
+  or immediately on `DOMContentLoaded` for non-SPA pages, with a bounded fallback
+  ceiling `PageReadyRequests.fallbackTimeout` in `PageReveal`). Between `didCommit` and
+  ready, `WebContainerView.prepareWebViewForReveal()` keeps `webView.isHidden = false`
+  behind the opaque `statusView` so WebKit keeps
+  `document.visibilityState === "visible"` and runs `requestAnimationFrame`, layout, and
+  paint before the cover lifts.
+  At launch, `WebViewPrewarmer` stages one blank `DropAwareWebView` so WebKit’s XPC
+  helper processes warm while `metab` starts, and `WebConfiguration` sets
+  `preferences.inactiveSchedulingPolicy = .throttle` so detached background folder pages
+  stay responsive at low CPU priority instead of suspending JS and layout.
+- **Sticky loopback ports per root.** `StickyPortStore` persists a deterministic FNV-1a
+  preferred port per `SessionRoot.key` inside dedicated per-lane sticky blocks above
+  `LaunchLane.cloningRepositories.ports` (`StickyPortStore.stickyRange(for:)`), spaced
+  by `StickyPortStore.stickySlotCount + CLIServeLaunch.portSearchCount` so even a full
+  port walk from any sticky slot stays disjoint from `8443`, every default lane, and
+  every other sticky block while preserving WebKit’s origin-keyed `localStorage` and
+  HTTP disk cache across relaunches.
 - **Printing** runs modally for the window, which `FolderPage.printPage` explains.
 
 ### Measured in WebKit

@@ -2,18 +2,17 @@
 
 **Status:** Built and in use: five-tier caching spanning browser surface retention
 (`MetabrowserSurfaceStore`) and view-level JavaScript keeps, single-authority scoped
-HTTP validators (`http_caching.py` and `ENCODED_ASSETS`), bounded server process RAM
-caches with `register_root_callback` cleanup and disconnection-safe single-flight
-(`asyncio.shield` and `asyncio.wait`), format-isolated SQLite WAL (`LOCAL_SQLITE_POOL`)
-and Model 3 `ProviderBlobStore` disk caches, bare Git repository stores, and hover,
-`pointerdown`, and idle prefetching.
-Active Phase 3 work—the unified top-down tiered warm-up coordinator
-(`warmup-scheduler.js`, `T0`–`T5`) with `pauseForNavigation()` preemption and
-generalized `SharedFlight`, server and client revision-scoped caching on
-`/api/counterpart`, tiered concurrent GitHub prefetch with points-based caps, and
-`/api/events` push notifications replacing polling—and active Phase 5 work (`WKWebView`
-sticky ports per root) are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+HTTP validators (`http_caching.py` and `ENCODED_ASSETS`), macOS `WKWebView` sticky
+loopback ports (`StickyPortStore`), bounded server process RAM caches (including
+revision-scoped `/api/counterpart` caching) with `register_root_callback` cleanup and
+disconnection-safe single-flight (`asyncio.shield` and `asyncio.wait`), format-isolated
+SQLite WAL (`LOCAL_SQLITE_POOL`) and Model 3 `ProviderBlobStore` disk caches, bare Git
+repository stores, unified top-down tiered warm-up (`warmup-scheduler.js`, `T0`–`T5`)
+with `pauseForNavigation()` preemption, tiered concurrent GitHub prefetch with
+points-based caps (`pull_prefetch.py`), and hover, `pointerdown`, and idle prefetching.
+Delivery history is recorded in
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md);
+retiring remaining GitHub polling loops over `/api/events` remains an open follow-up.
 
 Metabrowser serves plain local folders, local Git checkouts, and remote GitHub mirrors
 from one Python server to both a browser tab and the native macOS `WKWebView` shell.
@@ -29,7 +28,7 @@ deeper reference rather than duplicating schemas or protocols.
 ```mermaid
 flowchart TD
     USER["Reader Action (click, key, pointerdown, hover)"] --> T1
-    IDLE["Post-Paint Idle and Warm-Up (whenIdle, Phase 3 warmup-scheduler.js)"] -.-> T1
+    IDLE["Post-Paint Idle and Warm-Up (whenIdle, warmup-scheduler.js)"] -.-> T1
     SSE["Push Invalidation (/api/events: fs.change, catalog.change, file.changed)"] -.-> T1
 
     subgraph T1["Tier 1: Browser Retained DOM, View Keeps, and Client JS Caches"]
@@ -124,7 +123,7 @@ so stale asynchronous work can never take the pane
 | Guided Review `guideReads` | `builtin_plugins/github/guide-reads.js` | Immutable guide step asks, revision, and head SHA | `GUIDE_KEPT_CHARS` | Document-scoped LRU evicted by char bounds (does not subscribe to `mb.savedGitHubData`) |
 | `sharedRenderedTextCache` | `builtin_plugins/github/conversation-view.js` | `(source, kind, number, part, text)` with FNV-1a key and exact text match across description and part pools | Internal two-pool char bounds in `createRenderedTextCache` | Exact-text key prevents stale HTML; evicted by LRU char bounds (does not subscribe to `mb.savedGitHubData`) |
 | Rendered diff keep (`documentRendered`) | `builtin_plugins/diff/rendered-keep.js` | Immutable `renderedKey(plugin, hook, params)` (commit and content params) | `KEPT_RENDERED_CHARS`, `KEPT_RENDERED_ENTRY_CHARS` | Document-scoped LRU keeping only ready answers (`isReadyAnswer`); never caches refusals; evicted by char bounds (does not subscribe to `mb.savedGitHubData`) |
-| `counterpartPages` | `static/plugin-sdk-views.js` | `(page, view)` (extended to `(page, view, headRevision)` in Phase 3) | `COUNTERPART_PAGES_MAX` | LRU eviction; Phase 3 adds revision-scoped invalidation on `HEAD` or pin change |
+| `counterpartPages` | `static/plugin-sdk-views.js` | `(page, view)` with revision-scoped freshness (`currentCounterpartRevision()`) | `COUNTERPART_PAGES_MAX` | LRU eviction; `invalidateCounterpartCache()` invalidates on `metabrowser:pin-changed` and `metabrowser:file-cache-cleared` while keeping last known links for stale-while-revalidate |
 | `mb.objects` (`MetabrowserObjectStore`) | `static/plugin-sdk-views.js` | `canonicalObjectKey(ref)` (`(type, id)` + parent), monotonic `facetRevisions`, collections, ref-counted projections | Bounded idle projection LRU; `REVALIDATION_RETRY_MS`, `REVALIDATION_RETRY_MAX_MS` | Automatic `invalidateScope("revision")` on `metabrowser:pin-changed`; `restartProjections` on `mb.savedGitHubData` reset ([Object Data Model](project/architecture/arch-object-model.md#browser-object-store-mbobjects)) |
 
 ### Tier 2: HTTP Wire and Browser Disk Cache
@@ -159,10 +158,11 @@ ensuring an upgraded build or switched root can never replay a stale rendering
   matching `_raw_version` `v`) receive `immutable`; SVG, HTML, path-form `/raw/{path}`,
   stale or unversioned requests, and errors always send `Cache-Control: no-cache`
   ([Raw Responses](project/architecture/arch-server-and-content.md#raw-responses)).
-- **`WKWebView` disk cache and sticky ports (Phase 5):** Ephemeral `localhost:<port>`
-  assignments isolate browser HTTP disk cache entries per port across macOS app
-  relaunches. Active Phase 5 work adds deterministic sticky port allocation per root so
-  stamped assets and `304`-validated responses survive app restarts.
+- **`WKWebView` disk cache and sticky ports:** Ephemeral `localhost:<port>` assignments
+  isolate browser HTTP disk cache and `localStorage` entries per port across macOS app
+  relaunches. `StickyPortStore` (`apps/macos`) persists deterministic, disjoint per-root
+  loopback ports so stamped assets, `localStorage`, and `304`-validated responses
+  survive app restarts.
 
 ### Tier 3: Server Process RAM Caches
 
@@ -184,7 +184,7 @@ entries.
 | `PulseIndexService` and `FileAgesService` | `git/pulse.py`, `git/file_ages_service.py` | `(location.identity, scope)` with fast-forward `old_tip..new_tip` splicing; full commit OID for ages | `PULSE_MAX_CONCURRENT_READS`, `PULSE_MAX_COMMITS`, `GIT_AGES_CACHE_REVISIONS`, `GIT_AGES_MAX_CONCURRENT_READS` (`settings.py`) | Fast-forward or cold rebuild on ref move; `register_root_callback(clear_pulse_cache)` and lifespan teardown |
 | `ComparisonCache` (`_COMPARISONS`) and `_TRACKED_GITATTRIBUTES_CACHE` | `builtin_plugins/diff/comparison_cache.py`, `builtin_plugins/diff/sidekick.py` | Store target (`store_tag`) or local folder (`_folder_comparison_token` hashing verified Git config, tracked `.gitattributes`, `info/attributes`, grafts, shallow boundary, bounded replace refs) plus commit IDs and request shape | `MAX_CACHED_MANIFESTS`, `MAX_CACHED_BODY_BYTES`, `MAX_CACHED_BODY_ENTRY_BYTES`, `_MAX_TRACKED_GITATTRIBUTES_REPOS` | Stores validate on `store_tag`; folders fail closed when config or replace refs cannot be proven complete; `register_root_callback(_clear_folder_caches)` clears folder entries |
 | GitHub RAM overlays and memos (`_WARM_OVERLAY`, `_ACTIVITY_MEMO`, `_CATALOG_PROBE_CACHE`, `_RELEASES_MEMO`, `_RELEASES_PROBE_CACHE`, `pull_rendered_diff_cache`) | `builtin_plugins/github/pull_catalog.py`, `activity.py`, `releases.py`, `pull_rendered_diff.py` | `(home_dev, home_ino, slug, cache_use_epoch, epoch, revision, query)` or immutable commit/content pair | `_WARM_OVERLAY_MAX_ENTRIES`, `_WARM_OVERLAY_MAX_ROWS`, `_ACTIVITY_MEMO_MAX_ENTRIES`, `_CATALOG_PROBE_CACHE_MAX_ENTRIES`, `_MAX_KEPT_BYTES` | `_WARM_OVERLAY` clears on SQLite commit, `cache-clear`, `register_scope_close_callback`, and `os.register_at_fork`; `_ACTIVITY_MEMO`, `_CATALOG_PROBE_CACHE`, `_RELEASES_MEMO`, and `_RELEASES_PROBE_CACHE` clear via `register_root_callback` and `cache-clear`; `pull_rendered_diff_cache` is an `app.state` `LoadingCache` keyed by immutable commit and content identity |
-| **Phase 3 (planned):** `_COUNTERPART_CACHE` | Counterpart route (`server.py` / provider host) | `(root, head_oid, origin_refs_stamp, page, view)` | Bounded LRU alongside `register_root_callback` | Invalidates automatically when `HEAD` or origin refs move, eliminating per-click Git subprocesses |
+| `_COUNTERPART_CACHE` and `_COUNTERPART_INFLIGHT` | `counterpart.py` | `(root_id, head_oid, origin_refs_stamp, page, view, tree)` | `COUNTERPART_CACHE_ENTRIES` (`settings.py`) | Invalidates automatically when `HEAD` or origin refs move, skips caching live working-tree answers, and clears via `register_root_callback(clear_counterpart_cache)` |
 
 ### Tier 4: Persistent Local Disk Caches
 
@@ -262,19 +262,18 @@ prefetch** responds immediately when the reader’s pointer or focus singles out
 
 | Layer | Status | Trigger | What It Warms or Pushes | Owning Modules and Bounds |
 | --- | --- | --- | --- | --- |
-| **T0: Active First Paint** | Built (parallel bundles: Phase 3) | Page load through `metabrowser:first-view-settled` | Active route envelope, inline first tree rows, deferred `shell-tools`; Phase 3 adds parallel `<script async=false>` `asset-loader.js` bundle loading and parallelized `loadKpressAssets()` | `server.py`, `static/app.js`, `static/asset-loader.js`, `static/plugin-sdk-views.js` |
-| **T1: Shell Chrome and Main-Nav Lists** | Partially built; unified in Phase 3 | Post-paint `metabrowser.whenIdle` after first paint settles | Built: Mustache and Highlight.js bundles (`PREFETCH_IDLE_TIMEOUT_MS`), Commits metadata, hidden `#tab-git` sidebar, diff assets, and visible tree subtrees (`SUBTREE_PREFETCH_*`). Phase 3 adds unified `T1` warm-up of Pulls, Stacks, Issues, `mb.objects.prefetchList()`, `settings-menu`, `inert-html`, `repository-links`, `source-ref-selector` refs, and `quickFileCatalogFeed` on `/pull/*` | `static/plugin-sdk.js`, `static/app.js`, `static/git-panel.js`; Phase 3 `warmup-scheduler.js` |
-| **T2: Visible Root and Sibling View Tabs** | Built for PR/Commits neighbors; expanded in Phase 3 | Idle after `T1`, gated on page visibility | Built: top and adjacent commits in `git-panel.js`; PR list and stack neighbors via `createComparisonWarmer` and `pull_prefetch.py`. Phase 3 adds exact-key Folder `Treemap`, `Pulse`, `Activity`, and `Contributors` warm-up, visible root files, Structured `Tree` (`/parsed`), top visible PRs/Stacks/Issues, and `/api/counterpart` | `static/git-panel.js`, `builtin_plugins/github/comparison-prefetch.js`, `pull_prefetch.py`; Phase 3 `warmup-scheduler.js` |
-| **T3: Active Page Sub-Tabs** | Built for PR Changes/Docs/Guide; completed in Phase 3 | Page mount and post-paint idle on an active PR or Stack | Built: initial Changes comparison (`documentComparisons`), diff modules, first-screen rendered Markdown/structured diffs (`documentRendered`), and Guided Review module plus step 1 (`guideReads`). Phase 3 adds `pull-commits`, un-gated cached `pull-timeline`, collapsed nested `whenIdle` hops, and `{ inHand }` `holdDiff` on Stacks | `builtin_plugins/github/pull-page.js`, `stack-page.js`, `comparison-prefetch.js`, `guide-reads.js`, `builtin_plugins/diff/index.js` |
-| **T4: On-Demand Pointer Intent** | Built (expanded across all center panes in Phase 3) | Hover past intent delay, `focus`, and immediate `pointerdown` before `click` release | Tree row hover (`FILE_PREFETCH_HOVER_DELAY_MS` in `static/app.js`) warms `/api/file` and Markdown render cache; commit row hover (`GIT_HOVER_DEBOUNCE_MS` in `settings.py`) and `pointerdown` warm commit detail, body Markdown, and comparison; Pulls/Stacks/Issues hover warms comparisons and records; clicking joins any in-flight request | `static/app.js`, `static/git-panel.js`, `builtin_plugins/markdown/rendered.js`, `builtin_plugins/github/comparison-prefetch.js` |
-| **T5: Push Invalidation** | Built for filesystem and watches; GitHub push in Phase 3 | Server-side change observed on `/api/events` | Built: `fs.change`, `catalog.change`, `file.changed`, `capability.update`, `fs.resync_required`. Phase 3 adds GitHub refresh push notifications over `/api/events` to retire timer-based polling loops | `events_route.py`, `file_watches.py`, `static/app.js`, `static/file-watches.js`, `static/catalog-feed.js` |
+| **T0: Active First Paint** | Built | Page load through `metabrowser:first-view-settled` | Active route envelope, inline first tree rows, deferred `shell-tools`, parallel `<script async=false>` `asset-loader.js` bundle loading, and parallelized `loadKpressAssets()` | `server.py`, `static/app.js`, `static/asset-loader.js`, `static/plugin-sdk-views.js` |
+| **T1: Shell Chrome and Main-Nav Lists** | Built | Post-paint `metabrowser.whenIdle` after first paint settles | Mustache and Highlight.js bundles (`PREFETCH_IDLE_TIMEOUT_MS`), Commits metadata, hidden `#tab-git` sidebar, diff assets, visible tree subtrees (`SUBTREE_PREFETCH_*`), and unified `T1` warm-up of Pulls, Stacks, Issues, `mb.objects.prefetchList()`, `settings-menu`, `inert-html`, `repository-links`, `source-ref-selector` refs, and `quickFileCatalogFeed` on `/pull/*` | `static/warmup-scheduler.js`, `static/plugin-sdk.js`, `static/app.js`, `static/git-panel.js` |
+| **T2: Visible Root and Sibling View Tabs** | Built | Idle after `T1`, gated on page visibility | Top and adjacent commits in `git-panel.js`; PR list and stack neighbors via `createComparisonWarmer` and `pull_prefetch.py`; exact-key Folder `Treemap`, `Pulse`, `Activity`, and `Contributors` warm-up, visible root files, Structured `Tree` (`/parsed`), top visible PRs/Stacks/Issues, and `/api/counterpart` | `static/warmup-scheduler.js`, `static/git-panel.js`, `builtin_plugins/github/comparison-prefetch.js`, `pull_prefetch.py` |
+| **T3: Active Page Sub-Tabs** | Built | Page mount and post-paint idle on an active PR or Stack | Initial Changes comparison (`documentComparisons`), diff modules, first-screen rendered Markdown/structured diffs (`documentRendered`), Guided Review module plus step 1 (`guideReads`), `pull-commits`, un-gated cached `pull-timeline`, collapsed nested `whenIdle` hops, and `{ inHand }` `holdDiff` on Stacks | `builtin_plugins/github/pull-page.js`, `stack-page.js`, `comparison-prefetch.js`, `guide-reads.js`, `builtin_plugins/diff/index.js` |
+| **T4: On-Demand Pointer Intent** | Built | Hover past intent delay, `focus`, and immediate `pointerdown` before `click` release | Tree row hover (`FILE_PREFETCH_HOVER_DELAY_MS` in `static/app.js`) warms `/api/file` and Markdown render cache; commit row hover (`GIT_HOVER_DEBOUNCE_MS` in `settings.py`) and `pointerdown` warm commit detail, body Markdown, and comparison; Pulls/Stacks/Issues hover and `pointerdown` warm comparisons and records; clicking joins any in-flight request | `static/app.js`, `static/git-panel.js`, `builtin_plugins/markdown/rendered.js`, `builtin_plugins/github/comparison-prefetch.js` |
+| **T5: Push Invalidation** | Built for filesystem and watches; GitHub push follow-up open | Server-side change observed on `/api/events` | Built: `fs.change`, `catalog.change`, `file.changed`, `capability.update`, `fs.resync_required`. Open follow-up: GitHub refresh push notifications over `/api/events` to retire remaining timer-based polling loops | `events_route.py`, `file_watches.py`, `static/app.js`, `static/file-watches.js`, `static/catalog-feed.js` |
 
 On the server side, GitHub background prefetch
 (`builtin_plugins/github/pull_prefetch.py`) populates Tier 4 records and manifests under
-`gh_budget.speculative` so speculative work never starves visible pages.
-Active Phase 3 work upgrades `pull_prefetch.py` to tiered queues with bounded concurrent
-reads and hourly caps counted against actual GitHub API points charged (where
-conditional `304` answers spend zero points).
+`gh_budget.speculative` using tiered queues with bounded concurrent reads and hourly
+caps counted against actual GitHub API points charged (where conditional `304` answers
+spend zero points), so speculative work never starves visible pages.
 
 ### How Top-Down Warm-Up and User Intent Compose Safely
 
@@ -282,9 +281,9 @@ Warm-up must never slow down a real click, starve the browser’s per-origin con
 pool, or fire a duplicate request for a surface the reader just selected:
 
 1. **Immediate preemption (`pauseForNavigation()`):** Any user navigation or
-   `pointerdown` preempts lower-tier warm-up work immediately (consolidated behind
-   `warmup-scheduler.js` in Phase 3), keeping the active route and `T4` pointer intent
-   at the front of the queue.
+   `pointerdown` preempts lower-tier warm-up work immediately via
+   `static/warmup-scheduler.js`, keeping the active route and `T4` pointer intent at the
+   front of the queue.
 2. **Visibility gating:** Warm-up loops and file watches pause while
    `document.visibilityState !== "visible"`, so hidden tabs consume neither browser
    sockets nor server CPU.
@@ -339,9 +338,8 @@ pool, or fire a duplicate request for a surface the reader just selected:
 - **Single-flight keeps (ref-counted abortable vs shared-promise):**
   `SharedComparisonFlight` (`waiters` in `static/git-panel.js`), `InFlightRender` /
   `joinInFlightRender` (`consumers` in `builtin_plugins/markdown/rendered.js`), and
-  `createComparisonKeep` (`askers` in
-  `builtin_plugins/github/comparison-prefetch.js`)—generalized into `SharedFlight` in
-  Phase 3—count active consumers and invoke `AbortController.abort()` only when the last
+  `createComparisonKeep` (`askers` in `builtin_plugins/github/comparison-prefetch.js`)
+  count active consumers and invoke `AbortController.abort()` only when the last
   consumer detaches. By contrast, `createRenderedKeep`
   (`builtin_plugins/diff/rendered-keep.js`) keeps a shared `Promise` in `pending` where
   each waiter’s `AbortSignal` rejects only that waiter’s wrapper without aborting the
@@ -362,7 +360,7 @@ pool, or fire a duplicate request for a surface the reader just selected:
 | --- | --- | --- | --- | --- |
 | **Filesystem edit (`fs.change`, `catalog.change`, `file.changed`)** | `markFilesDirty` splits `revalidateFile` vs `rerenderRequired`; `fileNeedsRevalidate` marks paths; `subtreeCache` and `known-file-catalog` patch affected entries; Markdown `renderCaches` drops edited path | Next read sends `If-None-Match`; unchanged bytes return `304`, changed bytes return `200` with new ETag | `InventoryRuntime` calls `projections.invalidate_path(path)` (deleting from `_PARSE_CACHE` and `_AGENT_CHARTS_CACHE`); engine version advances so rollup/catalog ETags move; `nodes_route` and KPress miss on new fingerprint | Unaffected (plain folders touch no core cache; plugin-private caches miss on new content fingerprint) |
 | **SSE overflow or gap (`fs.resync_required`)** | Clears `known-file-catalog`, keeps `fileStore` baseline, drops connection file watches, reconnects for `fs.snapshot`, refetches `/api/catalog` | `/api/catalog` reconnect sends `If-None-Match` (`304` when catalog unchanged) | Bus detaches slow queue cleanly; no server cache reset needed | Unaffected |
-| **Git `HEAD` or ref move** | `HEAD_WATCH_PATH` notifies ref selector; history session `409 history_stale` clears `git-panel.js` comparison and detail caches; Phase 3 invalidates `counterpartPages` | New `ref_state` yields new ETag on `/api/git/*` | `ref_state` stat stamp invalidates `GIT_ANSWERS` and history scopes immediately; `PulseIndexService` splices `old_tip..new_tip` or rebuilds cold | Store refs update under `fetch.lock`; immutable commit OIDs and `change-sizes/` stay valid |
+| **Git `HEAD` or ref move** | `HEAD_WATCH_PATH` notifies ref selector; history session `409 history_stale` clears `git-panel.js` comparison and detail caches; `counterpartPages` revalidates on revision change | New `ref_state` yields new ETag on `/api/git/*` | `ref_state` stat stamp invalidates `GIT_ANSWERS` and history scopes immediately; `PulseIndexService` splices `old_tip..new_tip` or rebuilds cold | Store refs update under `fetch.lock`; immutable commit OIDs and `change-sizes/` stay valid |
 | **Source-pin switch (`metabrowser:pin-changed`)** | `MetabrowserSurfaceStore` evicts mismatched pinned surfaces; `mb.objects` calls `invalidateScope("revision")`; file, Markdown, and Git panel keeps clear | `SourcePinGuard` rejects stale-pin `/api` calls with `409 pin_changed`; new pin yields new scoped ETags | Revision-scoped caches miss naturally on new commit OID | Bare store serves any commit already fetched |
 | **Trust-mode or remote-image toggle** | Full page reload under updated `METABROWSER_SETTINGS`; `MetabrowserSurfaceStore` validator compares trust profile | `_raw_identity` and KPress ETags fold in trust profile and sandbox policy; non-raster `/raw` is always `no-cache` | KPress render caches key by trust profile and image-blocking flag | Unaffected |
 | **Theme or font epoch change** | Retained surfaces store `themeEpoch` and `fontEpoch`; `resume(ctx)` reconciles changed epochs in place | Unaffected (CSS and font tokens resolve client-side) | Unaffected | Unaffected |

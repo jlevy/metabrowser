@@ -626,12 +626,43 @@ async function probeServerCapabilities(baseUrl) {
     : Array.isArray(pullsData?.stacks)
       ? pullsData.stacks
       : [];
-  const hasStacks =
-    stacksList.length > 0 ||
-    pullItems.some(
-      (/** @type {Record<string, unknown>} */ pr) =>
-        Boolean(pr?.stack) || Boolean(pr?.stack_id) || Boolean(pr?.stack_root),
+  const openPullNumbers = new Set(
+    pullItems
+      .map((/** @type {Record<string, unknown>} */ pr) => Number(pr?.number))
+      .filter((n) => Number.isFinite(n)),
+  );
+  // Mirror groupByStack in pull-stacks.js: filter native stacks intersecting listed open
+  // PRs and sort newest-first by updated_at so we probe the stack rendered at stack.row(1)
+  // using its native stack number (never passing a PR number to /api/plugin/github/stack).
+  const rankedStacks = stacksList
+    .filter((/** @type {Record<string, unknown>} */ s) => {
+      if (typeof s?.number !== "number" || !Number.isFinite(s.number)) {
+        return false;
+      }
+      if (openPullNumbers.size === 0) {
+        return true;
+      }
+      const members = Array.isArray(s?.pulls) ? s.pulls : [];
+      return members.some((m) => openPullNumbers.has(Number(m)));
+    })
+    .slice()
+    .sort(
+      (/** @type {Record<string, unknown>} */ left, /** @type {Record<string, unknown>} */ right) =>
+        String(right?.updated_at ?? "").localeCompare(String(left?.updated_at ?? "")),
     );
+  const topStack = rankedStacks[0] ?? null;
+  const hasStacks = topStack !== null;
+  let hasStackGuided = false;
+  if (topStack !== null) {
+    if (topStack.has_guided_review === true || topStack.guide) {
+      hasStackGuided = true;
+    } else {
+      const stackDetail = await fetchJson(
+        `/api/plugin/github/stack?number=${encodeURIComponent(String(topStack.number))}`,
+      );
+      hasStackGuided = Boolean(stackDetail?.guide);
+    }
+  }
   const guidedIndex = pullItems.findIndex(
     (/** @type {Record<string, unknown>} */ pr) =>
       pr?.has_guided_review === true || pr?.guided_review === true || Boolean(pr?.guide),
@@ -654,6 +685,7 @@ async function probeServerCapabilities(baseUrl) {
     hasGuided: guidedIndex >= 0,
     guidedRowNth: guidedIndex >= 0 ? guidedIndex + 1 : 1,
     hasStacks,
+    hasStackGuided,
     hasIssues: issueItems.length > 0,
     hasTwoIssues: issueItems.length >= 2,
     rootFiles: new Set(rootEntries.filter((/** @type {unknown} */ x) => typeof x === "string")),
@@ -761,6 +793,10 @@ function selectSteps(allSteps, requestedSuite, caps) {
       }
       if (isStackStep && !caps.hasStacks) {
         skipped.push({ label, reason: "no cached PR stacks on server" });
+        continue;
+      }
+      if (label === "stacks.guided.revisit" && !caps.hasStackGuided) {
+        skipped.push({ label, reason: "top cached stack has no Guided Review tab" });
         continue;
       }
       if ((label === "issues.row2" || label === "issues.row1.revisit") && !caps.hasTwoIssues) {
