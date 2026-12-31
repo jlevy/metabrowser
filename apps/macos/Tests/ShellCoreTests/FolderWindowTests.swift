@@ -379,6 +379,31 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func closingDuringNavigationDetachesThePage() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let server = try LocalHTTPServer(body: Data("<h1>Page</h1>".utf8), contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("closing-navigation"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        page.attach(ServerEndpoint(origin: origin, entryURL: origin), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url != nil })
+        let view = page.webView
+        _ = try await view.evaluateJavaScript("history.pushState(null, '', '/view/a'); true")
+        try #require(await eventually { page.navigationState.back })
+        view.goBack()
+        window.close()
+        await harness.closeAll()
+        #expect(view.navigationDelegate == nil)
+        #expect(view.uiDelegate == nil)
+    }
+
     @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
         await runAppKitEventLoop()
         ignoreSIGPIPELikeTheApp()

@@ -156,16 +156,16 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         Self.pageLookup.setObject(self, forKey: webView)
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // WebKit delivers these observations on the main thread. Keep the view
+        // on its actor instead of transferring the callback's unisolated value.
+        let changed = { @MainActor [weak self, weak webView] in
+            guard let webView else { return }
+            self?.navigationChanged(in: webView)
+        }
         navigationObservations = [
-            webView.observe(\.url) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
-            },
-            webView.observe(\.canGoBack) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
-            },
-            webView.observe(\.canGoForward) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
-            },
+            webView.observe(\.url) { _, _ in MainActor.assumeIsolated { changed() } },
+            webView.observe(\.canGoBack) { _, _ in MainActor.assumeIsolated { changed() } },
+            webView.observe(\.canGoForward) { _, _ in MainActor.assumeIsolated { changed() } },
         ]
         webView.onFileDrop = { urls in
             guard let app = NSApp.delegate as? AppDelegate else { return false }
