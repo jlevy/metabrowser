@@ -30,7 +30,7 @@ from metabrowser.fonts.schema import ResolvedFontFace
 from metabrowser.kpress_adapter import document_options, kpress_asset_url_prefix
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from website import visuals
-from website.manuals import MANUALS, REPO, rewrite
+from website.manuals import MANUALS, REPO, quick_start, readme_sections, rewrite
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
@@ -111,6 +111,10 @@ def render(output: Path, media: Path | None) -> None:
     source = (SITE / "index.md").read_text(encoding="utf-8")
     _, front, body = source.split("---\n", 2)
     settings = yaml.safe_load(front)
+    manuals = {path: (ROOT / path).read_text(encoding="utf-8") for path in MANUALS}
+    sections = readme_sections(manuals["README.md"])
+    manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
+    launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
 
     examples: list[str] = []
     if settings["examples"][0]["target"] != "." or next(iter(settings["demos"])) != "overview":
@@ -153,7 +157,9 @@ def render(output: Path, media: Path | None) -> None:
     glyphs = visuals.icons(APP)
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
-        dmg=escape(settings["mac_download"]),
+        dmg=escape(launch.dmg),
+        macos=escape(launch.macos),
+        command=escape(launch.command),
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
         examples="".join(examples),
@@ -258,7 +264,7 @@ def render(output: Path, media: Path | None) -> None:
 
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():
-        publish(path, route, (ROOT / path).read_text(encoding="utf-8"))
+        publish(path, route, manuals[path])
     materialize_package_assets(manifest, output / directory)
 
 

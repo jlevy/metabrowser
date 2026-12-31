@@ -14,6 +14,7 @@
 
   const copy = get("#copy", HTMLButtonElement);
   const feedback = get("#copy span", HTMLElement);
+  const copyLabel = feedback.textContent;
   const command = get(".command code", HTMLElement);
   const examples = get(".examples div", HTMLElement);
   const hint = get(".hint", HTMLElement);
@@ -26,7 +27,7 @@
   for (const button of examples.querySelectorAll("button")) {
     button.onclick = () => {
       generation++;
-      feedback.textContent = "Copy CLI";
+      feedback.textContent = copyLabel;
       for (const other of examples.querySelectorAll("button")) {
         other.classList.toggle("active", other === button);
         other.setAttribute("aria-pressed", String(other === button));
@@ -52,7 +53,7 @@
     }
     setTimeout(() => {
       if (generation === current) {
-        feedback.textContent = "Copy CLI";
+        feedback.textContent = copyLabel;
       }
     }, 1500);
   };

@@ -11,8 +11,9 @@
 Lead with speed at scale and the ability to follow many agents at work.
 Give visitors one link to see Metabrowser in action and try it on their own folder.
 Publish a Metabrowser document with a short interactive example.
-Let readers start from the terminal or download the Mac app, then use the same manuals
-they can read offline with `metab docs`.
+Recommend the native app on supported Macs.
+Let anyone open a local folder in a browser from the CLI. Use the same manuals readers
+can open offline with `metab docs`.
 
 ## Goals
 
@@ -55,33 +56,34 @@ Start the document with this draft copy.
 > Works offline. Fully extensible.
 > Built for people and agents.
 
-**This folder** · **CPython** · **Mathlib** ·
-[Install uv](../../../guide-installation.md#install-uv)
+Give both starting paths space above the gallery.
+Lead with **Download for Mac**, the recommended path on Apple silicon.
+Use the app’s primary button and show the minimum macOS version.
+Explain that the app guides people through installing uv and the CLI. On download, show
+how to move the app into Applications and choose **Continue Setup**. Link to the
+[installation guide](../../../guide-installation.md#the-macos-app) for verification and
+the [native setup flow](../../../../apps/macos/Sources/Metabrowser/SetupGuideView.swift)
+for implementation details.
+Check first launch on a Mac without `metab`, with an older CLI, and with a compatible
+one.
+
+**Use your browser on any platform.** Run the CLI command in a terminal.
+Show the [README’s one-time command](../../../../README.md#quick-start) and **Copy
+command**. Keep [Install uv](../../../guide-installation.md#install-uv) nearby.
 
 ```shell
 uvx metabrowser@latest serve .
 ```
 
-Give both starting paths space above the gallery.
-The CLI path has one selectable command at `#get-started` and a **Copy CLI** action.
 Default to **This folder**. For **CPython** or **Mathlib**, replace `.` with the
 [CPython](https://github.com/python/cpython) or
 [Mathlib](https://github.com/leanprover-community/mathlib4) repository URL. Keep these
 examples in the Markdown.
 Selecting one only changes the command and hint.
-Mention that
-[Git clones the repository on first use](../../../reference-plugin-github.md#large-repositories)
-and suggest a filename to try with
+Keep the
+[GitHub cache requirements](../../../guide-installation.md#git-and-github-setup) with
+the remote examples and suggest a filename to try with
 [Quick Search](../../../reference-files.md#quick-search).
-
-**Download for Mac** links to a published disk image for Apple silicon.
-Give the OS requirement, release status, and
-[setup steps](../../../guide-installation.md#the-macos-app) beside the download.
-On download show how to verify the image, install the CLI, and have the app discover it.
-Check first launch on a Mac without `metab`, with an older CLI, and with a compatible
-one. Verify the public release actually has the
-[guided setup](../../../../apps/macos/Sources/Metabrowser/SetupGuideView.swift) before
-relying on it. Keep the website instructions available to earlier builds.
 
 Use one compact frame for the [feature tabs](../../../../website/index.md).
 Start on the repository overview.
@@ -89,8 +91,7 @@ Switch the caption, still, and short film together without changing the page hei
 The **Screenshot** link opens the selected view at full resolution.
 **Full walkthrough** plays a separate film on request, with native controls.
 Closing it returns to the same demo.
-Link to [installation](../../../guide-installation.md) for everyday use and the Mac
-preview.
+Link to [installation](../../../guide-installation.md) for everyday use.
 
 ### Below the gallery
 
@@ -143,6 +144,12 @@ Use the same renderer and controls in both places and change how they get their 
 
 - [The page](../../../../website/index.md) owns the copy, examples, tab order, and
   captions. A demo’s key names its WebP and MP4.
+- Publish the [repository Quick Start](../../../../README.md#quick-start) with its
+  feature, built-in view and scale sections at `/docs/quick-start.html`. Take the
+  browser command, disk image, release tag and minimum macOS version from the same
+  Markdown. Check the command and Mac requirements against the
+  [installed guide](../../../guide-installation.md) before publishing.
+  The version under development can be newer than the public download.
 - [The inventory](../../../../website/manuals.py) maps
   [the docs index](../../../README.md) to `/docs/` and each
   [CLI topic](../../../../src/metabrowser/cli/help_topics.py) to `/docs/<topic>.html`.
@@ -319,7 +326,7 @@ If an older tab requests a retired clip, keep the caption and offer to reload th
 - [x] Build the Markdown homepage and gallery with a repeatable capture and edit list.
 - [x] Share document options, Public typography, native controls, and the manual
   inventory.
-- [ ] Verify document and interaction parity, real media playback, and a clean offline
+- [x] Verify document and interaction parity, real media playback, and a clean offline
   build.
 - [ ] Publish the approved film set and verify the Mac setup path against the release.
 - [ ] Verify one complete preview on Render before a separate domain cutover.

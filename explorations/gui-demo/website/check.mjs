@@ -112,16 +112,18 @@ async function compare(selector) {
 }
 
 async function inspect(theme, bars) {
+  // Chrome can replace the inspector's document IDs at the end of navigation.
+  // Bind nodes only once the destination has finished loading.
   await waitFor(
-    `document.readyState !== "loading" && document.documentElement.dataset.kpressResolvedTheme === "${theme}" && document.querySelector("${main} .active")`,
+    `document.readyState === "complete" && document.documentElement.dataset.kpressResolvedTheme === "${theme}" && !!document.querySelector("${main} .active")`,
     60000,
   );
   await evaluate("document.fonts.ready.then(() => true)");
-  const { root } = await send("DOM.getDocument");
   for (const [selector, family] of [
     [".kpress-prose p", "Gelasio"],
     [".site-bar .tab-btn.active", "Public Sans"],
   ]) {
+    const { root } = await send("DOM.getDocument", { depth: 0 });
     const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
     const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
     assert.ok(

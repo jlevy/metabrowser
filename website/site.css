@@ -111,7 +111,7 @@
 }
 :root .quick-start #copy {
   white-space: nowrap;
-  min-width: 7.6em;
+  min-width: 10em;
 }
 :is(.quick-start, .gallery) svg {
   width: var(--icon-glyph);
@@ -120,8 +120,10 @@
 }
 .quick-start .mac {
   justify-content: start;
-  margin-top: 12px;
-  color: var(--muted);
+  column-gap: 14px;
+}
+.quick-start .browser {
+  margin-block: 1rem 4px;
 }
 .quick-start a.btn {
   text-decoration: none;

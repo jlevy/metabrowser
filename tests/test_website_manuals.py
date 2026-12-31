@@ -15,6 +15,8 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
 
     home = render("website/index.md", "[Install](../docs/guide-installation.md#install-metab)")
     assert 'href="docs/installation.html#install-metab"' in home
+    quick_start = render("website/index.md", "[Quick Start](../README.md#quick-start)")
+    assert 'href="docs/quick-start.html"' in quick_start
     page = render(
         "docs/guide-installation.md",
         """
@@ -34,6 +36,65 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
     )
     assert 'href="https://github.com/jlevy/metabrowser/tree/main/src/metabrowser"' in page
     assert "[Example](README.md)" in page
+
+
+def test_readme_manual_selects_source_sections() -> None:
+    markdown = (
+        "# Product\n\nIntroduction.\n\n"
+        "## Quick Start\n\n[Install](docs/guide-installation.md).\n\n"
+        "```markdown\n## Fake heading\n<!-- vidtk:metabrowser-demo -->\n```\n\n"
+        "### Next step\n\nRun the command.\n\n"
+        "<!-- vidtk:metabrowser-demo -->\n<video>demo</video>\n"
+        "<!-- /vidtk:metabrowser-demo -->\n\nDemo caption.\n\n"
+        "## What It’s Built For\n\n- Read **files**.\n\n"
+        "## Built-In Views\n\n### Tables\n\nView rows.\n\n"
+        "## Other topic\n\nUnrelated material.\n\n"
+        "## Scale\n\n[Benchmark](docs/benchmark-scale.md).\n\n"
+        "## Documentation\n\nOther procedures.\n"
+    )
+    result = manuals.readme_sections(markdown)
+    assert result["Quick Start"] == (
+        "# Quick Start\n\n[Install](docs/guide-installation.md).\n\n"
+        "```markdown\n## Fake heading\n<!-- vidtk:metabrowser-demo -->\n```\n\n"
+        "## Next step\n\nRun the command."
+    )
+    assert "### Tables\n\nView rows." in result["Built-In Views"]
+    assert all("Unrelated material." not in section for section in result.values())
+
+
+def test_quick_start_follows_the_published_release_and_rejects_drift() -> None:
+    readme = """# Quick Start
+
+Apple silicon, macOS 27 or later.
+Download `Metabrowser-1.2.3-arm64.dmg` from
+[Releases](https://github.com/jlevy/metabrowser/releases/tag/macos-v1.2.3).
+
+```shell
+uvx metabrowser@1.0.0 serve .
+```
+"""
+    guide = (
+        "macOS 27 or later. `Metabrowser-1.2.3-arm64.dmg` from "
+        "[Releases](https://github.com/jlevy/metabrowser/releases/tag/macos-v1.2.3) "
+        "or `uvx metabrowser@1.0.0 serve .`"
+    )
+    actions = manuals.quick_start(readme, guide)
+    assert actions.dmg.endswith("download/macos-v1.2.3/Metabrowser-1.2.3-arm64.dmg")
+    assert actions.macos == "27"
+    assert actions.command + " ." in guide
+    with pytest.raises(ValueError, match="disagree"):
+        manuals.quick_start(readme.replace("macos-v1.2.3", "macos-v1.2.4"), guide)
+    with pytest.raises(ValueError, match="must agree"):
+        manuals.quick_start(readme, guide.replace("1.0.0", "latest"))
+    with pytest.raises(ValueError, match="must agree"):
+        manuals.quick_start(readme, guide.replace("serve .", "serve ./notes"))
+    with pytest.raises(ValueError, match="uvx"):
+        manuals.quick_start(readme.replace("serve .", "serve . && echo extra"), guide)
+
+
+def test_readme_manual_reports_missing_source_sections() -> None:
+    with pytest.raises(ValueError, match="Missing README manual sections:.*Scale"):
+        manuals.readme_sections("## Quick Start\n\nRun it.\n")
 
 
 def test_only_public_screenshots_can_be_published(

@@ -1,5 +1,4 @@
 ---
-mac_download: https://github.com/jlevy/metabrowser/releases/download/macos-v0.3.1/Metabrowser-0.3.1-arm64.dmg
 examples:
   - name: This folder
     target: .
@@ -46,7 +45,9 @@ See how fast diffs open
 
 **Read the whole project.** Switch from code to a rendered
 [document](../docs/reference-files.md#reading-files) with wide tables, equations, and
-Mermaid diagrams. Follow a file back through
+Mermaid diagrams.
+Explore [built-in views](../README.md#built-in-views) for JSON, SQLite,
+and agent logs. Follow a file back through
 [Git history](../docs/reference-git-history.md).
 
 **Inspect network activity.** See which GitHub API calls ran, how long they took, and
