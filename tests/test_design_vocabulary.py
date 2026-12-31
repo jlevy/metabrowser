@@ -1806,6 +1806,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         ".folder-contributors-search",
     ): "a toolbar search field aligned to the filter controls beside it",
     (
+        "github/styles.css",
+        ".github-list-search-input",
+    ): "a toolbar search field aligned to the filter controls beside it",
+    (
         "folder/activity.css",
         ".folder-activity-stack-pill",
     ): "a canonical stack position indicator below #N in Activity",
