@@ -213,9 +213,11 @@ Implementation, review, and measurement work currently tracked.
   restore (#1244) shipped; app-side status checks, live-server registry reuse, and named
   UI commands remain under `mb-jl8o`
 - [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
-  Phase 1 signing/verification tooling, CI release and rehearsal workflows, and unsigned
-  alpha `macos-v0.1.0` (`mb-hijo` closed) shipped; Developer ID signing and Apple
-  notarization for `macos-v0.2.0` (`mb-r3gg`) and owner steps remain open
+  Phase 1 signing/verification tooling, CI release and rehearsal workflows, unsigned
+  alphas `macos-v0.1.0` (`mb-hijo`) and `macos-v0.2.0`, GitHub O5 protections and O4
+  `macos-release` environment rules (`mb-o68b`), and pre-notarization script hardening
+  (`mb-hsg4`) shipped; owner O1–O4 Apple credentials (`mb-6hsz`, `mb-22t3`) and
+  notarized `macos-v0.3.0` (`mb-r3gg`) remain open under epic `mb-i2tn`
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   in progress under epic `mb-g5d8`; Phase 1 (`mb-ihv9`) is merged on `main`
   (`CATALOG_SCHEMA = 9` after Repository Pulse and GitHub Issues), with Phases 2–4

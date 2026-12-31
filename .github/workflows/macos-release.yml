@@ -11,8 +11,8 @@ name: macOS app release
 #   - notarized:      full Developer ID signing + Apple notarization + stapling
 #                     (NOTARIZE=1) via apps/macos/scripts/ci-keychain.sh.
 #
-# To enable notarization in the next minor release (e.g. 0.2.0):
-#   1. Configure the `macos-release` environment secrets (apps/macos/README.md, O4).
+# To enable notarization in the next minor release (e.g. 0.3.0):
+#   1. Configure the 6 Apple secrets in the `macos-release` environment (apps/macos/README.md, O4).
 #   2. Change MACOS_RELEASE_SIGNING_MODE below from `unsigned-alpha` to `notarized`.
 
 on:
