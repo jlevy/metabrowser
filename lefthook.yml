@@ -16,7 +16,8 @@ pre-commit:
 
     biome:
       glob: "*.{js,mjs,css,json}"
-      run: make biome-fix STAGED_FILES="{staged_files}"
+      # Lefthook quotes each path. Quoting the expansion again gives Make extra targets.
+      run: printf '%s\0' {staged_files} | make biome-fix-staged
       stage_fixed: true
 
     browser-types:

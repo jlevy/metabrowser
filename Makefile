@@ -33,7 +33,7 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix biome-fix-staged browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
 
 ENV_STAMP := .venv/.metab-env.stamp
 PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
@@ -64,8 +64,14 @@ $(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)
 hooks-install: | $(ENV_STAMP)
 	npx --no-install lefthook install
 
+BIOME_FIX := npx --no-install biome check --write --unsafe --no-errors-on-unmatched --
+
 biome-fix:
-	npx --no-install biome check --write --unsafe --no-errors-on-unmatched $(STAGED_FILES)
+	$(BIOME_FIX) $(STAGED_FILES)
+
+# Preserve argument boundaries through Make, including whitespace inside a path.
+biome-fix-staged:
+	xargs -0 -r $(BIOME_FIX)
 
 browser-types:
 	npx --no-install tsc --noEmit -p tsconfig.json
