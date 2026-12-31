@@ -5,8 +5,12 @@ title: Metabrowser website and quick start at metabrowser.dev
 kind: epic
 status: in_progress
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1365
+    at: 2026-12-31T07:57:43.668Z
 delegate: codex@spud10.local
 labels:
   - linear
@@ -19,7 +23,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-31T07:13:06.576Z
-updated_at: 2026-12-31T07:22:01.101Z
+updated_at: 2026-12-31T07:57:43.683Z
 started_at: 2026-12-31T07:13:34.425Z
 extensions:
   linear:
