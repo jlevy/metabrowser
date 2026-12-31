@@ -16,6 +16,8 @@ $ node tests/dom/code-analysis-viz-session.js
     "first_hit": "src/a.py"
   },
   "bowtie": {
+    "empty": "No graph-supported source files found in this selection.",
+    "unavailable": "Dependency graph unavailable.",
     "counts": {
       "entry": 1,
       "nucleus": 1,

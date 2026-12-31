@@ -135,6 +135,7 @@ export function createCodeAnalysisVizBridge(mb) {
         update(data) {
           const entry = VIZ_PLATES.find((p) => p.value === data.state.vizMode) ?? VIZ_PLATES[0];
           if (mb?.filterControls?.groupHtml) {
+            const restore = mb.filterControls.keepFocus?.(switcherSlot);
             switcherSlot.innerHTML = mb.filterControls.groupHtml({
               key: "ca-viz-mode",
               select: "one",
@@ -143,12 +144,11 @@ export function createCodeAnalysisVizBridge(mb) {
               options: VIZ_PLATES.map((p) => ({ value: p.value, label: p.label })),
               value: entry.value,
             });
+            restore?.();
           }
           caption.textContent = entry.caption;
           viewport.setAttribute("aria-label", entry.plate.title);
-          if (data.report || data.graph) {
-            plateHost.setPlateAndData(entry.plate, data);
-          }
+          plateHost.setPlateAndData(entry.plate, data);
         },
         suspend() {
           plateHost.suspend();

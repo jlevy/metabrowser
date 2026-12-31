@@ -196,8 +196,16 @@ async function main() {
   });
   assert.equal(emptyBowtie.hasInternalEdges, false);
   const emptyCtx = makeMockCtx();
+  const emptyText = [];
+  emptyCtx.fillText = (text) => emptyText.push(text);
   bowtie.paintBowtieBase(emptyCtx, emptyBowtie, palette);
-  assert.ok(emptyCtx.ops > 4);
+  assert.match(emptyText[0], /no graph-supported/i);
+  const missingText = [];
+  const missingCtx = makeMockCtx();
+  missingCtx.fillText = (text) => missingText.push(text);
+  bowtie.paintBowtieBase(missingCtx, bowtie.computeBowtieLayout(null, state, dims), palette);
+  assert.notEqual(missingText[0], emptyText[0]);
+  assert.match(missingText[0], /unavailable/i);
 
   // 2b. Codebase Karyotype & Symbol Micro-Locus Browser (#Lstart-Lend navigation target).
   const kLayout = karyo.computeKaryotypeLayout(
@@ -294,6 +302,9 @@ async function main() {
   });
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "karyotype");
 
+  vizHandle.update({ report: null, graph: null, state });
+  assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).layout, null);
+  assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).backingWidth, 0);
   vizHandle.dispose();
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport), null);
 
@@ -308,6 +319,8 @@ async function main() {
           first_hit: tHit.servedPath,
         },
         bowtie: {
+          empty: emptyText[0],
+          unavailable: missingText[0],
           counts: bLayout.counts,
           has_cycle_ring: bLayout.hasCycleRing,
           bedrock_file: bedrockNode.file.path,

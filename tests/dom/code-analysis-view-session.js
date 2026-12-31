@@ -106,6 +106,8 @@ async function main() {
   const opened = [];
   let inventoryListener = null;
   let forceReportError = false;
+  let forceGraphError = false;
+  let pendingReport = null;
 
   const sdk = {
     createLoadingProgress,
@@ -163,9 +165,16 @@ async function main() {
       }
       if (route === "report") {
         const key = params.ignored === "include" ? "report_include" : "report_exclude";
+        // Resolve even when aborted to exercise the view's own ordering guarantee.
+        if (pendingReport) {
+          await pendingReport.promise;
+        }
         return recording[key];
       }
       if (route === "graph") {
+        if (forceGraphError) {
+          throw new Error("graph unavailable");
+        }
         return recording.graph_exclude;
       }
       throw new Error(`unexpected route ${route}`);
@@ -173,8 +182,17 @@ async function main() {
   };
 
   const container = new FakeElement("div");
+  let plateData = null;
   const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
     doc: globalThis.document,
+    vizBridge: {
+      mount: () => ({
+        update(data) {
+          plateData = data;
+        },
+        dispose() {},
+      }),
+    },
   });
   await flushMicrotasks();
 
@@ -267,11 +285,73 @@ async function main() {
   await flushMicrotasks();
   assert.ok(requests.length > countBeforeSuspend, "must fetch deferred refresh on resume");
 
-  // 8. Error + remedy fallback via /status when /report fails.
+  // 8. A failed change must not relabel the included population as excluded.
+  const chooseIgnored = (value) =>
+    click(
+      findAll(
+        container,
+        (n) => n.dataset.chipKey === "ca-ignored" && n.dataset.chipValue === value,
+      )[0],
+    );
+  const filesKpi = () => {
+    const card = findAll(container, (n) => n.dataset.kpi === "files")[0];
+    if (!card) {
+      return null;
+    }
+    return findAll(card, (n) => n.classes.has("ca-kpi-value") || n.classes.has("ca-kpi-detail"))
+      .map((n) => n.textContent)
+      .join(" · ");
+  };
+  const refresh = () => findAll(container, (n) => n.classes.has("ca-refresh-btn"))[0];
+  const assertUnavailable = () => {
+    assert.equal(filesKpi(), null);
+    assert.equal(findAll(container, (n) => n.dataset.section).length, 0);
+    assert.equal(plateData.report, null);
+    assert.equal(plateData.graph, null);
+  };
+  assert.match(filesKpi(), /8 files/);
   forceReportError = true;
-  await handle.refresh({ path: "" });
+  chooseIgnored("exclude");
+  assertUnavailable();
   await flushMicrotasks();
+  assertUnavailable();
   const notices = findAll(container, (n) => n.classes.has("notice")).map((n) => n.textContent);
+  forceReportError = false;
+  refresh().focus();
+  click(refresh());
+  await flushMicrotasks();
+  assert.equal(globalThis.document.activeElement, refresh());
+  const retry = filesKpi();
+  assert.match(retry, /7 files.*gitignored excluded/);
+  assert.equal(plateData.report.request.ignored, "exclude");
+
+  // A superseded response must not overwrite a later result or its partial failure.
+  const delayed = Promise.withResolvers();
+  pendingReport = delayed;
+  chooseIgnored("include");
+  assertUnavailable();
+  pendingReport = null;
+  forceGraphError = true;
+  chooseIgnored("exclude");
+  await flushMicrotasks();
+  delayed.resolve();
+  await flushMicrotasks();
+  const graphWarning = findAll(container, (n) => n.classes.has("notice"))[0]?.textContent;
+  assert.match(graphWarning, /graph/i);
+  assert.equal(filesKpi(), retry);
+  assert.equal(plateData.graph, null);
+  forceGraphError = false;
+  click(refresh());
+  await flushMicrotasks();
+  assert.equal(plateData.graph.totals.cycles, 1);
+  assert.equal(findAll(container, (n) => n.classes.has("notice")).length, 0);
+
+  forceReportError = true;
+  refresh().focus();
+  click(refresh());
+  await flushMicrotasks();
+  assertUnavailable();
+  assert.equal(globalThis.document.activeElement, refresh());
 
   // 9. Dispose tears down inventory subscription cleanly.
   handle.dispose();
@@ -289,6 +369,8 @@ async function main() {
         filtered_files_count: filteredFileCount,
         opened_targets: opened,
         error_notices: notices,
+        retry_files: retry,
+        graph_warning: graphWarning,
       },
       null,
       2,

@@ -74,6 +74,7 @@ export const IMPACT_MAX_HOPS = 12;
  *   inAdj: Map<string, BowtieEdge[]>,
  *   ambientEdges: BowtieEdge[],
  *   graphEdges: BowtieEdge[],
+ *   graphAvailable: boolean,
  *   hasInternalEdges: boolean,
  * }} BowtieLayout
  */
@@ -516,6 +517,7 @@ export function computeBowtieLayout(graph, state, dims) {
     inAdj,
     ambientEdges: normEdges.concat(cycEdges),
     graphEdges,
+    graphAvailable: graph !== null,
     hasInternalEdges: graphEdges.length > 0,
   };
 }
@@ -666,6 +668,10 @@ export function paintBowtieBase(ctx, L, pal) {
     ctx.font = `600 12px ${pal.fontSans}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    if (!L.graphAvailable) {
+      ctx.fillText("Dependency graph unavailable.", L.w * 0.5, L.h * 0.5);
+      return;
+    }
     ctx.fillText(
       L.nodes.length
         ? `${L.nodes.length} source files analyzed — no internal dependency edges found.`

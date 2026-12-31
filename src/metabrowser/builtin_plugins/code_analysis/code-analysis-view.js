@@ -175,10 +175,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   let currentPath = normalizeFolderPath(ctx?.path);
   let state = createInitialState();
-  /** @type {Record<string, any> | null} */
-  let report = null;
-  /** @type {Record<string, any> | null} */
-  let graph = null;
+  /** @type {{ query: string, report: Record<string, any>, graph: Record<string, any> | null } | null} */
+  let result = null;
   /** @type {string | null} */
   let loadError = null;
   /** @type {{ text: string, command?: string | null, url?: string | null } | null} */
@@ -228,7 +226,6 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   /** @type {ReturnType<CodeAnalysisVizBridge["mount"]> | null} */
   let vizHandle = null;
   if (options.vizBridge) {
-    vizSlot.hidden = false;
     vizHandle = options.vizBridge.mount(vizSlot, {
       onOpenPath: openServedPath,
       onFilterLanguage(lang) {
@@ -237,7 +234,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       },
       onSelectVizMode(mode) {
         state = withControl(state, { vizMode: mode });
-        vizHandle?.update({ report, graph, state });
+        renderVisualization();
       },
     });
   }
@@ -301,13 +298,24 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
               state = withControl(state, {
                 vizMode: /** @type {import("./code-analysis-model.js").VizMode} */ (value),
               });
-              vizHandle?.update({ report, graph, state });
+              renderVisualization();
             }
           },
         })
       : null;
 
+  const refreshBtn = el(doc, "button", {
+    type: "button",
+    class: "btn ca-refresh-btn",
+    text: "Refresh",
+  });
+  refreshBtn.addEventListener("click", () => {
+    void fetchData({ fresh: true });
+  });
+
   function renderControls() {
+    const restore = mb.filterControls?.keepFocus?.(controlBar);
+    const focusedRefresh = doc.activeElement === refreshBtn;
     controlBar.textContent = "";
     controlBar.append(
       renderChipGroup("ca-ignored", "Ignored files", IGNORED_OPTIONS, state.ignored),
@@ -316,8 +324,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     );
 
     const metaWrap = el(doc, "div", { class: "ca-controls-right" });
-    if (report) {
-      const diag = buildDiagnosticsModel(report, graph);
+    if (result) {
+      const diag = buildDiagnosticsModel(result.report, result.graph);
       const sourceText =
         diag.source === "warm_revalidate" ? "reused" : diag.source.replace(/_/g, " ");
       metaWrap.append(
@@ -327,16 +335,13 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         }),
       );
     }
-    const refreshBtn = el(doc, "button", {
-      type: "button",
-      class: "btn ca-refresh-btn",
-      text: "Refresh",
-    });
-    refreshBtn.addEventListener("click", () => {
-      void fetchData({ fresh: true });
-    });
     metaWrap.append(refreshBtn);
     controlBar.append(metaWrap);
+    if (focusedRefresh) {
+      refreshBtn.focus();
+    } else {
+      restore?.();
+    }
   }
 
   /**
@@ -387,7 +392,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderFilterStrip() {
     filterStrip.textContent = "";
-    if (!state.filterLanguage && state.filterDir === null) {
+    if (!result || (!state.filterLanguage && state.filterDir === null)) {
       filterStrip.hidden = true;
       return;
     }
@@ -422,10 +427,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderKpis() {
     kpiRegion.textContent = "";
-    if (!report) {
+    if (!result) {
       return;
     }
-    for (const card of buildKpiCards(report, graph, state)) {
+    for (const card of buildKpiCards(result.report, result.graph, state)) {
       kpiRegion.append(
         el(
           doc,
@@ -444,9 +449,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderTables() {
     tablesRegion.textContent = "";
-    if (!report) {
+    if (!result) {
       return;
     }
+    const { report, graph } = result;
 
     // 1. Code by Language (`code` view)
     const codeModel = buildCodeLanguageRows(report, state);
@@ -899,7 +905,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderStatus() {
     statusRegion.textContent = "";
-    if (loading && !report) {
+    if (loading && !result) {
       if (typeof mb?.createLoadingProgress === "function") {
         statusRegion.append(mb.createLoadingProgress("missing", "Running Code Analysis…", doc));
       } else {
@@ -926,12 +932,17 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     }
   }
 
+  function renderVisualization() {
+    vizSlot.hidden = !vizHandle || !result;
+    vizHandle?.update({ report: result?.report ?? null, graph: result?.graph ?? null, state });
+  }
+
   function renderBody() {
     renderControls();
     renderStatus();
     renderKpis();
     renderFilterStrip();
-    vizHandle?.update({ report, graph, state });
+    renderVisualization();
     renderTables();
   }
 
@@ -947,19 +958,26 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     loading = true;
     loadError = null;
     loadRemedy = null;
-    renderControls();
-    renderStatus();
 
-    const includeFiles = Boolean(options.vizBridge);
+    const params = reportParams(currentPath, state, {
+      includeFiles: Boolean(options.vizBridge),
+      fresh: opts.fresh,
+    });
+    // A refresh may keep the matching population on screen while it runs. A new
+    // selection retires the whole projection, including chart hit targets, at once.
+    const query = JSON.stringify({ ...params, fresh: undefined });
+    if (result?.query !== query) {
+      result = null;
+      renderBody();
+    } else {
+      renderStatus();
+    }
     const shouldFetchGraph = options.loadGraph !== false;
 
     try {
-      const reportPromise = mb.fetchPluginData(
-        "code-analysis",
-        "report",
-        reportParams(currentPath, state, { includeFiles, fresh: opts.fresh }),
-        { signal: controller.signal },
-      );
+      const reportPromise = mb.fetchPluginData("code-analysis", "report", params, {
+        signal: controller.signal,
+      });
       const graphPromise = shouldFetchGraph
         ? mb
             .fetchPluginData(
@@ -975,8 +993,14 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       if (disposed || seq !== requestSeq) {
         return;
       }
-      report = /** @type {Record<string, any>} */ (nextReport);
-      graph = /** @type {Record<string, any> | null} */ (nextGraph);
+      result = {
+        query,
+        report: /** @type {Record<string, any>} */ (nextReport),
+        graph: /** @type {Record<string, any> | null} */ (nextGraph),
+      };
+      if (shouldFetchGraph && !result.graph) {
+        loadError = "Could not load the dependency graph. Choose Refresh to try again.";
+      }
       loading = false;
       renderBody();
     } catch (err) {
@@ -984,7 +1008,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         return;
       }
       loading = false;
+      result = null;
       loadError = errorMessage(err);
+      renderBody();
       // Probe status for an actionable install/upgrade remedy without failing the UI.
       try {
         const st = /** @type {Record<string, any>} */ (
@@ -997,12 +1023,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         );
         if (!disposed && seq === requestSeq && st?.remedy && typeof st.remedy === "object") {
           loadRemedy = st.remedy;
+          renderStatus();
         }
       } catch (_ignored) {
         // Keep primary error message when status cannot be reached.
-      }
-      if (!disposed && seq === requestSeq) {
-        renderBody();
       }
     }
   }

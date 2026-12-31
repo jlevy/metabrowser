@@ -388,11 +388,19 @@ export function createPlateHost(viewport, mb, options = {}) {
       if (disposed) {
         return;
       }
-      activePlate = plate;
-      activeData = data;
+      layout = null;
       hoveredHit = null;
       hoveredId = null;
+      canvas.style.cursor = "";
       mb?.tooltip?.hide?.(viewport);
+      if (!data.report && !data.graph) {
+        activePlate = null;
+        activeData = null;
+        releaseBackingStores();
+        return;
+      }
+      activePlate = plate;
+      activeData = data;
       baseDirty = true;
       schedulePaint();
     },

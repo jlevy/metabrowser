@@ -79,7 +79,9 @@ $ node tests/dom/code-analysis-view-session.js
   ],
   "error_notices": [
     "fdu is not on PATH; the Code Analysis tab is disabled."
-  ]
+  ],
+  "retry_files": "7 files · 28.0 KB (allocated) · 1 dirs · gitignored excluded",
+  "graph_warning": "Could not load the dependency graph. Choose Refresh to try again."
 }
 ? 0
 ```
