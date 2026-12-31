@@ -398,6 +398,12 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         description = page["description"]
         homepage = page["homepage"]
         if result["kind"] == "root":
+            loading = result["loading"]
+            for key in ("header", "standing", "bar"):
+                assert _moved(loading[key], page[key]) <= TOLERANCE_PX, (
+                    f"{name}: {key} moved on metadata reply from {loading[key]} to {page[key]}, "
+                    f"description from {loading['description']} to {description}"
+                )
             assert standing is not None, f"{name}: root GitHub header missing standing slot"
             assert standing["height"] >= page["standingRowHeight"] - TOLERANCE_PX > 0, (
                 f"{name}: standing {standing} row {page['standingRowHeight']}"
