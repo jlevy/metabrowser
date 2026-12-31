@@ -141,9 +141,11 @@ function createSandbox({ WorkerClass, loadMainHljs = true } = {}) {
     METABROWSER_ASSET_BUNDLES: {
       "syntax-worker": [{ src: WORKER_URL }],
     },
-    METABROWSER_OPTIONAL_SCRIPT_ASSETS: SCRIPT_URLS.map((src, index) =>
-      index === 0 ? { src } : { src, requires: "hljs" },
-    ),
+    METABROWSER_SYNTAX_SCRIPT_ASSETS: SCRIPT_URLS,
+    METABROWSER_OPTIONAL_SCRIPT_ASSETS: [
+      ...SCRIPT_URLS.map((src, index) => (index === 0 ? { src } : { src, requires: "hljs" })),
+      { src: "/static/vendor/dom-only-future-optional.js?v=test" },
+    ],
     METABROWSER_OPTIONAL_ASSETS_SETTLED: true,
     METABROWSER_SETTINGS: {
       SYNTAX_HIGHLIGHT_MAX_BYTES: 512 * 1024,
@@ -568,7 +570,41 @@ commented: { # comment before first key
     assert.equal(deferRequests.length, 0, "highlightCode must skip .source-excerpt blocks");
     assert.equal(excerptEl.classList.contains("hljs"), false);
 
-    // Review A2 / B1: TimeoutError from syntax worker must NOT fall back synchronously to main-thread hljs.
+    // Review C3: small (< 4 KiB) HTML with <script>/<style> sub-languages matches worker parity on main thread.
+    const smallHtml =
+      "<html><head><style>body{color:red}</style><script>const n = 1;</script></head></html>";
+    const smallHtmlTokens = await sb.metabrowser.highlightSyntax(smallHtml, "xml");
+    assert.ok(
+      Array.isArray(smallHtmlTokens) && smallHtmlTokens.length > 0,
+      "small HTML with sub-languages must not fail scanHighlightMarkup",
+    );
+
+    // Review C2: multi-byte UTF-8 input (UTF-16 length <= MAX_BYTES, UTF-8 bytes > MAX_BYTES)
+    // must be skipped as over-limit instead of falling through to main-thread hljs.highlightElement.
+    sb.METABROWSER_SETTINGS.SYNTAX_HIGHLIGHT_MAX_BYTES = 12 * 1024;
+    const multibyteOverLimit = "漢".repeat(5000); // 5,000 UTF-16 code units, 15,000 UTF-8 bytes > 12 KiB
+    assert.equal(sb.MetabrowserSyntaxWorker.isOverLimit(multibyteOverLimit), true);
+    assert.equal(sb.MetabrowserSyntaxWorker.shouldUseWorker(multibyteOverLimit), false);
+    const multibyteEl = makeFakeCodeElement({
+      className: "language-javascript",
+      text: multibyteOverLimit,
+      connected: true,
+      surfaceHost,
+    });
+    sb.MetabrowserViewComposition.highlightCode({
+      isConnected: true,
+      querySelectorAll: () => [multibyteEl],
+    });
+    assert.equal(
+      mainThreadFallbackCalls,
+      0,
+      "multi-byte UTF-8 over-limit block must not fall through to synchronous main-thread hljs",
+    );
+    assert.equal(multibyteEl.classList.contains("hljs"), false);
+    sb.METABROWSER_SETTINGS.SYNTAX_HIGHLIGHT_MAX_BYTES = 512 * 1024;
+
+    // Review A2 / B1 / C4: TimeoutError from syntax worker must NOT fall back synchronously to
+    // main-thread hljs, AND subsequent highlightCode() passes must skip the timed-out element.
     const timeoutEl = makeFakeCodeElement({
       className: "language-javascript",
       text: largeSource,
@@ -576,11 +612,15 @@ commented: { # comment before first key
       surfaceHost,
     });
     const origHighlightHtml = sb.MetabrowserSyntaxWorker.highlightHtml;
+    let timeoutCalls = 0;
     const timeoutErr = new Error("Syntax worker timed out");
     timeoutErr.name = "TimeoutError";
     sb.MetabrowserSyntaxWorker = Object.freeze({
       ...sb.MetabrowserSyntaxWorker,
-      highlightHtml: () => Promise.reject(timeoutErr),
+      highlightHtml: () => {
+        timeoutCalls += 1;
+        return Promise.reject(timeoutErr);
+      },
     });
     sb.MetabrowserViewComposition.highlightCode({
       isConnected: true,
@@ -593,6 +633,16 @@ commented: { # comment before first key
       "worker TimeoutError must never re-run the hanging grammar synchronously on main thread",
     );
     assert.equal(timeoutEl.classList.contains("hljs"), false);
+    sb.MetabrowserViewComposition.highlightCode({
+      isConnected: true,
+      querySelectorAll: () => [timeoutEl],
+    });
+    await wait(20);
+    assert.equal(
+      timeoutCalls,
+      1,
+      "timed-out element must be memoized so resume()/optional-asset-loaded never re-submits it",
+    );
     sb.MetabrowserSyntaxWorker = Object.freeze({
       ...sb.MetabrowserSyntaxWorker,
       highlightHtml: origHighlightHtml,

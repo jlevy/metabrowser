@@ -2772,7 +2772,7 @@
         const classes = match?.[1].split(" ") ?? [];
         if (
           classes.length === 0 ||
-          !classes.some((name) => name.startsWith("hljs-")) ||
+          !classes.some((name) => name.startsWith("hljs-") || name.startsWith("language-")) ||
           !classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
         ) {
           return null;
@@ -2886,16 +2886,14 @@
 
   /**
    * Resolve the shell-published stamped Highlight.js runtime and grammar script URLs
-   * for `syntax-worker.js` from the dedicated `syntax-worker` bundle entry (`slice(1)`),
+   * for `syntax-worker.js` from `window.METABROWSER_SYNTAX_SCRIPT_ASSETS`,
    * decoupling worker imports from any future DOM-touching optional scripts.
    * @returns {string[]}
    */
   function defaultSyntaxWorkerScriptUrls() {
-    const bundleEntries = global.METABROWSER_ASSET_BUNDLES?.["syntax-worker"];
-    const sourceEntries =
-      Array.isArray(bundleEntries) && bundleEntries.length > 1
-        ? bundleEntries.slice(1)
-        : global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
+    const sourceEntries = Array.isArray(global.METABROWSER_SYNTAX_SCRIPT_ASSETS)
+      ? global.METABROWSER_SYNTAX_SCRIPT_ASSETS
+      : global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
     if (!Array.isArray(sourceEntries)) {
       return [];
     }
@@ -3239,6 +3237,28 @@
   }
 
   /**
+   * Whether *source* exceeds the configured UTF-8 syntax-highlighting byte cutoff.
+   * Uses UTF-16 length bounds to avoid encoding short ASCII strings unnecessarily.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function isSyntaxOverLimit(source, inputBytes) {
+    const maxBytes = syntaxHighlightMaxBytes();
+    if (typeof inputBytes === "number") {
+      return inputBytes > maxBytes;
+    }
+    if (source.length > maxBytes) {
+      return true;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 <= maxBytes) {
+      return false;
+    }
+    return utf8ByteLength(source) > maxBytes;
+  }
+
+  /**
    * Whether *source* should be routed to the shared syntax worker.
    * Uses UTF-16 length as an O(1) lower bound before encoding multibyte strings.
    * @param {string} source
@@ -3270,6 +3290,7 @@
     TIMEOUT_MS: SYNTAX_WORKER_TIMEOUT_MS,
     createClient: createSyntaxWorkerClient,
     isAvailable: () => sharedSyntaxWorker().isAvailable(),
+    isOverLimit: isSyntaxOverLimit,
     shouldUseWorker: shouldUseSyntaxWorker,
     highlightTokens: (source, language, requestOptions) =>
       sharedSyntaxWorker().highlightTokens(source, language, requestOptions),

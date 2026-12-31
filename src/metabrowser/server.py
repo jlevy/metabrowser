@@ -2688,15 +2688,12 @@ async def index(
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
         # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
         # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
-        # entries [1:] list only the syntax runtime & grammar scripts so worker
-        # imports stay decoupled from any future DOM-touching optional scripts.
-        # Never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
-        "syntax-worker": [
-            {"src": _static_asset_url("syntax-worker.js")},
-            {"src": _static_asset_url("vendor/highlight.min.js")},
-            {"src": _static_asset_url("vendor/highlight-toml.min.js")},
-            {"src": _static_asset_url("syntax/lean.js")},
-        ],
+        # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
+        # Its imported Highlight.js runtime and grammar scripts are published
+        # separately in `window.METABROWSER_SYNTAX_SCRIPT_ASSETS` inside the
+        # post-app optional-assets block so core scripts always precede optional
+        # assets and worker imports stay decoupled from future DOM-only scripts.
+        "syntax-worker": [{"src": _static_asset_url("syntax-worker.js")}],
         # The shared object list host (`mb.objects.mountList`, static/object-list.js):
         # variable-height windowing, compact Overview slices, both keyboard contracts, and
         # automatic in-place updates. On-demand ES module, idle-prefetched once a list
@@ -2851,10 +2848,16 @@ async def index(
         f"<script>window.METABROWSER_ASSET_BUNDLES="
         f"{_json.dumps(on_demand_script_bundles)};</script>"
     )
+    syntax_worker_script_assets = [
+        _static_asset_url("vendor/highlight.min.js"),
+        _static_asset_url("vendor/highlight-toml.min.js"),
+        _static_asset_url("syntax/lean.js"),
+    ]
     optional_assets_block = f"""<script>
   (function () {{
     var assets = {_json.dumps(optional_script_assets)};
     window.METABROWSER_OPTIONAL_SCRIPT_ASSETS = assets;
+    window.METABROWSER_SYNTAX_SCRIPT_ASSETS = {_json.dumps(syntax_worker_script_assets)};
     function notifyLoaded(src) {{
       window.dispatchEvent(new CustomEvent("metabrowser:optional-asset-loaded", {{
         detail: {{ src: src }}

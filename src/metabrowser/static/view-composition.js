@@ -1661,8 +1661,8 @@
   const inFlightHighlights = new Map();
   /** @type {WeakMap<Element, number>} */
   const highlightElementGenerations = new WeakMap();
-  /** @type {WeakSet<Element>} */
-  const skippedNoGrammarElements = new WeakSet();
+  /** @type {WeakMap<Element, string>} */
+  const skippedHighlightSources = new WeakMap();
   const VALID_HIGHLIGHT_LANGUAGE_RE = /^[A-Za-z0-9_+-]+$/;
 
   /**
@@ -1766,12 +1766,13 @@
         }
         if (outcome && outcome.ok === false) {
           // Never bypass worker markup validation or re-run rejected/throwing/no-grammar
-          // inputs synchronously on the main thread.
+          // inputs synchronously on the main thread; memoize per source so resume() or
+          // optional-asset-loaded does not repeatedly re-submit the same rejected block.
           if (
-            outcome.reason === "no_grammar" &&
-            /** @type {any} */ (window).METABROWSER_OPTIONAL_ASSETS_LOADED === true
+            outcome.reason !== "no_grammar" ||
+            window.METABROWSER_OPTIONAL_ASSETS_SETTLED === true
           ) {
-            skippedNoGrammarElements.add(el);
+            skippedHighlightSources.set(el, source);
           }
           return;
         }
@@ -1785,11 +1786,17 @@
           inFlightHighlights.delete(el);
         }
         if (
+          error &&
+          typeof error === "object" &&
+          "name" in error &&
+          error.name === "TimeoutError"
+        ) {
+          skippedHighlightSources.set(el, source);
+          return;
+        }
+        if (
           controller.signal.aborted ||
-          (error &&
-            typeof error === "object" &&
-            "name" in error &&
-            (error.name === "AbortError" || error.name === "TimeoutError"))
+          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
         ) {
           return;
         }
@@ -1834,7 +1841,7 @@
           meta.skipped_source_excerpts = (meta.skipped_source_excerpts || 0) + 1;
           continue;
         }
-        if (el.classList.contains("no-highlight") || skippedNoGrammarElements.has(el)) {
+        if (el.classList.contains("no-highlight")) {
           meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
           continue;
         }
@@ -1842,11 +1849,18 @@
           continue;
         }
         const source = el.textContent ?? "";
-        const maxBytes =
-          typeof (/** @type {any} */ (syntaxWorker)?.MAX_BYTES) === "function"
-            ? /** @type {any} */ (syntaxWorker).MAX_BYTES()
-            : Number.POSITIVE_INFINITY;
-        if (source.length > maxBytes) {
+        if (skippedHighlightSources.get(el) === source) {
+          meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
+          continue;
+        }
+        const overLimit =
+          typeof syntaxWorker?.isOverLimit === "function"
+            ? syntaxWorker.isOverLimit(source)
+            : source.length >
+              (typeof syntaxWorker?.MAX_BYTES === "function"
+                ? syntaxWorker.MAX_BYTES()
+                : Number.POSITIVE_INFINITY);
+        if (overLimit) {
           meta.skipped_over_limit = (meta.skipped_over_limit || 0) + 1;
           continue;
         }

@@ -7206,11 +7206,15 @@ declare global {
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
     /** Stamped optional syntax script URLs published by the shell's prefetch chain. */
     METABROWSER_OPTIONAL_SCRIPT_ASSETS?: Array<{ src: string; requires?: string }>;
+    /** Explicit stamped Highlight.js runtime and grammar scripts imported by the syntax worker. */
+    METABROWSER_SYNTAX_SCRIPT_ASSETS?: ReadonlyArray<string>;
     /** Shared off-main-thread Highlight.js worker client (`static/plugin-sdk-views.js`). */
     MetabrowserSyntaxWorker?: {
       readonly MIN_BYTES: number;
       readonly TIMEOUT_MS: number;
+      MAX_BYTES(): number;
       isAvailable(): boolean;
+      isOverLimit(source: string, inputBytes?: number): boolean;
       shouldUseWorker(source: string, inputBytes?: number): boolean;
       highlightTokens(
         source: string,
