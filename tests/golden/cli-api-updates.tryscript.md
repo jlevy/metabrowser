@@ -802,3 +802,21 @@ status: 409
 Error: /api/updates?window=30d&scope=default&after=v2:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&now=1735689600 returned HTTP 409
 ? 1
 ```
+
+## Test: a tip outside the date window still has an in-window parent
+
+```console
+$ GIT_AUTHOR_NAME=Alice GIT_AUTHOR_EMAIL=alice@example.com GIT_COMMITTER_NAME=Alice GIT_COMMITTER_EMAIL=alice@example.com GIT_AUTHOR_DATE=2024-01-01T00:00:00Z GIT_COMMITTER_DATE=2024-01-01T00:00:00Z git -C gitroot commit -q --allow-empty -m 'Clock skew'
+? 0
+```
+
+```console
+$ metab api '/api/updates?window=7d&sources=commits&now=1735689600' -C gitroot --json > skew.json
+? 0
+```
+
+```console
+$ jq -c '[.complete,.truncated,[.rows[].title]]' skew.json
+[true,false,["bump deps"]]
+? 0
+```
