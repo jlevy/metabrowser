@@ -5,8 +5,8 @@ title: "Phase 1: Eliminate Commits tab serial waterfall, fix skeleton CSS bug, a
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:07.662Z
-updated_at: 2026-12-29T23:49:35.138Z
+updated_at: 2026-12-31T02:10:45.981Z
 started_at: 2026-12-29T21:36:07.252Z
 closed_at: 2026-12-29T23:49:35.138Z
 close_reason: "Implemented and verified in PR #1302 (25/25 CI checks green including Chrome, goldens, admitted-git, lint, demo, and macOS Xcode/WebKit)."

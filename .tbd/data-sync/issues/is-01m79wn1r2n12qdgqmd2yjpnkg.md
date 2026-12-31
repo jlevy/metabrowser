@@ -3,9 +3,9 @@ type: is
 id: is-01m79wn1r2n12qdgqmd2yjpnkg
 title: "H109 and H110 (exp-089, exp-090): parallel loading with a preload cap or low fetch priority, behind U2"
 kind: task
-status: open
+status: closed
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md
 labels: []
 dependencies:
@@ -14,8 +14,13 @@ dependencies:
   - type: blocks
     target: is-01m7exbshjz1sx7r322nye458d
 parent_id: is-01m774q0ep0jq6vhb790rart0v
+review: null
 created_at: 2026-11-13T07:23:47.841Z
-updated_at: 2026-11-15T07:01:11.746Z
+updated_at: 2026-12-31T02:09:43.688Z
+closed_at: 2026-12-31T02:09:43.688Z
+close_reason: "Shipped in Phase 3 (Stack #1337 #1334, abcaf283b): parallel ordered script loading in asset-loader.js and parallelized loadKpressAssets() with zero eager startup bytes added."
+resolution: null
+duplicate_of: null
 ---
 Follow-up to H89 after exp-062 rejected it. Make the parallel loading pay off on a cold load without delaying the first styled view. Two candidates, each a round of its own: cap the preloads (only the next few scripts of a bundle are in flight at once), or start them at low fetch priority (`fetchpriority="low"`) so the first view's KPress stylesheets go first.
 

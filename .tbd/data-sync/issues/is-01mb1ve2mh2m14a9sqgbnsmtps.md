@@ -5,8 +5,8 @@ title: Instant navigation and smooth large-page scrolling
 kind: epic
 status: closed
 priority: 1
-version: 20
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 21
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -30,7 +30,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:31:22.638Z
-updated_at: 2026-12-31T01:57:18.829Z
+updated_at: 2026-12-31T02:10:42.524Z
 started_at: 2026-12-29T21:36:05.986Z
 closed_at: 2026-12-31T01:57:18.829Z
 close_reason: "Merged Phase 5 formal Stack #1350 (PRs #1348 and #1349 -> main c2cffca) with 100% green CI/macOS 26 and Review C Approve; all 5 phases of Instant Navigation and Smooth Large-Page Scrolling shipped to main."

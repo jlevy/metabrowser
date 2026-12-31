@@ -5,8 +5,8 @@ title: "Phase 1: Fix six verified scroll-jank bugs across Structured Tree, Commi
 kind: bug
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies:
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:10.908Z
-updated_at: 2026-12-29T23:49:35.156Z
+updated_at: 2026-12-31T02:10:47.138Z
 started_at: 2026-12-29T21:36:08.515Z
 closed_at: 2026-12-29T23:49:35.156Z
 close_reason: "Implemented and verified in PR #1302 (25/25 CI checks green including Chrome, goldens, admitted-git, lint, demo, and macOS Xcode/WebKit)."

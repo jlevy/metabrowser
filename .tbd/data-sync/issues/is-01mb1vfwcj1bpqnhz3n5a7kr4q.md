@@ -5,8 +5,8 @@ title: "Phase 4: Off-main-thread Source/Diff highlighting, WebKit Source grid re
 kind: feature
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:21.777Z
-updated_at: 2026-12-31T00:52:45.780Z
+updated_at: 2026-12-31T02:10:58.232Z
 started_at: 2026-12-30T23:11:17.495Z
 closed_at: 2026-12-31T00:52:45.780Z
 close_reason: "Merged Phase 4 formal Stack #1346 (PRs #1343, #1344, #1345 -> main 73be266) with 23/23 green CI and independent Reviews A-D Approve."

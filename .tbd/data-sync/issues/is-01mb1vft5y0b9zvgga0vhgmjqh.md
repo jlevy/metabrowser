@@ -5,8 +5,8 @@ title: "Phase 3: Upgrade pull_prefetch.py to tiered concurrent queues with point
 kind: feature
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:19.513Z
-updated_at: 2026-12-30T23:11:16.632Z
+updated_at: 2026-12-31T02:10:49.302Z
 started_at: 2026-12-30T20:00:39.137Z
 closed_at: 2026-12-30T23:11:16.632Z
 close_reason: "Merged Stack #1337 (PRs #1333-#1336 -> abcaf28) into main with unified T0-T4 warmup coordinator, counterpart & parallel asset loading, folder/structured warmup, and GitHub tiered warmup"

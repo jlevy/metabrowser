@@ -5,8 +5,8 @@ title: "Phase 3: Pre-warm tier-1 PR sub-tabs and first-screen Conversation Markd
 kind: feature
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:18.562Z
-updated_at: 2026-12-30T23:11:16.621Z
+updated_at: 2026-12-31T02:10:48.842Z
 started_at: 2026-12-30T20:00:39.094Z
 closed_at: 2026-12-30T23:11:16.621Z
 close_reason: "Merged Stack #1337 (PRs #1333-#1336 -> abcaf28) into main with unified T0-T4 warmup coordinator, counterpart & parallel asset loading, folder/structured warmup, and GitHub tiered warmup"

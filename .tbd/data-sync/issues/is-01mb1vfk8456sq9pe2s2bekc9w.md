@@ -5,8 +5,8 @@ title: "Phase 1: Add continuous scroll-jank benchmark harness and run Phase 1 pe
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 labels: []
 dependencies:
   - type: blocks
@@ -16,7 +16,7 @@ dependencies:
 parent_id: is-01mb1ve2mh2m14a9sqgbnsmtps
 review: null
 created_at: 2026-12-29T21:32:12.419Z
-updated_at: 2026-12-29T23:49:35.166Z
+updated_at: 2026-12-31T02:10:47.567Z
 closed_at: 2026-12-29T23:49:35.166Z
 close_reason: "Implemented and verified in PR #1302 (25/25 CI checks green including Chrome, goldens, admitted-git, lint, demo, and macOS Xcode/WebKit)."
 resolution: null

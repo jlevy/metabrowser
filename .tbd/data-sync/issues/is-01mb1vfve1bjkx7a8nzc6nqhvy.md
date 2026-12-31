@@ -5,8 +5,8 @@ title: "Phase 4: Overhaul Diff hydration lookahead/batching, eliminate Split int
 kind: feature
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-29T21:32:20.800Z
-updated_at: 2026-12-31T00:52:45.768Z
+updated_at: 2026-12-31T02:10:49.751Z
 started_at: 2026-12-30T23:11:17.072Z
 closed_at: 2026-12-31T00:52:45.768Z
 close_reason: "Merged Phase 4 formal Stack #1346 (PRs #1343, #1344, #1345 -> main 73be266) with 23/23 green CI and independent Reviews A-D Approve."

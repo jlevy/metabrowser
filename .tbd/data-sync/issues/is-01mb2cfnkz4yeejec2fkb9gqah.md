@@ -5,8 +5,8 @@ title: "Fix Review D (D1-D3): textconv stale _KEPT eviction, refresh/SSE Markdow
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-30T02:29:20.638Z
-updated_at: 2026-12-30T02:31:38.443Z
+updated_at: 2026-12-31T02:10:54.678Z
 started_at: 2026-12-30T02:29:31.608Z
 closed_at: 2026-12-30T02:31:38.443Z
 close_reason: Fixed Review D findings D1-D3 in b28354e58 with regression tests
