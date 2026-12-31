@@ -97,7 +97,23 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert 'id="settings-menu"' in home_html
     assert 'class="mb-card-grid"' in home_html
     assert 'id="examples"' in home_html
+    og_files = list(assets.glob("og-image-*.png"))
+    assert len(og_files) == 1
+    og_data = og_files[0].read_bytes()
+    assert og_data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert int.from_bytes(og_data[16:20], "big") == 1200
+    assert int.from_bytes(og_data[20:24], "big") == 630
+    og_public_url = f"https://metabrowser.dev/assets/{og_files[0].name}"
+    for html_path in first.rglob("*.html"):
+        text = html_path.read_text(encoding="utf-8")
+        assert '<meta name="description" content="' in text, html_path
+        assert f'<meta property="og:image" content="{og_public_url}">' in text, html_path
+        assert '<meta property="og:image:width" content="1200">' in text, html_path
+        assert '<meta property="og:image:height" content="630">' in text, html_path
+        assert '<meta name="twitter:card" content="summary_large_image">' in text, html_path
+    assert '<meta property="og:type" content="website">' in home_html
     install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
+    assert '<meta property="og:type" content="article">' in install_html
     assert "mono-planetaire" not in install_html
     assert 'id="doc-sidebar"' in install_html
     assert 'data-font-choice="serif"' in install_html

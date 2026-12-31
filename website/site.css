@@ -1,6 +1,10 @@
 /* Metabrowser static site layout — consumes tokens and primitives from styles.css. */
 
 /* ── Shared chrome & header ─────────────────────────────────── */
+:root {
+  --mb-site-max-width: 1440px;
+}
+
 body.kpress-frame {
   font-family: var(--font-sans);
   background: var(--bg);
@@ -27,6 +31,9 @@ body.kpress-frame {
   justify-content: space-between;
   gap: 12px;
   min-height: 44px;
+  max-width: var(--mb-site-max-width);
+  width: 100%;
+  margin: 0 auto;
   padding: 0 20px;
 }
 
@@ -150,6 +157,18 @@ body.kpress-frame {
 }
 
 /* ── Two-pane /docs/ document browser ───────────────────────── */
+.mb-doc-shell {
+  max-width: var(--mb-site-max-width);
+  width: 100%;
+  margin: 0 auto;
+}
+
+@media (width > 1440px) {
+  .mb-doc-shell {
+    border-inline: 1px solid var(--border);
+  }
+}
+
 body.mb-docs-body .mb-doc-pane > .kpress-doc {
   padding-inline: 28px;
   padding-top: 24px;
@@ -193,11 +212,26 @@ body.mb-docs-body .kpress-site-footer {
 .mb-home-page {
   max-width: 1088px;
   margin: 0 auto;
-  padding: 28px 24px 0;
+  padding: 32px 24px 0;
   font-family: var(--font-sans);
 }
 
-.mb-home-page > h1 {
+.mb-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin: 0 auto 28px;
+}
+
+.mb-hero-logo {
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 0 16px;
+}
+
+.mb-hero > h1 {
   font-family: var(--kpress-host-font-serif);
   font-size: clamp(2.1rem, 3.5vw, 2.9rem);
   font-weight: var(--mb-prose-body-weight, 400);
@@ -206,15 +240,17 @@ body.mb-docs-body .kpress-site-footer {
   color: var(--text);
   max-width: 24ch;
   text-wrap: balance;
-  margin: 0 0 12px;
+  margin: 0 0 14px;
 }
 
-.mb-home-page > h1 + p {
-  font-size: var(--document-body-font-size);
-  line-height: 1.55;
-  color: var(--muted);
-  max-width: 66ch;
-  margin: 0 0 22px;
+.mb-hero > h1 + p {
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  line-height: 1.5;
+  color: var(--text);
+  max-width: 56ch;
+  text-wrap: balance;
+  margin: 0;
 }
 
 /* Subtle Gelasio italic editorial accent for callout notes. */
@@ -355,7 +391,7 @@ body.mb-home-body .kpress-site-footer {
   border-bottom: 1px solid var(--border);
   padding: 0;
   margin: 0 0 14px;
-  justify-content: flex-start;
+  justify-content: center;
 }
 
 .mb-showcase .tabs a {

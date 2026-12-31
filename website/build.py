@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import replace
 from hashlib import sha256
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 from string import Template
 from tempfile import TemporaryDirectory
@@ -112,6 +112,38 @@ def build(output: Path, media: Path | None = None) -> None:
                 and file.is_file()
             ):
                 file.unlink()
+
+
+OG_WIDTH = 1200
+OG_HEIGHT = 630
+OG_ALT = "Metabrowser — Effortlessly browse millions of files and thousands of PRs."
+DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+
+
+def _extract_description(markdown: str, *, limit: int = 180) -> str:
+    """Derive a clean plain-text page description from the first real prose paragraph."""
+    html = parse_markdown(markdown, title="", trust_mode="sanitized").html
+    for match in re.finditer(r"<p>(.*?)</p>", html, flags=re.DOTALL):
+        plain = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", match.group(1)))).strip()
+        if len(plain) < 20 or plain == "METABROWSER_GALLERY":
+            continue
+        if len(plain) <= limit:
+            return plain
+        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-—")
+        return f"{cut}…"
+    return DEFAULT_DESCRIPTION
+
+
+def _load_og_image(output: Path) -> str:
+    """Verify and publish the 1200x630 PNG social share image."""
+    data = (SITE / "posters/og-image.png").read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("Invalid OG social image: expected PNG")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if (width, height) != (OG_WIDTH, OG_HEIGHT):
+        raise ValueError(f"Expected {OG_WIDTH}x{OG_HEIGHT} OG image, got {width}x{height}")
+    return asset(output, "og-image.png", data)
 
 
 def _render_inline_markdown(markdown: str) -> str:
@@ -334,6 +366,7 @@ def render(output: Path, media: Path | None) -> None:
     )
     css = asset(output, "site.css", styles.encode())
     icon = asset(output, "metabrowser.png", (ROOT / "images/metabrowser-icon.png").read_bytes())
+    og_image = _load_og_image(output)
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
     notices = visuals.notices(APP) + "\n" + (SITE / "fonts/OFL.txt").read_text(encoding="utf-8")
     credits = asset(output, "credits.txt", notices.encode())
@@ -378,15 +411,47 @@ def render(output: Path, media: Path | None) -> None:
             start_current=' aria-current="page"' if home else "",
             docs_current="" if home else ' aria-current="page"',
         )
+        title = (
+            markdown.splitlines()[0]
+            .removeprefix("# ")
+            .replace("**", "")
+            .replace("*", "")
+            .rstrip(".")
+        )
+        page_title = (
+            "Metabrowser — Effortlessly browse millions of files and thousands of PRs."
+            if home
+            else f"{title} | Metabrowser"
+        )
+        description = _extract_description(markdown)
         canonical = route.removesuffix("index.html")
+        page_url = f"https://metabrowser.dev/{canonical}"
+        og_url = f"https://metabrowser.dev/{og_image}"
         head = (
-            f'<link rel="canonical" href="https://metabrowser.dev/{canonical}">\n'
-            f'<link rel="icon" href="{base}{icon}">\n'
+            f'<meta name="description" content="{escape(description)}">\n'
+            f'<link rel="canonical" href="{page_url}">\n'
+            f'<link rel="icon" type="image/png" href="{base}{icon}">\n'
+            f'<link rel="apple-touch-icon" href="{base}{icon}">\n'
+            '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
+            '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
+            '<meta property="og:site_name" content="Metabrowser">\n'
+            f'<meta property="og:type" content="{"website" if home else "article"}">\n'
+            f'<meta property="og:title" content="{escape(page_title)}">\n'
+            f'<meta property="og:description" content="{escape(description)}">\n'
+            f'<meta property="og:url" content="{page_url}">\n'
+            f'<meta property="og:image" content="{og_url}">\n'
+            '<meta property="og:image:type" content="image/png">\n'
+            f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
+            f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
+            f'<meta property="og:image:alt" content="{escape(OG_ALT)}">\n'
+            '<meta name="twitter:card" content="summary_large_image">\n'
+            f'<meta name="twitter:title" content="{escape(page_title)}">\n'
+            f'<meta name="twitter:description" content="{escape(description)}">\n'
+            f'<meta name="twitter:image" content="{og_url}">\n'
+            f'<meta name="twitter:image:alt" content="{escape(OG_ALT)}">\n'
             f'<link rel="stylesheet" href="{base}{css}">\n'
             f'<script defer src="{base}{script}"></script>'
         )
-        if home:
-            head += f'\n<meta property="og:image" content="https://metabrowser.dev/{posters["overview"]}">'
 
         hero_html = ""
 
@@ -401,18 +466,9 @@ def render(output: Path, media: Path | None) -> None:
             hero_html = tree.html.replace(slot, "").strip()
             return replace(tree, html=hero_html)
 
-        title = (
-            markdown.splitlines()[0]
-            .removeprefix("# ")
-            .replace("**", "")
-            .replace("*", "")
-            .rstrip(".")
-        )
         page = render_page(
             DocumentInput(
-                title="Metabrowser — Fast local browser for files, Git, and PRs"
-                if home
-                else f"{title} | Metabrowser",
+                title=page_title,
                 source_path=source,
                 logical_path=route,
                 source_text=markdown,
@@ -443,7 +499,13 @@ def render(output: Path, media: Path | None) -> None:
         html = page.html
         menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
         if home:
-            html = _wrap_home_shell(html, nav, f"{hero_html}\n{gallery}\n{home_sections}")
+            hero_block = (
+                '<section class="mb-hero">'
+                f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
+                f"{hero_html}"
+                "</section>"
+            )
+            html = _wrap_home_shell(html, nav, f"{hero_block}\n{gallery}\n{home_sections}")
         else:
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)

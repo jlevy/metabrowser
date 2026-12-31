@@ -184,7 +184,8 @@ try {
       theme,
       [main, ".tabs"],
       [
-        [".mb-home-page > h1", "Gelasio"],
+        [".mb-hero > h1", "Gelasio"],
+        [".mb-hero > h1 + p", "Public Sans"],
         [".mb-card-body", "Public Sans"],
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
@@ -224,13 +225,19 @@ try {
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
-      return { siteHeaders, kpressSiteHeaders, wordmarkX: wordmark.x, navRight: nav.right };
+      const paneShadow = getComputedStyle(document.querySelector(".mb-doc-pane")).boxShadow;
+      return { siteHeaders, kpressSiteHeaders, wordmarkX: wordmark.x, navRight: nav.right, paneShadow };
     })()`);
     assert.equal(docsMetrics.siteHeaders, 1, `${theme} docs must have one site header`);
     assert.equal(
       docsMetrics.kpressSiteHeaders,
       0,
       `${theme} docs must not nest .kpress-site-header`,
+    );
+    assert.notEqual(
+      docsMetrics.paneShadow,
+      "none",
+      `${theme} docs pane must cast --shadow-pane-left onto the nav column`,
     );
     assert.ok(
       Math.abs(docsMetrics.wordmarkX - homeMetrics.wordmarkX) < 0.5 &&
