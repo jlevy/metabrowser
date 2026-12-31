@@ -1,0 +1,40 @@
+created_at: 2026-12-31T04:27:28.475Z
+ops:
+  - bead_id: is-01m7hgpc9550w78kmwqsvv64xh
+    block: |-
+      ⟦tbd⟧
+      `mb-wzsl` · epic · in_progress · P1
+      Children: 62 (6 ready)
+      Bead: `tbd show mb-wzsl`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: a18aa3cd-0329-4c1c-bca3-17921fe6703e
+    kind: splice_description
+  - bead_id: is-01mb55f2xrsnyvvgp5qe1ab5en
+    external_id: fd50deb7-86af-4ff0-95f5-061200f3b372
+    kind: update_issue
+    patch:
+      description: End-to-end notarized macOS app distribution for macos-v0.3.0 under
+        docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md. Covers GitHub
+        O5 repository protections and O4 macos-release environment rules, macOS release
+        script hardening (ephemeral CI keychain auto-lock race, login-keychain doctor
+        lookup, ONLINE=1 API-key preflight, DMG zlib-level measurement), owner O1-O4
+        Apple Developer setup and untagged local signing rehearsal, flipping
+        MACOS_RELEASE_SIGNING_MODE=notarized for macos-v0.3.0, and post-release CI/cask
+        follow-ups (mb-eoez, mb-epgm, O6 Homebrew tap).
+  - bead_id: is-01mb55f2xrsnyvvgp5qe1ab5en
+    block: |-
+      ⟦tbd⟧
+      `mb-i2tn` · epic · in_progress · P1
+      Spec: [plan-2026-11-16-macos-app-publishing.md](https://github.com/jlevy/metabrowser/blob/main/docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
+      Children: 8 (3 ready)
+      Bead: `tbd show mb-i2tn`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: fd50deb7-86af-4ff0-95f5-061200f3b372
+    kind: splice_description
+provider: linear
+run_id: 01mb55mpaqw43b8jrmm1jy2pr7
+type: in
