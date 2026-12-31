@@ -1968,6 +1968,7 @@ export function mountTable(container, ctx, host = {}) {
     const afterHeight = (rows.length - range.end) * rowHeight;
     const overlapStart = Math.max(previousStart, range.start);
     const overlapEnd = Math.min(previousEnd, range.end);
+    const firstKept = overlapStart < overlapEnd ? (rowElements.get(overlapStart) ?? null) : null;
     const canRetainOverlap =
       !force &&
       beforeSpacer !== null &&
@@ -1975,10 +1976,12 @@ export function mountTable(container, ctx, host = {}) {
       beforeSpacer.tr.parentNode === tbody &&
       afterSpacer.tr.parentNode === tbody &&
       overlapStart < overlapEnd &&
+      firstKept !== null &&
+      firstKept.parentNode === tbody &&
       rowElements.size === previousEnd - previousStart;
 
     drawn = range;
-    if (canRetainOverlap && beforeSpacer !== null && afterSpacer !== null) {
+    if (canRetainOverlap && beforeSpacer !== null && afterSpacer !== null && firstKept !== null) {
       updateSpacer(beforeSpacer, beforeHeight, span);
       updateSpacer(afterSpacer, afterHeight, span);
       for (let index = previousStart; index < overlapStart; index++) {
@@ -1989,13 +1992,25 @@ export function mountTable(container, ctx, host = {}) {
         rowElements.get(index)?.remove();
         rowElements.delete(index);
       }
-      const firstKept = rowElements.get(overlapStart) ?? afterSpacer.tr;
-      for (let index = range.start; index < overlapStart; index++) {
-        tbody.insertBefore(rowElement(rows[index], index), firstKept);
-      }
-      for (let index = overlapEnd; index < range.end; index++) {
-        tbody.insertBefore(rowElement(rows[index], index), afterSpacer.tr);
-      }
+      /** @param {number} from @param {number} to @param {Node} before */
+      const insertRowRange = (from, to, before) => {
+        if (from >= to) {
+          return;
+        }
+        if (typeof doc.createDocumentFragment === "function") {
+          const fragment = doc.createDocumentFragment();
+          for (let index = from; index < to; index++) {
+            fragment.append(rowElement(rows[index], index));
+          }
+          tbody.insertBefore(fragment, before);
+          return;
+        }
+        for (let index = from; index < to; index++) {
+          tbody.insertBefore(rowElement(rows[index], index), before);
+        }
+      };
+      insertRowRange(range.start, overlapStart, firstKept);
+      insertRowRange(overlapEnd, range.end, afterSpacer.tr);
     } else {
       rowElements.clear();
       if (force || beforeSpacer === null || afterSpacer === null) {
