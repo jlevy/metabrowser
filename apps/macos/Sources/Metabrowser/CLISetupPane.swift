@@ -104,12 +104,10 @@ struct CLISetupView: View {
 
     private func upgradeInstructions(for setup: RuntimeSetup) -> some View {
         let env = DiscoveryEnvironment.live(saved: nil)
-        let binDirectory = model.guide?.binDirectory ?? RuntimeDiscovery.uvToolBinDirectory(env)
         let instructions = SetupGuide.agentInstructions(
             app: app,
             currentSetup: setup,
             tried: model.tried,
-            binDirectory: binDirectory,
             home: env.home)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Install or Upgrade").font(SettingsTypography.heading)

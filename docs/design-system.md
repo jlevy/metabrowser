@@ -7021,9 +7021,11 @@ adds rules specific to macOS chrome and native views:
   About’s connected CLI line and credit lines match AppKit’s standard About version-line
   font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
   lines share one type size and color.
-  Settings panes use one legible plain-text size (`SettingsTypography.body` /
+  Settings panes use one legible proportional size (`SettingsTypography.body` /
   `NSFont.systemFontSize`, distinguishing hierarchy with bold headings and primary vs.
-  secondary ink rather than smaller subheadline or caption text), keep one vertical
+  secondary ink rather than smaller proportional prose) paired with a smaller monospaced
+  size (`SettingsTypography.monospaced` / `NSFont.smallSystemFontSize`) for copyable
+  commands, agent instructions, paths, and raw diagnostic reports, keep one vertical
   scroller per pane, and leave window sizing to AppKit.
 
 ## Review Checklist

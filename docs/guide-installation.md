@@ -62,8 +62,17 @@ release—run:
 
 ```shell
 uv tool install metabrowser@latest
-metab serve ./path/to/directory
+metab open ./path/to/directory
 ```
+
+`metab open TARGET` works both as a standalone browser launcher and as the CLI bridge to
+the native macOS app: under the default `--open-in auto` setting, it discovers and hands
+off to an installed `Metabrowser.app` when present, or opens a local web server in your
+browser otherwise.
+Pass `--open-in app` to require the native app, `--open-in browser` to
+force the web browser, or `--app-bundle-id <id>` to target a specific bundle
+(`metab open --help` lists all options; `metab serve ./path/to/directory` starts a local
+HTTP server directly).
 
 To open a folder once without installing, let uv run the latest release in a temporary
 tool environment:

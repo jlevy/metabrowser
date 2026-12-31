@@ -33,6 +33,11 @@ metab open ~/notes/todo.md
 metab doctor
 ```
 
+`metab open` automatically discovers and opens targets in the installed native macOS app
+when available, or falls back to your web browser.
+Pass `--open-in app` or `--open-in browser` (or `--app-bundle-id <id>`) to pick a
+destination explicitly, or run `metab open --help`.
+
 **Native macOS app (preview):** download `Metabrowser.app` from
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases) and open it (see
 [The macOS App](docs/guide-installation.md#the-macos-app) for checksum verification and

@@ -152,7 +152,8 @@ nonisolated enum ContractGolden {
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
         "font-pull-all",
-        "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
+        "doctor/clean", "doctor/offline", "doctor/as-the-app",
+        "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -587,13 +588,29 @@ nonisolated enum ContractGolden {
 
     // MARK: - Shown, not read
 
-    /// The app reads nothing of this: the status view shows the clone command for a person
-    /// to run.
+    /// The app reads nothing of these: the status view and CLI Setup agent instructions
+    /// show commands for a person or coding agent to run in Terminal.
     @Test func whatTheAppOnlyShowsIsNotRecorded() throws {
         let acquire = try block("acquire/in-terminal")
         #expect(acquire.stdout == [ContractGolden.shown])
         let failure = GitHubFailure(kind: .network, state: "timed_out", message: "", repository: demo)
         #expect(failure.steps.map(\.command)
             == ["metab " + (Array(acquire.words.prefix(1)) + [demo.absoluteString]).joined(separator: " ")])
+
+        let help = try block("help/in-terminal")
+        #expect(help.stdout == [ContractGolden.shown])
+        let openWithDestination = try block("open-with-destination/in-terminal")
+        #expect(openWithDestination.stdout == [ContractGolden.shown])
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "release",
+        ])
+        let instructions = SetupGuide(
+            tried: [], binDirectory: "/Volumes/Home/.local/bin", home: "/Volumes/Home"
+        ).agentInstructions(app: app)
+        #expect(instructions.contains("metab " + help.words.joined(separator: " ")))
+        #expect(instructions.contains("--open-in"))
+        #expect(openWithDestination.words.contains("--open-in"))
     }
 }

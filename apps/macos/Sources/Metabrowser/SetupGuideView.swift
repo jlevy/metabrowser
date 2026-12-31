@@ -90,7 +90,7 @@ struct AgentInstructionsSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Using a coding agent?").font(SettingsTypography.heading)
             Text(
-                "Give these instructions to a coding agent (such as Claude Code, Codex, or Antigravity) to install or update and verify metab for you:"
+                "Give these instructions to a coding agent (such as Claude Code, Codex, or Antigravity) to set up metab for the Mac app and use Metabrowser from the CLI (native app or web browser):"
             )
             .font(SettingsTypography.body).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

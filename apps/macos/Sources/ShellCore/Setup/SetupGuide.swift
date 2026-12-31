@@ -62,117 +62,69 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
         return false
     }
 
-    /// Self-contained setup instructions suitable for pasting into a coding agent.
+    /// Minimal setup and CLI usage instructions suitable for pasting into a coding agent.
     public func agentInstructions(app: AppIdentity) -> String {
         Self.agentInstructions(
-            app: app, currentSetup: nil, tried: tried, binDirectory: binDirectory, home: home,
+            app: app, currentSetup: nil, tried: tried, home: home,
             minimumIsReleased: minimumIsReleased)
     }
 
-    /// Formats self-contained, control-character-safe setup or upgrade instructions for a
-    /// coding agent, usable both when no runtime is selected and from the healthy CLI Setup
-    /// upgrade disclosure.
+    /// Formats minimal, control-character-safe instructions for a coding agent to install or
+    /// update `metab` so the native macOS app works and to use `metab` from the command line
+    /// (targeting either the discovered native app or a web browser).
     public static func agentInstructions(
         app: AppIdentity,
         currentSetup: RuntimeSetup?,
         tried: [CandidateOutcome],
-        binDirectory: String,
         home: String,
         minimumIsReleased: Bool = MetabRequirement.isReleased
     ) -> String {
         let appName = DoctorRun.display(app.name)
-        let appVersion = DoctorRun.display(app.aboutApplicationVersion)
         let minimum = MetabRequirement.minimum
-        let watchDir = sanitizedPath(binDirectory, home: home)
 
-        var lines: [String] = [
-            "Install or upgrade the Metabrowser CLI (`metab`) for the \(appName) macOS app (\(appVersion)), which requires `metab` \(minimum) or later.",
-            "",
-        ]
-
+        var lines: [String] = []
         if let setup = currentSetup {
             let version = DoctorRun.display(setup.runtime.version)
-            let path = sanitizedPath(setup.runtime.executable, home: home)
-            let source = DoctorRun.display(setup.runtime.source.label)
             lines.append(
-                "Current status: \(appName) is currently using `metab` \(version) at `\(path)` (found: \(source))."
+                "Set up and use the Metabrowser CLI (`metab` >= \(minimum), currently \(version)) for the \(appName) macOS app and from the command line:"
             )
         } else {
+            lines.append(
+                "Set up and use the Metabrowser CLI (`metab` >= \(minimum)) for the \(appName) macOS app and from the command line:"
+            )
             let situation = StartupSetupPrompt.classify(tried: tried, home: home)
             switch situation {
             case .missing:
-                lines.append("Current status: No usable `metab` CLI was found by automatic discovery.")
+                break
             case .outdated(let foundVersion, let path, let shortfall):
-                if let shortfall {
-                    lines.append(
-                        "Current status: Found incompatible `metab` \(foundVersion) at `\(path)` (\(DoctorRun.display(shortfall)); app requires \(minimum) or later)."
-                    )
-                } else {
-                    lines.append(
-                        "Current status: Found outdated `metab` \(foundVersion) at `\(path)` (app requires \(minimum) or later)."
-                    )
-                }
+                let detail = shortfall.map { DoctorRun.display($0) } ?? "needs >= \(minimum)"
+                lines.append("Status: found metab \(foundVersion) at \(path) (\(detail)).")
             case .unavailable(let summary, _):
-                lines.append("Current status: \(summary)")
-            }
-
-            let extraNotes = secondaryDiscoveryNotes(tried: tried, primary: situation, home: home)
-            for note in extraNotes {
-                lines.append("- \(note)")
+                lines.append("Status: \(summary)")
             }
         }
 
         lines += [
-            "",
-            "1. Check whether `uv` is installed with `command -v uv`.",
-            "   If `uv` is missing, install it following \(ProjectLinks.uvInstallation.absoluteString):",
-            "   - Standalone installer: `\(uvInstallCommand)`",
-            "   - Or with Homebrew: `\(uvHomebrewCommand)` (then run `uv tool update-shell` once and open a new shell so `~/.local/bin` is on `PATH`).",
-            "",
+            "1. Install uv if needed: \(ProjectLinks.uvInstallation.absoluteString)",
+            "2. Install or update Metabrowser CLI: \(metabInstallCommand)",
         ]
-
-        if minimumIsReleased {
-            lines += [
-                "2. Install or upgrade the Metabrowser CLI:",
-                "   `\(metabInstallCommand)`",
-                "",
-            ]
-        } else {
-            lines += [
-                "2. Note: `metab` \(minimum) is pending on PyPI, so `\(metabInstallCommand)` may not install a compatible release yet.",
-                "   To run an unreleased build from a local source checkout, install the checkout environment and select its `.venv/bin/metab` via Choose metab… in \(appName) → Settings → CLI Setup.",
-                "   Once `metab` \(minimum) is published on PyPI, run:",
-                "   `\(metabInstallCommand)`",
-                "",
-            ]
+        if !minimumIsReleased {
+            lines.append(
+                "   (Note: metab \(minimum) is pending on PyPI; from a local checkout, choose .venv/bin/metab in Settings > CLI Setup.)"
+            )
         }
-
         lines += [
-            "3. Verify the installation:",
-            "   - `metab --version` (confirm it reports >= \(minimum))",
-            "   - `metab doctor`",
-            "",
-            "4. Click **Refresh** in **\(appName) → Settings → CLI Setup** (the app also watches `\(watchDir)` automatically).",
+            "3. Run `metab --help` for info (`metab doctor` checks setup; `metab docs` lists manuals), then click Refresh in Settings > CLI Setup.",
+            "Usage: `metab open <target>` opens folders, files, or GitHub URLs in the native app when discovered or in a browser (`--open-in auto|app|browser`; `metab serve` starts a local web server).",
         ]
 
         if currentSetup == nil, hasRejectedCandidate(tried) {
-            lines += [
-                "",
-                "Note: If a newer `metab` CLI is already installed and failing validation against this app build, check \(ProjectLinks.releases.absoluteString) for a newer \(appName) macOS app release.",
-            ]
+            lines.append(
+                "If metab is newer than this app (\(DoctorRun.display(app.aboutApplicationVersion))), update \(appName): \(ProjectLinks.releases.absoluteString)"
+            )
         }
 
-        lines += [
-            "",
-            "Setup guide: \(ProjectLinks.macosSetupGuide.absoluteString)",
-            "Review local paths in these instructions before sharing them outside your machine.",
-        ]
-
         return lines.joined(separator: "\n")
-    }
-
-    private static func sanitizedPath(_ path: String, home: String) -> String {
-        DoctorRun.display(FolderIdentity.abbreviatingHome(path, home: home))
     }
 
     private static func hasRejectedCandidate(_ tried: [CandidateOutcome]) -> Bool {
@@ -180,42 +132,6 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             if case .rejected = $0.result { return true }
             return false
         }
-    }
-
-    private static func secondaryDiscoveryNotes(
-        tried: [CandidateOutcome], primary: StartupSetupPrompt.Situation, home: String
-    ) -> [String] {
-        var skippedPrimary = false
-        var notes: [String] = []
-        for outcome in tried {
-            let path = sanitizedPath(outcome.path, home: home)
-            switch outcome.result {
-            case .tooOld(let version):
-                if !skippedPrimary, case .outdated = primary {
-                    skippedPrimary = true
-                    continue
-                }
-                let found = DoctorRun.display(MetabVersion(version)?.text ?? version)
-                notes.append("Also found outdated `metab` \(found) at `\(path)`.")
-            case .rejected(let reason):
-                if !skippedPrimary, case .unavailable(_, true) = primary {
-                    skippedPrimary = true
-                    continue
-                }
-                notes.append("`\(path)` could not be used: \(DoctorRun.display(reason)).")
-            case .untrusted(let reason):
-                if !skippedPrimary, case .unavailable(_, false) = primary {
-                    skippedPrimary = true
-                    continue
-                }
-                notes.append(
-                    "Automatic discovery skipped `\(path)`: \(DoctorRun.display(reason)) (use Choose metab… if you trust this file)."
-                )
-            case .valid, .missing:
-                continue
-            }
-        }
-        return notes
     }
 
     /// Where uv may be, in order: where its installer puts it (`XDG_BIN_HOME`, then

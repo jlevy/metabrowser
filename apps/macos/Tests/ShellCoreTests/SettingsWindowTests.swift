@@ -244,11 +244,14 @@ import Testing
         #expect(noRuntimeView.builtinPluginsStatus == .noRuntime)
     }
 
-    @Test func renderedSettingsTextUsesSingleLegibleBodySize() async throws {
-        // Every plain-text label across all five Settings tabs and the startup prompt uses
+    @Test func renderedSettingsTextUsesLegibleBodyAndSmallerMonospacedSizes() async throws {
+        // Every proportional label across all five Settings tabs and the startup prompt uses
         // one legible size (`NSFont.systemFontSize`), distinguishing hierarchy with bold
-        // headings and primary/secondary ink rather than tiny `smallSystemFontSize` text.
+        // headings and primary/secondary ink. Copyable monospaced commands, agent
+        // instructions, paths, and raw diagnostic reports use the smaller monospaced size
+        // (`NSFont.smallSystemFontSize`).
         #expect(NSFont.preferredFont(forTextStyle: .body).pointSize == NSFont.systemFontSize)
+        #expect(NSFont.smallSystemFontSize < NSFont.systemFontSize)
 
         let fixture = await fixture()
         fixture.runtime.tried = [
@@ -261,11 +264,19 @@ import Testing
         let window = fixture.window
         defer { window.orderOut(nil) }
 
-        let allowed: Set<CGFloat> = [NSFont.systemFontSize]
-        var observed: Set<CGFloat> = []
+        var proportionalSizes: Set<CGFloat> = []
+        var monospacedSizes: Set<CGFloat> = []
+        func isMonospaced(_ font: NSFont) -> Bool {
+            font.isFixedPitch || font.fontDescriptor.symbolicTraits.contains(.monoSpace)
+        }
         func recordSizes(in root: NSView?) {
             for field in views(NSTextField.self, in: root) {
-                if let size = field.font?.pointSize { observed.insert(size) }
+                guard let font = field.font else { continue }
+                if isMonospaced(font) {
+                    monospacedSizes.insert(font.pointSize)
+                } else {
+                    proportionalSizes.insert(font.pointSize)
+                }
             }
         }
 
@@ -337,7 +348,8 @@ import Testing
         if let report = views(NSTextView.self, in: window.contentView).first,
             let font = report.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
         {
-            observed.insert(font.pointSize)
+            #expect(isMonospaced(font))
+            monospacedSizes.insert(font.pointSize)
         }
 
         // Startup CLI setup prompt window (both missing and unavailable with detailText)
@@ -357,7 +369,8 @@ import Testing
             recordSizes(in: promptController.window?.contentView)
         }
 
-        #expect(observed == allowed)
+        #expect(proportionalSizes == [NSFont.systemFontSize])
+        #expect(monospacedSizes == [NSFont.smallSystemFontSize])
     }
 
     @Test func everyTabKeepsTheUserSizedWindowAndItsNativeToolbar() async throws {

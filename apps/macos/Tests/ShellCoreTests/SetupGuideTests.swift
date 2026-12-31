@@ -142,7 +142,7 @@ import Testing
         #expect(rejected.suggestsAppUpdate)
     }
 
-    @Test func agentInstructionsCoverMissingOutdatedUntrustedRejectedAndConnectedScenarios() {
+    @Test func agentInstructionsAreMinimalAndCoverSetupAndCLIUsage() {
         let app = AppIdentity(infoDictionary: [
             "CFBundleName": "Metabrowser",
             "CFBundleShortVersionString": "0.2.0",
@@ -150,25 +150,21 @@ import Testing
         ])
 
         let missingText = guide().agentInstructions(app: app)
+        let missingLines = missingText.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(missingLines.count <= 6, "agent instructions should stay minimal: \(missingLines.count) lines")
         for required in [
-            "Metabrowser",
-            "0.2.0",
+            "Metabrowser CLI",
             MetabRequirement.minimum,
-            "No usable `metab` CLI was found",
-            "command -v uv",
             ProjectLinks.uvInstallation.absoluteString,
-            SetupGuide.uvInstallCommand,
-            SetupGuide.uvHomebrewCommand,
-            "uv tool update-shell",
             SetupGuide.metabInstallCommand,
-            "metab --version",
-            ">= \(MetabRequirement.minimum)",
+            "metab --help",
             "metab doctor",
+            "metab docs",
             "Refresh",
-            "Metabrowser → Settings → CLI Setup",
-            "~/.local/bin",
-            ProjectLinks.macosSetupGuide.absoluteString,
-            "Review local paths",
+            "Settings > CLI Setup",
+            "metab open <target>",
+            "--open-in auto|app|browser",
+            "metab serve",
         ] {
             #expect(missingText.contains(required), "missing text lacked: \(required)")
         }
@@ -176,24 +172,26 @@ import Testing
 
         let outdatedText = guide(tried: [
             CandidateOutcome(path: bin + "/metab", source: .localBin, result: .tooOld(version: "0.12.0")),
-            CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
         ]).agentInstructions(app: app)
-        #expect(outdatedText.contains("Found outdated `metab` 0.12.0 at `~/.local/bin/metab`"))
-        #expect(outdatedText.contains("Automatic discovery skipped `/opt/homebrew/bin/metab`: group writable"))
+        #expect(outdatedText.contains("Status: found metab 0.12.0 at ~/.local/bin/metab"))
 
         let rejectedText = guide(tried: [
             CandidateOutcome(path: bin + "/metab", source: .localBin, result: .rejected("probe failed")),
         ]).agentInstructions(app: app)
         #expect(rejectedText.contains("~/.local/bin/metab could not be used: probe failed."))
+        #expect(rejectedText.contains("0.2.0"))
         #expect(rejectedText.contains(ProjectLinks.releases.absoluteString))
 
         let connected = RuntimeSetup(
             runtime: Runtime(executable: bin + "/metab", version: "0.19.0", source: .localBin),
             tools: ToolPaths())
         let upgradeText = SetupGuide.agentInstructions(
-            app: app, currentSetup: connected, tried: [], binDirectory: bin, home: "/Volumes/Home")
-        #expect(upgradeText.contains("currently using `metab` 0.19.0 at `~/.local/bin/metab` (found: ~/.local/bin)"))
+            app: app, currentSetup: connected, tried: [], home: "/Volumes/Home")
+        #expect(upgradeText.split(separator: "\n", omittingEmptySubsequences: false).count <= 6)
+        #expect(upgradeText.contains("currently 0.19.0"))
         #expect(upgradeText.contains(SetupGuide.metabInstallCommand))
+        #expect(upgradeText.contains("metab --help"))
+        #expect(upgradeText.contains("--open-in auto|app|browser"))
         #expect(!upgradeText.contains(ProjectLinks.releases.absoluteString))
     }
 
@@ -204,10 +202,9 @@ import Testing
             AppIdentity.variantKey: "dev",
         ])
         let text = guide(released: false).agentInstructions(app: app)
-        #expect(text.contains("0.2.0-dev"))
         #expect(text.contains("pending on PyPI"))
         #expect(text.contains(".venv/bin/metab"))
-        #expect(text.contains("Choose metab…"))
+        #expect(text.contains("Settings > CLI Setup"))
     }
 
     @Test func agentInstructionsSanitizeControlCharactersInPathsAndMetadata() {

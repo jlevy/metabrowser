@@ -276,7 +276,7 @@ plugins
 # METABROWSER_RECORD_RECENT=0 metab serve <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
 exit: 0
 --- stdout ---
-Serving <ROOT>/served at http://127.0.0.1:8411/view/  [dev build: <STATE>]
+Serving <ROOT>/served at http://127.0.0.1:8411/view/
 --- stderr ---
 --- contract ---
 serve/folder
@@ -379,7 +379,7 @@ recent-list/problem
 # metab serve <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411 --path 'sub dir/résumé notes #1~ (draft)?.md'
 exit: 0
 --- stdout ---
-Serving <ROOT>/served at http://127.0.0.1:8411/view/sub%20dir/r%C3%A9sum%C3%A9%20notes%20%231~%20%28draft%29%3F.md  [dev build: <STATE>]
+Serving <ROOT>/served at http://127.0.0.1:8411/view/sub%20dir/r%C3%A9sum%C3%A9%20notes%20%231~%20%28draft%29%3F.md
 --- stderr ---
 --- contract ---
 serve-path/file
@@ -444,7 +444,7 @@ source-connectivity/hint
 # metab serve file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
-Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/  [dev build: <STATE>]
+Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/
 --- stderr ---
 cloning file://<ROOT>/origin.git into <text>
 cloned file://<ROOT>/origin.git in <text>
@@ -453,7 +453,7 @@ serve/repository-cloned
 # metab serve file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
-Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/  [dev build: <STATE>]
+Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/
 --- stderr ---
 using the clone of file://<ROOT>/origin.git cached in <text>
 --- contract ---
@@ -513,6 +513,20 @@ exit: 0
 --- stderr ---
 --- contract ---
 acquire/in-terminal
+# metab --help
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+help/in-terminal
+# metab open <ROOT>/served --open-in browser --dry-run
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+open-with-destination/in-terminal
 # metab open https://github.com/Octo/Demo.git --dry-run --json
 exit: 0
 --- stdout ---
