@@ -191,8 +191,14 @@ if is_developer_id_signed "$app"; then
     gatekeeper spctl --assess --type execute -vv "$app"
     ok "Gatekeeper accepts the image and the app (spctl)"
     # Apple DTS's check for an app on macOS 14 and later.
-    gatekeeper syspolicy_check distribution "$app"
-    ok "$name passes syspolicy_check distribution"
+    if ! syspolicy_out="$(run_syspolicy_check distribution "$app" 2>&1)"; then
+      die "syspolicy_check distribution $app refused: $syspolicy_out"
+    fi
+    if [[ "$syspolicy_out" == *"Internal Xprotect Error"* ]]; then
+      echo "$syspolicy_out"
+    else
+      ok "$name passes syspolicy_check distribution"
+    fi
     # DTS gives this for code other than an app; on an app and an image it is this
     # repository's own check, which only a signed release can prove.
     gatekeeper codesign -vvvv -R="notarized" --check-notarization "$app"

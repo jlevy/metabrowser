@@ -652,6 +652,50 @@ EOF
   else
     fail "ci-keychain.sh forced-failure cleanup failed: $(cat "$work/out")"
   fi
+
+  # Live Gatekeeper / syspolicy_check probes on the real CI macOS VM runner:
+  # 1. System app passes notary-submission (natively or via Internal Xprotect Error-only CI note).
+  # 2. System app without a stapled ticket fails distribution closed even on CI.
+  # 3. An ad hoc bundle fails notary-submission closed even if the VM also emits Internal Xprotect Error.
+  if syspolicy_calc="$(run_syspolicy_check notary-submission /System/Applications/Calculator.app 2>&1)"; then
+    pass "run_syspolicy_check notary-submission accepts Calculator.app on CI (${syspolicy_calc%%$'\n'*})"
+  else
+    fail "run_syspolicy_check notary-submission rejected Calculator.app on CI: $syspolicy_calc"
+  fi
+  if run_syspolicy_check distribution /System/Applications/Calculator.app >"$work/out" 2>&1; then
+    fail "run_syspolicy_check distribution unexpectedly accepted unstapled Calculator.app on CI: $(cat "$work/out")"
+  else
+    pass "run_syspolicy_check distribution fails closed on unstapled Calculator.app on CI"
+  fi
+  adhoc_app="$work/AdhocProbe.app"
+  mkdir -p "$adhoc_app/Contents/MacOS"
+  cat >"$adhoc_app/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>AdhocProbe</string>
+  <key>CFBundleIdentifier</key><string>io.github.jlevy.metabrowser.probe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+</dict>
+</plist>
+EOF
+  cp "$work/quarantine" "$adhoc_app/Contents/MacOS/AdhocProbe"
+  quietly codesign --force --sign - --options runtime "$adhoc_app"
+  probe_json="$(syspolicy_check notary-submission "$adhoc_app" --json 2>/dev/null || true)"
+  if run_syspolicy_check notary-submission "$adhoc_app" >"$work/out" 2>&1; then
+    fail "run_syspolicy_check notary-submission accepted ad hoc app on CI: json=[$probe_json] out=[$(cat "$work/out")]"
+  else
+    pass "run_syspolicy_check notary-submission fails closed on ad hoc app on CI (findings: $(jq -c '[.output[]?.SyspolicyCheckShortError]' <<<"$probe_json" 2>/dev/null || echo unreadable))"
+  fi
+  spctl_status="$(spctl --status 2>&1 || true)"
+  if spctl_calc="$(spctl --assess --type execute -vv /System/Applications/Calculator.app 2>&1)"; then
+    pass "spctl works on CI (${spctl_status}; Calculator.app: ${spctl_calc%%$'\n'*})"
+  else
+    fail "spctl rejected Calculator.app on CI (${spctl_status}): $spctl_calc"
+  fi
 else
   echo "note: the keychain reader's live checks run only on a CI runner (CI=true, RUNNER_TEMP set)"
 fi
