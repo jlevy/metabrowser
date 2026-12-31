@@ -153,7 +153,12 @@ import Testing
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.runs.all.count == 1)
-        try click(tab("Refresh", in: window))
+        // SwiftUI exposes the pane's buttons only to assistive apps. Exercise
+        // the Refresh action from the actual view the toolbar selected.
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let selected = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        let pane = try #require(selected.viewController as? NSHostingController<PluginsView>)
+        pane.rootView.refresh()
         try #require(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
         let refreshed = try #require(fixture.runs.all.last)
         #expect(refreshed.environment["PATH"]?.split(separator: ":").contains("/Volumes/Home/.local/bin") == true)

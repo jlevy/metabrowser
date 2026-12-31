@@ -538,7 +538,8 @@ import WebKit
             let port = hints.preferredBasePort(for: root, lane: .folders)
             hints.onBoundPort(for: root, lane: .folders)(port)
             ports.append(port)
-            saved.append(SavedPage(root: root.key, page: try #require(PageAddress(reference: "/view/file-\(index).md"))))
+            let address = try #require(PageAddress(reference: "/view/file-\(index).md"))
+            saved.append(SavedPage(root: root.key, page: address))
         }
         #expect(Set(ports).count == count)
         #expect(ports.first == ports.last)
