@@ -36,6 +36,8 @@ from .offer import (
     SNIFF_BYTES,
     is_data_filename,
     is_schema_filename,
+    is_valid_external_markdown_path,
+    is_valid_relative_posix_path,
     make_collection_ignore_filter,
     pointer_enters_denied_dir,
     pointer_has_hidden_segment,
@@ -73,18 +75,25 @@ SOFTSCHEMA_CELL_MAX_BYTES: Final = 256 * 1024
 SOFTSCHEMA_BODY_INLINE_MAX_BYTES: Final = 64 * 1024
 
 # Maintenance thresholds for `passive_checkpoint` and bounded `VACUUM` under `DirLock`.
-# Measured 2026-12-31 on macOS (arm64, Python 3.14, 2 KiB/row normalized rows):
-# - 1,000 rows (4.33 MiB DB): `VACUUM` took 61.4 ms; full read took 12.0 ms (~25k opcodes).
-# - 5,000 rows (21.44 MiB DB): `VACUUM` took 785.3 ms; full read took 71.4 ms (~125k opcodes).
-# One-shot `VACUUM` runs only after an initial bulk build >= 1,000 rows or deletion churn
-# >= 500 rows, recording `vacuumed_gen` in `meta` so it never repeats on routine saves.
-SOFTSCHEMA_VACUUM_MIN_ROWS: Final = 1_000
+# Measured 2026-12-31 on macOS (arm64, Python 3.14, SQLite 3.53.1, normalized v4 rows):
+# - Fresh bulk build (0 freelist pages): `PASSIVE` checkpoint took 26.4 ms at 1,000 rows,
+#   192.7 ms at 5,000 rows (20.68 MiB), and 1,381.1 ms at 20,000 rows (82.62 MiB), whereas
+#   `VACUUM` took 167.6 ms / 713.1 ms / 4,433.9 ms (3.0x-6.3x slower) to save < 0.4% space.
+# Initial bulk builds therefore flush WAL via `passive_checkpoint` (triggered once writes
+# reach `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES`), and one-shot `VACUUM` runs only after
+# real deletion churn >= `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, recording `vacuumed_gen` in
+# `meta` so it never repeats on routine saves.
 SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS: Final = 500
 SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES: Final = 250
 # Read opcode ceiling for loading normalized rows up to `_DEFAULT_MAX_ENTRIES` (50,000 files).
 # At ~25 opcodes per file+record row (~125k opcodes for 5,000 rows), 5,000,000 opcodes
 # comfortably loads 50,000-file collections while bounding runaway queries.
 _CACHE_READ_OPCODES: Final = 5_000_000
+# Defensive bounds for JSON deserialization inside `_load()` (matches `routes.py` /
+# `frontmatter_yaml.YAML_MAX_DEPTH`), preventing pathological nesting from triggering
+# `RecursionError` in `copy.deepcopy()` or exhausting memory on tampered caches.
+_CACHE_JSON_MAX_DEPTH: Final = 64
+_CACHE_JSON_MAX_NODES: Final = 65_536
 
 # Bound cumulative pre-reads during explicit schema discovery before `max_total_bytes`
 # applies, and cache small prefetched files (up to 4 MiB) so `read_file` never re-opens
@@ -321,6 +330,147 @@ def _fits_cell(text: str | None) -> bool:
     return text is None or len(text.encode("utf-8")) <= SOFTSCHEMA_CELL_MAX_BYTES
 
 
+def _text_byte_bound(text: str | None) -> int:
+    if not text:
+        return 0
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _should_externalize_body(body: str) -> bool:
+    """True when *body* contains non-whitespace Markdown prose larger than the inline cap."""
+    return bool(
+        body and body.strip() and len(body.encode("utf-8")) > SOFTSCHEMA_BODY_INLINE_MAX_BYTES
+    )
+
+
+def _error_may_conform(err: Mapping[str, Any]) -> bool:
+    """Whether a validation error dict can trigger ``softschema._conform_text`` scalar repair."""
+    if err.get("validator") != "type":
+        return False
+    expected = err.get("validator_value")
+    if expected != "string" and not (isinstance(expected, list) and "string" in expected):
+        return False
+    if "value" in err:
+        return isinstance(err["value"], (bool, int, float))
+    return True
+
+
+@dataclass(frozen=True, slots=True)
+class _EncodedRecord:
+    row: tuple[
+        str,
+        str,
+        str | None,
+        str | None,
+        str,
+        str,
+        int,
+        str | None,
+        str,
+        str,
+        str | None,
+        str,
+    ]
+    fits_cells: bool
+    digest: bytes
+
+
+class _NeedRecordEncoding(Exception):
+    """Internal rollback signal when SQLite needs rows that were skipped during incremental prep."""
+
+    def __init__(self, missing_paths: tuple[str, ...]) -> None:
+        super().__init__()
+        self.missing_paths = missing_paths
+
+
+def _encode_record(rec: CollectionRecord, *, is_external: bool) -> _EncodedRecord:
+    """Serialize one record's SQLite columns and SHA-256 digest in a single pass."""
+    meta_json = (
+        rec.metadata.model_dump_json(by_alias=True, exclude_none=True)
+        if rec.metadata is not None
+        else None
+    )
+    values_json = _json_encode(rec.values) if rec.values is not None else None
+    host_json = _json_encode(rec.host)
+    errors_json = _json_encode(list(rec.errors))
+    repairs_json = _json_encode(list(rec.repairs))
+    execution_json = json.dumps(rec.execution)
+    body_text = "" if (is_external or not rec.body.strip()) else rec.body
+    body_ext_int = 1 if is_external else 0
+    profile_str = str(rec.profile)
+    fits = (
+        _fits_cell(rec.path)
+        and _fits_cell(profile_str)
+        and _fits_cell(rec.state)
+        and _fits_cell(meta_json)
+        and _fits_cell(values_json)
+        and _fits_cell(host_json)
+        and _fits_cell(body_text)
+        and _fits_cell(rec.schema)
+        and _fits_cell(errors_json)
+        and _fits_cell(repairs_json)
+        and _fits_cell(rec.envelope)
+        and _fits_cell(execution_json)
+    )
+    hasher = hashlib.sha256()
+    hasher.update(b"R\0")
+    hasher.update(rec.path.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(profile_str.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(rec.state.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update((rec.schema or "").encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update((rec.envelope or "").encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(rec.execution.encode("utf-8"))
+    hasher.update(b"\0")
+    if meta_json is not None:
+        hasher.update(meta_json.encode("utf-8"))
+    hasher.update(b"\0")
+    if values_json is not None:
+        hasher.update(values_json.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(host_json.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(errors_json.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(repairs_json.encode("utf-8"))
+    hasher.update(b"\0")
+    if is_external:
+        hasher.update(b"ext")
+    else:
+        hasher.update(b"inl:")
+        hasher.update(hashlib.sha256(body_text.encode("utf-8")).digest())
+    hasher.update(b"\n")
+    return _EncodedRecord(
+        row=(
+            profile_str,
+            rec.state,
+            meta_json,
+            values_json,
+            host_json,
+            body_text,
+            body_ext_int,
+            rec.schema,
+            errors_json,
+            repairs_json,
+            rec.envelope,
+            execution_json,
+        ),
+        fits_cells=fits,
+        digest=hasher.digest(),
+    )
+
+
 def _size_from_stamp(stamp: str) -> int:
     parts = stamp.split(":")
     if len(parts) == 5:
@@ -399,26 +549,32 @@ def _snapshot_indices(
     return frozenset(folders), by_path
 
 
-def _compute_generation(
+def _compute_generation_and_encoded(
     snapshot: CollectionScan,
     *,
     external_body_paths: frozenset[str] = frozenset(),
-) -> str:
-    """Compute a deterministic 24-hex generation digest without allocating one huge JSON string."""
+    prior_digests: Mapping[str, tuple[tuple[object, ...], bytes]] | None = None,
+    unchanged_paths: frozenset[str] = frozenset(),
+) -> tuple[str, dict[str, tuple[tuple[object, ...], bytes]], dict[str, _EncodedRecord]]:
+    """Compute a deterministic 24-hex generation digest, per-record digests, and encoded rows."""
     hasher = hashlib.sha256()
     hasher.update(b"softschema-gen-v4\0")
     hasher.update(b"1\0" if snapshot.complete else b"0\0")
 
-    known_stamps = getattr(snapshot, "_known_stamps", None)
-    if isinstance(known_stamps, Mapping):
-        for rel, stamp in sorted(known_stamps.items()):
-            hasher.update(b"F\0")
-            hasher.update(str(rel).encode("utf-8"))
-            hasher.update(b"\0")
-            hasher.update(str(stamp).encode("utf-8"))
-            hasher.update(b"\n")
+    known_stamps_raw = getattr(snapshot, "_known_stamps", None)
+    known_stamps: Mapping[str, str] = (
+        known_stamps_raw if isinstance(known_stamps_raw, Mapping) else {}
+    )
+    for rel, stamp in sorted(known_stamps.items()):
+        hasher.update(b"F\0")
+        hasher.update(str(rel).encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(stamp).encode("utf-8"))
+        hasher.update(b"\n")
 
+    schema_digests: dict[str, str] = {}
     for schema in sorted(snapshot.schemas, key=lambda item: item.path):
+        schema_digests[schema.path] = schema.digest
         hasher.update(b"S\0")
         hasher.update(schema.path.encode("utf-8"))
         hasher.update(b"\0")
@@ -427,47 +583,51 @@ def _compute_generation(
         hasher.update((schema.contract or "").encode("utf-8"))
         hasher.update(b"\n")
 
+    new_digests: dict[str, tuple[tuple[object, ...], bytes]] = {}
+    encoded_records: dict[str, _EncodedRecord] = {}
     for rec in sorted(snapshot.records, key=lambda item: item.path):
-        hasher.update(b"R\0")
-        hasher.update(rec.path.encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(str(rec.profile).encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(rec.state.encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update((rec.schema or "").encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update((rec.envelope or "").encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(rec.execution.encode("utf-8"))
-        hasher.update(b"\0")
-        if rec.metadata is not None:
-            hasher.update(
-                rec.metadata.model_dump_json(by_alias=True, exclude_none=True).encode("utf-8")
-            )
-        hasher.update(b"\0")
-        if rec.values is not None:
-            hasher.update(_json_encode(rec.values).encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(_json_encode(rec.host).encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(_json_encode(list(rec.errors)).encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(_json_encode(list(rec.repairs)).encode("utf-8"))
-        hasher.update(b"\0")
-        if rec.path in external_body_paths:
-            hasher.update(b"ext")
+        is_external = rec.path in external_body_paths or _should_externalize_body(rec.body)
+        rec_key: tuple[object, ...] = (
+            known_stamps.get(rec.path),
+            rec.state,
+            rec.schema,
+            schema_digests.get(rec.schema) if rec.schema else None,
+            is_external,
+            snapshot.complete if rec.state == "unbound" else None,
+        )
+        cached = (
+            prior_digests.get(rec.path)
+            if prior_digests is not None and rec.path in unchanged_paths
+            else None
+        )
+        if cached is not None and cached[0] == rec_key:
+            new_digests[rec.path] = cached
+            hasher.update(cached[1])
         else:
-            hasher.update(b"inl:")
-            hasher.update(hashlib.sha256(rec.body.encode("utf-8")).digest())
-        hasher.update(b"\n")
+            enc = _encode_record(rec, is_external=is_external)
+            new_digests[rec.path] = (rec_key, enc.digest)
+            encoded_records[rec.path] = enc
+            hasher.update(enc.digest)
 
     for problem in snapshot.problems:
         hasher.update(b"P\0")
         hasher.update(_json_encode(problem).encode("utf-8"))
         hasher.update(b"\n")
 
-    return hasher.hexdigest()[:24]
+    return hasher.hexdigest()[:24], new_digests, encoded_records
+
+
+def _compute_generation(
+    snapshot: CollectionScan,
+    *,
+    external_body_paths: frozenset[str] = frozenset(),
+) -> str:
+    """Compute a deterministic 24-hex generation digest without allocating one huge JSON string."""
+    generation, _, _ = _compute_generation_and_encoded(
+        snapshot,
+        external_body_paths=external_body_paths,
+    )
+    return generation
 
 
 def _strip_external_bodies(
@@ -521,7 +681,9 @@ def _invalidate_repaired_on_schema_change(
     if not isinstance(prior_files, dict) or not prior_files:
         return previous
     prior_schema_stamps = {
-        rel: entry.stamp for rel, entry in prior_files.items() if entry.schema is not None
+        rel: entry.stamp
+        for rel, entry in prior_files.items()
+        if entry.schema is not None or entry.problem == "schema_invalid"
     }
     listed_schema_stamps = {
         item.path: item.fingerprint for item in listing.files if is_schema_filename(item.path)
@@ -533,6 +695,67 @@ def _invalidate_repaired_on_schema_change(
         return previous
     updated_files = {rel: entry for rel, entry in prior_files.items() if rel not in repaired_paths}
     return replace(previous, _files=updated_files)
+
+
+def _scan_with_warm_conform_retry(
+    reader: _LocalReader,
+    listing: CollectionListing,
+    previous: CollectionScan,
+) -> CollectionScan:
+    """Run incremental scan and re-read warm-reloaded records that need ``_conform_text``.
+
+    SQLite v4 stores parsed ``values_json`` without duplicating raw ``record_yaml``. When a
+    schema edit or addition causes a warm-loaded record (``record_yaml == ""``) to fail with
+    a string-type mismatch on a coercible scalar, re-reading only those candidate files from
+    disk lets ``softschema.collection._bind()`` run ``_conform_text`` and produce the exact
+    same ``repaired`` verdict as a cold scan.
+    """
+    from softschema.collection import scan_collection_reader
+
+    seed = _invalidate_repaired_on_schema_change(previous, listing)
+    snapshot = scan_collection_reader(_PrelistedReader(reader, listing), previous=seed)
+    if reader.stop.is_set():
+        return snapshot
+    scanned_files = getattr(snapshot, "_files", None)
+    if not isinstance(scanned_files, dict) or not scanned_files:
+        return snapshot
+    prior_by_path = {rec.path: rec for rec in previous.records}
+    retry_paths: set[str] = set()
+    for rec in snapshot.records:
+        if rec.state != "invalid" or rec.execution != "completed":
+            continue
+        entry = scanned_files.get(rec.path)
+        if entry is None or entry.record is None or getattr(entry, "record_yaml", ""):
+            continue
+        if not any(_error_may_conform(err) for err in rec.errors):
+            continue
+        prior_rec = prior_by_path.get(rec.path)
+        if (
+            prior_rec is not None
+            and prior_rec.state == "invalid"
+            and prior_rec.schema == rec.schema
+            and prior_rec.errors == rec.errors
+        ):
+            continue
+        retry_paths.add(rec.path)
+    if not retry_paths:
+        return snapshot
+    retry_files = {rel: entry for rel, entry in scanned_files.items() if rel not in retry_paths}
+    retried = scan_collection_reader(
+        _PrelistedReader(reader, listing),
+        previous=replace(snapshot, _files=retry_files),
+    )
+    merged_added = tuple(sorted(set(snapshot.added) | set(retried.added)))
+    merged_added_set = set(merged_added)
+    merged_changed = tuple(
+        sorted((set(snapshot.changed) | set(retried.changed)) - merged_added_set)
+    )
+    return replace(
+        retried,
+        added=merged_added,
+        changed=merged_changed,
+        removed=snapshot.removed,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,6 +775,7 @@ class _SaveStats:
     rows_deleted: int
     total_rows: int
     vacuumed_gen: str | None
+    oversized_paths: frozenset[str] = dc_field(default_factory=frozenset)
 
 
 class _LocalReader:
@@ -588,13 +812,26 @@ class _LocalReader:
         self._prefetched_bytes = 0
         self._prior_stamps: dict[str, str] = {}
         self._prior_schema_refs: dict[str, str] = {}
+        self._prior_schema_stamps: dict[str, str] = {}
+        self._prior_repaired_paths: frozenset[str] = frozenset()
         if previous is not None:
             known = getattr(previous, "_known_stamps", None)
             if isinstance(known, dict):
                 self._prior_stamps = dict(known)
+            prior_files = getattr(previous, "_files", None)
+            if isinstance(prior_files, dict):
+                self._prior_schema_stamps = {
+                    rel: entry.stamp
+                    for rel, entry in prior_files.items()
+                    if entry.schema is not None or entry.problem == "schema_invalid"
+                }
+            repaired: set[str] = set()
             for rec in previous.records:
                 if rec.metadata is not None and rec.metadata.schema_ref:
                     self._prior_schema_refs[rec.path] = rec.metadata.schema_ref
+                if rec.state == "repaired":
+                    repaired.add(rec.path)
+            self._prior_repaired_paths = frozenset(repaired)
 
     @property
     def identity(self) -> str:
@@ -825,8 +1062,19 @@ class _LocalReader:
             for rel, status in sorted(files_by_path.items())
         )
         if not self.stop.is_set() and self.on_listed is not None:
+            listed_schema_stamps = {
+                item.path: item.fingerprint for item in ordered if is_schema_filename(item.path)
+            }
+            invalidated_repaired = (
+                self._prior_repaired_paths
+                if self._prior_repaired_paths and listed_schema_stamps != self._prior_schema_stamps
+                else frozenset()
+            )
             reused = sum(
-                1 for item in ordered if self._prior_stamps.get(item.path) == item.fingerprint
+                1
+                for item in ordered
+                if item.path not in invalidated_repaired
+                and self._prior_stamps.get(item.path) == item.fingerprint
             )
             self.on_listed(len(ordered), reused)
         return CollectionListing(ordered, complete and not problems, tuple(problems))
@@ -918,6 +1166,10 @@ class CollectionIndex:
         self._files_total = 0
         self._phase: CollectionPhase = "discovering"
         self._database_path: Path | None = None
+        self._persisted_key: tuple[Path, str] | None = None
+        self._persisted_paths: frozenset[str] = frozenset()
+        self._persisted_oversized: frozenset[str] = frozenset()
+        self._record_digests: dict[str, tuple[tuple[object, ...], bytes]] = {}
         self._view = CollectionVersion()
 
     def request(self, *, wait: float | None = None, focus_prefix: str = "") -> CollectionVersion:
@@ -967,6 +1219,10 @@ class CollectionIndex:
     def stop(self) -> None:
         with self._lock:
             self._stop.set()
+            self._persisted_key = None
+            self._persisted_paths = frozenset()
+            self._persisted_oversized = frozenset()
+            self._record_digests.clear()
             if self._view.indexing:
                 self._view = replace(self._view, indexing=False)
             self._ready.set()
@@ -1003,7 +1259,10 @@ class CollectionIndex:
 
     def _on_record(self) -> None:
         with self._lock:
-            self._records_processed += 1
+            if self._files_total > 0:
+                self._records_processed = min(self._files_total, self._records_processed + 1)
+            else:
+                self._records_processed += 1
             if self._phase == "discovering":
                 self._phase = "indexing"
 
@@ -1011,7 +1270,14 @@ class CollectionIndex:
         from softschema.collection import scan_collection_reader
 
         with self._lock:
+            if self._stop.is_set():
+                return
             prior = self._view
+            prior_persisted_key = self._persisted_key
+            prior_persisted_paths = self._persisted_paths
+            prior_persisted_oversized = self._persisted_oversized
+            prior_digests = dict(self._record_digests)
+        database: Path | None = None
         try:
             if self.scoped_subdir:
                 ignore, base_ignore_id = make_collection_ignore_filter(
@@ -1025,9 +1291,17 @@ class CollectionIndex:
             database = self._database(ignore_id)
             old_database: Path | None = None
             with self._lock:
+                if self._stop.is_set():
+                    return
                 if database != self._database_path:
                     old_database = self._database_path
                     self._database_path = database
+                    self._persisted_key = None
+                    self._persisted_paths = frozenset()
+                    self._persisted_oversized = frozenset()
+                    prior_persisted_key = None
+                    prior_persisted_paths = frozenset()
+                    prior_persisted_oversized = frozenset()
             if old_database is not None:
                 self._close_database(old_database)
             previous = prior.snapshot if not prior.provisional else None
@@ -1035,20 +1309,34 @@ class CollectionIndex:
             prior_external: frozenset[str] = (
                 prior.external_body_paths if not prior.provisional else frozenset()
             )
-            loaded_from_disk = False
             if previous is None and database is not None:
+                if self._stop.is_set():
+                    return
                 saved = self._load(
                     database,
                     expected_reader_identity=expected_reader_id,
                     expected_ignore_id=ignore_id,
                 )
+                if self._stop.is_set():
+                    return
                 if saved is not None:
                     previous = saved.snapshot
                     generation = saved.generation
                     prior_external = saved.external_body_paths
-                    loaded_from_disk = True
+                    if saved.snapshot.complete:
+                        prior_persisted_key = (database, generation)
+                        prior_persisted_paths = frozenset(
+                            rec.path for rec in saved.snapshot.records
+                        )
+                        prior_persisted_oversized = frozenset()
                     folders, by_path = _snapshot_indices(previous)
                     with self._lock:
+                        if self._stop.is_set():
+                            return
+                        if saved.snapshot.complete:
+                            self._persisted_key = prior_persisted_key
+                            self._persisted_paths = prior_persisted_paths
+                            self._persisted_oversized = prior_persisted_oversized
                         self._view = CollectionVersion(
                             previous,
                             generation,
@@ -1090,8 +1378,7 @@ class CollectionIndex:
                     focused_external = frozenset(
                         rec.path
                         for rec in focused_snapshot.records
-                        if rec.body
-                        and len(rec.body.encode("utf-8")) > SOFTSCHEMA_BODY_INLINE_MAX_BYTES
+                        if _should_externalize_body(rec.body)
                     )
                     focused_snapshot = _strip_external_bodies(focused_snapshot, focused_external)
                     known_stamps = getattr(focused_snapshot, "_known_stamps", {})
@@ -1103,6 +1390,8 @@ class CollectionIndex:
                     )
                     folders, by_path = _snapshot_indices(focused_snapshot)
                     with self._lock:
+                        if self._stop.is_set():
+                            return
                         self._view = CollectionVersion(
                             focused_snapshot,
                             provisional_gen,
@@ -1175,10 +1464,7 @@ class CollectionIndex:
                         snapshot = previous
                         changed = False
                     else:
-                        seed = _invalidate_repaired_on_schema_change(previous, listing)
-                        snapshot = scan_collection_reader(
-                            _PrelistedReader(full_reader, listing), previous=seed
-                        )
+                        snapshot = _scan_with_warm_conform_retry(full_reader, listing, previous)
                         changed = (
                             bool(snapshot.added)
                             or bool(snapshot.changed)
@@ -1194,10 +1480,7 @@ class CollectionIndex:
                     listing = full_reader.list_files(max_entries=_DEFAULT_MAX_ENTRIES)
                     if self._stop.is_set():
                         return
-                    seed = _invalidate_repaired_on_schema_change(scan_seed, listing)
-                    snapshot = scan_collection_reader(
-                        _PrelistedReader(full_reader, listing), previous=seed
-                    )
+                    snapshot = _scan_with_warm_conform_retry(full_reader, listing, scan_seed)
                 else:
                     snapshot = scan_collection_reader(full_reader, previous=None)
                 if self._stop.is_set():
@@ -1228,38 +1511,107 @@ class CollectionIndex:
                         rec.path in seed_external
                         and rec.path not in changed_or_added
                         and not rec.body
-                    ) or (
-                        rec.body
-                        and len(rec.body.encode("utf-8")) > SOFTSCHEMA_BODY_INLINE_MAX_BYTES
-                    ):
+                    ) or _should_externalize_body(rec.body):
                         next_external_set.add(rec.path)
                 next_external = frozenset(next_external_set)
                 snapshot = _strip_external_bodies(snapshot, next_external)
 
+            unchanged_record_paths: frozenset[str] = frozenset()
+            if previous is not None and snapshot is not previous:
+                prior_known_raw = getattr(previous, "_known_stamps", None)
+                curr_known_raw = getattr(snapshot, "_known_stamps", None)
+                prior_known: Mapping[str, str] = (
+                    prior_known_raw if isinstance(prior_known_raw, Mapping) else {}
+                )
+                curr_known: Mapping[str, str] = (
+                    curr_known_raw if isinstance(curr_known_raw, Mapping) else {}
+                )
+                prior_schema_map = {s.path: (s.digest, s.contract) for s in previous.schemas}
+                curr_schema_map = {s.path: (s.digest, s.contract) for s in snapshot.schemas}
+                schemas_same = prior_schema_map == curr_schema_map
+                prior_rec_map = {rec.path: rec for rec in previous.records}
+                reusable: set[str] = set()
+                for rec in snapshot.records:
+                    if rec.path in changed_or_added or rec.path in prior_persisted_oversized:
+                        continue
+                    prev_rec = prior_rec_map.get(rec.path)
+                    if prev_rec is None:
+                        continue
+                    if (
+                        prior_known.get(rec.path) != curr_known.get(rec.path)
+                        or rec.state != prev_rec.state
+                        or rec.schema != prev_rec.schema
+                        or rec.execution != prev_rec.execution
+                        or (rec.path in next_external) != (rec.path in prior_external)
+                    ):
+                        continue
+                    if rec.schema is not None:
+                        if prior_schema_map.get(rec.schema) != curr_schema_map.get(rec.schema):
+                            continue
+                    elif not schemas_same or previous.complete != snapshot.complete:
+                        continue
+                    reusable.add(rec.path)
+                unchanged_record_paths = frozenset(reusable)
+
             cache_available = database is not None
-            if (
-                changed
-                or generation == "indexing"
-                or (database is not None and not loaded_from_disk)
-            ):
-                if changed or generation == "indexing":
-                    generation = _compute_generation(snapshot, external_body_paths=next_external)
-                if database is not None:
-                    file_sizes = {
-                        rel: status.st_size for rel, status in full_reader.statuses.items()
-                    }
-                    try:
-                        self._save(
-                            database,
-                            snapshot,
-                            generation,
-                            reader_identity=full_reader.identity,
-                            ignore_id=ignore_id,
-                            external_body_paths=next_external,
-                            file_sizes=file_sizes,
-                        )
-                    except (sqlite3.Error, PrivateStorageError, OSError):
-                        cache_available = False
+            encoded_records: dict[str, _EncodedRecord] | None = None
+            new_digests: dict[str, tuple[tuple[object, ...], bytes]] | None = None
+            if changed or generation == "indexing":
+                generation, new_digests, encoded_records = _compute_generation_and_encoded(
+                    snapshot,
+                    external_body_paths=next_external,
+                    prior_digests=prior_digests if prior_digests else None,
+                    unchanged_paths=unchanged_record_paths,
+                )
+
+            needs_save = database is not None and (
+                changed or prior_persisted_key != (database, generation)
+            )
+            if needs_save and database is not None:
+                if self._stop.is_set():
+                    return
+                file_sizes = {rel: status.st_size for rel, status in full_reader.statuses.items()}
+                db_matches_prior = (
+                    prior_persisted_key is not None and prior_persisted_key[0] == database
+                )
+                persisted_unchanged = (
+                    unchanged_record_paths & prior_persisted_paths
+                    if db_matches_prior
+                    else frozenset()
+                )
+                try:
+                    save_stats = self._save(
+                        database,
+                        snapshot,
+                        generation,
+                        reader_identity=full_reader.identity,
+                        ignore_id=ignore_id,
+                        external_body_paths=next_external,
+                        file_sizes=file_sizes,
+                        encoded_records=encoded_records,
+                        persisted_unchanged_paths=persisted_unchanged,
+                    )
+                except (sqlite3.Error, PrivateStorageError, OSError, ValueError) as exc:
+                    LOG.warning(
+                        "SoftSchema SQLite cache unavailable; serving collection from memory (%s: %s)",
+                        type(exc).__name__,
+                        exc,
+                    )
+                    cache_available = False
+                    prior_persisted_key = None
+                    prior_persisted_paths = frozenset()
+                    prior_persisted_oversized = frozenset()
+                else:
+                    prior_persisted_key = (database, generation)
+                    prior_persisted_oversized = save_stats.oversized_paths
+                    prior_persisted_paths = frozenset(
+                        rec.path
+                        for rec in snapshot.records
+                        if rec.path not in save_stats.oversized_paths
+                    )
+
+            if self._stop.is_set():
+                return
 
             folders, by_path = (
                 (prior.record_folders, dict(prior.records_by_path))
@@ -1267,6 +1619,13 @@ class CollectionIndex:
                 else _snapshot_indices(snapshot)
             )
             with self._lock:
+                if self._stop.is_set():
+                    return
+                self._persisted_key = prior_persisted_key
+                self._persisted_paths = prior_persisted_paths
+                self._persisted_oversized = prior_persisted_oversized
+                if new_digests is not None:
+                    self._record_digests = new_digests
                 self._phase = "ready"
                 self._view = CollectionVersion(
                     snapshot,
@@ -1286,9 +1645,12 @@ class CollectionIndex:
         except Exception:
             LOG.exception("SoftSchema collection refresh failed")
             with self._lock:
-                self._phase = "failed"
-                self._view = replace(self._view, indexing=False, failed=True, phase="failed")
+                if not self._stop.is_set():
+                    self._phase = "failed"
+                    self._view = replace(self._view, indexing=False, failed=True, phase="failed")
         finally:
+            if self._stop.is_set() and database is not None:
+                self._close_database(database)
             with self._lock:
                 self._started = time.monotonic()
                 self._ready.set()
@@ -1319,7 +1681,14 @@ class CollectionIndex:
         )
         from softschema.models import SchemaMetadata, SchemaProfile, ValidationExecution
 
+        from metabrowser.builtin_plugins.structured.parser import (
+            StructuredBudgetError,
+            StructuredDepthError,
+            _count_nodes_and_depth,
+        )
+
         home, relative = _database_location(path)
+        row_limit = _DEFAULT_MAX_ENTRIES + 1
 
         def query(
             db: sqlite3.Connection,
@@ -1342,20 +1711,31 @@ class CollectionIndex:
             if meta_row is None:
                 return None
             file_rows = db.execute(
-                "SELECT path, stamp, size, kind, schema_digest, bound_contract "
-                "FROM files ORDER BY path"
+                "SELECT path, stamp, size, kind, schema_digest, bound_contract FROM files LIMIT ?",
+                (row_limit,),
             ).fetchall()
+            if len(file_rows) > _DEFAULT_MAX_ENTRIES:
+                return None
             schema_rows = db.execute(
-                "SELECT path, digest, contract, document_json FROM schemas ORDER BY path"
+                "SELECT path, digest, contract, document_json FROM schemas LIMIT ?",
+                (row_limit,),
             ).fetchall()
+            if len(schema_rows) > _DEFAULT_MAX_ENTRIES:
+                return None
             record_rows = db.execute(
                 "SELECT path, profile, state, metadata_json, values_json, host_json, "
                 "body_text, body_external, schema_path, errors_json, repairs_json, "
-                "envelope, execution_json FROM records ORDER BY path"
+                "envelope, execution_json FROM records LIMIT ?",
+                (row_limit,),
             ).fetchall()
+            if len(record_rows) > _DEFAULT_MAX_ENTRIES:
+                return None
             problem_rows = db.execute(
-                "SELECT path, code, detail_json FROM problems ORDER BY seq"
+                "SELECT path, code, detail_json FROM problems ORDER BY seq LIMIT ?",
+                (row_limit,),
             ).fetchall()
+            if len(problem_rows) > _DEFAULT_MAX_ENTRIES:
+                return None
             return (meta_row, file_rows, schema_rows, record_rows, problem_rows)
 
         try:
@@ -1395,19 +1775,35 @@ class CollectionIndex:
         if expected_ignore_id is not None and ignore_id != expected_ignore_id:
             return None
 
+        total_bytes = 0
+
+        def _charge_text(*values: str | None) -> bool:
+            nonlocal total_bytes
+            for text in values:
+                total_bytes += _text_byte_bound(text)
+            return total_bytes <= _DEFAULT_MAX_TOTAL_BYTES
+
         try:
             schemas_by_path: dict[str, tuple[CollectionSchema, str]] = {}
             for s_path, digest, contract, document_json in schema_rows:
                 if (
                     not isinstance(s_path, str)
+                    or not is_valid_relative_posix_path(s_path)
                     or not isinstance(digest, str)
                     or (contract is not None and not isinstance(contract, str))
                     or not isinstance(document_json, str)
                 ):
                     return None
+                if not _charge_text(s_path, digest, contract, document_json):
+                    return None
                 document = json.loads(document_json)
                 if not isinstance(document, dict):
                     return None
+                _count_nodes_and_depth(
+                    document,
+                    max_depth=_CACHE_JSON_MAX_DEPTH,
+                    max_nodes=_CACHE_JSON_MAX_NODES,
+                )
                 schemas_by_path[s_path] = (
                     CollectionSchema(s_path, digest, contract, document),
                     document_json,
@@ -1433,6 +1829,7 @@ class CollectionIndex:
             ) in record_rows:
                 if (
                     not isinstance(r_path, str)
+                    or not is_valid_relative_posix_path(r_path)
                     or not isinstance(profile_raw, str)
                     or not isinstance(state_raw, str)
                     or state_raw not in _VALID_RECORD_STATES
@@ -1441,11 +1838,35 @@ class CollectionIndex:
                     or not isinstance(host_json, str)
                     or not isinstance(body_text, str)
                     or type(body_external) is not int
-                    or (schema_path is not None and not isinstance(schema_path, str))
+                    or body_external not in (0, 1)
+                    or (
+                        schema_path is not None
+                        and (
+                            not isinstance(schema_path, str)
+                            or not is_valid_relative_posix_path(schema_path)
+                        )
+                    )
                     or not isinstance(errors_json, str)
                     or not isinstance(repairs_json, str)
                     or (envelope is not None and not isinstance(envelope, str))
                     or not isinstance(execution_json, str)
+                ):
+                    return None
+                if body_external and not is_valid_external_markdown_path(r_path):
+                    return None
+                if not _charge_text(
+                    r_path,
+                    profile_raw,
+                    state_raw,
+                    metadata_json,
+                    values_json,
+                    host_json,
+                    body_text,
+                    schema_path,
+                    errors_json,
+                    repairs_json,
+                    envelope,
+                    execution_json,
                 ):
                     return None
                 profile = SchemaProfile(profile_raw)
@@ -1456,15 +1877,36 @@ class CollectionIndex:
                     else None
                 )
                 values = json.loads(values_json) if values_json is not None else None
-                if values is not None and not isinstance(values, dict):
-                    return None
+                if values is not None:
+                    if not isinstance(values, dict):
+                        return None
+                    _count_nodes_and_depth(
+                        values,
+                        max_depth=_CACHE_JSON_MAX_DEPTH,
+                        max_nodes=_CACHE_JSON_MAX_NODES,
+                    )
                 host = json.loads(host_json)
                 if not isinstance(host, dict):
                     return None
+                _count_nodes_and_depth(
+                    host,
+                    max_depth=_CACHE_JSON_MAX_DEPTH,
+                    max_nodes=_CACHE_JSON_MAX_NODES,
+                )
                 errors_raw = json.loads(errors_json)
                 repairs_raw = json.loads(repairs_json)
                 if not isinstance(errors_raw, list) or not isinstance(repairs_raw, list):
                     return None
+                _count_nodes_and_depth(
+                    errors_raw,
+                    max_depth=_CACHE_JSON_MAX_DEPTH,
+                    max_nodes=_CACHE_JSON_MAX_NODES,
+                )
+                _count_nodes_and_depth(
+                    repairs_raw,
+                    max_depth=_CACHE_JSON_MAX_DEPTH,
+                    max_nodes=_CACHE_JSON_MAX_NODES,
+                )
                 execution_raw = json.loads(execution_json)
                 if not isinstance(execution_raw, str) or execution_raw not in _VALID_EXECUTIONS:
                     return None
@@ -1518,10 +1960,13 @@ class CollectionIndex:
             for f_path, stamp, size, kind, _schema_digest, _bound_contract in file_rows:
                 if (
                     not isinstance(f_path, str)
+                    or not is_valid_relative_posix_path(f_path)
                     or not isinstance(stamp, str)
                     or type(size) is not int
                     or not isinstance(kind, str)
                 ):
+                    return None
+                if not _charge_text(f_path, stamp, kind):
                     return None
                 known_stamps[f_path] = stamp
                 file_sizes[f_path] = size
@@ -1548,6 +1993,9 @@ class CollectionIndex:
                 else:
                     scanned_files[f_path] = _ScannedFile(stamp=stamp)
 
+            if not external_body_paths.issubset(known_stamps):
+                return None
+
             problems: list[dict[str, str]] = []
             for p_path, p_code, detail_json in problem_rows:
                 if (
@@ -1556,7 +2004,14 @@ class CollectionIndex:
                     or not isinstance(detail_json, str)
                 ):
                     return None
+                if not _charge_text(p_path, p_code, detail_json):
+                    return None
                 detail = json.loads(detail_json)
+                _count_nodes_and_depth(
+                    detail,
+                    max_depth=_CACHE_JSON_MAX_DEPTH,
+                    max_nodes=_CACHE_JSON_MAX_NODES,
+                )
                 if isinstance(detail, dict):
                     entry_dict = {str(k): str(v) for k, v in detail.items()}
                     entry_dict.setdefault("path", p_path)
@@ -1564,9 +2019,17 @@ class CollectionIndex:
                     problems.append(entry_dict)
                 else:
                     problems.append({"path": p_path, "code": p_code})
-        except (ValueError, TypeError, KeyError):
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            RecursionError,
+            StructuredDepthError,
+            StructuredBudgetError,
+        ):
             return None
 
+        bound_records.sort(key=lambda rec: rec.path)
         scope = (
             reader_identity,
             False,
@@ -1576,7 +2039,7 @@ class CollectionIndex:
             _DEFAULT_MAX_TOTAL_BYTES,
         )
         bound_tuple = tuple(bound_records)
-        schemas_tuple = tuple(schema_obj for schema_obj, _ in schemas_by_path.values())
+        schemas_tuple = tuple(schema_obj for _, (schema_obj, _) in sorted(schemas_by_path.items()))
         scan = CollectionScan(
             records=bound_tuple,
             schemas=schemas_tuple,
@@ -1610,6 +2073,8 @@ class CollectionIndex:
         ignore_id: str = "default",
         external_body_paths: frozenset[str] = frozenset(),
         file_sizes: Mapping[str, int] | None = None,
+        encoded_records: Mapping[str, _EncodedRecord] | None = None,
+        persisted_unchanged_paths: frozenset[str] = frozenset(),
     ) -> _SaveStats:
         home, relative = _database_location(path)
         pool = _sqlite_pool()
@@ -1624,6 +2089,8 @@ class CollectionIndex:
                 else "local-v3"
             )
         )
+        if not (_fits_cell(resolved_reader_id) and _fits_cell(ignore_id)):
+            raise _SoftSchemaCacheIncompatibleError("SoftSchema cache metadata exceeds cell cap")
         known_stamps_raw = getattr(snapshot, "_known_stamps", None)
         known_stamps: Mapping[str, str] = (
             known_stamps_raw if isinstance(known_stamps_raw, Mapping) else {}
@@ -1639,125 +2106,120 @@ class CollectionIndex:
         schema_rows: dict[str, tuple[str, str | None, str]] = {}
         schema_digests: dict[str, str] = {}
         for schema in snapshot.schemas:
+            # Record every schema's digest before checking cell limits so bound records
+            # detect edits even on >256 KiB schemas that are omitted from `schemas`.
+            schema_digests[schema.path] = schema.digest
             doc_json = _json_encode(schema.document)
-            if not _fits_cell(doc_json):
+            if not (
+                _fits_cell(schema.path)
+                and _fits_cell(schema.digest)
+                and _fits_cell(schema.contract)
+                and _fits_cell(doc_json)
+            ):
                 oversized_paths.add(schema.path)
                 continue
             schema_rows[schema.path] = (schema.digest, schema.contract, doc_json)
-            schema_digests[schema.path] = schema.digest
 
-        record_rows: dict[
-            str,
-            tuple[
-                str,
-                str,
-                str | None,
-                str | None,
-                str,
-                str,
-                int,
-                str | None,
-                str,
-                str,
-                str | None,
-                str,
-            ],
-        ] = {}
+        records_by_path: dict[str, CollectionRecord] = {rec.path: rec for rec in snapshot.records}
+        encoded_map: dict[str, _EncodedRecord] = (
+            dict(encoded_records) if encoded_records is not None else {}
+        )
+        record_summary: dict[str, tuple[str, str | None, int]] = {}
         record_meta_index: dict[str, tuple[str | None, str | None]] = {}
         for rec in snapshot.records:
-            meta_json = (
-                rec.metadata.model_dump_json(by_alias=True, exclude_none=True)
-                if rec.metadata is not None
-                else None
-            )
-            values_json = _json_encode(rec.values) if rec.values is not None else None
-            host_json = _json_encode(rec.host)
-            errors_json = _json_encode(list(rec.errors))
-            repairs_json = _json_encode(list(rec.repairs))
-            execution_json = json.dumps(rec.execution)
-            is_external = (
-                rec.path in external_body_paths
-                or len(rec.body.encode("utf-8")) > SOFTSCHEMA_BODY_INLINE_MAX_BYTES
-            )
-            body_text = "" if is_external else rec.body
+            is_external = rec.path in external_body_paths or _should_externalize_body(rec.body)
             body_ext_int = 1 if is_external else 0
-            if not (
-                _fits_cell(meta_json)
-                and _fits_cell(values_json)
-                and _fits_cell(host_json)
-                and _fits_cell(errors_json)
-                and _fits_cell(repairs_json)
-                and _fits_cell(body_text)
-                and _fits_cell(execution_json)
-            ):
-                oversized_paths.add(rec.path)
-                continue
-            record_rows[rec.path] = (
-                str(rec.profile),
-                rec.state,
-                meta_json,
-                values_json,
-                host_json,
-                body_text,
-                body_ext_int,
-                rec.schema,
-                errors_json,
-                repairs_json,
-                rec.envelope,
-                execution_json,
-            )
             bound_digest = schema_digests.get(rec.schema) if rec.schema else None
             bound_contract = rec.metadata.contract_id if rec.metadata is not None else None
+            if not (
+                _fits_cell(rec.path) and _fits_cell(bound_digest) and _fits_cell(bound_contract)
+            ):
+                oversized_paths.add(rec.path)
+                encoded_map.pop(rec.path, None)
+                continue
+            if rec.path in encoded_map:
+                enc = encoded_map[rec.path]
+                if not enc.fits_cells:
+                    oversized_paths.add(rec.path)
+                    encoded_map.pop(rec.path, None)
+                    continue
+            elif rec.path not in persisted_unchanged_paths:
+                enc = _encode_record(rec, is_external=is_external)
+                if not enc.fits_cells:
+                    oversized_paths.add(rec.path)
+                    continue
+                encoded_map[rec.path] = enc
+            record_summary[rec.path] = (rec.state, rec.schema, body_ext_int)
             record_meta_index[rec.path] = (bound_digest, bound_contract)
 
-        file_rows: dict[str, tuple[str, int, str, str | None, str | None]] = {}
-        all_file_paths = sorted(
-            (set(known_stamps) | set(scanned_files) | set(schema_rows) | set(record_rows))
-            - oversized_paths
-        )
-        for rel in all_file_paths:
-            entry = scanned_files.get(rel)
-            stamp = known_stamps.get(rel) or (
-                entry.stamp if entry is not None and isinstance(entry.stamp, str) else "unknown"
+        def build_file_rows() -> dict[str, tuple[str, int, str, str | None, str | None]]:
+            rows_out: dict[str, tuple[str, int, str, str | None, str | None]] = {}
+            all_file_paths = sorted(
+                (set(known_stamps) | set(scanned_files) | set(schema_rows) | set(record_summary))
+                - oversized_paths
             )
-            size = (
-                file_sizes[rel]
-                if file_sizes is not None and rel in file_sizes
-                else _size_from_stamp(stamp)
-            )
-            if rel in schema_rows:
-                digest, contract, _ = schema_rows[rel]
-                file_rows[rel] = (stamp, size, "schema", digest, contract)
-            elif rel in record_rows:
-                bound_digest, bound_contract = record_meta_index[rel]
-                file_rows[rel] = (stamp, size, "record", bound_digest, bound_contract)
-            elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
-                file_rows[rel] = (stamp, size, "schema_invalid", None, None)
-            else:
-                file_rows[rel] = (stamp, size, "other", None, None)
+            for rel in all_file_paths:
+                entry = scanned_files.get(rel)
+                stamp = known_stamps.get(rel) or (
+                    entry.stamp if entry is not None and isinstance(entry.stamp, str) else "unknown"
+                )
+                if not (_fits_cell(rel) and _fits_cell(stamp)):
+                    oversized_paths.add(rel)
+                    schema_rows.pop(rel, None)
+                    record_summary.pop(rel, None)
+                    encoded_map.pop(rel, None)
+                    continue
+                size = (
+                    file_sizes[rel]
+                    if file_sizes is not None and rel in file_sizes
+                    else _size_from_stamp(stamp)
+                )
+                if rel in schema_rows:
+                    digest, contract, _ = schema_rows[rel]
+                    rows_out[rel] = (stamp, size, "schema", digest, contract)
+                elif rel in record_summary:
+                    bound_digest, bound_contract = record_meta_index[rel]
+                    rows_out[rel] = (stamp, size, "record", bound_digest, bound_contract)
+                elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
+                    rows_out[rel] = (stamp, size, "schema_invalid", None, None)
+                else:
+                    rows_out[rel] = (stamp, size, "other", None, None)
+            return rows_out
+
+        file_rows = build_file_rows()
 
         problem_rows: list[tuple[int, str, str, str]] = []
         for idx, problem in enumerate(snapshot.problems, start=1):
-            p_path = str(problem.get("path", "."))
-            p_code = str(problem.get("code", "unknown"))
+            p_path = _truncate_utf8(str(problem.get("path", ".")), 4096)
+            p_code = _truncate_utf8(str(problem.get("code", "unknown")), 256)
             detail_json = _json_encode(problem)
             if not _fits_cell(detail_json):
                 detail_json = _json_encode({"path": p_path, "code": p_code})
             problem_rows.append((idx, p_path, p_code, detail_json))
 
-        complete_int = 1 if (snapshot.complete and not oversized_paths) else 0
+        def effective_meta() -> tuple[int, str]:
+            complete_flag = 1 if (snapshot.complete and not oversized_paths) else 0
+            persisted_gen = (
+                hashlib.sha256(f"partial:{generation}".encode()).hexdigest()[:24]
+                if oversized_paths
+                else generation
+            )
+            return complete_flag, persisted_gen
+
+        complete_int, persisted_generation = effective_meta()
         saved_at = time.time()
 
         def write(db: sqlite3.Connection) -> _SaveStats:
             _verify_softschema_schema(db)
 
             existing_meta = db.execute(
-                "SELECT generation, vacuumed_gen FROM meta WHERE id = 1"
+                "SELECT generation, complete, vacuumed_gen FROM meta WHERE id = 1"
             ).fetchone()
             had_existing_meta = existing_meta is not None
+            complete_changed = existing_meta is not None and existing_meta[1] != complete_int
             vacuumed_gen: str | None = (
-                existing_meta[1]
-                if existing_meta is not None and isinstance(existing_meta[1], str)
+                existing_meta[2]
+                if existing_meta is not None and isinstance(existing_meta[2], str)
                 else None
             )
 
@@ -1777,6 +2239,30 @@ class CollectionIndex:
                     "SELECT path, state, schema_path, body_external FROM records"
                 ).fetchall()
             }
+
+            removed_schemas = sorted(existing_schemas.keys() - schema_rows.keys())
+            upserted_schemas = [
+                (rel, digest, contract, doc_json)
+                for rel, (digest, contract, doc_json) in schema_rows.items()
+                if existing_schemas.get(rel) != (digest, contract)
+            ]
+            schemas_changed = bool(removed_schemas or upserted_schemas)
+
+            # Determine record paths needing upsert before mutating anything so any deferred
+            # encoding can run cleanly outside `BEGIN IMMEDIATE`.
+            needed_record_paths = [
+                rel
+                for rel, summary in record_summary.items()
+                if (
+                    rel not in existing_records
+                    or existing_files.get(rel) != file_rows.get(rel)
+                    or existing_records[rel] != summary
+                    or ((schemas_changed or complete_changed) and summary[0] == "unbound")
+                )
+            ]
+            missing_encoded = tuple(rel for rel in needed_record_paths if rel not in encoded_map)
+            if missing_encoded:
+                raise _NeedRecordEncoding(missing_encoded)
 
             rows_written = 0
             rows_deleted = 0
@@ -1801,18 +2287,11 @@ class CollectionIndex:
                 rows_written += len(upserted_files)
 
             # 2. Diff `schemas`.
-            removed_schemas = sorted(existing_schemas.keys() - schema_rows.keys())
             if removed_schemas:
                 db.executemany(
                     "DELETE FROM schemas WHERE path = ?", ((p,) for p in removed_schemas)
                 )
                 rows_deleted += len(removed_schemas)
-            upserted_schemas = [
-                (rel, digest, contract, doc_json)
-                for rel, (digest, contract, doc_json) in schema_rows.items()
-                if existing_schemas.get(rel) != (digest, contract)
-            ]
-            schemas_changed = bool(removed_schemas or upserted_schemas)
             if upserted_schemas:
                 db.executemany(
                     "INSERT INTO schemas(path, digest, contract, document_json) "
@@ -1825,23 +2304,15 @@ class CollectionIndex:
                 rows_written += len(upserted_schemas)
 
             # 3. Diff `records`: update only new/edited records, records whose bound schema
-            #    digest/state/path changed, or fallback-unbound records when schemas changed.
-            removed_records = sorted(existing_records.keys() - record_rows.keys())
+            #    digest/state/path changed, or fallback-unbound records when schemas or
+            #    `meta.complete` changed.
+            removed_records = sorted(existing_records.keys() - record_summary.keys())
             if removed_records:
                 db.executemany(
                     "DELETE FROM records WHERE path = ?", ((p,) for p in removed_records)
                 )
                 rows_deleted += len(removed_records)
-            upserted_records = [
-                (rel, *vals)
-                for rel, vals in record_rows.items()
-                if (
-                    rel not in existing_records
-                    or existing_files.get(rel) != file_rows.get(rel)
-                    or existing_records[rel] != (vals[1], vals[7], vals[6])
-                    or (schemas_changed and vals[1] == "unbound")
-                )
-            ]
+            upserted_records = [(rel, *encoded_map[rel].row) for rel in needed_record_paths]
             if upserted_records:
                 db.executemany(
                     "INSERT INTO records("
@@ -1885,7 +2356,7 @@ class CollectionIndex:
                 "reader_identity = excluded.reader_identity, ignore_id = excluded.ignore_id, "
                 "saved_at = excluded.saved_at, vacuumed_gen = excluded.vacuumed_gen",
                 (
-                    generation,
+                    persisted_generation,
                     complete_int,
                     resolved_reader_id,
                     ignore_id,
@@ -1899,18 +2370,45 @@ class CollectionIndex:
                 rows_deleted=rows_deleted,
                 total_rows=len(file_rows),
                 vacuumed_gen=vacuumed_gen,
+                oversized_paths=frozenset(oversized_paths),
             )
+
+        def encode_missing(paths: Sequence[str]) -> None:
+            nonlocal file_rows, complete_int, persisted_generation
+            added_oversized = False
+            for rel in paths:
+                if rel in encoded_map:
+                    continue
+                rec = records_by_path.get(rel)
+                if rec is None:
+                    continue
+                is_external = rel in external_body_paths or _should_externalize_body(rec.body)
+                enc = _encode_record(rec, is_external=is_external)
+                if not enc.fits_cells:
+                    oversized_paths.add(rel)
+                    record_summary.pop(rel, None)
+                    added_oversized = True
+                else:
+                    encoded_map[rel] = enc
+            if added_oversized:
+                file_rows = build_file_rows()
+                complete_int, persisted_generation = effective_meta()
 
         def run_once() -> _SaveStats:
             pool.ensure_initialized(home, relative, _empty_collection_db)
-            return pool.write_transaction(
-                home,
-                relative,
-                write,
-                value_max_bytes=SOFTSCHEMA_CELL_MAX_BYTES,
-                inspect_header=_inspect_softschema_header,
-                admit_write=_admit_softschema_write,
-            )
+            for _ in range(2):
+                try:
+                    return pool.write_transaction(
+                        home,
+                        relative,
+                        write,
+                        value_max_bytes=SOFTSCHEMA_CELL_MAX_BYTES,
+                        inspect_header=_inspect_softschema_header,
+                        admit_write=_admit_softschema_write,
+                    )
+                except _NeedRecordEncoding as needed:
+                    encode_missing(needed.missing_paths)
+            raise _SoftSchemaCacheIncompatibleError("unable to complete incremental cache save")
 
         try:
             stats = run_once()
@@ -1923,12 +2421,13 @@ class CollectionIndex:
                 exc,
             )
             pool.replace_database(home, relative, _empty_collection_db)
+            encode_missing(tuple(rel for rel in record_summary if rel not in encoded_map))
             stats = run_once()
 
         CollectionIndex._maybe_maintain_database(
             home,
             relative,
-            generation=generation,
+            generation=persisted_generation,
             stats=stats,
         )
         return stats
@@ -1948,9 +2447,9 @@ class CollectionIndex:
         )
 
         pool = _sqlite_pool()
-        need_vacuum = stats.vacuumed_gen != generation and (
-            (not stats.had_existing_meta and stats.total_rows >= SOFTSCHEMA_VACUUM_MIN_ROWS)
-            or stats.rows_deleted >= SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS
+        need_vacuum = (
+            stats.vacuumed_gen != generation
+            and stats.rows_deleted >= SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS
         )
         if need_vacuum:
 
@@ -1969,7 +2468,7 @@ class CollectionIndex:
                 PrivateStorageError,
                 OSError,
                 sqlite3.Error,
-                _SoftSchemaCacheIncompatibleError,
+                ValueError,
             ):
                 if pool.vacuum(
                     home,
@@ -1996,7 +2495,7 @@ class CollectionIndex:
                 PrivateStorageError,
                 OSError,
                 sqlite3.Error,
-                _SoftSchemaCacheIncompatibleError,
+                ValueError,
             ):
                 pool.passive_checkpoint(
                     home,

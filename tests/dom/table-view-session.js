@@ -4559,6 +4559,433 @@ async function boundedRetentionAndRebasingInvariants() {
     }
     await settle();
     cancelView.container.remove();
+
+    // ── Round-1 review regressions (C8, D4, A4, A7, B5, C3, C4, C6, C7, D3) ──
+
+    // C8.1: compactAnchors drops lone unpinned anchor instead of dropping a pinned anchor.
+    const loneUnpinned = model.recordAnchor(
+      [
+        { index: 0, after: null },
+        { index: 1000, after: "c1000" },
+        { index: 2000, after: "c2000" },
+        { index: 3000, after: "c3000" },
+        { index: 4000, after: "c4000" },
+      ],
+      5000,
+      "c5000",
+      { maxAnchors: 5, protectStart: 2000, protectEnd: 5000 },
+    );
+    assert.deepEqual(
+      loneUnpinned.map((a) => a.index),
+      [0, 2000, 3000, 4000, 5000],
+      "compactAnchors drops lone unpinned anchor and keeps all pinned anchors (C8.1)",
+    );
+
+    // D4.1: Short byte-capped pages (5 rows/page) do not trap 400–510 anchors in retained window.
+    let shortAnchors = [{ index: 0, after: null }];
+    for (let idx = 5; idx <= 20_000; idx += 5) {
+      shortAnchors = model.recordAnchor(shortAnchors, idx, `off:${idx}`, {
+        maxAnchors: model.MAX_CURSOR_ANCHORS,
+        protectStart: Math.max(0, idx - model.MAX_RETAINED_ROWS),
+        protectEnd: idx,
+      });
+    }
+    const anchorsInRetained = shortAnchors.filter((a) => a.index >= 16_000 && a.index <= 20_000);
+    assert.ok(
+      anchorsInRetained.length <= 160,
+      `short-page compaction caps retained anchors (${anchorsInRetained.length} <= 160) to preserve history (D4.1)`,
+    );
+    let maxHistoricalGap = 0;
+    for (let i = 1; i < shortAnchors.length; i += 1) {
+      maxHistoricalGap = Math.max(
+        maxHistoricalGap,
+        shortAnchors[i].index - shortAnchors[i - 1].index,
+      );
+    }
+    assert.ok(
+      maxHistoricalGap <= 150,
+      `historical anchor gap stays tightly bounded (${maxHistoricalGap} <= 150) under 5-row pages (D4.1)`,
+    );
+
+    // C8.2: resolveScrollWindow sets rebased=true and preserves logical offset on segment collapse.
+    const collapsed = model.resolveScrollWindow({
+      scrollTop: 50 * 32,
+      viewport: 352,
+      rowHeight: 32,
+      overscan: 12,
+      total: 2000,
+      baseIndex: 0,
+      retainedCount: 2000,
+      segmentStart: 1000,
+      rebasePx: 5000 * 32,
+    });
+    assert.equal(collapsed.segmentStart, 0, "segment collapses to 0 when total <= capacity");
+    assert.equal(collapsed.rebased, true, "segment collapse signals rebased=true (C8.2)");
+    assert.equal(
+      collapsed.scrollTop,
+      1050 * 32,
+      "segment collapse preserves logical row 1050 (C8.2)",
+    );
+
+    // C8.3: mergeEarlierWindow preserves tail rows and complete flag on interior-subset fetch.
+    const interiorHeld = {
+      baseIndex: 1000,
+      rows: Array.from({ length: 4000 }, (_, i) => makeRow(1001 + i)),
+      anchors: [
+        { index: 0, after: null },
+        { index: 1000, after: "off:1000" },
+        { index: 2000, after: "off:2000" },
+        { index: 3000, after: "off:3000" },
+        { index: 4000, after: "off:4000" },
+      ],
+      next_after: null,
+      complete: true,
+    };
+    const interiorMerged = model.mergeEarlierWindow(
+      interiorHeld,
+      {
+        baseIndex: 2000,
+        rows: Array.from({ length: 1000 }, (_, i) => makeRow(2001 + i)),
+        next_after: "off:3000",
+        complete: false,
+      },
+      { maxRows: 4000 },
+    );
+    assert.equal(interiorMerged.baseIndex, 1000, "interior merge keeps baseIndex 1000 (C8.3)");
+    assert.equal(
+      interiorMerged.rows.length,
+      4000,
+      "interior merge preserves tail rows [3000..5000) (C8.3)",
+    );
+    assert.equal(interiorMerged.complete, true, "interior merge preserves complete=true (C8.3)");
+    assert.equal(
+      interiorMerged.next_after,
+      null,
+      "interior merge preserves next_after=null (C8.3)",
+    );
+
+    // A4 + D3: Scrolling back down while an earlier prefetch is in flight does NOT wedge paging,
+    // and overlapping readMore/readSegment prefetches preserve mounted <tr> DOM identity.
+    prependCount = 0;
+    totalRows = 10_000;
+    countComplete = true;
+    gen = "A4D3";
+    const scrollView = mount("a4-d3-10k.csv");
+    scrollView.scroller.clientHeight = 352;
+    await ready(scrollView);
+    // Check D3 on readMore(): mounted <tr> identity is preserved when reading ahead!
+    await scrollBigToTarget(scrollView, 150);
+    const tbodyScroll = find(scrollView.container, (el) => el.localName === "tbody");
+    const mountedBeforeMore = [...tbodyScroll.childNodes].filter(
+      (tr) => tr.dataset?.index !== undefined,
+    );
+    const sampleBeforeMore = mountedBeforeMore[Math.floor(mountedBeforeMore.length / 2)];
+    const sampleIndexMore = sampleBeforeMore.dataset.index;
+    // Scroll slightly past read-ahead to trigger readMore without changing middle row visibility.
+    await scrollBigToTarget(scrollView, 151);
+    const sampleAfterMore = [...tbodyScroll.childNodes].find(
+      (tr) => tr.dataset?.index === sampleIndexMore,
+    );
+    assert.equal(
+      sampleAfterMore,
+      sampleBeforeMore,
+      "readMore prefetch preserves existing mounted <tr> DOM nodes in place (D3)",
+    );
+
+    // Advance deep to baseIndex >= 6000
+    for (const target of [1100, 2100, 3100, 4100, 5100, 6100, 7100, 8100, 9100, 9600]) {
+      await scrollBigToTarget(scrollView, target);
+    }
+    // Check A4: Start upward prefetch near baseIndex, scroll back down to 9600 while in flight,
+    // release fetch -> mergeEarlierWindow trims fetched segment for viewport protection,
+    // and subsequent upward reload MUST still work (moreFailed stays false!).
+    holdRowFetch = [];
+    scrollView.scroller.scrollTop = 6050 * 32;
+    dispatch(scrollView.scroller, "scroll");
+    tick(16);
+    await settle();
+    assert.ok(holdRowFetch.length >= 1, "upward prefetch is in flight (A4)");
+    // Scroll back down to 9600 before fetch completes
+    scrollView.scroller.scrollTop = 9600 * 32;
+    dispatch(scrollView.scroller, "scroll");
+    tick(16);
+    await settle();
+    const a4Resolvers = holdRowFetch.splice(0);
+    holdRowFetch = null;
+    for (const release of a4Resolvers) {
+      release();
+    }
+    await settle();
+    // Now actually scroll back up to 500: paging must NOT be wedged!
+    rowRequests = [];
+    await scrollBigToTarget(scrollView, 500);
+    assert.ok(
+      rowRequests.length >= 1,
+      `paging remains active after viewport-protected earlier prefetch (A4, reqs=${rowRequests.length})`,
+    );
+
+    // A7: Pressing Home from a deep focused row (baseIndex > 0) restores keyboard focus to row 0
+    // after readSegment loads [0, ...).
+    for (const target of [1100, 2100, 3100, 4100, 5100, 6100, 7100, 8100, 9100]) {
+      await scrollBigToTarget(scrollView, target);
+    }
+    const deepTr = [...tbodyScroll.childNodes].find((tr) => tr.dataset?.index !== undefined);
+    assert.ok(deepTr, "a deep row is mounted before Home key");
+    deepTr.focus();
+    dispatch(deepTr, "focusin");
+    key(deepTr, "Home");
+    // Simulate real browser behavior where detaching the focused <tr> resets activeElement to body.
+    if (!scrollView.scroller.contains(documentStandIn.activeElement)) {
+      documentStandIn.activeElement = documentStandIn.body;
+    }
+    tick(16);
+    await settle();
+    tick(16);
+    await settle();
+    const row0Tr = [...tbodyScroll.childNodes].find((tr) => tr.dataset?.index === "0");
+    assert.ok(row0Tr, "row 0 mounted after Home key from evicted range (A7)");
+    assert.equal(
+      documentStandIn.activeElement,
+      row0Tr,
+      "Home key into evicted range restores keyboard focus onto row 0 after readSegment (A7)",
+    );
+
+    // C3: liveRefresh() while scrolled into an evicted range preserves viewport position (~500)
+    // instead of snapping back to baseIndex (6200).
+    for (const target of [1100, 2100, 3100, 4100, 5100, 6100, 7100, 8100, 9100]) {
+      await scrollBigToTarget(scrollView, target);
+    }
+    holdRowFetch = [];
+    scrollView.scroller.scrollTop = 500 * 32;
+    dispatch(scrollView.scroller, "scroll");
+    tick(16);
+    await settle();
+    // Release holdRowFetch ONLY after liveRefresh triggers (or let liveRefresh abort it!).
+    const staleJumpResolvers = holdRowFetch.splice(0);
+    holdRowFetch = null;
+    rowRequests = [];
+    gen = "A4D3_LIVE";
+    onBigChange?.({ path: "a4-d3-10k.csv", generation: "A4D3_LIVE" });
+    tick(LIVE_COALESCE * 2);
+    for (const release of staleJumpResolvers) {
+      release();
+    }
+    await settle();
+    assert.equal(
+      Math.floor(scrollView.scroller.scrollTop / 32),
+      500,
+      "liveRefresh while scrolled into evicted range stays at row 500 instead of snapping to baseIndex (C3)",
+    );
+    assert.ok(
+      rowRequests.length <= 3,
+      `liveRefresh at row 500 walks only to row 500 (${rowRequests.length} reqs, not 11) (C3)`,
+    );
+
+    // C6: liveRefresh when liveDrawn() returns null updates aria-rowcount and afterSpacer when
+    // highWater shrinks.
+    for (const target of [1100, 2100, 3100, 4100, 5100, 6100, 7100, 8100, 9100]) {
+      await scrollBigToTarget(scrollView, target);
+    }
+    // Jump back into [2200, 6200) while highWater is 10,000, then append rows beyond 6,200.
+    await scrollBigToTarget(scrollView, 3000);
+    totalRows = 13_000;
+    gen = "A4D3_C6";
+    onBigChange?.({ path: "a4-d3-10k.csv", generation: "A4D3_C6" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    const gridTableC6 = find(scrollView.container, (el) => el.localName === "table");
+    assert.equal(
+      gridTableC6.getAttribute("aria-rowcount"),
+      "13001",
+      "liveDrawn null path updates table aria-rowcount to new total (C6)",
+    );
+    scrollView.handle.dispose();
+    scrollView.container.remove();
+
+    // C4 + C7 + B5: Empty budget pages in readSegment do NOT kill paging, non-budget jumps clear
+    // stale reason="budget", and short byte-capped pages do not blank the visible viewport.
+    let budgetEmptyOnce = false;
+    let customMode = "budget";
+    const baseCustomFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = async (name, route, params, options) => {
+      if (name === "table" && params?.path === "edge-c4-c7.csv" && route === "rows") {
+        if (customMode === "budget") {
+          const off = params.after ? Number(String(params.after).slice(4)) : 0;
+          const lim = Number(params.limit ?? 200);
+          if (off === 200 && budgetEmptyOnce) {
+            budgetEmptyOnce = false;
+            return {
+              generation: "EDGE1",
+              columns: ["n", "label"],
+              rows: [],
+              next_after: "off:200",
+              complete: false,
+              reason: "budget",
+              truncated: false,
+              count: null,
+              count_complete: false,
+              examined: 50_000,
+            };
+          }
+          const rowsSlice = Array.from({ length: Math.min(lim, 7000 - off) }, (_, i) => ({
+            key: `@${off + i + 1}`,
+            cells: { n: off + i + 1, label: `row-${off + i + 1}` },
+          }));
+          const end = off + rowsSlice.length;
+          const isTailBudget = end >= 5200 && off >= 4200;
+          return {
+            generation: "EDGE1",
+            columns: ["n", "label"],
+            rows: rowsSlice,
+            next_after: end < 7000 ? `off:${end}` : null,
+            complete: end >= 7000,
+            reason: isTailBudget ? "budget" : null,
+            truncated: false,
+            count: null,
+            count_complete: false,
+            examined: isTailBudget ? 100_000 : null,
+          };
+        }
+        // Short byte-capped page mode (20 rows per page) to test C7 + D4.
+        const off = params.after ? Number(String(params.after).slice(4)) : 0;
+        const lim = Math.min(20, Number(params.limit ?? 20));
+        const rowsSlice = Array.from({ length: Math.min(lim, 3000 - off) }, (_, i) => ({
+          key: `@${off + i + 1}`,
+          cells: { n: off + i + 1, label: `row-${off + i + 1}` },
+        }));
+        const end = off + rowsSlice.length;
+        return {
+          generation: "SHORT1",
+          columns: ["n", "label"],
+          rows: rowsSlice,
+          next_after: end < 3000 ? `off:${end}` : null,
+          complete: end >= 3000,
+          reason: null,
+          truncated: false,
+          count: 3000,
+          count_complete: true,
+          examined: null,
+        };
+      }
+      if (name === "table" && params?.path === "edge-c4-c7.csv" && route === "schema") {
+        return {
+          table: "rows",
+          generation: customMode === "budget" ? "EDGE1" : "SHORT1",
+          default_columns: ["n", "label"],
+          fields: [
+            { name: "n", title: "n", type: "integer", sortable: true, filterable: true },
+            { name: "label", title: "label", type: "text", sortable: true, filterable: true },
+          ],
+        };
+      }
+      return baseCustomFetch(name, route, params, options);
+    };
+    try {
+      const edgeView = mount("edge-c4-c7.csv");
+      edgeView.scroller.clientHeight = 352;
+      await ready(edgeView);
+      for (const target of [150, 1100, 2100, 3100, 4100, 5000]) {
+        await scrollBigToTarget(edgeView, target);
+      }
+      // At tail, note mentions first 100,000 rows from budget tail.
+      assert.ok(
+        shown(edgeView).notes.some((n) => n.includes("100,000")),
+        "tail shows budget examined note before jump",
+      );
+      // Jump to row 500: hits empty budget page once, continues cleanly, clears stale reason="budget"!
+      budgetEmptyOnce = true;
+      await scrollBigToTarget(edgeView, 500);
+      assert.ok(
+        !shown(edgeView).notes.some((n) => n.includes("first some rows")),
+        "non-budget jump clears stale reason='budget' instead of rendering 'first some rows' (C4)",
+      );
+      // Subsequent scroll down MUST still page cleanly (not dead from empty budget page)!
+      const tbodyEdge = find(edgeView.container, (el) => el.localName === "tbody");
+      await scrollBigToTarget(edgeView, 1500);
+      const mountedEdge = [...tbodyEdge.childNodes].filter((tr) => tr.dataset?.index !== undefined);
+      assert.ok(
+        mountedEdge.length > 0,
+        "paging remains alive after empty budget page in readSegment (C4)",
+      );
+      edgeView.handle.dispose();
+      edgeView.container.remove();
+
+      // C7 + D4.2: Short byte-capped pages (20 rows/page) keep upward read-ahead bounded and
+      // never blank the currently mounted visible viewport if MAX_SEGMENT_FETCH_PAGES hits early.
+      customMode = "short";
+      let shortPageReqs = 0;
+      const shortFetch = sdk.fetchPluginData;
+      sdk.fetchPluginData = async (name, route, params, options) => {
+        if (name === "table" && params?.path === "edge-c4-c7.csv" && route === "rows") {
+          shortPageReqs += 1;
+        }
+        return shortFetch(name, route, params, options);
+      };
+      const shortView = mount("edge-c4-c7.csv");
+      shortView.scroller.clientHeight = 352;
+      await ready(shortView);
+      for (let target = 200; target <= 2600; target += 180) {
+        await scrollBigToTarget(shortView, target);
+      }
+      const tbodyShort = find(shortView.container, (el) => el.localName === "tbody");
+      shortPageReqs = 0;
+      await scrollBigToTarget(shortView, 1800);
+      const mountedShort = [...tbodyShort.childNodes].filter(
+        (tr) => tr.dataset?.index !== undefined,
+      );
+      assert.ok(
+        mountedShort.length > 0,
+        "short byte-capped upward scroll never blanks viewport (C7)",
+      );
+      assert.ok(
+        shortPageReqs <= 32,
+        `short byte-capped upward scroll stays within MAX_SEGMENT_FETCH_PAGES (${shortPageReqs} <= 32) (D4.2)`,
+      );
+      shortView.handle.dispose();
+      shortView.container.remove();
+      sdk.fetchPluginData = shortFetch;
+
+      // B5: An empty non-budget page with a stray next_after cursor breaks loadRows cleanly.
+      let emptyLoopCalls = 0;
+      sdk.fetchPluginData = async (name, route, params, options) => {
+        if (name === "table" && params?.path === "edge-b5.csv" && route === "schema") {
+          return {
+            table: "rows",
+            generation: "B5",
+            default_columns: ["n"],
+            fields: [{ name: "n", title: "n", type: "integer", sortable: true, filterable: true }],
+          };
+        }
+        if (name === "table" && params?.path === "edge-b5.csv" && route === "rows") {
+          emptyLoopCalls += 1;
+          return {
+            generation: "B5",
+            columns: ["n"],
+            rows: emptyLoopCalls === 1 ? [{ key: "@1", cells: { n: 1 } }] : [],
+            next_after: "stuck-cursor",
+            complete: false,
+            reason: null,
+            truncated: false,
+            count: 50,
+            count_complete: true,
+            examined: null,
+          };
+        }
+        return baseCustomFetch(name, route, params, options);
+      };
+      const b5View = mount("edge-b5.csv");
+      b5View.scroller.clientHeight = 352;
+      await ready(b5View);
+      assert.equal(
+        emptyLoopCalls,
+        2,
+        "loadRows breaks immediately on empty non-budget next_after (B5)",
+      );
+      b5View.handle.dispose();
+      b5View.container.remove();
+    } finally {
+      sdk.fetchPluginData = baseCustomFetch;
+    }
   } finally {
     sdk.fetchPluginData = originalFetch;
     if (originalWatch) {

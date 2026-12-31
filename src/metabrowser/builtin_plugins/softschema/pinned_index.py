@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import logging
 import threading
 import time
@@ -32,6 +31,7 @@ from .indexer import (
     INDEX_WAIT_SECONDS,
     CollectionPhase,
     CollectionVersion,
+    _compute_generation,
     _snapshot_indices,
 )
 from .pinned_reader import pinned_table, scan_pinned_collection
@@ -350,23 +350,27 @@ async def offers_pinned(folder: DirectoryRef) -> bool:
     return await _scope(folder) is not None
 
 
-async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
-    key = (_folder.source_identity, root.identity)
-    tracker = (_state.progress.get(key) if _state is not None else None) or _PinnedProgress()
+async def _scan(
+    _folder: DirectoryRef,
+    root: DirectoryRef,
+    *,
+    tracker: _PinnedProgress | None = None,
+) -> CollectionVersion:
+    progress = tracker if tracker is not None else _PinnedProgress()
     async with root.detached() as scan_root:
         try:
             snapshot = await scan_pinned_collection(
                 scan_root,
-                on_check=tracker.on_check,
-                on_listed=tracker.on_listed,
-                on_record=tracker.on_record,
+                on_check=progress.on_check,
+                on_listed=progress.on_listed,
+                on_record=progress.on_record,
             )
         except SourceChangedError:
             raise
         except Exception:
             scan_root.require_active()
             logging.getLogger(__name__).exception("Pinned collection scan failed")
-            checked, processed, total, _ = tracker.snapshot()
+            checked, processed, total, _ = progress.snapshot()
             return CollectionVersion(
                 indexing=False,
                 failed=True,
@@ -376,12 +380,10 @@ async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
                 files_total=total,
                 phase="failed",
             )
-        generation = await asyncio.to_thread(
-            lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
-        )
+        generation = await asyncio.to_thread(_compute_generation, snapshot)
         folders, by_path = _snapshot_indices(snapshot)
         scan_root.require_active()
-        checked, processed, total, _ = tracker.snapshot()
+        checked, processed, total, _ = progress.snapshot()
         return CollectionVersion(
             snapshot,
             generation,
@@ -446,7 +448,7 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
                 state.progress.pop(old, None)
             tracker = _PinnedProgress()
             state.progress[key] = tracker
-            task = asyncio.create_task(_scan(folder, root))
+            task = asyncio.create_task(_scan(folder, root, tracker=tracker))
             state.task_scopes[task] = current_cache_use_scope()
             task.add_done_callback(lambda done, s=state: _consume_scan_failure(s, done))
             state.scans[key] = task

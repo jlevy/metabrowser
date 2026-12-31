@@ -335,12 +335,12 @@ from `cache/local_sqlite.py`: `.maintenance.lock/owner.json` created by atomic
   re-checks an optional `should_vacuum` predicate (for example
   `POST_BACKFILL_VACUUM_MIN_ROWS` with `CATALOG_VACUUM_OP_KEY` /
   `ISSUE_CATALOG_VACUUM_OP_KEY` in `pull_catalog.py` and `issue_catalog.py`, and
-  `SOFTSCHEMA_VACUUM_MIN_ROWS`, `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, and
-  `meta.vacuumed_gen` in `softschema/indexer.py`, paired with
-  `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES` for `passive_checkpoint`), temporarily
-  raises `SQLITE_LIMIT_ATTACHED` to `1` strictly for `VACUUM`, records completion via
-  `on_vacuumed`, and finishes with a best-effort `PRAGMA wal_checkpoint(TRUNCATE)`.
-  `export_snapshot(...)` produces a self-contained single-file export via `VACUUM INTO`.
+  `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS` and `meta.vacuumed_gen` in
+  `softschema/indexer.py`, paired with `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES` for
+  `passive_checkpoint`), temporarily raises `SQLITE_LIMIT_ATTACHED` to `1` strictly for
+  `VACUUM`, records completion via `on_vacuumed`, and finishes with a best-effort
+  `PRAGMA wal_checkpoint(TRUNCATE)`. `export_snapshot(...)` produces a self-contained
+  single-file export via `VACUUM INTO`.
 
 ### 6. Large-Payload Separation
 
@@ -423,7 +423,7 @@ and Phase 4 of
 | Normalized relational tables (bounded per-cell payloads) | Built (`_CATALOG_VALUE_MAX_BYTES` and `ProviderBlobStore`) | Built (`_FORMAT` normalized tables `meta`, `files`, `schemas`, `records`, `problems`; per-cell cap `SOFTSCHEMA_CELL_MAX_BYTES`; Markdown bodies above `SOFTSCHEMA_BODY_INLINE_MAX_BYTES` externalized via `body_external = 1` and read on demand by `_read_external_markdown_body` in `softschema/source.py`) |
 | `PRAGMA user_version`, 100-byte header, and exact `sqlite_schema` admission (zero triggers) | Built (`_inspect_catalog_header`, `_admit_catalog_write`, `_EXPECTED_SCHEMAS`) | Built (`SOFTSCHEMA_CACHE_SCHEMA_VERSION`, `_inspect_softschema_header`, `_admit_softschema_write`, `_verify_softschema_schema`, `_EXPECTED_SCHEMA`, `_SQLITE_INTERNAL_SCHEMA`) |
 | Atomic corruption recovery via `replace_database` under `DirLock` | Built (`_replacing_damage`) | Built (`CollectionIndex._save` + `_is_recoverable_cache_error` calling `LOCAL_SQLITE_POOL.replace_database` under `DirLock`, with clean RAM fallback on non-local/unwritable storage) |
-| `passive_checkpoint` and bounded `VACUUM` hygiene | Built (`vacuum_catalog_after_backfill`, `POST_BACKFILL_VACUUM_MIN_ROWS`) | Built (`CollectionIndex._maybe_maintain_database` with `SOFTSCHEMA_VACUUM_MIN_ROWS`, `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, `meta.vacuumed_gen`, and `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES`) |
+| `passive_checkpoint` and bounded `VACUUM` hygiene | Built (`vacuum_catalog_after_backfill`, `POST_BACKFILL_VACUUM_MIN_ROWS`) | Built (`CollectionIndex._maybe_maintain_database` with `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, `meta.vacuumed_gen`, and `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES`) |
 
 ## Network Filesystems (NFS, SMB, 9p, and FUSE)
 

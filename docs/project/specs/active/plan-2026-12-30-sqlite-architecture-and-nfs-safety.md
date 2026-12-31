@@ -5,7 +5,7 @@
 **Author:** Joshua Levy (github.com/jlevy) with Antigravity
 
 **Status:** Implemented across Phases 0–2 (Phase 0 merged in #1353; Phases 1–2 stacked
-in #1355 and Layer 2)
+in #1355 and #1363)
 
 ## Overview
 

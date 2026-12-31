@@ -51,7 +51,12 @@ from metabrowser.plugin_api import (
 )
 
 from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
-from .offer import POINTER_BYTES, collection_scope, offers_collection
+from .offer import (
+    POINTER_BYTES,
+    collection_scope,
+    is_valid_external_markdown_path,
+    offers_collection,
+)
 from .schema_meta import ResolvedFieldMeta, resolve_top_level_fields, schema_root_metadata
 
 if TYPE_CHECKING:
@@ -135,23 +140,42 @@ def _read_external_markdown_body(
     rel_path: str,
     max_body_bytes: int,
 ) -> str | None:
-    """Read an externalized Markdown record body safely from its authoritative file on disk."""
-    if not rel_path or "\x00" in rel_path or rel_path.startswith("/"):
+    """Read an externalized Markdown record body safely from its authoritative file on disk.
+
+    Walks every directory segment via ``dir_fd`` with ``O_DIRECTORY | O_NOFOLLOW`` and opens
+    the final ``.md`` leaf with ``O_NOFOLLOW | O_NONBLOCK`` so neither intermediate directory
+    symlinks nor leaf symlinks can escape ``collection_root`` or ``served_root``.
+    """
+    if not is_valid_external_markdown_path(rel_path):
         return None
+    parts = rel_path.split("/")
     try:
-        target = Path(os.path.normpath(collection_root / rel_path))
-        if (
-            not target.is_relative_to(collection_root)
-            or not target.is_relative_to(served_root)
-            or target.resolve(strict=True) != target
-        ):
+        resolved_root = collection_root.resolve(strict=True)
+        resolved_served = served_root.resolve(strict=True)
+        if not resolved_root.is_relative_to(resolved_served):
             return None
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        fd = os.open(target, flags)
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+        step_dir_flags = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+        leaf_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        cur_fd = os.open(resolved_root, dir_flags)
+        leaf_fd = -1
+        try:
+            for segment in parts[:-1]:
+                next_fd = os.open(segment, step_dir_flags, dir_fd=cur_fd)
+                os.close(cur_fd)
+                cur_fd = next_fd
+            leaf_fd = os.open(parts[-1], leaf_flags, dir_fd=cur_fd)
+        finally:
+            os.close(cur_fd)
     except (OSError, ValueError):
         return None
     try:
-        with os.fdopen(fd, "rb") as stream:
+        with os.fdopen(leaf_fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode):
                 return None
@@ -2029,7 +2053,7 @@ class CollectionSource:
             elif selected.path in self.version.external_body_paths and self.body_reader is not None:
                 loaded_body = self.body_reader(selected.path, _BODY_MARKDOWN_MAX_BYTES)
                 if loaded_body and loaded_body.strip():
-                    body_markdown = cut_utf8(loaded_body, _BODY_MARKDOWN_MAX_BYTES)
+                    body_markdown = loaded_body
         key_field = model.schema().key[0] if model.schema().key else None
         return TableRecord(
             key,

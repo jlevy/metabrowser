@@ -1249,31 +1249,45 @@ function compactAnchors(sorted, maxAnchors, protectStart, protectEnd) {
     return sorted;
   }
   const hasProtect = protectStart !== undefined && protectEnd !== undefined;
-  /** @param {CursorAnchor} item @param {number} pos @param {number} len */
-  const isPinned = (item, pos, len) =>
-    pos === 0 ||
-    pos === len - 1 ||
-    (hasProtect && item.index >= protectStart && item.index <= protectEnd);
-  let current = sorted;
-  while (current.length > cap) {
-    /** @type {CursorAnchor[]} */
-    const next = [];
-    let unpinnedSeen = 0;
-    let droppedAny = false;
-    for (let pos = 0; pos < current.length; pos++) {
-      const item = current[pos];
-      if (isPinned(item, pos, current.length)) {
-        next.push(item);
-      } else {
-        if (unpinnedSeen % 2 === 0) {
-          next.push(item);
-        } else {
-          droppedAny = true;
-        }
-        unpinnedSeen += 1;
+  /** @type {Set<number>} */
+  const pinnedIndices = new Set();
+  if (hasProtect) {
+    // Cap pinned anchors inside `[protectStart, protectEnd]` so short byte-capped pages
+    // (5–20 rows/page) cannot consume the whole anchor budget inside the retained window
+    // and starve historical anchors while still pinning boundaries and back-trim anchors.
+    const span = Math.max(1, protectEnd - protectStart);
+    const minSpacing = Math.max(1, Math.floor(span / 16));
+    let lastPinned = -Infinity;
+    let lastInProtect = -1;
+    for (let pos = 1; pos < sorted.length - 1; pos++) {
+      const idx = sorted[pos].index;
+      if (idx < protectStart || idx > protectEnd) {
+        continue;
+      }
+      lastInProtect = idx;
+      if (idx - lastPinned >= minSpacing) {
+        pinnedIndices.add(idx);
+        lastPinned = idx;
       }
     }
-    if (!droppedAny) {
+    if (lastInProtect >= 0) {
+      pinnedIndices.add(lastInProtect);
+    }
+  }
+  /** @param {CursorAnchor} item @param {number} pos @param {number} len */
+  const isPinned = (item, pos, len) =>
+    pos === 0 || pos === len - 1 || pinnedIndices.has(item.index);
+  let current = sorted;
+  const totalSpan = Math.max(1, sorted[sorted.length - 1].index - sorted[0].index);
+  let minUnpinnedGap = totalSpan / Math.max(1, cap - 1);
+  while (current.length > cap) {
+    let unpinnedTotal = 0;
+    for (let pos = 0; pos < current.length; pos++) {
+      if (!isPinned(current[pos], pos, current.length)) {
+        unpinnedTotal += 1;
+      }
+    }
+    if (unpinnedTotal === 0) {
       const keep = [current[0]];
       const interiorSlots = cap - 2;
       for (let slot = 1; slot <= interiorSlots; slot++) {
@@ -1285,7 +1299,48 @@ function compactAnchors(sorted, maxAnchors, protectStart, protectEnd) {
       keep.push(current[current.length - 1]);
       return keep;
     }
-    current = next;
+    if (unpinnedTotal === 1) {
+      // Drop the lone unpinned anchor rather than falling through and dropping pinned ones.
+      current = current.filter((item, pos) => isPinned(item, pos, current.length));
+      break;
+    }
+    // Thin the densest unpinned anchors first (spacing below the uniform target gap) so
+    // narrow byte-capped pages do not starve older historical anchors via repeated halving.
+    /** @type {CursorAnchor[]} */
+    const next = [current[0]];
+    let droppedAny = false;
+    for (let pos = 1; pos < current.length - 1; pos++) {
+      const item = current[pos];
+      if (isPinned(item, pos, current.length)) {
+        next.push(item);
+      } else if (item.index - next[next.length - 1].index < minUnpinnedGap) {
+        droppedAny = true;
+      } else {
+        next.push(item);
+      }
+    }
+    next.push(current[current.length - 1]);
+    if (droppedAny) {
+      current = next;
+      minUnpinnedGap *= 1.5;
+      continue;
+    }
+    // Every unpinned anchor already exceeds `minUnpinnedGap`: thin alternating unpinned slots.
+    /** @type {CursorAnchor[]} */
+    const halved = [];
+    let unpinnedSeen = 0;
+    for (let pos = 0; pos < current.length; pos++) {
+      const item = current[pos];
+      if (isPinned(item, pos, current.length)) {
+        halved.push(item);
+      } else {
+        if (unpinnedSeen % 2 === 0) {
+          halved.push(item);
+        }
+        unpinnedSeen += 1;
+      }
+    }
+    current = halved;
   }
   return current;
 }
@@ -1541,9 +1596,19 @@ export function mergeEarlierWindow(held, fetched, options = {}) {
   } else if (fetchedStart > oldStart && fetchedStart <= oldEnd) {
     const prefix = fetchedStart - oldStart;
     combinedBase = oldStart;
-    combinedRows = [...held.rows.slice(0, prefix), ...fetched.rows];
-    combinedNextAfter = fetched.next_after;
-    combinedComplete = fetched.complete;
+    if (fetchedEnd < oldEnd) {
+      combinedRows = [
+        ...held.rows.slice(0, prefix),
+        ...fetched.rows,
+        ...held.rows.slice(fetchedEnd - oldStart),
+      ];
+      combinedNextAfter = held.next_after;
+      combinedComplete = held.complete;
+    } else {
+      combinedRows = [...held.rows.slice(0, prefix), ...fetched.rows];
+      combinedNextAfter = fetched.next_after;
+      combinedComplete = fetched.complete;
+    }
     prefer = "front";
   } else {
     combinedBase = fetchedStart;
@@ -1622,24 +1687,28 @@ export function resolveScrollWindow(input) {
   const rebasePx = Math.max(rowHeight, input.rebasePx ?? SEGMENT_REBASE_PX);
   const segmentCapacity = Math.max(1, Math.floor(rebasePx / rowHeight));
   const segmentRows = Math.min(total, segmentCapacity);
-  const prevSegmentStart = clampNumber(
-    Math.floor(input.segmentStart ?? 0),
-    0,
-    Math.max(0, total - segmentRows),
-  );
+  const rawPrevStart = Math.max(0, Math.floor(input.segmentStart ?? 0));
+  const maxSegmentStart = Math.max(0, total - segmentRows);
+  const prevSegmentStart = clampNumber(rawPrevStart, 0, maxSegmentStart);
   const viewport = Math.max(0, Number.isFinite(input.viewport) ? input.viewport : 0);
   const rawScrollTop = Math.max(0, Number.isFinite(input.scrollTop) ? input.scrollTop : 0);
+  const logicalScrollPx = rawPrevStart * rowHeight + rawScrollTop;
 
   let segmentStart = prevSegmentStart;
   let scrollTop = rawScrollTop;
-  let rebased = false;
+  let rebased = prevSegmentStart !== rawPrevStart;
 
   if (total <= segmentCapacity) {
     segmentStart = 0;
-    rebased = prevSegmentStart !== 0;
+    rebased = rawPrevStart !== 0;
+    if (rebased) {
+      const maxScrollTop = Math.max(0, segmentRows * rowHeight - viewport);
+      scrollTop = clampNumber(logicalScrollPx, 0, maxScrollTop);
+    }
   } else {
     const segmentHeight = segmentRows * rowHeight;
-    const boundedTop = clampNumber(rawScrollTop, 0, Math.max(0, segmentHeight - viewport));
+    const baseTop = rebased ? logicalScrollPx - prevSegmentStart * rowHeight : rawScrollTop;
+    const boundedTop = clampNumber(baseTop, 0, Math.max(0, segmentHeight - viewport));
     const step = Math.floor(boundedTop / rowHeight);
     const logicalTop = clampNumber(
       prevSegmentStart + step,
@@ -1662,7 +1731,7 @@ export function resolveScrollWindow(input) {
       if (targetStart !== prevSegmentStart) {
         segmentStart = targetStart;
         scrollTop = (logicalTop - segmentStart) * rowHeight + pixelOffset;
-        rebased = true;
+        rebased = segmentStart !== rawPrevStart;
       } else {
         scrollTop = boundedTop;
       }
@@ -1729,13 +1798,10 @@ export function rebaseSegmentToRow(input) {
   const rebasePx = Math.max(rowHeight, input.rebasePx ?? SEGMENT_REBASE_PX);
   const segmentCapacity = Math.max(1, Math.floor(rebasePx / rowHeight));
   const segmentRows = Math.min(total, segmentCapacity);
-  const prevStart = clampNumber(
-    Math.floor(input.segmentStart),
-    0,
-    Math.max(0, total - segmentRows),
-  );
+  const rawPrevStart = Math.max(0, Math.floor(input.segmentStart));
+  const prevStart = clampNumber(rawPrevStart, 0, Math.max(0, total - segmentRows));
   if (total === 0) {
-    return { segmentStart: 0, segmentEnd: 0, rowTopPx: 0, rebased: prevStart !== 0 };
+    return { segmentStart: 0, segmentEnd: 0, rowTopPx: 0, rebased: rawPrevStart !== 0 };
   }
   const target = clampNumber(Math.floor(input.row), 0, total - 1);
   if (total <= segmentCapacity) {
@@ -1743,7 +1809,7 @@ export function rebaseSegmentToRow(input) {
       segmentStart: 0,
       segmentEnd: total,
       rowTopPx: target * rowHeight,
-      rebased: prevStart !== 0,
+      rebased: rawPrevStart !== 0,
     };
   }
   let segmentStart = prevStart;
@@ -1759,7 +1825,7 @@ export function rebaseSegmentToRow(input) {
     segmentStart,
     segmentEnd: segmentStart + segmentRows,
     rowTopPx: (target - segmentStart) * rowHeight,
-    rebased: segmentStart !== prevStart,
+    rebased: segmentStart !== rawPrevStart,
   };
 }
 

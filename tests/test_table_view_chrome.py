@@ -66,8 +66,9 @@ VIEW = (
     Path(__file__).resolve().parent.parent / "src/metabrowser/builtin_plugins/table/table-view.js"
 )
 # A server start, one Chrome, table opens, a reload, and SoftSchema collection checks:
-# a cold Chrome start in CI has taken 28.2 s (the Overview alignment test, 2026-11-14),
-# and the server's own start is bounded at 30 s inside the session.
+# measured 38.2 s warm local (2026-12-31, macOS arm64) for the expanded table + SoftSchema
+# session; adding a cold Chrome start in CI (28.2 s, Overview alignment test, 2026-11-14)
+# and the server's 30 s startup bound reaches ~96 s under load, so 120 s keeps headroom.
 SESSION_TIMEOUT_S = 120
 LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)

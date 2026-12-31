@@ -25,6 +25,7 @@ from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 from metabrowser.home import PrivateStorageError, ensure_private_directory
 from metabrowser.plugin_loader.static_assets import build_plugin_routes
 from metabrowser.storage_lease import cache_use_scope
+from tests.loop_gate import held_until
 
 
 def _write_schema(
@@ -198,7 +199,8 @@ def test_large_collection_persists_past_former_16mib_single_cell_cap(tmp_path: P
         assert "snapshot" not in tables
         assert {"meta", "files", "schemas", "records", "problems"} <= tables
         assert conn.execute("SELECT COUNT(*) FROM records").fetchone() == (5_000,)
-        assert conn.execute("SELECT vacuumed_gen FROM meta WHERE id = 1").fetchone() == (gen,)
+        # Initial bulk build flushes WAL via passive_checkpoint rather than an unnecessary VACUUM.
+        assert conn.execute("SELECT vacuumed_gen FROM meta WHERE id = 1").fetchone() == (None,)
         # No SQL triggers exist anywhere in the schema.
         assert conn.execute(
             "SELECT COUNT(*) FROM main.sqlite_schema WHERE type = 'trigger'"
@@ -665,9 +667,8 @@ def test_private_storage_violation_never_calls_replace_database(
 def test_vacuum_and_passive_checkpoint_hygiene_and_stat1_tolerance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Bulk builds and deletion churn trigger bounded VACUUM once; routine saves skip VACUUM."""
+    """Initial bulk builds checkpoint without VACUUM; deletion churn triggers bounded VACUUM once."""
     _, db_path = _private_db(tmp_path, "hygiene.sqlite")
-    monkeypatch.setattr(indexer, "SOFTSCHEMA_VACUUM_MIN_ROWS", 10)
     monkeypatch.setattr(indexer, "SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS", 5)
     monkeypatch.setattr(indexer, "SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES", 4)
 
@@ -694,25 +695,25 @@ def test_vacuum_and_passive_checkpoint_hygiene_and_stat1_tolerance(
     scan4 = _make_synthetic_scan(4, payload_chars=64)
 
     with cache_use_scope():
-        # 1. Initial bulk build (>= 10 rows) -> runs VACUUM once and records `vacuumed_gen`.
+        # 1. Initial bulk build (0 freelist pages) -> runs passive_checkpoint, skips VACUUM.
         indexer.CollectionIndex._save(db_path, scan12, "gen-bulk")
-        assert len(vacuum_calls) == 1
-        assert checkpoint_calls == []
+        assert vacuum_calls == []
+        assert len(checkpoint_calls) == 1
 
         # 2. Routine 1-row save -> skips VACUUM and skips checkpoint.
         indexer.CollectionIndex._save(db_path, scan13, "gen-plus1")
-        assert len(vacuum_calls) == 1
-        assert checkpoint_calls == []
+        assert vacuum_calls == []
+        assert len(checkpoint_calls) == 1
 
         # 3. Medium write (4+ rows added, below delete-vacuum threshold) -> passive_checkpoint runs!
         scan17 = _make_synthetic_scan(17, payload_chars=64)
         indexer.CollectionIndex._save(db_path, scan17, "gen-plus4")
-        assert len(vacuum_calls) == 1
-        assert len(checkpoint_calls) == 1
+        assert vacuum_calls == []
+        assert len(checkpoint_calls) == 2
 
         # 4. Significant deletion churn (13 rows deleted >= 5) -> runs VACUUM once!
         indexer.CollectionIndex._save(db_path, scan4, "gen-shrink")
-        assert len(vacuum_calls) == 2
+        assert len(vacuum_calls) == 1
 
     # 5. Simulate `PRAGMA optimize` creating `sqlite_stat1`; reload & save MUST accept it!
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
@@ -794,9 +795,11 @@ def test_schema_deletion_problems_roundtrip_and_oversized_cell_guard(
         indexer.CollectionIndex._save(db_path, with_huge, "gen-huge")
         loaded = indexer.CollectionIndex._load(db_path)
         assert loaded is not None
-        # The 3 normal records persist; the >256 KiB cell is skipped and `complete` becomes False.
+        # The 3 normal records persist; the >256 KiB cell is skipped, `complete` becomes False,
+        # and the partial snapshot gets a distinct persisted generation.
         assert len(loaded.snapshot.records) == 3
         assert loaded.snapshot.complete is False
+        assert loaded.generation != "gen-huge"
         assert loaded.snapshot.problems == ({"path": "broken.yaml", "code": "file_unreadable"},)
 
 
@@ -955,7 +958,7 @@ def test_pinned_scan_progress_and_closed_scope_teardown_hardening(
             try:
                 started = await client.get(url, params={"path": ""})
                 assert started.status_code == 200
-                assert await asyncio.to_thread(in_read.wait, 10)
+                await held_until(in_read, 10)
                 prog = (await client.get(url, params={"path": ""})).json()
                 assert prog["state"] == "indexing"
                 assert prog["phase"] == "indexing"
@@ -1041,7 +1044,9 @@ def test_pinned_teardown_suppresses_closed_loop_and_prevents_unawaited_coroutine
             # 3. `open_pinned` does NOT retry or respawn a task when its scope has closed!
             scan_starts = 0
 
-            async def cancelling_scan(_f: Any, _r: Any) -> indexer.CollectionVersion:
+            async def cancelling_scan(
+                _f: Any, _r: Any, **_kwargs: Any
+            ) -> indexer.CollectionVersion:
                 nonlocal scan_starts
                 scan_starts += 1
                 await asyncio.sleep(0)
@@ -1063,3 +1068,556 @@ def test_pinned_teardown_suppresses_closed_loop_and_prevents_unawaited_coroutine
             await subject.aclose()
 
     asyncio.run(check_wait_and_scope())
+
+
+# ── 9. Round-1 review regressions (warm repair, resilience, security, perf) ──
+
+
+def test_warm_reload_schema_edit_preserves_scalar_conform_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warm SQLite reload followed by schema edit runs `_conform_text` identically to cold scan."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Ticket", {"code": {"type": "integer"}})
+    (col / "tickets").mkdir(parents=True)
+    (col / "tickets" / "t1.md").write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.cache:Ticket/v1\n"
+        "  schema: ../_schemas/Ticket.schema.json\n"
+        "  envelope: ticket\n"
+        "ticket:\n"
+        "  id: t1\n"
+        "  code: 1234\n"
+        "---\nBody prose.\n",
+        encoding="utf-8",
+    )
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        v1 = indexer.index_for(col, col).request(wait=10.0)
+        assert v1.records_by_path["tickets/t1.md"].state == "valid"
+
+    # Restart from SQLite cache, then edit schema so `code` changes from integer -> string.
+    indexer._reset()
+    _write_schema(col / "_schemas", "Ticket", {"code": {"type": "string"}})
+    with cache_use_scope():
+        v_warm = indexer.index_for(col, col).request(wait=10.0)
+        warm_rec = v_warm.records_by_path["tickets/t1.md"]
+
+    # Compare against a fresh cold scan with no cache.
+    indexer._reset()
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache-cold"))
+    with cache_use_scope():
+        v_cold = indexer.index_for(col, col).request(wait=10.0)
+        cold_rec = v_cold.records_by_path["tickets/t1.md"]
+
+    assert cold_rec.state == "repaired"
+    assert warm_rec.state == cold_rec.state
+    assert warm_rec.errors == cold_rec.errors == ()
+    assert warm_rec.repairs == cold_rec.repairs
+    assert warm_rec.values == cold_rec.values
+
+
+def test_refresh_falls_back_to_ram_on_persistent_value_error_and_maintenance_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persistent post-replace ValueError in `_save()` and maintenance ValueError stay ready."""
+    from metabrowser.cache.local_sqlite import NotSqliteDatabaseError
+
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Item", {"name": {"type": "string"}})
+    _write_record(col, "items", "Item", "i1", {"name": "One"})
+
+    server._set_root_dir(col)
+
+    # 1. Persistent NotSqliteDatabaseError across both write_transaction attempts degrades to RAM.
+    def always_not_sqlite(*_args: Any, **_kwargs: Any) -> Any:
+        raise NotSqliteDatabaseError("external overwrite during retry")
+
+    monkeypatch.setattr(LOCAL_SQLITE_POOL, "write_transaction", always_not_sqlite)
+    with cache_use_scope():
+        v1 = indexer.index_for(col, col).request(wait=10.0)
+        assert v1.failed is False
+        assert v1.phase == "ready"
+        assert v1.cache_available is False
+        assert v1.snapshot is not None and len(v1.snapshot.records) == 1
+
+    # 2. NotSqliteDatabaseError during post-commit passive_checkpoint is suppressed cleanly.
+    indexer._reset()
+    monkeypatch.undo()
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache2"))
+    monkeypatch.setattr(indexer, "SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES", 1)
+
+    def broken_checkpoint(*_args: Any, **_kwargs: Any) -> Any:
+        raise NotSqliteDatabaseError("clobbered before checkpoint")
+
+    monkeypatch.setattr(LOCAL_SQLITE_POOL, "passive_checkpoint", broken_checkpoint)
+    with cache_use_scope():
+        v2 = indexer.index_for(col, col).request(wait=10.0)
+        assert v2.failed is False
+        assert v2.phase == "ready"
+        assert v2.cache_available is True
+        assert v2.snapshot is not None and len(v2.snapshot.records) == 1
+
+
+def test_warm_idle_noop_skips_save_and_single_edit_encodes_only_dirty_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Idle warm polls run zero `_save()` calls; 1-file edit encodes only the changed record."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(indexer, "_REFRESH_SECONDS", 0.0)
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Item", {"name": {"type": "string"}})
+    for i in range(12):
+        _write_record(col, "items", "Item", f"i{i:02d}", {"name": f"Item {i}"})
+
+    save_calls = 0
+    orig_save = indexer.CollectionIndex._save
+
+    def spy_save(*args: Any, **kwargs: Any) -> indexer._SaveStats:
+        nonlocal save_calls
+        save_calls += 1
+        return orig_save(*args, **kwargs)
+
+    encoded_paths: list[str] = []
+    orig_encode = indexer._encode_record
+
+    def spy_encode(
+        rec: collection.CollectionRecord, *, is_external: bool
+    ) -> indexer._EncodedRecord:
+        encoded_paths.append(rec.path)
+        return orig_encode(rec, is_external=is_external)
+
+    monkeypatch.setattr(indexer.CollectionIndex, "_save", staticmethod(spy_save))
+    monkeypatch.setattr(indexer, "_encode_record", spy_encode)
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        v1 = idx.request(wait=10.0)
+        assert v1.cache_available is True
+        assert save_calls == 1
+        # Cold build encodes each of the 12 records ONCE (not twice across gen + save).
+        assert len(encoded_paths) == 12
+
+        # Three consecutive idle polls with no disk changes run ZERO saves and ZERO encodes.
+        encoded_paths.clear()
+        for _ in range(3):
+            v_idle = idx.request(wait=10.0)
+            assert v_idle.generation == v1.generation
+        assert save_calls == 1
+        assert encoded_paths == []
+
+        # Editing ONE record runs 1 save and encodes ONLY that 1 changed record!
+        _write_record(col, "items", "Item", "i05", {"name": "Item 5 Edited"})
+        v2 = idx.request(wait=10.0)
+        assert v2.generation != v1.generation
+        assert save_calls == 2
+        assert encoded_paths == ["items/i05.json"]
+
+
+def test_stop_racing_refresh_neither_leaks_pool_connection_nor_publishes_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calling `stop()` while `_refresh()` is about to save leaks no connection and stays stopped."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Item", {"name": {"type": "string"}})
+    _write_record(col, "items", "Item", "i1", {"name": "One"})
+
+    before_save = threading.Event()
+    release_save = threading.Event()
+    orig_compute = indexer._compute_generation_and_encoded
+
+    def gated_compute(*args: Any, **kwargs: Any) -> Any:
+        result = orig_compute(*args, **kwargs)
+        before_save.set()
+        assert release_save.wait(10), "test did not release gated compute"
+        return result
+
+    monkeypatch.setattr(indexer, "_compute_generation_and_encoded", gated_compute)
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        db_path = idx._database("default")
+        assert db_path is not None
+        idx.request(wait=None)
+        try:
+            assert before_save.wait(10), "refresh did not reach pre-save gate"
+            idx.stop()
+        finally:
+            release_save.set()
+        # Wait for the worker thread to finish exiting its gated call.
+        indexer.COLLECTION_WORKER.submit(lambda: None).result(timeout=10)
+        home, relative = indexer._database_location(db_path)
+        slot = LOCAL_SQLITE_POOL._lookup_slot(home, relative)
+        assert slot is None or not slot.has_pooled_connection()
+        assert idx._database_path is None
+        assert idx._view.snapshot is None
+        assert idx._view.generation == "indexing"
+
+
+def test_meta_complete_flip_refreshes_unbound_errors_and_oversized_schema_updates_digest(
+    tmp_path: Path,
+) -> None:
+    """Flipping `meta.complete` updates unbound errors; oversized schema digest updates bound records."""
+    _, db_path = _private_db(tmp_path, "diff-edge.sqlite")
+    meta = SchemaMetadata.model_validate({"contract": "test.edge:Item/v1"})
+    unbound_incomplete = collection.CollectionRecord(
+        path="items/u1.json",
+        profile=SchemaProfile.pure_yaml,
+        state="unbound",
+        metadata=meta,
+        values={"id": "u1"},
+        host={},
+        body="",
+        schema=None,
+        errors=({"kind": "schema_discovery_incomplete"},),
+        repairs=(),
+        envelope=None,
+        execution="not_run",
+    )
+    unbound_complete = collection.CollectionRecord(
+        path="items/u1.json",
+        profile=SchemaProfile.pure_yaml,
+        state="unbound",
+        metadata=meta,
+        values={"id": "u1"},
+        host={},
+        body="",
+        schema=None,
+        errors=({"kind": "schema_unbound"},),
+        repairs=(),
+        envelope=None,
+        execution="not_run",
+    )
+    scope = ("local-v3:/edge:default", False, None, 50_000, 1024 * 1024, 64 * 1024 * 1024)
+    scan_inc = collection.CollectionScan(
+        records=(unbound_incomplete,),
+        schemas=(),
+        problems=(),
+        complete=False,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=scope,
+        _files={"items/u1.json": collection._ScannedFile("1:1:10:1:1", record=unbound_incomplete)},
+        _known_stamps={"items/u1.json": "1:1:10:1:1"},
+        _bound_records=(unbound_incomplete,),
+    )
+    scan_done = collection.CollectionScan(
+        records=(unbound_complete,),
+        schemas=(),
+        problems=(),
+        complete=True,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=scope,
+        _files={"items/u1.json": collection._ScannedFile("1:1:10:1:1", record=unbound_complete)},
+        _known_stamps={"items/u1.json": "1:1:10:1:1"},
+        _bound_records=(unbound_complete,),
+    )
+
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_path, scan_inc, "gen-inc")
+        indexer.CollectionIndex._save(db_path, scan_done, "gen-done")
+        loaded = indexer.CollectionIndex._load(db_path)
+        assert loaded is not None
+        assert loaded.snapshot.complete is True
+        assert loaded.snapshot.records[0].errors == ({"kind": "schema_unbound"},)
+
+    # Oversized >256 KiB schema edit updates bound record errors_json via schema_digests.
+    _, db_big = _private_db(tmp_path, "big-schema.sqlite")
+    huge_desc = "x" * (indexer.SOFTSCHEMA_CELL_MAX_BYTES + 2048)
+    s_v1 = collection.CollectionSchema(
+        "_schemas/Big.schema.json",
+        "digest-v1",
+        "test.edge:Big/v1",
+        {"type": "object", "description": huge_desc, "required": ["id", "foo"]},
+    )
+    s_v2 = collection.CollectionSchema(
+        "_schemas/Big.schema.json",
+        "digest-v2",
+        "test.edge:Big/v1",
+        {"type": "object", "description": huge_desc, "required": ["id", "bar"]},
+    )
+    big_meta = SchemaMetadata.model_validate(
+        {"contract": "test.edge:Big/v1", "schema": "../_schemas/Big.schema.json"}
+    )
+    rec_v1 = collection.CollectionRecord(
+        path="items/b1.json",
+        profile=SchemaProfile.pure_yaml,
+        state="invalid",
+        metadata=big_meta,
+        values={"id": "b1"},
+        host={},
+        body="",
+        schema="_schemas/Big.schema.json",
+        errors=({"message": "required property 'foo' is missing"},),
+        repairs=(),
+        envelope=None,
+        execution="completed",
+    )
+    rec_v2 = collection.CollectionRecord(
+        path="items/b1.json",
+        profile=SchemaProfile.pure_yaml,
+        state="invalid",
+        metadata=big_meta,
+        values={"id": "b1"},
+        host={},
+        body="",
+        schema="_schemas/Big.schema.json",
+        errors=({"message": "required property 'bar' is missing"},),
+        repairs=(),
+        envelope=None,
+        execution="completed",
+    )
+    scan_big_v1 = collection.CollectionScan(
+        records=(rec_v1,),
+        schemas=(s_v1,),
+        problems=(),
+        complete=True,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=scope,
+        _files={
+            "_schemas/Big.schema.json": collection._ScannedFile("1:1:300000:1:1", schema=s_v1),
+            "items/b1.json": collection._ScannedFile("1:2:20:1:1", record=rec_v1),
+        },
+        _known_stamps={"_schemas/Big.schema.json": "1:1:300000:1:1", "items/b1.json": "1:2:20:1:1"},
+        _bound_records=(rec_v1,),
+    )
+    scan_big_v2 = collection.CollectionScan(
+        records=(rec_v2,),
+        schemas=(s_v2,),
+        problems=(),
+        complete=True,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=scope,
+        _files={
+            "_schemas/Big.schema.json": collection._ScannedFile("1:1:300000:2:2", schema=s_v2),
+            "items/b1.json": collection._ScannedFile("1:2:20:1:1", record=rec_v2),
+        },
+        _known_stamps={"_schemas/Big.schema.json": "1:1:300000:2:2", "items/b1.json": "1:2:20:1:1"},
+        _bound_records=(rec_v2,),
+    )
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_big, scan_big_v1, "gen-big-v1")
+        indexer.CollectionIndex._save(db_big, scan_big_v2, "gen-big-v2")
+        loaded_big = indexer.CollectionIndex._load(db_big)
+        assert loaded_big is not None
+        assert loaded_big.generation != "gen-big-v2"
+        assert loaded_big.snapshot.records[0].errors == (
+            {"message": "required property 'bar' is missing"},
+        )
+
+
+def test_oversized_envelope_skipped_cleanly_without_disabling_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An oversized inferred YAML explicit-key envelope skips only that record, not the DB cache."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Item", {"name": {"type": "string"}})
+    _write_record(col, "items", "Item", "ok1", {"name": "Good"})
+    huge_key = "k" * (indexer.SOFTSCHEMA_CELL_MAX_BYTES + 1024)
+    (col / "items" / "bigenv.md").write_text(
+        f'---\nsoftschema:\n  contract: test.cache:Item/v1\n? "{huge_key}"\n: {{id: x1}}\n---\nHi\n',
+        encoding="utf-8",
+    )
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        v1 = idx.request(wait=10.0)
+        assert v1.failed is False
+        assert v1.cache_available is True
+        db_path = idx._database("default")
+        assert db_path is not None
+        loaded = indexer.CollectionIndex._load(db_path)
+        assert loaded is not None
+        paths = {rec.path for rec in loaded.snapshot.records}
+        assert "items/ok1.json" in paths
+        assert "items/bigenv.md" not in paths
+
+
+def test_external_body_dir_fd_hardening_and_load_path_and_whitespace_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """External body reader blocks dir symlinks, hidden/non-.md files; whitespace >64KiB isn't external."""
+    from metabrowser.builtin_plugins.softschema import source as ss_source
+
+    col = tmp_path / "col"
+    (col / "docs").mkdir(parents=True)
+    (col / ".git").mkdir(parents=True)
+    (col / ".git" / "config").write_text("---\na: 1\n---\nSECRET_GIT\n", encoding="utf-8")
+    (col / "docs" / "secrets.yaml").write_text("---\na: 1\n---\nSECRET_YAML\n", encoding="utf-8")
+    (col / "docs" / "ok.md").write_text("---\na: 1\n---\nLegitimate body\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.md").write_text("---\na: 1\n---\nOUTSIDE_SECRET\n", encoding="utf-8")
+    (col / "linked_dir").symlink_to(outside)
+
+    assert (
+        ss_source._read_external_markdown_body(col, col, "docs/ok.md", 65536) == "Legitimate body\n"
+    )
+    assert ss_source._read_external_markdown_body(col, col, ".git/config", 65536) is None
+    assert ss_source._read_external_markdown_body(col, col, "docs/secrets.yaml", 65536) is None
+    assert ss_source._read_external_markdown_body(col, col, "linked_dir/leak.md", 65536) is None
+    assert ss_source._read_external_markdown_body(col, col, "../outside/leak.md", 65536) is None
+
+    # Tampered SQLite rows with non-.md or hidden external paths are rejected by `_load()`.
+    _, db_path = _private_db(tmp_path, "tampered-ext.sqlite")
+    scan = _make_synthetic_scan(1, payload_chars=32)
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_path, scan, "gen-1")
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            "UPDATE records SET path = '.git/config', body_external = 1 WHERE path = 'items/r00000.json'"
+        )
+        conn.execute("UPDATE files SET path = '.git/config' WHERE path = 'items/r00000.json'")
+        conn.commit()
+    with cache_use_scope():
+        assert indexer.CollectionIndex._load(db_path) is None
+
+    # >64 KiB whitespace-only Markdown body is NOT externalized and reports has_body=False.
+    cache_dir = tmp_path / "cache-ws"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    ws_col = tmp_path / "ws-col"
+    _write_schema(ws_col / "_schemas", "Note", {"title": {"type": "string"}})
+    (ws_col / "notes").mkdir(parents=True)
+    (ws_col / "notes" / "blank.md").write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.cache:Note/v1\n"
+        "  schema: ../_schemas/Note.schema.json\n"
+        "  envelope: note\n"
+        "note:\n"
+        "  id: n1\n"
+        "  title: Blank\n"
+        "---\n" + ("   \n" * 20_000),
+        encoding="utf-8",
+    )
+    server._set_root_dir(ws_col)
+    with cache_use_scope():
+        idx = indexer.index_for(ws_col, ws_col)
+        v = idx.request(wait=10.0)
+        assert "notes/blank.md" not in v.external_body_paths
+        db_ws = idx._database("default")
+        assert db_ws is not None
+    with contextlib.closing(sqlite3.connect(db_ws)) as conn:
+        assert conn.execute(
+            "SELECT body_text, body_external FROM records WHERE path = 'notes/blank.md'"
+        ).fetchone() == ("", 0)
+
+
+@pytest.mark.parametrize("attack", ["recursion_array", "deep_object", "oversized_total_bytes"])
+def test_load_rejects_deep_json_and_oversized_total_bytes_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, attack: str
+) -> None:
+    """Tampered caches with deep JSON nesting or excessive aggregate bytes return None and recover."""
+    _, db_path = _private_db(tmp_path, f"dos-{attack}.sqlite")
+    scan = _make_synthetic_scan(2, payload_chars=32)
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_path, scan, "gen-ok")
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        if attack == "recursion_array":
+            payload = "[" * 120_000 + "]" * 120_000
+            conn.execute(
+                "UPDATE records SET errors_json = ? WHERE path = 'items/r00000.json'", (payload,)
+            )
+        elif attack == "deep_object":
+            payload = '{"a":' * 1500 + "1" + "}" * 1500
+            conn.execute(
+                "UPDATE records SET values_json = ? WHERE path = 'items/r00000.json'", (payload,)
+            )
+        else:
+            # Lower the aggregate budget for a fast test that verifies enforcement.
+            monkeypatch.setattr(indexer, "_DEFAULT_MAX_TOTAL_BYTES", 8192)
+            big_detail = json.dumps({"path": "p", "code": "c", "blob": "x" * 10_000})
+            conn.execute(
+                "INSERT INTO problems(seq, path, code, detail_json) VALUES (1, 'p', 'c', ?)",
+                (big_detail,),
+            )
+        conn.commit()
+
+    with cache_use_scope():
+        assert indexer.CollectionIndex._load(db_path) is None
+
+
+def test_schema_invalid_does_not_reread_repaired_and_progress_never_exceeds_total(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `schema_invalid` file does not re-read repaired records; schema edits keep processed <= total."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(indexer, "_REFRESH_SECONDS", 0.0)
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Ticket", {"code": {"type": "string"}})
+    (col / "_schemas" / "broken.schema.json").write_text("{not valid json", encoding="utf-8")
+    (col / "tickets").mkdir(parents=True)
+    (col / "tickets" / "t1.md").write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.cache:Ticket/v1\n"
+        "  schema: ../_schemas/Ticket.schema.json\n"
+        "  envelope: ticket\n"
+        "ticket:\n"
+        "  id: t1\n"
+        "  code: 1234\n"
+        "---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        v1 = idx.request(wait=10.0)
+        assert v1.records_by_path["tickets/t1.md"].state == "repaired"
+        assert v1.records_processed <= v1.files_total
+
+        read_paths: list[str] = []
+        orig_read = indexer._LocalReader.read_file
+
+        def spy_read(
+            self: indexer._LocalReader, file: collection.CollectionFile, *, max_bytes: int
+        ) -> bytes | None:
+            read_paths.append(file.path)
+            return orig_read(self, file, max_bytes=max_bytes)
+
+        monkeypatch.setattr(indexer._LocalReader, "read_file", spy_read)
+
+        # Idle refresh with an existing `schema_invalid` file must NOT re-read `tickets/t1.md`.
+        v2 = idx.request(wait=10.0)
+        assert "tickets/t1.md" not in read_paths
+        assert v2.records_processed <= v2.files_total
+
+        # Editing the valid schema invalidates repaired record yet keeps records_processed <= files_total.
+        read_paths.clear()
+        _write_schema(
+            col / "_schemas",
+            "Ticket",
+            {"code": {"type": "string"}, "note": {"type": "string"}},
+            required=["id", "code"],
+        )
+        v3 = idx.request(wait=10.0)
+        assert "tickets/t1.md" in read_paths
+        assert v3.records_processed <= v3.files_total
