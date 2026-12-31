@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import plistlib
 import re
@@ -51,6 +52,7 @@ from metabrowser.cli.present import (
     resolve_target,
 )
 from metabrowser.commit_ids import SHORT_COMMIT_CHARS
+from metabrowser.connectivity import OFFLINE_ENV
 from metabrowser.git.process import GIT_ACQUISITION_TIMEOUT_S
 from metabrowser.git.progress import GitProgress
 from metabrowser.home import METABROWSER_CACHE_DIR_ENV
@@ -282,7 +284,7 @@ def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None
     a terminal's ``export`` does not reach; the doctor the app runs sees that launch's own.
     A name moved
     between the allowlist and either set would make a warning false or miss one.
-    The allowlist's one entry that is not a literal names the recent-targets variable.
+    Resolve named entries as well so they cannot hide storage overrides.
     """
 
     source = (SHELL_CORE / "Runtime" / "ChildEnvironment.swift").read_text(encoding="utf-8")
@@ -297,10 +299,14 @@ def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None
         for entry in line.split(",")
         if entry.strip()
     ]
-    names = {entry.strip('"') for entry in entries if entry.startswith('"')}
-    assert {entry for entry in entries if not entry.startswith('"')} == {
-        "RecentTargets.recordVariable"
+    named = {
+        "RecentTargets.recordVariable": _swift_value(
+            "Folders/RecentTargets.swift", "recordVariable"
+        ),
+        "offlineVariable": _swift_value("Runtime/ChildEnvironment.swift", "offlineVariable"),
     }
+    names = {json.loads(named.get(entry, entry)) for entry in entries}
+    assert OFFLINE_ENV in names
     assert "HOME" in names, f"ChildEnvironment.passedThrough read as {sorted(names)}"
     assert not names & STORAGE_OVERRIDES
     assert names >= LAUNCH_STORAGE_OVERRIDES
