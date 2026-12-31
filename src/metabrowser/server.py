@@ -2237,11 +2237,12 @@ async def index(
         if issues_tab
         else ""
     )
-    # The navigation's one Refresh, at the right side of the navigation header immediately
-    # left of Cloud Status (`nav_network`), an icon button on every page and under every
-    # tab. It is here, glyph and all, from the first paint (shell_glyphs.py), so nothing in
-    # the header appears or moves after it. A press refreshes what the page shows, the parts
-    # on screen first (static/refresh-plan.js, which wires it once `shell-tools` loads).
+    # The navigation's one Refresh, on the right side of the navigation header between
+    # Root details (`#root-details`) and the Metabrowser menu (`#settings-control`), an
+    # icon button on every page and under every tab. It is here, glyph and all, from the
+    # first paint (shell_glyphs.py), so nothing in the header appears or moves after it.
+    # A press refreshes what the page shows, the parts on screen first
+    # (static/refresh-plan.js, which wires it once `shell-tools` loads).
     # Its cost is page bytes, not a request. With the original button and
     # refresh-plan.js's entry in the `shell-tools` bundle, a folder's page grew from 67,950
     # to 68,402 bytes, and from 17,772 to 17,881 as sent compressed, against main at

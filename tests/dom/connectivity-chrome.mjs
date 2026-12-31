@@ -1,12 +1,11 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
 //   Scenario 1: Header control geometry & ordering (left group #header-home ->
-//               #root-details -> #settings-control; right-aligned #nav-refresh ->
-//               #nav-network-btn), smooth 12-bar conveyor meter (11
-//               history bars gliding left + 1 pinned live bar) placed left of the
-//               mirrored status-colored Cloud icon, stacked OKLCH segments, pointer-only
-//               tooltip stability (mouseenter vs keyboard focus), and Light/Dark computed
-//               WCAG contrast & distinct shapes for all 5 Cloud icon states and --meter-*
-//               tokens.
+//               #nav-network-btn; right-aligned #root-details -> #nav-refresh ->
+//               #settings-control), calm 8-bar completed-history header thumbnail
+//               placed left of the status-colored Cloud icon, stacked OKLCH segments,
+//               pointer-only tooltip stability (mouseenter vs keyboard focus), and
+//               Light/Dark computed WCAG contrast & distinct shapes for all 5 Cloud
+//               icon states and --meter-* tokens.
 //   Scenario 2: Narrow sidebar clamping (210 px), body-portaled #network-status-panel,
 //               status badge + Work offline grouped on left beside pill Check now on
 //               right, meter legend + 30 s volume summary + warm-amber offline shift,
