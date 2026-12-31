@@ -81,9 +81,9 @@ status: 200
     }
   ],
   "activity": {
-    "bucket_s": 5,
+    "bucket_s": 10,
     "rate_window_s": 10,
-    "window_s": 120,
+    "window_s": 240,
     "in_flight": {
       "api": 0,
       "git_sync": 0,
@@ -332,9 +332,9 @@ status: 200
     }
   ],
   "activity": {
-    "bucket_s": 5,
+    "bucket_s": 10,
     "rate_window_s": 10,
-    "window_s": 120,
+    "window_s": 240,
     "in_flight": {
       "api": 0,
       "git_sync": 0,

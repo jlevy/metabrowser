@@ -2254,7 +2254,7 @@ async def index(
         '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
         "</button>"
     )
-    nav_network_bars = '<span class="nav-network-bar"></span>' * 12
+    nav_network_bars = '<span class="nav-network-bar"></span>' * 8
     nav_network = (
         '\n        <button type="button" class="icon-btn nav-network-btn" id="nav-network-btn"'
         ' data-health="online" aria-label="Network and logs (online)" aria-haspopup="true"'
@@ -2992,7 +2992,7 @@ async def index(
                 aria-label="{root_kind_tip}">{root_kind_svg}</span>
           <span class="header-home-name" id="header-home-name">{initial_path}</span>
         </a>
-        <span id="header-home-label" hidden>Home:</span>
+        <span id="header-home-label" hidden>Home:</span>{nav_network}
         <div id="root-details" class="root-details"{root_repository_attr}>
           <button type="button" class="icon-btn root-details-trigger disclosure-toggle"
                   aria-expanded="false" aria-controls="root-details-panel"
@@ -3011,17 +3011,19 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>
-        <!-- The Metabrowser menu trigger. The gear sits on the left beside Info
-             (`[name] [i] [gear]`) and opens the body-level `#settings-menu` anchored
-             under `#settings-btn` so narrow sidebars never clip it and wide sidebars
-             never detach it from the gear. app.js (initSettingsControl) fills the
-             icon segments and wires open/positioning/select + the dropdown. -->
+        </div>{nav_refresh}
+        <!-- The Metabrowser menu trigger. The right-aligned icon trio sits on the
+             far right in `[i] [refresh] [gear]` order, while the compact meter and
+             cloud status stay immediately right of the root name. `#settings-menu`
+             is body-portaled under `#settings-btn` so narrow sidebars never clip it
+             and wide sidebars never detach it from the gear. app.js
+             (initSettingsControl) fills the icon segments and wires
+             open/positioning/select + the dropdown. -->
         <div class="settings-toggle" id="settings-control" aria-expanded="false">
           <button class="icon-btn settings-btn" id="settings-btn" type="button"
                   aria-haspopup="true" aria-controls="settings-menu"
                   aria-label="Metabrowser menu"></button>
-        </div>{nav_refresh}{nav_network}
+        </div>
       </header>
       <div class="tab-bar nav-tab-bar" role="tablist">
         <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{issues_button}{commits_button}

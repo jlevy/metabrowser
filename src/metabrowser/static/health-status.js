@@ -30,11 +30,11 @@
   // (118 px track) when larger bursts arrive so slices are never cut off and short
   // viewports still hold the sticky header and footer cleanly with zero thin top slivers).
   const ACTIVITY_METER_CONFIG = Object.freeze({
-    bucketSeconds: 5,
+    bucketSeconds: 10,
     rateWindowSeconds: 10,
-    totalWindowSeconds: 120,
+    totalWindowSeconds: 240,
     barSliceMode: /** @type {ActivityBarSliceMode} */ ("fixed"),
-    headerBarCount: 12,
+    headerBarCount: 8,
     popoverBarCount: 24,
     headerMaxDiscreteTicks: 7,
     popoverMaxDiscreteTicks: 12,
@@ -1273,7 +1273,7 @@
   /**
    * Summarize rolling activity buckets into:
    * - live sent (`↑`) / received (`↓`) transfer speed over `rateWindowSeconds` (default 10 s),
-   * - muted rolling totals over `windowSeconds` (default 120 s / 2m), and
+   * - muted rolling totals over `windowSeconds` (default 240 s / 4m), and
    * - a hover tooltip spelling out both live speeds and rolling totals.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
@@ -3110,7 +3110,7 @@
       deps.monitor ?? createHealthMonitor(deps.monitorDeps ?? { fetch: fetchImpl ?? undefined });
     const ownedMonitor = deps.monitor === undefined;
 
-    // Upgrade the calm 12-bar history thumbnail (completed buckets only — no live bar,
+    // Upgrade the calm 8-bar history thumbnail (completed buckets only — no live bar,
     // divider, or pulsing chrome) on the LEFT and keep the sculpted status-colored Cloud
     // icon on the RIGHT inside #nav-network-btn.
     let headerMeter = /** @type {HTMLElement | null} */ (
