@@ -252,23 +252,21 @@ for the owner’s role and the remaining checks.
 Steps marked **(Owner)** use the owner’s Apple account, private keys, or repository
 settings, and only the owner does them.
 An agent never types, stores, or prints a secret.
-The agent runs the checks, creates the approved tag and publishes the approved draft.
-CI builds and signs after owner approval.
-The owner approves `macos-release` deployments in the web UI. The agent never approves a
-deployment or calls the pending-deployments endpoint
-(`POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`). A local
-signing session requires the owner to unlock the release keychain.
+Once O4 (CI secrets in `macos-release`, scoped to `macos-v*` tags) and O5 (immutable
+releases and tag protections) are configured by the owner, creating an approved
+`macos-v*` tag runs CI signing, notarization, attestation, and draft creation
+automatically without a web-UI approval step (matching `pypi`). The agent runs
+physical-Mac verification (`make macos-check-release`) and publishes the verified draft
+with `--latest=false`. A local signing session requires the owner to unlock the release
+keychain.
 
 ### Owner Setup
 
 Run the signing doctor first, `make macos-signing-check`. It only reads, never unlocks a
 keychain or asks for anything, and each miss it reports names the step below that fixes
 it; run it again after each step.
-O1 through O3 are pending for local signing.
-O4 and O5 are recorded as complete, including the CI signing credentials.
-Recheck the environment and tag protections before release.
-The first real signing and download checks are still pending.
-O6 follows feedback on the alpha.
+O4 and O5 are complete and proven in CI (`macos-v0.3.1`); O1 through O3 are optional for
+local signing only. O6 (Homebrew tap) is deferred.
 The commands name the release keychain as `KEYCHAIN`, the default that
 `release_keychain` in `scripts/common.sh` gives (`SIGN_KEYCHAIN` names another):
 

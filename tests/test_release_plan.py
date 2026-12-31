@@ -28,6 +28,7 @@ from devtools.release_plan import (
     validate_rehearsal,
     validate_tag,
     verify_manifest,
+    wait_for_pypi_state,
     write_evidence,
     write_manifest,
 )
@@ -443,6 +444,57 @@ def test_pypi_state_classifies_absent_matches_and_conflict(tmp_path: Path) -> No
     }
     state_conflict, _ = classify_pypi_state(manifest, fetch_release=lambda _p, _v: conflict_remote)
     assert state_conflict == "conflict"
+
+    # wait_for_pypi_state polls past transient absent (CDN lag) when require_match=True.
+    clock = [0.0]
+    slept: list[float] = []
+    responses: list[dict[str, object] | None] = [None, None, matching_remote]
+
+    def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += seconds
+
+    state_polled, _ = wait_for_pypi_state(
+        manifest,
+        require_match=True,
+        wait_seconds=60.0,
+        poll_interval=15.0,
+        fetch_release=lambda _p, _v: responses.pop(0),
+        sleep=fake_sleep,
+        monotonic=lambda: clock[0],
+    )
+    assert state_polled == "matches"
+    assert slept == [15.0, 15.0]
+
+    # Conflict fails closed immediately without waiting.
+    slept.clear()
+    clock[0] = 0.0
+    state_fast_conflict, _ = wait_for_pypi_state(
+        manifest,
+        require_match=True,
+        wait_seconds=60.0,
+        poll_interval=15.0,
+        fetch_release=lambda _p, _v: conflict_remote,
+        sleep=fake_sleep,
+        monotonic=lambda: clock[0],
+    )
+    assert state_fast_conflict == "conflict"
+    assert slept == []
+
+    # Timeout returns absent once deadline expires.
+    slept.clear()
+    clock[0] = 0.0
+    state_timeout, _ = wait_for_pypi_state(
+        manifest,
+        require_match=True,
+        wait_seconds=25.0,
+        poll_interval=15.0,
+        fetch_release=lambda _p, _v: None,
+        sleep=fake_sleep,
+        monotonic=lambda: clock[0],
+    )
+    assert state_timeout == "absent"
+    assert slept == [15.0, 10.0]
 
 
 def test_macos_draft_only_accepts_signed_assets_and_approved_tag(tmp_path: Path) -> None:

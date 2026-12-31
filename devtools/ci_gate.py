@@ -172,6 +172,47 @@ CONDITIONAL_JOBS: Final[tuple[str, ...]] = (
 )
 ALWAYS_REQUIRED_JOBS: Final[tuple[str, ...]] = ("plan", "lint")
 
+# Release/signing/CI scripts and fixtures under apps/macos/scripts/ that do not compile
+# Swift sources or build app/DMG bundles and are tested directly by scripts/test-scripts.sh
+# (and Linux tests/test_macos_release_scripts.py). Any script not listed here (such as
+# build-app.sh, build-icon.sh, make-dmg.sh, release.sh, common.sh, swift-test.sh, or
+# check-setup-flows.sh) fails closed to the full native macOS CI job.
+MACOS_RELEASE_SCRIPT_ONLY_PATHS: Final[frozenset[str]] = frozenset(
+    {
+        "apps/macos/scripts/check-dmg.sh",
+        "apps/macos/scripts/check-release.sh",
+        "apps/macos/scripts/check-release-lib.sh",
+        "apps/macos/scripts/check-signing.sh",
+        "apps/macos/scripts/ci-keychain.sh",
+        "apps/macos/scripts/ci-release-build.sh",
+        "apps/macos/scripts/ci-release-check.sh",
+        "apps/macos/scripts/ci-release-draft.sh",
+        "apps/macos/scripts/ci-select-xcode.sh",
+        "apps/macos/scripts/gatekeeper-lib.sh",
+        "apps/macos/scripts/keychain-status.swift",
+        "apps/macos/scripts/launch-release.sh",
+        "apps/macos/scripts/notarize.sh",
+        "apps/macos/scripts/notary-lib.sh",
+        "apps/macos/scripts/quarantine.swift",
+        "apps/macos/scripts/signing-lib.sh",
+        "apps/macos/scripts/test-release-logic.sh",
+        "apps/macos/scripts/test-scripts.sh",
+    }
+)
+MACOS_RELEASE_SCRIPT_FIXTURES_PREFIX: Final = "apps/macos/scripts/fixtures/"
+
+MacosPlanMode = Literal["scripts-only", "full"]
+
+
+@dataclass(frozen=True, slots=True)
+class MacosPlanResult:
+    mode: MacosPlanMode
+    summary: str
+
+    def outputs(self) -> dict[str, str]:
+        return {"mode": self.mode}
+
+
 PlanPath = Literal["docs-only", "macos-only", "pull-request", "main"]
 ConflictState = Literal["none", "contained", "clean", "conflict"]
 
@@ -245,6 +286,8 @@ def is_docs_only_path(path: str) -> bool:
     if normalized.startswith(DOCS_ONLY_PREFIXES):
         return True
     posix = PurePosixPath(normalized)
+    if posix.parts[:2] == ("apps", "macos") and posix.suffix == ".md":
+        return True
     return len(posix.parts) >= 2 and posix.parts[0] == "explorations" and posix.name == "README.md"
 
 
@@ -252,6 +295,72 @@ def is_macos_only_path(path: str) -> bool:
     """Whether *path* lives strictly under the native macOS app subtree."""
     normalized = normalize_path(path)
     return normalized.startswith("apps/macos/")
+
+
+def is_macos_release_script_only_path(path: str) -> bool:
+    """Whether *path* is a macOS release/signing/CI script covered directly by test-scripts.sh."""
+    normalized = normalize_path(path)
+    return normalized in MACOS_RELEASE_SCRIPT_ONLY_PATHS or normalized.startswith(
+        MACOS_RELEASE_SCRIPT_FIXTURES_PREFIX
+    )
+
+
+def compute_macos_plan(*, root: Path = ROOT, event: str) -> MacosPlanResult:
+    """Choose ``scripts-only`` or ``full`` for ``.github/workflows/macos-app.yml``.
+
+    Pushes to ``main``, ``workflow_dispatch`` (including release-check native CI evidence),
+    and any PR touching Swift sources, resources, packaging scripts, stylesheets, or the
+    app contract fail closed to ``full``. Pull requests touching only release/signing
+    scripts (plus optional docs) run ``scripts-only`` (``apps/macos/scripts/test-scripts.sh``).
+    """
+    if event != "pull_request":
+        summary = (
+            "### macOS CI plan\n\n"
+            f"- **Event:** `{event}`\n"
+            "- **Mode:** `full` (non-PR events always run the complete native build, tests, and DMG checks)\n"
+        )
+        return MacosPlanResult(mode="full", summary=summary)
+
+    changed, diff_note = _diff_paths_for_pr(root)
+    if changed is None or not changed:
+        reason = diff_note or "the pull request diff is empty"
+        summary = (
+            "### macOS CI plan\n\n"
+            "- **Event:** `pull_request`\n"
+            f"- **Mode:** `full` (fail-closed: {reason})\n"
+        )
+        return MacosPlanResult(mode="full", summary=summary)
+
+    normalized = [normalize_path(path) for path in changed]
+    script_paths = [path for path in normalized if is_macos_release_script_only_path(path)]
+    if script_paths and all(
+        is_macos_release_script_only_path(path) or is_docs_only_path(path) for path in normalized
+    ):
+        listed = ", ".join(f"`{path}`" for path in script_paths[:NAMED_PATHS])
+        if len(script_paths) > NAMED_PATHS:
+            listed += f", and {len(script_paths) - NAMED_PATHS} more"
+        summary = (
+            "### macOS CI plan\n\n"
+            "- **Event:** `pull_request`\n"
+            f"- **Mode:** `scripts-only` ({len(script_paths)} release/signing script path(s): {listed}; "
+            "running `apps/macos/scripts/test-scripts.sh` without full Swift/WebKit/DMG build)\n"
+        )
+        return MacosPlanResult(mode="scripts-only", summary=summary)
+
+    full_paths = [
+        path
+        for path in normalized
+        if not is_macos_release_script_only_path(path) and not is_docs_only_path(path)
+    ]
+    listed = ", ".join(f"`{path}`" for path in full_paths[:NAMED_PATHS])
+    if len(full_paths) > NAMED_PATHS:
+        listed += f", and {len(full_paths) - NAMED_PATHS} more"
+    summary = (
+        "### macOS CI plan\n\n"
+        "- **Event:** `pull_request`\n"
+        f"- **Mode:** `full` ({len(full_paths)} native/app path(s): {listed})\n"
+    )
+    return MacosPlanResult(mode="full", summary=summary)
 
 
 def wheel_bundled_docs(root: Path = ROOT) -> frozenset[str]:
@@ -884,13 +993,34 @@ def _parse_json_str_list(raw: str, name: str) -> list[str]:
     return [str(item) for item in items]
 
 
+def _cmd_macos_plan(env: Mapping[str, str], root: Path) -> int:
+    try:
+        event = env["EVENT"]
+        output_path = Path(env["GITHUB_OUTPUT"])
+        summary_path = Path(env["GITHUB_STEP_SUMMARY"])
+    except KeyError as exc:
+        print(f"::error::Missing required environment variable: {exc}", file=sys.stderr)
+        return 1
+
+    plan = compute_macos_plan(root=root, event=event)
+    rendered_outputs = "".join(f"{key}={value}\n" for key, value in plan.outputs().items())
+    with output_path.open("a", encoding="utf-8") as handle:
+        handle.write(rendered_outputs)
+    print(rendered_outputs, end="")
+    with summary_path.open("a", encoding="utf-8") as handle:
+        handle.write(plan.summary)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Metabrowser CI planner and verdict.")
-    parser.add_argument("command", choices=("plan", "verdict"))
+    parser.add_argument("command", choices=("plan", "verdict", "macos-plan"))
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root.")
     args = parser.parse_args(argv)
     if args.command == "plan":
         return _cmd_plan(os.environ, args.root)
+    if args.command == "macos-plan":
+        return _cmd_macos_plan(os.environ, args.root)
     return _cmd_verdict(os.environ)
 
 
