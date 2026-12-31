@@ -2102,6 +2102,8 @@ def test_a_writer_that_could_not_open_a_replaced_database_leaves_the_new_ones_lo
         monkeypatch.setattr(local_sqlite, "_stat_path", killed_by_now)
         found = _written(home, relative, target)
         assert began, "no connection was opened where this test stages one"
+        # SQLite swallows trace callback errors if the owner exits while rebuilding the index.
+        assert owner.returncode == -signal.SIGKILL
     assert found == [7, *new]
 
 
