@@ -285,17 +285,22 @@ async function main() {
   const [summary, fileLabel, targetLabel, open] = details.childNodes;
   const file = fileLabel.firstElementChild;
   const target = targetLabel.firstElementChild;
-  const key = (key) => {
+  const key = (key, modifier) => {
     let prevented = false;
+    let stopped = false;
     details.listeners.get("keydown")({
       target,
       key,
-      stopPropagation() {},
+      ...(modifier ? { [modifier]: true } : {}),
+      stopPropagation() {
+        stopped = true;
+      },
       preventDefault() {
         prevented = true;
       },
     });
-    assert.equal(prevented, true);
+    assert.equal(prevented, !modifier);
+    assert.equal(stopped, !modifier);
   };
   assert.equal(file.childNodes.length, 0, "no file options until the disclosure opens");
   assert.equal(fileLabel.textContent, "Source file");
@@ -307,6 +312,12 @@ async function main() {
   file.listeners.get("change")();
   target.focus();
   target.value = target.childNodes.find((n) => n.textContent === "method run, lines 15–40").value;
+  for (const modifier of ["altKey", "ctrlKey", "metaKey"]) {
+    key("Enter", modifier);
+    key("Escape", modifier);
+    assert.equal(details.open, true);
+    assert.equal(vizOpened.length, 0);
+  }
   key("Enter");
   assert.deepEqual(vizOpened.at(-1), { p: "src/core.py", opts: { line: 15, endLine: 40 } });
 

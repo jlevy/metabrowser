@@ -205,6 +205,9 @@ function sourceBrowser(doc, onOpenPath) {
   details.addEventListener(
     "keydown",
     (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
       if (event.key === "Escape" && details.open) {
         event.preventDefault();
         event.stopPropagation();

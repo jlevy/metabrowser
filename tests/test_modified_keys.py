@@ -219,6 +219,13 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the row's own guard, which this PR did not change",
         ),
     ),
+    "builtin_plugins/code_analysis/viz-stage.js": (
+        Listener(
+            "Enter opening Source and Escape closing the Code Analysis disclosure",
+            _GUARD,
+            checks=("tests/dom/code-analysis-viz-session.js",),
+        ),
+    ),
     "builtin_plugins/folder/treemap-map.js": (
         Listener(
             "the tree map's cells, in the Treemap view",
