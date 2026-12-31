@@ -165,7 +165,7 @@ def test_mono_ligatures_enabled_preserves_custom_feature_settings() -> None:
     assert "@font-face" not in css
 
 
-def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_duplicates() -> None:
+def test_hyperlegible_compiled_css_keeps_primary_first_with_subtracted_override_range() -> None:
     hyper = load_builtin_fontset("hyperlegible")
     manifest = _dummy_manifest("hyperlegible", ("sans", "serif", "mono"))
     manifest.faces.append(
@@ -187,13 +187,16 @@ def test_hyperlegible_compiled_css_prepends_numeral_override_and_disambiguates_d
     assert 'font-family: "Radio Canada (mb cache, sans override, sidebar)";' in css
     assert "size-adjust: 96.8%;" in css
     assert "unicode-range: U+0030-0039;" in css
+    # Primary sans faces exclude the overridden U+0030-0039 digits so primary stays FIRST
+    # in the stack (preserving true primary 1ex/1cap/line-box metrics in WebKit & Blink).
+    assert "unicode-range: U+0000-002F, U+003A-00FF;" in css
     assert (
-        '--font-sans: "Radio Canada (mb cache, sans override)", '
-        '"Atkinson Hyperlegible Next (mb cache)",' in css
+        '--font-sans: "Atkinson Hyperlegible Next (mb cache)", '
+        '"Radio Canada (mb cache, sans override)",' in css
     )
     assert (
-        '--font-sans: "Radio Canada (mb cache, sans override, sidebar)", '
-        '"Atkinson Hyperlegible Next (mb cache, sidebar)", var(--app-sans-system);' in css
+        '--font-sans: "Atkinson Hyperlegible Next (mb cache, sidebar)", '
+        '"Radio Canada (mb cache, sans override, sidebar)", var(--app-sans-system);' in css
     )
     assert 'font-family: "Gelasio (mb cache)";' in css
     assert "size-adjust: 97.6%;" in css
@@ -272,7 +275,8 @@ def test_compile_fontset_base_css_supports_http_and_inline_data_uris_without_she
     assert 'src: url("/api/fonts/blobs/' in http_css
     assert 'font-family: "Arimo (mb cache, sans override)";' in http_css
     assert 'font-family: "Public Sans (mb cache)";' in http_css
-    assert '--font-sans: "Arimo (mb cache, sans override)", "Public Sans (mb cache)",' in http_css
+    assert "unicode-range: U+0000-002F, U+003A-00FF;" in http_css
+    assert '--font-sans: "Public Sans (mb cache)", "Arimo (mb cache, sans override)",' in http_css
     assert '--font-serif: "Gelasio (mb cache)",' in http_css
     assert '--kpress-host-font-serif: "Gelasio (mb cache)",' in http_css
     assert '--font-mono: "Google Sans Code (mb cache)",' in http_css
@@ -396,3 +400,70 @@ def test_css_compiler_offline_fallback_base_url_and_role_stretch_invariants() ->
     offline_public = compile_fontset_css(public, None)
     assert "font-stretch: 95%;" not in offline_public
     assert 'font-feature-settings: "onum" 1;' not in offline_public
+
+
+def test_primary_unicode_range_subtraction_handles_unbounded_wildcards_and_full_overlap() -> None:
+    public = load_builtin_fontset("public").model_copy(deep=True)
+    # Unbounded primary face (unicode_range=None) splits around U+0030-0039.
+    unbounded_manifest = FontsetManifest(
+        fontset_id="public",
+        sources_digest=hashlib.sha256(b"unbounded").hexdigest(),
+        pulled_at="2026-12-31T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="300 800",
+                style="normal",
+                unicode_range=None,
+                sha256=hashlib.sha256(b"ps-all").hexdigest(),
+                size_bytes=20_000,
+                source_url="https://fonts.gstatic.com/ps-all.woff2",
+            ),
+            ResolvedFontFace(
+                role="sans",
+                override_index=0,
+                weight="400 700",
+                style="normal",
+                unicode_range="U+0030-0039",
+                sha256=hashlib.sha256(b"arimo-digits").hexdigest(),
+                size_bytes=12_000,
+                source_url="https://fonts.gstatic.com/arimo.woff2",
+            ),
+        ],
+    )
+    css = compile_fontset_css(public, unbounded_manifest)
+    assert "unicode-range: U+0000-002F, U+003A-10FFFF;" in css
+    assert '--font-sans: "Public Sans (mb cache)", "Arimo (mb cache, sans override)",' in css
+
+    # Wildcard override (U+003?) subtracts U+0030-003F, and a primary face wholly covered
+    # by the override is omitted cleanly rather than emitting an empty unicode-range.
+    public.roles.sans.overrides[0].unicode_range = "U+003?"
+    narrow_manifest = FontsetManifest(
+        fontset_id="public",
+        sources_digest=hashlib.sha256(b"narrow").hexdigest(),
+        pulled_at="2026-12-31T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="300 800",
+                style="normal",
+                unicode_range="U+0030-0039",
+                sha256=hashlib.sha256(b"ps-only-digits").hexdigest(),
+                size_bytes=4_000,
+                source_url="https://fonts.gstatic.com/ps-digits.woff2",
+            ),
+            ResolvedFontFace(
+                role="sans",
+                override_index=0,
+                weight="400 700",
+                style="normal",
+                unicode_range="U+003?",
+                sha256=hashlib.sha256(b"arimo-wild").hexdigest(),
+                size_bytes=12_000,
+                source_url="https://fonts.gstatic.com/arimo-wild.woff2",
+            ),
+        ],
+    )
+    narrow_css = compile_fontset_css(public, narrow_manifest)
+    assert 'font-family: "Public Sans (mb cache)";' not in narrow_css
+    assert '--font-sans: "Arimo (mb cache, sans override)",' in narrow_css

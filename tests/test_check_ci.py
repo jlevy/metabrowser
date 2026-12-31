@@ -1013,3 +1013,26 @@ def test_publish_plan_job_must_fetch_full_history() -> None:
     assert check_publish(yaml.safe_load(shallow)) == [
         "publish.yml plan job must check out with fetch-depth: 0"
     ]
+
+
+def test_macos_app_workflow_enforces_plan_and_cache_free_dispatches() -> None:
+    import yaml
+
+    from devtools.check_ci import MACOS_APP, check_macos_app
+
+    text = (ROOT / MACOS_APP).read_text(encoding="utf-8")
+    assert check_macos_app(yaml.safe_load(text)) == []
+
+    shallow_plan = text.replace("fetch-depth: 0", "fetch-depth: 1", 1)
+    assert any(
+        "plan job must check out with fetch-depth: 0" in e
+        for e in check_macos_app(yaml.safe_load(shallow_plan))
+    )
+
+    cached_dispatch = text.replace(
+        "if: github.event_name != 'workflow_dispatch'", "if: always()", 1
+    )
+    assert any(
+        "must be skipped on workflow_dispatch" in e
+        for e in check_macos_app(yaml.safe_load(cached_dispatch))
+    )

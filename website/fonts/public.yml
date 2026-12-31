@@ -1,7 +1,7 @@
 schema_version: 1
 fontset_id: public
 sources_digest: 79e383aabd75e8cad76d4937257cd3449a9fe6c5d0b3e644d2fc60d40151e324
-packaged_sha256: 7fdeb96032abbdef542a90ad71ee06f3e5e691a70b199de4bb73f3e3a8f66e31
+packaged_sha256: f68455e11be7207183bd5c4b578131bf3e42915b55d3e4c1092fe8e845b41772
 pulled_at: '2026-12-29T22:28:02Z'
 faces:
 - role: sans

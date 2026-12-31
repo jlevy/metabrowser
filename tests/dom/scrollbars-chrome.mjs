@@ -53,6 +53,9 @@ const html = `<!doctype html>
   <div class="tree-content fixture-box fixture-nav" id="tree-content">
     <div class="fixture-tall">nav tree rows</div>
   </div>
+  <div class="tree-content fixture-box fixture-nav" id="tree-content-idle">
+    <div>short nav tree</div>
+  </div>
 
   <div class="preview-pane fixture-box fixture-wide-pane" id="preview-pane">
     <div class="fixture-tall">
@@ -118,6 +121,17 @@ const html = `<!doctype html>
   <div class="modal-body fixture-modal fixture-box" id="modal-body"><div class="fixture-tall">modal content</div></div>
   <pre class="event-log-attrs fixture-small fixture-box" id="event-log-attrs"><div class="fixture-both">event log attrs</div></pre>
   <div class="table-scroll fixture-small fixture-box" id="table-scroll"><div class="fixture-both">table grid</div></div>
+
+  <div class="preview-pane fixture-box fixture-wide-pane" id="preview-pane-idle">
+    <div>short preview</div>
+  </div>
+
+  <div class="network-status-body fixture-box fixture-nav" id="network-status-body">
+    <div class="fixture-tall">tall network status</div>
+  </div>
+  <div class="network-status-body fixture-box fixture-nav" id="network-status-body-idle">
+    <div>short network status</div>
+  </div>
 
   <div class="network-status-nav fixture-box" style="width:220px">
     <div class="tab-bar" id="network-tab-bar" style="width:200px;height:40px">
@@ -200,7 +214,11 @@ try {
       };
       const ids = [
         "tree-content",
+        "tree-content-idle",
         "preview-pane",
+        "preview-pane-idle",
+        "network-status-body",
+        "network-status-body-idle",
         "kpress-toc-docked",
         "kpress-toc-narrow",
         "kpress-code",
@@ -258,6 +276,21 @@ try {
       `${label}${id}: expected computed scrollbar-width=${expectedProp}, got ${s.scrollbarWidth}`,
     );
   };
+  const expectIdleVertical = (surfaces, id, expected, label = "") => {
+    const s = surfaces[id];
+    assert(s, `${label}${id}: missing element`);
+    assert.equal(s.overflowY, false, `${label}${id}: expected overflowY to be false`);
+    assert.equal(
+      s.gutterX,
+      expected,
+      `${label}${id}: expected idle gutterX=${expected}px, got ${s.gutterX}px (scrollbar-width=${s.scrollbarWidth})`,
+    );
+    assert.equal(
+      s.scrollbarWidth,
+      "auto",
+      `${label}${id}: expected computed scrollbar-width=auto, got ${s.scrollbarWidth}`,
+    );
+  };
 
   for (const theme of ["light", "dark"]) {
     await chrome.evaluate(`(() => {
@@ -293,9 +326,14 @@ try {
       `${label}visible main pill thumb (mainWidth - 2*border) must be 5..7px, got ${visibleMainThumb}px`,
     );
 
-    // Primary panes & nav column (main pane uses --scrollbar-width-main; nested inserts stay slim)
+    // Primary panes & nav column (main pane uses --scrollbar-width-main; nested inserts stay slim;
+    // idle non-overflowing panes keep the exact same gutter via overflow-y: scroll, mb-o81f).
     expectAxis(res.surfaces, "tree-content", "x", expectedWidth, "auto", label);
+    expectIdleVertical(res.surfaces, "tree-content-idle", expectedWidth, label);
     expectAxis(res.surfaces, "preview-pane", "x", expectedMainWidth, "auto", label);
+    expectIdleVertical(res.surfaces, "preview-pane-idle", expectedMainWidth, label);
+    expectAxis(res.surfaces, "network-status-body", "x", expectedWidth, "auto", label);
+    expectIdleVertical(res.surfaces, "network-status-body-idle", expectedWidth, label);
 
     // Code and text inserts
     expectAxis(res.surfaces, "code-block", "x", expectedWidth, "auto", label);
@@ -356,12 +394,16 @@ try {
   const expectedForcedWidth = parseFloat(forced.tokens.width);
   const expectedForcedMainWidth = parseFloat(forced.tokens.mainWidth);
   expectAxis(forced.surfaces, "tree-content", "x", expectedForcedWidth, "auto", "[forced] ");
+  expectIdleVertical(forced.surfaces, "tree-content-idle", expectedForcedWidth, "[forced] ");
   expectAxis(forced.surfaces, "preview-pane", "x", expectedForcedMainWidth, "auto", "[forced] ");
+  expectIdleVertical(forced.surfaces, "preview-pane-idle", expectedForcedMainWidth, "[forced] ");
+  expectAxis(forced.surfaces, "network-status-body", "x", expectedForcedWidth, "auto", "[forced] ");
+  expectIdleVertical(forced.surfaces, "network-status-body-idle", expectedForcedWidth, "[forced] ");
   expectAxis(forced.surfaces, "kpress-code", "y", expectedForcedWidth, "auto", "[forced] ");
   expectAxis(forced.surfaces, "kpress-toc-docked", "x", 0, "none", "[forced] ");
 
   process.stdout.write(
-    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=26)\n`,
+    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=${Object.keys(forced.surfaces).length})\n`,
   );
 } finally {
   if (chrome) {

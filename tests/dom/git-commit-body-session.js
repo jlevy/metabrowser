@@ -189,7 +189,7 @@ class HTMLElement extends StandInNode {
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 const decode = (text) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_all, name) => ENTITIES[name]);
-const VOID = new Set(["br", "hr", "img"]);
+const VOID = new Set(["br", "hr", "img", "wbr"]);
 
 // The hardened markup the route sends, read into stand-in nodes, as a template would hold it.
 function parseMarkup(html, doc) {
@@ -401,7 +401,7 @@ const PREFETCHED = "4".repeat(40);
 const BUSY = "5".repeat(40);
 const ABANDONED = "6".repeat(40);
 const LINKED = "7".repeat(40);
-const UNLINKED = "8".repeat(39) + "0";
+const UNLINKED = `${"8".repeat(39)}0`;
 
 const ASSETS = {
   schema_version: "kpress-asset-manifest-v2",

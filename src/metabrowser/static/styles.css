@@ -339,7 +339,9 @@
        --inline-code-font-size     inline monospace anywhere in prose or
                                    chrome (--inline-code-scale of parent 1ex)
        --code-block-font-size      prose-embedded monospace blocks
-                                   (--code-block-scale of parent 1ex)
+                                   (--code-block-scale in documents,
+                                   --chrome-code-block-scale in .chrome-prose
+                                   and tooltips)
        --micro-font-size     10px  deliberately-minimized marks: a chip's
                                    count badge, and the dot between a
                                    stack's badges
@@ -3536,6 +3538,17 @@ html.theme-anim .menu {
   scrollbar-gutter: stable;
   padding: 0 0 8px;
 }
+/* In WebKit, `overflow-y: auto` with `scrollbar-gutter: stable` falls back to OS scroller
+   metrics (17 px classic / 0 px overlay) whenever no scrollbar is instantiated, ignoring
+   `*::-webkit-scrollbar` until the container overflows. Keeping `overflow-y: scroll` in
+   `::-webkit-scrollbar` engines reserves the exact `--scrollbar-width` gutter whether
+   overflowing or not while `*::-webkit-scrollbar-track` stays transparent (0 painted pixels
+   when idle); Firefox keeps `overflow-y: auto; scrollbar-gutter: stable;` above (`mb-o81f`). */
+@supports selector(::-webkit-scrollbar) {
+  .tree-content {
+    overflow-y: scroll;
+  }
+}
 
 .nav-shortcut-hints {
   flex: 0 0 auto;
@@ -4305,6 +4318,11 @@ html[data-prose-font="sans"] .kpress-prose h2,
      transform here; see .preview-frame. */
   container: kpress-doc tab-host / inline-size;
 }
+@supports selector(::-webkit-scrollbar) {
+  .preview-pane {
+    overflow-y: scroll;
+  }
+}
 /* The main page's focus ring, on the frame over the pane rather than on the pane: the
    pane's own outline, inset, paints under a positioned box in it with a ground of its
    own, so a page drawn on the file stage (`.preview-file-stage`), as a pull request's
@@ -4389,7 +4407,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
    and visually subordinate to real tree rows. */
 .tree-item.tree-page-more {
   /* On the names' column: the row's inset, its slot, and its gap. */
-  padding: 2px 12px 2px
+  padding: 2px var(--pane-header-padding-x) 2px
     calc(
       10px +
       var(--tree-icon-slot) +
@@ -4420,7 +4438,8 @@ html[data-prose-font="sans"] .kpress-prose h2,
      the accent bar are one constant shape a reader can track down the tree
      instead of a box that narrows as they go deeper. --tree-depth is
      published by the enclosing .tree-root / .tree-children group. */
-  padding: 2px 12px 2px calc(10px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(10px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
@@ -5528,10 +5547,11 @@ a.tab-btn {
   background: var(--sidebar-bg);
   transition: box-shadow var(--transition-fast);
 }
-/* Match the right edge of rows inside `.tree-content` (which reserves `--scrollbar-width`
-   via `scrollbar-gutter: stable`) so right-aligned totals in the metadata band align flush
-   with file and folder sizes below while the bottom border still spans the full pane width
-   (`mb-fgca`). */
+/* Match the right edge of rows inside `.tree-content` (which holds `--scrollbar-width`
+   in both overflowing and non-overflowing states via `scrollbar-gutter: stable` and
+   `overflow-y: scroll` under `@supports selector(::-webkit-scrollbar)`) so right-aligned
+   totals in the metadata band align flush with file and folder sizes below while the
+   bottom border still spans the full pane width (`mb-fgca`, `mb-o81f`). */
 .nav-metadata-band > .nav-metadata {
   padding-inline-end: calc(var(--pane-header-padding-x) + var(--scrollbar-width));
 }
@@ -7611,14 +7631,21 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 /* Monospace inside prose and chrome stays optically proportional to its
    enclosing text's x-height, independent of the active monospace or prose face.
-   Inline monospace runs sit at 0.92x enclosing 1ex (WebKit and Chrome on macOS,
-   2026-12-01); prose-embedded code blocks sit one quiet step below at 0.86x
-   enclosing 1ex, matching standalone 12px chrome blocks (0.92x of 14px chrome)
-   within 0.02px on commit pages (Chrome 159, 2026-12-28). */
+   Inline monospace runs use ONE unified --inline-code-scale everywhere
+   (calibrated per curated fontset to 0.960x geometric-mean (A, s) height:
+   borderless tinted pills in body prose and tooltips, unboxed in headings,
+   tables, and chrome). Dense document insets share a 0.90x tier: rendered
+   Markdown tables sit at 0.90x of document prose (--kpress-font-size-smaller),
+   and Document <pre> blocks use --code-block-scale (calibrated to 0.900x
+   geometric-mean height). PRs, issues, commit bodies (.chrome-prose), and
+   tooltips keep <pre> blocks at --chrome-code-block-scale (0.86x of 15px =
+   12.90), matching 12px Diff/Source blocks (0.92x of 14px = 12.88) within
+   0.02px on commit pages (Chrome 159, 2026-12-28). */
 :root {
-  --inline-code-scale: 0.92;
+  --inline-code-scale: 0.95;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
-  --code-block-scale: 0.86;
+  --code-block-scale: 0.9;
+  --chrome-code-block-scale: 0.86;
   --code-block-font-size: calc(1em * var(--code-block-scale));
 }
 
@@ -7637,6 +7664,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
   }
 }
 
+/* PRs, issues, commit bodies (.chrome-prose), and tooltips (.kpress-tooltip)
+   sit beside 12px Diff/Source code blocks, so their <pre> blocks stay on
+   --chrome-code-block-scale (0.86x) for commit-to-diff continuity. */
+:is(.chrome-prose, .kpress-tooltip) pre:not(.code-block) {
+  --code-block-font-size: calc(1em * var(--chrome-code-block-scale));
+}
+@supports (font-size-adjust: 0.5) {
+  :is(.chrome-prose, .kpress-tooltip) pre:not(.code-block) {
+    --code-block-font-size: calc(
+      1ex *
+      var(--chrome-code-block-scale) /
+      var(--inline-code-x-height-ratio)
+    );
+  }
+}
+
 /* Role 1 — Universal inline monospace: documents, messages, rendered diffs,
    tooltips, fallback Markdown, chrome notices, Event Log Details, and dialogs.
    Code inside <pre> takes Role 2 or Role 3; .git-commit-sha takes Role 4. */
@@ -7651,12 +7694,75 @@ code:not(pre *):not(.git-commit-sha) {
   font-size-adjust: var(--inline-code-x-height-ratio, none);
 }
 
-/* Prose inline code keeps its tinted box; chrome inline code stays unboxed. */
-:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
+/* Prose and tooltip inline code keep a soft tinted fill without a border so
+   inline tokens stay clean and quiet in running text; chrome inline code stays
+   unboxed. Specificity (0,2,2) beats late-loaded KPress
+   `.kpress code:not(pre code)` (0,1,3). */
+:is(.kpress-prose, .kpress-tooltip, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
+  border: 0;
   /* Keep the typographic baseline while leaving >=2.5px vertical clearance
-     between wrapped inline-code borders on tall-em-box webfont monos (measured
+     between wrapped inline-code pills on tall-em-box webfont monos (measured
      in headless Chrome at 15px prose across all 7 curated fontsets). */
   padding-block: 0.08em 0.02em;
+}
+
+/* Inline code inside headings and tables drops its background, border, and box
+   padding so wrapped tight-leading headings never collide and alternating-row
+   tables stay calm and scannable while keeping the same universal
+   --inline-code-scale. Specificity (0,2,3) beats late-loaded KPress
+   `.kpress code:not(pre code)` (0,1,3) and the prose padding rule (0,2,2). */
+:is(.kpress, .md-body:not(.metabrowser-kpress-host))
+  :is(h1, h2, h3, h4, h5, h6, table)
+  code:not(pre *) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* Dense Markdown tables sit uniformly on KPress's 0.90x tier
+   (--kpress-font-size-smaller) across normal and wide layouts, matching
+   Document code blocks' 0.90x dense-inset step. Specificity (0,3,0) beats
+   late-loaded KPress `.kpress-table` (0,1,0). */
+:root .kpress .kpress-table {
+  font-size: var(--kpress-font-size-smaller);
+}
+.md-body:not(.metabrowser-kpress-host) table {
+  font-size: 0.9em;
+}
+
+/* Systematic table text wrapping (docs/design-system.md, "Table Text Wrapping"):
+   Restore honest whole-word min-content sizing by overriding KPress's
+   `word-break: break-word` and diff-markdown's inherited
+   `overflow-wrap: anywhere`, disable ALL-CAPS header hyphenation (`hyphens: auto`),
+   and drop the artificial 6rem cell floor so short numeric/status columns stop
+   starving sibling prose columns. Structured technical tokens (paths, snake_case,
+   dotted keys, URLs, long camelCase) wrap cleanly at server-inserted <wbr>
+   delimiters (src/metabrowser/table_breaks.py) rather than mid-word. */
+:root
+  :is(
+    .kpress .kpress-prose table,
+    .kpress .kpress-table,
+    .md-body:not(.metabrowser-kpress-host) table
+  ) {
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: none;
+}
+:root
+  :is(
+    .kpress .kpress-prose table,
+    .kpress .kpress-table,
+    .md-body:not(.metabrowser-kpress-host) table
+  )
+  :is(th, td) {
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: none;
+}
+:root .kpress .kpress-table td[data-kpress-numeric="true"] {
+  white-space: nowrap;
 }
 
 /* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex
@@ -11439,6 +11545,11 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   background: var(--bg);
   container-type: inline-size;
   overscroll-behavior: contain;
+}
+@supports selector(::-webkit-scrollbar) {
+  .network-status-body {
+    overflow-y: scroll;
+  }
 }
 .network-status-footer {
   flex: none;

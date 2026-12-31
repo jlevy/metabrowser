@@ -1434,7 +1434,11 @@ def test_the_navigation_column_shares_one_left_inset() -> None:
     # padding, never in the box, so the row still spans the whole panel.
     row_start = css.index(".tree-item {")
     row_block = css[row_start : css.index("}", row_start)]
-    assert "padding: 2px 12px 2px calc(10px + (var(--tree-depth, 1) - 1)" in row_block
+    row_norm = " ".join(row_block.split())
+    assert (
+        "padding: 2px var(--pane-header-padding-x) 2px calc(10px + (var(--tree-depth, 1) - 1)"
+        in row_norm
+    )
     assert (
         "margin-left"
         not in css[css.index(".tree-children {") : css.index("}", css.index(".tree-children {"))]

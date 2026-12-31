@@ -8,9 +8,8 @@ See [Release Notes](#release-notes).
   a `v` tag through `publish.yml` and PyPI trusted publishing.
   Keep long-lived PyPI tokens out of the repository.
 - **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
-  tag and a signed, notarized disk image.
-  The owner approves the tagged signing job, checks the download and approves the image
-  checksum and notes. The agent publishes the approved draft.
+  tag and a signed, notarized disk image built and drafted automatically in CI, verified
+  on a physical Mac, and published with `--latest=false`.
 
 ## Agent-Operated Releases
 
@@ -383,50 +382,39 @@ and GitHub protections under O4 and O5.
 
 ### App Release Checklist
 
-1. Verify the latest published CLI and qualify the app against that exact wheel.
-   In the app preparation pull request set the minimum and `isReleased`, update
-   `apps/macos/VERSION`, assemble the [app notes](../apps/macos/README.md#release-notes)
-   and clear the native fragment queue.
-   Keep the public download link on the alpha until the new image is public.
-   Run `make verify` and `make macos-test`.
+1. Verify the latest published CLI on PyPI and qualify the app against that exact wheel
+   (`devtools.check_app_contract qualify .venv/bin/metab --require-published`). In the
+   app preparation pull request set `MetabRequirement.minimumRelease` and
+   `isReleased = true`, update `apps/macos/VERSION`, and write
+   `apps/macos/release-notes/<VERSION>.md`
+   ([app notes](../apps/macos/README.md#release-notes)). Run `make verify` and
+   `make macos-test`.
 
-2. Record the landed commit’s full SHA as `RELEASE_COMMIT`. Confirm O4 and O5 with the
-   owner. Complete the
-   [app rehearsal, readiness and live checks](#what-must-be-checked-before-every-release).
-   Build the ad hoc image locally at that same commit with
-   `make macos-release NOTARIZE=0`. Run the
-   [manual setup and upgrade checks](project/qa/qa-macos-app-hand-checks.md) with the
-   published CLI minimum before tagging.
-
-3. Obtain owner approval for that commit and the notes.
-   From the approved checkout look up the tag on GitHub.
+2. Record the landed commit’s full SHA as `RELEASE_COMMIT`, confirm O4 secrets and O5
+   tag protections are intact, and verify the `macos-v<VERSION>` tag is absent before
+   creating it via the GitHub API:
 
    ```shell
    V="$(cat apps/macos/VERSION)"
    gh api "repos/jlevy/metabrowser/git/ref/tags/macos-v$V" --jq .object.sha
-   ```
-
-   Create the tag only after confirming its absence.
-   Stop on lookup errors or a different SHA. If the tag already points to
-   `RELEASE_COMMIT`, inspect the existing run and draft before retrying.
-   For a new tag, create it at the approved SHA and verify the result.
-
-   ```shell
    gh api repos/jlevy/metabrowser/git/refs \
      -f ref="refs/tags/macos-v$V" -f sha="$RELEASE_COMMIT"
    gh api "repos/jlevy/metabrowser/git/ref/tags/macos-v$V" --jq .object.sha
    ```
 
-4. The tag starts [the release workflow](../.github/workflows/macos-release.yml).
-   Only the owner approves the `macos-release` deployment, in the web UI after
-   confirming the run’s commit.
-   CI signs, notarizes, staples, attests and creates the draft.
-   Follow [Each Release](../apps/macos/README.md#each-release) for the download checks
-   with `BUILT=ci`, the owner’s launch and upgrade checks, approval of the digest and
-   notes, and publication with `--latest=false`. Verify the immutable assets again,
-   confirm the CLI remains Latest, then update the
-   [installation guide](guide-installation.md#the-macos-app) to point to the published
-   image.
+3. The tag automatically triggers
+   [the release workflow](../.github/workflows/macos-release.yml): `check` → cache-free
+   `test` (including PyPI wheel qualification) → `sign` (ephemeral keychain, Developer
+   ID signing, Apple notarization, stapling) → `draft` (build provenance attestation and
+   draft GitHub Release titled `macOS App v<VERSION>`).
+
+4. From a physical Mac at `RELEASE_COMMIT`, verify the draft with
+   `make macos-check-release TAG="macos-v$V" BUILT=ci EXPECTED_TEAM_ID="$EXPECTED_TEAM_ID"`
+   (full local XProtect `syspolicy_check distribution`, `spctl`, stapled tickets,
+   `codesign --check-notarization`, checksum, and build provenance attestation).
+   Publish with `--draft=false --latest=false`, re-run `make macos-check-release` to
+   verify the immutable release attestation, confirm the CLI remains Latest, and update
+   [Installation](guide-installation.md#the-macos-app) to point to the published image.
 
 ## Release Notes
 
