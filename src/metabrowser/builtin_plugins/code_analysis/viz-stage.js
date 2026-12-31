@@ -101,6 +101,7 @@ function sourceBrowser(doc, onOpenPath) {
   const details = doc.createElement("details");
   details.className = "ca-source-browser";
   const summary = doc.createElement("summary");
+  summary.className = "disclosure-toggle";
   summary.textContent = "Browse symbols and dependencies";
   const file = doc.createElement("select");
   const target = doc.createElement("select");

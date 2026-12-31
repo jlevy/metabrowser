@@ -150,9 +150,9 @@ html[data-theme="dark"] {
   border-radius: var(--radius-chrome);
 }
 
-.ca-source-browser :focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
+.ca-source-browser select:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .ca-plate-viewport {
