@@ -48,10 +48,11 @@ notary_credentials() {
 
 # Runs `syspolicy_check notary-submission`, which "Runs the same checks on an app as the
 # Apple notary service" (man syspolicy_check), on the app "$1", so a rejection costs no
-# submission against the daily limit. Returns its status; it prints its own findings.
+# submission against the daily limit. Delegates to `run_syspolicy_check` (gatekeeper-lib.sh)
+# so CI VMs without an initialized XProtect payload fail closed on every other finding.
 presubmission_check() {
   echo "notarize: checking $(basename "$1") as the notary service would (syspolicy_check notary-submission)"
-  syspolicy_check notary-submission "$1"
+  run_syspolicy_check notary-submission "$1"
 }
 
 # Downloads the notary log of submission "$1" to "$2", with the credentials in

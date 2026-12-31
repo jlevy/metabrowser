@@ -273,10 +273,15 @@ codesign() {
 }
 syspolicy_check() {
   echo "syspolicy_check $*" >>"$stub_calls"
-  [[ "${stub_presubmission:-pass}" == pass ]] || {
-    echo "App has failed one or more pre-notarization checks." >&2
-    return 1
-  }
+  if [[ "${stub_presubmission:-pass}" == pass ]]; then
+    return 0
+  fi
+  if [[ "${stub_presubmission:-}" == ci-xprotect-only && "${3:-}" == --json ]]; then
+    printf '{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}\n'
+    return 70
+  fi
+  echo "App has failed one or more pre-notarization checks." >&2
+  return 70
 }
 ditto() {
   echo "ditto $*" >>"$stub_calls"
@@ -314,6 +319,23 @@ if ((status != 0)) && said "fails the notary service's checks; nothing was submi
   pass "a failed pre-submission check stops before anything is submitted"
 else
   fail "a failed pre-submission check: status $status: $(cat "$work/out")"
+fi
+: >"$stub_calls"
+run env -u CI SIGN_KEYCHAIN="$work/release.keychain-db" APPLE_KEYCHAIN_PROFILE=metabrowser-notary \
+  stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1 \
+  scripts/notarize.sh "$work/release/Metabrowser.app"
+if ((status != 0)) && said "fails the notary service's checks; nothing was submitted" &&
+  ! grep -q "notarytool submit" "$stub_calls"; then
+  pass "notarize.sh outside CI still fails closed on Internal Xprotect Error"
+else
+  fail "notarize.sh outside CI on Internal Xprotect Error: status $status: $(cat "$work/out")"
+fi
+notarize CI=true stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1
+if ((status == 0)) && said "Internal Xprotect Error" &&
+  grep -q "notarytool submit" "$stub_calls" && grep -q "stapler staple" "$stub_calls"; then
+  pass "notarize.sh under CI=true proceeds to notarytool submit when syspolicy_check reports Internal Xprotect Error only"
+else
+  fail "notarize.sh under CI=true on Internal Xprotect Error only: status $status: $(cat "$work/out")"
 fi
 notarize stub_log=accepted-warning.json NOTARIZE=1
 if ((status == 0)) && said "notary record:" && said "notary warning:" &&
@@ -1978,6 +2000,85 @@ if (
   pass "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 warns on a draft when immutable releases are off (while default stays fatal)"
 else
   fail "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 did not allow an unnotarized alpha draft"
+fi
+
+# ── run_syspolicy_check CI VM XProtect-only tolerance ────────
+# On Apple Virtualization Framework CI VMs (CI=true), syspolicy_check fails with
+# "Internal Xprotect Error" because XProtect has no initialized payload. Everything else
+# — and every failure on a non-CI physical Mac — must fail closed.
+xprotect_only_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}'
+xprotect_plus_other_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"},{"SyspolicyCheckShortError":"Notary Ticket Missing","SyspolicyCheckErrorLevel":"Fatal"}]}'
+empty_output_json='{"output":[]}'
+
+test_syspolicy_case() {
+  local stub_mode="$1" ci_val="$2"
+  (
+    syspolicy_check() {
+      if [[ "$stub_mode" == pass ]]; then
+        echo "App passed all pre-notarization checks."
+        return 0
+      fi
+      if [[ "${3:-}" == --json ]]; then
+        case "$stub_mode" in
+          xprotect-only) printf '%s\n' "$xprotect_only_json" ;;
+          xprotect-plus-other) printf '%s\n' "$xprotect_plus_other_json" ;;
+          empty-output) printf '%s\n' "$empty_output_json" ;;
+          malformed-json) printf '%s\n' 'not valid json {' ;;
+        esac
+        return 70
+      fi
+      echo "App has failed one or more pre-notarization checks." >&2
+      return 70
+    }
+    if [[ "$ci_val" == unset ]]; then
+      unset CI
+    else
+      export CI="$ci_val"
+    fi
+    run_syspolicy_check notary-submission "/fake/Metabrowser.app"
+  )
+}
+
+run test_syspolicy_case pass unset
+if ((status == 0)) && said "App passed all pre-notarization checks"; then
+  pass "run_syspolicy_check passes directly when syspolicy_check exits 0"
+else
+  fail "run_syspolicy_check native pass: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only unset
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed on Internal Xprotect Error outside CI (physical Mac)"
+else
+  fail "run_syspolicy_check tolerated Internal Xprotect Error outside CI: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only true
+if ((status == 0)) && said "Internal Xprotect Error" && said "deferring XProtect scanning"; then
+  pass "run_syspolicy_check tolerates Internal Xprotect Error alone when CI=true"
+else
+  fail "run_syspolicy_check CI XProtect-only tolerance: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-plus-other true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when another finding accompanies Internal Xprotect Error"
+else
+  fail "run_syspolicy_check ignored Notary Ticket Missing alongside Internal Xprotect Error: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case empty-output true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json reports an empty output array on failure"
+else
+  fail "run_syspolicy_check tolerated empty output array on failure: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case malformed-json true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json output is malformed"
+else
+  fail "run_syspolicy_check tolerated malformed JSON: $(cat "$work/out")"
 fi
 
 if ((failures)); then
