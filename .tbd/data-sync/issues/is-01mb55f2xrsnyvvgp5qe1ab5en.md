@@ -3,14 +3,29 @@ type: is
 id: is-01mb55f2xrsnyvvgp5qe1ab5en
 title: "Notarized macOS app publishing (macos-v0.3.0): signing hardening, GitHub/Apple setup, and CI release"
 kind: epic
-status: in_progress
+status: open
 priority: 1
-version: 13
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1357
     at: 2026-12-31T05:28:21.118Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1370
+    at: 2026-12-31T17:42:16.959Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1376
+    at: 2026-12-31T17:42:18.390Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1377
+    at: 2026-12-31T17:42:19.615Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1378
+    at: 2026-12-31T17:42:20.708Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1381
+    at: 2026-12-31T17:42:21.702Z
 labels:
   - linear
   - Improvement
@@ -26,7 +41,7 @@ child_order_hints:
   - is-01m7k5rvkfvf6ps5pn7g5d6rt0
   - is-01mb6j620za979vgh1kc0y9nsd
 created_at: 2026-12-31T04:24:24.736Z
-updated_at: 2026-12-31T17:25:54.845Z
+updated_at: 2026-12-31T17:52:51.879Z
 extensions:
   linear:
     id: fd50deb7-86af-4ff0-95f5-061200f3b372
