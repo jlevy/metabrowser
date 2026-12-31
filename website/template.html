@@ -1,10 +1,12 @@
 <section class="mb-start" id="get-started" aria-label="Get started">
   <div class="mb-start-grid">
     <div class="mb-start-cell mb-start-mac">
-      <div class="mb-start-label">macOS App · Recommended</div>
+      <div class="mb-start-head">
+        <h2 class="mb-start-title">Native macOS app</h2>
+        <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
+      </div>
       <div class="mb-start-mac-row">
         <a id="download" class="btn mb-cta" href="$dmg">Download for Mac</a>
-        <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
       </div>
       <p class="mb-start-note">
         Signed &amp; notarized. First launch walks you through
@@ -17,25 +19,25 @@
       </div>
     </div>
     <div class="mb-start-cell mb-start-cli">
-      <div class="examples">
-        <div class="tab-bar" role="group" aria-label="CLI target" hidden>$examples</div>
+      <div class="mb-start-head">
+        <h2 class="mb-start-title">Browse your current folder</h2>
         <a class="mb-start-link" href="docs/installation.html#install-uv">Install uv</a>
       </div>
       <div class="mb-command-bar command">
-        <code>$command <span id="target">.</span></code>
-        <button type="button" class="btn" id="copy" hidden>$copy <span aria-live="polite">Copy</span></button>
+        <code>$command .</code>
+        <button type="button" class="btn mb-copy-btn" data-copy-command hidden>$copy <span aria-live="polite">Copy</span></button>
       </div>
-      <div class="mb-start-note" id="cli-default-note">
-        Run in any terminal on macOS or Linux to open in your web browser.
-      </div>
-      <div class="hint" hidden>GitHub repos need Git on macOS or Linux. Press <kbd>T</kbd> and search for <code></code>.</div>
+      <p class="mb-start-note">
+        Run in any terminal on macOS or Linux to open your folder in a browser, or
+        <a href="#examples">try a public repository</a>.
+      </p>
     </div>
   </div>
 </section>
 
 <section class="mb-showcase gallery" role="group" aria-label="Explore Metabrowser">
+  <div class="tab-bar tabs" aria-label="Feature demos">$tabs</div>
   <div class="mb-showcase-frame">
-    <div class="tab-bar tabs" aria-label="Feature demos">$tabs</div>
     <div class="screen" id="screen">
       <a id="still" href="$cover" target="_blank" rel="noopener"><img src="$cover" alt="$caption" fetchpriority="high"></a>
     </div>

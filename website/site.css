@@ -39,15 +39,8 @@ body.kpress-frame {
   padding: 0 20px;
 }
 
-.mb-site-header.mb-home-header .mb-site-bar {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 0 24px;
-}
-
 .mb-site-brand,
-.mb-site-nav-group,
-.mb-header-controls {
+.mb-site-nav-group {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -110,37 +103,13 @@ body.kpress-frame {
   vertical-align: -0.24em;
 }
 
-.mb-header-controls {
+:root .mb-site-header .settings-toggle {
   padding-left: 8px;
   border-left: 1px solid var(--border);
-  gap: 4px;
 }
 
-.mb-header-controls .icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mb-header-controls .icon-btn svg {
+:root .mb-site-header .icon-btn svg {
   vertical-align: 0;
-}
-
-.theme-icon,
-.font-icon {
-  display: none;
-  line-height: 0;
-}
-
-#theme-toggle[data-theme-icon="system"] .theme-icon-system,
-#theme-toggle[data-theme-icon="light"] .theme-icon-light,
-#theme-toggle[data-theme-icon="dark"] .theme-icon-dark {
-  display: inline-flex;
-}
-
-#prose-font-toggle[data-prose-icon="sans"] .font-icon-sans,
-#prose-font-toggle[data-prose-icon="serif"] .font-icon-serif {
-  display: inline-flex;
 }
 
 :root .mb-site-header .mb-drawer-toggle {
@@ -266,13 +235,13 @@ body.mb-home-body .kpress-prose {
 }
 
 body.mb-home-body .kpress-prose > h1:first-child {
-  font-family: var(--font-sans);
-  font-size: clamp(1.9rem, 3.2vw, 2.65rem);
-  font-weight: var(--weight-bold);
-  letter-spacing: -0.028em;
-  line-height: 1.13;
+  font-family: var(--kpress-host-font-serif);
+  font-size: clamp(2.1rem, 3.5vw, 2.9rem);
+  font-weight: var(--mb-prose-body-weight, 400);
+  letter-spacing: -0.02em;
+  line-height: 1.14;
   color: var(--text);
-  max-width: 28ch;
+  max-width: 24ch;
   text-wrap: balance;
   margin: 0 0 12px;
 }
@@ -308,27 +277,37 @@ body.mb-home-body .kpress-site-footer {
 .mb-start-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-document);
+  gap: 16px;
 }
 
 .mb-start-cell {
   background: var(--bg);
-  padding: 14px 18px;
+  border: var(--kpress-card-border, var(--panel-border));
+  border-radius: var(--radius-document);
+  box-shadow: var(--kpress-card-shadow, var(--shadow-sm));
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
-.mb-start-label {
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  text-transform: var(--label-text-transform);
-  letter-spacing: var(--label-letter-spacing);
-  color: var(--muted);
+.mb-start-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+body.mb-home-body .kpress-prose h2.mb-start-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+  color: var(--text);
 }
 
 .mb-start-mac-row {
@@ -361,7 +340,6 @@ body.mb-home-body .kpress-site-footer {
 }
 
 .mb-start-note,
-.hint,
 .mac-guide {
   margin: 0;
   color: var(--muted);
@@ -375,20 +353,6 @@ body.mb-home-body .kpress-site-footer {
   color: var(--text);
 }
 
-.examples {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  border-bottom: 1px solid var(--border);
-  margin: -4px 0 2px;
-}
-
-:root .mb-start .examples .tab-btn {
-  block-size: 30px;
-  line-height: calc(30px - var(--tab-active-border-width));
-}
-
 .mb-start-link {
   font-size: var(--nav-font-size);
   white-space: nowrap;
@@ -399,50 +363,75 @@ body.mb-home-body .kpress-site-footer {
   text-decoration: underline;
 }
 
-:root .mb-start .mb-command-bar code {
+:root .mb-command-bar code {
   border: 0;
   background: transparent;
   padding: 0;
-  font-size: var(--body-font-size);
   white-space: nowrap;
   overflow-x: auto;
 }
 
-:root .mb-start #copy {
+:root .mb-copy-btn {
   white-space: nowrap;
   min-width: 6.2em;
   flex-shrink: 0;
 }
 
-#target {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: top;
+.mb-copy-btn svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  vertical-align: -0.25em;
+}
+
+.mb-example-card {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+body.mb-home-body .kpress-prose h3.mb-card-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.mb-example-card .mb-command-bar {
+  margin-top: auto;
+}
+
+:root .mb-example-card .mb-command-bar code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-x: visible;
 }
 
 /* ── Feature showcase stage ─────────────────────────────────── */
 .mb-showcase {
-  margin: 0 0 40px;
+  margin: 26px 0 40px;
   font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
 }
 
-.mb-showcase-frame {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-document);
-  background: var(--bg);
-  box-shadow: var(--shadow-md);
-  overflow: hidden;
-}
-
 :root .mb-showcase .tabs {
-  background: var(--sidebar-bg);
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
-  padding: 0 8px;
+  padding: 0;
+  margin: 0 0 14px;
+  justify-content: flex-start;
 }
 
 .mb-showcase .tabs a {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.mb-showcase-frame {
+  border: var(--kpress-card-border, var(--panel-border));
+  border-radius: var(--radius-document);
+  background: var(--bg);
+  box-shadow: var(--kpress-card-shadow, var(--shadow-sm));
+  overflow: hidden;
 }
 
 .screen {
@@ -530,74 +519,20 @@ body.mb-home-body .kpress-site-footer {
 
 /* ── Structured below-the-fold sections ─────────────────────── */
 .mb-section {
-  margin: 0 0 36px;
+  margin: 0 0 40px;
+  scroll-margin-top: 60px;
   font-family: var(--font-sans);
-}
-
-.mb-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 14px;
-}
-
-.mb-section-eyebrow {
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  text-transform: var(--label-text-transform);
-  letter-spacing: var(--label-letter-spacing);
-  color: var(--muted);
-  margin: 0 0 4px;
 }
 
 body.mb-home-body .kpress-prose .mb-section h2 {
-  font-family: var(--font-sans);
+  font-family: var(--kpress-host-font-serif);
   font-style: normal;
-  font-size: 1.35rem;
-  font-weight: var(--weight-bold);
-  letter-spacing: -0.02em;
+  font-size: 1.55rem;
+  font-weight: var(--mb-prose-body-weight, 400);
+  letter-spacing: -0.015em;
   line-height: 1.25;
-  margin: 0;
+  margin: 0 0 14px;
   color: var(--text);
-}
-
-.mb-section-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--nav-font-size);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.mb-section-link svg {
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-  flex-shrink: 0;
-}
-
-.mb-section-link:hover {
-  text-decoration: underline;
-}
-
-.mb-card-body a {
-  color: var(--link);
-}
-
-.mb-manual-card {
-  text-decoration: none;
-  transition: background var(--transition-fast);
-}
-
-.mb-manual-card:hover {
-  background: var(--sidebar-bg);
-  text-decoration: none;
-}
-
-.mb-manual-card .mb-card-title {
-  color: var(--link);
 }
 
 .mb-manual-grid {
@@ -622,14 +557,10 @@ body.mb-home-body .kpress-prose .mb-section h2 {
   .mb-manual-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .mb-showcase .tabs a {
-    flex-basis: 25%;
-  }
 }
 
 @media (width < 560px) {
-  .mb-site-bar,
-  .mb-site-header.mb-home-header .mb-site-bar {
+  .mb-site-bar {
     padding: 0 10px;
     gap: 6px;
   }
@@ -640,9 +571,8 @@ body.mb-home-body .kpress-prose .mb-section h2 {
   .mb-site-nav-group {
     gap: 4px;
   }
-  .mb-header-controls {
+  :root .mb-site-header .settings-toggle {
     padding-left: 4px;
-    gap: 2px;
   }
   body.mb-home-body .kpress-page-main > .kpress-doc {
     padding: 20px 14px 0;
@@ -650,19 +580,14 @@ body.mb-home-body .kpress-prose .mb-section h2 {
   :root .mb-site-header .tab-bar {
     --tab-padding-x: var(--tab-compact-padding-x);
   }
-  .examples {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
   .mb-start-cell {
     padding: 12px 14px;
   }
-  :root .mb-start .mb-command-bar code {
-    font-size: var(--ui-small-font-size);
+  :root .mb-command-bar code {
     white-space: normal;
   }
-  .mb-showcase .tabs a {
-    flex: 1 0 auto;
+  :root .mb-showcase .tabs {
+    --tab-padding-x: var(--tab-compact-padding-x);
   }
   .actions {
     margin-left: 0;

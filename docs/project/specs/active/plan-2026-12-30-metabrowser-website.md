@@ -54,11 +54,10 @@ backend server, user accounts, or hosted Metabrowser session.
   `metabrowser.fonts.compile_fontset_css("public", ...)` with verified `.woff2` blobs in
   `website/fonts/`. KPress renders with `mono_font="system"` so KPress never loads
   unused bundled monospace sheets.
-- **Homepage typography (`/`):** Dominant **Public Sans** (`--font-sans`) across the
-  header, display headline, lede, action strip, showcase controls, feature grid, and
-  footer. Subtle **Gelasio italic** (`.mb-serif-accent` reading
-  `--kpress-host-font-serif`) highlights editorial callouts without turning the landing
-  page into a serif essay.
+- **Homepage typography (`/`):** Dominant **Public Sans** (`--font-sans`) across chrome,
+  controls, cards, and body copy; **Gelasio** (`--kpress-host-font-serif`) for the hero
+  headline and major section headings, plus Metabrowser’s calibrated `Google Sans Code`
+  inline code (`code:not(pre *):not(.git-commit-sha)`).
 - **Manuals typography (`/docs/`):** Reads in Metabrowser’s KPress document engine with
   a persisted **Sans | Serif** toggle (`kpress.proseFont`, defaulting to `sans` or the
   reader’s stored preference) and upright `h2`s in sans mode
@@ -73,17 +72,19 @@ backend server, user accounts, or hosted Metabrowser session.
 
 ### Homepage (`/`)
 
-1. **Thin Metabrowser Header (`.mb-site-header`):**
-   - Matches `--pane-header-row-height`, hairline bottom rule
-     (`1px solid var(--border)`), and `--bg` / `--header-bg` surface.
+1. **Identical Top Bar Across Homepage and Docs (`.mb-site-header`):**
+   - Full-bleed bar at one fixed height (`44px`), hairline bottom rule
+     (`1px solid var(--border)`), and identical horizontal positions so switching
+     between `Overview` and `Docs` never shifts the header.
    - Left: App icon + **METABROWSER** small-caps Public Sans wordmark aligned to the
      icon baseline.
-   - Right: Minimal `.tab-bar` (`Overview`, `Docs`, `GitHub`) plus a compact Light /
-     Dark / System theme toggle button.
+   - Right: Minimal `.tab-bar` (`Overview`, `Docs`, `GitHub`) beside Metabrowser’s real
+     **Settings gear** (`#settings-btn` → `#settings-menu` popover with Theme and, on
+     `/docs/`, Reading font `.menu-chooser` controls).
 2. **Compact Above-the-Fold Hero:**
-   - Crisp Public Sans headline
-     (`Browse millions of files and thousands of PRs effortlessly.`) and a concise
-     two-line subtitle.
+   - Gelasio serif headline
+     (`Browse millions of files and thousands of PRs effortlessly.`) paired with a
+     concise Public Sans subtitle.
    - One compact, unified **Get Started** band (`.mb-start-grid`) placing both start
      paths side by side on desktop (stacked on narrow screens) so the showcase begins
      above the fold:
@@ -91,10 +92,10 @@ backend server, user accounts, or hosted Metabrowser session.
        pointing to the verified disk image from `README.md` Quick Start, concise
        requirement line (`macOS 26+ · Apple silicon · Signed & notarized`), and
        progressive disclosure of the drag-to-Applications first-run guide.
-     - **CLI & Browser (Any Platform):** Compact `.tab-bar` target switcher
-       (`This folder` | `CPython` | `Mathlib`) beside `Install uv`, paired with the
-       reusable `.mb-command-bar` (`uvx metabrowser@latest serve .` + Copy button) and
-       contextual Quick Search hint for remote GitHub targets.
+     - **Browse your current folder (Any Platform):** Direct `Install uv` link beside
+       the eyebrow, paired with the reusable `.mb-command-bar`
+       (`uvx metabrowser@latest serve .` + Copy button) and a link down to the dedicated
+       **Examples to try** subsection (`CPython`, `Mathlib`).
 3. **Interactive Feature Showcase (`.mb-showcase`):**
    - Clean framed stage (`1600×1094` aspect ratio, `1px solid var(--border)`, subtle
      elevation) with a top feature tab bar switching 7 visually distinct product views:

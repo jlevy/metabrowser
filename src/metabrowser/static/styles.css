@@ -2469,6 +2469,7 @@ body.standalone-page {
    Consumes the panel envelope tokens (--panel-border, --panel-header-bg,
    --radius-document, --shadow-sm) so cards across dashboards, plugins,
    and standalone tool surfaces share one square container grammar. */
+/* standalone:start */
 .panel-card {
   background: var(--viz-surface);
   border: var(--panel-border);
@@ -2478,6 +2479,7 @@ body.standalone-page {
   flex-direction: column;
   min-width: 0;
 }
+/* standalone:end */
 .panel-card-head {
   background: var(--panel-header-bg);
   border-bottom: 1px solid var(--border);
@@ -2950,6 +2952,7 @@ details[open] > summary.fold-expander::before {
    line, the line the main page's Up is centered on across the divider. As a block it was
    a 25 px line box with the gear at its top, and the gear's center 0.5 px above the
    row's (Chrome 152, 2026-11-18). */
+/* standalone:start */
 .settings-toggle {
   display: flex;
   flex: 0 0 auto;
@@ -3241,6 +3244,7 @@ details[open] > summary.fold-expander::before {
   width: var(--menu-seg-icon-size);
   height: var(--menu-seg-icon-size);
 }
+/* standalone:end */
 /* The text field primitive (docs/design-system.md, "Text Fields"): the border, the
    recessed fill, the ink, the padding, the hover, and the focus ring of every typed or
    chosen value that is not a button. A use site carries `.field` in its markup and sets
@@ -3493,6 +3497,7 @@ html.theme-anim .menu {
    word "or" between alternatives, and one expanded spoken phrase for
    them; callers never assemble those pieces themselves. */
 
+/* standalone:start */
 .kbd {
   display: inline-block;
   box-sizing: border-box;
@@ -3514,6 +3519,7 @@ html.theme-anim .menu {
   text-box: var(--text-box-trim);
   vertical-align: baseline;
 }
+/* standalone:end */
 
 .visually-hidden {
   position: absolute;
@@ -7147,12 +7153,12 @@ a.tab-btn {
   border-radius: var(--radius-document);
   background: var(--code-bg);
   padding: 8px 12px;
+  font-size: var(--body-font-size);
 }
 .mb-command-bar code {
   border: 0;
   background: transparent;
   padding: 0;
-  font-size: var(--body-font-size);
   overflow-wrap: anywhere;
   -webkit-user-select: all;
   user-select: all;
@@ -7161,18 +7167,41 @@ a.tab-btn {
 .mb-card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-document);
+  gap: 16px;
 }
 .mb-card {
   background: var(--bg);
+  border: var(--kpress-card-border, var(--panel-border));
+  border-radius: var(--radius-document);
+  box-shadow: var(--kpress-card-shadow, var(--shadow-sm));
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+.mb-link-card {
+  text-decoration: none;
+  color: inherit;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+.mb-link-card:hover {
+  border-color: var(--viz-border-strong);
+  background: var(--sidebar-bg);
+  text-decoration: none;
+}
+.mb-link-card .mb-card-title {
+  color: var(--text);
+  transition: color var(--transition-fast);
+}
+.mb-link-card:hover .mb-card-title {
+  color: var(--link);
+}
+.mb-link-card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .mb-card-title {
   margin: 0;
@@ -7922,6 +7951,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* In font-size, ex reads the parent's x-height. The normalization ratio converts
    each optical target to a font size and adjusts the monospace face to the same
    ratio, so the ratio cancels out: used_ex = 1ex * scale. */
+/* standalone:start */
 @supports (font-size-adjust: 0.5) {
   :root {
     --inline-code-x-height-ratio: 0.5;
@@ -8068,6 +8098,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   overflow-x: auto;
   padding: 0.45rem 0.5rem;
 }
+/* standalone:end */
 
 /* A KPress document carries md-body as well as the host class. Scope the
    fallback away from those documents so KPress owns the code block chrome. */

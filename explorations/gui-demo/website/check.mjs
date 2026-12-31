@@ -150,13 +150,13 @@ try {
       features: [{ name: "prefers-color-scheme", value: theme }],
     });
     await send("Page.navigate", { url: url.href });
-    await waitFor("!!document.querySelector('.examples .tab-bar:not([hidden])')", 60000);
+    await waitFor("!!document.querySelector('button[data-copy-command]:not([hidden])')", 60000);
     await inspect(
       theme,
-      [main, ".tabs", ".examples"],
+      [main, ".tabs"],
       [
-        [".kpress-prose > h1", "Public Sans"],
-        [".mb-serif-accent", "Gelasio"],
+        [".kpress-prose > h1", "Gelasio"],
+        [".mb-card-body", "Public Sans"],
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
     );
@@ -172,14 +172,17 @@ try {
         [".mb-doc-sidebar .mb-doc-nav-item.active", "Public Sans"],
       ],
     );
-    // Toggle reading font to Serif and confirm Gelasio takes over prose.
-    await evaluate("document.getElementById('prose-font-toggle').click()");
+    // Open Metabrowser's Settings menu, switch to Serif, and confirm Gelasio takes over prose.
+    await evaluate("document.getElementById('settings-btn').click()");
+    await waitFor("!document.getElementById('settings-menu').hidden");
+    await evaluate("document.querySelector('#settings-menu [data-font-choice=\"serif\"]').click()");
     await waitFor("document.documentElement.dataset.kpressProseFont === 'serif'");
     await evaluate("document.fonts.ready.then(() => true)");
     await assertFont(".kpress-prose p", "Gelasio");
-    // Reset back to Sans so subsequent theme runs start cleanly.
-    await evaluate("document.getElementById('prose-font-toggle').click()");
+    // Reset back to Sans and close menu so subsequent theme runs start cleanly.
+    await evaluate("document.querySelector('#settings-menu [data-font-choice=\"sans\"]').click()");
     await waitFor("document.documentElement.dataset.kpressProseFont === 'sans'");
+    await evaluate("document.getElementById('settings-btn').click()");
     console.log(`${theme} passed`);
   }
 } finally {

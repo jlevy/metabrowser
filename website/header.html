@@ -10,13 +10,8 @@
         <a class="tab-btn$docs_state" href="$docs"$docs_current>Docs</a>
         <a class="tab-btn" href="$repo">$github GitHub</a>
       </nav>
-      <div class="mb-header-controls">
-        $font_btn
-        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch color theme" title="Theme: System" data-theme-icon="system">
-          <span class="theme-icon theme-icon-system">$monitor</span>
-          <span class="theme-icon theme-icon-light">$sun</span>
-          <span class="theme-icon theme-icon-dark">$moon</span>
-        </button>
+      <div class="settings-toggle" id="settings-control" aria-expanded="false">
+        <button class="icon-btn settings-btn" id="settings-btn" type="button" aria-haspopup="true" aria-controls="settings-menu" aria-label="Metabrowser menu" title="Settings">$gear</button>
       </div>
     </div>
   </div>

@@ -25,8 +25,8 @@ def _regions(stylesheet: Path) -> str:
             raise ValueError(f"Invalid standalone region in {stylesheet.name}")
         if mode == "controls":
             # KPress prose styles all links. Controls inside the header,
-            # start strip, or showcase keep the chrome's ink, hover, and focus rules.
-            block = f":root :is(.mb-site-header, .mb-showcase, .mb-start) {{\n{block}\n}}"
+            # start strip, showcase, or example cards keep the chrome's ink, hover, and focus rules.
+            block = f":root :is(.mb-site-header, .mb-showcase, .mb-start, .mb-example-card) {{\n{block}\n}}"
         fragments.append(block)
     return re.sub(r"/\*.*?\*/", "", "\n".join(fragments), flags=re.DOTALL)
 
@@ -67,7 +67,7 @@ def icons(package: Path) -> dict[str, str]:
     result = _glyphs(
         registry,
         "ICONS",
-        ("copy", "sun", "moon", "monitor", "serif", "sans", "list"),
+        ("copy", "gear", "sun", "moon", "monitor", "serif", "sans", "list"),
     )
     result.update(_glyphs(sdk, "destinationGlyphs", ("github", "arrowRight")))
     css = (package / "static/styles.css").read_text(encoding="utf-8")

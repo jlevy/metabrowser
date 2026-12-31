@@ -125,48 +125,95 @@ def _render_inline_markdown(markdown: str) -> str:
 
 def _render_home_sections(
     features: list[dict[str, str]],
+    examples: list[dict[str, str]],
+    command_prefix: str,
+    copy_svg: str,
     manuals_highlights: list[list[str]],
-    arrow_svg: str,
 ) -> str:
-    """Build reusable hairline card grids for features and built-in manuals."""
+    """Build reusable hairline card grids for features, repo examples, and manuals."""
     feature_cards: list[str] = []
     for item in features:
         body_html = _render_inline_markdown(item["body"])
         feature_cards.append(
-            '<div class="mb-card">'
-            f'<h3 class="mb-card-title">{escape(item["title"])}</h3>'
-            f'<p class="mb-card-body">{body_html}</p>'
+            f'<a class="mb-card mb-link-card" href="{escape(item["href"])}">'
+            f'<span class="mb-card-title">{escape(item["title"])}</span>'
+            f'<span class="mb-card-body">{body_html}</span>'
+            "</a>"
+        )
+    example_cards: list[str] = []
+    for item in examples:
+        full_cmd = f"{command_prefix} {item['target']}"
+        search_tip = (
+            f' Press <kbd class="kbd">T</kbd> and search for <code>{escape(item["search"])}</code>.'
+            if item.get("search")
+            else ""
+        )
+        example_cards.append(
+            '<div class="mb-card mb-example-card">'
+            f'<h3 class="mb-card-title">{escape(item["name"])}</h3>'
+            f'<p class="mb-card-body">{escape(item["description"])}{search_tip}</p>'
+            '<div class="mb-command-bar">'
+            f"<code>{escape(full_cmd)}</code>"
+            f'<button type="button" class="btn mb-copy-btn" data-copy-command hidden>'
+            f'{copy_svg} <span aria-live="polite">Copy</span></button>'
+            "</div>"
             "</div>"
         )
     manual_cards: list[str] = []
     for title, href, summary in manuals_highlights:
         manual_cards.append(
-            f'<a class="mb-card mb-manual-card" href="{escape(href)}">'
+            f'<a class="mb-card mb-link-card" href="{escape(href)}">'
             f'<span class="mb-card-title">{escape(title)}</span>'
             f'<span class="mb-card-body">{escape(summary)}</span>'
             "</a>"
         )
     return (
         '<section class="mb-section" id="features" aria-labelledby="features-heading">'
-        '<div class="mb-section-head">'
-        '<div><p class="mb-section-eyebrow">Capabilities</p>'
-        '<h2 id="features-heading">Built for speed, scale, and extensibility</h2></div>'
-        f'<a class="mb-section-link" href="../docs/metabrowser-system-design.md">System design {arrow_svg}</a>'
-        "</div>"
+        '<h2 id="features-heading">Built for speed, scale, and extensibility</h2>'
         f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
         "</section>"
+        '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
+        '<h2 id="examples-heading">Try Metabrowser on a large public repository</h2>'
+        '<p class="mb-editorial-note">'
+        "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
+        "(requires Git on macOS or Linux). First run mirrors the repo locally; subsequent opens are instant."
+        "</p>"
+        f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
+        "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
-        '<div class="mb-section-head">'
-        '<div><p class="mb-section-eyebrow">Documentation</p>'
-        '<h2 id="manuals-heading">Read the same manuals shipped with <code>metab docs</code></h2></div>'
-        f'<a class="mb-section-link" href="../docs/README.md">Open doc browser {arrow_svg}</a>'
-        "</div>"
+        '<h2 id="manuals-heading">Read the same manuals shipped with <code>metab docs</code></h2>'
         '<p class="mb-editorial-note">'
         "Every guide below is rendered directly from the repository’s checked-in Markdown—"
         '<span class="mb-serif-accent">one source for GitHub, the CLI, the Mac app, and the web.</span>'
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
         "</section>"
+    )
+
+
+def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool) -> str:
+    """Render Metabrowser's exact body-level #settings-menu popover."""
+    reading_font = (
+        '<div class="menu-separator"></div>'
+        '<div class="menu-chooser" role="group" aria-label="Reading font">'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" aria-checked="false" aria-label="Serif reading font" title="Serif reading font">{glyphs["serif"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" aria-checked="true" aria-label="Sans-serif reading font" title="Sans-serif reading font">{glyphs["sans"]}</button>'
+        "</div>"
+        if include_reading_font
+        else ""
+    )
+    return (
+        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>'
+        f'<a class="menu-title menu-title-link" href="{REPO}" target="_blank" rel="noopener noreferrer" '
+        'aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow" aria-hidden="true">→</span></a>'
+        '<div class="menu-separator"></div>'
+        '<div class="menu-chooser" role="group" aria-label="Theme">'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" aria-checked="true" aria-label="System theme" title="System theme">{glyphs["monitor"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" aria-checked="false" aria-label="Light theme" title="Light theme">{glyphs["sun"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" aria-checked="false" aria-label="Dark theme" title="Dark theme">{glyphs["moon"]}</button>'
+        "</div>"
+        f"{reading_font}"
+        "</div>"
     )
 
 
@@ -197,18 +244,8 @@ def render(output: Path, media: Path | None) -> None:
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
 
-    examples: list[str] = []
-    if settings["examples"][0]["target"] != "." or next(iter(settings["demos"])) != "overview":
-        raise ValueError(
-            "The no-script defaults are the current folder and the repository overview"
-        )
-    for index, example in enumerate(settings["examples"]):
-        examples.append(
-            f'<button type="button" class="tab-btn{" active" if index == 0 else ""}" '
-            f'aria-pressed="{str(index == 0).lower()}" '
-            f'data-target="{escape(example["target"])}" '
-            f'data-search="{escape(example.get("search", ""))}">{escape(example["name"])}</button>'
-        )
+    if next(iter(settings["demos"])) != "overview":
+        raise ValueError("The no-script default demo must be the repository overview")
     tabs: list[str] = []
     posters: dict[str, str] = {}
     for key, (name, description) in settings["demos"].items():
@@ -244,7 +281,6 @@ def render(output: Path, media: Path | None) -> None:
         command=escape(launch.command),
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
-        examples="".join(examples),
         tabs="".join(tabs),
         tour=escape(tour),
         tour_title="Full walkthrough" if media else "Watch the demo",
@@ -258,8 +294,10 @@ def render(output: Path, media: Path | None) -> None:
             title="",
             html=_render_home_sections(
                 settings["features"],
+                settings["examples"],
+                launch.command,
+                glyphs["copy"],
                 settings["manuals_highlights"],
-                glyphs["arrowRight"],
             ),
             profile="document",
         ),
@@ -304,30 +342,15 @@ def render(output: Path, media: Path | None) -> None:
                 f'title="Manuals">{glyphs["list"]}</button>'
             )
         )
-        font_btn = (
-            ""
-            if home
-            else (
-                '<button type="button" class="icon-btn" id="prose-font-toggle" '
-                'aria-label="Switch reading font" title="Reading font: Sans" '
-                'data-prose-icon="sans">'
-                f'<span class="font-icon font-icon-sans">{glyphs["sans"]}</span>'
-                f'<span class="font-icon font-icon-serif">{glyphs["serif"]}</span>'
-                "</button>"
-            )
-        )
         nav = header.substitute(
             github=glyphs["github"],
-            monitor=glyphs["monitor"],
-            sun=glyphs["sun"],
-            moon=glyphs["moon"],
+            gear=glyphs["gear"],
             icon=base + icon,
             home=start,
             repo=REPO,
             docs=base + MANUALS["docs/README.md"],
             header_class=" mb-home-header" if home else " mb-docs-header",
             drawer_btn=drawer_btn,
-            font_btn=font_btn,
             start_state=" active" if home else "",
             docs_state="" if home else " active",
             start_current=' aria-current="page"' if home else "",
@@ -373,7 +396,7 @@ def render(output: Path, media: Path | None) -> None:
                 **document_options(),
                 mono_font="system",
                 prose_font="sans",
-                content_card=False,
+                content_card=not home,
                 widgets={"settings": "off"},
                 include_toc="off" if home else "auto",
                 asset_mode="linked",
@@ -392,6 +415,7 @@ def render(output: Path, media: Path | None) -> None:
         if page.diagnostics:
             raise ValueError(f"{source}: {page.diagnostics}")
         html = page.html
+        menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
         if home:
             html = html.replace(
                 '<body class="kpress-frame" data-kpress-frame>',
@@ -400,6 +424,7 @@ def render(output: Path, media: Path | None) -> None:
             )
         else:
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
+        html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
         # Different page depths address the same output files.
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))

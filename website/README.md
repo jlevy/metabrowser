@@ -1,9 +1,9 @@
 # Metabrowser Website
 
-Edit [index.md](index.md) for the homepage headline, example repositories, curated
-feature tabs, feature cards, and manual highlights.
-The first example (`This folder`) and first tab (`Overview`) are the defaults without
-JavaScript. Each demo key names a WebP still and a matching MP4.
+Edit [index.md](index.md) for the homepage headline, curated feature tabs, feature
+cards, public repository examples, and manual highlights.
+The first tab (`Overview`) is the default without JavaScript.
+Each demo key names a WebP still and a matching MP4.
 
 Update the [repository Quick Start](../README.md#quick-start) and
 [installation guide](../docs/guide-installation.md) when publishing a release.

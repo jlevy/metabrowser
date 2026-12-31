@@ -1,12 +1,12 @@
 ---
 examples:
-  - name: This folder
-    target: .
   - name: CPython
     target: https://github.com/python/cpython
+    description: Explore Python’s standard library, commit history, and pull requests directly from GitHub.
     search: fractions.py
   - name: Mathlib
     target: https://github.com/leanprover-community/mathlib4
+    description: Navigate thousands of Lean 4 mathematical proofs and inspect file sizes across modules.
     search: Pi/Irrational.lean
 demos:
   overview: [Overview, "See directory metrics, commit activity, file mix, and treemap at a glance."]
@@ -18,34 +18,35 @@ demos:
   grouping: [Grouping, "Group files by age to track live changes, or by type to inspect what a tree holds."]
 features:
   - title: Explore large repositories
+    href: ../docs/reference-files.md#quick-search
     body: >-
       Open a local tree or GitHub URL and see which directories hold the most files or bytes.
-      Try [Quick Search](../docs/reference-files.md#quick-search) on CPython’s `fractions.py`
-      or Mathlib’s proof that π is irrational.
+      Jump straight to CPython’s `fractions.py` or Mathlib’s proof that π is irrational.
   - title: Follow agents as they work
+    href: ../docs/reference-plugin-agents.md#browsing-agent-history
     body: >-
-      Watch files change locally or [over SSH](../docs/reference-files.md#browsing-a-remote-host).
-      Open a [Codex or Claude Code session](../docs/reference-plugin-agents.md#browsing-agent-history)
-      to inspect prompts, tool calls, and outputs live.
+      Watch files change locally or over SSH. Open a Codex or Claude Code session to inspect
+      prompts, tool calls, and outputs live.
   - title: Review pull requests offline
+    href: ../docs/reference-plugin-github.md#stack-comparisons
     body: >-
-      Search cached PRs, follow a [Guided Review](../docs/spec-guided-pull-requests.md), and compare
-      [multi-PR stacks](../docs/reference-plugin-github.md#stack-comparisons)—including large diffs
-      past [GitHub.com’s limits](../docs/metabrowser-system-design.md#keep-very-large-diffs-readable).
+      Search cached PRs, follow Guided Reviews, and compare multi-PR stacks—including large
+      diffs past GitHub.com’s display limits.
   - title: Read the whole project
+    href: ../docs/reference-files.md#reading-files
     body: >-
-      Switch from code to rendered [Markdown](../docs/reference-files.md#reading-files) with wide
-      tables, KaTeX math, and Mermaid diagrams, plus [built-in views](../README.md#built-in-views)
-      for JSON, YAML, CSV, Parquet, SQLite, and [Git history](../docs/reference-git-history.md).
+      Switch from code to rendered Markdown with wide tables, KaTeX math, and Mermaid diagrams,
+      plus built-in views for JSON, YAML, CSV, Parquet, SQLite, and Git history.
   - title: Built for people and agents
+    href: ../docs/guide-working-with-agents.md
     body: >-
-      Ask [your coding agent](../docs/guide-working-with-agents.md) to open a file, diff, or PR in
-      your window, or use the [CLI](../docs/reference-cli.md) to query the exact same data in scripts.
+      Ask your coding agent to open a file, diff, or PR in your window, or use the CLI to
+      query the exact same data in scripts.
   - title: Extensible in two files
+    href: ../docs/plugin-quickstart.md
     body: >-
-      Every built-in view is a plugin. [Build a custom view](../docs/plugin-quickstart.md) for your
-      own data using the [plugin SDK](../docs/plugin-sdk-reference.md), or
-      [compare with VS Code editors](../docs/metabrowser-system-design.md#where-metabrowser-fits).
+      Every built-in view is a plugin. Build a custom view for your own data using the plugin
+      SDK with the same navigation and CLI access as the built-ins.
 manuals_highlights:
   - [Quick Start, "../README.md#quick-start", "Install paths, built-in views, and scale overview"]
   - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv/CLI setup, Git, gh, and agent skill"]
