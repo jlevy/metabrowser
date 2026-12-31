@@ -73,27 +73,45 @@ trigger workflows.
 
 ## Testing and Rehearsing the Release Process Safely
 
-Both build products have credential-free rehearsal workflows that run the exact same
-test, packaging, and digest-verification pipelines as a real release without holding
-publish credentials or touching PyPI or GitHub Releases:
+Rehearse the product you plan to release at the approved full commit SHA on `main`. The
+rehearsal workflows hold no publication or Apple signing credentials.
+They validate the candidate’s files at that SHA even if `main` has advanced since
+approval.
 
 ```shell
-# 1. Check automated readiness prerequisites for an immutable commit SHA on main:
-make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"
-make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT"
+# For a CLI release, run the cache-free gate and isolated wheel probes.
+gh workflow run release-rehearsal.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 
-# 2. Run a safe, credential-free Python release rehearsal (runs _release-gate.yml + wheel smoke test):
-gh workflow run release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
+# For an app release, run native CI if the push skipped its path filters.
+gh workflow run macos-app.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 
-# 3. Run a safe, credential-free macOS app release rehearsal (runs make macos-test + ad-hoc DMG build):
-gh workflow run macos-release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
+# Rehearse the app tests and ad hoc disk image separately.
+gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 ```
 
-Use rehearsals whenever release workflows, packaging, build scripts, or dependencies
-change, and before cutting a minor or major release.
-Because rehearsals require an explicit 40-character commit SHA on `main`, they prove the
-exact commit’s cache-free build, wheel/sdist manifest integrity, and native test suite
-without side effects.
+Wait for the relevant workflows to pass.
+Run the matching check from a clean checkout with an up-to-date `origin/main` and `gh`
+access to Actions artifacts.
+
+```shell
+make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"
+make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT --require-rehearsal"
+```
+
+Both checks require a successful `ci-ok` job for the push to `main`. The app also
+requires native CI at that commit.
+The checker verifies the evidence archive against the Actions digest and matches its
+product, mode, input SHA, checked-out SHA, artifact records and run attempt.
+An earlier dispatch can qualify the commit even if a newer one tested another commit.
+If the evidence expires, repeat the rehearsal.
+Omit `--require-rehearsal` for an initial diagnostic run only.
+
+The Python build passes its manifest digest and build attempt to later jobs separately
+from the distributions.
+Before promotion, those jobs verify the fetched version tag, checkout, package names and
+versions, file sizes and checksums.
+After publication the PyPI files must match those same digests.
+On a retry, rerun the failed jobs to reuse the verified build.
 
 ## What Must Be Checked Before Every Release
 
@@ -103,7 +121,7 @@ release, verify all four buckets below:
 
 | Check | Where it runs | How to verify |
 | --- | --- | --- |
-| **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"` |
+| **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"` |
 | **Cache-free Tier 4 full matrix & build-once artifacts** (4-Python `unit`/`goldens`/`serial`/`chrome`, all 3 `admitted-git` releases, `macos-26` `test-macos`, wheel/sdist SHA-256 manifest, isolated wheel smoke test) | GitHub Actions (`_release-gate.yml`) | Rehearse via `release-rehearsal.yml` before tagging; re-executed automatically on `v*` tag in `publish.yml` |
 | **Live GitHub read-only smoke tests** (`make test-live-github`) | Nightly (`nightly.yml`) or local | Confirm latest `nightly.yml` `live-github` job is green, or run `make test-live-github` locally |
 | **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3, 9, and 10 of the [Release Checklist](#release-checklist) |
@@ -168,18 +186,10 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    The changelog check in `make lint-check` lets this pull request through, because the
    entries it adds come from the fragments it deletes.
 
-5. Once that lands, confirm readiness on `RELEASE_COMMIT` (CI green, Nightly status,
-   empty `changelog.d/`, empty `[tool.uv.sources]`):
-
-   ```shell
-   make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"
-   ```
-
-   Optionally run a credential-free rehearsal before tagging:
-
-   ```shell
-   gh workflow run release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
-   ```
+5. Once that lands,
+   [rehearse the CLI release](#testing-and-rehearsing-the-release-process-safely) and
+   run the Python readiness check with `--require-rehearsal` at `RELEASE_COMMIT`. Review
+   the Nightly results before approval.
 
 6. After approval of the exact commit and notes, verify the tag is absent (or already
    resolves to `RELEASE_COMMIT`) and create tag `vX.Y.Z` at `RELEASE_COMMIT` via
@@ -303,8 +313,18 @@ Revisit the compatibility policy as the app matures.
 A pending contract change can target the next CLI minor release in development.
 The checkout reports that minor as its development version and rebuilds it after commits
 or tags, so `make install` can supply the new runtime.
-Leave `MetabRequirement.isReleased` false until the required CLI is on PyPI. Confirm the
-published CLI before approving the desktop release commit.
+While `MetabRequirement.isReleased` is false, native CI checks the development CLI
+against the declared minimum and probes every app command.
+The app release stays blocked.
+Once the required CLI reaches PyPI, run the same probes against its exact wheel before
+setting `isReleased` in the app preparation commit.
+
+```shell
+uv --config-file uv.toml run --frozen python -m devtools.check_app_contract qualify .venv/bin/metab --require-published
+```
+
+With `isReleased` true, native CI and the app rehearsal check both executables.
+The tag workflow also requires the published wheel before signing.
 
 ## macOS App Releases
 
@@ -364,16 +384,13 @@ Creating a `macos-v*` tag on GitHub automatically triggers
 `.github/workflows/macos-release.yml` (`check` → `test` → `sign` → `draft`), which
 validates release invariants, runs `make macos-test` and `tests/test_present.py` on
 `macos-26`, builds the DMG, attests build provenance, and creates the draft release.
-Before tagging, rehearse safely without signing credentials via
-`gh workflow run macos-release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"`.
-For the initial `0.1.0` alpha pipeline test, `MACOS_RELEASE_SIGNING_MODE` is set to
-`unsigned-alpha` (`NOTARIZE=0`); once O4/O5 are configured, flip
-`MACOS_RELEASE_SIGNING_MODE` to `notarized` for `0.2.0`+ so every CI release signs,
-notarizes, and staples automatically.
+Before tagging,
+[rehearse the approved app commit](#testing-and-rehearsing-the-release-process-safely)
+and run the macOS readiness check with `--require-rehearsal`. The tag workflow requires
+Developer ID signing, notarization and stapling.
 
-1. For notarized releases (`MACOS_RELEASE_SIGNING_MODE=notarized`), the owner’s setup is
-   done: O4 (`macos-release` environment secrets) or local `make macos-signing-check`,
-   and O5’s repository settings are on.
+1. The owner has completed O4 for CI signing or verified local signing with
+   `make macos-signing-check`, and confirmed O5’s repository settings.
 2. The latest published `metab` is verified on PyPI and set as the app’s minimum.
    `RELEASE_COMMIT` includes that requirement, `MetabRequirement.isReleased` set to
    true, and the app version and notes (with no leftover `apps/macos/changelog.d/`
@@ -385,8 +402,7 @@ notarizes, and staples automatically.
    the owner unlocks the release keychain and locks it again afterward.
 5. The draft holds the image and its checksum, with the notes, not as Latest.
 6. `make macos-check-release` with `BUILT=ci` (or `BUILT=local`) and `EXPECTED_TEAM_ID`
-   passes on the draft (or `ALLOW_UNNOTARIZED_ALPHA=1` for an `unsigned-alpha` build),
-   and passes with `LAUNCH=1` at the Mac for signed releases.
+   passes on the draft and passes with `LAUNCH=1` at the Mac.
 7. The owner tested the draft’s download on a Mac or VM.
 8. The owner approved the image’s SHA-256 and the notes; the draft is published with
    `--latest=false`, and the check passes again on the published release.

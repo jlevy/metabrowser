@@ -101,9 +101,8 @@ official releases.**
   `macos-v*` tag. An official notarized build must be signed with a Developer ID,
   notarized, built from a commit, and carry the published icon; `make release` checks
   all four before it builds.
-  `make release NOTARIZE=0` rehearses the same steps with an ad hoc signature (and is
-  used by `MACOS_RELEASE_SIGNING_MODE: unsigned-alpha` for the initial unnotarized
-  alpha).
+  `make release NOTARIZE=0` rehearses the build with an ad hoc signature.
+  The tag workflow accepts only notarized builds.
 - **Release only on request**: elsewhere, `VARIANT=release` on the `make` command line
   builds the release variant.
   A `VARIANT` exported in the environment is ignored, so a leftover export cannot turn a
@@ -509,44 +508,34 @@ job only for a `v` tag, the Python package’s.
 
 ### CI Releases (`.github/workflows/macos-release.yml`)
 
-Pushing or creating a `macos-v*` tag on GitHub triggers
-`.github/workflows/macos-release.yml`:
+Before creating a tag, complete owner setup O4 and O5 and
+[rehearse the approved commit](../../docs/dev-publishing.md#testing-and-rehearsing-the-release-process-safely).
+The rehearsal uses an ad hoc signature and uploads the image and checksum digests
+without uploading the image.
 
-1. **`check`** validates the tag against `apps/macos/VERSION`, confirms the tagged
-   commit is on `main`, checks that `apps/macos/release-notes/<VERSION>.md` exists and
-   `apps/macos/changelog.d/` has no leftover fragments, verifies
-   `MetabRequirement.isReleased` is true, and confirms no existing release for the tag
-   already has assets.
-2. **`sign`** runs on `macos-26` with `environment: macos-release` and `contents: read`
-   only, running `apps/macos/scripts/ci-release-build.sh` and always running
-   `apps/macos/scripts/ci-keychain.sh cleanup`. Signing and notarization are controlled
-   explicitly by `MACOS_RELEASE_SIGNING_MODE` in the workflow (never inferred and never
-   silently falling back):
-   - **`unsigned-alpha`** (used for `0.1.0` end-to-end pipeline verification): stubs out
-     Apple signing/notarization by running `scripts/release.sh` with `NOTARIZE=0` (ad
-     hoc signed DMG + `.sha256`), and records the stubbed status in the job summary.
-   - **`notarized`** (for `0.2.0`+ once O4 is configured): uses `scripts/ci-keychain.sh`
-     to import the CI Developer ID `.p12`, committed G2 intermediate, and App Store
-     Connect API key into an ephemeral keychain in `RUNNER_TEMP`, runs
-     `scripts/release.sh` with `NOTARIZE=1`, and uploads notary logs as workflow
-     artifacts.
-3. **`draft`** holds no Apple secrets, verifies the downloaded artifact checksum,
-   generates a GitHub build provenance attestation with
-   `actions/attest-build-provenance`, and creates the draft GitHub release with
-   `--draft --verify-tag --latest=false` (plus `--prerelease` for `0.x` or
-   `unsigned-alpha`).
+A `macos-v*` tag starts four jobs.
+Each checks out the push commit by SHA.
 
-To verify an unnotarized alpha draft or release from CI, run
-`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1` (which
-checks assets, SHA-256, GitHub digests, `gh attestation verify` build provenance, and
-DMG integrity while noting that Developer ID signing and notarization are skipped;
-strict `NOTARIZE=1` with `EXPECTED_TEAM_ID` remains the default for notarized releases).
+1. **`check`** verifies that the tag still identifies the approved commit on `main` and
+   matches `apps/macos/VERSION`. It requires release notes, a cleared app changelog
+   queue, a released CLI minimum and no existing release assets.
+2. **`test`** runs the app’s commands against the development CLI and the declared
+   minimum from PyPI. It also runs the native and LaunchServices tests.
+3. **`sign`** requires approval in the `macos-release` environment.
+   Confirm the exact commit before approving.
+   The job checks the tag again and uses the CI Developer ID identity and App Store
+   Connect key to sign, notarize and staple the app and image.
+   Missing credentials stop the build.
+   The job cleans up the temporary keychain and records the digests of the image and
+   checksum file separately from the uploaded assets.
+4. **`draft`** has no Apple credentials.
+   It checks the tag and both files against the signing job’s digests, attests the image
+   and creates a draft with `--verify-tag --latest=false`. Versions starting with `0.`
+   are prereleases.
 
-To enable notarization in the next minor release:
-1. Complete Owner Setup O4 (`macos-release` environment with required reviewer and Apple
-   secrets) and O5 (immutable releases + tag ruleset).
-2. Flip `MACOS_RELEASE_SIGNING_MODE` from `unsigned-alpha` to `notarized` in
-   `.github/workflows/macos-release.yml` and bump `apps/macos/VERSION` (e.g. `0.2.0`).
+Verify the draft with
+`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci EXPECTED_TEAM_ID=TEAMID` and follow
+the [download and approval steps](#each-release) before publication.
 
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
 privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
