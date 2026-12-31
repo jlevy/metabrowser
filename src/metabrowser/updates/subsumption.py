@@ -175,6 +175,12 @@ def _actor_match_rank(first: Actor | None, second: Actor | None) -> int:
     return 2
 
 
+def squash_pull_number(title: str) -> str | None:
+    """Extract a canonical pull suffix without converting untrusted digits to int."""
+    match = _PR_SUFFIX_RE.search(title.rstrip())
+    return match.group(1) if match else None
+
+
 def _take_nearest(
     candidates: list[tuple[int, str]], at: int, *, window_s: int | None = None
 ) -> str | None:
@@ -670,9 +676,8 @@ def apply_subsumption(
         if oid in claimed_commit_oids:
             continue
         commit = items[idx]
-        match = _PR_SUFFIX_RE.search(commit.title.rstrip())
-        if match:
-            number = match.group(1)
+        number = squash_pull_number(commit.title)
+        if number:
             subject_numbers[oid] = number
             if commit.on_default_branch:
                 by_pull.setdefault(number, []).append((commit.at, oid))
@@ -1310,4 +1315,5 @@ __all__ = [
     "STACK_OPEN_WINDOW_S",
     "SubsumedStream",
     "apply_subsumption",
+    "squash_pull_number",
 ]

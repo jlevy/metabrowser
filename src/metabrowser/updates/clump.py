@@ -35,6 +35,7 @@ from metabrowser.objects.common import (
     parse_utc_timestamp,
 )
 from metabrowser.settings import (
+    PULSE_MAX_COMMITS,
     UPDATES_INLINE_ASSOCIATED_MAX,
     UPDATES_MAX_MEMBERS,
     UPDATES_SPAN_S,
@@ -51,7 +52,7 @@ CURSOR_MAX_CHARS: Final[int] = 512
 
 # Upper bound on retained per-update member summaries for /api/updates/item.
 _MAX_RETAINED_SUMMARIES: Final[int] = 1_000
-_MAX_UTC_EPOCH: Final[int] = 253_402_300_799
+_BOUNDARY_ID: Final = "0" * 32
 
 _GENERATION_RE: Final = re.compile(r"\A[0-9a-f]{16}\Z")
 _ID_HASH_RE: Final = re.compile(r"\A[0-9a-f]{32}\Z")
@@ -79,7 +80,7 @@ class UpdatesCursor:
     updated_at: str
     type: Literal["event", "update"]
     id_hash: str
-    span_before_s: int | None = None
+    commit_offset: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,23 +102,23 @@ def encode_updates_cursor(
     generation: str,
     row: EventRow | UpdateRow,
     *,
-    span_before_s: int | None = None,
+    commit_offset: int | None = None,
 ) -> str:
     """Encode an opaque generation-pinned ``v2`` keyset cursor for *row*.
 
-    Format: ``v2:<16-hex-generation>:<base64url(json([updated_at, type, id_hash, span_before_s]))>``
+    Format: ``v2:<16-hex-generation>:<base64url(json([updated_at, type, id_hash, commit_offset]))>``
     without ``=`` padding, where ``id_hash`` is the 32-hex SHA-256 prefix of ``row.id``
-    and ``span_before_s`` is ``None`` or the half-open UTC epoch boundary for multi-span
+    and ``commit_offset`` is ``None`` or the index offset for multi-span
     Git continuation past ``UPDATES_COMMITS_CAP``.
     """
     if _GENERATION_RE.fullmatch(generation) is None:
         raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
-    if span_before_s is not None and (
-        isinstance(span_before_s, bool) or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH
+    if commit_offset is not None and (
+        isinstance(commit_offset, bool) or not 0 < commit_offset <= PULSE_MAX_COMMITS
     ):
-        raise ValueError(f"invalid span_before_s: {span_before_s!r}")
+        raise ValueError(f"invalid commit_offset: {commit_offset!r}")
     raw = json.dumps(
-        [row.updated_at, row.type, _cursor_id_hash(row.id), span_before_s],
+        [row.updated_at, row.type, _cursor_id_hash(row.id), commit_offset],
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("ascii")
@@ -128,14 +129,14 @@ def encode_updates_cursor(
     return token
 
 
-def encode_span_boundary_cursor(generation: str, span_before_s: int) -> str:
-    """Encode a generation-pinned ``v2`` boundary cursor advancing to ``span_before_s``."""
+def encode_span_boundary_cursor(generation: str, commit_offset: int) -> str:
+    """Encode a generation-pinned ``v2`` boundary cursor advancing to ``commit_offset``."""
     if _GENERATION_RE.fullmatch(generation) is None:
         raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
-    if isinstance(span_before_s, bool) or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH:
-        raise ValueError(f"invalid span_before_s: {span_before_s!r}")
+    if isinstance(commit_offset, bool) or not 0 < commit_offset <= PULSE_MAX_COMMITS:
+        raise ValueError(f"invalid commit_offset: {commit_offset!r}")
     raw = json.dumps(
-        [format_utc_timestamp(span_before_s), "event", "0" * 32, span_before_s],
+        [format_utc_timestamp(0), "event", _BOUNDARY_ID, commit_offset],
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("ascii")
@@ -174,7 +175,7 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         raise InvalidUpdatesCursorError("invalid updates cursor") from exc
     if not isinstance(parsed, list) or len(parsed) != 4:
         raise InvalidUpdatesCursorError("invalid updates cursor")
-    updated_at, row_type, id_hash, span_before_s = parsed
+    updated_at, row_type, id_hash, commit_offset = parsed
     if not isinstance(updated_at, str):
         raise InvalidUpdatesCursorError("invalid updates cursor")
     try:
@@ -185,8 +186,12 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         raise InvalidUpdatesCursorError("invalid updates cursor")
     if not isinstance(id_hash, str) or _ID_HASH_RE.fullmatch(id_hash) is None:
         raise InvalidUpdatesCursorError("invalid updates cursor")
-    if span_before_s is not None and (
-        type(span_before_s) is not int or span_before_s < 0 or span_before_s > _MAX_UTC_EPOCH
+    if commit_offset is not None and (
+        type(commit_offset) is not int or not 0 < commit_offset <= PULSE_MAX_COMMITS
+    ):
+        raise InvalidUpdatesCursorError("invalid updates cursor")
+    if id_hash == _BOUNDARY_ID and (
+        commit_offset is None or row_type != "event" or updated_at != format_utc_timestamp(0)
     ):
         raise InvalidUpdatesCursorError("invalid updates cursor")
     return UpdatesCursor(
@@ -194,7 +199,7 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         updated_at=updated_at,
         type=row_type,
         id_hash=id_hash,
-        span_before_s=span_before_s,
+        commit_offset=commit_offset,
     )
 
 
@@ -204,28 +209,23 @@ def slice_updates_page(
     *,
     after: str | None = None,
     limit: int,
-    current_span_before_s: int | None = None,
-    next_span_before_s: int | None = None,
+    current_commit_offset: int | None = None,
+    next_commit_offset: int | None = None,
 ) -> tuple[tuple[EventRow | UpdateRow, ...], str | None]:
     """Slice one strictly ordered page from *rows* using a generation-pinned ``v2`` cursor.
 
-    When *after* carries a ``span_before_s`` boundary cursor whose ``updated_at`` is at
-    or newer than ``span_before_s`` (the last row emitted by the preceding span), slicing
-    begins at index ``0`` of the new span's rows (which all satisfy ``ts < span_before_s``).
-    Intra-span cursors match their exact ``(updated_at, type, id_hash)`` row strictly.
-    When the current page reaches the final row of *rows* and *next_span_before_s* is set,
-    the emitted ``next_after`` cursor advances ``span_before_s`` to *next_span_before_s*.
+    A boundary cursor starts at the first row of the next commit slice. An intra-slice
+    cursor must match its exact ``(updated_at, type, id_hash)`` row.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
-    active_span_before = current_span_before_s
+    active_offset = current_commit_offset
     if after is not None:
         cursor = decode_updates_cursor(after)
         if cursor.generation != generation:
             raise StaleUpdatesCursorError("updates changed; refresh required")
-        active_span_before = cursor.span_before_s
-        cursor_ts = int(parse_utc_timestamp(cursor.updated_at).timestamp())
-        is_span_boundary = cursor.span_before_s is not None and cursor_ts >= cursor.span_before_s
+        active_offset = cursor.commit_offset
+        is_span_boundary = cursor.commit_offset is not None and cursor.id_hash == _BOUNDARY_ID
         if is_span_boundary:
             remaining = list(rows)
         else:
@@ -247,10 +247,10 @@ def slice_updates_page(
     has_more_in_span = len(remaining) > limit
     if has_more_in_span and page:
         next_after: str | None = encode_updates_cursor(
-            generation, page[-1], span_before_s=active_span_before
+            generation, page[-1], commit_offset=active_offset
         )
-    elif next_span_before_s is not None and page:
-        next_after = encode_updates_cursor(generation, page[-1], span_before_s=next_span_before_s)
+    elif next_commit_offset is not None and page:
+        next_after = encode_span_boundary_cursor(generation, next_commit_offset)
     else:
         next_after = None
     return page, next_after

@@ -407,11 +407,134 @@ def test_shallow_clone_reports_honest_covers_since(tmp_path: Path) -> None:
     body = res.json()
     commits_cov = next(s for s in body["sources"] if s["id"] == "commits")
     assert commits_cov["state"] == "ready"
+    assert body["truncated"] and not body["complete"]
     assert commits_cov["reason"] == "shallow"
     assert commits_cov["covers_since"] == "2024-12-28T09:00:00Z"
 
 
 # ── Pagination, 400 errors, 409 stale cursor, ETag/304, /api/updates/item ──
+
+
+def _import_history(repo: Path, history: list[tuple[str, int, str]]) -> None:
+    repo.mkdir()
+    _git(repo, "init", "-q", "--initial-branch=main")
+    stream = "".join(
+        f"commit refs/heads/{branch}\nmark :{n}\ncommitter Alice <a@example.org> {ts} +0000\n"
+        f"data {len(str(n))}\n{n}\n{edges}\n"
+        for n, (branch, ts, edges) in enumerate(history, 1)
+    )
+    env = {name: value for name, value in os.environ.items() if name not in _PINNING}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    subprocess.run(
+        ["git", "-C", str(repo), "fast-import", "--quiet"],
+        text=True,
+        input=stream,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def _walk_commit_pages(client: TestClient, params: dict[str, str]) -> list[str]:
+    query = {"sources": "commits", "window": "all", "now": str(NOW_S), **params}
+    output: list[str] = []
+    cursors: set[str] = set()
+    while True:
+        response = client.get("/api/updates", params=query)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        output.extend(row["subject"]["id"] for row in page["rows"])
+        if page["next_after"] is None:
+            assert page["complete"] and not page["truncated"]
+            break
+        query["after"] = page["next_after"]
+        assert query["after"] not in cursors
+        cursors.add(query["after"])
+    assert len(set(output)) == len(output)
+    return output
+
+
+@pytest.mark.parametrize("tied", [True, False])
+def test_commit_history_matches_rev_list_across_the_default_cap(tmp_path: Path, tied: bool) -> None:
+    repo = tmp_path / "history"
+    times = (
+        [NOW_S - 1] + [NOW_S] * 1001
+        if tied
+        else [NOW_S, NOW_S + 5000, NOW_S + 1000] + [NOW_S + 5500 + n * 600 for n in range(999)]
+    )
+    _import_history(repo, [("main", ts, "") for ts in times])
+    paths_safe._set_root_dir(repo)
+    revisions = _git(repo, "rev-list", "--timestamp", "HEAD").splitlines()
+    expected = [line.split()[1] for line in sorted(revisions, reverse=True)]
+    ids = _walk_commit_pages(TestClient(app), {"limit": "200"})
+    assert set(ids) == set(expected)
+    assert ids == expected
+
+
+def test_skewed_merge_walk_obeys_window_and_half_open_bucket_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A date cutoff that prunes on the old tip loses the newer parent below it.
+    repo = tmp_path / "skew"
+    first = NOW_S - 86400
+    _import_history(
+        repo,
+        [
+            ("main", first - 20, ""),
+            ("main", first, ""),
+            ("side", first + 2, "from :1\n"),
+            ("side", NOW_S, ""),
+            ("main", first - 5, ""),
+            ("main", first - 1, "merge :4\n"),
+            ("other", NOW_S + 1, "from :3\n"),
+        ],
+    )
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    for scope in ("default", "all"):
+        tip = "--all" if scope == "all" else "HEAD"
+        history = sorted(_git(repo, "rev-list", "--timestamp", tip).splitlines(), reverse=True)
+        for filters, start, end in (
+            ({}, 0, NOW_S + 2),
+            ({"window": "24h"}, first, NOW_S + 1),
+            ({"bucket_start": str(first), "bucket_end": str(NOW_S)}, first, NOW_S),
+        ):
+            expected = [
+                oid for line in history for ts, oid in [line.split()] if start <= int(ts) < end
+            ]
+            ids = _walk_commit_pages(client, {"scope": scope, "limit": "1", **filters})
+            assert ids == expected
+
+
+def test_commit_walk_marks_uncertain_history_partial_and_resolves_tied_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S, "")] * 8)
+    monkeypatch.setattr(
+        updates_routes,
+        "core_update_sources",
+        lambda: (CommitsUpdateSource(commits_cap=2, index_cap=5),),
+    )
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"window": "all", "now": str(NOW_S)}
+    rows: list[dict[str, Any]] = []
+    for _ in range(3):
+        body = client.get("/api/updates", params=params).json()
+        assert body["sources"][0]["reason"] == "history_limit"
+        assert body["sources"][0]["covers_since"] is None
+        assert body["truncated"] and not body["complete"]
+        rows.extend(body["rows"])
+        params["after"] = body["next_after"]
+    assert params["after"] is None
+    assert len(rows) == len({r["id"] for r in rows}) == 5
+    item = client.get("/api/updates/item", params={"type": "event", "id": rows[-1]["id"]})
+    assert item.status_code == 200
+    assert item.json()["item"] == rows[-1]
 
 
 def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> None:
@@ -1267,8 +1390,8 @@ def test_refs_update_source_preserves_non_origin_remote_prefix(tmp_path: Path) -
     assert ref_moved[0].detail["branch"] == "upstream/dev"
 
 
-def test_commits_and_refs_sources_enforce_caps_and_clean_early_stop(tmp_path: Path) -> None:
-    """A13/A10: Injectable caps set truncated=True, honest covers_since, and reap git log cleanly."""
+def test_commits_and_refs_sources_enforce_caps_and_report_coverage(tmp_path: Path) -> None:
+    """The source caps bound emitted changes and report the coverage horizon."""
     repo = tmp_path / "repo"
     _make_sample_repo(repo)
     location = updates_routes.GitLocation.filesystem(repo)

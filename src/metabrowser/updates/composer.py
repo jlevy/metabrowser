@@ -34,8 +34,9 @@ from metabrowser.settings import (
     UPDATES_SPAN_S,
 )
 from metabrowser.updates.clump import (
-    SQUASH_PAIR_WINDOW_S,
     ComposedUpdates,
+    InvalidUpdatesCursorError,
+    StaleUpdatesCursorError,
     compose_rows,
     decode_updates_cursor,
     encode_span_boundary_cursor,
@@ -60,6 +61,7 @@ from metabrowser.updates.registry import (
     UpdateSourceRequest,
     UpdateSourceResult,
 )
+from metabrowser.updates.sources import CommitPage
 from metabrowser.updates.verbs import kind_tier
 
 log = logging.getLogger(__name__)
@@ -86,8 +88,8 @@ class UpdatesComposeOutcome:
     source_tokens: tuple[str, ...]
     source_results: tuple[UpdateSourceResult, ...] = ()
     remaining_rows: tuple[EventRow | UpdateRow, ...] = ()
-    current_span_before_s: int | None = None
-    next_span_before_s: int | None = None
+    current_commit_offset: int | None = None
+    next_commit_offset: int | None = None
 
     def following_pages(self, limit: int) -> Iterator[tuple[str, UpdatesResponse]]:
         """Slice already composed rows without reading any more history."""
@@ -99,8 +101,8 @@ class UpdatesComposeOutcome:
                 self.remaining_rows[start : start + limit + 1],
                 self.response.generation,
                 limit=limit,
-                current_span_before_s=self.current_span_before_s,
-                next_span_before_s=self.next_span_before_s,
+                current_commit_offset=self.current_commit_offset,
+                next_commit_offset=self.next_commit_offset,
             )
             yield after, self.response.model_copy(update={"rows": rows, "next_after": next_after})
             after = next_after
@@ -158,8 +160,6 @@ def _validate_source_result(raw_result: object) -> UpdateSourceResult:
     _require_type(result.coverage, SourceCoverage, "UpdateSourceResult.coverage")
     _require_type(result.token, str, "UpdateSourceResult.token")
     _require_type(result.memoizable, bool, "UpdateSourceResult.memoizable")
-    if result.oldest_kept_ts is not None:
-        _require_int(result.oldest_kept_ts, "UpdateSourceResult.oldest_kept_ts")
     for raw_ctx in result.pull_contexts:
         ctx = _require_type(raw_ctx, PullContext, "UpdateSourceResult.pull_contexts item")
         _require_int(ctx.number, "PullContext.number")
@@ -235,6 +235,7 @@ async def _run_single_source(
         return UpdateSourceResult(
             coverage=SourceCoverage(id=source.id, state="failed", reason=_failure_reason(exc)),
             token=f"failed:{_failure_reason(exc)}",
+            truncated=source.id == "commits",
             memoizable=False,
         )
     except Exception as exc:
@@ -339,70 +340,11 @@ def _actor_matches_filter(
     return False
 
 
-def _compute_slice_bounds(
-    results: Sequence[UpdateSourceResult],
-    *,
-    current_span_before_s: int | None,
-    span_s: int,
-) -> tuple[int | None, int | None, bool]:
-    """Compute ``(slice_floor_s, next_span_before_s, commits_truncated)`` for multi-span paging."""
-    commits_result = next((r for r in results if r.coverage.id == "commits"), None)
-    if (
-        commits_result is None
-        or not commits_result.truncated
-        or commits_result.oldest_kept_ts is None
-    ):
-        return None, None, False
-
-    oldest_ts = commits_result.oldest_kept_ts
-    in_span_ts = [
-        c.at
-        for c in commits_result.changes
-        if current_span_before_s is None or c.at < current_span_before_s
-    ]
-    newest_ts = max(in_span_ts) if in_span_ts else oldest_ts
-    # Reserve at least SQUASH_PAIR_WINDOW_S below slice_floor_s so a merged PR near the
-    # lower span boundary still sees its merge/squash commit inside the same span.
-    safe_floor = oldest_ts + SQUASH_PAIR_WINDOW_S + 1
-    aligned_safe = ((safe_floor + span_s - 1) // span_s) * span_s
-    if any(ts >= aligned_safe for ts in in_span_ts) and (
-        current_span_before_s is None or aligned_safe < current_span_before_s
-    ):
-        return aligned_safe, aligned_safe, True
-
-    if any(ts >= safe_floor for ts in in_span_ts) and (
-        current_span_before_s is None or safe_floor < current_span_before_s
-    ):
-        return safe_floor, safe_floor, True
-
-    oldest_span_end = ((oldest_ts // span_s) + 1) * span_s
-
-    if any(ts >= oldest_span_end for ts in in_span_ts) and (
-        current_span_before_s is None or oldest_span_end < current_span_before_s
-    ):
-        return oldest_span_end, oldest_span_end, True
-
-    if oldest_ts < newest_ts and (
-        current_span_before_s is None or (oldest_ts + 1) < current_span_before_s
-    ):
-        return oldest_ts + 1, oldest_ts + 1, True
-
-    next_before = oldest_ts if oldest_ts > 0 else None
-    return oldest_ts, next_before, True
-
-
-def _row_in_slice(
-    row: EventRow | UpdateRow,
-    *,
-    floor_s: int | None,
-    ceil_s: int | None,
-) -> bool:
-    if floor_s is None and ceil_s is None:
+def _row_in_slice(row: EventRow | UpdateRow, page: CommitPage | None) -> bool:
+    if page is None:
         return True
-    ts = int(parse_utc_timestamp(row.updated_at).timestamp())
-    if ceil_s is not None and ts >= ceil_s:
-        return False
-    return not (floor_s is not None and ts < floor_s)
+    key = (row.updated_at, row.type, row.id)
+    return (page.upper is None or key < page.upper) and (page.lower is None or key >= page.lower)
 
 
 def _count_rows_by_kind(
@@ -448,12 +390,11 @@ def _compute_generation(
         # Multi-span continuation pins query bounds and source state tokens so moving
         # from span 1 to span 2+ keeps generation stable while any new commit, moved ref,
         # catalog refresh, or un-anchored window shift invalidates with 409 updates_stale.
-        parts.append("ms:1")
+        parts.append("indexed")
         parts.append("" if since_s is None else str(since_s))
         for result in results:
             if result.coverage.id == "commits":
-                # Omit truncation-dependent coverage.reason (e.g. None -> "shallow" on the
-                # final span of a shallow clone) so multi-span generation stays invariant.
+                # Coverage moves with each slice. The token pins the whole walk.
                 parts.append(f"{result.coverage.id}:{result.coverage.state}:{result.token}")
             else:
                 parts.append(
@@ -558,6 +499,11 @@ async def _collect_composed(
                 continue
             all_changes.append(_enrich_change(change, actor_map))
 
+    for result in results:
+        if isinstance(result, CommitPage) and result.outside:
+            context = await asyncio.to_thread(result.pairing_context, all_changes)
+            all_changes.extend(_enrich_change(c, actor_map) for c in context)
+
     # Validation and the pure matching passes can visit thousands of cached events.
     # Keep the server loop available to unrelated requests during composition.
     composed = await asyncio.to_thread(
@@ -592,15 +538,15 @@ async def compose_updates(
 ) -> UpdatesComposeOutcome:
     """Compose one paginated ``GET /api/updates`` response across all active sources."""
     decoded_cursor = decode_updates_cursor(after) if after is not None else None
-    active_span_before_s: int | None = (
-        decoded_cursor.span_before_s if decoded_cursor is not None else query.commits_until_s
+    active_commit_offset: int | None = (
+        decoded_cursor.commit_offset if decoded_cursor is not None else query.commit_offset or None
     )
     active_after = after
 
     results: tuple[UpdateSourceResult, ...] = ()
     page_rows: tuple[EventRow | UpdateRow, ...] = ()
     filtered_rows: list[EventRow | UpdateRow] = []
-    next_span_before_s: int | None = None
+    next_commit_offset: int | None = None
     next_after: str | None = None
     generation = ""
     counts_by_kind: dict[str, int] = {}
@@ -608,18 +554,7 @@ async def compose_updates(
     effective_grouped = grouped
 
     for _hop in range(_MAX_EMPTY_SPAN_HOPS + 1):
-        # On continuation spans, read commits with a +SQUASH_PAIR_WINDOW_S + 1 upper overlap
-        # so PRs just below active_span_before_s still pair with slightly clock-skewed merge
-        # commits while _row_in_slice keeps emitted rows strictly disjoint (< active_span_before_s).
-        if active_span_before_s is not None:
-            padded_until = active_span_before_s + SQUASH_PAIR_WINDOW_S + 1
-            if query.until_s is not None:
-                padded_until = min(query.until_s, padded_until)
-            span_query = replace(query, commits_until_s=padded_until)
-        else:
-            span_query = (
-                replace(query, commits_until_s=None) if query.commits_until_s is not None else query
-            )
+        span_query = replace(query, commit_offset=active_commit_offset or 0)
         (
             results,
             composed,
@@ -636,39 +571,9 @@ async def compose_updates(
             max_members=max_members,
             max_inline_associated=max_inline_associated,
         )
-        if active_span_before_s is not None:
-            commits_res = next((r for r in results if r.coverage.id == "commits"), None)
-            if (
-                commits_res is not None
-                and commits_res.truncated
-                and not any(c.at < active_span_before_s for c in commits_res.changes)
-            ):
-                # Dense commits inside the overlap margin alone saturated commits_cap;
-                # retry strictly below active_span_before_s to guarantee forward progress.
-                span_query = replace(query, commits_until_s=active_span_before_s)
-                (
-                    results,
-                    composed,
-                    gh_to_git,
-                    git_to_gh,
-                    selected_kinds,
-                    selected_source_ids,
-                ) = await _collect_composed(
-                    sources=sources,
-                    query=span_query,
-                    requested_sources=requested_sources,
-                    requested_kinds=requested_kinds,
-                    span_s=span_s,
-                    max_members=max_members,
-                    max_inline_associated=max_inline_associated,
-                )
-
-        slice_floor_s, next_span_before_s, commits_truncated = _compute_slice_bounds(
-            results,
-            current_span_before_s=active_span_before_s,
-            span_s=span_s,
-        )
-        multi_span = commits_truncated or (active_span_before_s is not None)
+        commit_page = next((r for r in results if isinstance(r, CommitPage)), None)
+        next_commit_offset = commit_page.next_offset if commit_page is not None else None
+        multi_span = next_commit_offset is not None or active_commit_offset is not None
 
         # Lift subsumption when grouped=0 OR when kinds explicitly selects only lower-level
         # kinds (Tier 2 or Tier 3), exposing matching events with detail.parent_event links.
@@ -676,16 +581,8 @@ async def compose_updates(
         effective_grouped = grouped and not lower_level_only
 
         # 1. Restrict to this span slice and apply actor filter on both grouped & raw streams.
-        grouped_slice = [
-            row
-            for row in composed.rows
-            if _row_in_slice(row, floor_s=slice_floor_s, ceil_s=active_span_before_s)
-        ]
-        raw_slice = [
-            row
-            for row in composed.raw_rows
-            if _row_in_slice(row, floor_s=slice_floor_s, ceil_s=active_span_before_s)
-        ]
+        grouped_slice = [row for row in composed.rows if _row_in_slice(row, commit_page)]
+        raw_slice = [row for row in composed.raw_rows if _row_in_slice(row, commit_page)]
         if actor:
             post_actor_grouped = [
                 row
@@ -749,28 +646,36 @@ async def compose_updates(
             multi_span=multi_span,
             since_s=query.since_s,
         )
+        if decoded_cursor is not None and generation != decoded_cursor.generation:
+            raise StaleUpdatesCursorError("updates changed; refresh required")
+        if active_commit_offset and (commit_page is None or not commit_page.changes):
+            raise InvalidUpdatesCursorError("invalid updates cursor")
         page_rows, next_after = slice_updates_page(
             filtered_rows,
             generation,
             after=active_after,
             limit=limit,
-            current_span_before_s=active_span_before_s,
-            next_span_before_s=next_span_before_s,
+            current_commit_offset=active_commit_offset,
+            next_commit_offset=next_commit_offset,
         )
 
         # If strict filtering left this span empty while older commit spans exist, advance
         # up to _MAX_EMPTY_SPAN_HOPS so the reader still receives matching rows; if all hops
         # are empty while older spans still remain, emit a span-boundary continuation cursor
         # instead of silently truncating history.
-        if page_rows or next_span_before_s is None:
+        if page_rows or next_commit_offset is None:
             break
         if _hop == _MAX_EMPTY_SPAN_HOPS:
-            next_after = encode_span_boundary_cursor(generation, next_span_before_s)
+            next_after = encode_span_boundary_cursor(generation, next_commit_offset)
             break
-        active_span_before_s = next_span_before_s
+        active_commit_offset = next_commit_offset
         active_after = None
 
-    complete = all(result.coverage.state in ("ready", "unsupported") for result in results)
+    complete = all(
+        result.coverage.state in ("ready", "unsupported")
+        and not (result.coverage.id == "commits" and result.truncated)
+        for result in results
+    )
     truncated = any(result.truncated for result in results)
     response = UpdatesResponse(
         rows=page_rows,
@@ -798,8 +703,8 @@ async def compose_updates(
             if page_rows and next_after
             else ()
         ),
-        current_span_before_s=active_span_before_s,
-        next_span_before_s=next_span_before_s,
+        current_commit_offset=active_commit_offset,
+        next_commit_offset=next_commit_offset,
     )
 
 
@@ -818,6 +723,8 @@ async def resolve_update_item(
     max_inline_associated: int = UPDATES_INLINE_ASSOCIATED_MAX,
 ) -> UpdateItemResponse | None:
     """Resolve one ``EventRow`` (with full ``associated_events``) or ``UpdateRow`` (with ``member_summaries``)."""
+    if item_type == "event" and item_id.startswith("commit/"):
+        query = replace(query, item_commit_oid=item_id.split("/", 2)[1])
     (
         results,
         composed,

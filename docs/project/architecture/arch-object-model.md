@@ -241,9 +241,14 @@ conventions:
   `now=<anchored_now>` on subsequent `after` fetches so crossing a UTC minute boundary
   never triggers spurious `409 updates_stale` resets, and surfaces
   `stale_update_available` non-disruptively when real repository state changes while
-  scrolled down. Versioned `v2` keyset cursors carry an optional `span_before_s`
-  continuation boundary so `CommitsUpdateSource` continues cleanly past
-  `UPDATES_COMMITS_CAP` in bounded slices.
+  scrolled down. Versioned `v2` keyset cursors carry an optional `commit_offset` into the
+  pinned walk, ordered by commit time and object ID before applying
+  `UPDATES_COMMITS_CAP`. Each slice partitions the merged feed by the same row keys.
+  The composer includes merge evidence from outside the slice so moving a page boundary
+  preserves PR associations.
+  An incomplete walk reports `truncated` and leaves `complete` false even on the last
+  page if a shallow boundary or history limit prevents full coverage.
+  Stable continuation pages share the bounded Git answer memo.
   `GET /api/updates/item` resolves both `type=update` (`member_summaries`) and
   `type=event` (full un-truncated `associated_events`), narrowing default lookups by the
   timestamp embedded in `id`.

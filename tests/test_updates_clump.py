@@ -903,12 +903,12 @@ def test_cursor_codec_round_trip_and_strict_rejection() -> None:
     assert decoded.updated_at == row.updated_at
     assert decoded.type == "event"
     assert decoded.id_hash == hashlib.sha256(row.id.encode("utf-8")).hexdigest()[:32]
-    assert decoded.span_before_s is None
+    assert decoded.commit_offset is None
 
-    # span_before_s round-trips cleanly in v2 cursors.
-    span_token = encode_updates_cursor(gen, row, span_before_s=BASE_TS)
+    # commit_offset round-trips cleanly in v2 cursors.
+    span_token = encode_updates_cursor(gen, row, commit_offset=80)
     decoded_span = decode_updates_cursor(span_token)
-    assert decoded_span.span_before_s == BASE_TS
+    assert decoded_span.commit_offset == 80
 
     # Stale generation raises StaleUpdatesCursorError.
     with pytest.raises(StaleUpdatesCursorError):
