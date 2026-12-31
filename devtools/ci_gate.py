@@ -66,7 +66,6 @@ DOCS_ONLY_EXACT: Final[frozenset[str]] = frozenset(
         "README.md",
         "AGENTS.md",
         "CLAUDE.md",
-        "TODO.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
         "NOTICE.md",

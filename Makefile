@@ -80,17 +80,8 @@ browser-types:
 format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | $(ENV_STAMP)
 
 lint:
-	$(UV_RUN) python -m devtools.lint
-	$(UV_RUN) python -m devtools.public_hygiene
-	$(UV_RUN) python -m devtools.check_file_type_colors --quiet
-	$(UV_RUN) python -m devtools.check_tooltips
-	$(UV_RUN) python -m devtools.check_supply_chain
-	$(UV_RUN) python -m devtools.check_ci
-	$(UV_RUN) python -m devtools.check_artifact_contracts
-	$(UV_RUN) python -m devtools.check_parity
-	$(UV_RUN) python -m devtools.check_plugin_deps
-	$(UV_RUN) python -m devtools.check_app_contract check
-	$(UV_RUN) python -m devtools.check_goldens
+	$(UV_RUN) python -m devtools.lint --repo-checks
+	$(MAKE) format-markdown
 
 format:
 	$(MAKE) format-markdown
@@ -118,11 +109,11 @@ fonts-pull: | $(ENV_STAMP)
 	$(UV_RUN) metab font pull --all
 
 # Check-only lint, matching CI (does not modify files).
-# devtools.lint --check --repo-checks runs the independent checks concurrently alongside
-# basedpyright; check_startup_scripts and flowmark stay explicit here.
+# devtools.lint --check --repo-checks runs every tool and repository invariant check
+# concurrently alongside basedpyright; flowmark stays explicit because it uses its
+# pinned uvx invocation.
 lint-check:
 	$(UV_RUN) python -m devtools.lint --check --repo-checks
-	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
 # tryscript in the environment the goldens are recorded in: a failing gh first on PATH,

@@ -129,9 +129,9 @@ guide assumed it could not (“an image shown inline cannot come from one”).
   ([macOS App Releases](../../../dev-publishing.md#macos-app-releases)). Immutable
   releases are off today (`gh api repos/jlevy/metabrowser/immutable-releases` reports
   `"enabled": false`) and are planned on before the app’s first release (O5 in the
-  [macOS publishing plan](plan-2026-11-16-macos-app-publishing.md)). On 2026-12-01 there
-  is no `macos-v*` release; the newest is the CLI’s `v0.15.0`, published 2026-11-30,
-  Latest, mutable, with no assets.
+  [macOS publishing plan](../active/plan-2026-11-16-macos-app-publishing.md)). On
+  2026-12-01 there is no `macos-v*` release; the newest is the CLI’s `v0.15.0`,
+  published 2026-11-30, Latest, mutable, with no assets.
 - **Assets.** An app release attaches exactly the disk image and its checksum today:
   `release_facts` in `apps/macos/scripts/check-release-lib.sh` refuses anything else.
   It must admit the demo’s four files.
@@ -422,7 +422,7 @@ If an upload fails, rerun `make release-demo` to finish the same set.
 - The toolkit’s extraction into vidtk, pull request #1014.
 - [Publishing](../../../dev-publishing.md), the app release runbook in
   [the macOS app README](../../../../apps/macos/README.md), and the
-  [macOS publishing plan](plan-2026-11-16-macos-app-publishing.md).
+  [macOS publishing plan](../active/plan-2026-11-16-macos-app-publishing.md).
 - [Supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md).
 
 <!-- This document follows common-doc-guidelines.md.
