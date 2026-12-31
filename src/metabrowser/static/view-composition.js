@@ -150,8 +150,9 @@
         }
       }
     }
+    const preferredViewId = options.preferredViewId;
     const initialView =
-      options.views.find((view) => view.id === options.preferredViewId) ??
+      options.views.find((view) => view.id === preferredViewId) ??
       options.views.find((view) => view.default) ??
       options.views[0] ??
       null;
@@ -1018,7 +1019,9 @@
     const composition = await prepare({
       kind,
       views: Array.isArray(data.views) ? data.views : [],
-      preferredViewId: options.preferredViewId,
+      get preferredViewId() {
+        return options.preferredViewId;
+      },
       ensureKindAssets(k) {
         return options.measureAsync(
           "fileNavigation:assets",

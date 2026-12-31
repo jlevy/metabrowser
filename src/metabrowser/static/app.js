@@ -6660,6 +6660,10 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
     viewId: preferredViewId,
   });
   filePreviewClaim = previewClaim;
+  /** @type {PendingFileSelection} */
+  const opening = { path, claim: previewClaim, ready: null };
+  pendingFileSelection = opening;
+  const requestedView = () => (opening.destination ? opening.destination.viewId : preferredViewId);
   var selection = /** @type {Promise<QuickFileOpenOutcome>} */ (
     _perf.measureAsync(
       "selectFile",
@@ -6670,7 +6674,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
         // Chunk growth is per file: a fresh selection starts small again so
         // opening a file never inherits the last file's appetite.
         resetTextChunkGrowth();
-        awaitedPreviewView = null;
         currentPath = path;
         if (selectFileAbortController) {
           selectFileAbortController.abort();
@@ -6707,7 +6710,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 needsRevalidate,
                 cached: cachedData,
                 etag: fileETags.get(path) ?? null,
-                preferredViewId,
+                preferredViewId: requestedView(),
                 target: navigationController.current(),
                 isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
                 onClearLoadingTimer: () => {
@@ -6901,7 +6904,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                   }
                   if (
                     preview.dataset.renderedPath === path &&
-                    (!preferredViewId || preview.dataset.activeView === preferredViewId)
+                    (!requestedView() || preview.dataset.activeView === requestedView())
                   ) {
                     preview.dataset.stale = "true";
                     finishRetainedPullPage();
@@ -6937,6 +6940,9 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
     )
   );
   var readySelection = selection.finally(() => {
+    if (pendingFileSelection === opening) {
+      pendingFileSelection = null;
+    }
     if (loadingIndicatorTimer && isPreviewClaimCurrent(previewClaim)) {
       clearTimeout(loadingIndicatorTimer);
       loadingIndicatorTimer = null;
@@ -6946,6 +6952,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
       resumeWarmupIfCurrent(warmup, pauseGen);
     }
   });
+  opening.ready = readySelection;
   return _perf.measureAsync("fileNavigation:selectToReady", () => readySelection, {
     path: path,
     preferred_view: preferredViewId || "",
@@ -7118,23 +7125,24 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         return false;
       }
       const path = data.path || "";
-      if (!preferredViewId && data.kind === "folder" && Array.isArray(data.views)) {
-        const currentTarget =
-          typeof navigationController !== "undefined" ? navigationController?.current() : null;
-        if (
-          currentTarget &&
-          currentTarget.path.replace(/\/$/, "") === path &&
-          currentTarget.fragment
-        ) {
-          preferredViewId =
-            window.MetabrowserSourceLineAnchors?.preferredView(currentTarget, data.views) ??
-            undefined;
-        }
-      }
       const prepared = await viewComposition.composition.prepareFileRender({
         data,
         preview,
-        preferredViewId: takeAwaitedPreviewView(path) ?? preferredViewId,
+        // Read at the point the compositor chooses the view, after its asset loads.
+        get preferredViewId() {
+          const latest =
+            pendingFileSelection?.claim === renderClaim ? pendingFileSelection.destination : null;
+          const view = latest ? latest.viewId : preferredViewId;
+          if (view || data.kind !== "folder" || !Array.isArray(data.views)) {
+            return view;
+          }
+          const target =
+            latest?.target ??
+            (typeof navigationController !== "undefined" ? navigationController?.current() : null);
+          return target?.fragment && target.path.replace(/\/$/, "") === path
+            ? (window.MetabrowserSourceLineAnchors?.preferredView(target, data.views) ?? undefined)
+            : undefined;
+        },
         refreshMounted: Boolean(options.refreshMounted),
         store: getSurfaceStore(),
         activePreviewRoot,
@@ -7351,17 +7359,15 @@ document.addEventListener("click", onHeaderNavigationClick);
 
 // ── Tab switching ───────────────────────────────────────────────
 
-// A view asked for by name while its file was loading, before it had a tab bar. The
-// render that stages the file opens in it, and the next selection forgets it.
-/** @type {{path: string, viewId: string} | null} */
-var awaitedPreviewView = null;
-
-/** @param {string} path */
-function takeAwaitedPreviewView(path) {
-  var awaited = awaitedPreviewView;
-  awaitedPreviewView = null;
-  return awaited?.path === path ? awaited.viewId : undefined;
-}
+// A later address shares the claim and its result. A destination without a
+// named view deliberately replaces an earlier choice with the file's default.
+/**
+ * @typedef {{path: string, claim: number, ready: Promise<QuickFileOpenOutcome> | null,
+ *   destination?: {viewId: string | undefined, target?: {path: string, query?: string, fragment?: string}}
+ * }} PendingFileSelection
+ */
+/** @type {PendingFileSelection | null} */
+var pendingFileSelection = null;
 
 /**
  * Select a tab of the file the preview pane shows or is staging, as a click on it does,
@@ -7383,18 +7389,18 @@ function showPreviewTab(path, tabId, target) {
       ? activeRoot
       : null;
   var staged = window.MetabrowserViewComposition?.stagedFile(preview, path) ?? null;
+  var opening =
+    pendingFileSelection?.path === path && isPreviewClaimCurrent(pendingFileSelection.claim)
+      ? pendingFileSelection
+      : null;
+  if (opening) {
+    opening.destination = { viewId: tabId ?? undefined, target };
+  }
   if (!tabId && target) {
     tabId = window.MetabrowserViewComposition?.destinationView?.(staged ?? shown, target) ?? null;
   }
   if (!tabId) {
-    return;
-  }
-  if (!shown && !staged) {
-    var held = previewPane.snapshot();
-    if (held.phase === "loading" && held.path === path) {
-      awaitedPreviewView = { path, viewId: tabId };
-    }
-    return;
+    return opening?.ready;
   }
   // The pane's own bar first: selecting there selects in a stage of the same file.
   for (const host of [shown, staged]) {
@@ -7404,6 +7410,7 @@ function showPreviewTab(path, tabId, target) {
       selectPreviewTab(bar, tabId);
     }
   }
+  return opening?.ready;
 }
 
 /**
@@ -9569,7 +9576,16 @@ async function applyNavigationTarget(target, context) {
     if (!context.isCurrent()) {
       return { status: "cancelled" };
     }
-    showPreviewTab(path, context.viewId || shownView, target);
+    var opening = showPreviewTab(path, context.viewId || shownView, target);
+    if (opening) {
+      var settled = await opening;
+      if (!context.isCurrent()) {
+        return { status: "cancelled" };
+      }
+      if (settled.status !== "opened") {
+        return settled;
+      }
+    }
     deliverNavigationFragment(target);
     return {
       focusTarget: document.getElementById("preview-pane") || undefined,

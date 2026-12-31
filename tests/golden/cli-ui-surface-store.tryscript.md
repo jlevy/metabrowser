@@ -75,7 +75,49 @@ $ node tests/dom/file-surface-retention-session.js
     "source": "source",
     "retained": "rendered",
     "validated": "rendered"
-  }
+  },
+  "pendingDocumentDestinations": [
+    {
+      "hold": "response",
+      "initial": "L1",
+      "deliveries": [
+        [
+          "install",
+          "rendered"
+        ]
+      ]
+    },
+    {
+      "hold": "assets",
+      "initial": "L1",
+      "deliveries": [
+        [
+          "install",
+          "rendered"
+        ]
+      ]
+    },
+    {
+      "hold": "response",
+      "initial": "install",
+      "deliveries": [
+        [
+          "L1",
+          "source"
+        ]
+      ]
+    },
+    {
+      "hold": "assets",
+      "initial": "install",
+      "deliveries": [
+        [
+          "L1",
+          "source"
+        ]
+      ]
+    }
+  ]
 }
 ? 0
 ```

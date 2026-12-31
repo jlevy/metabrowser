@@ -430,8 +430,7 @@ const shellSource = [
   // these states opens one, so the pane's claim finds no page to dispose.
   appDeclaration(/^var pullPageHost = null;$/m, "pull-request page host"),
   appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull-request finalizer"),
-  // The view asked for while its file loads; these renders are a double that reads none.
-  appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
+  appDeclaration(/^var pendingFileSelection = null;$/m, "pending selection"),
   appDeclaration(/^var surfaceStore = null;$/m, "surface store"),
   appDeclaration(/^var savedGitHubDataSubscribed = false;$/m, "saved GitHub data subscription"),
   // Showing Files resumes a root summary that waited; none of these states asks for one.

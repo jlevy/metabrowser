@@ -63,9 +63,11 @@ const SHELL_FUNCTIONS = [
   "loadMoreCurrentText",
   "openedFileOutcome",
   "renderFile",
-  "takeAwaitedPreviewView",
   "showPreviewTab",
   "selectPreviewTab",
+  "addressedView",
+  "applyNavigationTarget",
+  "deliverNavigationFragment",
   "closeLiveStream",
   "maybeOpenLiveStream",
   "openLiveStream",
@@ -89,7 +91,7 @@ const shellSource = [
   appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull page dispose"),
   appDeclaration(/^var textChunkLoadClaim = null;$/m, "chunk load"),
   appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
-  appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
+  appDeclaration(/^var pendingFileSelection = null;$/m, "pending selection"),
   appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
   appDeclaration(/^var treeKeyboard = null;$/m, "tree keyboard"),
   appDeclaration(/^var navScrollShadowUpdate = null;$/m, "nav scroll shadow"),
@@ -424,12 +426,14 @@ function createShell(fetchHandler) {
     closeFilterMenu() {},
     resetFilesTab() {},
     revealFileRow: async () => true,
+    revealAddressedItem: async () => true,
     formatSize: (n) => `${n} B`,
     viewHeaderBuilders: () => ({
       renderFolderHeader: (data) => `<div class="view-header folder-header">${data.path}</div>`,
       renderFileHeader: (data) => `<div class="view-header">${data.path}</div>`,
     }),
     metabrowser: {
+      registerView() {},
       ensureKindAssets: async () => {},
       fetchPluginData: null,
       folderContext: { seed() {} },
@@ -547,6 +551,68 @@ function makeResponse(status, body, etag = null) {
     json: async () => body,
     text: async () => JSON.stringify(body),
   };
+}
+
+async function pendingDocumentDestinations() {
+  const results = [];
+  for (const [initial, latest, expected] of [
+    ["L1", "install", "rendered"],
+    ["install", "L1", "source"],
+  ]) {
+    for (const hold of ["response", "assets"]) {
+      const gate = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      const file = "guide.md";
+      const { sandbox, requests, renderCounts, location } = createShell(async () => {
+        if (hold === "response") {
+          entered.resolve();
+          await gate.promise;
+        }
+        return makeResponse(200, {
+          path: file,
+          kind: "markdown",
+          content: "# Install",
+          views: [
+            { id: "source", label: "Source" },
+            { id: "rendered", label: "Document", default: true },
+          ],
+        });
+      });
+      if (hold === "assets") {
+        sandbox.metabrowser.ensureKindAssets = () => {
+          entered.resolve();
+          return gate.promise;
+        };
+      }
+      const sdkViews = path.join(staticDir, "plugin-sdk-views.js");
+      vm.runInContext(fs.readFileSync(sdkViews, "utf8"), sandbox, { filename: sdkViews });
+      const controller = sandbox.MetabrowserNavigationRoute.createController({
+        apply: sandbox.applyNavigationTarget,
+      });
+      sandbox.navigationController = controller;
+      const store = sandbox.getSurfaceStore();
+      const deliveries = [];
+      sandbox.addEventListener("metabrowser:navigation-fragment", (event) => {
+        deliveries.push([event.detail.target.fragment, store.active()?.activeViewId]);
+      });
+      location.pathname = "/view/guide.md";
+      location.hash = `#${initial}`;
+      const first = controller.start();
+      await entered.promise;
+      const next = controller.open({ path: file, fragment: latest });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(deliveries, [], "a fragment needs a committed recipient");
+      gate.resolve();
+      await first;
+      assert.equal((await next).status, "opened");
+      assert.deepEqual(deliveries, [[latest, expected]]);
+      assert.deepEqual(renderCounts, { [`md:${expected}:${file}`]: 1 });
+      assert.equal(requests.length, 1);
+      results.push({ hold, initial, deliveries });
+      controller.dispose();
+    }
+  }
+  return results;
 }
 
 async function addressedDocuments() {
@@ -1139,6 +1205,7 @@ async function runAllScenarios() {
     liveLog: await liveLog(),
     partialDocuments: await partialDocuments(),
     addressedDocuments: await addressedDocuments(),
+    pendingDocumentDestinations: await pendingDocumentDestinations(),
   };
 }
 
