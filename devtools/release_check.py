@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools.app_contract import ContractError
+from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
 from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_rehearsal
 from devtools.release_plan import ReleaseError
 
@@ -186,6 +188,24 @@ def evaluate_readiness(
                 ReadinessItem("uv sources", "FAIL", f"could not read pyproject.toml at {sha[:7]}")
             )
 
+    else:
+        rc_floor, source, _ = _run_cmd(
+            ["git", "-C", str(root), "show", f"{sha}:{APP}/{REQUIREMENT_FILE}"]
+        )
+        try:
+            if rc_floor:
+                raise ContractError(f"could not read the app's CLI minimum at {sha[:7]}")
+            floor = runtime_floor(source)
+            items.append(
+                ReadinessItem(
+                    "App CLI minimum",
+                    "PASS" if floor.released else "FAIL",
+                    f"metab {floor.minimum} marked {'released' if floor.released else 'pending'}",
+                )
+            )
+        except ContractError as exc:
+            items.append(ReadinessItem("App CLI minimum", "FAIL", str(exc)))
+
     # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
     ci_workflow = "ci.yml" if product == "python" else "macos-app.yml"
     rehearsal_workflow = WORKFLOWS[product]
@@ -252,7 +272,7 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
         lines.extend(
             [
                 f"1. Rehearse safely: gh workflow run macos-release-rehearsal.yml -f commit_sha={sha}",
-                "2. Confirm MetabRequirement.isReleased is true and app release notes are present.",
+                "2. Confirm PyPI qualification of the app CLI minimum and the app release notes.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
                 "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
             ]

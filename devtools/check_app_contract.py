@@ -56,8 +56,10 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
@@ -1071,7 +1073,74 @@ def _subcommand_path(argv: tuple[str, ...]) -> str:
     return " ".join(words)
 
 
-def accepts(contract: Contract, executable: str) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class RuntimeFloor:
+    minimum: str
+    released: bool
+
+
+def runtime_floor(source: str) -> RuntimeFloor:
+    """Read the two declarations that control the app's setup and upgrade paths."""
+    code = swift_text.code(source)
+    versions = re.findall(
+        r"^ *public static let minimumRelease = \[([0-9]+), ([0-9]+), ([0-9]+)\] *$", code, re.M
+    )
+    released = re.findall(r"^ *public static let isReleased = (true|false) *$", code, re.M)
+    if len(versions) != 1 or len(released) != 1:
+        raise ContractError(
+            f"cannot read MetabRequirement.minimumRelease and isReleased in {REQUIREMENT_FILE}"
+        )
+    return RuntimeFloor(".".join(versions[0]), released[0] == "true")
+
+
+def _published_metab(root: Path, directory: Path, version: str) -> str:
+    """Install the exact PyPI wheel in isolation, retaining the dependency cool-off."""
+    uv = ["uv", "--config-file", str(root / "uv.toml")]
+    subprocess.run([*uv, "venv", "--python", sys.executable, str(directory)], check=True)
+    bound = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    subprocess.run(
+        [
+            *uv,
+            "pip",
+            "install",
+            "--python",
+            str(directory / "bin/python"),
+            "--only-binary",
+            "metabrowser",
+            "--refresh-package",
+            "metabrowser",
+            "--exclude-newer-package",
+            f"metabrowser={bound}",
+            f"metabrowser=={version}",
+        ],
+        check=True,
+    )
+    return str(directory / "bin/metab")
+
+
+def qualify(
+    contract: Contract, root: Path, development: str, *, require_published: bool
+) -> list[str]:
+    """Exercise every command on the checkout and on the app's declared PyPI minimum."""
+    source = (root / APP / REQUIREMENT_FILE).read_text(encoding="utf-8")
+    floor = runtime_floor(source)
+    print(f"Checking the development CLI against minimum metab {floor.minimum}.")
+    problems = accepts(contract, development, minimum=floor.minimum)
+    if not floor.released and not require_published:
+        print(
+            f"Pending minimum metab {floor.minimum}. PyPI qualification is required before app release."
+        )
+        return problems
+    print(f"Checking published metab {floor.minimum}.")
+    with tempfile.TemporaryDirectory(prefix="app-contract-") as tmp:
+        published = _published_metab(root, Path(tmp) / "runtime", floor.minimum)
+        problems.extend(accepts(contract, published, minimum=floor.minimum, exact=True))
+    return problems
+
+
+def accepts(
+    contract: Contract, executable: str, *, minimum: str | None = None, exact: bool = False
+) -> list[str]:
     """The commands *executable* does not take, each with what it said.
 
     ``--version`` and ``--help`` are eager callbacks that run after Click validates the
@@ -1096,9 +1165,22 @@ def accepts(contract: Contract, executable: str) -> list[str]:
             refused.append(f"{surface.id}: could not run `{executable}`: {error}")
             continue
         if "--version" in argv:
-            ok = result.returncode == 0 and bool(
-                re.search(r"^metab \S", result.stdout, re.MULTILINE)
-            )
+            version = re.search(r"^metab (\S+)", result.stdout, re.MULTILINE)
+            ok = result.returncode == 0 and version is not None
+            if version and minimum:
+                reported = version[1]
+                release = re.fullmatch(
+                    r"([0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+(?:\+[a-z0-9.]+)?)?", reported
+                )
+                if (
+                    not release
+                    or (exact and reported != minimum)
+                    or tuple(map(int, release[1].split("."))) < tuple(map(int, minimum.split(".")))
+                ):
+                    refused.append(
+                        f"{executable} reports {reported}, expected {'exactly' if exact else 'at least'} {minimum}"
+                    )
+                    continue
         else:
             cmd_path = _subcommand_path(surface.argv)
             prefix = f"metab {cmd_path}" if cmd_path else "metab"
@@ -1157,6 +1239,15 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
         "accepts", help="ask a metab executable whether it takes every command the app runs"
     )
     accepts_parser.add_argument("metab", help="the path of a metab executable")
+    qualify_parser = commands.add_parser(
+        "qualify", help="test development and minimum metab commands"
+    )
+    qualify_parser.add_argument("metab", help="the development metab executable")
+    qualify_parser.add_argument(
+        "--require-published",
+        action="store_true",
+        help="also require a pending minimum on PyPI before marking it released",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -1175,7 +1266,14 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     if args.command == "report":
         print(report(contract, app_sources(root)), end="")
         return 0
-    refused = accepts(contract, args.metab)
+    if args.command == "qualify":
+        try:
+            refused = qualify(contract, root, args.metab, require_published=args.require_published)
+        except (ContractError, OSError, subprocess.CalledProcessError) as error:
+            print(f"App runtime qualification failed: {error}", file=sys.stderr)
+            return 1
+    else:
+        refused = accepts(contract, args.metab)
     if refused:
         print(f"{args.metab} does not take every command the macOS app runs:")
         print("\n".join(f"- {line}" for line in refused))

@@ -235,6 +235,11 @@ def _check_macos_release_workflow(
             for raw_step in (_obj_list(test_job.get("steps")) or [])
             if (step := _obj_dict(raw_step)) is not None
         ]
+        if not any(
+            "devtools.check_app_contract qualify" in cmd and "--require-published" in cmd
+            for cmd in test_runs
+        ):
+            errors.append(f"{path.name}: test must probe the published minimum before signing")
         if not any("make macos-test" in cmd for cmd in test_runs):
             errors.append(f"{path.name}: job test must run `make macos-test` before signing")
     if "container" in sign_job:

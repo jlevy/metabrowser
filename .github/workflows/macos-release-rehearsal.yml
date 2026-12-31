@@ -96,6 +96,9 @@ jobs:
       - name: Install locked environment
         run: make install
 
+      - name: Probe every app command against the checkout and declared CLI minimum
+        run: uv --config-file uv.toml run --frozen python -m devtools.check_app_contract qualify "$METABROWSER_SHELL_TEST_METAB"
+
       - name: Run native macOS app tests
         run: make macos-test
 

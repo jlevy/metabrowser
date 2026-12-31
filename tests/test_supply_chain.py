@@ -215,6 +215,7 @@ def _valid_macos_release_workflow() -> str:
         "  test:\n"
         "    steps:\n"
         "      - run: make macos-test\n"
+        "      - run: uv run python -m devtools.check_app_contract qualify dev-metab --require-published\n"
         "  sign:\n"
         "    needs: test\n"
         "    environment: macos-release\n"
@@ -242,6 +243,10 @@ def test_macos_release_workflow_allowlist_accepts_valid_shape(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("mutator", "expected_error"),
     [
+        (
+            lambda text: text.replace(" --require-published", ""),
+            "probe the published minimum",
+        ),
         (
             lambda text: text.replace("notarized", "unsigned-alpha"),
             "require notarized signing",

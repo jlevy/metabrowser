@@ -203,6 +203,25 @@ def test_release_check_passes_when_ci_and_release_invariants_are_green(tmp_path:
     assert "gh release create" in rendered or "--verify-tag" in rendered
 
 
+def test_app_readiness_reads_pending_minimum_from_the_candidate(tmp_path: Path) -> None:
+    repo, _ = _init_repo(tmp_path)
+    requirement = repo / "apps/macos/Sources/ShellCore/Setup/MetabVersion.swift"
+    requirement.parent.mkdir(parents=True)
+    source = "public static let minimumRelease = [0, 20, 0]\npublic static let isReleased = "
+    requirement.write_text(source + "false\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "pending minimum")
+    requirement.write_text(source + "true\n")
+    _, items = evaluate_readiness(
+        root=repo,
+        product="macos",
+        main_ref="main",
+        ask=lambda _: {"workflow_runs": [], "artifacts": []},
+    )
+    minimum = next(item for item in items if item.name == "App CLI minimum")
+    assert minimum.status == "FAIL" and "0.20.0 marked pending" in minimum.detail
+
+
 def test_release_check_flags_leftover_fragments_and_failed_ci(tmp_path: Path) -> None:
     repo, _ = _init_repo(tmp_path)
     (repo / "changelog.d" / "mb-1111.md").write_text("- unreleased\n", encoding="utf-8")
