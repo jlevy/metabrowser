@@ -89,10 +89,12 @@ def test_shell_appends_rather_than_rerendering() -> None:
     assert "sourceAppend.nextCacheValue(cached, chunk)" in load_more
     # The append is told what was loaded before the chunk, so a CRLF the chunk boundary
     # cut in two is one line ending (tests/dom/source-append-behavior.js).
-    assert (
-        'const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;'
-        in load_more
-    )
+    # A partial file behind this one can have the same warning. A late reply
+    # must never fall back to searching all retained previews in the document.
+    root = 'const previewRoot = activePreviewRoot(document.getElementById("preview-pane"));'
+    assert load_more.index(root) < load_more.index("await Promise.all([")
+    assert "isActivePreviewHost(previewRoot)" in load_more
+    assert "showTextChunkLoadError(previewRoot)" in load_more
     assert (
         'sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")'
         in load_more

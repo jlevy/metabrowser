@@ -3719,7 +3719,6 @@ _ALLOWED_PARTIAL_CONTENT_LOAD_MORE = frozenset(
     {
         ("src/metabrowser/static/plugin-sdk-views.js", "loadMoreButtonHtml"),
         ("src/metabrowser/static/plugin-sdk-views.js", "describe"),
-        ("src/metabrowser/static/app.js", "showTextChunkLoadError"),
         ("src/metabrowser/static/view-composition.js", "showTextChunkLoadError"),
     }
 )
