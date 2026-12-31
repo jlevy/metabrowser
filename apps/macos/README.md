@@ -237,12 +237,13 @@ make macos-release NOTARIZE=0  # the rehearsal, which checks its image too
 
 ## Building a Release
 
-The [0.2.0 alpha](release-notes/0.2.0.md) is ad hoc signed.
-The next target is a Developer ID signed and notarized 0.3.1 image built by
-[the tag workflow](#ci-releases-githubworkflowsmacos-releaseyml), qualified against
-published CLI 0.20.0. Follow
-[Choosing a Version](../../docs/dev-publishing.md#choosing-a-version) before preparing
-the app. See the
+The [0.3.1 release](release-notes/0.3.1.md) is Developer ID signed, Apple notarized, and
+built by [the tag workflow](#ci-releases-githubworkflowsmacos-releaseyml), qualified
+against published CLI 0.20.0 (earlier alphas such as [0.2.0](release-notes/0.2.0.md)
+were ad hoc signed).
+Follow [Choosing a Version](../../docs/dev-publishing.md#choosing-a-version) before
+preparing the next app release.
+See the
 [publishing plan](../../docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
 for the owner’s role and the remaining checks.
 

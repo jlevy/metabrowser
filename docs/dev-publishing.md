@@ -61,7 +61,7 @@ Once `Publish to PyPI` (`publish.yml`) completes green on PyPI, create the publi
 release on that verified tag:
 
 ```shell
-gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <notes>
+gh release create vX.Y.Z --verify-tag --title "CLI vX.Y.Z" --notes-file <notes>
 ```
 
 `.claude/scripts/ensure-gh-cli.sh` installs a checksum-pinned `gh` and authenticates
@@ -248,7 +248,7 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    GitHub Release on that verified tag:
 
    ```shell
-   gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <notes>
+   gh release create vX.Y.Z --verify-tag --title "CLI vX.Y.Z" --notes-file <notes>
    ```
 
    If `publish.yml` fails after PyPI upload (for example during CDN propagation in
