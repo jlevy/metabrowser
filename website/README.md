@@ -2,7 +2,10 @@
 
 Edit [index.md](index.md) for the homepage copy, example repositories, demo order, and
 captions. The first example and the first tab are the defaults without JavaScript.
-Each demo key names a WebP still and a matching MP4.
+Each demo key names a WebP still and a matching MP4. Keep `mac_download` pinned to a
+published disk image.
+Check the release’s signing status, supported Macs and first-run setup before changing
+it. The app version in a development checkout can precede publication.
 
 ## Preview
 

@@ -1,5 +1,5 @@
 ---
-mac_download: https://github.com/jlevy/metabrowser/releases/download/macos-v0.2.0/Metabrowser-0.2.0-arm64.dmg
+mac_download: https://github.com/jlevy/metabrowser/releases/download/macos-v0.3.1/Metabrowser-0.3.1-arm64.dmg
 examples:
   - name: This folder
     target: .
