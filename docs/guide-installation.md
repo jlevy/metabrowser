@@ -167,16 +167,18 @@ Keep the cache until you have verified both builds.
 See
 [Configuration and Environment Variables](reference-cli.md#configuration-and-environment-variables).
 
-To return to the 0.2.0 alpha’s tested pair, quit the app and stop any servers.
-Select your previous 0.19.0 installation, or restore it with the matching uv command.
+To roll back, quit the app and stop any servers.
+Select your previous installation or restore it with the matching uv command below.
+Replace `<version>` with the CLI version you recorded before upgrading.
+For the 0.2.0 alpha’s tested pair, use 0.19.0.
 
-- For a plain install, run `uv tool install --reinstall 'metabrowser==0.19.0'`.
+- For a plain install, run `uv tool install --reinstall 'metabrowser==<version>'`.
 - For an accelerated install, run
-  `uv tool install --reinstall --python 3.14+gil 'metabrowser[yaml-accelerator]==0.19.0'`.
+  `uv tool install --reinstall --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'`.
 
 Restore the matching plugin versions, verify `metab --version` and `metab doctor`, and
-open the alpha with that runtime in **Settings > Setup**. If you have only the newer
-app, use `metab serve` in a browser until you can restore a compatible app.
+select that runtime in the matching app’s **Settings > Setup**. If you have only the
+newer app, use `metab serve` in a browser until you can restore a compatible app.
 The app on `main` cannot launch a server with 0.19.0.
 
 ## Diagnose Your Setup
