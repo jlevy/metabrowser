@@ -1,6 +1,6 @@
 - Upgraded the SoftSchema plugin’s SQLite collection cache to normalized v4 tables
   (`meta`, `files`, `schemas`, `records`, `problems`) with full `LOCAL_SQLITE_POOL`
-  operational parity ([SQLite Architecture](docs/project/architecture/arch-sqlite.md)):
+  operational parity (`docs/project/architecture/arch-sqlite.md`):
   `PRAGMA user_version`, 100-byte header, and exact `sqlite_schema` admission with zero
   triggers, atomic corruption recovery via `replace_database` under `DirLock`,
   `passive_checkpoint` and bounded `VACUUM` hygiene, incremental per-file stat and
