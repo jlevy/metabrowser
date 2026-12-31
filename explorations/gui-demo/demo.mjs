@@ -129,6 +129,7 @@ export const DEMOS = {
     scenario: "walkthrough.vidtk.md",
     set: [],
     deliver: [],
+    pulls: [974],
     about: "the longer walk through, in headless Chrome",
   },
 };

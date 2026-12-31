@@ -78,7 +78,7 @@ steps:
     hold: 0.3
   - chapter: Pull requests
     key: P
-    wait: pulls.listed
+    wait: pulls.landed
     caption: "P lists the repository's pull requests."
     hold: 1.4
   - key: "#" # Quick Search with the pull request prefix entered

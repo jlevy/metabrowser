@@ -47,6 +47,8 @@ warmup:
       wait: guide.step.active(1)
     - click: guide.step(3)
       wait: guide.step.active(2)
+    - click: guide.step(1)
+      wait: guide.ready
     - key: M
       wait: pull.commits.ready
     - key: D

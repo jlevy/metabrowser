@@ -40,6 +40,8 @@ warmup:
       wait: preview.shows(biome.json)
     - key: V
       wait: view.on(tree)
+    - key: A
+      wait: view.on(table)
     - key: T
       wait: palette.open
     - type: diff-syntax-highlighting

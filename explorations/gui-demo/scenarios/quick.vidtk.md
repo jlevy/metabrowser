@@ -137,14 +137,18 @@ steps:
     key: T
     wait: palette.open
     zoom: { to: palette.dialog, scale: 1.36 }
-    hold: 0.3
+    callout:
+      title: Quick Search
+      body: Press T to jump straight to any file, doc, or pull request.
+      seconds: 2.0
+    hold: 0.35
   - type: design-system.md
     wait: palette.searched(design-system.md)
     hold: 0.35
   - key: Enter
     wait: preview.shows(docs/design-system.md)
     zoom: out
-    hold: 0.45
+    hold: 0.4
   - chapter: Docs and Math
     key: "\\"
     wait: nav.hidden
@@ -182,63 +186,65 @@ steps:
     hold: 0.25
   - click: nav.tab(pulls)
     wait: pulls.landed
-    hold: 0.6
+    callout:
+      title: Thousands of PRs and stacks
+      body: Browse and review cached GitHub pull requests and stacks rapidly offline.
+      seconds: 2.5
+    hold: 0.5
+  - scroll: { over: preview.pane, by: 520, duration: 0.85, move_pointer: false }
+    hold: 0.4
+  - scroll: { over: nav.pane, by: 420, duration: 0.85, move_pointer: false }
+    hold: 0.4
   - key: "#"
     wait: palette.ready
-    hold: 0.25
+    callout:
+      title: Search PRs instantly
+      body: Press # (or T) to jump straight to any pull request by number or title.
+      seconds: 2.0
+    hold: 0.3
   - type: "974"
     wait: "palette.selected(#974)"
     hold: 0.35
   - key: Enter
     wait: pull.guide(974)
-    hold: 0
+    hold: 0.6
   - click: pull.tab(Conversation)
     wait: pull.on(Conversation)
-    callout:
-      title: Thousands of PRs and stacks
-      body: GitHub pull requests and PR stacks are cached locally and work offline.
-      seconds: 2.4
-    hold: 1.0
-  - scroll: { over: nav.pane, by: 420, duration: 0.9, move_pointer: false }
-    hold: 0.8
+    hold: 0.7
   - click: pull.tab(Changes)
     wait: pull.on(Changes)
     callout:
       title: Large diffs, cached locally
       body: Local caching keeps large GitHub PR diffs fast, with Split and Unified views.
       seconds: 2.3
-    hold: 1.2
+    hold: 1.1
   - scroll: { over: preview.pane, by: 480, duration: 0.85, move_pointer: false }
-    hold: 0.8
+    hold: 0.7
   - chapter: Shortcuts
     key: { hold: Shift, seconds: 1.6 }
     wait: key.reveal
     callout:
       title: Keyboard shortcuts
-      body: Press T for Quick Search, or hold Shift to see every keyboard shortcut.
-      seconds: 2.1
+      body: Hold Shift at any time to see every keyboard shortcut on screen.
+      seconds: 2.0
     hold: 0.4
-  - chapter: And More
-    callout:
-      title: Built for every file type — and extensible by agents
-      body: PDFs, CSVs, Parquet, SQLite databases, JSON, YAML, images, logs — easily extended with any coding agent.
-      seconds: 2.3
-    hold: 2.3
   - chapter: Outro
     callout:
       image: ../../../images/metabrowser-icon.png
       image_height: 144
       wordmark: Metabrowser
+      title: Browse any directory — extensible with any coding agent
       body: |-
-        Local web app and native macOS
-        github.com/jlevy/metabrowser
+        PDFs, CSVs, Parquet, SQLite, JSON, YAML, Markdown, PRs, commits, and more.
+        CLI: uv tool install metabrowser@latest · then run metab serve
+        Or download the native macOS app at github.com/jlevy/metabrowser
       surface: backdrop
       position: center
       size: medium
       persist: true
       fade_in: 0.85
       fade_out: 0
-    hold: 1.2
+    hold: 3.0
 ---
 # Metabrowser Hero Demo
 
