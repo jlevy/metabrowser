@@ -69,7 +69,43 @@
  *   sort_refused?: string | null,
  *   limit?: number | null,
  *   generation?: string,
+ *   baseIndex?: number,
  * }>} TablePage
+ */
+/**
+ * A saved page-boundary cursor in a table's row stream: passing `after` to the rows route
+ * fetches rows starting at 0-based logical row `index` (`index: 0` always has `after: null`).
+ *
+ * @typedef {Readonly<{index: number, after: string | null}>} CursorAnchor
+ */
+/**
+ * The bounded retained slice of a windowed table's result stream.
+ *
+ * @typedef {{
+ *   baseIndex: number,
+ *   rows: TableRow[],
+ *   anchors: CursorAnchor[],
+ *   next_after: string | null,
+ *   complete: boolean,
+ * }} RetainedSlice
+ */
+/**
+ * Resolved physical scroll segment and visible/mounted logical bounds for a windowed table.
+ *
+ * @typedef {Readonly<{
+ *   start: number,
+ *   end: number,
+ *   drawnStart: number,
+ *   drawnEnd: number,
+ *   visibleStart: number,
+ *   visibleEnd: number,
+ *   segmentStart: number,
+ *   segmentEnd: number,
+ *   beforeSpacerPx: number,
+ *   afterSpacerPx: number,
+ *   scrollTop: number,
+ *   rebased: boolean,
+ * }>} ScrollWindowLayout
  */
 
 /** The filter operators, in the order the header menu offers them. */
@@ -904,13 +940,14 @@ export function rowsJson(columns, rows, fields) {
  */
 export function countText(page, filtered) {
   const noun = (/** @type {number} */ n) => (n === 1 ? "row" : "rows");
+  const reached = (page.baseIndex ?? 0) + page.rows.length;
   if (page.reason === "budget" && page.rows.length === 0) {
     return typeof page.examined === "number"
       ? `0 matches in first ${formatCount(page.examined)} rows`
       : "0 matches so far";
   }
   if (page.count !== null && page.count !== undefined) {
-    const shown = page.count_complete ? page.count : Math.max(page.count, page.rows.length);
+    const shown = page.count_complete ? page.count : Math.max(page.count, reached);
     const count = formatCount(shown);
     if (!page.count_complete) {
       return `At least ${count} ${noun(shown)}${filtered ? " match" : ""}`;
@@ -923,7 +960,7 @@ export function countText(page, filtered) {
   if (typeof page.estimate === "number") {
     return `About ${formatCount(page.estimate)} ${noun(page.estimate)}`;
   }
-  return `${formatCount(page.rows.length)}+ rows`;
+  return `${formatCount(reached)}+ rows`;
 }
 
 /**
@@ -1017,6 +1054,8 @@ export function joinPage(held, next) {
     };
   }
   held.rows.push(...next.rows);
+  const base = held.baseIndex ?? 0;
+  const logicalEnd = base + held.rows.length;
   const truncated = held.truncated || next.truncated;
   const finished = next.next_after === null && next.complete && !truncated;
   const skipped = (held.skipped ?? 0) + (next.skipped ?? 0);
@@ -1027,7 +1066,7 @@ export function joinPage(held, next) {
     reason: next.reason ?? null,
     examined: next.examined ?? held.examined,
     truncated,
-    count: finished ? held.rows.length : held.count,
+    count: finished ? logicalEnd : held.count,
     count_complete: finished ? true : held.count_complete,
     skipped,
   };
@@ -1166,6 +1205,378 @@ export function fitColumns(input) {
 
 // ── The window ─────────────────────────────────────────────────
 
+// Most decoded rows a windowed table retains in memory at once.
+// Measured in V8 (Node 24, --expose-gc, 2026-12-31) on 12-column TableRow objects of the
+// wire shape (short text, numbers, dates, booleans): 4,000 rows used 1.50 MB (~394 B/row),
+// 16,000 rows 4.53 MB (~297 B/row), and 64,000 rows 17.99 MB (~295 B/row), consistent with
+// the headless Chrome 152 held-row measurement in table-view.js (139,676 rows of 12 columns
+// = 38.8 MB, ~291 B/row; 500,000 rows of 2 columns = 83.5 MB). Retaining 4,000 rows keeps
+// decoded row heap near ~1.5 MB while providing four full NEXT_PAGE_ROWS (1,000-row) pages
+// of instant upward scroll buffer before an anchor reload triggers.
+export const MAX_RETAINED_ROWS = 4000;
+
+// Maximum saved page-boundary cursor anchors kept per mounted table query.
+// Measured in V8 (Node 24, --expose-gc, 2026-12-31): 512 anchors ({ index, after }) used
+// 128.9 KB (~258 B/anchor). At 1,000 rows per page, 512 anchors record every page boundary
+// up to 512,000 rows before stride-2 compaction thins older anchors outside the retained
+// window while keeping { index: 0, after: null } and all retained-window boundaries intact.
+export const MAX_CURSOR_ANCHORS = 512;
+
+// Maximum physical scroll-segment height in CSS pixels before the virtual window rebases
+// its scroll origin, matching GIT_HISTORY_SEGMENT_REBASE_PX (8,000,000 px): half of
+// Chrome's measured 16,777,214 CSS px element-height clamp on 2x displays
+// (docs/arch-large-content-rendering.md), holding 250,000 32 px rows per physical segment.
+export const SEGMENT_REBASE_PX = 8_000_000;
+
+/** @param {number} value @param {number} minimum @param {number} maximum */
+function clampNumber(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+/**
+ * Keep the anchor list bounded to *maxAnchors* while preserving `{ index: 0, after: null }`,
+ * the furthest boundary, and every anchor inside `[protectStart, protectEnd]`.
+ *
+ * @param {CursorAnchor[]} sorted
+ * @param {number} maxAnchors
+ * @param {number} [protectStart]
+ * @param {number} [protectEnd]
+ * @returns {CursorAnchor[]}
+ */
+function compactAnchors(sorted, maxAnchors, protectStart, protectEnd) {
+  const cap = Math.max(2, Math.floor(maxAnchors));
+  if (sorted.length <= cap) {
+    return sorted;
+  }
+  const hasProtect = protectStart !== undefined && protectEnd !== undefined;
+  /** @param {CursorAnchor} item @param {number} pos @param {number} len */
+  const isPinned = (item, pos, len) =>
+    pos === 0 ||
+    pos === len - 1 ||
+    (hasProtect && item.index >= protectStart && item.index <= protectEnd);
+  let current = sorted;
+  while (current.length > cap) {
+    /** @type {CursorAnchor[]} */
+    const next = [];
+    let unpinnedSeen = 0;
+    let droppedAny = false;
+    for (let pos = 0; pos < current.length; pos++) {
+      const item = current[pos];
+      if (isPinned(item, pos, current.length)) {
+        next.push(item);
+      } else {
+        if (unpinnedSeen % 2 === 0) {
+          next.push(item);
+        } else {
+          droppedAny = true;
+        }
+        unpinnedSeen += 1;
+      }
+    }
+    if (!droppedAny) {
+      const keep = [current[0]];
+      const interiorSlots = cap - 2;
+      for (let slot = 1; slot <= interiorSlots; slot++) {
+        const pick = Math.floor((slot * (current.length - 1)) / (interiorSlots + 1));
+        if (current[pick].index > keep[keep.length - 1].index) {
+          keep.push(current[pick]);
+        }
+      }
+      keep.push(current[current.length - 1]);
+      return keep;
+    }
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Record a page-boundary cursor anchor (`{ index, after }`) in sorted ascending `index`
+ * order, always preserving `{ index: 0, after: null }` and bounding length to `maxAnchors`.
+ *
+ * @param {ReadonlyArray<CursorAnchor>} anchors
+ * @param {number} index
+ * @param {string | null} after
+ * @param {{maxAnchors?: number, protectStart?: number, protectEnd?: number}} [options]
+ * @returns {CursorAnchor[]}
+ */
+export function recordAnchor(anchors, index, after, options = {}) {
+  const maxAnchors = options.maxAnchors ?? MAX_CURSOR_ANCHORS;
+  /** @type {CursorAnchor[]} */
+  const list = anchors.length ? [...anchors] : [Object.freeze({ index: 0, after: null })];
+  if (list[0].index !== 0 || list[0].after !== null) {
+    const rest = list.filter((item) => item.index > 0);
+    list.splice(0, list.length, Object.freeze({ index: 0, after: null }), ...rest);
+  }
+  if (!Number.isSafeInteger(index) || index < 0) {
+    return list;
+  }
+  if (index === 0) {
+    return list;
+  }
+  if (typeof after !== "string" || after === "") {
+    return list;
+  }
+  const entry = Object.freeze({ index, after });
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid].index < index) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo < list.length && list[lo].index === index) {
+    list[lo] = entry;
+  } else {
+    list.splice(lo, 0, entry);
+  }
+  return compactAnchors(list, maxAnchors, options.protectStart, options.protectEnd);
+}
+
+/**
+ * Find the saved cursor anchor with the largest `index <= targetIndex`.
+ *
+ * @param {ReadonlyArray<CursorAnchor>} anchors
+ * @param {number} targetIndex
+ * @returns {CursorAnchor}
+ */
+export function nearestAnchor(anchors, targetIndex) {
+  const fallback = Object.freeze({ index: 0, after: null });
+  if (!anchors.length) {
+    return fallback;
+  }
+  const target = Math.max(0, Number.isFinite(targetIndex) ? Math.floor(targetIndex) : 0);
+  let lo = 0;
+  let hi = anchors.length - 1;
+  let best = anchors[0];
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (anchors[mid].index <= target) {
+      best = anchors[mid];
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best.index <= target ? best : fallback;
+}
+
+/**
+ * Trim a retained row slice to at most `maxRows` rows, evicting from the front (advancing
+ * `baseIndex`) or from the back (resetting `next_after` to an exact saved cursor anchor
+ * boundary and marking `complete: false`) without evicting protected visible rows whenever
+ * they fit within `maxRows`.
+ *
+ * @param {RetainedSlice} slice
+ * @param {{
+ *   maxRows?: number,
+ *   prefer?: "front" | "back",
+ *   protectStart?: number,
+ *   protectEnd?: number,
+ * }} [options]
+ * @returns {RetainedSlice & {evictedFront: number, evictedBack: number}}
+ */
+export function trimRetainedWindow(slice, options = {}) {
+  const maxRows = Math.max(1, Math.floor(options.maxRows ?? MAX_RETAINED_ROWS));
+  const prefer = options.prefer ?? "front";
+  if (slice.rows.length <= maxRows) {
+    return {
+      ...slice,
+      evictedFront: 0,
+      evictedBack: 0,
+    };
+  }
+  const start = slice.baseIndex;
+  const end = start + slice.rows.length;
+  const pStart =
+    options.protectStart !== undefined
+      ? clampNumber(Math.floor(options.protectStart), start, end)
+      : undefined;
+  const pEnd =
+    options.protectEnd !== undefined
+      ? clampNumber(Math.floor(options.protectEnd), start, end)
+      : undefined;
+
+  /** @param {boolean} enforceProtect */
+  const tryFront = (enforceProtect) => {
+    const minNewBase = end - maxRows;
+    let newBase = minNewBase;
+    for (const anchor of slice.anchors) {
+      if (anchor.index >= minNewBase && anchor.index < end) {
+        if (!enforceProtect || pStart === undefined || anchor.index <= pStart) {
+          newBase = anchor.index;
+        }
+        break;
+      }
+    }
+    if (enforceProtect && pStart !== undefined && newBase > pStart) {
+      return null;
+    }
+    const evicted = newBase - start;
+    if (evicted <= 0) {
+      return null;
+    }
+    return {
+      baseIndex: newBase,
+      rows: slice.rows.slice(evicted),
+      anchors: slice.anchors,
+      next_after: slice.next_after,
+      complete: slice.complete,
+      evictedFront: evicted,
+      evictedBack: 0,
+    };
+  };
+
+  /** @param {boolean} enforceProtect */
+  const tryBack = (enforceProtect) => {
+    const maxNewEnd = start + maxRows;
+    /** @type {CursorAnchor | null} */
+    let cut = null;
+    for (let i = slice.anchors.length - 1; i >= 0; i--) {
+      const anchor = slice.anchors[i];
+      if (anchor.index <= maxNewEnd && anchor.index > start && anchor.after !== null) {
+        cut = anchor;
+        break;
+      }
+    }
+    if (!cut) {
+      return null;
+    }
+    if (enforceProtect && pEnd !== undefined && cut.index < pEnd) {
+      return null;
+    }
+    const keepCount = cut.index - start;
+    const evictedBack = end - cut.index;
+    return {
+      baseIndex: start,
+      rows: slice.rows.slice(0, keepCount),
+      anchors: slice.anchors,
+      next_after: cut.after,
+      complete: false,
+      evictedFront: 0,
+      evictedBack,
+    };
+  };
+
+  if (prefer === "back") {
+    return (
+      tryBack(true) ??
+      tryFront(true) ??
+      tryBack(false) ??
+      /** @type {NonNullable<ReturnType<typeof tryFront>>} */ (tryFront(false))
+    );
+  }
+  return (
+    tryFront(true) ??
+    tryBack(true) ??
+    /** @type {NonNullable<ReturnType<typeof tryFront>>} */ (tryFront(false))
+  );
+}
+
+/**
+ * Splice or replace a newly fetched segment into the retained window, keeping `rows.length`
+ * within `maxRows`, updating `anchors`, and preserving exact `baseIndex` and `next_after`.
+ *
+ * @param {RetainedSlice} held
+ * @param {{
+ *   baseIndex: number,
+ *   rows: ReadonlyArray<TableRow>,
+ *   next_after: string | null,
+ *   complete: boolean,
+ * }} fetched
+ * @param {{
+ *   maxRows?: number,
+ *   maxAnchors?: number,
+ *   protectStart?: number,
+ *   protectEnd?: number,
+ * }} [options]
+ * @returns {RetainedSlice & {evictedFront: number, evictedBack: number}}
+ */
+export function mergeEarlierWindow(held, fetched, options = {}) {
+  const maxRows = options.maxRows ?? MAX_RETAINED_ROWS;
+  const maxAnchors = options.maxAnchors ?? MAX_CURSOR_ANCHORS;
+  const fetchedStart = Math.max(0, Math.floor(fetched.baseIndex));
+  const fetchedEnd = fetchedStart + fetched.rows.length;
+  const oldStart = held.baseIndex;
+  const oldEnd = oldStart + held.rows.length;
+
+  let anchors = held.anchors.length
+    ? [...held.anchors]
+    : [Object.freeze({ index: 0, after: null })];
+  if (fetched.rows.length > 0 && fetched.next_after) {
+    anchors = recordAnchor(anchors, fetchedEnd, fetched.next_after, {
+      maxAnchors,
+      protectStart: Math.min(fetchedStart, oldStart),
+      protectEnd: Math.max(fetchedEnd, oldEnd),
+    });
+  }
+
+  /** @type {number} */
+  let combinedBase;
+  /** @type {TableRow[]} */
+  let combinedRows;
+  /** @type {string | null} */
+  let combinedNextAfter;
+  /** @type {boolean} */
+  let combinedComplete;
+  /** @type {"front" | "back"} */
+  let prefer = "back";
+
+  if (fetchedStart <= oldStart && fetchedEnd >= oldStart) {
+    const overlap = fetchedEnd - oldStart;
+    combinedBase = fetchedStart;
+    if (overlap >= held.rows.length) {
+      combinedRows = [...fetched.rows];
+      combinedNextAfter = fetched.next_after;
+      combinedComplete = fetched.complete;
+    } else {
+      combinedRows = [...fetched.rows, ...held.rows.slice(overlap)];
+      combinedNextAfter = held.next_after;
+      combinedComplete = held.complete;
+    }
+    prefer = "back";
+  } else if (fetchedStart > oldStart && fetchedStart <= oldEnd) {
+    const prefix = fetchedStart - oldStart;
+    combinedBase = oldStart;
+    combinedRows = [...held.rows.slice(0, prefix), ...fetched.rows];
+    combinedNextAfter = fetched.next_after;
+    combinedComplete = fetched.complete;
+    prefer = "front";
+  } else {
+    combinedBase = fetchedStart;
+    combinedRows = [...fetched.rows];
+    combinedNextAfter = fetched.next_after;
+    combinedComplete = fetched.complete;
+    prefer = fetchedStart < oldStart ? "back" : "front";
+  }
+
+  const trimmed = trimRetainedWindow(
+    {
+      baseIndex: combinedBase,
+      rows: combinedRows,
+      anchors,
+      next_after: combinedNextAfter,
+      complete: combinedComplete,
+    },
+    {
+      maxRows,
+      prefer,
+      protectStart: options.protectStart,
+      protectEnd: options.protectEnd,
+    },
+  );
+  const compact = compactAnchors(
+    trimmed.anchors,
+    maxAnchors,
+    trimmed.baseIndex,
+    trimmed.baseIndex + trimmed.rows.length,
+  );
+  return { ...trimmed, anchors: compact };
+}
+
 /**
  * The rows the window draws: those in the viewport and *overscan* more on each side, as
  * `[start, end)` indexes into the *total* rows held.
@@ -1183,6 +1594,176 @@ export function windowRange(input) {
 }
 
 /**
+ * Resolve the physical scroll segment, spacer heights, and logical mounted range
+ * `[drawnStart, drawnEnd)` for a windowed table whose retained slice sits at
+ * `[baseIndex, baseIndex + retainedCount)` inside `total` logical rows. Rebases the
+ * physical scroll origin when `total * rowHeight` exceeds `rebasePx` so `tbody` height
+ * never approaches the browser element-height clamp.
+ *
+ * @param {{
+ *   scrollTop: number,
+ *   viewport: number,
+ *   rowHeight: number,
+ *   overscan: number,
+ *   total: number,
+ *   baseIndex?: number,
+ *   retainedCount?: number,
+ *   segmentStart?: number,
+ *   rebasePx?: number,
+ * }} input
+ * @returns {ScrollWindowLayout}
+ */
+export function resolveScrollWindow(input) {
+  const rowHeight = input.rowHeight > 0 ? input.rowHeight : 1;
+  const total = Math.max(0, Math.floor(input.total));
+  const baseIndex = Math.max(0, Math.floor(input.baseIndex ?? 0));
+  const retainedCount = Math.max(0, Math.floor(input.retainedCount ?? total));
+  const retainedEnd = Math.min(total, baseIndex + retainedCount);
+  const rebasePx = Math.max(rowHeight, input.rebasePx ?? SEGMENT_REBASE_PX);
+  const segmentCapacity = Math.max(1, Math.floor(rebasePx / rowHeight));
+  const segmentRows = Math.min(total, segmentCapacity);
+  const prevSegmentStart = clampNumber(
+    Math.floor(input.segmentStart ?? 0),
+    0,
+    Math.max(0, total - segmentRows),
+  );
+  const viewport = Math.max(0, Number.isFinite(input.viewport) ? input.viewport : 0);
+  const rawScrollTop = Math.max(0, Number.isFinite(input.scrollTop) ? input.scrollTop : 0);
+
+  let segmentStart = prevSegmentStart;
+  let scrollTop = rawScrollTop;
+  let rebased = false;
+
+  if (total <= segmentCapacity) {
+    segmentStart = 0;
+    rebased = prevSegmentStart !== 0;
+  } else {
+    const segmentHeight = segmentRows * rowHeight;
+    const boundedTop = clampNumber(rawScrollTop, 0, Math.max(0, segmentHeight - viewport));
+    const step = Math.floor(boundedTop / rowHeight);
+    const logicalTop = clampNumber(
+      prevSegmentStart + step,
+      prevSegmentStart,
+      prevSegmentStart + segmentRows - 1,
+    );
+    const pixelOffset = boundedTop - (logicalTop - prevSegmentStart) * rowHeight;
+    const lowerTrigger = segmentHeight * 0.25;
+    const upperTrigger = segmentHeight * 0.75;
+    const nearEarlier = prevSegmentStart > 0 && boundedTop < lowerTrigger;
+    const nearLater =
+      prevSegmentStart + segmentRows < total && boundedTop + viewport > upperTrigger;
+    if (nearEarlier || nearLater) {
+      const visibleRows = Math.max(1, Math.ceil(viewport / rowHeight));
+      const targetStart = clampNumber(
+        logicalTop - Math.floor((segmentRows - visibleRows) / 2),
+        0,
+        total - segmentRows,
+      );
+      if (targetStart !== prevSegmentStart) {
+        segmentStart = targetStart;
+        scrollTop = (logicalTop - segmentStart) * rowHeight + pixelOffset;
+        rebased = true;
+      } else {
+        scrollTop = boundedTop;
+      }
+    } else {
+      scrollTop = boundedTop;
+    }
+  }
+
+  const segmentEnd = segmentStart + segmentRows;
+  const local = windowRange({
+    scrollTop,
+    viewport,
+    rowHeight,
+    overscan: input.overscan,
+    total: segmentRows,
+  });
+  const start = segmentStart + local.start;
+  const end = segmentStart + local.end;
+  const firstVisible = Math.floor(Math.max(0, scrollTop) / rowHeight);
+  const visibleShown = Math.ceil(viewport / rowHeight) + 1;
+  const visibleStart = clampNumber(segmentStart + firstVisible, segmentStart, segmentEnd);
+  const visibleEnd = clampNumber(
+    segmentStart + firstVisible + visibleShown,
+    visibleStart,
+    segmentEnd,
+  );
+  const availStart = clampNumber(baseIndex, segmentStart, segmentEnd);
+  const availEnd = clampNumber(retainedEnd, availStart, segmentEnd);
+  const drawnStart = clampNumber(start, availStart, availEnd);
+  const drawnEnd = clampNumber(end, drawnStart, availEnd);
+
+  return Object.freeze({
+    start,
+    end,
+    drawnStart,
+    drawnEnd,
+    visibleStart,
+    visibleEnd,
+    segmentStart,
+    segmentEnd,
+    beforeSpacerPx: (drawnStart - segmentStart) * rowHeight,
+    afterSpacerPx: (segmentEnd - drawnEnd) * rowHeight,
+    scrollTop,
+    rebased,
+  });
+}
+
+/**
+ * Rebase the physical scroll segment so logical row *row* sits inside `[segmentStart, segmentEnd)`.
+ *
+ * @param {{
+ *   row: number,
+ *   total: number,
+ *   viewport: number,
+ *   rowHeight: number,
+ *   segmentStart: number,
+ *   rebasePx?: number,
+ * }} input
+ * @returns {{segmentStart: number, segmentEnd: number, rowTopPx: number, rebased: boolean}}
+ */
+export function rebaseSegmentToRow(input) {
+  const rowHeight = input.rowHeight > 0 ? input.rowHeight : 1;
+  const total = Math.max(0, Math.floor(input.total));
+  const rebasePx = Math.max(rowHeight, input.rebasePx ?? SEGMENT_REBASE_PX);
+  const segmentCapacity = Math.max(1, Math.floor(rebasePx / rowHeight));
+  const segmentRows = Math.min(total, segmentCapacity);
+  const prevStart = clampNumber(
+    Math.floor(input.segmentStart),
+    0,
+    Math.max(0, total - segmentRows),
+  );
+  if (total === 0) {
+    return { segmentStart: 0, segmentEnd: 0, rowTopPx: 0, rebased: prevStart !== 0 };
+  }
+  const target = clampNumber(Math.floor(input.row), 0, total - 1);
+  if (total <= segmentCapacity) {
+    return {
+      segmentStart: 0,
+      segmentEnd: total,
+      rowTopPx: target * rowHeight,
+      rebased: prevStart !== 0,
+    };
+  }
+  let segmentStart = prevStart;
+  if (target < segmentStart || target >= segmentStart + segmentRows) {
+    const visibleRows = Math.max(1, Math.ceil(Math.max(0, input.viewport) / rowHeight));
+    segmentStart = clampNumber(
+      target - Math.floor((segmentRows - visibleRows) / 2),
+      0,
+      total - segmentRows,
+    );
+  }
+  return {
+    segmentStart,
+    segmentEnd: segmentStart + segmentRows,
+    rowTopPx: (target - segmentStart) * rowHeight,
+    rebased: segmentStart !== prevStart,
+  };
+}
+
+/**
  * Whether the window has come near enough the last row held to read the next page: within
  * *ahead* rows of it.
  *
@@ -1192,6 +1773,124 @@ export function windowRange(input) {
  */
 export function wantsMore(range, held, ahead) {
   return range.end + ahead >= held;
+}
+
+/**
+ * Whether the window has scrolled back near or past the leading edge of a retained window
+ * (`baseIndex > 0`) and needs to reload an earlier segment from a saved cursor anchor.
+ *
+ * @param {{start: number}} range
+ * @param {number} baseIndex
+ * @param {number} ahead
+ */
+export function wantsEarlier(range, baseIndex, ahead) {
+  return baseIndex > 0 && range.start <= baseIndex + ahead;
+}
+
+/**
+ * Decide the next demand-driven segment fetch for a windowed table: none, forward append
+ * from `nextAfter`, upward prepend from a saved cursor anchor, or direct anchor jump.
+ *
+ * @param {{
+ *   start: number,
+ *   end: number,
+ *   baseIndex: number,
+ *   retainedCount: number,
+ *   nextAfter: string | null,
+ *   anchors: ReadonlyArray<CursorAnchor>,
+ *   ahead: number,
+ *   pageRows: number,
+ *   maxRows?: number,
+ *   scanPaused?: boolean,
+ * }} input
+ * @returns {{
+ *   kind: "none" | "forward" | "earlier" | "jump",
+ *   anchor: CursorAnchor | null,
+ *   targetEnd: number,
+ *   joinToBase: boolean,
+ * }}
+ */
+export function planSegmentLoad(input) {
+  const maxRows = Math.max(1, Math.floor(input.maxRows ?? MAX_RETAINED_ROWS));
+  const retainedEnd = input.baseIndex + input.retainedCount;
+  const needEarlier = wantsEarlier(input, input.baseIndex, input.ahead);
+  const needForward =
+    !input.scanPaused && Boolean(input.nextAfter) && wantsMore(input, retainedEnd, input.ahead);
+
+  // Disjoint forward jump into previously visited territory beyond the retained tail.
+  if (!input.scanPaused && input.start > retainedEnd + input.pageRows) {
+    const forwardAnchor = nearestAnchor(
+      input.anchors,
+      Math.max(retainedEnd, input.start - input.ahead),
+    );
+    if (forwardAnchor.index > retainedEnd) {
+      return {
+        kind: "jump",
+        anchor: forwardAnchor,
+        targetEnd: Math.max(forwardAnchor.index + input.pageRows, input.end + input.ahead),
+        joinToBase: false,
+      };
+    }
+  }
+
+  if (!needEarlier && !needForward) {
+    return { kind: "none", anchor: null, targetEnd: retainedEnd, joinToBase: false };
+  }
+
+  /** @type {"earlier" | "forward"} */
+  let chosen;
+  if (needEarlier && needForward) {
+    if (input.start < input.baseIndex) {
+      chosen = "earlier";
+    } else if (input.end > retainedEnd) {
+      chosen = "forward";
+    } else {
+      chosen = input.start - input.baseIndex <= retainedEnd - input.end ? "earlier" : "forward";
+    }
+  } else {
+    chosen = needEarlier ? "earlier" : "forward";
+  }
+
+  if (chosen === "forward") {
+    return {
+      kind: "forward",
+      anchor: Object.freeze({ index: retainedEnd, after: input.nextAfter }),
+      targetEnd: retainedEnd + input.pageRows,
+      joinToBase: false,
+    };
+  }
+
+  // Far upward jump: replace around the target instead of walking many pages back to baseIndex.
+  if (
+    input.start < input.baseIndex &&
+    input.baseIndex - input.start > Math.max(input.pageRows, maxRows - input.pageRows)
+  ) {
+    const anchor = nearestAnchor(input.anchors, Math.max(0, input.start - input.ahead));
+    return {
+      kind: "jump",
+      anchor,
+      targetEnd: Math.max(anchor.index + input.pageRows, input.end + input.ahead),
+      joinToBase: false,
+    };
+  }
+
+  const desired = Math.max(
+    0,
+    Math.min(input.start - input.ahead, input.baseIndex - input.pageRows),
+  );
+  let anchor = nearestAnchor(input.anchors, desired);
+  if (anchor.index >= input.baseIndex) {
+    anchor = nearestAnchor(input.anchors, input.baseIndex - 1);
+  }
+  const joinToBase = input.baseIndex - anchor.index <= maxRows;
+  return {
+    kind: "earlier",
+    anchor,
+    targetEnd: joinToBase
+      ? input.baseIndex
+      : Math.max(anchor.index + input.pageRows, input.end + input.ahead),
+    joinToBase,
+  };
 }
 
 // ── The keyboard ───────────────────────────────────────────────

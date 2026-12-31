@@ -60,21 +60,28 @@ import {
   liveFailure,
   liveMerge,
   livePillText,
+  MAX_CURSOR_ANCHORS,
+  MAX_RETAINED_ROWS,
+  mergeEarlierWindow,
   noMatchText,
   pageNotes,
   parseState,
+  planSegmentLoad,
   presentCell,
+  rebaseSegmentToRow,
   reconcileState,
+  recordAnchor,
+  resolveScrollWindow,
   rowPosition,
   rowsCsv,
   rowsJson,
   rowsParams,
   rowsTsv,
+  SEGMENT_REBASE_PX,
   sameRows,
   sortRefused,
   stateQuery,
-  wantsMore,
-  windowRange,
+  trimRetainedWindow,
   withColumns,
   withFilter,
   withoutFilter,
@@ -89,6 +96,10 @@ import {
 /** @typedef {import("./table-model.js").TableRow} TableRow */
 /** @typedef {import("./table-model.js").TablePage} TablePage */
 /** @typedef {import("./table-model.js").GridFocus} GridFocus */
+/** @typedef {import("./table-model.js").CursorAnchor} CursorAnchor */
+/** @typedef {import("./table-model.js").ScrollWindowLayout} ScrollWindowLayout */
+
+export { MAX_CURSOR_ANCHORS, MAX_RETAINED_ROWS, SEGMENT_REBASE_PX };
 
 // ── Bounds and timings ────────────────────────────────────────
 //
@@ -139,17 +150,24 @@ export const ROWS_OVERSCAN = 12;
 // How near the last row held, in rows, the window comes before the next page is read.
 export const READ_AHEAD_ROWS = 100;
 
-// Rows held. A windowed table keeps every page it reads, so what it holds grows as the
-// reader scrolls on, up to what its source parses; the view sets no bound of its own,
-// because at the delimited source's own bounds the cost stayed small and flat. Measured
-// with tests/dom/table-view-measure.mjs's `held` mode in headless Chrome 152 on the
-// shared 4-processor container at a load average of 8 to 14 (2026-11-20), scrolling a
-// 12-column table to its byte bound and a 2-column one to its row bound: at 139,676 rows
-// of 12 columns, the most the source parses of that shape, the JavaScript heap after a
-// collection was 38.8 MB and a window's redraw while scrolling 1.7 to 14.2 ms, as at
-// 10,200 rows (2 to 8.6 ms); at 500,000 rows of 2 columns, DELIMITED_MAX_ROWS, 83.5 MB
-// and 0.9 to 1.3 ms, its scroll box 16 million pixels tall. A source that parses more
-// than these brings a bound for it with it.
+// Rows held. A windowed table bounds its retained decoded rows to MAX_RETAINED_ROWS (4,000
+// rows, defined and measured in table-model.js: ~1.5 MB for 12-column wire rows, giving
+// four full NEXT_PAGE_ROWS pages of instant upward scroll buffer) while saving page-boundary
+// cursor anchors (up to MAX_CURSOR_ANCHORS) to reload earlier segments on upward scroll and
+// rebasing the physical scroll origin at SEGMENT_REBASE_PX (8,000,000 px) so `tbody` height
+// stays below Chrome's 16,777,214 CSS px 2x element-height clamp. Historical unbounded
+// measurement with tests/dom/table-view-measure.mjs's `held` mode in headless Chrome 152 on
+// the shared 4-processor container (2026-11-20): at 139,676 rows of 12 columns the JS heap
+// reached 38.8 MB (window redraw 1.7 to 14.2 ms), and at 500,000 rows of 2 columns 83.5 MB
+// with a 16 million pixel scroll box — bounding retention keeps heap flat past those scales.
+
+// Maximum logical rows a live refresh walks from row 0 under a new generation before
+// resetting cleanly to the first page instead of issuing dozens of sequential page reads.
+const MAX_LIVE_REFRESH_WALK_ROWS = MAX_RETAINED_ROWS * 4;
+// Defensive cap when restoring a saved history place after Back or reload.
+const MAX_PLACE_RESTORE_ROWS = 50_000;
+// Maximum sequential page requests one demand-driven anchor reload/jump may issue.
+const MAX_SEGMENT_FETCH_PAGES = 32;
 
 // The most rows a printout of a windowed table draws: about what a table drawn whole may
 // be, a few times over. Drawing every row held for print is linear in them and stops the
@@ -330,9 +348,17 @@ export function mountTable(container, ctx, host = {}) {
   let defaultColumns = [];
   /** @type {Map<string, TableField>} */
   let fieldsByName = new Map();
-  /** The rows held for the current question, in order. @type {TableRow[]} */
+  /** The retained rows for the current question, in order, starting at `baseIndex`. @type {TableRow[]} */
   let rows = [];
-  /** The answer held: the first page's count and columns, the last's cursor, every page's rows (`rows`). @type {(TablePage & {rows: TableRow[]}) | null} */
+  /** 0-based logical row offset of `rows[0]` in the current query's result stream. */
+  let baseIndex = 0;
+  /** Highest logical exclusive row end reached in the current query (`>= baseIndex + rows.length`). */
+  let highWater = 0;
+  /** First logical row mapped to pixel 0 of the physical scroll segment (`0` below SEGMENT_REBASE_PX). */
+  let segmentStart = 0;
+  /** Saved page-boundary cursor anchors (`index: 0` always has `after: null`). @type {CursorAnchor[]} */
+  let anchors = [Object.freeze({ index: 0, after: null })];
+  /** The answer held: the first page's count and columns, the last's cursor, and the retained rows (`rows`). @type {(TablePage & {rows: TableRow[]}) | null} */
   let page = null;
   /** The table id the schema answered for, "" for a source that is its own table. */
   /** @type {string | null} */
@@ -882,12 +908,30 @@ export function mountTable(container, ctx, host = {}) {
     const question = state;
     const refresh = Boolean(how.keep) && page !== null && sameRows(answered, question);
     const place = refresh ? null : savedPlace(question);
+    const refreshReached = () => {
+      // Keep the active viewport inside the retained refresh window even when `focus.row`
+      // was left thousands of rows away after scrolling elsewhere.
+      const viewportBottom =
+        drawn.end > 0
+          ? drawn.end
+          : segmentStart +
+            Math.ceil((scroller.scrollTop + (scroller.clientHeight || rowHeight * 20)) / rowHeight);
+      const focusTarget =
+        focus.row >= 0 && focus.row + 1 <= viewportBottom + MAX_RETAINED_ROWS - READ_AHEAD_ROWS
+          ? focus.row + 1
+          : 0;
+      return Math.max(viewportBottom, focusTarget) + READ_AHEAD_ROWS;
+    };
     const reached = refresh
-      ? Math.max(drawn.end, focus.row + 1) + READ_AHEAD_ROWS
+      ? refreshReached()
       : place
-        ? Math.max(place.row + 1, Math.ceil(place.top / ROW_HEIGHT_ESTIMATE_PX[1])) +
-          READ_AHEAD_ROWS
+        ? Math.min(
+            MAX_PLACE_RESTORE_ROWS,
+            Math.max(place.row + 1, Math.ceil(place.top / ROW_HEIGHT_ESTIMATE_PX[1])) +
+              READ_AHEAD_ROWS,
+          )
         : 0;
+    const deepLiveReset = Boolean(how.live) && refresh && reached > MAX_LIVE_REFRESH_WALK_ROWS;
     root.setAttribute("aria-busy", "true");
     try {
       const first = /** @type {TablePage} */ (
@@ -895,15 +939,22 @@ export function mountTable(container, ctx, host = {}) {
           await ask("rows", rowsParams(question, { limit: FIRST_PAGE_ROWS }), controller.signal)
         )
       );
-      let held = { ...first, rows: [...first.rows] };
+      let nextBaseIndex = 0;
+      /** @type {CursorAnchor[]} */
+      let nextAnchors = [Object.freeze({ index: 0, after: null })];
+      /** @type {TablePage & {rows: TableRow[]}} */
+      let held = { ...first, baseIndex: 0, rows: [...first.rows] };
       if (held.count_complete && held.count === 0 && held.rows.length === 0) {
         held = { ...held, next_after: null, complete: true, reason: null };
       }
+      if (held.rows.length > 0 && held.next_after) {
+        nextAnchors = recordAnchor(nextAnchors, held.rows.length, held.next_after);
+      }
       const whole =
         held.count_complete && held.count !== null && held.count <= WHOLE_TABLE_MAX_ROWS;
-      const wanted = whole ? WHOLE_TABLE_MAX_ROWS : reached;
+      const wanted = whole ? WHOLE_TABLE_MAX_ROWS : deepLiveReset ? 0 : reached;
       let paused = canContinueEmptyScan(held);
-      while (held.next_after && held.rows.length < wanted && !paused) {
+      while (held.next_after && nextBaseIndex + held.rows.length < wanted && !paused) {
         const next = /** @type {TablePage} */ (
           /** @type {unknown} */ (
             await ask(
@@ -914,7 +965,34 @@ export function mountTable(container, ctx, host = {}) {
           )
         );
         paused = canContinueEmptyScan(next);
-        held = joinPage(held, next);
+        held = joinPage({ ...held, baseIndex: nextBaseIndex }, next);
+        const heldEnd = nextBaseIndex + held.rows.length;
+        if (next.rows.length > 0 && held.next_after) {
+          nextAnchors = recordAnchor(nextAnchors, heldEnd, held.next_after, {
+            protectStart: nextBaseIndex,
+            protectEnd: heldEnd,
+          });
+        }
+        if (!whole && held.rows.length > MAX_RETAINED_ROWS) {
+          const trimmed = trimRetainedWindow(
+            {
+              baseIndex: nextBaseIndex,
+              rows: held.rows,
+              anchors: nextAnchors,
+              next_after: held.next_after,
+              complete: held.complete,
+            },
+            { maxRows: MAX_RETAINED_ROWS, prefer: "front" },
+          );
+          nextBaseIndex = trimmed.baseIndex;
+          held = {
+            ...held,
+            baseIndex: nextBaseIndex,
+            rows: trimmed.rows,
+            next_after: trimmed.next_after,
+            complete: trimmed.complete,
+          };
+        }
         if (held.count_complete && held.count === 0 && held.rows.length === 0) {
           held = { ...held, next_after: null, complete: true, reason: null };
           paused = false;
@@ -947,27 +1025,41 @@ export function mountTable(container, ctx, host = {}) {
         ctx.onGenerationChange?.(held.generation);
       }
       scanPaused = held.rows.length === 0 ? canContinueEmptyScan(held) : paused;
-      const kept = refresh ? keptPlace() : null;
-      if (how.live && kept) {
+      const kept = refresh && !deepLiveReset ? keptPlace() : null;
+      if (how.live && (kept || deepLiveReset)) {
         liveNotice = null;
         failureAnnounced = false;
-        kept.live = true;
+        if (kept) {
+          kept.live = true;
+        }
       }
       if (how.live && kept && rows.length > 0 && held.rows.length > 0) {
-        const merged = liveDrawn(held, kept);
+        const merged = liveDrawn(held, nextBaseIndex, kept);
         if (merged === null) {
+          baseIndex = nextBaseIndex;
+          anchors = nextAnchors;
+          highWater = nextBaseIndex + held.rows.length;
           rows = held.rows;
-          page = held;
-          windowed = !whole || Boolean(held.next_after);
+          page = { ...held, baseIndex };
+          windowed = !whole || Boolean(held.next_after) || baseIndex > 0;
           syncRecordNav();
           return;
         }
         held = { ...held, rows: merged };
       }
+      baseIndex = nextBaseIndex;
+      anchors = nextAnchors;
+      highWater = nextBaseIndex + held.rows.length;
+      if (highWater * rowHeight <= SEGMENT_REBASE_PX) {
+        segmentStart = 0;
+      } else {
+        const capacity = Math.max(1, Math.floor(SEGMENT_REBASE_PX / rowHeight));
+        segmentStart = Math.max(0, Math.min(segmentStart, Math.max(0, highWater - capacity)));
+      }
       rows = held.rows;
-      page = held;
+      page = { ...held, baseIndex };
       answered = question;
-      windowed = !whole || Boolean(held.next_after);
+      windowed = !whole || Boolean(held.next_after) || baseIndex > 0;
       drawTable(kept);
       syncRecordNav();
       watchFile();
@@ -1050,13 +1142,57 @@ export function mountTable(container, ctx, host = {}) {
       if (seq !== loadSeq || disposed || !page) {
         return;
       }
-      page = joinPage(page, next);
+      page = joinPage({ ...page, baseIndex }, next);
+      const newEnd = baseIndex + page.rows.length;
+      if (next.rows.length > 0 && page.next_after) {
+        anchors = recordAnchor(anchors, newEnd, page.next_after, {
+          protectStart: baseIndex,
+          protectEnd: newEnd,
+        });
+      }
+      highWater = Math.max(highWater, newEnd);
       if (page.count_complete && page.count === 0 && page.rows.length === 0) {
         page = { ...page, next_after: null, complete: true, reason: null };
         scanPaused = false;
       } else {
         scanPaused =
           page.rows.length === 0 ? canContinueEmptyScan(page) : canContinueEmptyScan(next);
+      }
+      if (!scanPaused && page.rows.length > MAX_RETAINED_ROWS) {
+        const viewportLayout = resolveScrollWindow({
+          scrollTop: scroller.scrollTop,
+          viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
+          rowHeight,
+          overscan: ROWS_OVERSCAN,
+          total: Math.max(highWater, baseIndex + page.rows.length),
+          baseIndex,
+          retainedCount: page.rows.length,
+          segmentStart,
+          rebasePx: SEGMENT_REBASE_PX,
+        });
+        const trimmed = trimRetainedWindow(
+          {
+            baseIndex,
+            rows: page.rows,
+            anchors,
+            next_after: page.next_after,
+            complete: page.complete,
+          },
+          {
+            maxRows: MAX_RETAINED_ROWS,
+            prefer: "front",
+            protectStart: viewportLayout.start,
+            protectEnd: viewportLayout.end,
+          },
+        );
+        baseIndex = trimmed.baseIndex;
+        page = {
+          ...page,
+          baseIndex,
+          rows: trimmed.rows,
+          next_after: trimmed.next_after,
+          complete: trimmed.complete,
+        };
       }
       rows = page.rows;
       read = true;
@@ -1107,6 +1243,230 @@ export function mountTable(container, ctx, host = {}) {
       drawNotes();
       drawWindow(true);
     }
+  }
+
+  /**
+   * Reload an earlier evicted segment or jump directly to a saved cursor anchor, sharing
+   * single-flight exclusion (`readingMore`) with `readMore` so concurrent page mutations
+   * cannot interleave or corrupt `baseIndex`, `rows`, `next_after`, or `anchors`.
+   *
+   * @param {ReturnType<typeof planSegmentLoad>} plan
+   */
+  async function readSegment(plan) {
+    if (
+      readingMore ||
+      moreFailed ||
+      !page ||
+      !windowed ||
+      !plan.anchor ||
+      !sameRows(answered, state)
+    ) {
+      return;
+    }
+    readingMore = true;
+    const seq = loadSeq;
+    const expectedGen = page.generation ?? null;
+    const sliceController = new AbortController();
+    scanLoading = sliceController;
+    const parentSignal = loading?.signal ?? abort.signal;
+    const relayAbort = () => sliceController.abort();
+    if (parentSignal.aborted) {
+      sliceController.abort();
+    } else {
+      parentSignal.addEventListener("abort", relayAbort, { once: true });
+    }
+    // Capture the visible top row before the reload so scrollTop re-anchors by key if
+    // the server's cursor ever shifts slightly while reloading an evicted segment.
+    const topBefore = scroller.scrollTop;
+    const logicalBefore = segmentStart + Math.floor(Math.max(0, topBefore) / rowHeight);
+    const anchorRowBefore = rowAt(logicalBefore);
+    const anchorKeyBefore = anchorRowBefore?.key ?? null;
+    const anchorOffsetBefore = anchorRowBefore
+      ? topBefore - (logicalBefore - segmentStart) * rowHeight
+      : 0;
+
+    let updated = false;
+    let generationExpired = false;
+    try {
+      let cursorIndex = plan.anchor.index;
+      let cursorAfter = plan.anchor.after;
+      let fetchedBase = plan.anchor.index;
+      /** @type {TableRow[]} */
+      let fetchedRows = [];
+      let fetchedNextAfter = plan.anchor.after;
+      let fetchedComplete = false;
+      /** @type {string | null} */
+      let fetchedReason = null;
+      let fetchedTruncated = false;
+      let fetchedExamined = page.examined;
+      let localAnchors = anchors;
+
+      for (let stepCount = 0; stepCount < MAX_SEGMENT_FETCH_PAGES; stepCount++) {
+        const remaining = plan.joinToBase ? plan.targetEnd - cursorIndex : NEXT_PAGE_ROWS;
+        const limit = plan.joinToBase
+          ? Math.max(1, Math.min(NEXT_PAGE_ROWS, remaining))
+          : NEXT_PAGE_ROWS;
+        const next = /** @type {TablePage} */ (
+          /** @type {unknown} */ (
+            await ask(
+              "rows",
+              rowsParams(answered, { after: cursorAfter, limit }),
+              sliceController.signal,
+            )
+          )
+        );
+        if (seq !== loadSeq || disposed || !page) {
+          return;
+        }
+        if (expectedGen && next.generation && next.generation !== expectedGen) {
+          generationExpired = true;
+          break;
+        }
+        fetchedRows.push(...next.rows);
+        cursorIndex += next.rows.length;
+        fetchedNextAfter = next.next_after;
+        fetchedComplete = next.complete;
+        fetchedReason = next.reason ?? null;
+        fetchedTruncated = fetchedTruncated || next.truncated;
+        if (next.examined !== undefined) {
+          fetchedExamined = next.examined;
+        }
+        if (next.rows.length > 0 && next.next_after) {
+          localAnchors = recordAnchor(localAnchors, cursorIndex, next.next_after, {
+            protectStart: fetchedBase,
+            protectEnd: Math.max(cursorIndex, baseIndex + rows.length),
+          });
+        }
+        if (fetchedRows.length > MAX_RETAINED_ROWS) {
+          const trimmedFetch = trimRetainedWindow(
+            {
+              baseIndex: fetchedBase,
+              rows: fetchedRows,
+              anchors: localAnchors,
+              next_after: fetchedNextAfter,
+              complete: fetchedComplete,
+            },
+            { maxRows: MAX_RETAINED_ROWS, prefer: "front" },
+          );
+          fetchedBase = trimmedFetch.baseIndex;
+          fetchedRows = trimmedFetch.rows;
+        }
+        if (!next.next_after || next.rows.length === 0 || cursorIndex >= plan.targetEnd) {
+          break;
+        }
+        cursorAfter = next.next_after;
+      }
+
+      if (seq !== loadSeq || disposed || !page) {
+        return;
+      }
+      if (generationExpired) {
+        moreFailed = true;
+        page = {
+          ...page,
+          next_after: null,
+          complete: false,
+          reason: "cursor_expired",
+        };
+        updated = true;
+      } else if (fetchedRows.length > 0) {
+        const prevBase = baseIndex;
+        const prevEnd = baseIndex + rows.length;
+        const viewportLayout = resolveScrollWindow({
+          scrollTop: scroller.scrollTop,
+          viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
+          rowHeight,
+          overscan: ROWS_OVERSCAN,
+          total: Math.max(highWater, baseIndex + rows.length, fetchedBase + fetchedRows.length),
+          baseIndex,
+          retainedCount: rows.length,
+          segmentStart,
+          rebasePx: SEGMENT_REBASE_PX,
+        });
+        const merged = mergeEarlierWindow(
+          {
+            baseIndex,
+            rows: page.rows,
+            anchors: localAnchors,
+            next_after: page.next_after,
+            complete: page.complete,
+          },
+          {
+            baseIndex: fetchedBase,
+            rows: fetchedRows,
+            next_after: fetchedNextAfter,
+            complete: fetchedComplete,
+          },
+          {
+            maxRows: MAX_RETAINED_ROWS,
+            protectStart: viewportLayout.start,
+            protectEnd: viewportLayout.end,
+          },
+        );
+        baseIndex = merged.baseIndex;
+        anchors = merged.anchors;
+        highWater = Math.max(highWater, baseIndex + merged.rows.length);
+        const truncated = page.truncated || fetchedTruncated;
+        const finished = merged.next_after === null && merged.complete && !truncated;
+        page = {
+          ...page,
+          baseIndex,
+          rows: merged.rows,
+          next_after: merged.next_after,
+          complete: merged.complete,
+          reason: fetchedReason ?? page.reason ?? null,
+          truncated,
+          examined: fetchedExamined,
+          count: finished ? baseIndex + merged.rows.length : page.count,
+          count_complete: finished ? true : page.count_complete,
+        };
+        rows = page.rows;
+        if (baseIndex === prevBase && baseIndex + rows.length === prevEnd) {
+          // A reload that could not shift or grow the retained range cannot make progress on retry.
+          moreFailed = true;
+        }
+        updated = true;
+      } else {
+        moreFailed = true;
+      }
+    } catch (error) {
+      if (seq === loadSeq && !disposed && !isAbort(error)) {
+        moreFailed = true;
+        drawNotes();
+        notice("error", `The earlier rows could not be read. ${errorText(error)}`);
+      }
+    } finally {
+      parentSignal.removeEventListener("abort", relayAbort);
+      if (scanLoading === sliceController) {
+        scanLoading = null;
+      }
+      readingMore = false;
+    }
+    if (!updated || !page || seq !== loadSeq || disposed) {
+      return;
+    }
+    if (generationExpired) {
+      drawNotes();
+      return;
+    }
+    if (
+      !generationExpired &&
+      anchorKeyBefore !== null &&
+      Math.abs(scroller.scrollTop - topBefore) < 1
+    ) {
+      const relocated = keyIndex().get(anchorKeyBefore);
+      if (relocated !== undefined && relocated !== logicalBefore) {
+        scroller.scrollTop = sdk.anchoredScrollTop({
+          anchorIndex: relocated - segmentStart,
+          rowHeight,
+          offset: anchorOffsetBefore,
+          fallbackTop: scroller.scrollTop,
+        });
+      }
+    }
+    status.textContent = countText(page, isFiltered(state));
+    drawNotes();
+    drawWindow(true);
   }
 
   // ── Live ─────────────────────────────────────────────────────
@@ -1423,11 +1783,12 @@ export function mountTable(container, ctx, host = {}) {
    * viewport jump when rows insert above the reader's place.
    *
    * @param {TablePage} held
+   * @param {number} heldBaseIndex
    * @param {ReturnType<typeof keptPlace>} kept
    * @returns {TableRow[] | null}
    */
-  function liveDrawn(held, kept) {
-    const atTop = scroller.scrollTop <= 0;
+  function liveDrawn(held, heldBaseIndex, kept) {
+    const atTop = segmentStart === 0 && scroller.scrollTop <= 0;
     const anchorAt = atTop ? -1 : rows.findIndex((row) => row.key === kept.anchorKey);
     const merged = liveMerge({
       before: rows,
@@ -1435,6 +1796,7 @@ export function mountTable(container, ctx, host = {}) {
       anchor: anchorAt >= 0 ? anchorAt : null,
     });
     const same =
+      heldBaseIndex === baseIndex &&
       held.columns.join("\n") === columns.join("\n") &&
       merged.changed.length === 0 &&
       merged.arrived.length === 0 &&
@@ -1507,6 +1869,30 @@ export function mountTable(container, ctx, host = {}) {
 
   // ── Drawing the grid ─────────────────────────────────────────
 
+  /** Exclusive logical end of the currently retained slice. */
+  function retainedEnd() {
+    return baseIndex + rows.length;
+  }
+
+  /** Total logical rows known to the virtual scroller (`>= retainedEnd()`). */
+  function logicalTotal() {
+    return Math.max(highWater, retainedEnd());
+  }
+
+  /** Row at 0-based logical index *logicalIndex*, or undefined if evicted / out of range. @param {number} logicalIndex */
+  function rowAt(logicalIndex) {
+    const local = logicalIndex - baseIndex;
+    return local >= 0 && local < rows.length ? rows[local] : undefined;
+  }
+
+  /** Reset retained-window bookkeeping for an empty or failed table. */
+  function resetRetainedWindow() {
+    baseIndex = 0;
+    highWater = 0;
+    segmentStart = 0;
+    anchors = [Object.freeze({ index: 0, after: null })];
+  }
+
   /**
    * Where the reader is in the answer held, by row key, so a new answer to the same
    * question can put them back: the focused row (or header control), the row at the top
@@ -1514,16 +1900,21 @@ export function mountTable(container, ctx, host = {}) {
    */
   function keptPlace() {
     const top = scroller.scrollTop;
-    const anchor = Math.max(0, Math.min(rows.length - 1, Math.floor(top / rowHeight)));
+    const logicalTop = segmentStart + Math.floor(Math.max(0, top) / rowHeight);
+    const anchor = Math.max(baseIndex, Math.min(retainedEnd() - 1, logicalTop));
+    const anchorRow = rowAt(anchor);
     return {
       header: focus.row < 0 ? focus.col : null,
-      focusKey: focus.row >= 0 ? (rows[focus.row]?.key ?? null) : null,
+      focusKey: focus.row >= 0 ? (rowAt(focus.row)?.key ?? null) : null,
       col: focus.col,
-      anchorKey: /** @type {string | null} */ (rows[anchor]?.key ?? null),
-      offset: top - anchor * rowHeight,
+      anchorKey: /** @type {string | null} */ (anchorRow?.key ?? null),
+      offset: logicalTop === anchor ? top - (anchor - segmentStart) * rowHeight : 0,
       top,
       selection: selection
-        ? { anchor: rows[selection.anchor]?.key ?? null, head: rows[selection.head]?.key ?? null }
+        ? {
+            anchor: rowAt(selection.anchor)?.key ?? null,
+            head: rowAt(selection.head)?.key ?? null,
+          }
         : null,
       hadFocus: scroller.contains(doc.activeElement),
       // A live refresh's (liveDrawn), which says nothing of the count in the live region.
@@ -1558,7 +1949,7 @@ export function mountTable(container, ctx, host = {}) {
           ? { row: -1, col: kept.header }
           : row >= 0
             ? { row, col: kept.col }
-            : { row: Math.max(0, Math.min(focus.row, rows.length - 1)), col: -1 };
+            : { row: Math.max(0, Math.min(focus.row, logicalTotal() - 1)), col: -1 };
       const ends = kept.selection;
       const anchor = ends?.anchor != null ? (at.get(ends.anchor) ?? -1) : -1;
       const head = ends?.head != null ? (at.get(ends.head) ?? -1) : -1;
@@ -1615,6 +2006,7 @@ export function mountTable(container, ctx, host = {}) {
       colgroup.replaceChildren();
       tbody.replaceChildren();
       theadHeight = null;
+      resetRetainedWindow();
       resetWindowState();
       table.hidden = true;
       fitNote.hidden = true;
@@ -1640,13 +2032,24 @@ export function mountTable(container, ctx, host = {}) {
     }
     if (kept) {
       const anchor = kept.anchorKey !== null ? (keyIndex().get(kept.anchorKey) ?? -1) : -1;
+      if (anchor >= 0) {
+        const rebased = rebaseSegmentToRow({
+          row: anchor,
+          total: logicalTotal(),
+          viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
+          rowHeight,
+          segmentStart,
+          rebasePx: SEGMENT_REBASE_PX,
+        });
+        segmentStart = rebased.segmentStart;
+      }
       refit(true);
       clampHeaderFocus();
       scroller.scrollTop = sdk.anchoredScrollTop({
-        anchorIndex: anchor,
+        anchorIndex: anchor >= 0 ? anchor - segmentStart : -1,
         rowHeight,
         offset: kept.offset,
-        fallbackTop: kept.top,
+        fallbackTop: Math.min(kept.top, Math.max(0, (logicalTotal() - segmentStart) * rowHeight)),
       });
       if (windowed) {
         drawWindow(true);
@@ -1678,9 +2081,9 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  /** Each held row's index by its key. */
+  /** Each retained row's 0-based logical index by its key. */
   function keyIndex() {
-    return new Map(rows.map((row, index) => [row.key, index]));
+    return new Map(rows.map((row, local) => [row.key, baseIndex + local]));
   }
 
   /**
@@ -1916,6 +2319,7 @@ export function mountTable(container, ctx, host = {}) {
     // filtered row's place in the file, which can be later than the count.
     const largest = Math.max(
       page?.count ?? 0,
+      logicalTotal(),
       ...rows.slice(0, FIRST_PAGE_ROWS).map((row) => rowPosition(row.key) ?? 0),
     );
     return Math.ceil((String(largest).length + 2) * measureCh().sans) + measureCh().pad;
@@ -2051,16 +2455,16 @@ export function mountTable(container, ctx, host = {}) {
     afterSpacer = null;
   }
 
-  /** Draw every row held, or for print, the first PRINT_MAX_ROWS of them. */
+  /** Draw every retained row, or for print, the first PRINT_MAX_ROWS of them. */
   function drawAllRows() {
     resetWindowState();
-    const end = printing ? Math.min(rows.length, PRINT_MAX_ROWS) : rows.length;
+    const count = printing ? Math.min(rows.length, PRINT_MAX_ROWS) : rows.length;
     const drawnRows = [];
-    for (let index = 0; index < end; index++) {
-      drawnRows.push(rowElement(rows[index], index));
+    for (let local = 0; local < count; local++) {
+      drawnRows.push(rowElement(rows[local], baseIndex + local));
     }
     tbody.replaceChildren(...drawnRows);
-    drawn = { start: 0, end };
+    drawn = { start: baseIndex, end: baseIndex + count };
     syncFocusable();
     measureRowHeight();
   }
@@ -2075,26 +2479,38 @@ export function mountTable(container, ctx, host = {}) {
     if (!windowed || printing) {
       return;
     }
-    const range = windowRange({
+    const layout = resolveScrollWindow({
       scrollTop: scroller.scrollTop,
       viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
       rowHeight,
       overscan: ROWS_OVERSCAN,
-      total: rows.length,
+      total: logicalTotal(),
+      baseIndex,
+      retainedCount: rows.length,
+      segmentStart,
+      rebasePx: SEGMENT_REBASE_PX,
     });
-    if (!force && range.start === drawn.start && range.end === drawn.end) {
-      maybeReadMore(range);
+    if (
+      !force &&
+      !layout.rebased &&
+      layout.drawnStart === drawn.start &&
+      layout.drawnEnd === drawn.end &&
+      beforeSpacer?.height === layout.beforeSpacerPx &&
+      afterSpacer?.height === layout.afterSpacerPx
+    ) {
+      maybeReadMore(layout);
       return;
     }
+    segmentStart = layout.segmentStart;
     // The keyboard in the grid, on a row this draw replaces; not in a menu or the toolbar.
     const hadFocus = scroller.contains(doc.activeElement);
     const previousStart = drawn.start;
     const previousEnd = drawn.end;
     const span = fit.visible.length + (positional() ? 1 : 0) + Number(!!ctx.rowAction);
-    const beforeHeight = range.start * rowHeight;
-    const afterHeight = (rows.length - range.end) * rowHeight;
-    const overlapStart = Math.max(previousStart, range.start);
-    const overlapEnd = Math.min(previousEnd, range.end);
+    const beforeHeight = layout.beforeSpacerPx;
+    const afterHeight = layout.afterSpacerPx;
+    const overlapStart = Math.max(previousStart, layout.drawnStart);
+    const overlapEnd = Math.min(previousEnd, layout.drawnEnd);
     const firstKept = overlapStart < overlapEnd ? (rowElements.get(overlapStart) ?? null) : null;
     const canRetainOverlap =
       !force &&
@@ -2107,7 +2523,7 @@ export function mountTable(container, ctx, host = {}) {
       firstKept.parentNode === tbody &&
       rowElements.size === previousEnd - previousStart;
 
-    drawn = range;
+    drawn = { start: layout.drawnStart, end: layout.drawnEnd };
     if (canRetainOverlap && beforeSpacer !== null && afterSpacer !== null && firstKept !== null) {
       updateSpacer(beforeSpacer, beforeHeight, span);
       updateSpacer(afterSpacer, afterHeight, span);
@@ -2127,17 +2543,23 @@ export function mountTable(container, ctx, host = {}) {
         if (typeof doc.createDocumentFragment === "function") {
           const fragment = doc.createDocumentFragment();
           for (let index = from; index < to; index++) {
-            fragment.append(rowElement(rows[index], index));
+            const row = rowAt(index);
+            if (row) {
+              fragment.append(rowElement(row, index));
+            }
           }
           tbody.insertBefore(fragment, before);
           return;
         }
         for (let index = from; index < to; index++) {
-          tbody.insertBefore(rowElement(rows[index], index), before);
+          const row = rowAt(index);
+          if (row) {
+            tbody.insertBefore(rowElement(row, index), before);
+          }
         }
       };
-      insertRowRange(range.start, overlapStart, firstKept);
-      insertRowRange(overlapEnd, range.end, afterSpacer.tr);
+      insertRowRange(layout.drawnStart, overlapStart, firstKept);
+      insertRowRange(overlapEnd, layout.drawnEnd, afterSpacer.tr);
     } else {
       rowElements.clear();
       if (force || beforeSpacer === null || afterSpacer === null) {
@@ -2148,10 +2570,16 @@ export function mountTable(container, ctx, host = {}) {
         updateSpacer(afterSpacer, afterHeight, span);
       }
       const drawnRows = [];
-      for (let index = range.start; index < range.end; index++) {
-        drawnRows.push(rowElement(rows[index], index));
+      for (let index = layout.drawnStart; index < layout.drawnEnd; index++) {
+        const row = rowAt(index);
+        if (row) {
+          drawnRows.push(rowElement(row, index));
+        }
       }
       tbody.replaceChildren(beforeSpacer.tr, ...drawnRows, afterSpacer.tr);
+    }
+    if (layout.rebased) {
+      scroller.scrollTop = layout.scrollTop;
     }
     syncFocusable();
     if (hadFocus) {
@@ -2170,13 +2598,30 @@ export function mountTable(container, ctx, host = {}) {
       drawWindow(true);
       return;
     }
-    maybeReadMore(range);
+    maybeReadMore(layout);
   }
 
-  /** @param {{start: number, end: number}} range */
-  function maybeReadMore(range) {
-    if (!scanPaused && wantsMore(range, rows.length, READ_AHEAD_ROWS)) {
+  /** @param {ScrollWindowLayout} layout */
+  function maybeReadMore(layout) {
+    if (!page || moreFailed || page.reason === "cursor_expired") {
+      return;
+    }
+    const plan = planSegmentLoad({
+      start: layout.start,
+      end: layout.end,
+      baseIndex,
+      retainedCount: rows.length,
+      nextAfter: page.next_after,
+      anchors,
+      ahead: READ_AHEAD_ROWS,
+      pageRows: NEXT_PAGE_ROWS,
+      maxRows: MAX_RETAINED_ROWS,
+      scanPaused,
+    });
+    if (plan.kind === "forward") {
       void readMore();
+    } else if (plan.kind === "earlier" || plan.kind === "jump") {
+      void readSegment(plan);
     }
   }
 
@@ -2614,6 +3059,7 @@ export function mountTable(container, ctx, host = {}) {
     cancelAutoScan();
     page = null;
     rows = [];
+    resetRetainedWindow();
     tbody.replaceChildren();
     thead.replaceChildren();
     theadHeight = null;
@@ -2862,22 +3308,35 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   /**
-   * Scroll a windowed table so row *index* is in view, and draw it.
+   * Scroll a windowed table so logical row *index* is in view, and draw it.
    *
    * @param {number} index
    */
   function revealRow(index) {
     const head = measuredTheadHeight();
-    const top = index * rowHeight;
     const view = Math.max(rowHeight, (scroller.clientHeight || rowHeight * 20) - head);
-    const scrollTop = scroller.scrollTop;
-    if (top < scrollTop) {
-      scroller.scrollTop = top;
-    } else if (top + rowHeight > scrollTop + view) {
-      scroller.scrollTop = top + rowHeight - view;
+    const rebased = rebaseSegmentToRow({
+      row: index,
+      total: logicalTotal(),
+      viewport: view,
+      rowHeight,
+      segmentStart,
+      rebasePx: SEGMENT_REBASE_PX,
+    });
+    if (rebased.rebased) {
+      segmentStart = rebased.segmentStart;
+      scroller.scrollTop = rebased.rowTopPx;
+    } else {
+      const top = (index - segmentStart) * rowHeight;
+      const scrollTop = scroller.scrollTop;
+      if (top < scrollTop) {
+        scroller.scrollTop = top;
+      } else if (top + rowHeight > scrollTop + view) {
+        scroller.scrollTop = top + rowHeight - view;
+      }
     }
     drawWindow(false);
-    if (!rowElements.has(index)) {
+    if (index >= baseIndex && index < retainedEnd() && !rowElements.has(index)) {
       drawWindow(true);
     }
   }
@@ -2930,7 +3389,7 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     const step = keyStep(focus, event, {
-      rows: rows.length,
+      rows: logicalTotal(),
       cols: actionCol + Number(!!ctx.rowAction),
       pageRows: Math.max(1, Math.floor((scroller.clientHeight || rowHeight * 10) / rowHeight) - 1),
       heads: headControls().length,
@@ -2964,11 +3423,13 @@ export function mountTable(container, ctx, host = {}) {
           select({ anchor: focus.row, head: focus.row });
         }
         break;
-      case "open":
-        if (rows[focus.row]) {
-          openRecord(rows[focus.row].key);
+      case "open": {
+        const focusedRow = rowAt(focus.row);
+        if (focusedRow) {
+          openRecord(focusedRow.key);
         }
         break;
+      }
       case "follow": {
         const link = focusElement();
         if (link?.localName === "a") {
@@ -2978,12 +3439,28 @@ export function mountTable(container, ctx, host = {}) {
           ) {
             link.click?.();
           }
-        } else if (rows[focus.row]) {
-          openRecord(rows[focus.row].key);
+        } else {
+          const focusedRow = rowAt(focus.row);
+          if (focusedRow) {
+            openRecord(focusedRow.key);
+          }
         }
         break;
       }
     }
+  }
+
+  /** Retained rows intersecting the active row selection, or all retained rows if unselected. */
+  function selectedRows() {
+    if (!selection) {
+      return rows;
+    }
+    const low = Math.max(baseIndex, Math.min(selection.anchor, selection.head));
+    const high = Math.min(retainedEnd() - 1, Math.max(selection.anchor, selection.head));
+    if (high < low) {
+      return [];
+    }
+    return rows.slice(low - baseIndex, high - baseIndex + 1);
   }
 
   /** @param {ClipboardEvent} event */
@@ -2995,12 +3472,7 @@ export function mountTable(container, ctx, host = {}) {
     if (native && !native.isCollapsed && String(native).length > 0) {
       return;
     }
-    const low = Math.min(selection.anchor, selection.head);
-    const high = Math.max(selection.anchor, selection.head);
-    event.clipboardData.setData(
-      "text/plain",
-      rowsTsv(fit.visible, rows.slice(low, high + 1), fields),
-    );
+    event.clipboardData.setData("text/plain", rowsTsv(fit.visible, selectedRows(), fields));
     event.preventDefault();
   }
 
@@ -3076,8 +3548,11 @@ export function mountTable(container, ctx, host = {}) {
     }
     if (tr && plainClick(event) && !hasTextSelection()) {
       const index = Number(tr.dataset.index);
-      focus = { row: index, col: -1 };
-      openRecord(rows[index].key);
+      const clicked = rowAt(index);
+      if (clicked) {
+        focus = { row: index, col: -1 };
+        openRecord(clicked.key);
+      }
     }
   }
 
@@ -3120,9 +3595,12 @@ export function mountTable(container, ctx, host = {}) {
       link.classList.contains("table-row-link")
     ) {
       const tr = ancestor(link, (node) => node.localName === "tr");
-      const index = Number(tr?.dataset.index ?? 0);
-      focus = { row: index, col: -1 };
-      openRecord(rows[index].key);
+      const index = Number(tr?.dataset.index ?? baseIndex);
+      const targetRow = rowAt(index);
+      if (targetRow) {
+        focus = { row: index, col: -1 };
+        openRecord(targetRow.key);
+      }
     } else if (link.classList.contains("table-ref")) {
       const ref = { table: link.dataset.refTable ?? "", key: link.dataset.refKey ?? "" };
       openAddress(referenceTarget(ref));
@@ -3254,12 +3732,7 @@ export function mountTable(container, ctx, host = {}) {
     if (rows.length === 0) {
       return;
     }
-    const targetRows = selection
-      ? rows.slice(
-          Math.min(selection.anchor, selection.head),
-          Math.max(selection.anchor, selection.head) + 1,
-        )
-      : rows;
+    const targetRows = selectedRows();
     const scopeLabel = selection
       ? `${formatCount(targetRows.length)} selected ${targetRows.length === 1 ? "row" : "rows"}`
       : "visible rows";
@@ -3815,7 +4288,7 @@ export function mountTable(container, ctx, host = {}) {
     if (!target) {
       return;
     }
-    focus = { row: targetIndex, col: -1 };
+    focus = { row: baseIndex + targetIndex, col: -1 };
     const nextState = withRecord(state, target.key);
     if (pushedRecord !== null && addressQuery() === pushedRecord) {
       pushedRecord = stateQuery(parseState(scopedStateQuery(nextState)));
@@ -4515,7 +4988,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const place = {
       query: stateQuery(withRecord(state, null)),
-      top: scroller.scrollTop,
+      top: segmentStart * rowHeight + scroller.scrollTop,
       row: Math.max(0, focus.row),
     };
     const saved = /** @type {{query?: string, top?: number, row?: number} | undefined} */ (
@@ -4552,10 +5025,10 @@ export function mountTable(container, ctx, host = {}) {
   /** Put the reader back where the history entry says they were. Returns whether it had a place. */
   function restorePlace() {
     const place = savedPlace(state);
-    if (!place || rows.length === 0) {
+    if (!place || logicalTotal() === 0) {
       return false;
     }
-    focus = { row: Math.min(place.row, rows.length - 1), col: -1 };
+    focus = { row: Math.min(place.row, logicalTotal() - 1), col: -1 };
     pendingPlace = place;
     placeTries = 0;
     applyPlace();
@@ -4573,12 +5046,23 @@ export function mountTable(container, ctx, host = {}) {
     if (!place || disposed) {
       return;
     }
-    scroller.scrollTop = place.top;
+    const targetRow = Math.max(0, Math.floor(place.top / rowHeight));
+    const rebased = rebaseSegmentToRow({
+      row: Math.min(targetRow, Math.max(0, logicalTotal() - 1)),
+      total: logicalTotal(),
+      viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
+      rowHeight,
+      segmentStart,
+      rebasePx: SEGMENT_REBASE_PX,
+    });
+    segmentStart = rebased.segmentStart;
+    const physicalTop = Math.max(0, place.top - segmentStart * rowHeight);
+    scroller.scrollTop = physicalTop;
     if (windowed) {
       drawWindow(true);
     }
     syncFocusable();
-    if (Math.abs(scroller.scrollTop - place.top) < 1) {
+    if (Math.abs(scroller.scrollTop - physicalTop) < 1) {
       placeTries = 0;
       return;
     }
@@ -4592,7 +5076,11 @@ export function mountTable(container, ctx, host = {}) {
 
   /** A scroll while a place is held that the reader did not make: back to the place. */
   function holdPlace() {
-    if (pendingPlace && !placeFrame && Math.abs(scroller.scrollTop - pendingPlace.top) >= 1) {
+    if (!pendingPlace || placeFrame) {
+      return;
+    }
+    const physicalTop = Math.max(0, pendingPlace.top - segmentStart * rowHeight);
+    if (Math.abs(scroller.scrollTop - physicalTop) >= 1) {
       placeFrame = win.requestAnimationFrame(applyPlace);
     }
   }
@@ -4604,20 +5092,26 @@ export function mountTable(container, ctx, host = {}) {
       printing = true;
       drawAllRows();
       // The toolbar, with the count, is not printed: the page says which rows are, when
-      // rows past them were not read or past the most a printout draws.
-      const printed = drawn.end;
-      if (page.next_after || printed < rows.length) {
+      // earlier rows were evicted, rows past them were not read, or past PRINT_MAX_ROWS.
+      const printedCount = drawn.end - drawn.start;
+      const firstRowNumber = drawn.start + 1;
+      const lastRowNumber = drawn.end;
+      if (baseIndex > 0 || page.next_after || printedCount < rows.length) {
         const total =
           page.count_complete && page.count !== null
             ? ` of ${formatCount(page.count)}`
             : page.count !== null
-              ? ` of at least ${formatCount(page.count)}`
+              ? ` of at least ${formatCount(Math.max(page.count, logicalTotal()))}`
               : "";
         const why =
-          printed < rows.length
+          printedCount < rows.length
             ? `A printout holds at most ${formatCount(PRINT_MAX_ROWS)} rows; search or filter for the ones to print.`
-            : "The rows after them were not read, so they are not printed.";
-        printNote.textContent = `Rows 1 to ${formatCount(printed)}${total}. ${why}`;
+            : baseIndex > 0 && page.next_after
+              ? "Only the rows currently retained in memory are printed; search or filter for others."
+              : baseIndex > 0
+                ? "Earlier rows were released from memory, so they are not printed; search or filter for others."
+                : "The rows after them were not read, so they are not printed.";
+        printNote.textContent = `Rows ${formatCount(firstRowNumber)} to ${formatCount(lastRowNumber)}${total}. ${why}`;
       }
     }
   }
@@ -4712,6 +5206,14 @@ export function mountTable(container, ctx, host = {}) {
       if (Number.isInteger(row) && (focus.row !== row || focus.col !== actionCol)) {
         focusElement()?.setAttribute("tabindex", "-1");
         focus = { row, col: actionCol };
+        syncFocusable();
+      }
+    }
+    // A row the pointer or keyboard focused becomes the grid's roving focus target.
+    if (target.localName === "tr" && target.dataset.index !== undefined) {
+      const row = Number(target.dataset.index);
+      if (Number.isInteger(row) && (focus.row !== row || focus.col !== -1)) {
+        focus = { row, col: -1 };
         syncFocusable();
       }
     }

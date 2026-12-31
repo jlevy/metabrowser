@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -25,7 +27,13 @@ from metabrowser.storage_lease import (
 from metabrowser.table_source import NoTableSourceError
 
 from . import offer
-from .indexer import INDEX_LIMIT, INDEX_WAIT_SECONDS, CollectionVersion, _snapshot_indices
+from .indexer import (
+    INDEX_LIMIT,
+    INDEX_WAIT_SECONDS,
+    CollectionPhase,
+    CollectionVersion,
+    _snapshot_indices,
+)
 from .pinned_reader import pinned_table, scan_pinned_collection
 
 if TYPE_CHECKING:
@@ -36,14 +44,54 @@ _CacheKey = tuple[str, str]
 _SKIP_DIR_BYTES = frozenset(name.encode("utf-8") for name in offer.OFFER_SKIP_DIRS)
 
 
+class _PinnedProgress:
+    """Thread-safe scan progress shared between a pinned scan task and concurrent pollers."""
+
+    __slots__ = ("_files_total", "_lock", "_paths_checked", "_phase", "_records_processed")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._paths_checked = 0
+        self._records_processed = 0
+        self._files_total = 0
+        self._phase: CollectionPhase = "discovering"
+
+    def on_check(self) -> None:
+        with self._lock:
+            self._paths_checked += 1
+
+    def on_listed(self, total: int, reused: int = 0) -> None:
+        with self._lock:
+            self._files_total = total
+            self._records_processed = reused
+            self._phase = "indexing"
+
+    def on_record(self) -> None:
+        with self._lock:
+            self._records_processed += 1
+            if self._phase == "discovering":
+                self._phase = "indexing"
+
+    def snapshot(self) -> tuple[int, int, int, CollectionPhase]:
+        with self._lock:
+            return (
+                self._paths_checked,
+                self._records_processed,
+                self._files_total,
+                self._phase,
+            )
+
+
 @dataclass
 class _State:
     loop: asyncio.AbstractEventLoop
     scopes: OrderedDict[_CacheKey, int | None] = field(default_factory=OrderedDict)
+    scope_scopes: dict[_CacheKey, CacheUseScope] = field(default_factory=dict)
     scans: OrderedDict[_CacheKey, asyncio.Task[CollectionVersion]] = field(
         default_factory=OrderedDict
     )
     refresh: dict[_CacheKey, float] = field(default_factory=dict)
+    progress: dict[_CacheKey, _PinnedProgress] = field(default_factory=dict)
     task_scopes: dict[asyncio.Task[CollectionVersion], CacheUseScope] = field(default_factory=dict)
 
 
@@ -52,17 +100,27 @@ _state: _State | None = None
 
 def _cancel_state_tasks(state: _State, *, scope: CacheUseScope | None = None) -> None:
     def _cancel() -> None:
+        if scope is None:
+            state.scopes.clear()
+            state.scope_scopes.clear()
+        else:
+            for scope_key in [k for k, sc in state.scope_scopes.items() if sc is scope]:
+                state.scopes.pop(scope_key, None)
+                state.scope_scopes.pop(scope_key, None)
         for key, task in list(state.scans.items()):
             if scope is not None and state.task_scopes.get(task) is not scope:
                 continue
-            if not task.done():
-                task.cancel()
+            if not task.done() and not state.loop.is_closed():
+                with contextlib.suppress(RuntimeError):
+                    task.cancel()
             state.task_scopes.pop(task, None)
             if state.scans.get(key) is task:
                 del state.scans[key]
                 state.refresh.pop(key, None)
+                state.progress.pop(key, None)
 
     if state.loop.is_closed():
+        _cancel()
         return
     try:
         running = asyncio.get_running_loop()
@@ -71,7 +129,8 @@ def _cancel_state_tasks(state: _State, *, scope: CacheUseScope | None = None) ->
     if running is state.loop or not state.loop.is_running():
         _cancel()
     else:
-        state.loop.call_soon_threadsafe(_cancel)
+        with contextlib.suppress(RuntimeError):
+            state.loop.call_soon_threadsafe(_cancel)
 
 
 def _reset() -> None:
@@ -265,8 +324,10 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
     folder.require_active()
     if readable:
         state.scopes[key] = depth
+        state.scope_scopes[key] = current_cache_use_scope()
         if len(state.scopes) > 128:
-            state.scopes.popitem(last=False)
+            evicted_key, _ = state.scopes.popitem(last=False)
+            state.scope_scopes.pop(evicted_key, None)
     return root
 
 
@@ -290,28 +351,49 @@ async def offers_pinned(folder: DirectoryRef) -> bool:
 
 
 async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
+    key = (_folder.source_identity, root.identity)
+    tracker = (_state.progress.get(key) if _state is not None else None) or _PinnedProgress()
     async with root.detached() as scan_root:
         try:
-            snapshot = await scan_pinned_collection(scan_root)
+            snapshot = await scan_pinned_collection(
+                scan_root,
+                on_check=tracker.on_check,
+                on_listed=tracker.on_listed,
+                on_record=tracker.on_record,
+            )
         except SourceChangedError:
             raise
         except Exception:
             scan_root.require_active()
             logging.getLogger(__name__).exception("Pinned collection scan failed")
-            return CollectionVersion(indexing=False, failed=True, ignore_scope="pinned")
+            checked, processed, total, _ = tracker.snapshot()
+            return CollectionVersion(
+                indexing=False,
+                failed=True,
+                paths_checked=checked,
+                ignore_scope="pinned",
+                records_processed=processed,
+                files_total=total,
+                phase="failed",
+            )
         generation = await asyncio.to_thread(
             lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
         )
         folders, by_path = _snapshot_indices(snapshot)
         scan_root.require_active()
+        checked, processed, total, _ = tracker.snapshot()
         return CollectionVersion(
             snapshot,
             generation,
             indexing=False,
             cache_available=False,
+            paths_checked=checked,
             ignore_scope="pinned",
             record_folders=folders,
             records_by_path=by_path,
+            records_processed=processed,
+            files_total=total,
+            phase="ready",
         )
 
 
@@ -320,6 +402,19 @@ def _consume_scan_failure(state: _State, task: asyncio.Task[CollectionVersion]) 
     # An offer can start a background scan whose requester leaves before it finishes.
     if not task.cancelled():
         task.exception()
+
+
+def _in_flight_version(progress: _PinnedProgress | None) -> CollectionVersion:
+    if progress is None:
+        return CollectionVersion(ignore_scope="pinned", phase="discovering")
+    checked, processed, total, phase = progress.snapshot()
+    return CollectionVersion(
+        paths_checked=checked,
+        ignore_scope="pinned",
+        records_processed=processed,
+        files_total=total,
+        phase=phase,
+    )
 
 
 async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
@@ -341,12 +436,16 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
             if failed and state.scans.get(key) is task:
                 del state.scans[key]
                 state.refresh.pop(key, None)
+                state.progress.pop(key, None)
             if key not in state.scans and len(state.scans) >= INDEX_LIMIT:
                 old = next((name for name, scan in state.scans.items() if scan.done()), None)
                 if old is None:
                     return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)
                 del state.scans[old]
                 state.refresh.pop(old, None)
+                state.progress.pop(old, None)
+            tracker = _PinnedProgress()
+            state.progress[key] = tracker
             task = asyncio.create_task(_scan(folder, root))
             state.task_scopes[task] = current_cache_use_scope()
             task.add_done_callback(lambda done, s=state: _consume_scan_failure(s, done))
@@ -357,12 +456,13 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
             await asyncio.wait({task}, timeout=INDEX_WAIT_SECONDS)
         folder.require_active()
         if not task.done():
-            return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)
+            return pinned_table(folder, _in_flight_version(state.progress.get(key)), root=root)
         if task.cancelled() or task.exception() is not None:
             if state.scans.get(key) is task:
                 del state.scans[key]
                 state.refresh.pop(key, None)
-            if attempt == 0:
+                state.progress.pop(key, None)
+            if attempt == 0 and not current_cache_use_scope().closed:
                 continue
             if task.cancelled():
                 return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)

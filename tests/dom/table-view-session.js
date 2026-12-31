@@ -3945,6 +3945,640 @@ async function tableErgonomicsAndResilienceInvariants() {
   }
 }
 
+async function boundedRetentionAndRebasingInvariants() {
+  // 1. Pure model invariants: MAX_RETAINED_ROWS, cursor anchors & compaction, front/back
+  //    eviction with visible-row protection, upward merge/splice, baseIndex-aware joinPage
+  //    and countText, and scroll-segment rebasing below and above SEGMENT_REBASE_PX.
+  assert.equal(model.MAX_RETAINED_ROWS, 4000);
+  assert.equal(model.MAX_CURSOR_ANCHORS, 512);
+  assert.equal(model.SEGMENT_REBASE_PX, 8_000_000);
+
+  // Cursor anchor recording, binary lookup, and bounded compaction
+  let anchors = [{ index: 0, after: null }];
+  for (let i = 1; i <= 600; i += 1) {
+    anchors = model.recordAnchor(anchors, i * 1000, `c.${i * 1000}`, {
+      protectStart: 596_000,
+      protectEnd: 600_000,
+    });
+    assert.ok(
+      anchors.length <= model.MAX_CURSOR_ANCHORS,
+      `anchors stay <= MAX_CURSOR_ANCHORS (step ${i})`,
+    );
+  }
+  assert.deepEqual(anchors[0], { index: 0, after: null }, "anchor 0 is always preserved");
+  assert.equal(anchors.at(-1).index, 600_000, "furthest anchor is preserved");
+  for (const idx of [596_000, 597_000, 598_000, 599_000, 600_000]) {
+    assert.equal(
+      model.nearestAnchor(anchors, idx).index,
+      idx,
+      `protected retained boundary ${idx} kept intact during compaction`,
+    );
+  }
+  for (let i = 1; i < anchors.length; i += 1) {
+    assert.ok(anchors[i].index > anchors[i - 1].index, "anchors stay strictly sorted");
+  }
+  const nearMid = model.nearestAnchor(anchors, 250_500);
+  assert.ok(nearMid.index <= 250_500 && nearMid.index > 0, "nearestAnchor finds <= target");
+
+  // Front eviction aligns to anchor boundaries and never exceeds maxRows
+  const makeRow = (n) => ({ key: `@${n}`, cells: { n, label: `row-${n}` } });
+  const fivePages = Array.from({ length: 5000 }, (_, i) => makeRow(i + 1));
+  const fiveAnchors = [
+    { index: 0, after: null },
+    { index: 1000, after: "off:1000" },
+    { index: 2000, after: "off:2000" },
+    { index: 3000, after: "off:3000" },
+    { index: 4000, after: "off:4000" },
+    { index: 5000, after: "off:5000" },
+  ];
+  const frontTrimmed = model.trimRetainedWindow(
+    {
+      baseIndex: 0,
+      rows: fivePages,
+      anchors: fiveAnchors,
+      next_after: "off:5000",
+      complete: false,
+    },
+    { maxRows: 4000, prefer: "front", protectStart: 4800, protectEnd: 4850 },
+  );
+  assert.equal(frontTrimmed.baseIndex, 1000);
+  assert.equal(frontTrimmed.rows.length, 4000);
+  assert.equal(frontTrimmed.rows[0].key, "@1001");
+  assert.equal(frontTrimmed.next_after, "off:5000");
+
+  // Protected visible viewport near the front forces back-trim fallback instead of evicting visible rows
+  const protectFront = model.trimRetainedWindow(
+    {
+      baseIndex: 0,
+      rows: fivePages,
+      anchors: fiveAnchors,
+      next_after: "off:5000",
+      complete: false,
+    },
+    { maxRows: 4000, prefer: "front", protectStart: 20, protectEnd: 60 },
+  );
+  assert.equal(protectFront.baseIndex, 0, "visible rows at front are never evicted");
+  assert.equal(protectFront.rows.length, 4000);
+  assert.equal(protectFront.next_after, "off:4000", "back-trim sets exact anchor next_after");
+  assert.equal(protectFront.complete, false);
+
+  // mergeEarlierWindow prepends [0..1000) onto [1000..5000) and trims tail at anchor 4000
+  const mergedUp = model.mergeEarlierWindow(
+    {
+      baseIndex: 1000,
+      rows: fivePages.slice(1000),
+      anchors: fiveAnchors,
+      next_after: "off:5000",
+      complete: false,
+    },
+    {
+      baseIndex: 0,
+      rows: fivePages.slice(0, 1000),
+      next_after: "off:1000",
+      complete: false,
+    },
+    { maxRows: 4000, protectStart: 950, protectEnd: 1020 },
+  );
+  assert.equal(mergedUp.baseIndex, 0);
+  assert.equal(mergedUp.rows.length, 4000);
+  assert.equal(mergedUp.rows[0].key, "@1");
+  assert.equal(mergedUp.rows[3999].key, "@4000");
+  assert.equal(mergedUp.next_after, "off:4000");
+  assert.equal(mergedUp.complete, false);
+
+  // joinPage and countText account for baseIndex > 0
+  const joinedTail = model.joinPage(
+    {
+      baseIndex: 6000,
+      rows: [makeRow(6001), makeRow(6002)],
+      columns: ["n", "label"],
+      next_after: "off:6002",
+      complete: false,
+      truncated: false,
+      count: 2000,
+      count_complete: false,
+      generation: "B1",
+    },
+    {
+      rows: [makeRow(6003)],
+      columns: ["n", "label"],
+      next_after: null,
+      complete: true,
+      truncated: false,
+      count: null,
+      count_complete: false,
+      generation: "B1",
+    },
+  );
+  assert.equal(joinedTail.count, 6003, "joinPage uses baseIndex + rows.length on final page");
+  assert.equal(joinedTail.count_complete, true);
+  assert.equal(
+    model.countText(
+      {
+        baseIndex: 6000,
+        rows: Array.from({ length: 4000 }, (_, i) => makeRow(6001 + i)),
+        columns: ["n"],
+        next_after: "off:10000",
+        complete: false,
+        truncated: false,
+        count: 2000,
+        count_complete: false,
+      },
+      false,
+    ),
+    "At least 10,000 rows",
+  );
+  assert.equal(
+    model.countText(
+      {
+        baseIndex: 6000,
+        rows: Array.from({ length: 4000 }, (_, i) => makeRow(6001 + i)),
+        columns: ["n"],
+        next_after: "off:10000",
+        complete: false,
+        truncated: false,
+        count: null,
+        count_complete: false,
+      },
+      false,
+    ),
+    "10,000+ rows",
+  );
+
+  // Scroll-segment rebasing keeps physical tbody height <= rebasePx while preserving logical top
+  const rebasedFwd = model.resolveScrollWindow({
+    scrollTop: 85 * 32 + 7,
+    viewport: 320,
+    rowHeight: 32,
+    overscan: 4,
+    total: 1000,
+    baseIndex: 50,
+    retainedCount: 200,
+    segmentStart: 0,
+    rebasePx: 3200, // 100 rows per physical segment
+  });
+  assert.equal(rebasedFwd.rebased, true, "crossing 75% forward rebases segmentStart");
+  assert.ok(rebasedFwd.segmentStart > 0);
+  const physicalHeightFwd =
+    rebasedFwd.beforeSpacerPx +
+    (rebasedFwd.drawnEnd - rebasedFwd.drawnStart) * 32 +
+    rebasedFwd.afterSpacerPx;
+  assert.equal(physicalHeightFwd, 3200, "physical tbody height stays capped at rebasePx");
+  assert.equal(
+    rebasedFwd.segmentStart + Math.floor(rebasedFwd.scrollTop / 32),
+    85,
+    "logical row at viewport top stays exact after forward rebase",
+  );
+  assert.equal(
+    rebasedFwd.scrollTop % 32,
+    7,
+    "intra-row pixel offset stays exact after forward rebase",
+  );
+  const rebasedBack = model.resolveScrollWindow({
+    scrollTop: 10 * 32 + 5,
+    viewport: 320,
+    rowHeight: 32,
+    overscan: 4,
+    total: 1000,
+    baseIndex: 0,
+    retainedCount: 200,
+    segmentStart: 200,
+    rebasePx: 3200,
+  });
+  assert.equal(rebasedBack.rebased, true, "crossing 25% backward rebases segmentStart");
+  assert.ok(rebasedBack.segmentStart < 200);
+  assert.equal(
+    rebasedBack.segmentStart + Math.floor(rebasedBack.scrollTop / 32),
+    210,
+    "logical row at viewport top stays exact after backward rebase",
+  );
+  assert.equal(
+    rebasedBack.scrollTop % 32,
+    5,
+    "intra-row pixel offset stays exact after back rebase",
+  );
+
+  // Disjoint viewport outside retained range produces non-negative full-height spacers
+  const midFlightLayout = model.resolveScrollWindow({
+    scrollTop: 500 * 32,
+    viewport: 320,
+    rowHeight: 32,
+    overscan: 12,
+    total: 10_000,
+    baseIndex: 6000,
+    retainedCount: 4000,
+    segmentStart: 0,
+    rebasePx: 8_000_000,
+  });
+  assert.equal(midFlightLayout.drawnStart, midFlightLayout.drawnEnd);
+  assert.equal(
+    midFlightLayout.beforeSpacerPx + midFlightLayout.afterSpacerPx,
+    10_000 * 32,
+    "mid-flight spacers preserve total scroll height without collapsing scrollTop",
+  );
+
+  // 2. End-to-end mountTable DOM invariants across a 12,000-row table (> MAX_RETAINED_ROWS):
+  //    forward paging + monotonic front eviction, continuous beforeSpacer/scrollTop, upward
+  //    anchor reload + back trimming, forward resumption with zero duplicates/skips, far
+  //    jump (Home), selection + TSV copy & record Prev/Next at baseIndex > 0, honest Print,
+  //    liveRefresh at baseIndex > 0, generation expiry on upward reload, and dispose abort.
+  const originalFetch = sdk.fetchPluginData;
+  const originalWatch = sdk.watchFile;
+  const originalClipboard = pageWindow.navigator;
+  let copiedPayloads = [];
+  pageWindow.navigator = {
+    clipboard: {
+      writeText: async (value) => {
+        copiedPayloads.push(value);
+      },
+    },
+  };
+
+  try {
+    let totalRows = 12_000;
+    let gen = "BIG1";
+    let prependCount = 0;
+    let countComplete = false;
+    let rowRequests = [];
+    let onBigChange = null;
+    let holdRowFetch = null;
+
+    const bigRowAt = (logicalOffset) => {
+      if (logicalOffset < prependCount) {
+        const id = prependCount - logicalOffset;
+        return { key: `new-${id}`, cells: { n: -id, label: `prepended-${id}` } };
+      }
+      const n = logicalOffset - prependCount + 1;
+      return { key: `@${n}`, cells: { n, label: `row-${n}` } };
+    };
+
+    sdk.watchFile = (_file, opts) => {
+      onBigChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        onBigChange = null;
+      };
+    };
+    sdk.fetchPluginData = async (_plugin, route, params, opts) => {
+      if (route === "schema") {
+        return {
+          generation: gen,
+          fields: [
+            { name: "n", type: "integer", sortable: true, filterable: true, numeric: true },
+            { name: "label", type: "text", sortable: true, filterable: true },
+          ],
+        };
+      }
+      if (route === "record") {
+        const pos = model.rowPosition(params.key);
+        const n = pos ?? 1;
+        return {
+          generation: gen,
+          key: params.key,
+          positional: pos !== null,
+          label: `Row ${n}`,
+          cells: { n, label: `row-${n}` },
+          referenced_by: [],
+        };
+      }
+      if (route === "rows") {
+        rowRequests.push({ after: params.after ?? null, limit: Number(params.limit) });
+        if (holdRowFetch) {
+          await new Promise((resolve, reject) => {
+            opts?.signal?.addEventListener("abort", () =>
+              reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+            );
+            holdRowFetch.push(resolve);
+          });
+        }
+        let offset = 0;
+        if (params.after) {
+          assert.match(params.after, /^off:\d+$/, `valid server cursor token: ${params.after}`);
+          offset = Number(params.after.slice(4));
+        }
+        const limit = Number(params.limit ?? 200);
+        const end = Math.min(totalRows, offset + limit);
+        const slice = [];
+        for (let i = offset; i < end; i += 1) {
+          slice.push(bigRowAt(i));
+        }
+        const nextAfter = end < totalRows ? `off:${end}` : null;
+        return {
+          generation: gen,
+          columns: ["n", "label"],
+          rows: slice,
+          count: countComplete ? totalRows : Math.min(totalRows, 2000),
+          count_complete: countComplete,
+          complete: nextAfter === null,
+          truncated: false,
+          next_after: nextAfter,
+        };
+      }
+      throw new Error(`unexpected route ${route}`);
+    };
+
+    const bigView = mount("big-12k.csv");
+    bigView.scroller.clientHeight = 352;
+    const bigTbody = find(bigView.container, (node) => node.localName === "tbody");
+
+    /** Read the full currently retained slice via the public Copy-as-JSON export menu. */
+    const readRetainedSlice = async () => {
+      copiedPayloads = [];
+      const btn = find(bigView.container, hasClass("table-export-button"));
+      click(btn);
+      const menu = find(bigView.container, hasClass("table-menu"));
+      const jsonItem = findAll(menu, hasClass("menu-item")).find((item) =>
+        text(item).includes("JSON"),
+      );
+      click(jsonItem);
+      await settle();
+      return JSON.parse(copiedPayloads[0]);
+    };
+
+    const scrollBigTo = async (rowIndex) => {
+      dispatch(bigView.scroller, "wheel");
+      bigView.scroller.scrollTop = rowIndex * 32;
+      dispatch(bigView.scroller, "scroll");
+      tick(16);
+      await settle();
+      tick(16);
+      await settle();
+    };
+
+    const inspectSpacersAndOrder = () => {
+      const children = [...bigTbody.childNodes];
+      const before = children[0];
+      const after = children.at(-1);
+      assert.ok(before.classes.has("table-spacer"), "first child is beforeSpacer");
+      assert.ok(after.classes.has("table-spacer"), "last child is afterSpacer");
+      const dataRows = children.slice(1, -1);
+      assert.ok(dataRows.length > 0, "visible rows mounted with no blank trap");
+      const firstIdx = Number(dataRows[0].dataset.index);
+      assert.equal(
+        before.firstChild.attributes.get("style"),
+        `height: ${firstIdx * 32}px`,
+        `beforeSpacer matches logical start (${firstIdx} * 32)`,
+      );
+      for (let i = 0; i < dataRows.length; i += 1) {
+        const idx = Number(dataRows[i].dataset.index);
+        assert.equal(idx, firstIdx + i, "mounted rows are strictly contiguous");
+        assert.equal(
+          dataRows[i].attributes.get("aria-rowindex"),
+          String(idx + 2),
+          "aria-rowindex equals logical index + 2",
+        );
+      }
+      return { firstIdx, lastIdx: Number(dataRows.at(-1).dataset.index), dataRows };
+    };
+
+    await ready(bigView);
+    let prevBase = 0;
+    // Scroll monotonically down through 12,000 rows in 900-row steps.
+    for (let target = 150; target <= 11_950; target += 900) {
+      const expectedTop = target * 32;
+      await scrollBigTo(target);
+      assert.equal(
+        bigView.scroller.scrollTop,
+        expectedTop,
+        `scrollTop stayed stationary during paging/eviction at row ${target}`,
+      );
+      const retained = await readRetainedSlice();
+      assert.ok(
+        retained.length <= model.MAX_RETAINED_ROWS,
+        `retained rows (${retained.length}) stayed <= MAX_RETAINED_ROWS at row ${target}`,
+      );
+      const curBase = retained[0].n - 1;
+      assert.ok(
+        curBase >= prevBase,
+        `baseIndex advanced monotonically (${prevBase} -> ${curBase}) at row ${target}`,
+      );
+      prevBase = curBase;
+      // Contiguous with zero skips or duplicates inside retained slice
+      for (let i = 1; i < retained.length; i += 1) {
+        assert.equal(retained[i].n, retained[i - 1].n + 1, "no duplicate or skipped rows retained");
+      }
+      inspectSpacersAndOrder();
+    }
+    assert.ok(prevBase >= 8000, `front eviction advanced baseIndex deep into table (${prevBase})`);
+    assert.equal(
+      text(find(bigView.container, hasClass("table-status"))),
+      "12,000 rows",
+      "final page reports exact 12,000 total count even while retaining <= 4,000 rows",
+    );
+
+    // Selection + TSV copy + Record open & Next while baseIndex > 0
+    const deepDrawn = inspectSpacersAndOrder();
+    const selStartIdx = deepDrawn.firstIdx + 2;
+    const selRow = deepDrawn.dataRows[2];
+    selRow.focus();
+    dispatch(selRow, "focusin");
+    key(selRow, "ArrowDown", { shiftKey: true });
+    key(documentStandIn.activeElement, "ArrowDown", { shiftKey: true });
+    let deepCopied = null;
+    dispatch(bigView.container.firstChild, "copy", {
+      clipboardData: {
+        setData: (_type, value) => {
+          deepCopied = value;
+        },
+      },
+    });
+    assert.equal(
+      deepCopied,
+      `n\tlabel\n${selStartIdx + 1}\trow-${selStartIdx + 1}\n${selStartIdx + 2}\trow-${selStartIdx + 2}\n${selStartIdx + 3}\trow-${selStartIdx + 3}\n`,
+      "Shift+Down TSV copy slices exact logical rows when baseIndex > 0",
+    );
+    key(documentStandIn.activeElement, "Escape");
+    key(documentStandIn.activeElement, "Enter");
+    await settle();
+    const deepRecPane = find(bigView.container, hasClass("table-record"));
+    assert.equal(
+      text(find(deepRecPane, hasClass("table-record-title"))),
+      `Row ${selStartIdx + 3}`,
+      "Enter opens exact logical record when baseIndex > 0",
+    );
+    click(find(deepRecPane, hasClass("table-record-next")));
+    await settle();
+    assert.equal(
+      text(find(deepRecPane, hasClass("table-record-title"))),
+      `Row ${selStartIdx + 4}`,
+      "Record Next steps to next logical row when baseIndex > 0",
+    );
+    click(find(deepRecPane, hasClass("table-back")));
+    await settle();
+
+    // Print while baseIndex > 0 announces exact retained range honestly
+    const retainedBeforePrint = await readRetainedSlice();
+    const firstRetainedNum = retainedBeforePrint[0].n;
+    emit("beforeprint");
+    const printNoteText = text(find(bigView.container, hasClass("table-print-note")));
+    assert.equal(rowsOf(bigView).length, 2000, "print draws PRINT_MAX_ROWS of retained slice");
+    assert.equal(
+      printNoteText,
+      `Rows ${model.formatCount(firstRetainedNum)} to ${model.formatCount(firstRetainedNum + 1999)} of 12,000. A printout holds at most 2,000 rows; search or filter for the ones to print.`,
+      "print note names the exact retained slice range when baseIndex > 0",
+    );
+    emit("afterprint");
+
+    // Scroll back UP near baseIndex: reloads earlier segment via saved cursor anchor, trims tail
+    rowRequests = [];
+    const baseBeforeUp = firstRetainedNum - 1;
+    const upTarget = baseBeforeUp + 30;
+    await scrollBigTo(upTarget);
+    assert.equal(
+      bigView.scroller.scrollTop,
+      upTarget * 32,
+      "scrollTop does not jump on upward reload",
+    );
+    assert.ok(
+      rowRequests.some((req) => req.after === `off:${baseBeforeUp - 1000}`),
+      `upward reload fetched from saved anchor off:${baseBeforeUp - 1000} (got ${JSON.stringify(rowRequests)})`,
+    );
+    const retainedAfterUp = await readRetainedSlice();
+    assert.ok(
+      retainedAfterUp.length <= model.MAX_RETAINED_ROWS,
+      "upward reload keeps rows.length <= MAX_RETAINED_ROWS via tail eviction",
+    );
+    assert.equal(
+      retainedAfterUp[0].n,
+      baseBeforeUp - 999,
+      "baseIndex moved back cleanly by 1 page",
+    );
+    for (let i = 1; i < retainedAfterUp.length; i += 1) {
+      assert.equal(
+        retainedAfterUp[i].n,
+        retainedAfterUp[i - 1].n + 1,
+        "no duplicate/skipped rows after upward reload",
+      );
+    }
+    const trimmedTailEnd = retainedAfterUp.at(-1).n;
+    assert.ok(trimmedTailEnd < 12_000, "trailing rows evicted to stay within MAX_RETAINED_ROWS");
+    inspectSpacersAndOrder();
+
+    // Re-scroll back DOWN past trimmedTailEnd: resumes from exact saved next_after with zero duplicates/skips
+    rowRequests = [];
+    await scrollBigTo(trimmedTailEnd - 30);
+    assert.ok(
+      rowRequests.some((req) => req.after === `off:${trimmedTailEnd}`),
+      `downward resumption used exact cursor off:${trimmedTailEnd} (got ${JSON.stringify(rowRequests)})`,
+    );
+    const retainedAfterResume = await readRetainedSlice();
+    assert.ok(retainedAfterResume.length <= model.MAX_RETAINED_ROWS);
+    assert.equal(retainedAfterResume.at(-1).n, 12_000, "resumed cleanly to final row 12,000");
+    for (let i = 1; i < retainedAfterResume.length; i += 1) {
+      assert.equal(
+        retainedAfterResume[i].n,
+        retainedAfterResume[i - 1].n + 1,
+        "zero duplicates or skips on downward resumption",
+      );
+    }
+
+    // Far upward jump straight to row 500 uses saved anchor in 1 fetch (no walk across 8 pages)
+    rowRequests = [];
+    await scrollBigTo(500);
+    assert.equal(rowRequests.length, 1, "far upward jump reloads from nearest anchor in 1 request");
+    assert.equal(rowRequests[0].after, "off:200");
+    const jumpedDrawn = inspectSpacersAndOrder();
+    assert.ok(
+      jumpedDrawn.firstIdx <= 500 && jumpedDrawn.lastIdx >= 500,
+      "row 500 rendered immediately after far jump",
+    );
+
+    // Print when baseIndex > 0 and retained slice <= PRINT_MAX_ROWS (1,000 rows retained at [200, 1200))
+    emit("beforeprint");
+    assert.equal(
+      text(find(bigView.container, hasClass("table-print-note"))),
+      "Rows 201 to 1,200 of 12,000. Only the rows currently retained in memory are printed; search or filter for others.",
+      "print note still announces slice when baseIndex > 0 and rows.length <= PRINT_MAX_ROWS",
+    );
+    emit("afterprint");
+
+    // Live refresh while scrolled deep (baseIndex > 0): refreshes active segment with scroll anchoring
+    countComplete = true;
+    for (const target of [1100, 2100, 3100, 4100, 5100, 5500]) {
+      await scrollBigTo(target);
+    }
+    const beforeLiveRetained = await readRetainedSlice();
+    assert.ok(beforeLiveRetained[0].n > 1, "baseIndex > 0 before deep liveRefresh");
+    const topBeforeLive = bigView.scroller.scrollTop;
+    prependCount = 2;
+    totalRows = 12_002;
+    gen = "BIG2";
+    onBigChange?.({ path: "big-12k.csv", generation: "BIG2" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(
+      bigView.scroller.scrollTop,
+      topBeforeLive + 2 * 32,
+      "liveRefresh at baseIndex > 0 compensates scrollTop by +2 rows to keep anchor stationary",
+    );
+    const afterLiveRetained = await readRetainedSlice();
+    assert.ok(
+      afterLiveRetained.length <= model.MAX_RETAINED_ROWS,
+      "liveRefresh keeps retained rows <= MAX_RETAINED_ROWS",
+    );
+
+    // Generation mismatch during upward anchor reload surfaces cursor_expired without splicing
+    const baseBeforeExpire = afterLiveRetained[0].n - 1 + prependCount;
+    rowRequests = [];
+    gen = "BIG3";
+    await scrollBigTo(baseBeforeExpire + 20);
+    assert.equal(
+      rowRequests.length,
+      1,
+      "generation mismatch on upward reload stops immediately without retrying in a loop",
+    );
+    assert.ok(
+      shown(bigView).notes.some((note) => note.includes("changed while it was being read")),
+      "generation mismatch on upward anchor reload reports cursor_expired cleanly",
+    );
+
+    bigView.handle.dispose();
+    bigView.container.remove();
+
+    // Dispose cancels an in-flight upward anchor reload cleanly without mutating or throwing
+    prependCount = 0;
+    totalRows = 6000;
+    gen = "CANCEL1";
+    const cancelView = mount("cancel-6k.csv");
+    cancelView.scroller.clientHeight = 352;
+    await ready(cancelView);
+    for (const target of [150, 1100, 2100, 3100, 4100, 5100]) {
+      await scrollBigToTarget(cancelView, target);
+    }
+    holdRowFetch = [];
+    cancelView.scroller.scrollTop = 1230 * 32;
+    dispatch(cancelView.scroller, "scroll");
+    tick(16);
+    await settle();
+    assert.equal(holdRowFetch.length, 1, "upward anchor reload is in flight");
+    cancelView.handle.dispose();
+    const pendingResolvers = holdRowFetch.splice(0);
+    holdRowFetch = null;
+    for (const release of pendingResolvers) {
+      release();
+    }
+    await settle();
+    cancelView.container.remove();
+  } finally {
+    sdk.fetchPluginData = originalFetch;
+    if (originalWatch) {
+      sdk.watchFile = originalWatch;
+    } else {
+      delete sdk.watchFile;
+    }
+    pageWindow.navigator = originalClipboard;
+  }
+
+  async function scrollBigToTarget(view, rowIndex) {
+    view.scroller.scrollTop = rowIndex * 32;
+    dispatch(view.scroller, "scroll");
+    tick(16);
+    await settle();
+    tick(16);
+    await settle();
+  }
+}
+
 async function main() {
   model = await import(pathToFileURL(path.join(plugin, "table-model.js")).href);
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
@@ -3975,6 +4609,7 @@ async function main() {
   await liveWindowTable();
   await liveEdgeRegressions();
   await tableErgonomicsAndResilienceInvariants();
+  await boundedRetentionAndRebasingInvariants();
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a
