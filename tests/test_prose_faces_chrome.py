@@ -88,12 +88,12 @@ _METAB = Path(sys.executable).with_name("metab")
 # and in each set, under the sans reading font, that each of the 6 h2s keeps its size,
 # weight and margins: 4 * (3 + 8 + 6 + 1) + 8 + 4 + 2 * 6.
 # Each pass also verifies 69 optical monospace, framing, table-wrapping, and sans-reset
-# invariants across boxed prose inline code, unboxed heading/table inline code
-# (`--inline-code-unboxed-lift`), prose fenced and 4-space indented code blocks, KPress
-# tooltips, fallback .md-body blocks, rendered Markdown table wrapping + `<wbr>` breaks,
-# chrome inline code (notices, Event Log Details, modals), standalone 12 px chrome blocks
-# (Source, Diff unified & split, Structured Tree, Data Table literals, PR hunks, Event
-# Log), PR commit bodies (.github-commit-body-pre), and commit-to-diff visual continuity.
+# invariants across unified inline code (`--inline-code-scale`: borderless tinted prose
+# pills, unboxed headings/tables/chrome), 0.90x dense-inset Document `<pre>` blocks and
+# Markdown tables + `<wbr>` breaks, 0.86x `.chrome-prose`/tooltip `<pre>` blocks,
+# fallback `.md-body` blocks, standalone 12 px chrome blocks (Source, Diff unified &
+# split, Structured Tree, Data Table literals, PR hunks, Event Log), PR commit bodies
+# (`.github-commit-body-pre`), and commit-to-diff visual continuity.
 CHECKS = 96 + 4 * 69
 # The rendered diff session's checks: in each of its four passes, on each of its 2 pages,
 # that KPress's document.css loaded from the local version's address and that the diff

@@ -854,6 +854,9 @@ def _compile_fontset_base(
     eff_inline_code_scale = (
         _OFFLINE_BUNDLED_SIZES.inline_code_scale if use_bundled_offline else s.inline_code_scale
     )
+    eff_code_block_scale = (
+        _OFFLINE_BUNDLED_SIZES.code_block_scale if use_bundled_offline else s.code_block_scale
+    )
 
     root_decls = [
         f"  --app-sans: {sans_stack};",
@@ -881,7 +884,7 @@ def _compile_fontset_base(
         f"  --mono-block-font-size: {_fmt_num(s.mono_block_px)}px;",
         "  --mono-block-font-size-adjust: calc(var(--font-sans-ex-height) * var(--mono-block-scale, 0.92) * (14 / 12));",
         f"  --inline-code-scale: {_fmt_num(eff_inline_code_scale)};",
-        f"  --code-block-scale: {_fmt_num(s.code_block_scale)};",
+        f"  --code-block-scale: {_fmt_num(eff_code_block_scale)};",
         f"  --weight-normal: {w.sans_regular};",
         f"  --weight-medium: {w.sans_medium};",
         f"  --weight-bold: {w.sans_bold};",
