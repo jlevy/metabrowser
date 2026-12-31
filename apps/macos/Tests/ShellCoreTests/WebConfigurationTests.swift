@@ -80,6 +80,12 @@ private final class WindowRequests: NSObject, WKUIDelegate, WKNavigationDelegate
         #expect(!configuration.preferences.javaScriptCanOpenWindowsAutomatically)
     }
 
+    @Test func inactiveSchedulingPolicyUsesThrottleForPagesAndWebPanes() {
+        #expect(WebConfiguration.make().preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(WebConfiguration.makeWebPane(preview: false).preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(WebConfiguration.makeWebPane(preview: true).preferences.inactiveSchedulingPolicy == .throttle)
+    }
+
     @Test func openEventLogMessageBridgeDeliversOnlyForAppOriginMainFrame() async throws {
         #expect(WebConfiguration.openEventLogHandlerName == "metabrowserOpenEventLog")
         #expect(EventLogRequests.handlerName == "metabrowserOpenEventLog")

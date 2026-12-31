@@ -35,6 +35,17 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
         }
     }
 
+    /// Unhides the web view behind the opaque `statusView` once a navigation has committed
+    /// so WebKit reports `document.visibilityState === "visible"` and runs
+    /// `requestAnimationFrame`, layout, and paint while `statusView` stays on top until
+    /// `metabrowser:first-view-settled` lifts it (`showsStatus = false`).
+    public func prepareWebViewForReveal() {
+        guard showsStatus else { return }
+        webView.isHidden = false
+        statusView.isHidden = false
+        needsLayout = true
+    }
+
     /// Swaps in the web view of a page that gave up its last one, hidden like the old one would be.
     public func replaceWebView(_ replacement: WKWebView) {
         webView.removeFromSuperview()

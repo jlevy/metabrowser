@@ -77,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`SessionRoot.key`: one session, and so one server, per root), plus the sessions of
     /// closed windows whose servers are still stopping.
     private let sessions = ServerFleet()
+    /// Persists a sticky loopback port per `SessionRoot.key` so reopening a folder or cached
+    /// repository keeps its origin-keyed `localStorage` and WebKit HTTP disk cache.
+    private lazy var stickyPorts = StickyPortStore(directory: appIdentity.supportDirectory())
     private lazy var folderWindows = FolderWindows(
         store: SessionStore(directory: appIdentity.supportDirectory()),
         openSessions: { [weak self] in self?.sessions.openServers.compactMap { $0 as? FolderSession } ?? [] },
@@ -155,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchLocationNotice.showIfNeeded()
         FolderPage.sweepOpenedCopies()
+        if folderSessions.isEmpty {
+            WebViewPrewarmer.shared.warm { FolderPage.makePrewarmedWebView() }
+        }
         if let setup = selection.setup {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
@@ -262,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// before the app exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         isQuitting = true
+        WebViewPrewarmer.shared.tearDown()
         reachability?.stop()
         reachability = nil
         enteredLinkCheck.cancelAll()
@@ -849,9 +856,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let open = sessions[key] as? FolderSession { return open }
         guard let setup = selection.setup, CLIServeLaunch.unservableReason(root.url) == nil else { return nil }
         let lane = root.lane(cloning: cloning)
+        let inUsePorts = Set(sessions.allServers.compactMap { ($0 as? FolderSession)?.activePort })
+        let basePort = stickyPorts.preferredBasePort(for: root, lane: lane, excluding: inUsePorts)
         let session = FolderSession(
-            root: root, lane: lane, restoredCached: restoredCached, link: link, setup: setup,
-            gate: gate(for: lane), accepted: { [weak self] in self?.operations.launchableSetup() })
+            root: root, lane: lane, basePort: basePort, restoredCached: restoredCached, link: link, setup: setup,
+            gate: gate(for: lane), accepted: { [weak self] in self?.operations.launchableSetup() },
+            onBoundPort: { [weak self] port in self?.stickyPorts.recordBoundPort(port, for: root, lane: lane) })
         session.onWaitingForRuntime = { [weak self] in
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
             if self?.selection.isBusy == false { self?.showRuntimeSettings() }

@@ -23,6 +23,10 @@ final class FolderSession: ManagedServer {
     /// The supervisor, behind the gate every start and restart passes.
     private let server: FolderServer
     private var supervisor: ServerSupervisor { server.supervisor }
+    /// The preferred starting port assigned to this session's server launch.
+    let configuredBasePort: Int
+    /// Invoked once the server enters `.ready` with its bound loopback port.
+    private let onBoundPort: ((Int) -> Void)?
     /// The folder's pages, in the order they opened.
     private(set) var pages: [FolderPage] = []
     /// The windows showing the folder's pages.
@@ -102,19 +106,22 @@ final class FolderSession: ManagedServer {
     ///   serves every link into the repository. Nil, or the repository's own URL, opens
     ///   the entry page.
     init(
-        root served: SessionRoot, lane: LaunchLane? = nil, restoredCached: Bool = false, link: URL? = nil,
-        setup: RuntimeSetup, gate: LaunchGate, accepted: @escaping () -> RuntimeSetup?,
-        logDirectory: URL = appIdentity.logsDirectory()
+        root served: SessionRoot, lane: LaunchLane? = nil, basePort: Int? = nil, restoredCached: Bool = false,
+        link: URL? = nil, setup: RuntimeSetup, gate: LaunchGate, accepted: @escaping () -> RuntimeSetup?,
+        logDirectory: URL = appIdentity.logsDirectory(), onBoundPort: ((Int) -> Void)? = nil
     ) {
         self.served = served
         self.isRestoredCached = restoredCached
+        self.onBoundPort = onBoundPort
         let root = served.url
         title = WindowTitle(served.identity())
         windowTitle = title.text
         let log = FolderLog(root: root, directory: logDirectory)
         self.log = log
         let effectiveLane = lane ?? served.lane
-        let launch = CLIServeLaunch(basePort: effectiveLane.basePort)
+        let startingPort = basePort ?? effectiveLane.basePort
+        self.configuredBasePort = startingPort
+        let launch = CLIServeLaunch(basePort: startingPort)
         links = RepositoryLinks(waiting: link.flatMap { $0.absoluteString == root.absoluteString ? nil : $0 })
         let spec = { (setup: RuntimeSetup) in
             launch.spec(serving: root, with: setup, inherited: ProcessInfo.processInfo.environment, logURL: log.url)
@@ -199,6 +206,12 @@ final class FolderSession: ManagedServer {
     var isServing: Bool {
         if case .ready = supervisor.state { return true }
         return false
+    }
+
+    /// The port currently reserved or bound by this session, used to avoid sticky-port
+    /// collisions across concurrently open sessions.
+    var activePort: Int {
+        servingOrigin?.origin.port ?? configuredBasePort
     }
 
     /// The ready server's loopback origin and authorization, or nil when not serving.
@@ -520,6 +533,7 @@ final class FolderSession: ManagedServer {
             endpoint = ready
             failure = nil
             hasServedReady = true
+            if let port = ready.origin.port { onBoundPort?(port) }
             let authorization = supervisor.launch.authorization(for: ready)
             pages.forEach { $0.attach(ready, authorization: authorization) }
             requestIdentity(from: ready, authorization: authorization)

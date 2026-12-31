@@ -612,6 +612,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Setup/DoctorReport.swift" = ["doctor"]
 "Sources/ShellCore/Folders/SavedSession.swift" = ["own: the app's saved session"]
 "Sources/ShellCore/Runtime/Runtime.swift" = ["own: the runtime the app last settled on"]
+"Sources/ShellCore/Supervision/StickyPortStore.swift" = ["own: the app's persisted sticky loopback port map per root key"]
 
 [files.http]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity", "source-status"]
@@ -634,6 +635,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/Metabrowser/WebPane.swift" = ["own: whether the pane's page holds text not yet sent"]
 "Sources/ShellCore/Web/PageFind.swift" = ["own: the page's selection, which find reads and starts from, through the DOM's own Selection"]
 "Sources/ShellCore/Web/HorizontalScrollProbe.swift" = ["own: reads horizontal scroll boundaries under the pointer in WKContentWorld.defaultClient before claiming a trackpad history swipe"]
+"Sources/ShellCore/Web/PageReadyRequests.swift" = ["own: listens for metabrowser:first-view-settled or non-SPA DOMContentLoaded in WKContentWorld.defaultClient to lift the status cover"]
 
 # ── What the scans pass over ────────────────────────────────────────────────────────────
 #
