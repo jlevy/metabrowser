@@ -385,6 +385,31 @@ def test_downloader_rejects_non_woff2_oversized_and_off_allowlist_redirects(
             pull_fontset(huge_fs, cache_root=cache_root, allow_loopback=True)
 
 
+def test_normal_pull_repairs_a_corrupt_blob_with_the_expected_name(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    stock = load_builtin_fontset("public")
+    data = _fake_woff2(b"original")
+    calls: list[str] = []
+
+    def fetch(url: str, _limit: int) -> bytes:
+        calls.append(url)
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return data
+
+    pull_fontset(stock, cache_root=root, fetch_bytes=fetch)
+    path = blob_path(root, hashlib.sha256(data).hexdigest())
+    calls.clear()
+    path.write_bytes(data[:-1] + b"!")
+    repair = pull_fontset(stock, cache_root=root, fetch_bytes=fetch)
+    assert calls
+    assert repair.downloaded_bytes == len(data)
+    assert path.read_bytes() == data
+    calls.clear()
+    pull_fontset(stock, cache_root=root, fetch_bytes=fetch)
+    assert calls == []
+
+
 def test_offline_gate_rechecks_retries_and_injected_fetches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

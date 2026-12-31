@@ -156,6 +156,36 @@ def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(
     assert client.get("/api/fonts/fontsets/nonexistent.css").status_code == 404
 
 
+@pytest.mark.parametrize("damage", ["truncate", "replace", "manifest-length"])
+def test_blob_integrity_is_checked_before_and_after_immutable_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    raw = WOFF2_MAGIC + b"payload"
+    digest = _seed_fontset(root, "noto", raw)
+    url = f"/api/fonts/blobs/{digest}.woff2"
+    client = TestClient(server.app)
+    assert client.get(url).content == raw
+
+    blob = blob_path(root, digest)
+    if damage == "manifest-length":
+        path = root / "fonts/manifests/noto.yml"
+        manifest = path.read_bytes()
+        path.write_bytes(manifest.replace(f"size_bytes: {len(raw)}".encode(), b"size_bytes: 1"))
+    else:
+        blob.write_bytes(raw[:5] if damage == "truncate" else raw[:-1] + b"!")
+    damaged = client.get(url)
+    assert damaged.status_code == 404
+    assert "no-store" in damaged.headers["cache-control"]
+    assert digest not in client.get("/api/fonts/fontsets/noto.css").text
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    miss = client.post("/api/fonts/fontsets/noto/pull", json={})
+    assert miss.status_code == 503
+    assert miss.json()["fontset"]["status"] == "not_cached"
+    _seed_fontset(root, "noto", raw)
+    assert client.get(url).content == raw
+
+
 def test_offline_pull_refuses_a_cache_miss_after_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

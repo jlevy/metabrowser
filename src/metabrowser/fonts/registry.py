@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from metabrowser.fonts.cache import (
+    BLOBS_DIRNAME,
     DEFAULT_FONT_CACHE_STORAGE,
     FONTS_DIRNAME,
     INSTALLED_DIRNAME,
@@ -40,6 +41,7 @@ from metabrowser.fonts.cache import (
     open_regular_retry,
     packaged_yaml_digest,
     read_manifest,
+    read_verified_blob,
 )
 from metabrowser.fonts.schema import (
     BUILTIN_FONTSETS_DIR,
@@ -675,6 +677,24 @@ class FontsetRegistry:
                 for face in entry.manifest.faces:
                     digests.add(face.sha256)
         return digests
+
+    def read_blob(self, digest: str) -> bytes | None:
+        """Authorize via the registry and recheck the exact response bytes on every read."""
+
+        for entry in self.list_entries():
+            if entry.manifest is None:
+                continue
+            for face in entry.manifest.faces:
+                if face.sha256 != digest:
+                    continue
+                try:
+                    with self._storage.open_directory(
+                        self.cache_root, f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}", shared="keep"
+                    ) as directory:
+                        return read_verified_blob(directory, digest, face.size_bytes)
+                except STORAGE_REFUSAL_ERRORS:
+                    return None
+        return None
 
 
 _default_registry: FontsetRegistry | None = None

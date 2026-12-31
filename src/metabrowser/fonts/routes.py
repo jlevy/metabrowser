@@ -16,16 +16,16 @@ from metabrowser.connectivity import (
     current_connectivity,
     is_manual_offline,
 )
-from metabrowser.fonts.cache import blob_path, packaged_yaml_digest, pull_fontset
+from metabrowser.fonts.cache import packaged_yaml_digest, pull_fontset
 from metabrowser.fonts.css import compile_fontset_css
-from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, FontDownloadError, FontOfflineError
+from metabrowser.fonts.downloader import FontDownloadError, FontOfflineError
 from metabrowser.fonts.registry import (
     DEFAULT_FONTSET_ID,
     FontsetEntry,
     fontset_registry,
     load_builtin_fontset_text,
 )
-from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE, read_bounded_file_bytes
+from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE
 from metabrowser.home import PrivateFileTooLargeError, PrivateStorageError, StorageDirectoryError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 
@@ -288,19 +288,16 @@ async def api_font_blob(request: Request) -> Response:
 
     sha256 = str(request.path_params.get("sha256") or "")
     if SHA256_HEX_RE.fullmatch(sha256) is None:
-        return JSONResponse({"error": "invalid blob digest"}, status_code=404)
+        return JSONResponse(
+            {"error": "invalid blob digest"}, status_code=404, headers={"Cache-Control": "no-store"}
+        )
 
     registry = fontset_registry()
-    if sha256 not in registry.known_blob_digests():
-        return JSONResponse({"error": "font blob not found"}, status_code=404)
-
-    target = blob_path(registry.cache_root, sha256)
-    try:
-        data = await asyncio.to_thread(
-            read_bounded_file_bytes, target, MAX_FONT_FILE_BYTES, nofollow=True
+    data = await asyncio.to_thread(registry.read_blob, sha256)
+    if data is None:
+        return JSONResponse(
+            {"error": "font blob not found"}, status_code=404, headers={"Cache-Control": "no-store"}
         )
-    except (OSError, ValueError):
-        return JSONResponse({"error": "font blob not found"}, status_code=404)
 
     return Response(
         content=data,

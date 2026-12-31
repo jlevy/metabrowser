@@ -38,6 +38,8 @@ from softschema.validate import parse_yaml_text
 
 from metabrowser.connectivity import is_manual_offline
 from metabrowser.fonts.downloader import (
+    MAX_FONT_FILE_BYTES,
+    WOFF2_MAGIC,
     FetchBytesFn,
     OfflineCheck,
     download_fontset_faces,
@@ -959,25 +961,47 @@ def read_manifest(
     return manifest
 
 
+def read_verified_blob(directory: FontCacheDirectory, digest: str, size: int) -> bytes | None:
+    """Return only the exact bounded bytes that match the manifest and immutable URL."""
+
+    if not SHA256_HEX_RE.fullmatch(digest) or not 0 < size <= MAX_FONT_FILE_BYTES:
+        return None
+    try:
+        flags = os.O_RDONLY | _BINARY_FLAG | getattr(os, "O_NONBLOCK", 0)
+        fd = open_regular_retry(directory, f"{digest}.woff2", flags)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        if os.fstat(fd).st_size != size:
+            return None
+        data = stream.read(size + 1)
+    if len(data) != size or not data.startswith(WOFF2_MAGIC):
+        return None
+    return data if hashlib.sha256(data).hexdigest() == digest else None
+
+
 def manifest_blobs_present(
     cache_root: Path | None,
     manifest: FontsetManifest,
     *,
     storage: FontCacheStorage | None = None,
 ) -> bool:
-    """Return True when every `.woff2` blob referenced by *manifest* is a verified regular file."""
+    """Require a nonempty set of verified faces with the recorded length and digest."""
 
+    if not manifest.faces:
+        return False
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
     blobs_rel = f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}"
-    read_flags = os.O_RDONLY
-    if hasattr(os, "O_NONBLOCK"):
-        read_flags |= os.O_NONBLOCK
     try:
         with backend.open_directory(base, blobs_rel, shared="keep") as pdir:
+            checked: set[tuple[str, int]] = set()
             for face in manifest.faces:
-                fd = open_regular_retry(pdir, f"{face.sha256}.woff2", read_flags)
-                os.close(fd)
+                key = (face.sha256, face.size_bytes)
+                if key not in checked:
+                    if read_verified_blob(pdir, *key) is None:
+                        return False
+                    checked.add(key)
     except STORAGE_REFUSAL_ERRORS:
         return False
     return True
@@ -1287,15 +1311,22 @@ def pull_fontset(
             backend.ensure_directory(base, installed_rel)
             backend.ensure_directory(base, manifests_rel)
 
-            existing_blobs = set(_list_regular_names(base, blobs_rel, storage=backend))
+            published: set[str] = set()
             new_bytes = 0
             resolved: list[ResolvedFontFace] = []
             for face in downloaded:
                 blob_name = f"{face.sha256}.woff2"
-                if force or blob_name not in existing_blobs:
-                    backend.write_file_atomic(base, f"{blobs_rel}/{blob_name}", face.data)
-                    existing_blobs.add(blob_name)
-                    new_bytes += len(face.data)
+                if blob_name not in published:
+                    with backend.open_directory(base, blobs_rel, shared="keep") as directory:
+                        valid = (
+                            not force
+                            and read_verified_blob(directory, face.sha256, len(face.data))
+                            is not None
+                        )
+                    if not valid:
+                        backend.write_file_atomic(base, f"{blobs_rel}/{blob_name}", face.data)
+                        new_bytes += len(face.data)
+                    published.add(blob_name)
                 resolved.append(
                     ResolvedFontFace(
                         role=face.role,
