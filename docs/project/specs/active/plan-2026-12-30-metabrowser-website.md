@@ -8,7 +8,7 @@
 
 ## Overview
 
-Lead with speed at scale.
+Lead with speed at scale and the ability to follow many agents at work.
 Give visitors one link to see Metabrowser in action and try it on their own folder.
 Make the page feel like a document open in Metabrowser.
 Give the walkthrough the most space and put the command above it.
@@ -43,8 +43,8 @@ Start the document with this draft copy.
 
 > **The fastest way to browse millions of files and thousands of PRs.**
 
+> See what dozens or hundreds of agents are changing on local or remote filesystems.
 > Works offline. Fully extensible.
-> Built for you and your coding agents.
 
 **Open the current folder in your browser** ·
 [Install uv](../../../guide-installation.md#install-uv)
@@ -72,10 +72,10 @@ Let the examples explain the controls.
 
 | Heading | Draft caption | Media |
 | --- | --- | --- |
+| Agents | Open an [active session](../../../reference-plugin-agents.md#browsing-agent-history) or watch files change [over SSH](../../../reference-files.md#browsing-a-remote-host). | New clip of **Active sessions** and **Recent**. |
 | Files | Find the largest folder in **Treemap**, then group files by age to see what changed. | Files clip and [document beside its file tree](../../../../images/screenshot-files.jpg) |
-| Commits | Pick a commit in the graph to see the lines it changed. | Pulse clip and [split diff](../../../../images/screenshot-commits.jpg) |
+| Commits | Ask [your agent](../../../guide-working-with-agents.md) to show you what changed in the last commit. | Show the request opening the [split diff](../../../../images/screenshot-commits.jpg) alongside the Pulse clip. |
 | Pulls | Reopen cached PRs offline. [See where diffs open faster than on GitHub.com.](../../../metabrowser-system-design.md#keep-very-large-diffs-readable) | Review clip and [changed files](../../../../images/screenshot-pull-request.jpg) |
-| Agents | Ask [your agent](../../../guide-working-with-agents.md) to show you what changed in the last commit. | Show the request opening the diff in Commits. |
 | Plugins | Every built-in view is a plugin. [Build your own in two files](../../../plugin-quickstart.md), without the setup of a [VS Code custom editor](../../../metabrowser-system-design.md#where-metabrowser-fits). | Show a custom view beside the same file in Source. |
 
 End with **Plugins** (`#plugins`) and links to **Get started**, the
@@ -159,6 +159,14 @@ for private content, legibility, and current behavior.
 Choose poster frames showing the interface, skipping opening titles.
 Refresh dated stills, especially the indexing limit visible in Files.
 
+Record the Agents clip with a demo project and synthetic session data.
+Open an active Claude Code or Codex session to inspect a tool call.
+Then switch to a folder served with
+[`metab remote`](../../../reference-cli.md#remote-directories).
+Set **Modified within** to **Live** and follow new files into
+[Recent](../../../reference-files.md#filters-and-the-recent-view) as agents write them.
+Show the host switch so viewers can tell where the work is happening.
+
 Extend [demo publication](../../../dev-workflow.md#publishing-a-demo-from-a-release) to
 publish verified sets for those clips independently of the README. For each new clip,
 publish its set, commit its declaration and link it from Markdown.
@@ -220,6 +228,9 @@ If an older tab requests a retired clip, keep the caption and offer to reload th
   [GitHub comparison](../../../metabrowser-system-design.md#keep-very-large-diffs-readable)
   found faster first diff text on three PRs and a slower result on the largest.
   Back “fastest” with a reproducible comparison and show what the plugin changes.
+- Check the agent example at the advertised scale with concurrent writers.
+  Distinguish active sessions from saved history and show remote updates over a live
+  connection.
 - Run routine checks offline with small media fixtures and a clean home.
   Require reproducible output, working links, the
   [README quick start](../../../../README.md#quick-start), and rejection of damaged
