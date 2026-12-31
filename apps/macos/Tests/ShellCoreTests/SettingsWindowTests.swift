@@ -797,7 +797,7 @@ import Testing
         #expect(checkSetupCLIField.isSelectable && !checkSetupCLIField.isEditable)
 
         fixture.controller.show(.plugins)
-        let pluginsSubtitle = "The plugins a new server discovers with \(versionText)."
+        let pluginsSubtitle = "Plugins for \(versionText). \(RuntimeModel.refreshAdvice)"
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains { $0.stringValue == pluginsSubtitle }
         })
