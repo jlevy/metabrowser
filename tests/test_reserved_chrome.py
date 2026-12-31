@@ -45,29 +45,74 @@ def test_both_panes_keep_their_scrollbar_gutter() -> None:
     Firefox uses `scrollbar-gutter: stable;` with `overflow-y: auto;`. In WebKit,
     `overflow-y: auto; scrollbar-gutter: stable;` falls back to OS scroller metrics (17 px
     classic / 0 px overlay) while idle, so `@supports selector(::-webkit-scrollbar)` pairs
-    every `scrollbar-gutter: stable;` scroller in `styles.css` with `overflow-y: scroll;`
-    after its base rule and (for printed panes) before `@media print` (`mb-o81f`).
+    every `scrollbar-gutter:` declaration across core and built-in plugin CSS with
+    `overflow-y: scroll;` after its base rule and (for printed panes) before `@media print`,
+    where `.preview-pane` resets to `overflow: visible;` (`mb-o81f`).
     """
 
     css = _css()
-    assert "*::-webkit-scrollbar {" in css, "scrollbars are no longer classic; revisit this"
+    stripped_css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    assert "*::-webkit-scrollbar {" in stripped_css, (
+        "scrollbars are no longer classic; revisit this"
+    )
+
+    # Guard built-in plugin stylesheets too so no plugin adds an unguarded scrollbar-gutter.
+    plugin_gutter_hits: list[str] = []
+    for plugin_css in sorted((STATIC.parent / "builtin_plugins").glob("**/*.css")):
+        stripped_plugin = re.sub(
+            r"/\*.*?\*/", "", plugin_css.read_text(encoding="utf-8"), flags=re.DOTALL
+        )
+        if re.search(r"\bscrollbar-gutter\s*:", stripped_plugin):
+            plugin_gutter_hits.append(str(plugin_css.relative_to(REPO_ROOT)))
+    assert plugin_gutter_hits == [], (
+        f"unguarded scrollbar-gutter in plugin CSS: {plugin_gutter_hits}"
+    )
+
     stable_selectors = re.findall(
         r"(?m)^(\.[a-z0-9_-]+)\s*\{[^}]*scrollbar-gutter:\s*stable;[^}]*\}",
-        css,
+        stripped_css,
+    )
+    all_gutter_decls = re.findall(r"\bscrollbar-gutter\s*:", stripped_css)
+    assert len(all_gutter_decls) == len(stable_selectors), (
+        "every scrollbar-gutter declaration in styles.css must be a top-level single-class "
+        "`scrollbar-gutter: stable;` rule paired with a ::-webkit-scrollbar override"
     )
     assert {".tree-content", ".preview-pane", ".network-status-body"} <= set(stable_selectors), (
         stable_selectors
     )
-    print_idx = css.index("/* ── Print adapter:")
+
+    # Locate the `@media print` block that resets `.preview-pane` to `overflow: visible;`.
+    print_preview_start: int | None = None
+    for media_match in re.finditer(r"@media\s+print\s*\{", stripped_css):
+        depth = 1
+        pos = media_match.end()
+        while pos < len(stripped_css) and depth > 0:
+            if stripped_css[pos] == "{":
+                depth += 1
+            elif stripped_css[pos] == "}":
+                depth -= 1
+            pos += 1
+        block = stripped_css[media_match.end() : pos - 1]
+        for rule_match in re.finditer(r"([^{}]+)\{([^{}]*)\}", block):
+            selectors = {s.strip() for s in rule_match.group(1).split(",")}
+            if ".preview-pane" in selectors and "overflow: visible;" in rule_match.group(2):
+                print_preview_start = media_match.start()
+                break
+        if print_preview_start is not None:
+            break
+    assert print_preview_start is not None, (
+        "missing @media print rule resetting .preview-pane to overflow: visible;"
+    )
+
     for selector in stable_selectors:
-        base_match = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+        base_match = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", stripped_css)
         assert base_match is not None, selector
         assert "scrollbar-gutter: stable;" in base_match.group(1), selector
         webkit_rule = re.search(
             r"@supports selector\(::-webkit-scrollbar\)\s*\{\s*"
             + re.escape(selector)
             + r"\s*\{([^}]*)\}\s*\}",
-            css,
+            stripped_css,
         )
         assert webkit_rule is not None, f"missing ::-webkit-scrollbar override for {selector}"
         assert "overflow-y: scroll;" in webkit_rule.group(1), selector
@@ -75,10 +120,13 @@ def test_both_panes_keep_their_scrollbar_gutter() -> None:
             f"override for {selector} must follow base rule in cascade"
         )
         if selector in {".tree-content", ".preview-pane"}:
-            assert webkit_rule.end() < print_idx, (
+            assert webkit_rule.end() < print_preview_start, (
                 f"override for {selector} must precede @media print"
             )
     assert "padding: 2px var(--pane-header-padding-x) 2px" in _rule(css, ".tree-item")
+    assert "padding: 2px var(--pane-header-padding-x) 2px" in _rule(
+        css, ".tree-item.tree-page-more"
+    )
 
 
 def test_every_tab_fills_one_toolbar_slot_at_one_height() -> None:

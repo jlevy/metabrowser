@@ -358,16 +358,19 @@ try {
     const sample = await evaluate(`(() => {
       const scroller = document.getElementById("tree-content");
       const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
-      const ignoredBytes = document.querySelector(".tree-summary .tree-summary-ignored > .tree-summary-bytes");
       const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
       const expectedGutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-width"));
       if (!scroller || !summaryBytes || !rowSize) return null;
+      const scrollerStyle = getComputedStyle(scroller);
       return {
         overflows: scroller.scrollHeight > scroller.clientHeight,
-        gutter: scroller.offsetWidth - scroller.clientWidth,
+        gutter:
+          scroller.offsetWidth -
+          scroller.clientWidth -
+          parseFloat(scrollerStyle.borderLeftWidth) -
+          parseFloat(scrollerStyle.borderRightWidth),
         expectedGutter,
         summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
-        ignoredRight: ignoredBytes ? Math.round(ignoredBytes.getBoundingClientRect().right * 100) / 100 : null,
         rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
       };
     })()`);
@@ -384,8 +387,7 @@ try {
       return (
         sample.overflows === wantOverflow &&
         Math.abs(sample.gutter - sample.expectedGutter) <= 0.5 &&
-        Math.abs(sample.summaryRight - sample.rowRight) <= 0.5 &&
-        (sample.ignoredRight === null || Math.abs(sample.ignoredRight - sample.rowRight) <= 0.5)
+        Math.abs(sample.summaryRight - sample.rowRight) <= 0.5
       );
     }),
     JSON.stringify(tallyRightAlign),

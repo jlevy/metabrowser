@@ -4393,7 +4393,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
    and visually subordinate to real tree rows. */
 .tree-item.tree-page-more {
   /* On the names' column: the row's inset, its slot, and its gap. */
-  padding: 2px 12px 2px
+  padding: 2px var(--pane-header-padding-x) 2px
     calc(
       10px +
       var(--tree-icon-slot) +
