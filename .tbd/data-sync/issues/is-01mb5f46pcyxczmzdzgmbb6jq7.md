@@ -3,9 +3,9 @@ type: is
 id: is-01mb5f46pcyxczmzdzgmbb6jq7
 title: Draft the metabrowser.dev design and delivery plan
 kind: task
-status: closed
+status: in_progress
 priority: 2
-version: 9
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
@@ -19,10 +19,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-31T07:13:13.930Z
-updated_at: 2026-12-31T08:37:39.971Z
+updated_at: 2026-12-31T08:40:44.550Z
 started_at: 2026-12-31T07:13:34.440Z
-closed_at: 2026-12-31T08:37:39.971Z
-close_reason: "PR #1365 now leads with speed at scale, offline PRs, extensibility, and agent support. The demo-style wordmark aligns with the icon letters. The 689 documentation tests and ci-ok passed. Full local verification remains blocked by scratch volume permissions. Build and domain work stay in mb-qqoi and mb-j5id."
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
