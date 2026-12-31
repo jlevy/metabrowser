@@ -11,7 +11,7 @@
 Lead with speed at scale and the ability to follow many agents at work.
 Give visitors one link to see Metabrowser in action and try it on their own folder.
 Make the page feel like a document open in Metabrowser.
-Give the walkthrough the most space and put the command above it.
+Give one tabbed demo the most space and put the command above it.
 
 ## Goals
 
@@ -37,7 +37,11 @@ Set the wordmark in bold Public Sans with the
 [demo’s small caps and letter spacing](https://github.com/jlevy/vidtk/blob/b9affc3eb0df4ea8b5d66b24ee168b76ad986c79/stage/gui.html#L410-L417).
 Keep the text `Metabrowser` and use `font-variant-caps: all-small-caps`. Align the tops
 and baselines of the letters with the **M** and **B** inside the icon.
-Place **Features**, **Plugins**, **Docs**, and **GitHub** on the right.
+Use the app’s compact tab labels, tracking, thin rule, and blue underline for both
+navigation rows. Keep **Get started**, **Features**, **Plugins**, **Docs**, and
+**GitHub** as real links.
+Use the app’s GitHub mark for the repository and its
+[Lucide glyphs](../../../design-system-icons.md) for documents and copying.
 
 Start the document with this draft copy.
 
@@ -64,11 +68,16 @@ Mention that
 and suggest a filename to try with
 [Quick Search](../../../reference-files.md#quick-search).
 
-Put the wide walkthrough directly below it.
+Use one compact frame for the [feature tabs](../../../../website/index.md).
+Start on the repository overview.
+Switch the caption, still, and short film together without changing the page height.
+The **Screenshot** link opens the selected view at full resolution.
+**Full walkthrough** plays a separate film on request, with native controls.
+Closing it returns to the same demo.
 Link to [installation](../../../guide-installation.md) for everyday use and the Mac
 preview.
 
-### Below the walkthrough
+### Below the gallery
 
 Show what makes Metabrowser faster than GitHub.com for cached PR review and more
 customizable than VS Code for browsing project data.
@@ -76,18 +85,12 @@ Time the first visible diff line on the same PR, then open it offline.
 For customization, show a plugin that turns a project’s files into a browsable view with
 the same navigation and CLI access as a built-in view.
 
-Group the first examples under **Features** (`#features`). Give each clip a linkable
-heading and one caption.
-Let the examples explain the controls.
-
-| Heading | Draft caption | Media |
-| --- | --- | --- |
-| Agents | Open an [active session](../../../reference-plugin-agents.md#browsing-agent-history) or watch files change [over SSH](../../../reference-files.md#browsing-a-remote-host). | New clip of **Active sessions** and **Recent**. |
-| GitHub | Press **T** to search thousands of files. Find how CPython approximates π with fractions or how Mathlib proves π is irrational. | New clip opening Python code and a Lean proof from GitHub. |
-| Files | Find the largest folder in **Treemap**, then group files by age to see what changed. | Files clip and [document beside its file tree](../../../../images/screenshot-files.jpg) |
-| Commits | Ask [your agent](../../../guide-working-with-agents.md) to show you what changed in the last commit. | Show the request opening the [split diff](../../../../images/screenshot-commits.jpg) alongside the Pulse clip. |
-| Pulls | Reopen cached PRs offline. [See where diffs open faster than on GitHub.com.](../../../metabrowser-system-design.md#keep-very-large-diffs-readable) | Review clip and [changed files](../../../../images/screenshot-pull-request.jpg) |
-| Plugins | Every built-in view is a plugin. [Build your own in two files](../../../plugin-quickstart.md), without the setup of a [VS Code custom editor](../../../metabrowser-system-design.md#where-metabrowser-fits). | Show a custom view beside the same file in Source. |
+Keep **Features** (`#features`) short.
+Link to [active sessions](../../../reference-plugin-agents.md#browsing-agent-history),
+[remote browsing](../../../reference-files.md#browsing-a-remote-host),
+[agent commands](../../../guide-working-with-agents.md), and the
+[GitHub comparison](../../../metabrowser-system-design.md#keep-very-large-diffs-readable).
+Let the examples in the gallery explain the controls.
 
 End with **Plugins** (`#plugins`) and links to **Get started**, the
 [walkthrough](../../../guide-ui-walkthrough.md), and [docs](../../../README.md).
@@ -99,9 +102,8 @@ Keep text left-aligned at the app’s reading width.
 Let figures extend equally beyond the text column.
 Use italic section headings, compact sans labels, monospace commands, fine rules, blue
 links, and visible keyboard focus.
-The capture supplies the window frame and most of the color.
-Place a linked screenshot detail by each caption so the same view never fills the page
-twice.
+Use the captured app itself as the image.
+Omit the desktop, window dressing, and title cards.
 
 Follow the system light or dark appearance.
 On phones, wrap the navigation and stack each caption with its figure.
@@ -120,19 +122,14 @@ publishes the directory its
 produces. Borrow its small template and versioned assets.
 Omit the document chooser, source views, settings, and table of contents.
 
-- `website/index.md` owns the text, order, links, and captions.
-  Link straight to checked-in screenshots and demo declarations, for example
-  `[Watch the walkthrough](../docs/demos/metabrowser-demo.json)`. Replacing a recording
-  changes only the declaration.
-- `website/build.py` renders sanitized Markdown with the [locked](../../../../uv.lock)
-  KPress `render_fragment` and its asset manifest.
-  The site template expands local media references into figures and resolves guide links
-  to GitHub. Reject broken references.
-  Set the canonical URL to `https://metabrowser.dev/` and use the opening text and
-  poster for link previews.
-- Keep the template, layout CSS, playback module, and Render Blueprint under `website/`.
-  Build from the repository root with a proposed `make website` target.
-  Publish only `website/dist/`. Exclude the site from Python distributions.
+- [The page](../../../../website/index.md) owns the copy, examples, tab order, and
+  captions. A demo’s key names its WebP and MP4.
+- [The build](../../../../website/build.py) uses the [locked](../../../../uv.lock)
+  KPress `render_fragment` in sanitized mode, a small template, and digest-named local
+  files. Publish only `website/dist/`. Exclude the site from Python distributions.
+- Run `make website` for the checked-in screenshots and existing README demo link.
+  Pass `WEBSITE_MEDIA` to build with a complete local set of clips, posters, and the
+  full walkthrough. See [the build instructions](../../../../website/README.md).
   The CLI, app routes, and plugin SDK stay unchanged.
 
 ### The Public fontset and shared tokens
@@ -161,14 +158,29 @@ Keep the app’s loading path intact and its shell CSS out of the page.
 
 ### Recordings and screenshots
 
-Use the [README declaration](../../../demos/metabrowser-demo.json) for the opening MP4.
-Older sets on the
-[demos release](https://github.com/jlevy/metabrowser/releases/tag/demos) are previous
-takes. Review the distinct
-[Files, Pulse, and Pulls recordings](../../../../explorations/gui-demo/README.md#run-it)
-for private content, legibility, and current behavior.
-Choose poster frames showing the interface, skipping opening titles.
-Refresh dated stills, especially the indexing limit visible in Files.
+Make a 5–10 second loop and matching still for each tab from the same take.
+Use the app’s existing [vidtk takes](../../../../explorations/gui-demo/README.md#run-it)
+and record missing views with named actions and waits on the rendered state.
+Keep each recipe independent so changing one view requires one short capture.
+Select the poster by time in the edit, away from transitions and loading states.
+
+| Tab | Action |
+| --- | --- |
+| Overview | Open Metabrowser’s home view and scroll through its README. |
+| Treemap | Explore Flowmark’s tree by file count and by bytes. |
+| Documents | Read a wide table, math, and a Mermaid diagram in one document. |
+| Pull requests | Scroll a large list, open two PRs, and show the rendered descriptions. |
+| Quick Search | Jump to a file and a PR. |
+| Grouping | Group the Files pane by age or type. |
+| Network | Inspect API calls and timing in the Network panel. |
+
+Cut a roughly 70-second walkthrough from these scenes with additional footage of Pulse,
+the commit graph, and guided review.
+Check every frame for private content before publication.
+Keep the first tab as the page’s opening visual.
+The [README recording](../../../demos/metabrowser-demo.json) remains independent.
+
+#### Later recordings
 
 Record the Agents clip with a demo project and synthetic session data.
 Open an active Claude Code or Codex session to inspect a tool call.
@@ -197,13 +209,11 @@ Keep masters and local takes out of the build.
 ### Quiet playback
 
 Start with a still, a text description, and a working MP4 link.
-Enhance to native video with controls, muted and inline.
-Let only the most visible clip start.
-Load its video source on demand.
-Explicit play wins over visibility and pauses any other clip.
-Pause when offscreen or in a hidden tab.
+Load only the selected clip, muted and inline, when its frame becomes visible.
+Loop that clip until the viewer pauses, switches tabs, or opens the full walkthrough.
+Pause offscreen and in a hidden tab.
 Resume only a clip paused by the page.
-Ignore stale play results and leave paused or finished clips for the viewer to restart.
+A late play result from a discarded video must never change the current tab.
 
 Keep playback manual for reduced motion, data saving where signaled, or
 [blocked autoplay](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay).

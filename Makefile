@@ -39,6 +39,10 @@ NODE_MODULES_STAMP := node_modules/.package-lock.json
 
 default: install format lint test
 
+.PHONY: website
+website:
+	$(UV_RUN) python -m website.build $(if $(WEBSITE_MEDIA),--media "$(WEBSITE_MEDIA)") $(if $(WEBSITE_OUTPUT),--output "$(WEBSITE_OUTPUT)")
+
 install:
 	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
 	# stale or locally contaminated lock fails here instead of shipping.
@@ -85,10 +89,10 @@ lint:
 
 format:
 	$(MAKE) format-markdown
-	$(UV_RUN) ruff format src tests devtools explorations
+	$(UV_RUN) ruff format src tests devtools explorations website
 	npx --no-install biome format --write \
 		apps/macos/webkit-gate src/metabrowser/static src/metabrowser/builtin_plugins tests/dom \
-		explorations \
+		explorations website \
 		biome.json package.json tsconfig.json tsconfig.legacy.json
 
 format-markdown:

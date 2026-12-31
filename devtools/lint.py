@@ -15,7 +15,7 @@ from devtools.source_naming import find_source_naming_findings
 
 # Update as needed. explorations/performance-loop/ holds the load-time loop's runner: not shipped,
 # but it is Python this project maintains, so it is held to the same standard.
-SRC_PATHS = ["src", "tests", "devtools", "explorations"]
+SRC_PATHS = ["src", "tests", "devtools", "explorations", "website"]
 # Parallel workers for read-only check mode; keeps basedpyright overlapped with fast checks
 # without oversubscribing 4-core CI runners.
 CHECK_WORKERS = 4
@@ -72,6 +72,7 @@ BIOME_PATHS = [
     "src/metabrowser/builtin_plugins",
     "tests/dom",
     "explorations",
+    "website",
     "biome.json",
     "package.json",
     "tsconfig.json",

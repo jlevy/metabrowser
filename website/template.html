@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Metabrowser — Browse millions of files and thousands of PRs</title>
+  <meta name="description" content="Browse large repositories, review pull requests offline, and follow the work of local and remote agents.">
+  <link rel="canonical" href="https://metabrowser.dev/">
+  <meta property="og:image" content="https://metabrowser.dev/$cover">
+  <link rel="icon" href="$icon">
+  <link rel="stylesheet" href="$styles">
+  <script defer src="$script"></script>
+</head>
+<body id="get-started">
+  <header>
+    <a class="brand" href="#get-started"><img src="$icon" width="36" height="36" alt="">Metabrowser</a>
+    <nav aria-label="Main">
+      <a href="#get-started" aria-current="location">Get started</a>
+      <a href="#features">Features</a>
+      <a href="#plugins">Plugins</a>
+      <a href="$docs/README.md">$doc Docs</a>
+      <a href="$repo">$github GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      $intro
+      <div class="examples">
+        <div role="group" aria-label="Browse a folder or GitHub repository" hidden>$examples</div>
+        <a href="$docs/guide-installation.md#install-uv">Install uv</a>
+      </div>
+      <div class="command">
+        <code>uvx metabrowser@latest serve <span id="target">.</span></code>
+        <button id="copy" hidden>$copy <span aria-live="polite">Copy</span></button>
+      </div>
+      <p class="hint" hidden>Git clones the repo on first use. Press <kbd>T</kbd> and search for <code></code>.</p>
+    </section>
+    <figure aria-label="Explore Metabrowser">
+      <div class="tabs" aria-label="Feature demos">$tabs</div>
+      <div class="screen" id="screen">
+        <a id="still" href="$cover" target="_blank" rel="noopener"><img src="$cover" alt="$caption" fetchpriority="high"></a>
+      </div>
+      <div class="actions">
+        <button id="play" hidden></button>
+        <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
+        <a id="tour" href="$tour">$tour_title $arrowRight</a>
+      </div>
+      <figcaption aria-live="polite">$caption</figcaption>
+    </figure>
+    <section class="details">$details</section>
+  </main>
+  <footer>
+    <a href="#get-started">Get started ↑</a>
+    <a href="$docs/guide-installation.md">Installation</a>
+    <a href="$docs/guide-ui-walkthrough.md">User guide</a>
+    <a href="$licenses">Credits</a>
+  </footer>
+  <dialog aria-label="Full walkthrough">
+    <form method="dialog"><span>Metabrowser</span><button autofocus>Close</button></form>
+    <video controls playsinline preload="none" aria-label="Metabrowser walkthrough"></video>
+  </dialog>
+</body>
+</html>
