@@ -1,35 +1,6 @@
-/* Built-in Code Analysis folder view styles — loaded on demand when the Code tab opens.
-   Consumes host design-system primitives (.section-heading, .section-heading-row,
-   .section-disclosure-trigger, .data-grid, .data-num, .chip, .chip-clear, .filter-check,
-   .notice, .btn) and semantic tokens directly. Custom OKLCH tokens exist only for
-   plugin-specific visualization accents and keep identical hue across light and dark themes. */
+/* Report-only Code tab, loaded on demand. Typography, colors and disclosures use
+   the host design tokens; only data proportions are computed locally. */
 
-:root {
-  --ca-viz-cycle: oklch(55% 0.19 28);
-  --ca-viz-contour: oklch(55% 0.11 235);
-  --ca-viz-upstream: oklch(50% 0.14 158);
-  --ca-viz-downstream: oklch(52% 0.15 248);
-  --ca-dna-type: oklch(52% 0.16 285);
-  --ca-dna-fn: oklch(50% 0.15 240);
-  --ca-dna-method: oklch(48% 0.13 175);
-  --ca-dna-const: oklch(56% 0.14 75);
-  --ca-dna-other: oklch(52% 0.13 335);
-}
-
-html[data-theme="dark"] {
-  --ca-viz-cycle: oklch(72% 0.16 28);
-  --ca-viz-contour: oklch(68% 0.1 235);
-  --ca-viz-upstream: oklch(74% 0.14 158);
-  --ca-viz-downstream: oklch(74% 0.14 248);
-  --ca-dna-type: oklch(76% 0.14 285);
-  --ca-dna-fn: oklch(74% 0.14 240);
-  --ca-dna-method: oklch(75% 0.13 175);
-  --ca-dna-const: oklch(78% 0.13 75);
-  --ca-dna-other: oklch(72% 0.11 335);
-}
-
-/* Wide-dashboard reading-unit centering when the navigation pane is collapsed,
-   matching Pulse, Activity, Contributors, and Treemap (docs/design-system.md, "Main View Gutter"). */
 .preview-pane:has(> .folder-code-analysis-host[data-active-view="true"])
 > :not(.preview-surface-host),
 .preview-pane:has(
@@ -41,8 +12,6 @@ html[data-theme="dark"] {
   --reading-unit: var(--content-wide-max-width);
 }
 
-/* Outer column flex (never unanchored grid) for content-independent vertical rhythm
-   (docs/design-system.md, "Content-Independent Vertical Spacing"). */
 .folder-code-analysis-host .ca-root {
   container-type: inline-size;
   container-name: code-analysis-pane;
@@ -59,304 +28,105 @@ html[data-theme="dark"] {
   font-variant-numeric: var(--tabular-numerals);
 }
 
-/* Top toolbar matches Pulse, Activity, and Contributors toolbars: compact single row
-   over a calm hairline divider, with quiet provenance at the trailing edge. */
-.ca-controls {
+.ca-root .ca-controls,
+.ca-root .ca-chip-slot {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding-block-end: 12px;
-  border-bottom: 1px solid var(--viz-border-subtle);
-  min-width: 0;
-}
-
-.ca-controls-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px 12px;
-  margin-inline-start: auto;
-  min-width: 0;
-}
-
-.ca-provenance {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.ca-chip-slot {
-  display: inline-flex;
   align-items: center;
 }
 
-.ca-status-region:empty {
+.ca-root .ca-controls[hidden],
+.ca-root .ca-diagnostics-body[hidden],
+.ca-root .ca-status-region:empty,
+.ca-root .ca-report:empty {
   display: none;
 }
 
-.ca-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.ca-notice-copy {
+.ca-root .ca-report {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 28px;
   min-width: 0;
 }
 
-.ca-notice-copy p {
+.ca-root .ca-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ca-root p {
   margin: 0;
 }
 
-.ca-remedy {
-  color: var(--muted);
-}
-
-/* Band 1 KPI strip — calm hairline boxes on --bg matching Pulse (.pulse-kpi-strip / .pulse-kpi). */
-.ca-kpi-ribbon {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 10px;
-  min-width: 0;
-}
-
-@container code-analysis-pane (width < 36rem) {
-  .ca-kpi-ribbon {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.ca-kpi-card {
-  box-sizing: border-box;
+.ca-root .ca-summary-totals {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--viz-border-subtle);
-  border-radius: var(--radius-chrome);
-  background: var(--bg);
-  color: var(--text);
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px 20px;
 }
 
-.ca-kpi-label {
-  color: var(--label-color);
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
+.ca-root .ca-summary-metric {
   white-space: nowrap;
 }
 
-.ca-kpi-value {
-  color: var(--text);
+.ca-root .ca-summary-metric strong,
+.ca-root .ca-folder-code {
   font-weight: var(--weight-bold);
-  font-variant-numeric: var(--tabular-numerals);
 }
 
-.ca-kpi-detail {
+.ca-root .ca-coverage,
+.ca-root .ca-section-note,
+.ca-root .ca-empty,
+.ca-root .ca-folder-share,
+.ca-root .ca-row-coverage,
+.ca-root .ca-remedy,
+.ca-root .ca-diag-list dt {
   color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
 }
 
-.ca-kpi-warning {
+.ca-root .ca-partial-note {
   color: var(--status-warning-text);
-  font-weight: var(--weight-bold);
 }
 
-/* Section headers — every top-level section owns a full-width rule via .section-heading
-   (standalone) or .section-heading-row.ca-section-head (paired with a trailing chip group),
-   matching Overview (.folder-overview-panel-heading) and Pulse (.folder-pulse-chart-head). */
-.ca-section,
-.ca-viz-slot {
+.ca-root .ca-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
-.ca-viz-slot[hidden],
-.ca-filter-strip[hidden],
-.ca-diagnostics-body[hidden] {
-  display: none;
-}
-
-.ca-section > .section-heading {
+.ca-root .section-heading {
   margin: 0;
 }
 
-.ca-section-head {
-  align-items: center;
-  gap: 6px 12px;
-  padding-block-end: var(--section-heading-divider-gap);
-  border-bottom: 1px solid var(--border);
-}
-
-.ca-viz-caption {
-  margin: 0;
-  color: var(--muted);
-}
-
-.ca-plate-viewport {
-  position: relative;
-  width: 100%;
-  border: 1px solid var(--viz-border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface);
-  overflow: hidden;
-}
-
-.ca-plate-canvas {
-  display: block;
-  width: 100%;
-}
-
-.ca-tooltip-anchor {
-  position: absolute;
-  pointer-events: none;
-}
-
-.ca-filter-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--chip-cluster-gap);
-}
-
-.ca-filter-heading {
-  color: var(--muted);
-}
-
-.ca-tables-region {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+.ca-root .ca-table-wrap {
+  max-width: 100%;
   min-width: 0;
-}
-
-.ca-empty {
-  margin: 0;
-  color: var(--muted);
-}
-
-/* Tables reuse .data-grid and .data-num from static/styles.css; local rules handle
-   horizontal overflow safety, inline flow header positioning, and summary/selection rows. */
-.ca-table-wrap {
-  min-inline-size: 0;
-  max-inline-size: 100%;
   overflow-x: auto;
 }
 
-.ca-table {
+.ca-root .ca-table {
   width: 100%;
 }
 
-.ca-table th,
-.ca-table td {
-  vertical-align: middle;
-}
-
-.ca-table thead th {
+.ca-root .ca-table thead th {
   position: static;
 }
 
-.ca-table tbody tr.is-selected {
-  background: var(--highlight-bg);
-}
-
-.ca-table tbody tr.ca-row-clickable {
-  cursor: pointer;
-}
-
-.ca-table tbody tr.ca-total-row > td {
-  border-top: 1px solid var(--viz-border-strong);
-  font-weight: var(--weight-bold);
-}
-
-.ca-strong {
-  font-weight: var(--weight-bold);
-}
-
-.ca-sort-btn {
-  padding: 0;
-  border: 0;
+.ca-root .ca-table tbody tr:hover {
   background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
 }
 
-.ca-sort-btn:hover {
-  color: var(--text);
+.ca-root .ca-language-label {
+  font-weight: var(--weight-normal);
 }
 
-.ca-sort-btn:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.ca-sort-arrow {
-  color: var(--link);
-}
-
-/* Navigation links in Directory Tree and Ranked Files inherit :where(a:any-link) { color: var(--link) }. */
-a.ca-path-link {
-  text-decoration: none;
-}
-
-a.ca-path-link:hover {
-  text-decoration: underline;
-}
-
-a.ca-path-link:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  border-radius: var(--radius-chrome);
-}
-
-/* Language cross-filter trigger inside Code by Language rows. */
-.ca-lang-btn {
+.ca-root .ca-swatch-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: inherit;
-  text-align: start;
-  cursor: pointer;
+  gap: 8px;
 }
 
-.ca-lang-btn:hover,
-.ca-lang-btn.is-selected {
-  color: var(--link);
-}
-
-.ca-lang-btn:hover {
-  text-decoration: underline;
-}
-
-.ca-lang-btn:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.ca-swatch-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ca-swatch {
+.ca-root .ca-swatch {
   flex: none;
   width: var(--swatch-size);
   height: var(--swatch-size);
@@ -364,92 +134,99 @@ a.ca-path-link:focus-visible {
   background: var(--mb-distribution-color, var(--mb-distribution-other));
 }
 
-@media (forced-colors: active) {
-  .ca-swatch {
-    border: 1px solid CanvasText;
-  }
-}
-
-.ca-share-cell {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-/* Distribution bars reuse host --mb-distribution-* track, height, theme-reactive
-   .mb-distribution-mark/.mb-distribution-other colors, and inset hairline gap
-   (docs/design-system.md, "Aggregate Distributions"). */
-.ca-inline-bar {
-  display: inline-block;
-  width: 56px;
-  height: var(--mb-distribution-track-height);
-  border-radius: var(--swatch-radius);
-  background: var(--mb-distribution-track);
-  overflow: hidden;
-}
-
-.ca-inline-bar-fill {
+.ca-root .ca-row-coverage {
   display: block;
-  height: 100%;
-  background: var(--mb-distribution-color, var(--mb-distribution-other));
+  margin-block-start: 4px;
 }
 
-.ca-mix-bar {
-  display: flex;
-  align-items: stretch;
-  width: 120px;
-  height: var(--mb-distribution-track-height);
-  border-radius: var(--swatch-radius);
-  background: var(--mb-distribution-track);
-  overflow: hidden;
-}
-
-.ca-mix-seg {
-  display: block;
-  height: 100%;
-  background: var(--mb-distribution-color, var(--mb-distribution-other));
-  box-shadow: inset calc(-1 * var(--mb-distribution-segment-gap)) 0 0 var(--viz-surface);
-}
-
-.ca-mix-seg:last-child {
-  box-shadow: none;
-}
-
-/* Collapsible Coverage & Diagnostics section — flat borderless .section-heading with
-   .section-disclosure-trigger, matching Overview panels (docs/design-system.md, "Section Headings"). */
-.ca-diagnostics-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+.ca-root .ca-folder-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, 2fr) max-content max-content;
+  gap: 12px;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.ca-diagnostics-collapsed > .ca-diagnostics-heading {
+.ca-root .ca-folder-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: 12px;
+}
+
+.ca-root .ca-folder-name {
+  overflow-wrap: anywhere;
+}
+
+.ca-root .ca-folder-bar {
+  display: block;
+  height: var(--mb-distribution-track-height);
+  overflow: hidden;
+  border-radius: var(--swatch-radius);
+  background: var(--mb-distribution-track);
+}
+
+.ca-root .ca-folder-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--link);
+}
+
+.ca-root .ca-folder-other .ca-folder-bar-fill {
+  background: var(--mb-distribution-other);
+}
+
+.ca-root .ca-diagnostics-collapsed > .section-heading {
   padding-bottom: 0;
   border-bottom: 0;
 }
 
-.ca-diagnostics-meta {
-  color: var(--muted);
-  font-weight: var(--weight-normal);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.ca-diag-list {
+.ca-root .ca-diag-list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 16px;
+  gap: 6px 16px;
   margin: 0;
 }
 
-.ca-diag-list dt {
-  color: var(--muted);
+.ca-root .ca-diag-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.ca-diag-list dd {
-  margin: 0;
-  font-variant-numeric: var(--tabular-numerals);
+.ca-root .ca-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ca-root .ca-notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@container code-analysis-pane (width < 34rem) {
+  .ca-root .ca-folder-list {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+  }
+
+  .ca-root .ca-folder-row {
+    gap: 8px 12px;
+  }
+
+  .ca-root .ca-folder-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (forced-colors: active) {
+  .ca-root .ca-swatch,
+  .ca-root .ca-folder-bar {
+    border: 1px solid CanvasText;
+  }
 }

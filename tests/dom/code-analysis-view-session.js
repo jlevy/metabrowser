@@ -1,11 +1,6 @@
-// Browserless session: Code Analysis folder tab controls, KPIs, 11 FDU breakdown
-// tables, cross-filtering, click-to-open navigation, surface retention (suspend/resume/
-// dispose), and error + remedy handling.
-//
-// Loads production `code-analysis-model.js` and `code-analysis-view.js` whole against
-// route answers recorded in `tests/fixtures/code-analysis-responses.json` by
-// `tests/test_code_analysis_view_session.py`. Exits 1 on any failed invariant.
-
+// Run the production report-only Code summary against recorded route responses.
+// Synthetic cases protect measured-zero semantics and aggregate conservation;
+// deferred requests exercise lifecycle races even when a transport ignores abort.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -19,50 +14,6 @@ const recording = JSON.parse(
   fs.readFileSync(path.join(repoRoot, "tests/fixtures/code-analysis-responses.json"), "utf8"),
 );
 
-globalThis.document = {
-  head: new FakeElement("head"),
-  createElement: (tag) => new FakeElement(tag),
-};
-const sandbox = createSdkSandbox();
-sandbox.document = globalThis.document;
-const { createLoadingProgress, filterControls: realFilterControls } = sandbox.metabrowser;
-
-/**
- * Parse the HTML returned by production `mb.filterControls.groupHtml(...)` and
- * `checkHtml(...)` into FakeElement buttons and checkbox inputs so the browserless
- * session interacts with real `.chip` and `.filter-check` elements.
- */
-Object.defineProperty(FakeElement.prototype, "innerHTML", {
-  get() {
-    return this._rawHtml ?? "";
-  },
-  set(html) {
-    this._rawHtml = String(html);
-    this.replaceChildren();
-    const buttonRe = /<button\b([^>]*)>([^<]*)<\/button>/g;
-    for (const match of this._rawHtml.matchAll(buttonRe)) {
-      const btn = new FakeElement("button");
-      const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
-      for (const attr of match[1].matchAll(attrRe)) {
-        btn.setAttribute(attr[1], attr[2]);
-      }
-      btn.textContent = match[2];
-      this.append(btn);
-    }
-    const inputRe = /<input\b([^>]*)\/?>/g;
-    for (const match of this._rawHtml.matchAll(inputRe)) {
-      const input = new FakeElement("input");
-      const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
-      for (const attr of match[1].matchAll(attrRe)) {
-        input.setAttribute(attr[1], attr[2]);
-      }
-      input.checked = /\bchecked\b/.test(match[1]);
-      this.append(input);
-    }
-  },
-});
-
-/** @param {any} node */
 function* walk(node) {
   for (const child of node.childNodes ?? []) {
     if (child instanceof FakeElement) {
@@ -71,328 +22,495 @@ function* walk(node) {
     }
   }
 }
+const all = (root, className) => [...walk(root)].filter((node) => node.classes.has(className));
+const one = (root, className) => {
+  const found = all(root, className);
+  assert.equal(found.length, 1, `one .${className}`);
+  return found[0];
+};
 
-/** @param {any} root @param {(el: any) => boolean} pred */
-function findAll(root, pred) {
-  return [...walk(root)].filter(pred);
-}
-
-/** @param {any} btn */
-function click(btn) {
-  for (let node = btn; node; node = node.parentNode) {
-    const fn = node.listeners?.get("click");
-    if (typeof fn === "function") {
-      fn({ target: btn, currentTarget: node, preventDefault() {} });
+class Element extends FakeElement {
+  removeEventListener(type, listener) {
+    if (this.listeners.get(type) === listener) {
+      this.listeners.delete(type);
+    }
+  }
+  set innerHTML(html) {
+    this.replaceChildren();
+    for (const match of String(html).matchAll(/<input\b([^>]*)\/?\s*>/g)) {
+      const input = new Element("input");
+      for (const attr of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) {
+        input.setAttribute(attr[1], attr[2]);
+      }
+      input.checked = /\bchecked\b/.test(match[1]);
+      this.append(input);
     }
   }
 }
 
-/** @param {any} input @param {boolean} checked */
-function toggleCheckbox(input, checked) {
+globalThis.document = {
+  head: new Element("head"),
+  body: new Element("body"),
+  createElement: (tag) => new Element(tag),
+};
+const { metabrowser } = createSdkSandbox({ document: globalThis.document });
+
+function dispatch(target, type) {
+  assert.ok(target, `target for ${type}`);
+  for (let node = target; node; node = node.parentNode) {
+    node.listeners?.get(type)?.({ target, currentTarget: node, preventDefault() {} });
+  }
+}
+function toggle(input, checked) {
   input.checked = checked;
-  for (let node = input; node; node = node.parentNode) {
-    const fn = node.listeners?.get("change");
-    if (typeof fn === "function") {
-      fn({ target: input, currentTarget: node, preventDefault() {} });
-    }
+  dispatch(input, "change");
+}
+async function flush() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+const clone = (value) => structuredClone(value);
+
+function makeHarness(view, answer = (_params) => recording.report_exclude) {
+  const requests = [];
+  let listener = null;
+  let respond = answer;
+  let statusReply = () => recording.status;
+  const container = new Element("div");
+  globalThis.document.body.append(container);
+  const sdk = {
+    createLoadingProgress: metabrowser.createLoadingProgress,
+    filterControls: {
+      ...metabrowser.filterControls,
+      bind(root, handlers) {
+        const onChange = ({ target }) => {
+          if (target.dataset.chipCheck) {
+            handlers.onToggle(target.dataset.chipCheck, target.checked);
+          }
+        };
+        root.addEventListener("change", onChange);
+        return () => root.removeEventListener("change", onChange);
+      },
+    },
+    fileTypes: metabrowser.fileTypes,
+    sourceKind: () => "filesystem",
+    onInventoryChange(callback) {
+      listener = callback;
+      return () => {
+        listener = null;
+      };
+    },
+    fetchPluginData(plugin, route, params, options) {
+      assert.equal(plugin, "code-analysis");
+      assert.ok(route === "report" || route === "status", "summary never requests a graph");
+      requests.push({ route, params: { ...params }, signal: options?.signal });
+      if (route === "status") {
+        return Promise.resolve().then(statusReply);
+      }
+      assert.equal(params.include_files, "0", "summary never requests a per-file slice");
+      return Promise.resolve().then(() => respond(params));
+    },
+  };
+  const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
+    doc: globalThis.document,
+  });
+  return {
+    container,
+    handle,
+    requests,
+    respond(next) {
+      respond = next;
+    },
+    status(next) {
+      statusReply = next;
+    },
+    inventory() {
+      listener?.();
+    },
+    subscribed() {
+      return listener !== null;
+    },
+    ignored() {
+      return [...walk(container)].find((node) => node.dataset.chipCheck === "ca-include-ignored");
+    },
+  };
+}
+
+function snapshot(container) {
+  return {
+    summary: one(container, "ca-summary-totals").textContent,
+    coverage: one(container, "ca-coverage").textContent,
+    notes: all(container, "ca-partial-note").map((node) => node.textContent),
+    language_rows: [...walk(one(container, "ca-language-table"))]
+      .filter((node) => node.dataset.language !== undefined)
+      .map((row) => ({
+        language: row.dataset.language,
+        label: row.childNodes.find((cell) => cell.localName === "th").textContent,
+        cells: row.childNodes
+          .filter((cell) => cell.localName === "td")
+          .map((cell) => cell.textContent),
+      })),
+    folders: all(container, "ca-folder-row").map((row) => ({
+      name: one(row, "ca-folder-name").textContent,
+      code: one(row, "ca-folder-code").textContent,
+      share: one(row, "ca-folder-share").textContent,
+    })),
+  };
+}
+function assertUnavailable(container) {
+  for (const className of ["ca-summary", "ca-language-table", "ca-folder-list"]) {
+    assert.equal(all(container, className).length, 0, `pending/error clears .${className}`);
   }
 }
 
-async function flushMicrotasks(turns = 6) {
-  for (let i = 0; i < turns; i += 1) {
-    await Promise.resolve();
-  }
+function exerciseModels(model) {
+  const selected = {
+    source_files: 3,
+    analyzed_files: 2,
+    missing_records: 1,
+    code_lines: 4,
+    comment_lines: 6,
+    blank_lines: 1,
+    coverage: { analyzed: 2, unsupported: 1 },
+  };
+  const language = (name, analyzed, code, comment, blank) => ({
+    language: name,
+    selected: {
+      source_files: 1,
+      analyzed_files: analyzed,
+      missing_records: 1 - analyzed,
+      code_lines: code,
+      comment_lines: comment,
+      blank_lines: blank,
+      physical_lines: 9999,
+      coverage: { analyzed, unsupported: 1 - analyzed },
+    },
+  });
+  const mixed = {
+    status: { complete: false, errors: [{ message: "one unread file" }] },
+    views: {
+      code: {
+        code: {
+          selected,
+          languages: [
+            language("python", 1, 4, 0, 0),
+            language("shell", 1, 0, 6, 1),
+            language("css", 0, 0, 0, 0),
+          ],
+        },
+      },
+    },
+  };
+  const before = JSON.stringify(mixed);
+  const summary = model.buildSummaryModel(mixed);
+  assert.equal(summary.codeLines, 4);
+  assert.equal(summary.commentLines, 6);
+  assert.equal(summary.blankLines, 1);
+  assert.equal(summary.sourceFiles, 3);
+  assert.equal(summary.analyzedFiles, 2);
+  assert.equal(summary.unsupportedFiles, 1);
+  assert.equal(summary.missingRecords, 1);
+  assert.equal(summary.complete, false);
+  assert.ok(summary.notes.length > 0, "partial report has a visible qualification");
+  const languages = model.buildCodeLanguageRows(mixed);
+  assert.equal(languages.rows.find((row) => row.language === "shell").codeLines, 0);
+  assert.equal(languages.rows.find((row) => row.language === "css").codeLines, null);
+  assert.equal(
+    languages.rows
+      .filter((row) => row.codeLines !== null)
+      .reduce((sum, row) => sum + row.codeLines, 0),
+    summary.codeLines,
+  );
+  assert.equal(JSON.stringify(mixed), before, "projections leave route answers unchanged");
+
+  const withSelected = (counts) => ({
+    status: { complete: true },
+    views: { code: { code: { selected: counts, languages: [] } } },
+  });
+  const missing = model.buildSummaryModel(null);
+  assert.equal(missing.codeLines, null);
+  assert.equal(model.buildSummaryModel({ views: {} }).codeLines, null);
+  const empty = model.buildSummaryModel(
+    withSelected({
+      source_files: 0,
+      analyzed_files: 0,
+      missing_records: 0,
+      code_lines: 0,
+      comment_lines: 0,
+      blank_lines: 0,
+    }),
+  );
+  assert.equal(empty.codeLines, 0, "measured empty population is zero");
+  const unsupported = model.buildSummaryModel(
+    withSelected({
+      source_files: 1,
+      analyzed_files: 0,
+      missing_records: 1,
+      code_lines: 0,
+      comment_lines: 0,
+      blank_lines: 0,
+      coverage: { unsupported: 1 },
+    }),
+  );
+  assert.equal(unsupported.codeLines, null, "unsupported-only population is unmeasured");
+  assert.equal(model.formatCount(null), "—");
+  assert.equal(model.formatCount(0), "0");
+
+  const dir = (name, codeLines, children = []) => ({
+    kind: "dir",
+    name,
+    path: name,
+    metrics: { all: { code_lines: codeLines } },
+    children,
+  });
+  const folderReport = clone(recording.report_exclude);
+  folderReport.views.code.code.selected.code_lines = 100;
+  folderReport.views.tree.tree = dir(".", 100, [
+    dir("src", 40, [dir("src/nested", 40)]),
+    dir("lib", 25),
+    dir("empty", 0),
+    { kind: "file", name: "main.py", path: "main.py", metrics: { all: { code_lines: 10 } } },
+  ]);
+  const folders = model.buildFolderRows(folderReport);
+  assert.equal(folders.totalCodeLines, 100);
+  assert.deepEqual(
+    folders.rows.filter((row) => !row.isOther).map((row) => [row.path, row.codeLines]),
+    [
+      ["src", 40],
+      ["lib", 25],
+    ],
+  );
+  assert.equal(
+    folders.rows.find((row) => row.isOther).codeLines,
+    35,
+    "direct files and omitted paths belong to the remainder once",
+  );
+  assert.equal(
+    folders.rows.reduce((sum, row) => sum + row.codeLines, 0),
+    100,
+  );
+  assert.equal(
+    folders.rows.reduce((sum, row) => sum + row.share, 0),
+    1,
+  );
+  folderReport.views.tree.tree.children = Array.from({ length: 7 }, (_, index) =>
+    dir(`d${index}`, 10),
+  );
+  const bounded = model.buildFolderRows(folderReport);
+  assert.equal(bounded.rows.filter((row) => !row.isOther).length, 5);
+  assert.equal(bounded.rows.find((row) => row.isOther).codeLines, 50);
+  assert.equal(
+    bounded.rows.reduce((sum, row) => sum + row.codeLines, 0),
+    100,
+  );
+  return {
+    mixedReport: mixed,
+    mixed: summary,
+    unknown_code_lines: missing.codeLines,
+    empty_code_lines: empty.codeLines,
+    unsupported_code_lines: unsupported.codeLines,
+    folder_remainder: folders.rows,
+  };
 }
 
 async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const view = await import(pathToFileURL(path.join(pluginDir, "code-analysis-view.js")).href);
-
-  // 1. Default state invariant: ignored defaults strictly to "exclude", apparent bytes, modified time.
+  const { mixedReport, ...edgeCases } = exerciseModels(model);
+  const partialHarness = makeHarness(view, () => mixedReport);
+  await flush();
+  const partial = snapshot(partialHarness.container);
+  assert.ok(all(partialHarness.container, "ca-partial-note").length > 0);
+  const unsupportedRow = [...walk(partialHarness.container)].find(
+    (node) => node.dataset.language === "css",
+  );
+  assert.match(unsupportedRow.textContent, /Unmeasured/);
+  partialHarness.handle.dispose();
   const init = model.createInitialState();
   assert.equal(init.ignored, "exclude");
-  assert.deepEqual(model.reportParams("", init), {
-    path: "",
+  assert.deepEqual(model.reportParams("/src/", init), {
+    path: "src",
     ignored: "exclude",
     size: "apparent",
     time: "modified",
     include_files: "0",
   });
-  assert.deepEqual(model.graphParams("", init), {
-    path: "",
-    ignored: "exclude",
-  });
+  const h = makeHarness(view, (params) => recording[`report_${params.ignored}`]);
+  assertUnavailable(h.container);
+  await flush();
+  assert.equal(h.requests.length, 1);
+  const excluded = snapshot(h.container);
+  assert.match(excluded.summary, /134/);
+  assert.equal([...walk(h.container)].filter((node) => node.localName === "table").length, 1);
+  assert.equal(all(h.container, "ca-total-row").length, 0, "summary totals appear once");
+  assert.equal(
+    [...walk(h.container)].filter((node) => node.localName === "canvas" || node.dataset.chipKey)
+      .length,
+    0,
+  );
+  const ignored = h.ignored();
+  assert.equal(ignored.checked, false);
+  const diagnostics = one(one(h.container, "ca-diagnostics"), "section-disclosure-trigger");
+  assert.equal(diagnostics.getAttribute("aria-expanded"), "false");
+  assert.equal(one(h.container, "ca-diagnostics-body").hidden, true);
+  dispatch(diagnostics, "click");
+  assert.equal(diagnostics.getAttribute("aria-expanded"), "true");
+  assert.equal(one(h.container, "ca-diagnostics-body").hidden, false);
 
-  // 2. Mount the production view against recorded answers.
-  const requests = [];
-  const opened = [];
-  const tooltips = [];
-  let inventoryListener = null;
-  let forceReportError = false;
+  ignored.focus();
+  toggle(ignored, true);
+  assertUnavailable(h.container);
+  assert.equal(h.ignored(), ignored, "scope control stays mounted while loading");
+  await flush();
+  const included = snapshot(h.container);
+  assert.match(included.summary, /145/);
+  assert.equal(globalThis.document.activeElement, ignored, "report redraw retains scope focus");
 
-  const sdk = {
-    createLoadingProgress,
-    filterControls: {
-      groupHtml: (spec) => realFilterControls.groupHtml(spec),
-      checkHtml: (spec) => realFilterControls.checkHtml(spec),
-      bind(rootEl, handlers) {
-        const onClick = (event) => {
-          const btn = event.target;
-          if (btn?.dataset?.chipKey && btn?.dataset?.chipValue !== undefined) {
-            handlers.onChange?.(btn.dataset.chipKey, btn.dataset.chipValue, "one");
-          }
-        };
-        const onChange = (event) => {
-          const input = event.target;
-          if (input?.dataset?.chipCheck) {
-            handlers.onToggle?.(input.dataset.chipCheck, Boolean(input.checked));
-          }
-        };
-        rootEl.addEventListener("click", onClick);
-        rootEl.addEventListener("change", onChange);
-        return () => {
-          if (rootEl.listeners.get("click") === onClick) {
-            rootEl.listeners.delete("click");
-          }
-          if (rootEl.listeners.get("change") === onChange) {
-            rootEl.listeners.delete("change");
-          }
-        };
-      },
-    },
-    fileTypes: {
-      families: [
-        { id: "python", label: "Python" },
-        { id: "javascript", label: "JavaScript" },
-        { id: "markdown", label: "Markdown" },
-        { id: "plain-text", label: "Plain text" },
-      ],
-      distributionKeyForExtension(ext) {
-        const map = {
-          ".py": "family:python",
-          ".js": "family:javascript",
-          ".md": "family:markdown",
-        };
-        return map[ext] ?? ext;
-      },
-      distributionColor: (key) => ({
-        key,
-        light: `oklch(55% 0.14 ${(key.length * 37) % 360})`,
-        dark: `oklch(72% 0.14 ${(key.length * 37) % 360})`,
-      }),
-    },
-    navigation: {
-      open(target) {
-        opened.push(target);
-        return Promise.resolve();
-      },
-    },
-    tooltip: {
-      show(html, anchor) {
-        tooltips.push({ html, anchor });
-      },
-      hide() {},
-    },
-    onInventoryChange(cb) {
-      inventoryListener = cb;
-      return () => {
-        inventoryListener = null;
-      };
-    },
-    async fetchPluginData(pluginName, route, params) {
-      assert.equal(pluginName, "code-analysis");
-      requests.push({ route, params });
-      if (forceReportError && route === "report") {
-        const err = new Error("fdu unavailable");
-        err.status = 503;
-        err.payload = {
-          type: "plugin_error",
-          detail: "fdu is not on PATH; the Code Analysis tab is disabled.",
-        };
-        throw err;
-      }
-      if (route === "status") {
-        return recording.status;
-      }
-      if (route === "report") {
-        const key = params.ignored === "include" ? "report_include" : "report_exclude";
-        return recording[key];
-      }
-      if (route === "graph") {
-        return recording.graph_exclude;
-      }
-      throw new Error(`unexpected route ${route}`);
-    },
+  h.handle.suspend();
+  const beforeSuspend = h.requests.length;
+  h.inventory();
+  h.inventory();
+  await flush();
+  assert.equal(h.requests.length, beforeSuspend);
+  h.handle.resume();
+  await flush();
+  assert.equal(h.requests.length, beforeSuspend + 1, "one deferred inventory refresh on resume");
+  assert.equal(h.requests.at(-1).params.fresh, "1");
+  assert.equal(h.ignored(), ignored);
+  assert.equal(ignored.checked, true);
+  assert.equal(
+    one(one(h.container, "ca-diagnostics"), "section-disclosure-trigger").getAttribute(
+      "aria-expanded",
+    ),
+    "true",
+  );
+
+  const fail = () => {
+    const error = new Error("request failed");
+    error.payload = { detail: "fdu report unavailable" };
+    throw error;
   };
+  h.status(() => ({
+    ...recording.status,
+    remedy: { text: "Install compatible fdu.", command: "brew install fdu" },
+  }));
+  h.respond(fail);
+  toggle(ignored, false);
+  assertUnavailable(h.container);
+  await flush();
+  assertUnavailable(h.container);
+  const error = one(h.container, "ca-status-region").textContent;
+  assert.match(error, /fdu report unavailable/);
+  assert.match(one(h.container, "ca-remedy").textContent, /brew install fdu/);
+  h.respond((params) => recording[`report_${params.ignored}`]);
+  dispatch(one(h.container, "ca-retry-btn"), "click");
+  await flush();
+  assert.deepEqual(snapshot(h.container), excluded);
+  assert.equal(h.requests.at(-1).params.fresh, "1");
 
-  const container = new FakeElement("div");
-  const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
-    doc: globalThis.document,
+  // An older status/remedy probe cannot change a newer successful population.
+  const delayedStatus = Promise.withResolvers();
+  h.status(() => delayedStatus.promise);
+  h.respond(fail);
+  toggle(ignored, true);
+  await flush();
+  assertUnavailable(h.container);
+  h.respond(() => recording.report_exclude);
+  toggle(ignored, false);
+  await flush();
+  delayedStatus.resolve({
+    ...recording.status,
+    remedy: { text: "stale remedy", command: "stale-command" },
   });
-  await flushMicrotasks();
+  await flush();
+  assert.deepEqual(snapshot(h.container), excluded);
+  assert.doesNotMatch(h.container.textContent, /stale remedy/);
+  h.status(() => recording.status);
 
-  // Initial mount must request report (ignored=exclude) and graph (ignored=exclude).
-  assert.equal(requests[0].route, "report");
-  assert.equal(requests[0].params.ignored, "exclude");
-  assert.equal(requests[1].route, "graph");
-  assert.equal(requests[1].params.ignored, "exclude");
-
-  const kpisExclude = findAll(container, (n) => n.classes.has("ca-kpi-card")).map((card) => ({
-    id: card.dataset.kpi,
-    value: findAll(card, (n) => n.classes.has("ca-kpi-value"))[0]?.textContent,
-    detail: findAll(card, (n) => n.classes.has("ca-kpi-detail"))[0]?.textContent,
-  }));
-
-  // Verify all 6 breakdown sections + diagnostics disclosure mounted.
-  const sectionIds = findAll(container, (n) => n.localName === "section" && n.dataset.section).map(
-    (s) => s.dataset.section,
-  );
-  assert.deepEqual(sectionIds, ["code", "documents", "tree", "classification", "files", "ages"]);
-
-  // Verify official family distribution key mapping (matches Overview file bars).
-  assert.equal(model.resolveDistributionKey(sdk, "python"), "family:python");
-  assert.equal(model.resolveDistributionKey(sdk, "text"), "family:plain-text");
-  assert.equal(model.resolveDistributionKey(sdk, ".py"), "family:python");
-  assert.equal(model.resolveDistributionKey(sdk, "unknown"), "");
-
-  // Verify interactive vs static row hover opt-in (`Hover Answers Only an Action`).
-  const codeSectionEl = findAll(container, (n) => n.dataset.section === "code")[0];
-  const codeTrs = findAll(codeSectionEl, (n) => n.localName === "tr").slice(1);
-  assert.ok(codeTrs[0].classes.has("data-grid-row-interactive"), "python row is interactive");
-  assert.ok(
-    !codeTrs[codeTrs.length - 1].classes.has("data-grid-row-interactive"),
-    "Total row must stay static (no hover highlight)",
-  );
-  // Hovering the Python language row emits its rich analytics popover via mb.tooltip.show.
-  codeTrs[0].listeners.get("mouseover")?.({ target: codeTrs[0] });
-  assert.ok(
-    tooltips.length >= 1 &&
-      tooltips[0].html.includes("python") &&
-      tooltips[0].html.includes("Graph:"),
-    "Python row hover popover includes line + graph analytics",
-  );
-  // Age Distribution rows are purely static (no hover opt-in).
-  const agesSectionEl = findAll(container, (n) => n.dataset.section === "ages")[0];
-  const ageTrs = findAll(agesSectionEl, (n) => n.localName === "tr").slice(1);
-  assert.ok(
-    ageTrs.every((tr) => !tr.classes.has("data-grid-row-interactive")),
-    "Age Distribution rows must stay static",
+  const delayed = Promise.withResolvers();
+  h.respond(() => delayed.promise);
+  toggle(ignored, true);
+  await flush();
+  const staleSignal = h.requests.at(-1).signal;
+  assertUnavailable(h.container);
+  h.respond(() => recording.report_exclude);
+  toggle(ignored, false);
+  await flush();
+  assert.equal(staleSignal.aborted, true);
+  delayed.resolve(recording.report_include);
+  await flush();
+  assert.deepEqual(
+    snapshot(h.container),
+    excluded,
+    "late included report cannot replace excluded scope",
   );
 
-  // 3. Switch classification tab to "extensions".
-  const extBtn = findAll(
-    container,
-    (n) =>
-      n.localName === "button" &&
-      n.dataset.chipKey === "ca-classification" &&
-      n.dataset.chipValue === "extensions",
-  )[0];
-  assert.ok(extBtn, "extensions tab button present");
-  click(extBtn);
-  const extRows = findAll(
-    findAll(container, (n) => n.dataset.section === "classification")[0],
-    (n) => n.localName === "tbody",
-  )[0];
-  const extTrs = findAll(extRows, (n) => n.localName === "tr");
-  assert.ok(
-    extTrs.every((tr) => !tr.classes.has("data-grid-row-interactive")),
-    "Classification > Extensions rows must stay static",
+  const delayedBeforeFailure = Promise.withResolvers();
+  h.respond(() => delayedBeforeFailure.promise);
+  toggle(ignored, true);
+  await flush();
+  h.respond(fail);
+  toggle(ignored, false);
+  await flush();
+  delayedBeforeFailure.resolve(recording.report_include);
+  await flush();
+  assertUnavailable(h.container);
+  assert.match(one(h.container, "ca-status-region").textContent, /fdu report unavailable/);
+  h.respond(() => recording.report_exclude);
+  dispatch(one(h.container, "ca-retry-btn"), "click");
+  await flush();
+
+  const pendingDispose = Promise.withResolvers();
+  h.respond(() => pendingDispose.promise);
+  const refresh = h.handle.refresh({ path: "src" });
+  await flush();
+  assert.equal(h.requests.at(-1).params.path, "src");
+  assertUnavailable(h.container);
+  h.handle.dispose();
+  h.handle.dispose();
+  assert.equal(h.subscribed(), false);
+  assert.equal(h.requests.at(-1).signal.aborted, true);
+  const disposedText = h.container.textContent;
+  pendingDispose.resolve(recording.report_exclude);
+  await refresh;
+  await flush();
+  assert.equal(
+    h.container.textContent,
+    disposedText,
+    "disposed view cannot be repopulated by a late response",
   );
-  const extensionLabels = extTrs.map((tr) => tr.childNodes[0].textContent);
-
-  // 4. Language cross-filter narrows Largest & Recent Files and shows filter chip.
-  const jsLangBtn = findAll(
-    findAll(container, (n) => n.dataset.section === "code")[0],
-    (n) => n.localName === "button" && n.textContent.includes("javascript"),
-  )[0];
-  assert.ok(jsLangBtn, "javascript language filter button present");
-  click(jsLangBtn);
-  const filterChipText = findAll(container, (n) => n.classes.has("ca-filter-chip")).map(
-    (c) => c.textContent,
-  );
-  const filesTbody = findAll(
-    findAll(container, (n) => n.dataset.section === "files")[0],
-    (n) => n.localName === "tbody",
-  )[0];
-  const filteredFileCount = filesTbody
-    ? filesTbody.childNodes.filter((n) => n instanceof FakeElement).length
-    : 0;
-  // Clear filter again.
-  click(findAll(container, (n) => n.classes.has("ca-filter-chip"))[0]);
-
-  // 5. Click-to-open navigates to the selected file path via real <a class="ca-path-link">.
-  const firstFileLink = findAll(
-    findAll(container, (n) => n.dataset.section === "files")[0],
-    (n) => n.localName === "a" && n.classes.has("ca-path-link"),
-  )[0];
-  assert.ok(firstFileLink, "file open link present");
-  click(firstFileLink);
-  assert.equal(opened.length, 1);
-
-  // 6. Toggle Show ignored checkbox -> re-fetches with ignored=include and updates KPIs.
-  const showIgnoredInput = findAll(
-    container,
-    (n) => n.localName === "input" && n.dataset.chipCheck === "ca-include-ignored",
-  )[0];
-  assert.ok(showIgnoredInput, "Show ignored checkbox present");
-  assert.equal(showIgnoredInput.checked, false, "Show ignored unchecked by default");
-  toggleCheckbox(showIgnoredInput, true);
-  await flushMicrotasks();
-  const kpisInclude = findAll(container, (n) => n.classes.has("ca-kpi-card")).map((card) => ({
-    id: card.dataset.kpi,
-    value: findAll(card, (n) => n.classes.has("ca-kpi-value"))[0]?.textContent,
-  }));
-
-  // 7. Surface retention lifecycle: inventory change while suspended defers refresh until resume.
-  const countBeforeSuspend = requests.length;
-  handle.suspend();
-  inventoryListener?.();
-  await flushMicrotasks();
-  assert.equal(requests.length, countBeforeSuspend, "must not fetch while suspended");
-  handle.resume();
-  await flushMicrotasks();
-  assert.ok(requests.length > countBeforeSuspend, "must fetch deferred refresh on resume");
-
-  // 8. Error + remedy fallback via /status when /report fails (with Retry .btn).
-  forceReportError = true;
-  await handle.refresh({ path: "" });
-  await flushMicrotasks();
-  const noticeNodes = findAll(container, (n) => n.classes.has("notice"));
-  assert.ok(
-    findAll(noticeNodes[0], (n) => n.localName === "button" && n.textContent === "Retry").length ===
-      1,
-    "error notice includes Retry button",
-  );
-  const notices = noticeNodes.map((n) =>
-    findAll(n, (p) => p.localName === "p")
-      .map((p) => p.textContent)
-      .join(" "),
-  );
-
-  // 9. Dispose tears down inventory subscription cleanly.
-  handle.dispose();
-  assert.equal(inventoryListener, null, "dispose must unsubscribe onInventoryChange");
+  const requestsAtDispose = h.requests.length;
+  h.inventory();
+  h.handle.resume();
+  await h.handle.refresh({ path: "" });
+  assert.equal(h.requests.length, requestsAtDispose);
 
   console.log(
     JSON.stringify(
       {
         default_ignored: init.ignored,
-        sections: sectionIds,
-        kpis_exclude: kpisExclude,
-        kpis_include: kpisInclude,
-        extensions: extensionLabels,
-        filter_chip: filterChipText,
-        filtered_files_count: filteredFileCount,
-        opened_targets: opened,
-        error_notices: notices,
+        excluded,
+        included,
+        partial,
+        edge_cases: edgeCases,
+        error,
+        lifecycle: {
+          report_only: true,
+          clears_pending_and_failed_scope: true,
+          retry_recovers: true,
+          late_success_ignored: true,
+          late_success_preserves_newer_error: true,
+          late_status_ignored: true,
+          control_focus_retained: true,
+          suspended_refreshes_coalesced: true,
+          disposed_reply_ignored: true,
+        },
       },
       null,
       2,
     ),
   );
 }
-
-main().catch((err) => {
-  console.error(err);
+main().catch((error) => {
+  console.error(error);
   process.exit(1);
 });

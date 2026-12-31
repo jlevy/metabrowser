@@ -1,8 +1,7 @@
 // Built-in Code Analysis plugin: lightweight eager entry point.
 //
-// Asset loading tier: eager stub only (<1 KB). The view controller, pure model,
-// Canvas2D visualization modules, and `code-analysis.css` load strictly on demand the
-// first time a user opens the Code tab, keeping plain folder loads at zero extra bytes.
+// Asset loading tier: eager stub only. The view controller, pure model and stylesheet
+// load on demand when a user first opens Code, adding no requests to plain folder loads.
 //
 // The plugin declares `[plugin] availability` in manifest.toml so it is only mounted
 // when `fdu >= 0.8.0` is available on PATH.
@@ -28,20 +27,16 @@ function renderCodeTab(container, ctx) {
   /** @type {MetabrowserPublicRenderContext | null} */
   let pendingRefresh = null;
 
-  const ready = Promise.all([import("./code-analysis-view.js"), import("./viz-stage.js")]).then(
-    ([viewMod, vizMod]) => {
-      if (disposed) {
-        return;
-      }
-      inner = viewMod.mountCodeAnalysisView(container, pendingRefresh ?? ctx, mb, {
-        vizBridge: vizMod.createCodeAnalysisVizBridge(mb),
-      });
-      pendingRefresh = null;
-      if (suspended) {
-        inner.suspend?.();
-      }
-    },
-  );
+  const ready = import("./code-analysis-view.js").then((viewMod) => {
+    if (disposed) {
+      return;
+    }
+    inner = viewMod.mountCodeAnalysisView(container, pendingRefresh ?? ctx, mb);
+    pendingRefresh = null;
+    if (suspended) {
+      inner.suspend?.();
+    }
+  });
 
   return Object.freeze({
     ready,

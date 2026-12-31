@@ -6,80 +6,191 @@ env:
 ---
 # Golden tests: Code Analysis folder tab UI session
 
-Runs production `code-analysis-model.js` and `code-analysis-view.js` browserlessly in
-Node against route answers recorded by `tests/test_code_analysis_view_session.py`.
+Runs the production report-only model and view against recorded report responses.
+Synthetic coverage and folder cases distinguish missing measurements from zero and
+account for root files and omitted paths.
+Deferred replies cover scope, error, remedy and disposal races even when a transport
+ignores cancellation.
 
-## Test: Code tab defaults to ignored=exclude, projects all 11 FDU views, cross-filters, navigates, and retains state across suspend/resume
+## Test: Code summary keeps measured counts, ignored scope and retained state consistent
 
 ```console
 $ node tests/dom/code-analysis-view-session.js
 {
   "default_ignored": "exclude",
-  "sections": [
-    "code",
-    "documents",
-    "tree",
-    "classification",
-    "files",
-    "ages"
-  ],
-  "kpis_exclude": [
-    {
-      "id": "sloc",
-      "value": "134",
-      "detail": "13 comments · 21 blank · 2 languages"
+  "excluded": {
+    "summary": "134 code lines13 comment lines21 blank lines",
+    "coverage": "6 of 6 source files measured",
+    "notes": [],
+    "language_rows": [
+      {
+        "language": "python",
+        "label": "python",
+        "cells": [
+          "124",
+          "12",
+          "20",
+          "92.5%"
+        ]
+      },
+      {
+        "language": "javascript",
+        "label": "javascript",
+        "cells": [
+          "10",
+          "1",
+          "1",
+          "7.5%"
+        ]
+      }
+    ],
+    "folders": [
+      {
+        "name": "src/",
+        "code": "134",
+        "share": "100.0%"
+      }
+    ]
+  },
+  "included": {
+    "summary": "145 code lines13 comment lines21 blank lines",
+    "coverage": "7 of 7 source files measured",
+    "notes": [],
+    "language_rows": [
+      {
+        "language": "python",
+        "label": "python",
+        "cells": [
+          "135",
+          "12",
+          "20",
+          "93.1%"
+        ]
+      },
+      {
+        "language": "javascript",
+        "label": "javascript",
+        "cells": [
+          "10",
+          "1",
+          "1",
+          "6.9%"
+        ]
+      }
+    ],
+    "folders": [
+      {
+        "name": "src/",
+        "code": "134",
+        "share": "92.4%"
+      },
+      {
+        "name": "Other paths",
+        "code": "11",
+        "share": "7.6%"
+      }
+    ]
+  },
+  "partial": {
+    "summary": "4 code lines6 comment lines1 blank lines",
+    "coverage": "2 of 3 source files measured · 1 unsupported · 1 missing records",
+    "notes": [
+      "Partial report: totals cover only the files FDU could inspect.",
+      "1 scan error may have left out some paths."
+    ],
+    "language_rows": [
+      {
+        "language": "python",
+        "label": "python",
+        "cells": [
+          "4",
+          "0",
+          "0",
+          "100.0%"
+        ]
+      },
+      {
+        "language": "shell",
+        "label": "shell",
+        "cells": [
+          "0",
+          "6",
+          "1",
+          "0.0%"
+        ]
+      },
+      {
+        "language": "css",
+        "label": "cssUnmeasured",
+        "cells": [
+          "—",
+          "—",
+          "—",
+          "—"
+        ]
+      }
+    ],
+    "folders": []
+  },
+  "edge_cases": {
+    "mixed": {
+      "sourceFiles": 3,
+      "analyzedFiles": 2,
+      "missingRecords": 1,
+      "unsupportedFiles": 1,
+      "codeLines": 4,
+      "commentLines": 6,
+      "blankLines": 1,
+      "complete": false,
+      "coverageText": "2 of 3 source files measured · 1 unsupported · 1 missing records",
+      "notes": [
+        "Partial report: totals cover only the files FDU could inspect.",
+        "1 scan error may have left out some paths."
+      ]
     },
-    {
-      "id": "files",
-      "value": "7 files",
-      "detail": "6.2 KB · 1 dir · gitignored excluded"
-    },
-    {
-      "id": "docs",
-      "value": "125 words",
-      "detail": "0.5 pages · 1 doc file"
-    },
-    {
-      "id": "graph",
-      "value": "7 symbols",
-      "detail": "4 internal deps · 1 cycle"
-    }
-  ],
-  "kpis_include": [
-    {
-      "id": "sloc",
-      "value": "145"
-    },
-    {
-      "id": "files",
-      "value": "8 files"
-    },
-    {
-      "id": "docs",
-      "value": "125 words"
-    },
-    {
-      "id": "graph",
-      "value": "7 symbols"
-    }
-  ],
-  "extensions": [
-    ".py",
-    ".md",
-    ".js"
-  ],
-  "filter_chip": [
-    "Language: javascript"
-  ],
-  "filtered_files_count": 0,
-  "opened_targets": [
-    {
-      "path": "src/core.py"
-    }
-  ],
-  "error_notices": [
-    "fdu is not on PATH; the Code Analysis tab is disabled."
-  ]
+    "unknown_code_lines": null,
+    "empty_code_lines": 0,
+    "unsupported_code_lines": null,
+    "folder_remainder": [
+      {
+        "name": "src/",
+        "path": "src",
+        "codeLines": 40,
+        "share": 0.4,
+        "isOther": false
+      },
+      {
+        "name": "lib/",
+        "path": "lib",
+        "codeLines": 25,
+        "share": 0.25,
+        "isOther": false
+      },
+      {
+        "name": "Other paths",
+        "path": "",
+        "codeLines": 35,
+        "share": 0.35,
+        "isOther": true
+      }
+    ]
+  },
+  "error": "fdu report unavailableInstall compatible fdu. Run: brew install fduRetry",
+  "lifecycle": {
+    "report_only": true,
+    "clears_pending_and_failed_scope": true,
+    "retry_recovers": true,
+    "late_success_ignored": true,
+    "late_success_preserves_newer_error": true,
+    "late_status_ignored": true,
+    "control_focus_retained": true,
+    "suspended_refreshes_coalesced": true,
+    "disposed_reply_ignored": true
+  }
 }
 ? 0
 ```
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

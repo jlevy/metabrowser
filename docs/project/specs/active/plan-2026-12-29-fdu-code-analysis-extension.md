@@ -4,14 +4,15 @@
 
 **Author:** Drafted with LLM assistance for the maintainer’s review
 
-**Status:** Draft (epic `mb-szim`; MVP scope settled: default `ignored=exclude`,
-**Code** tab only for MVP, automated plugin self-disable when `fdu` is absent, shared
-CLI-tool and `metab doctor` infrastructure, and thin native macOS Settings and Check
-Setup UI)
+**Status:** In progress (epic `mb-szim`; initial release scope settled: a report-only
+**Code** tab, automated plugin self-disable when `fdu` is absent, shared CLI-tool and
+`metab doctor` infrastructure, and thin native macOS Settings and Check Setup UI). The
+2026-12-30 scope update below supersedes the original expanded browser tables and
+three-visualization design; those remain follow-up work.
 
 ## Overview
 
-Add a built-in, zero-dependency **Code Analysis** plugin (`code_analysis`) powered by an
+Add a built-in, zero-dependency **Code Analysis** plugin (`code-analysis`) powered by an
 external installation of the `fdu` CLI (`>= 0.8.0`), alongside general improvements to
 Metabrowser’s plugin framework, shared CLI-tool diagnostics, and thin native macOS UI.
 
@@ -20,17 +21,11 @@ The plugin governs itself through a new declarative plugin availability seam
 
 - **When `fdu >= 0.8.0` is available:** The plugin enables itself automatically.
   Local folders (Git or non-Git) gain a **Code** folder view tab (`id = "code"`,
-  `key = "e"`) exposing:
-  1. Every structured output `fdu` provides on the command line: source lines of code
-     (SLOC), comment lines, and blank lines by language; document words and derived
-     pages; directory tree with `type_mix`; language, family, type, and extension
-     breakdowns; largest and recent files; age bands; ignored versus non-ignored shares;
-     and coverage and error accounting—defaulting to `ignored=exclude` with explicit
-     switches to `include` and `only`.
-  2. Three interactive Canvas2D visualizations adapted from `vizz`: **Complexity and
-     Coupling Terrain**, **Bow-Tie Core-Periphery Dependency Well**, and **Codebase
-     Karyotype and Symbol Micro-Locus Browser** (with click-to-line navigation straight
-     into Metabrowser’s Source view).
+  `key = "e"`) showing measured code, comment, and blank lines with coverage, one
+  language table, bars showing measured code by folder, and a Diagnostics disclosure.
+  A single **Show ignored** checkbox is off by default.
+  The browser reads one report without file-level detail or graph extraction; the full
+  report, graph, and status APIs remain available through `metab api`.
 - **When `fdu` is absent or below `0.8.0`:** The plugin disables itself cleanly at
   discovery time. No routes, views, kinds, or static assets are mounted on the server, no
   **Code** tab appears, no discovery error is raised, and `metab doctor` exits `0`. Both
@@ -45,12 +40,14 @@ no Python wheel dependency on `fdu`.
 
 ## Decisions
 
-Settled with the maintainer on 2026-12-29 and 2026-12-30:
+Settled with the maintainer on 2026-12-29 and 2026-12-30, including the report-only
+release scope agreed during review:
 
 1. **Default to `ignored=exclude`.** The **Code** tab excludes gitignored entries by
-   default so SLOC totals, breakdowns, and dependency graphs reflect authored code
-   without `.venv`, `node_modules`, or build output noise.
-   The control bar offers explicit switches to `include` and `only`.
+   default. Checked-in dependencies and generated files can still contribute lines.
+   The browser offers **Show ignored** to include them and uses apparent bytes and
+   modified time, matching the other folder views.
+   The API retains all ignore, size, and time choices.
 2. **Defer the Folder Overview mini-section past MVP.** Ship a focused **Code** tab
    first without adding a panel to Folder Overview.
    Overview integration (and the cross-plugin `mb.folderOverview` SDK work it needs)
@@ -70,6 +67,11 @@ Settled with the maintainer on 2026-12-29 and 2026-12-30:
    (`CheckSetupPane.swift`) surface enabled/disabled plugins, reasons, and copyable
    install/upgrade remedies through thin data-driven SwiftUI wrappers with zero
    `fdu`-specific UI logic.
+6. **Ship a stable report before visualizations.** Keep the browser focused on exact
+   line counts, coverage, languages, and immediate folders.
+   Expanded breakdown tables, file rankings, cross-filtering, and `vizz`-inspired
+   visualizations wait for a concrete question the summary cannot answer.
+   They add no browser assets, requests, or UI sessions to this release.
 
 ## Goals
 
@@ -79,14 +81,11 @@ Settled with the maintainer on 2026-12-29 and 2026-12-30:
 - Unify optional CLI dependency probing, `install_method` detection, `Remedy`
   generation, and `metab doctor` reporting across `gh`, `git`, and `fdu` (and any future
   plugin tool), with Finder-launch `PATH` discovery in macOS `ToolPaths`.
-- Expose the complete `fdu` (`>= 0.8.0`) CLI analytical surface (`fdu.report/14` metrics
-  and `fdu.graph/1` code-structure graphs) in a dedicated **Code** tab on any served
-  folder and subfolder without adding third-party Python dependencies to
-  `pyproject.toml`.
-- Deliver three interactive `vizz`-inspired visualizations built on Metabrowser’s KPress
-  and OKLCH design tokens, `MetabrowserSurfaceStore` `suspend()`/`resume()`/`dispose()`
-  retention lifecycle, calm tooltip discipline, and direct navigation into files and
-  `#Lstart-Lend` Source line ranges.
+- Expose `fdu.report/14` metrics and `fdu.graph/1` code-structure graphs through the API
+  and CLI without adding third-party Python dependencies to `pyproject.toml`.
+- Provide a lazy **Code** tab on local folders and subfolders with measured source lines
+  and coverage, one language table, code by folder, and diagnostics, integrated with the
+  shell’s refresh and surface retention lifecycle.
 - Resolve the general folder-tab SDK and runtime shortcomings needed for CLI-backed
   folder tabs: shared OKLCH distribution color lookup, chain-preserving folder view
   placement, generic folder-tab fragment routing, and bounded subprocess helpers in
@@ -97,6 +96,10 @@ Settled with the maintainer on 2026-12-29 and 2026-12-30:
 
 ## Non-Goals
 
+- **Advanced browser analysis (follow-up):** Canvas visualizations, graph requests, file
+  rankings, age tables, extra classification tables, and cross-filtering are outside the
+  initial release. The original Terrain, Bow-Tie, and Karyotype designs are recorded
+  under [Post-MVP Follow-Ups](#post-mvp-follow-ups).
 - **Folder Overview mini-section (post-MVP follow-up):** Adding a summary panel to
   Folder Overview and promoting `mb.folderOverview` to a cross-plugin SDK seam wait
   until after the **Code** tab MVP ships and proves its layout and latency.
@@ -113,8 +116,8 @@ Settled with the maintainer on 2026-12-29 and 2026-12-30:
 - Reimplementing Git history streamgraphs (owned by Pulse and Activity), directory
   treemaps (owned by Folder Treemap), or an embedded modal file reader (Metabrowser’s
   preview pane is the reader).
-- Porting the full 19-plate `vizz` or Mathlib4 visualization suite into core
-  Metabrowser; specialized atlases remain external plugins targeting the hardened SDK.
+- Porting the full `vizz` or Mathlib4 visualization suite into core Metabrowser;
+  specialized atlases remain external plugins targeting the hardened SDK.
 - Writing temporary copies of repository source files to disk during graph extraction.
 
 ## Background
@@ -163,19 +166,19 @@ directory tree:
 
 Ship `src/metabrowser/builtin_plugins/code_analysis/` with
 `python_requires = ["starlette"]` and zero new Python dependencies in `pyproject.toml`.
-Implementation proceeds in two formal PR stacks (one per phase):
+Implementation has two phases:
 
 1. **Phase 1 (Plugin availability framework, shared tool/doctor seams, macOS thin UI,
-   and FDU backend — 3 PRs):** Build the general automated plugin availability seam,
-   shared external-CLI and subprocess helpers, folder-tab SDK fixes, and thin native
-   macOS Plugins/Check Setup wiring; wire `fdu` discovery and self-disable end to end;
-   and implement the `fdu.report/14` and streaming `fdu.graph/1` backend with full CLI
-   and app-contract parity goldens.
-2. **Phase 2 (Code tab, complete FDU tables, and visualizations — 3 PRs):** Build the
-   lazy-loaded **Code** tab integrating cleanly with `MetabrowserSurfaceStore`
-   (`suspend()`/`resume()`/`dispose()`), all 11 structured `fdu` views, three memoized
-   Canvas2D visualizations emulating selected `vizz` plates, Chrome paint verification,
-   and documentation.
+   and FDU backend):** Build the general automated plugin availability seam, shared
+   external-CLI and subprocess helpers, folder-tab SDK fixes, and thin native macOS
+   Plugins/Check Setup wiring; wire `fdu` discovery and self-disable end to end; and
+   implement the `fdu.report/14` and streaming `fdu.graph/1` backend with full CLI and
+   app-contract parity goldens.
+2. **Phase 2 (Report-only Code tab):** Build the lazy-loaded **Code** tab integrating
+   with `MetabrowserSurfaceStore` (`suspend()`/`resume()`/`dispose()`), exact report
+   totals and coverage, a language table, code by folder, Chrome verification, and
+   documentation. The original expanded tables and visualization stages are superseded by
+   this release scope and remain follow-ups.
 
 ### Automated Plugin Availability Framework
 
@@ -304,7 +307,7 @@ contract addition (following
 
 ### Folder-Tab SDK Seams
 
-Three general browser/server fixes keep `code_analysis` strictly inside public SDK
+Three general browser/server fixes keep `code-analysis` strictly inside public SDK
 boundaries:
 
 1. **Shared OKLCH distribution color lookup (`static/plugin-sdk-views.js`,
@@ -316,7 +319,7 @@ boundaries:
 2. **Chain-preserving folder view placement (`server.py`):** Update
    `_place_folder_views()` to resolve `before` constraints topologically so contiguous
    chains (`pulse` → `activity` → `contributors` → `treemap`) stay intact when a plugin
-   sorting alphabetically before `folder` (`code_analysis`) also declares
+   sorting alphabetically before `folder` (`code-analysis`) also declares
    `before = "treemap"`.
 3. **Generic folder-tab fragment routing (`static/plugin-sdk-views.js`):** Extend
    `preferredView(target)` so `#<viewId>` (and `#<viewId>?...`) selects any offered
@@ -341,16 +344,12 @@ src/metabrowser/
     ├── offer.py                         # offers_code_analysis(Path) -> bool (working-tree guard)
     ├── fdu_runner.py                    # fdu.report/14 and fdu.graph/1 invocation + 0.8.1 subtree batching
     ├── graph_model.py                   # streaming JSONL ingestion, edge resolver, Tarjan SCC, blast radius
-    ├── cache.py                         # plugin_cache_directory("code_analysis")/fdu + bounded LRU
+    ├── cache.py                         # plugin_cache_directory("code-analysis")/fdu + bounded LRU
     ├── routes.py                        # Starlette data hooks (status, report, graph) + int64 normalization
     ├── index.js                         # lightweight entry: registers "code" view with lazy dynamic import
-    ├── code-analysis-model.js           # pure state, sort, filter, table, and KPI model (browserless)
-    ├── code-analysis-view.js            # tab shell, controls, FDU tables, suspend/resume/dispose lifecycle
-    ├── plate-host.js                    # 2-stage Canvas2D host, DPR, ResizeObserver, suspend/resume, tooltips
-    ├── terrain-layout.js                # Complexity and Coupling Terrain layout, contours, hit-test
-    ├── bowtie-layout.js                 # Bow-Tie Core-Periphery layout, SCC ring, BFS trace, hit-test
-    ├── karyotype-layout.js              # Karyotype chromosome tracks and L1->Ln micro-locus strip, hit-test
-    └── styles.css                       # OKLCH token-based layout and component styles
+    ├── code-analysis-model.js           # measured report totals, language rows, folder bars, coverage
+    ├── code-analysis-view.js            # report shell, Show ignored, diagnostics, refresh and retention
+    └── code-analysis.css                # token-based layout and component styles
 ```
 
 ### FDU CLI Contract and Graph Extraction Strategy
@@ -386,10 +385,8 @@ src/metabrowser/
   Defaulting `--ignored=exclude` matches Decision 1. Including `tree` satisfies `fdu`’s
   requirement that `--type-mix` pairs with a directory-row view while returning
   recursive directory metrics and type mix in one scan.
-  For visualization scatter and karyotype points, request a bounded
-  `--view=files --kind=file --analyze=metrics --sort=code_lines --limit=<MAX_VIZ_FILES>`
-  slice (with `MAX_VIZ_FILES` calibrated by measurement per
-  [Rendering Large Content](../../../arch-large-content-rendering.md)).
+  The API also supports a bounded file slice through `include_files`; the browser passes
+  `include_files=0` and does not request it.
 
 - **64-bit integer safety:** `fdu`’s nanosecond timestamps (`*_ns`) and 64-bit
   fingerprints exceed `Number.MAX_SAFE_INTEGER` and lose precision in JavaScript
@@ -427,16 +424,16 @@ src/metabrowser/
 
 ### API Changes
 
-Three `[[data_hook]]` routes mounted under `/api/plugin/code_analysis/` whenever the
+Three `[[data_hook]]` routes mounted under `/api/plugin/code-analysis/` whenever the
 plugin is enabled (automatically reachable via `metab api` and registered in
 [Views, Models, and Routes](../../architecture/arch-views-models-routes.md) and the
 [Parity Registry](../../architecture/arch-parity-registry.md)):
 
 | Route | Method | Query Parameters | Response Summary |
 | --- | --- | --- | --- |
-| `/api/plugin/code_analysis/status` | `GET` | `fresh=0\|1` | Availability state (`ok`, `fdu_missing`, `fdu_too_old`, `fdu_failed`), `fdu_version`, `fdu_minimum`, `graph_supported`, `graph_ignored_flag_supported`, and structured `remedy`. |
-| `/api/plugin/code_analysis/report` | `GET` | `path`, `ignored=exclude\|include\|only` (default `exclude`), `size=allocated\|apparent`, `time=changed\|modified`, `depth`, `limit`, `type_mix`, `words_per_page`, `include_files=0\|1` | Normalized `fdu.report/14` projection covering all 11 views (`summary`, `tree` with `type_mix`, `code`, `documents`, `languages`, `families`, `types`, `extensions`, `ages`, `largest`, `recent`), optional bounded `files` slice for visualizations, plus `status`, `coverage`, `ignore_rules`, and `provenance`. |
-| `/api/plugin/code_analysis/graph` | `GET` | `path`, `ignored=exclude\|include\|only` (default `exclude`), `lang`, `max_files`, `max_symbols_per_file` | Aggregated `fdu.graph/1` model: bounded `files[]` (SLOC, degrees, blast radius, `scc_id`, region, bounded `symbols[]` with `line_span`, `barcode[]`), internal `edges[]`, top `external_deps[]`, `cycles[]`, `subdirectories[]`, `coverage`, and `complete`. |
+| `/api/plugin/code-analysis/status` | `GET` | `fresh=0\|1` | Availability state (`ok`, `fdu_missing`, `fdu_too_old`, `fdu_failed`), `fdu_version`, `fdu_minimum`, `graph_supported`, `graph_ignored_flag_supported`, and structured `remedy`. |
+| `/api/plugin/code-analysis/report` | `GET` | `path`, `ignored=exclude\|include\|only` (default `exclude`), `size=allocated\|apparent`, `time=changed\|modified`, `depth`, `limit`, `type_mix`, `words_per_page`, `include_files=0\|1` | Normalized `fdu.report/14` projection covering all 11 views (`summary`, `tree` with `type_mix`, `code`, `documents`, `languages`, `families`, `types`, `extensions`, `ages`, `largest`, `recent`), optional bounded `files` slice, plus `status`, `coverage`, `ignore_rules`, and `provenance`. |
+| `/api/plugin/code-analysis/graph` | `GET` | `path`, `ignored=exclude\|include\|only` (default `exclude`), `lang`, `max_files`, `max_symbols_per_file` | Aggregated `fdu.graph/1` model: bounded `files[]` (SLOC, degrees, blast radius, `scc_id`, region, bounded `symbols[]` with `line_span`, `barcode[]`), internal `edges[]`, top `external_deps[]`, `cycles[]`, `subdirectories[]`, `coverage`, and `complete`. |
 
 Refusals return typed `{error, code, remedy?}` JSON bodies (`400` invalid parameters,
 `404` missing directory, `409` non-filesystem Git pin, `503` `fdu_unavailable`,
@@ -450,52 +447,31 @@ Refusals return typed `{error, code, remedy?}` JSON bodies (`400` invalid parame
   (verified free across `RESERVED_SHELL_KEYS` in `src/metabrowser/keymap.py` and all
   existing folder views), `before = "treemap"`,
   `offer = "metabrowser.builtin_plugins.code_analysis.offer:offers_code_analysis"`.
-- Asset tier and surface retention: on-demand dynamic `import()` from `index.js` (zero
-  eager startup bytes per
-  [Browser Shell](../../architecture/arch-browser-shell.md#asset-loading-tiers)), and
-  full `MetabrowserSurfaceStore` `suspend()` / `resume()` / `dispose()` support
-  (matching `builtin_plugins/folder/treemap.js`) so tab switching retains DOM state
-  while pausing observers and releasing Canvas2D backing stores on detach.
-- **Control Bar:** Ignored population (`Exclude` default | `Include` | `Only`), size
-  basis (`Allocated` | `Apparent`), time clock (`Changed` | `Modified`), provenance
-  indicator, and debounced automatic updates through `mb.onInventoryChange`.
-- **Band 1 — KPI Summary Ribbon:** SLOC, comment/blank/physical lines, prose words and
-  derived pages, size and ignored share, and graph symbol, internal dependency, and
-  cycle totals.
-- **Band 2 — Selected `vizz`-Emulated Visualization Stage:** A single active Canvas2D
-  stage with a segmented switcher (keeping at most one Canvas2D backing store resident
-  and disposing cleanly on unmount or detach):
-  1. **Complexity and Coupling Terrain** (emulating `vizz` `scatter_terrain`): Log-log
-     scatter of file SLOC versus structural coupling (`in_degree + out_degree`, falling
-     back to comment ratio or file age on non-graph folders), overlaid with subtle
-     iso-density contours and median quadrant labels.
-     Category glyphs use `mb.fileTypes.distributionColor` with identity-preserving hover
-     highlight, a calm anchored tooltip, cross-filtering with Band 3 tables, and
-     click-to-open via `mb.navigation.open({ path })`.
-  2. **Bow-Tie Core-Periphery Dependency Well** (emulating `vizz` `bowtie_loom`):
-     Four-region topological layout separating Entry Consumers (`out > 0, in = 0`), Core
-     Nucleus and Tarjan SCC Cycle Ring (flagged with semantic warning/error OKLCH
-     tokens), Bedrock Foundations (`in > 0, out = 0`), and a Detached Halo for zero-edge
-     files. Two-stage memoized Canvas2D painting caches the base graph offscreen so
-     hovering any file traces its upstream blast radius and downstream dependencies
-     immediately; click opens the file.
-     On zero-edge folders, displays a concise factual note naming the five
-     graph-supported languages.
-  3. **Codebase Karyotype and Symbol Micro-Locus Browser** (emulating `vizz`
-     `karyotype_genome`): Horizontal subdirectory chromosome tracks packing file loci
-     proportional to square-root SLOC, topped with coupling spark ridges and painted
-     with symbol-DNA barcodes.
-     Hovering or pinning a file populates a magnified `L1 → Ln` micro-locus strip below
-     the tracks; **clicking any symbol block opens that file directly at `#Lstart-Lend`
-     in Metabrowser’s Source view**. On non-graph folders, tracks still render file SLOC
-     loci in OKLCH file-type colors without symbol barcodes.
-- **Band 3 — Structured FDU Breakdown Tables:** Sortable DOM tables with tabular
-  numerals and click-to-filter/open covering every `fdu` CLI view: `Code by Language`
-  (`code`), `Documents` (`documents`), `Directory Tree and Type-Mix` (`tree` and
-  `type_mix`), `Classification` switcher (`languages` | `families` | `types` |
-  `extensions`), `Largest and Recent Files` (`largest` | `recent`), `Age Distribution`
-  (`ages`), and a collapsible `Coverage and Diagnostics` disclosure (`status`,
-  `ignore_rules`, and per-analyzer coverage).
+- Asset tier and surface retention: a small eager registration stub in `index.js` loads
+  the view, model, and styles on demand per
+  [Browser Shell](../../architecture/arch-browser-shell.md#asset-loading-tiers).
+  `MetabrowserSurfaceStore` `suspend()` / `resume()` / `dispose()` support retains DOM
+  state across tab switching and releases resources on disposal.
+- **Report request:** Fetch `/report` only when the view is opened, with
+  `include_files=0`, apparent size, and modified time.
+  No graph or separate status request is needed to render the view.
+- **Controls and refresh:** A single **Show ignored** checkbox is off by default.
+  Changing it clears the previous result until the matching report arrives.
+  The checkbox retains keyboard focus across updates.
+  Shell **Refresh** fetches a fresh report; failures show an inline **Retry** action.
+  Late responses cannot replace a newer scope’s result.
+- **Measured line summary:** Show code, comment, and blank line totals from the report
+  with analyzer coverage.
+  Preserve measured zero and distinguish unmeasured content; do not substitute physical
+  lines, bytes, or file counts for source lines.
+- **Language table:** Show measured line counts and coverage by language in one static
+  table, with no cross-filtering or inferred per-file averages.
+- **Code by folder:** Compare immediate subdirectories by measured source lines.
+  Each bar includes that folder’s descendants.
+  Subtract the displayed folders from the report total to account for root files and
+  omitted paths exactly once.
+- **Diagnostics:** A disclosure shows the FDU version, report status, coverage, and
+  provenance needed to interpret partial or unsupported analysis.
 
 ### Security, Bounds, and Caching
 
@@ -507,18 +483,20 @@ Refusals return typed `{error, code, remedy?}` JSON bodies (`400` invalid parame
   documented beside their constants in `fdu_runner.py` with measured workloads.
   Client disconnects cancel and reap the process group.
 - **Private cache:** `fdu` sidecars live in
-  `plugin_cache_directory("code_analysis") / "fdu"` (`0700`), falling back to
+  `plugin_cache_directory("code-analysis") / "fdu"` (`0700`), falling back to
   `--cache=off` if private cache creation fails.
   Server-side LRU caches of normalized projections use single-flight deduplication and
   invalidate on inventory changes or `fresh=1`.
-- **Design and lint discipline:** Pure `oklch()` CSS tokens in `styles.css`
+- **Design and lint discipline:** Shared design tokens in `code-analysis.css`
   (`tests/test_design_vocabulary.py`), strict `tsconfig.json` coverage for every new JS
   module, and `make verify` compliance.
 
 ## Implementation Plan
 
-Work is organized into **two formal GitHub stacks** (`gh stack`), one per phase, with
-implementation beads under epic `mb-szim`:
+Implementation beads live under epic `mb-szim`. The original two-phase implementation
+included expanded tables and canvas prototypes.
+The report-only release scope supersedes those browser stages; the backend work remains
+in scope.
 
 ### Phase 1: Plugin Availability Framework, Shared Tool Diagnostics, macOS Thin UI, and FDU Backend
 
@@ -564,26 +542,22 @@ implementation beads under epic `mb-szim`:
     [Keyboard Shortcuts](../../../reference-keyboard-shortcuts.md), and add `--api` and
     `--show` golden transcripts.
 
-### Phase 2: Code Tab, Complete FDU Tables, and `vizz` Visualizations
+### Phase 2: Report-Only Code Tab
 
-- [x] **Stage 2.1 — Code Tab Shell and Complete FDU Breakdown Tables** (`mb-nonl`):
-  Implement lazy-loaded `code-analysis-model.js`, `code-analysis-view.js` (with
-  `MetabrowserSurfaceStore` `suspend()`/`resume()`/`dispose()`), and OKLCH `styles.css`
-  covering controls (defaulting to `ignored=exclude`), live `onInventoryChange` refresh,
-  KPI ribbon, all 11 FDU breakdown views, click-to-open navigation, and browserless DOM
-  golden.
-- [x] **Stage 2.2 — Canvas2D Plate Host, Complexity Terrain, and Bow-Tie Dependency
-  Well** (`mb-ikep`): Implement `plate-host.js` (2-stage memoized Canvas2D, DPR,
-  `ResizeObserver`, `suspend()`/`resume()`/`dispose()`, reduced motion, calm tooltips),
-  `terrain-layout.js`, and `bowtie-layout.js` with cross-filtering, blast-radius
-  tracing, SCC cycle callouts, empty-state degradation, and browserless layout/hit-test
-  goldens.
-- [x] **Stage 2.3 — Codebase Karyotype and Symbol Micro-Locus Browser, Chrome
-  Verification, and Docs** (`mb-fx18`, `mb-8iwy`): Implement `karyotype-layout.js` with
-  click-to-`#Lstart-Lend` Source navigation (`mb-fx18`), focused paint-exempt Chrome
-  verification (light/dark OKLCH parity, DPR canvases, surface retention switch, lazy
-  loading, disposal), user guide documentation, CLI and macOS changelog fragments, and
-  full `make verify` (`mb-8iwy`).
+- [x] **Stage 2.1 — Code Tab Shell and Report Summary** (`mb-nonl`): Implement
+  lazy-loaded `code-analysis-model.js`, `code-analysis-view.js` (with
+  `MetabrowserSurfaceStore` `suspend()`/`resume()`/`dispose()`), and `code-analysis.css`
+  for the single ignore checkbox, exact measured totals and coverage, language table,
+  immediate-folder bars, Diagnostics, shell refresh, inline Retry, and browserless DOM
+  golden. This supersedes the original all-breakdown-tables scope.
+- [ ] **Visualization stages — deferred:** The original Terrain and Bow-Tie stage
+  (`mb-ikep`) and Karyotype and Micro-Locus stage (`mb-fx18`) do not ship in this
+  release. Their canvas modules, tests, and visualization UI session are omitted.
+  Revisit the questions in [Post-MVP Follow-Ups](#post-mvp-follow-ups) before choosing
+  an implementation.
+- [ ] **Release verification and docs** (`mb-8iwy`): Verify the report-only view in
+  Chrome, update user guides and release fragments to the shipping scope, and pass
+  `make verify`.
 
 ## Testing Strategy
 
@@ -601,16 +575,14 @@ implementation beads under epic `mb-szim`:
 - **Optional live `fdu` integration tests:** Marked pytest cases automatically exercise
   real `fdu` whenever `fdu >= 0.8.0` is on `PATH`, guarding against upstream schema
   drift in `fdu.report/14` and `fdu.graph/1`.
-- **Browserless interaction and layout goldens:** Run production
-  `code-analysis-model.js`, `terrain-layout.js`, `bowtie-layout.js`, and
-  `karyotype-layout.js` in Node, asserting default `ignored=exclude`,
-  `suspend()`/`resume()`/`dispose()` lifecycle, table sorting and filtering, bounded
-  coordinates, hit-testing, blast-radius traversal, and `#Lstart-Lend` navigation
-  targets.
-- **Focused Chrome paint verification:** Verify light and dark OKLCH rendering, DPR
-  canvas sizing, calm tooltip docking, lazy module loading, surface retention switches,
-  and clean resource disposal (documented as a narrow paint-only exemption in the Parity
-  Registry).
+- **Browserless report-view golden and invariants:** Run the production model and view
+  in Node. Cover exact measured zeros and unsupported analysis, language coverage, folder
+  remainder accounting, one lazy report request, failed scope changes, Retry, late
+  responses, shell refresh, focus retention, and `suspend()`/`resume()`/`dispose()`
+  lifecycle. Keep graph API goldens separate from the browser session.
+- **Focused Chrome verification:** Verify the report layout in light and dark themes,
+  folder bars, keyboard focus, lazy loading, surface retention, and resource disposal.
+  Only paint and platform behavior receive the narrow exemption in the Parity Registry.
 - **Repository gates:** `make verify` (including `devtools/check_parity.py`,
   `devtools/check_app_contract.py`, `devtools/check_plugin_deps.py`,
   `tests/test_keymap.py`, `tests/test_views_models_routes.py`,
@@ -636,15 +608,23 @@ implementation beads under epic `mb-szim`:
 
 ## Post-MVP Follow-Ups
 
+- **Visualizations and expanded analysis:** The original design proposed Complexity and
+  Coupling Terrain, Bow-Tie Core-Periphery Dependency Well, and Codebase Karyotype with
+  Symbol Micro-Locus navigation.
+  They are unshipped prototypes, not dependencies of the report view.
+  Start future `vizz` work with a question the summary cannot answer, such as which
+  folders depend on each other; a subsystem coupling matrix is one candidate.
+  Establish coverage and scope semantics before adding graph totals, rankings, or
+  cross-filtering.
+- **Additional report tables:** Document metrics, classification, file rankings, and age
+  distributions remain available through the report API and CLI. Add browser
+  presentations only for a concrete use case beyond the source-line summary.
 - **Folder Overview mini-section (`mb-1szj`, deferred):** Add a compact
   `code-analysis.summary` panel to Folder Overview once the **Code** tab MVP is
   validated, accompanied by hoisting `mb.folderOverview` into
   `static/plugin-sdk-views.js`, explicit built-in panel `order` constants, live
   `subscribe()`, subfolder-aware `headingAction` URLs, and
   `contributes = ["folder-overview"]`.
-- **Fourth visualization candidate (Subsystem Coupling Matrix):** Optional N×N directed
-  inter-directory coupling matrix (`coupling_matrix`) reusing the existing `/graph`
-  payload.
 
 ## References
 

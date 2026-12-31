@@ -22,9 +22,12 @@ Select the root folder.
 has one. Choose **Treemap** to compare folders by total file sizes or file count, or use
 **Filters > Modified within** to enter the Recent view and find what changed as an agent
 worked. When [`fdu`](guide-installation.md#code-analysis-setup-fdu) is installed on
-`PATH`, **Code** (`E`) adds source-line, document, and disk breakdowns alongside three
-interactive visualizations (**Terrain**, **Bow-Tie**, and **Karyotype**), excluding
-gitignored files by default and jumping straight to symbol line ranges in **Source**.
+`PATH`, **Code** (`E`) shows measured code, comment, and blank lines with analysis
+coverage. Compare languages in the table and use the bars to see where the code lives.
+**Other paths** includes files in the selected folder itself and subfolders outside the
+list. Gitignored files are excluded until you select **Show ignored**. Expand
+**Diagnostics** to inspect analysis details, and use **Refresh** to update the report
+after files change. If a report fails, select **Retry** in the view.
 
 Open a Markdown report and follow a link to its data or logs.
 Switch to **Source** to check the exact text.

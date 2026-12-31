@@ -1,15 +1,5 @@
-// Focused paint-exempt Chrome verification for the Code Analysis folder tab:
-//
-// 1. Plain folder Overview load fetches ZERO lazy Code tab assets (`code-analysis-view.js`,
-//    `code-analysis.css`, `viz-stage.js`, `plate-host.js`, `*-layout.js`).
-// 2. Opening the Code tab defaults to `Exclude ignored`, renders KPIs + 6 breakdown tables,
-//    and paints DPR-scaled Canvas2D Terrain, Bow-Tie, and Karyotype plates with real pixels.
-// 3. Switching `data-theme` between light and dark updates resolved OKLCH palette tokens and
-//    repaints the canvas with distinct theme background pixels.
-// 4. Switching tabs (Code -> Overview -> Code) suspends and releases GPU canvas backing
-//    stores (`0x0`) on leave and restores full DPR backing stores on return.
-// 5. Clicking a Micro-Locus symbol block in Karyotype navigates straight to `#Lstart-Lend`
-//    in Metabrowser's Source view.
+// Browser checks for the report-only Code summary: lazy loading, keyboard focus,
+// theme contrast, layout, ignored scope, and retained tab state.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -65,46 +55,73 @@ async function serve() {
   };
 }
 
-const PLATE_HOST_MODULE = `performance.getEntriesByType("resource").map((e) => e.name).find((n) => new URL(n).pathname.endsWith("/plate-host.js"))`;
-const CODE_TAB = `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="code"]')`;
-const OVERVIEW_TAB = `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="overview"]')`;
-const ACTIVE_VIEWPORT = `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"] .ca-plate-viewport')`;
+const ACTIVE = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
+const CODE_TAB = `document.querySelector('${ACTIVE} > .tab-bar > .tab-btn[data-tab="code"]')`;
+const OVERVIEW_TAB = `document.querySelector('${ACTIVE} > .tab-bar > .tab-btn[data-tab="overview"]')`;
+const SUMMARY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-summary-totals')`;
+const IGNORED = `document.querySelector('${ACTIVE} [data-active-view="true"] input[data-chip-check="ca-include-ignored"]')`;
+const DIAGNOSTICS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-diagnostics .section-disclosure-trigger')`;
 
-const sampleCanvas = `(async () => {
-  const modUrl = ${PLATE_HOST_MODULE};
-  const { inspectCodeAnalysisPlate } = await import(modUrl);
-  const vp = ${ACTIVE_VIEWPORT};
-  const snap = inspectCodeAnalysisPlate(vp);
-  const canvas = vp.querySelector("canvas.ca-plate-canvas");
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  const corner = [data[0], data[1], data[2]];
-  let nonCorner = 0;
-  for (let i = 0; i < data.length; i += 16) {
-    if (Math.abs(data[i] - corner[0]) > 4 || Math.abs(data[i + 1] - corner[1]) > 4 || Math.abs(data[i + 2] - corner[2]) > 4) {
-      nonCorner += 1;
-    }
-  }
+const inspectLayout = `(() => {
+  const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
+  const bounds = root.getBoundingClientRect();
+  const cells = [...root.querySelectorAll('.ca-language-table th, .ca-language-table td, .ca-folder-row')];
   return {
-    plateId: snap.plateId,
-    suspended: snap.suspended,
-    dpr: snap.dpr,
-    backingWidth: snap.backingWidth,
-    backingHeight: snap.backingHeight,
-    offscreenWidth: snap.offscreenWidth,
-    theme: snap.theme,
-    paletteBg: snap.palette?.bg ?? null,
-    corner,
-    nonCorner,
+    width: Math.round(bounds.width),
+    viewportWidth: innerWidth,
+    overflow: Math.max(0, root.scrollWidth - root.clientWidth),
+    clipped: cells.filter((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
+    }).length,
+    tables: root.querySelectorAll('table').length,
+    languageRows: [...root.querySelectorAll('.ca-language-table tbody tr')].map((row) => row.textContent.trim()),
+    folders: [...root.querySelectorAll('.ca-folder-row')].map((row) => row.textContent.trim()),
+    coverage: root.querySelector('.ca-coverage')?.textContent.trim(),
+    summary: root.querySelector('.ca-summary-totals')?.textContent.trim(),
+    visualizations: root.querySelectorAll('canvas, .ca-viz-slot, [data-chip-key]').length,
+    diagnosticsExpanded: root.querySelector('.ca-diagnostics .section-disclosure-trigger')?.getAttribute('aria-expanded'),
+    diagnosticsHidden: root.querySelector('.ca-diagnostics-body')?.hidden,
+    interactiveLanguageRows: root.querySelectorAll('.ca-language-table tbody tr[tabindex], .ca-language-table tbody button').length,
+    fontSize: getComputedStyle(root.querySelector('.ca-summary-totals')).fontSize,
+    bodyFontSize: getComputedStyle(root).fontSize,
+  };
+})()`;
+const inspectTheme = `(() => {
+  const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
+  const summary = root.querySelector('.ca-summary-totals');
+  const swatch = root.querySelector('[data-distribution-key="family:python"]');
+  const palette = window.metabrowser.fileTypes.distributionColor('family:python');
+  const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  const probe = document.createElement('span');
+  probe.style.backgroundColor = palette[theme];
+  document.body.append(probe);
+  const expectedSwatchColor = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return {
+    color: getComputedStyle(summary).color,
+    background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+    swatchColor: swatch ? getComputedStyle(swatch).backgroundColor : null,
+    expectedSwatchColor,
+    visible: summary.getBoundingClientRect().height > 0,
   };
 })()`;
 
 const server = await serve();
 let chrome;
 try {
-  chrome = await launchChrome(process.env.CHROME_BIN, {
-    profiles: process.env.CHROME_PROFILES,
+  chrome = await launchChrome(process.env.CHROME_BIN, { profiles: process.env.CHROME_PROFILES });
+  const requests = [];
+  chrome.on("Network.requestWillBeSent", ({ request }) => {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/plugin/code-analysis/")) {
+      requests.push({
+        route: url.pathname.split("/").at(-1),
+        params: Object.fromEntries(url.searchParams),
+      });
+    }
   });
+  await chrome.send("Network.enable");
   await chrome.send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
     height: 900,
@@ -113,201 +130,109 @@ try {
   });
   await chrome.send("Page.navigate", { url: `${base}/view/` });
   await chrome.waitFor(`${CODE_TAB} !== null`, 30000);
-
-  // 1. Plain Overview load must NOT fetch any lazy Code tab assets.
-  const eagerLoaded = await chrome.evaluate(`(() => {
-    const names = performance.getEntriesByType("resource").map((e) => e.name);
-    const forbidden = [
-      "code-analysis-view.js",
-      "code-analysis.css",
-      "viz-stage.js",
-      "plate-host.js",
-      "terrain-layout.js",
-      "bowtie-layout.js",
-      "karyotype-layout.js",
-    ];
-    return forbidden.filter((f) => names.some((n) => new URL(n).pathname.endsWith("/" + f)));
-  })()`);
-
-  // 2. Open Code tab and verify default ignored=exclude, KPIs, tables, and Terrain paint.
+  const codeAssets = [
+    "code-analysis-view.js",
+    "code-analysis-model.js",
+    "code-analysis.css",
+    "viz-stage.js",
+    "plate-host.js",
+    "terrain-layout.js",
+    "bowtie-layout.js",
+    "karyotype-layout.js",
+  ];
+  const eagerLoaded = await chrome.evaluate(`performance.getEntriesByType('resource')
+    .map((entry) => new URL(entry.name).pathname)
+    .filter((name) => name.startsWith('/plugin-static/code-analysis/') &&
+      ${JSON.stringify(codeAssets)}.some((asset) => name.endsWith('/' + asset)))`);
+  const requestsBeforeOpen = requests.length;
   await chrome.evaluate(`${CODE_TAB}.click()`);
+  await chrome.waitFor(`${SUMMARY} !== null && ${IGNORED} !== null`, 30000);
   await chrome.waitFor(
-    `${ACTIVE_VIEWPORT}?.querySelector("canvas.ca-plate-canvas")?.width > 0 && document.querySelectorAll(".ca-kpi-card").length === 4`,
-    30000,
-  );
-  // Wait one frame for rAF paint to settle.
-  await chrome.evaluate(
-    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
-  );
-
-  const tabMeta = await chrome.evaluate(`(() => {
-    const root = document.querySelector(".ca-root");
-    const rootWidth = root ? root.getBoundingClientRect().width : 0;
-    const showIgnored = document.querySelector('input[data-chip-check="ca-include-ignored"]');
-    const headingRows = [...document.querySelectorAll(".ca-section-head")].map((el) => ({
-      text: el.querySelector(".section-heading")?.textContent?.trim() ?? "",
-      width: Math.round(el.getBoundingClientRect().width),
-      borderBottomWidth: getComputedStyle(el).borderBottomWidth,
-    }));
-    const standaloneHeadings = [
-      ...document.querySelectorAll(".ca-section > .section-heading:not(.ca-diagnostics-heading)"),
-    ].map((el) => ({
-      text: el.textContent?.trim() ?? "",
-      width: Math.round(el.getBoundingClientRect().width),
-      borderBottomWidth: getComputedStyle(el).borderBottomWidth,
-    }));
-    const pythonSwatch = document.querySelector('[data-section="code"] tbody tr:first-child .ca-swatch');
-    const probe = document.createElement("span");
-    const officialPy = window.metabrowser.fileTypes.distributionColor("family:python");
-    probe.style.backgroundColor = officialPy.light;
-    document.body.append(probe);
-    const expectedPyLightBg = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    const totalRowInteractive = document
-      .querySelector('[data-section="code"] tbody tr.ca-total-row')
-      ?.classList.contains("data-grid-row-interactive");
-    const ageRowsInteractive = [
-      ...document.querySelectorAll('[data-section="ages"] tbody tr'),
-    ].some((tr) => tr.classList.contains("data-grid-row-interactive"));
-    const firstLangRowInteractive = document
-      .querySelector('[data-section="code"] tbody tr:first-child')
-      ?.classList.contains("data-grid-row-interactive");
-    return {
-      showIgnoredPresent: showIgnored !== null,
-      showIgnoredChecked: showIgnored?.checked === true,
-      droppedChoosersCount: document.querySelectorAll('[data-chip-key="ca-size"], [data-chip-key="ca-time"], [data-chip-key="ca-ignored"]').length,
-      kpis: document.querySelectorAll(".ca-kpi-card").length,
-      sections: [...document.querySelectorAll(".ca-tables-region > section[data-section]")].map((s) => s.dataset.section),
-      rootWidth: Math.round(rootWidth),
-      headingRows,
-      standaloneHeadings,
-      pythonDistributionKey: pythonSwatch?.getAttribute("data-distribution-key") ?? null,
-      pythonSwatchLightBg: pythonSwatch ? getComputedStyle(pythonSwatch).backgroundColor : null,
-      expectedPyLightBg,
-      totalRowInteractive: Boolean(totalRowInteractive),
-      ageRowsInteractive,
-      firstLangRowInteractive: Boolean(firstLangRowInteractive),
-    };
-  })()`);
-  const terrainLight = await chrome.evaluate(sampleCanvas);
-
-  // 3. Switch to Bow-Tie plate and sample pixels.
-  await chrome.evaluate(
-    `document.querySelector('[data-chip-key="ca-viz-mode"][data-chip-value="bowtie"]').click()`,
-  );
-  await chrome.waitFor(
-    `(async () => { const { inspectCodeAnalysisPlate } = await import(${PLATE_HOST_MODULE}); return inspectCodeAnalysisPlate(${ACTIVE_VIEWPORT})?.plateId === "bowtie"; })()`,
+    `Boolean(document.querySelector('link[href*="/plugin-static/code-analysis/"][href$="/code-analysis.css"]')?.sheet)`,
     10000,
   );
-  await chrome.evaluate(
-    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
-  );
-  const bowtieLight = await chrome.evaluate(sampleCanvas);
+  const initial = await chrome.evaluate(inspectLayout);
+  const initiallyChecked = await chrome.evaluate(`${IGNORED}.checked`);
 
-  // 4. Toggle dark theme and confirm OKLCH palette & canvas corner pixel change.
-  await chrome.evaluate(`document.documentElement.setAttribute("data-theme", "dark")`);
-  await chrome.evaluate(
-    `new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 150))`,
-  );
-  const bowtieDark = await chrome.evaluate(sampleCanvas);
-  await chrome.evaluate(`document.documentElement.setAttribute("data-theme", "light")`);
-  await chrome.evaluate(
-    `new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 150))`,
-  );
-
-  // 5. Switch to Overview -> Code tab surface suspends and releases GPU canvas backing stores.
-  await chrome.evaluate(`${OVERVIEW_TAB}.click()`);
-  await chrome.evaluate(`new Promise((r) => setTimeout(r, 200))`);
-  const suspendedState = await chrome.evaluate(`(async () => {
-    const { inspectCodeAnalysisPlate } = await import(${PLATE_HOST_MODULE});
-    const vp = document.querySelector('.ca-plate-viewport');
-    const snap = vp ? inspectCodeAnalysisPlate(vp) : null;
-    return snap ? { suspended: snap.suspended, backingWidth: snap.backingWidth, offscreenWidth: snap.offscreenWidth } : null;
-  })()`);
-
-  // Return to Code tab -> resumes cleanly with full DPR backing stores.
-  await chrome.evaluate(`${CODE_TAB}.click()`);
-  await chrome.waitFor(
-    `${ACTIVE_VIEWPORT}?.querySelector("canvas.ca-plate-canvas")?.width > 0`,
-    15000,
-  );
-  await chrome.evaluate(
-    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
-  );
-  const resumedState = await chrome.evaluate(sampleCanvas);
-
-  // 6. Switch to Karyotype and click first Micro-Locus symbol block -> navigates to #Lstart-Lend in Source view.
-  await chrome.evaluate(
-    `document.querySelector('[data-chip-key="ca-viz-mode"][data-chip-value="karyotype"]').click()`,
-  );
-  await chrome.waitFor(
-    `(async () => { const { inspectCodeAnalysisPlate } = await import(${PLATE_HOST_MODULE}); return inspectCodeAnalysisPlate(${ACTIVE_VIEWPORT})?.plateId === "karyotype"; })()`,
-    10000,
-  );
-  await chrome.evaluate(
-    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
-  );
-  const karyotypeLight = await chrome.evaluate(sampleCanvas);
-
-  const symTarget = await chrome.evaluate(`(async () => {
-    const { inspectCodeAnalysisPlate } = await import(${PLATE_HOST_MODULE});
-    const vp = ${ACTIVE_VIEWPORT};
-    const canvas = vp.querySelector("canvas.ca-plate-canvas");
-    const snap = inspectCodeAnalysisPlate(vp);
-    const block = snap.layout?.defaultBlocks?.[0];
-    if (!block) return null;
-    canvas.scrollIntoView({ block: "center" });
-    await new Promise((r) => requestAnimationFrame(r));
-    const rect = canvas.getBoundingClientRect();
-    return {
-      path: snap.layout.defaultFile.servedPath,
-      name: block.symbol.name,
-      startLine: block.symbol.startLine,
-      endLine: block.symbol.endLine,
-      x: rect.left + block.x + block.w * 0.5,
-      y: rect.top + block.y + block.h * 0.5,
-    };
-  })()`);
-
-  let navigated = null;
-  if (symTarget) {
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await chrome.send("Input.dispatchMouseEvent", {
+  // Space must keep checkbox focus through replacement of the report. Tab then
+  // reaches Diagnostics, the only remaining control after the scope checkbox.
+  await chrome.evaluate(`${IGNORED}.focus(); window.codeSummaryCheckbox = ${IGNORED}`);
+  async function key(key, code, virtualKey) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await chrome.send("Input.dispatchKeyEvent", {
         type,
-        x: symTarget.x,
-        y: symTarget.y,
-        button: "left",
-        clickCount: 1,
+        key,
+        code,
+        windowsVirtualKeyCode: virtualKey,
+        nativeVirtualKeyCode: virtualKey,
       });
     }
-    const ok = await chrome
-      .waitFor(
-        `decodeURIComponent(location.pathname).endsWith(${JSON.stringify(`/${symTarget.path}`)}) && /^#L\\d+/.test(location.hash)`,
-        15000,
-      )
-      .then(
-        () => true,
-        () => false,
-      );
-    navigated = await chrome.evaluate(`({
-      ok: ${JSON.stringify(ok)},
-      pathname: decodeURIComponent(location.pathname),
-      hash: location.hash,
-    })`);
   }
+  await key(" ", "Space", 32);
+  await chrome.waitFor(`${IGNORED}.checked && ${SUMMARY}?.textContent.includes('145')`, 30000);
+  const afterSpace = await chrome.evaluate(`({
+    sameControl: ${IGNORED} === window.codeSummaryCheckbox,
+    focused: document.activeElement === ${IGNORED},
+    checked: ${IGNORED}.checked,
+    summary: ${SUMMARY}.textContent.trim(),
+  })`);
+  await key("Tab", "Tab", 9);
+  const afterTab = await chrome.evaluate(`({
+    diagnosticsFocused: document.activeElement === ${DIAGNOSTICS},
+    tag: document.activeElement.tagName,
+  })`);
+  await key(" ", "Space", 32);
+  const diagnosticsOpened = await chrome.evaluate(
+    `${DIAGNOSTICS}.getAttribute('aria-expanded') === 'true'`,
+  );
 
+  await chrome.evaluate(`document.documentElement.setAttribute('data-theme', 'light')`);
+  const light = await chrome.evaluate(inspectTheme);
+  await chrome.evaluate(`document.documentElement.setAttribute('data-theme', 'dark')`);
+  const dark = await chrome.evaluate(inspectTheme);
+  const beforeRevisit = requests.length;
+  await chrome.evaluate(`${OVERVIEW_TAB}.click()`);
+  await chrome.waitFor(`${OVERVIEW_TAB}.classList.contains('active')`, 10000);
+  await chrome.evaluate(`${CODE_TAB}.click()`);
+  await chrome.waitFor(`${SUMMARY} !== null`, 10000);
+  const retained = await chrome.evaluate(`({ checked: ${IGNORED}.checked,
+    summary: ${SUMMARY}.textContent.trim(),
+    diagnosticsExpanded: ${DIAGNOSTICS}.getAttribute('aria-expanded'),
+  })`);
+  const requestsAfterRevisit = requests.length;
+
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 720,
+    height: 900,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  const narrow = await chrome.evaluate(inspectLayout);
+  const resources = await chrome.evaluate(
+    `performance.getEntriesByType('resource').map((entry) => new URL(entry.name).pathname)`,
+  );
+  const forbiddenLoaded = resources.filter(
+    (name) =>
+      name.startsWith("/plugin-static/code-analysis/") &&
+      codeAssets.slice(3).some((asset) => name.endsWith(`/${asset}`)),
+  );
   process.stdout.write(
     `${JSON.stringify({
       eagerLoaded,
-      tabMeta,
-      terrainLight,
-      bowtieLight,
-      bowtieDark,
-      suspendedState,
-      resumedState,
-      karyotypeLight,
-      symTarget,
-      navigated,
+      requestsBeforeOpen,
+      initial,
+      initiallyChecked,
+      afterSpace,
+      afterTab,
+      diagnosticsOpened,
+      light,
+      dark,
+      retained,
+      beforeRevisit,
+      requestsAfterRevisit,
+      narrow,
+      forbiddenLoaded,
+      requests,
     })}\n`,
   );
 } finally {

@@ -598,26 +598,6 @@ def test_row_targets_share_the_hover_token() -> None:
     )
 
 
-def test_data_grid_hovers_only_interactive_rows() -> None:
-    """Static `.data-grid` rows stay steady on `--bg`; only interactive rows opt into `--hover-bg`.
-
-    See `docs/design-system.md`, "Hover Answers Only an Action".
-    """
-
-    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    selectors = {sel for sel, _decls in _rules_of(STATIC / "styles.css")}
-    assert ".data-grid tbody tr:hover" not in selectors, (
-        "static .data-grid rows must not highlight on hover; opt interactive rows into "
-        ".data-grid-row-interactive"
-    )
-    assert "background: var(--hover-bg);" in _rule(
-        styles, ".data-grid tbody tr.data-grid-row-interactive:hover"
-    )
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
-    assert "### Hover Answers Only an Action" in doc
-    assert "test_data_grid_hovers_only_interactive_rows" in doc
-
-
 def test_diff_file_bar_keeps_its_actions_by_the_name_and_its_chooser_at_its_end() -> None:
     """A diff's file bar: the name's group, then View file, then a chooser at its end.
 

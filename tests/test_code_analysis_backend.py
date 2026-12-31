@@ -21,6 +21,8 @@ from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     normalize_fdu_value,
     partition_clean_subtrees,
     redact_host_paths,
+    run_fdu_graph,
+    run_fdu_report,
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_status import (
     FDU_MINIMUM,
@@ -459,6 +461,13 @@ def test_graph_accumulator_resolves_all_five_languages_sccs_and_barcodes() -> No
     assert len(by_path["src/pkg/mid.py"]["barcode"]) == BARCODE_BUCKETS
     assert all(b == 1 for b in by_path["src/pkg/mid.py"]["barcode"])
 
+    # Only the two files with measured code counts can contribute SLOC, even
+    # when a different file has a symbol whose span reaches far down the page.
+    folders: Any = result["subdirectories"]
+    assert sum(folder["total_sloc"] for folder in folders) == sum(
+        file["code_lines"] or 0 for file in by_path.values()
+    )
+
     ext_pkgs = {(e["language"], e["package"]) for e in result["external_deps"]}  # type: ignore[index]
     assert ("python", "httpx") in ext_pkgs
     assert ("typescript", "@scope/pkg") in ext_pkgs
@@ -546,6 +555,86 @@ def test_projection_cache_single_flight_and_eviction() -> None:
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_projection_cache_reaps_work_after_last_waiter_leaves(fails: bool) -> None:
+    async def run() -> None:
+        cache = ProjectionCache[int]()
+        entered, release = asyncio.Event(), asyncio.Event()
+        errors: list[dict[str, Any]] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, ctx: errors.append(ctx))
+
+        async def compute() -> int:
+            entered.set()
+            await release.wait()
+            if fails:
+                raise RuntimeError("projection failed")
+            return 42
+
+        key = ("report",)
+        waiter = asyncio.create_task(cache.get_or_compute(key, compute))
+        await entered.wait()
+        shared = cache._in_flight[key]
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        release.set()
+        await asyncio.wait((shared,))
+        assert not shared.cancelled()
+        del shared
+        assert not cache._in_flight
+        assert cache.get(key) == (None if fails else 42)
+        assert not errors
+
+    asyncio.run(run())
+
+
+def test_clear_retires_a_projection_before_reusing_its_key() -> None:
+    async def run() -> None:
+        cache = ProjectionCache[int]()
+        entered, release = asyncio.Event(), asyncio.Event()
+        key = ("graph",)
+
+        async def old() -> int:
+            entered.set()
+            await release.wait()
+            return 1
+
+        first = asyncio.create_task(cache.get_or_compute(key, old))
+        await entered.wait()
+        cache.clear()
+        assert await cache.get_or_compute(key, lambda: asyncio.sleep(0, result=2)) == 2
+        release.set()
+        assert await first == 1
+        assert cache.get(key) == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["report", "graph"])
+def test_projection_paths_follow_the_served_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    _prepend_fixture_fdu(monkeypatch, "ok-graph-ignored")
+    target = tmp_path / "project"
+    target.mkdir()
+
+    async def project(base: str) -> dict[str, Any]:
+        if kind == "graph":
+            return await run_fdu_graph(target, served_base_path=base)
+        return await run_fdu_report(target, served_base_path=base, include_files=True)
+
+    async def run() -> None:
+        # Both route contexts can coexist on the same server, sharing a physical target.
+        for base in ("", target.name, ""):
+            projected = await project(base)
+            assert projected["path"] == base
+            assert projected["files"]
+            for row in projected["files"]:
+                assert row["served_path"] == str(Path(base) / row["path"])
+
+    asyncio.run(run())
+
+
 def test_resolve_fdu_cache_dir_degrades_gracefully(monkeypatch: pytest.MonkeyPatch) -> None:
     from metabrowser.builtin_plugins.code_analysis import cache as cache_mod
 
@@ -600,6 +689,14 @@ def test_routes_report_and_graph_happy_paths_and_refusals(
         "bedrock": 1,
         "halo": 1,
     }
+
+    # Limiting the displayed files must not change totals for the selected graph.
+    limited = client.get("/api/plugin/code-analysis/graph?max_files=1").json()
+    assert limited["totals"]["files_truncated"]
+    assert len(limited["files"]) == limited["totals"]["shown_files"] == 1
+    for metric in ("files", "symbols", "regions", "edges", "cycles", "cycle_files"):
+        assert limited["totals"][metric] == graph["totals"][metric]
+    assert limited["languages"] == graph["languages"]
 
     # Parameter validation (400) and missing path (404).
     r_bad = client.get("/api/plugin/code-analysis/report?depth=99")

@@ -29,7 +29,7 @@ See the [app release notes](../apps/macos/README.md#release-notes) for the chang
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
 | Read local Git history or clone public repositories | Git |
 | Open private GitHub URLs or fetch pull-request data | Git and GitHub CLI (`gh`), signed in with access, as [Git and GitHub Setup](#git-and-github-setup) describes |
-| Inspect source-line metrics and code-structure graphs in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
+| Inspect source-line metrics in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
 
@@ -252,9 +252,12 @@ signing in again does not fix it.
 
 The built-in `code-analysis` plugin powers the folder **Code** tab (`E`) by running
 [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH`. Installing Metabrowser
-does not install `fdu`. When `fdu` is missing or older than `0.8.0`, the plugin disables
-itself cleanly at discovery time, `metab plugins list` shows its status as `off` with a
-remedy, and `metab doctor` reports an informational `fdu` row without blocking browsing.
+does not install `fdu`. If `fdu` is missing, too old, or fails its version check, the
+Code tab stays hidden.
+`metab plugins list` explains how to enable it.
+`metab doctor` shows an informational row for a missing installation and a warning for
+an old or broken one.
+Neither prevents browsing.
 
 Install `fdu` with Homebrew, Cargo, or uv:
 

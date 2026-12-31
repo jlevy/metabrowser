@@ -12,6 +12,7 @@ changes.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
@@ -103,16 +104,23 @@ class ProjectionCache[T]:
             self._items.pop(key, None)
 
         task = self._in_flight.get(key)
-        if task is None or task.done():
+        if task is None:
             task = asyncio.create_task(compute())
             self._in_flight[key] = task
-        try:
-            value = await asyncio.shield(task)
-        finally:
-            if self._in_flight.get(key) is task and task.done():
-                self._in_flight.pop(key, None)
-        self.put(key, value)
-        return value
+            task.add_done_callback(functools.partial(self._finished, key))
+        # A disconnect cancels only this wait. As in ComparisonCache, wait() leaves
+        # exception retrieval to the callback even when every reader disconnects.
+        await asyncio.wait((task,))
+        return task.result()
+
+    def _finished(self, key: tuple[object, ...], task: asyncio.Task[T]) -> None:
+        # Task identity is the admission token: clear() retires it, even if another
+        # request starts computing the same key before this callback runs.
+        current = self._in_flight.get(key) is task
+        if not task.cancelled() and task.exception() is None and current:
+            self.put(key, task.result())
+        if current:
+            del self._in_flight[key]
 
     def clear(self) -> None:
         """Drop all cached projections (in-flight tasks finish cleanly without leaking)."""

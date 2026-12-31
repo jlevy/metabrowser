@@ -121,14 +121,13 @@ Implementation, review, and measurement work currently tracked.
   improving schema projection and cross-table references, and delivering durable staged
   indexing and bounded continuous-scroll paging
 - [FDU-backed code analysis plugin and folder tab seams](specs/active/plan-2026-12-29-fdu-code-analysis-extension.md):
-  zero-dependency built-in `code_analysis` plugin shelling out to `fdu >= 0.8.0` for a
-  **Code** folder tab (`ignored=exclude` default) with full CLI metrics
-  (`fdu.report/14`), streaming `fdu.graph/1` dependency and symbol graphs, three
-  `vizz`-inspired Canvas2D visualizations (Complexity and Coupling Terrain, Bow-Tie
-  Dependency Well, and Codebase Karyotype with Source `#Lstart-Lend` navigation),
-  automated plugin availability checks (`availability`), shared CLI tool status and
-  `metab doctor` infrastructure, and thin native macOS Settings and Check Setup
-  surfacing (Overview mini-section deferred post-MVP)
+  zero-dependency built-in `code-analysis` plugin shelling out to `fdu >= 0.8.0` for a
+  **Code** folder tab with measured source-line totals and coverage, a language table, a
+  breakdown by folder, and a **Show ignored** checkbox.
+  Full report and graph APIs remain available through the CLI. Includes automated plugin
+  availability checks (`availability`), shared CLI tool status and `metab doctor`
+  infrastructure, and thin native macOS Settings and Check Setup surfacing.
+  Visualizations, expanded report tables, and an Overview mini-section are follow-ups.
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
