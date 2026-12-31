@@ -111,6 +111,9 @@ Implementation, review, and measurement work currently tracked.
   Astral `uv` guidance, copyable `uv tool install metabrowser@latest` and agent-ready
   instructions, symmetric CLI-to-app `MINIMUM_MACOS_APP_VERSION` checks in `metab open`
   and `metab doctor`, and aligned `README.md` and installation docs
+- [Metabrowser at metabrowser.dev](specs/active/plan-2026-12-30-metabrowser-website.md):
+  a Markdown quick start with the app’s Public fontset, screenshots, and demo videos,
+  planned as a static site on Render
 - [Unified SQLite architecture, NFS safety, and cache parity](specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
   three-phase plan establishing `docs/project/architecture/arch-sqlite.md` and a
   `LOCAL_SQLITE_POOL` structural boundary gate (Phase 0), OS mount-locality detection,
