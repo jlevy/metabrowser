@@ -5,7 +5,7 @@ title: "Spec: Standalone Table Platform and SoftSchema Layering Overhaul"
 kind: epic
 status: in_progress
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-12-30-table-and-softschema-overhaul.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -24,10 +24,11 @@ child_order_hints:
   - is-01mb49x3ed8dvf7n2xd7v9vapy
   - is-01mb4jkqggrj65wf9k6z8nsaqq
   - is-01mb4yhtarbjvkee0scd6tw7rp
+  - is-01mb5h95f2kw35z6edwpndgxjm
 hold: null
 hold_until: null
 created_at: 2026-12-30T18:47:17.364Z
-updated_at: 2026-12-31T02:23:34.231Z
+updated_at: 2026-12-31T07:50:53.573Z
 started_at: 2026-12-30T18:47:26.217Z
 ---
 Four-phase overhaul separating Metabrowser's standalone tabular data platform (table, delimited, structured, jsonl, sqlite, fsqlite) cleanly underneath the optional softschema plugin, with disciplined zero-interference performance, demand-driven loading, browser retention, and three-tier cache invalidation.
