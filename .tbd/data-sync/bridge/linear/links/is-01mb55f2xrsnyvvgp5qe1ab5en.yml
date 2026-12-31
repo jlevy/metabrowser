@@ -1,0 +1,21 @@
+base:
+  assignee: null
+  description_hash: sha256v7:75dd613e6e4b651479c60e3cc1183e79201af493b26205ae1505a3243cd33dcc
+  labels:
+    - linear
+    - Improvement
+  priority: 1
+  slot: in_progress
+  status: in_progress
+  title: "Notarized macOS app publishing (macos-v0.3.0): signing hardening, GitHub/Apple
+    setup, and CI release"
+bead_id: is-01mb55f2xrsnyvvgp5qe1ab5en
+external_id: fd50deb7-86af-4ff0-95f5-061200f3b372
+external_key: OS-644
+external_url: https://linear.app/finterm-ai/issue/OS-644/notarized-macos-app-publishing-macos-v030-signing-hardening
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-12-31T04:27:41.266Z
+state: linked
+synced_at: 2026-12-31T04:27:41.442Z
+type: lk
