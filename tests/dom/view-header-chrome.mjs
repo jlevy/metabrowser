@@ -610,8 +610,29 @@ async function main() {
           await browser.evaluate(
             "document.documentElement.style.setProperty('--tree-pane-width', '300px'), true",
           );
+          // Wait for the header's age, tab bar, counterpart button, and (on the GitHub
+          // root) the `.view-header-standing` projection to leave `"pending"` before
+          // reading `settled`. While `"repo-metadata"` is still in flight,
+          // `paintRepoStanding` keeps `.view-header-description` unhidden to reserve
+          // `--view-header-standing-gap` + `--ui-row-height` (30 px); if the fake `gh`
+          // exits and collapses that placeholder mid-relabel, the steadiness check sees
+          // a 30 px header shift (`mb-zy93`).
           await browser.waitFor(
-            `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-age [class*=age-]') !== null && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar') !== null && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .file-header .view-header-end > .counterpart') !== null`,
+            `(() => {
+              const host = document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"]');
+              if (!host) return false;
+              const header = host.querySelector(':scope > .file-header');
+              if (!header) return false;
+              if (!header.querySelector('.view-header-age [class*=age-]')) return false;
+              if (!host.querySelector(':scope > .tab-bar')) return false;
+              if (!header.querySelector('.view-header-end > .counterpart')) return false;
+              const standing = header.querySelector('.view-header-standing');
+              if (standing) {
+                const mode = standing.getAttribute('data-standing-mode');
+                if (mode === null || mode === 'pending') return false;
+              }
+              return true;
+            })()`,
           );
           // Fonts, then two frames, so the boxes read are the painted ones.
           await browser.evaluate(
