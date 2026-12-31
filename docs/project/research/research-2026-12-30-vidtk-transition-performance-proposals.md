@@ -70,16 +70,17 @@ and request-window slicing in every consumer repository.
 
 ### 2. Built-In Transition Classification and RAIL Thresholds
 
-Classify each step using explicit, configurable thresholds modeled on RAIL response
-budgets (defaults matching Metabrowser’s `click-audit.mjs`):
+Classify each step in severity precedence (`FAILED` > `BUSY` > `MISSED_PREFETCH` >
+`SLOW` > `INSTANT`) using explicit, configurable thresholds modeled on RAIL response
+budgets (matching `classifyStep` in `click-audit.mjs`):
 
 | Verdict | Meaning |
 | --- | --- |
-| `INSTANT` | Visual settle within the instant budget (for example, `<= 100 ms`), zero busy frames, zero blocking step requests |
-| `SLOW` | Visual settle exceeds the budget without a missing prefetch (CPU, layout, or paint bottleneck) |
-| `MISSED_PREFETCH` | One or more non-cached data requests ran inside `[input_anchor, visual_settle]` |
-| `BUSY` | One or more `busy_camera_frames` appeared during the transition (skeleton, breathing box, or spinner flash) |
 | `FAILED` | Step target missing, timed out, or threw an uncaught page error |
+| `BUSY` | One or more `busy_camera_frames` or `blank_frames` appeared during the transition (skeleton, breathing box, blank pane, or spinner flash) |
+| `MISSED_PREFETCH` | Zero busy or blank frames, but one or more non-cached or repeated data requests ran inside `[input_anchor, visual_settle]` |
+| `SLOW` | Zero busy or blank frames and zero blocking step requests, but visual settle exceeded the instant budget (CPU, layout, or paint bottleneck) |
+| `INSTANT` | Visual settle within the instant budget (`INSTANT_MAX_MS` in `click-audit.mjs`), zero busy or blank frames, and zero blocking step requests |
 
 Exposing thresholds via CLI flags (`--instant-ms`, `--slow-ms`, `--busy-selector`) keeps
 the verdicts portable across applications while letting CI fail deterministically on

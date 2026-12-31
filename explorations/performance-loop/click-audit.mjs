@@ -626,28 +626,39 @@ async function probeServerCapabilities(baseUrl) {
     : Array.isArray(pullsData?.stacks)
       ? pullsData.stacks
       : [];
-  const hasStacks =
-    stacksList.length > 0 ||
-    pullItems.some(
-      (/** @type {Record<string, unknown>} */ pr) =>
-        Boolean(pr?.stack) || Boolean(pr?.stack_id) || Boolean(pr?.stack_root),
+  const openPullNumbers = new Set(
+    pullItems
+      .map((/** @type {Record<string, unknown>} */ pr) => Number(pr?.number))
+      .filter((n) => Number.isFinite(n)),
+  );
+  // Mirror groupByStack in pull-stacks.js: filter native stacks intersecting listed open
+  // PRs and sort newest-first by updated_at so we probe the stack rendered at stack.row(1)
+  // using its native stack number (never passing a PR number to /api/plugin/github/stack).
+  const rankedStacks = stacksList
+    .filter((/** @type {Record<string, unknown>} */ s) => {
+      if (typeof s?.number !== "number" || !Number.isFinite(s.number)) {
+        return false;
+      }
+      if (openPullNumbers.size === 0) {
+        return true;
+      }
+      const members = Array.isArray(s?.pulls) ? s.pulls : [];
+      return members.some((m) => openPullNumbers.has(Number(m)));
+    })
+    .slice()
+    .sort(
+      (/** @type {Record<string, unknown>} */ left, /** @type {Record<string, unknown>} */ right) =>
+        String(right?.updated_at ?? "").localeCompare(String(left?.updated_at ?? "")),
     );
+  const topStack = rankedStacks[0] ?? null;
+  const hasStacks = topStack !== null;
   let hasStackGuided = false;
-  if (hasStacks) {
-    const firstStack = stacksList[0];
-    const firstStackNum =
-      firstStack?.number ??
-      firstStack?.root_number ??
-      firstStack?.id ??
-      pullItems.find(
-        (/** @type {Record<string, unknown>} */ pr) =>
-          Boolean(pr?.stack) || Boolean(pr?.stack_id) || Boolean(pr?.stack_root),
-      )?.number;
-    if (firstStack?.has_guided_review === true || firstStack?.guide) {
+  if (topStack !== null) {
+    if (topStack.has_guided_review === true || topStack.guide) {
       hasStackGuided = true;
-    } else if (firstStackNum != null) {
+    } else {
       const stackDetail = await fetchJson(
-        `/api/plugin/github/stack?number=${encodeURIComponent(String(firstStackNum))}`,
+        `/api/plugin/github/stack?number=${encodeURIComponent(String(topStack.number))}`,
       );
       hasStackGuided = Boolean(stackDetail?.guide);
     }

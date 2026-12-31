@@ -265,7 +265,8 @@ checklist live in
   `mb-1n6b`): upgraded `pull_prefetch.py` to tiered queues, bounded concurrent GitHub
   reads, and hourly caps counted against GitHub points charged (`304` costs zero).
 - [x] **Run the Phase 3 performance loop** and verified `devtools/check_startup_scripts`
-  stayed under the 220 KB eager startup budget (`225,780` bytes, 11 bytes under cap).
+  stayed within the eager startup budget (`startup_script_transfer_kb` in
+  `explorations/performance-loop/performance-budgets.toml`).
 
 ### Phase 4: Large-Page Scrolling, Diff Hydration, and Off-Main-Thread Highlighting *(Shipped in Stack #1346: #1343–#1345, `73be26693`)*
 
@@ -275,30 +276,32 @@ checklist live in
   restoring sticky `.diff-file-bar`.
 - [x] **Off-main-thread syntax highlighting and Source gutter stability** (`#1344`,
   `mb-7huq`): added lazy shared classic Web Worker (`static/syntax-worker.js`) for
-  Highlight.js (`>= 4 KiB` up to `512 KiB` UTF-8 bytes) with 0 eager startup bytes added
-  and fixed Source gutter width reservation preventing WebKit full-file reflow
+  Highlight.js (routed between `SYNTAX_WORKER_MIN_BYTES` in `plugin-sdk-views.js` and
+  `SYNTAX_HIGHLIGHT_MAX_BYTES` in `settings.py`) with zero eager startup bytes added and
+  fixed Source gutter width reservation preventing WebKit full-file reflow
   (`source:static/app.js` initial DOM nodes cut from `20,091 -> 3,663`, scroll P50
   `16.7 ms`, P95 `16.8 ms`).
 - [x] **Table row recycling and Files tree CSS containment** (`#1345`, `mb-wdig`):
   recycled `<tr>` nodes and cached `thead` height in `table-view.js` and added
   `.tree-node` CSS layout/style containment.
-- [x] **Run the Phase 4 performance loop** on `scroll-probe.mjs` and verified 0 eager
-  startup bytes added (`225,780` bytes).
+- [x] **Run the Phase 4 performance loop** on `scroll-probe.mjs` and verified zero eager
+  startup bytes added (`python -m devtools.check_startup_scripts`).
 
-### Phase 5: Native macOS `WKWebView` Polish *(Shipped in Phase 5 Stack: `mb-6qnx`, `mb-h95i`)*
+### Phase 5: Native macOS `WKWebView` Polish *(Shipped in Phase 5 Stack #1350: #1348–#1349, `mb-6qnx`, `mb-h95i`)*
 
 - [x] **Ready-time reveal, launch WebView prewarm, and background scheduling**
   (`mb-6qnx` / `mb-25nv`): added `PageReadyRequests` (`metabrowser:first-view-settled` /
-  non-SPA `DOMContentLoaded` in `.defaultClient`), 2-stage `PageReveal` with bounded
-  fallback timeout, `WebContainerView.prepareWebViewForReveal()` (keeping
-  `webView.isHidden = false` behind the opaque `StatusView` so WebKit keeps
+  non-SPA `DOMContentLoaded` in `.defaultClient`), 2-stage `PageReveal` bounded by
+  `PageReadyRequests.fallbackTimeout`, `WebContainerView.prepareWebViewForReveal()`
+  (keeping `webView.isHidden = false` behind the opaque `StatusView` so WebKit keeps
   `visibilityState === "visible"` while painting), launch-time `WebViewPrewarmer`, and
   `WKPreferences.inactiveSchedulingPolicy = .throttle`.
 - [x] **Sticky port per root** (`mb-6qnx` / `mb-w4kd`): added `StickyPortStore`
   persisting deterministic FNV-1a preferred loopback ports per `SessionRoot.key` inside
-  the lower half (`16` slots) of `.folders` and `.repositories` lanes so relaunches
-  preserve WebKit origin-keyed `localStorage` and HTTP disk caches without altering
-  `CLIServeLaunch` pinned constants.
+  disjoint per-lane sticky blocks (`StickyPortStore.stickyRange(for:)`, sized by
+  `StickyPortStore.stickySlotCount` and spaced by `CLIServeLaunch.portSearchCount`) so
+  relaunches preserve WebKit origin-keyed `localStorage` and HTTP disk caches without
+  altering `CLIServeLaunch` pinned constants.
 - [x] **Parallel `shell-tools` re-evaluation (`mb-mjc0`) and PDF WebKit image fix**:
   parallel ordered `shell-tools` landed in Phase 3 (`asset-loader.js`), and
   `src/metabrowser/builtin_plugins/pdf/card.js:previewImage` switched from redundant
@@ -307,9 +310,12 @@ checklist live in
 - [x] **Phase 5 verification and upstream `vidtk` proposals** (`mb-h95i`): fixed
   `click-audit.mjs` `hasStackGuided` probe, verified `make macos-test` and release
   `make macos-app`, profiled local Chrome transitions (13–64 ms across retained views)
-  and macOS host memory (`memory_guard.py`), and documented upstream `vidtk`
-  transition-performance features in
+  and macOS 26.5.2 host memory (`memory_guard.py`: normal pressure `1`, `166 MiB` tree
+  RSS / `124 MiB` physical footprint across 4 processes), and documented upstream
+  `vidtk` transition-performance features in
   [Proposals for upstream `vidtk` transition-performance auditing](../../research/research-2026-12-30-vidtk-transition-performance-proposals.md).
+  Paired quiet-desktop `wkprobe.mjs` and `--backend macos` click-audit runs remain a
+  standalone measurement follow-up when run on an unlocked idle desktop.
 
 ## Testing Strategy
 
@@ -333,14 +339,19 @@ duplicate uploads, Commits waterfalls, and scroll bugs disappear immediately whi
 phases build on the cleaner baseline.
 Update Linear and close corresponding beads as each phase merges.
 
-## Open Questions
+## Resolved Questions and Remaining Follow-Ups
 
-- How large should the Phase 2 surface LRU memory budget be in `WKWebView` versus
-  Chrome? Phase 2’s retained-memory guard and `mb-r303` (U1) will set the default
-  constants.
-- Does `content-visibility: auto` on `.diff-file` cards help or regress scroll frame
-  work in `WKWebView` (where binary byte blocks measured slower than Chrome)?
-  Phase 4 will measure both engines before adopting it.
+- **Surface LRU memory budgets in Chrome and `WKWebView`:** Resolved via composite
+  `DEFAULT_BUDGETS` and unconditional `trim()` in `static/surface-store.js` (cutting
+  active Chrome DOM nodes by 57%) paired with `PageDiscardPolicy` and
+  `inactiveSchedulingPolicy = .throttle` in the macOS shell (`memory_guard.py` observed
+  normal pressure `1` and `166 MiB` tree RSS / `124 MiB` physical footprint).
+- **CSS containment on `.diff-file` cards and Files tree rows:** Adopted
+  `overflow: clip` on `.diff-file` (restoring sticky `.diff-file-bar` without breaking
+  WebKit scroll anchoring) and `contain: layout style` on `.tree-node` rows while
+  skipping risky `content-visibility: auto` on variable-height diff cards.
+- **Quiet-desktop `wkprobe.mjs` and `--backend macos` paired runs:** Deferred as a
+  standalone measurement follow-up when run interactively on an unlocked idle desktop.
 
 ## References
 

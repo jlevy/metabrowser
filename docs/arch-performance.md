@@ -259,15 +259,18 @@ ways that affect both product code and measurement:
   `IDLE_INPUT_QUIET_MS` quiet window, and `perf.js` reports `raf_frame_gaps` (intervals
   exceeding `FRAME_GAP_MS` over `FRAME_SAMPLE_WINDOW_MS`) rather than faking zero Long
   Tasks ([Idle Work](project/architecture/arch-browser-shell.md#idle-work)).
+
 - **Layout cost sensitivity:** WebKit lays out multi-megabyte single text nodes several
   times slower than Chrome; splitting appended chunks at `TEXT_NODE_MAX_LENGTH` closes
   most of that gap
   ([WebKit lays out a long text node slowly](arch-large-content-rendering.md#webkit-lays-out-a-long-text-node-slowly)).
+
 - **Isolated launch lanes and background page disposal:** `ServerSupervisor` separates
   local folders, cached repository mirrors, and cold cloning repositories across three
   disjoint `LaunchLane` port walks so a slow cold clone never blocks local opens
   ([A Server per Folder](project/architecture/arch-macos-app.md#a-server-per-folder)).
   `PageDiscardPolicy` caps live background `WebContent` processes.
+
 - **Native measurement gates:** `make macos-webkit-gate` checks WebKit large-content
   layout against Chrome within paired ratios
   ([Measured in WebKit](project/architecture/arch-macos-app.md#measured-in-webkit)),
@@ -276,12 +279,19 @@ ways that affect both product code and measurement:
   skill) profiles macOS memory pressure and process-tree RSS across `metab` and
   `WebContent` processes.
 
-**Active Phase 5 work:** Revealing `FolderPage` on `metabrowser:first-view-settled`
-instead of `didCommit`, prewarming one blank `WKWebView` at app launch, setting
-`WKPreferences.inactiveSchedulingPolicy` for live background pages, sticky port
-allocation per root so relaunches hit WebKit’s disk cache, and replacing remaining
-`loading="lazy"` image paths that trigger WebKit blank re-fetches are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+- **Ready-time reveal, launch prewarming, background scheduling, and sticky ports:**
+  `FolderPage` holds its opaque `StatusView` cover past `didCommit` until
+  `PageReadyRequests` bridges `metabrowser:first-view-settled` (or non-SPA
+  `DOMContentLoaded`, bounded by `PageReadyRequests.fallbackTimeout`) while
+  `WebContainerView.prepareWebViewForReveal()` keeps `webView.isHidden = false` behind
+  the cover so WebKit paints before reveal.
+  `WebViewPrewarmer` warms WebKit helper processes at app launch, `WebConfiguration`
+  sets `preferences.inactiveSchedulingPolicy = .throttle` for detached background folder
+  pages, `StickyPortStore` persists disjoint per-root loopback ports so relaunches keep
+  origin-keyed `localStorage` and HTTP disk caches warm, and
+  `src/metabrowser/builtin_plugins/pdf/card.js` uses `loading="eager"` behind its
+  `whenNear()` IntersectionObserver to avoid WebKit blank-image traps
+  ([WebKit Differences](project/architecture/arch-macos-app.md#webkit-differences)).
 
 ## Backend Performance Architecture
 
