@@ -5,7 +5,7 @@ title: "Design system: icon catalog, shared view header, and visual consistency"
 kind: epic
 status: in_progress
 priority: 2
-version: 133
+version: 135
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/489
@@ -283,10 +283,11 @@ child_order_hints:
   - is-01mb70t3dxkgdp0bpb3d7602xj
   - is-01mb738ahqt4btp7hkmyqht69f
   - is-01mb74dnhkpwr5vbh883cz2t49
+  - is-01mb74y04b2bw2zqag8t2jgqjj
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:43.967Z
-updated_at: 2026-12-31T22:44:38.577Z
+updated_at: 2026-12-31T22:54:06.491Z
 started_at: 2026-12-02T22:43:23.219Z
 extensions:
   linear:
@@ -296,3 +297,7 @@ extensions:
 docs/design-system.md and the checks that hold the code to it: the icon catalog (#580), one view header for files and folders (#550, #592, #608), controls, badges and messages that follow one system (#622), and one type scale.
 
 What remains: icon-catalog gaps (mb-5t9t, mb-slm3, mb-12ky, mb-d06k, mb-59j2); contrast (mb-i3df, mb-8irr, mb-7prx); vocabulary enforcement on every surface (mb-2ozh); the file-type palette (mb-s2on); casing (mb-q5ud) and the type-scale test (mb-oajg); keyboard access for the structured and Charts tree rows (mb-jjcn); the view header's next steps (mb-7t5s, mb-5wb0, mb-adzo); and the 2026-11-14 round's consistency pass (mb-r5jr).
+
+## Notes
+
+Stack #1392 PRs: #1390 (fix_toc_accent), #1391 (hover_expand_scrollbars), #1393 (responsive_gutters), #1394 (fix_github_list_search_input_size); Layer 5 bead mb-dco4
