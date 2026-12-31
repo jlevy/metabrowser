@@ -125,6 +125,36 @@ html[data-theme="dark"] {
   color: var(--muted);
 }
 
+.ca-source-browser {
+  min-width: 0;
+}
+
+.ca-source-browser summary {
+  cursor: pointer;
+  color: var(--link);
+}
+
+.ca-source-browser label {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px;
+}
+
+.ca-source-browser select {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--ca-card-bg);
+  border: var(--panel-border);
+  border-radius: var(--radius-chrome);
+}
+
+.ca-source-browser :focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
 .ca-plate-viewport {
   position: relative;
   width: 100%;

@@ -346,6 +346,15 @@ async function main() {
   assert.equal(plateData.graph.totals.cycles, 1);
   assert.equal(findAll(container, (n) => n.classes.has("notice")).length, 0);
 
+  // An inventory refresh can remove the focused source list when its graph fails.
+  const sourceList = new FakeElement("select");
+  sourceList.className = "ca-source-browser";
+  findAll(container, (n) => n.classes.has("ca-viz-slot"))[0].append(sourceList);
+  sourceList.focus();
+  forceGraphError = true;
+  await handle.refresh({ path: "" });
+  assert.equal(globalThis.document.activeElement, refresh());
+
   forceReportError = true;
   refresh().focus();
   click(refresh());

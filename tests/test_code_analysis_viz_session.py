@@ -16,5 +16,10 @@ def test_code_analysis_viz_session_invariants() -> None:
     assert out["karyotype"]["tracks"] >= 1
     assert out["karyotype"]["default_symbols"] >= 1
     assert out["karyotype"]["symbol_hit"]["fragment"].startswith("L")
+    assert out["keyboard_source"] == [
+        {"p": "src/core.py", "opts": {"line": 15, "endLine": 40}},
+        {"p": "src/util.py", "opts": {"source": True}},
+        {"p": "src/app.py", "opts": {"source": True}},
+    ]
     assert out["plate_host"]["suspended_backing"] == [0, 0]
     assert out["plate_host"]["resumed_backing"] == out["plate_host"]["active_backing"]

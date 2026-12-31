@@ -72,6 +72,7 @@ class FakeCanvasElement extends FakeElement {
 }
 
 globalThis.document = {
+  body: new FakeElement("body"),
   documentElement: { getAttribute: () => "light" },
   defaultView: { devicePixelRatio: 2 },
   createElement: (tag) => (tag === "canvas" ? new FakeCanvasElement() : new FakeElement(tag)),
@@ -279,12 +280,44 @@ async function main() {
   assert.equal(activeSnap.backingWidth, 1520, "DPR=2 backing width");
   assert.equal(activeSnap.offscreenWidth, 1520, "DPR=2 offscreen width");
 
+  // 4. The named keyboard list uses the same line spans and served paths as the canvas.
+  const details = bridgeHost.childNodes.find((n) => n.classes?.has("ca-source-browser"));
+  const [summary, fileLabel, targetLabel, open] = details.childNodes;
+  const file = fileLabel.firstElementChild;
+  const target = targetLabel.firstElementChild;
+  const key = (key) => {
+    let prevented = false;
+    details.listeners.get("keydown")({
+      target,
+      key,
+      stopPropagation() {},
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  };
+  assert.equal(file.childNodes.length, 0, "no file options until the disclosure opens");
+  assert.equal(fileLabel.textContent, "Source file");
+  assert.equal(targetLabel.textContent, "Symbols and dependencies");
+  assert.ok(target.size > 1);
+  details.open = true;
+  details.listeners.get("toggle")();
+  file.value = "src/core.py";
+  file.listeners.get("change")();
+  target.focus();
+  target.value = target.childNodes.find((n) => n.textContent === "method run, lines 15–40").value;
+  key("Enter");
+  assert.deepEqual(vizOpened.at(-1), { p: "src/core.py", opts: { line: 15, endLine: 40 } });
+
   vizHandle.suspend();
+  globalThis.document.activeElement = globalThis.document.body;
   const suspendedSnap = hostMod.inspectCodeAnalysisPlate(stageViewport);
   assert.equal(suspendedSnap.backingWidth, 0, "suspend releases main canvas backing store");
   assert.equal(suspendedSnap.offscreenWidth, 0, "suspend releases offscreen backing store");
 
   vizHandle.resume();
+  assert.equal(globalThis.document.activeElement, target);
   const resumedSnap = hostMod.inspectCodeAnalysisPlate(stageViewport);
   assert.equal(resumedSnap.backingWidth, 1520, "resume restores DPR backing store");
 
@@ -294,6 +327,22 @@ async function main() {
     state: model.withControl(state, { vizMode: "bowtie" }),
   });
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "bowtie");
+  assert.equal(file.value, "src/core.py");
+  assert.equal(
+    target.value,
+    target.childNodes.find((n) => n.textContent.startsWith("method run")).value,
+  );
+  target.value = target.childNodes.find((n) => n.textContent === "Depends on src/util.py").value;
+  key("Enter");
+  assert.deepEqual(vizOpened.at(-1), { p: "src/util.py", opts: { source: true } });
+  target.value = target.childNodes.find((n) => n.textContent === "Used by src/app.py").value;
+  open.listeners.get("click")();
+  assert.deepEqual(vizOpened.at(-1), { p: "src/app.py", opts: { source: true } });
+  key("Escape");
+  assert.equal(details.open, false);
+  assert.equal(globalThis.document.activeElement, summary);
+  details.listeners.get("toggle")();
+  assert.equal(target.childNodes.length, 0);
 
   vizHandle.update({
     report: recording.report_exclude,
@@ -303,9 +352,13 @@ async function main() {
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "karyotype");
 
   vizHandle.update({ report: null, graph: null, state });
+  assert.equal(details.hidden, true);
+  key("Enter");
+  assert.equal(vizOpened.length, 3, "clearing the population retires all jump targets");
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).layout, null);
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).backingWidth, 0);
   vizHandle.dispose();
+  assert.equal(details.parentNode, null);
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport), null);
 
   console.log(
@@ -345,6 +398,7 @@ async function main() {
           },
           non_graph_tracks: kNoGraph.tracks.length,
         },
+        keyboard_source: vizOpened,
         plate_host: {
           active_backing: [activeSnap.backingWidth, activeSnap.backingHeight],
           suspended_backing: [suspendedSnap.backingWidth, suspendedSnap.backingHeight],

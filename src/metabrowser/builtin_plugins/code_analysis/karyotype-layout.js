@@ -215,7 +215,7 @@ export function computeLocusBlocks(file, strip) {
  * @param {import("./code-analysis-model.js").CodeAnalysisState} state
  * @returns {KaryoFile[]}
  */
-function collectKaryoFiles(report, graph, state) {
+export function collectKaryoFiles(report, graph, state) {
   const basePath = normalizeFolderPath(report?.path ?? graph?.path);
   /** @type {Map<string, KaryoFile>} */
   const byPath = new Map();

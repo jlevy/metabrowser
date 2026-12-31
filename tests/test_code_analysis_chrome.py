@@ -10,7 +10,8 @@ Covers strictly paint- and browser-owned behavior (registered under
 - Switching tabs suspends the Code tab surface and releases GPU backing stores (``0x0``),
   then resumes cleanly when revisiting Code;
 - Clicking a Micro-Locus symbol block in Karyotype navigates to ``#Lstart-Lend`` in
-  Source view.
+  Source view;
+- Keyboard navigation opens a symbol, restores list focus on return and closes on Escape.
 """
 
 from __future__ import annotations
@@ -136,3 +137,10 @@ def test_code_analysis_paints_plates_themes_retention_and_symbol_jump_in_chrome(
     assert measured["navigated"]["ok"] is True, measured["navigated"]
     assert measured["navigated"]["pathname"].endswith(f"/{measured['symTarget']['path']}")
     assert measured["navigated"]["hash"].startswith(f"#L{measured['symTarget']['startLine']}")
+    assert measured["keyboard"] == {
+        "label": "function ping, lines 4–12",
+        "fits": True,
+        "focus": "solid",
+        "theme": "dark",
+        "reduced": True,
+    }

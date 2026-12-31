@@ -10,6 +10,8 @@
 //    stores (`0x0`) on leave and restores full DPR backing stores on return.
 // 5. Clicking a Micro-Locus symbol block in Karyotype navigates straight to `#Lstart-Lend`
 //    in Metabrowser's Source view.
+// 6. The keyboard list opens symbol ranges, restores focus on Back, and closes on Escape.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -255,6 +257,78 @@ try {
     })`);
   }
 
+  // Return to the folder and use real keyboard events with larger text in dark mode.
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-reduced-motion", value: "reduce" },
+      { name: "prefers-color-scheme", value: "dark" },
+    ],
+  });
+  const backToCode = async () => {
+    await chrome.evaluate("history.back()");
+    await chrome.waitFor(`${ACTIVE_VIEWPORT}?.querySelector("canvas")?.width > 0`, 15000);
+  };
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await chrome.send("Input.dispatchKeyEvent", {
+        type,
+        key,
+        code: key,
+        windowsVirtualKeyCode,
+        text: type === "keyDown" && key === "Enter" ? "\r" : "",
+      });
+    }
+  };
+  const browser = `${ACTIVE_VIEWPORT}.parentElement.querySelector(".ca-source-browser")`;
+  const list = `${browser}.querySelector("select[size]")`;
+  await backToCode();
+  await chrome.evaluate(`(() => {
+    ${browser}.style.fontSize = "150%";
+    ${browser}.querySelector("summary").focus();
+  })()`);
+  await press("Enter", 13);
+  await chrome.waitFor(`${browser}.open && ${list}.options.length > 1`);
+  await press("Tab", 9);
+  assert.equal(
+    await chrome.evaluate(`document.activeElement === ${browser}.querySelector("select")`),
+    true,
+  );
+  await press("Tab", 9);
+  assert.equal(await chrome.evaluate(`document.activeElement === ${list}`), true);
+  const { nodes } = await chrome.send("Accessibility.getFullAXTree");
+  assert.ok(
+    nodes.some(
+      (node) => node.role?.value === "listbox" && node.name?.value === "Symbols and dependencies",
+    ),
+  );
+  await press("ArrowDown", 40);
+  const keyboard = await chrome.evaluate(`({
+    label: ${list}.selectedOptions[0].textContent,
+    fits: ${list}.clientWidth <= ${browser}.clientWidth,
+    focus: getComputedStyle(${list}).outlineStyle,
+    theme: document.documentElement.dataset.theme,
+    reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+  })`);
+  await press("Enter", 13);
+  await chrome.waitFor(`location.pathname.endsWith("/src/a.py") && location.hash === "#L4-L12"`);
+  await backToCode();
+  await chrome.waitFor(`document.activeElement === ${list}`);
+  await press("ArrowDown", 40);
+  assert.equal(
+    await chrome.evaluate(`${list}.selectedOptions[0].textContent`),
+    "Depends on src/b.py",
+  );
+  await press("Enter", 13);
+  await chrome.waitFor(
+    `location.pathname.endsWith("/src/b.py") && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active[data-tab="source"]') !== null`,
+  );
+  await backToCode();
+  await chrome.waitFor(`document.activeElement === ${list}`);
+  await press("Escape", 27);
+  await chrome.waitFor(
+    `!${browser}.open && document.activeElement === ${browser}.querySelector("summary")`,
+  );
+
   process.stdout.write(
     `${JSON.stringify({
       eagerLoaded,
@@ -267,6 +341,7 @@ try {
       karyotypeLight,
       symTarget,
       navigated,
+      keyboard,
     })}\n`,
   );
 } finally {

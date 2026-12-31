@@ -24,7 +24,11 @@ has one. Choose **Treemap** to compare folders by total file sizes or file count
 worked. When [`fdu`](guide-installation.md#code-analysis-setup-fdu) is installed on
 `PATH`, **Code** (`E`) adds source-line, document, and disk breakdowns alongside three
 interactive visualizations (**Terrain**, **Bow-Tie**, and **Karyotype**), excluding
-gitignored files by default and jumping straight to symbol line ranges in **Source**.
+gitignored files by default and jumping straight to symbol line ranges in **Source**. To
+navigate with the keyboard, expand **Browse symbols and dependencies** and choose a
+source file. Tab to the list and use the arrow keys to select a symbol, a dependency, or
+a file that uses the selected file.
+Press Return to open it in **Source** or Escape to close the list.
 
 Open a Markdown report and follow a link to its data or logs.
 Switch to **Source** to check the exact text.

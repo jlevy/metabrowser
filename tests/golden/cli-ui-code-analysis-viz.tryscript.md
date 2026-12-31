@@ -50,6 +50,27 @@ $ node tests/dom/code-analysis-viz-session.js
     },
     "non_graph_tracks": 1
   },
+  "keyboard_source": [
+    {
+      "p": "src/core.py",
+      "opts": {
+        "line": 15,
+        "endLine": 40
+      }
+    },
+    {
+      "p": "src/util.py",
+      "opts": {
+        "source": true
+      }
+    },
+    {
+      "p": "src/app.py",
+      "opts": {
+        "source": true
+      }
+    }
+  ],
   "plate_host": {
     "active_backing": [
       1520,

@@ -144,13 +144,15 @@ function errorMessage(error) {
 }
 
 /**
+ * @typedef {(servedPath: string, opts?: { source?: boolean, line?: number, endLine?: number }) => void} OpenPath
+ * @typedef {{ report: Record<string, any> | null, graph: Record<string, any> | null, state: import("./code-analysis-model.js").CodeAnalysisState }} PlateData
  * @typedef {{
  *   mount: (host: HTMLElement, hooks: {
- *     onOpenPath: (servedPath: string, opts?: { line?: number, endLine?: number }) => void,
+ *     onOpenPath: OpenPath,
  *     onFilterLanguage: (lang: string | null) => void,
  *     onSelectVizMode: (mode: import("./code-analysis-model.js").VizMode) => void,
  *   }) => {
- *     update: (data: { report: Record<string, any> | null, graph: Record<string, any> | null, state: import("./code-analysis-model.js").CodeAnalysisState }) => void,
+ *     update: (data: PlateData) => void,
  *     suspend?: () => void,
  *     resume?: () => void,
  *     dispose: () => void,
@@ -207,7 +209,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   root.append(controlBar, statusRegion, kpiRegion, vizSlot, filterStrip, tablesRegion);
   container.append(root);
 
-  /** @param {string} servedPath @param {{ line?: number, endLine?: number }} [navOpts] */
+  /** @param {string} servedPath @param {{ source?: boolean, line?: number, endLine?: number }} [navOpts] */
   function openServedPath(servedPath, navOpts) {
     if (!mb?.navigation?.open) {
       return;
@@ -220,7 +222,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       void mb.navigation.open({ path: servedPath, fragment }, { viewId: "source" });
       return;
     }
-    void mb.navigation.open({ path: servedPath });
+    if (navOpts?.source) {
+      void mb.navigation.open({ path: servedPath }, { viewId: "source" });
+    } else {
+      void mb.navigation.open({ path: servedPath });
+    }
   }
 
   /** @type {ReturnType<CodeAnalysisVizBridge["mount"]> | null} */
@@ -933,6 +939,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   }
 
   function renderVisualization() {
+    const losingBrowser =
+      !result?.graph?.files?.length && doc.activeElement?.closest(".ca-source-browser");
+    if ((!result || losingBrowser) && vizSlot.contains(doc.activeElement)) {
+      refreshBtn.focus();
+    }
     vizSlot.hidden = !vizHandle || !result;
     vizHandle?.update({ report: result?.report ?? null, graph: result?.graph ?? null, state });
   }
