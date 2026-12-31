@@ -460,34 +460,42 @@ stock KPress values unchanged as the reference default, aside from optically bal
    $s_{\text{role}}^*$ departs from `100%` by more than `0.5%`, and scale
    `metrics.serif_char_advance` by $s_{\text{serif}}^*$ so document column measure
    tracks the scaled serif face.
-   For inline `<code>` (where `styles.css` locks `font-size-adjust: 0.5` onto the
-   parent’s `1ex`, canceling `@font-face` `size-adjust`), choose
-   `sizes.inline_code_scale` so boxed prose monospace’s geometric-mean `(A, s)` height
-   lands uniformly around `0.935×` of the sans anchor — quiet enough for wider
-   fixed-pitch glyphs inside a pill border yet visually consistent across curated
-   fontsets (`Public` `0.935`, `Hanken` `0.94`, `Hyperlegible` `0.92`, `Noto` `0.915`,
-   and `Plex` `0.935`, reproduced by `devtools/design_playground/assets/tuner.js`):
+   For inline `<code>` and Document `<pre>` blocks (where `styles.css` locks
+   `font-size-adjust: 0.5` onto the parent’s `1ex`, canceling `@font-face`
+   `size-adjust`), calibrate **both** `sizes.inline_code_scale` and
+   `sizes.code_block_scale` with one uniform Step 2 geometric-mean ratio against the
+   sans anchor (reproduced by `devtools/design_playground/assets/tuner.js`):
 
-   $$\text{inline\_code\_scale} = 0.935 \cdot s_{\text{mono}}^* \cdot
-   \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+   $$\text{inline\_code\_scale} = 0.960 \cdot s_{\text{mono}}^* \cdot
+   \frac{x_{\text{mono}}}{x_{\text{sans}}}, \qquad \text{code\_block\_scale} = 0.900
+   \cdot s_{\text{mono}}^* \cdot \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
 
-   Inside headings (`h1`–`h6`) and tables (`table`), inline `<code>` drops its pill
-   background, border, and padding (preventing wrapped tight-leading heading collisions
-   and alternating-row table noise) and multiplies `--inline-code-scale` by
-   `--inline-code-unboxed-lift` (`src/metabrowser/static/styles.css`), raising flush
-   unboxed monospace to `0.970×` geometric-mean `(A, s)` height across every calibrated
-   fontset.
-
-   **Boxed versus unboxed sizing trade-off:** Fixed-pitch glyphs are roughly 25% wider
-   than proportional sans (`~0.60em` advance versus `~0.45–0.48em`), so matching `1.00×`
-   x-height inside a shaded pill makes inline code look oversized, whereas leaving
-   unboxed inline code at `0.92–0.935×` flush beside proportional text exposes a visible
-   x-height step-down on lowercase letters (`c`, `x`, `s`) and a deeper cap dip in serif
-   faces with shorter `x/cap` ratios such as `Gelasio`. Splitting boxed pills
-   (`--inline-code-scale`) from unboxed heading/table runs
-   (`--inline-code-scale * --inline-code-unboxed-lift`) balances both contexts through
-   one token knob so future optical tuning can adjust the gap without re-calibrating
-   individual fontsets.
+   - **One unified inline scale (`0.960×` geometric mean everywhere):** Every inline
+     `<code>` uses `--inline-code-scale` (`Public` `0.96`, `Hanken` `0.96`,
+     `Hyperlegible` `0.945`, `Noto` `0.94`, and `Plex` `0.96`, with `KPress`/`System` at
+     `0.95`) — quiet enough for wider fixed-pitch glyphs (`~0.60em` advance versus
+     `~0.45–0.48em` proportional) yet optically level beside running prose across all
+     curated fontsets, with no separate boxed-versus-unboxed size multiplier.
+     Body-prose and tooltip inline `<code>` keeps a soft tinted fill with no border
+     (`border: 0`); chrome inline `<code>` stays unboxed; and inline `<code>` inside
+     headings (`h1`–`h6`) and tables (`table`) drops its background, border, and padding
+     so tight-leading wrapped headings never collide and alternating-row tables stay
+     calm.
+   - **Shared `0.90×` dense-inset tier for Document tables and Document `<pre>`
+     blocks:** Dense rendered Markdown tables (`.kpress-table` and fallback
+     `.md-body table`) sit uniformly at `0.90×` of document prose
+     (`--kpress-font-size-smaller`) across normal and wide layouts, and Document `<pre>`
+     code blocks calibrate to `0.900×` geometric mean (`Public` `0.90`, `Hanken` `0.90`,
+     `Hyperlegible` `0.885`, `Noto` `0.88`, `Plex` `0.90`, `KPress`/`System` `0.90`).
+     Inside a `0.90×` table, inline `<code>` inherits its cell’s `1ex` and scales by
+     `--inline-code-scale` (`0.90 × 0.960 = 0.864×`), landing visually flush beside
+     Serif Document `<pre>` blocks (`~0.07px` on `Public`) and PR/Diff code blocks
+     (`0.86×`).
+   - **Compact `0.86×` blocks inside `.chrome-prose` and tooltips:** PR descriptions,
+     issues, commit bodies (`.chrome-prose`), and tooltips (`.kpress-tooltip`) keep
+     `<pre>` blocks at `--chrome-code-block-scale` (`0.86×`), preserving `0.01px`
+     optical continuity with the `12px` Diff lines (`0.92×` of `14px`) directly beneath
+     them.
 
 3. **Match regular optical weight after scaling.** Scaling a role by $s$ also scales its
    rendered stroke thickness by $s$:
@@ -725,8 +733,8 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (tinted box in body prose, unboxed in chrome, and unboxed with `--inline-code-unboxed-lift` in headings and tables) |
-| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull requests, issues, rendered diffs, KPress tooltips, and fallback `.md-body`, at `--code-block-scale` of enclosing `1ex`, with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at one unified `--inline-code-scale` of enclosing `1ex` (borderless tinted pill in body prose and tooltips, unboxed in headings, tables, and chrome) |
+| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, rendered diffs, and fallback `.md-body` at `--code-block-scale` of enclosing `1ex` (matching dense `0.90×` Markdown tables), and inside commit bodies, pull requests, issues (`.chrome-prose`), and KPress tooltips at `--chrome-code-block-scale` (`0.86×`, locked to `12px` Diff lines), with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
 | Monospace blocks | `--mono-block-font-size` | Standalone chrome monospace blocks — Source, Diff code lines (`.diff-line`, `.diff-split-side`), review hunks, Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables, Agent Log headers/raw payloads, and Binary bytes — at nominal `--ui-small-font-size` with `--mono-block-font-size-adjust` (`--mono-block-scale` of `--body-font-size` sans `1ex`). Diff hunk headers (`.diff-hunk-header`) and gap fold detail (`.diff-fold-detail`) take `--mono-block-font-size` in unadjusted chrome sans |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -755,21 +763,27 @@ Metabrowser owns optical monospace scaling across four explicit roles using
 `font-size-adjust` so perceived glyph height stays face-independent across font sets,
 reading fonts, and rendering engines:
 
-- **Inline monospace (`--inline-code-scale` and `--inline-code-unboxed-lift`):** One
-  universal rule sizes inline `<code>` (and Markdown `<kbd>`/`<samp>` inside `.kpress`
-  and `.kpress-tooltip`) to `--inline-code-scale` of the enclosing text’s x-height
-  (`1ex`), normalized via `--inline-code-x-height-ratio`. The same rule covers headings,
-  links, paragraphs, lists, table cells, footnotes, KPress tooltips, fallback
-  `.md-body`, chrome notices, Event Log Details, and dialogs.
-  Body-prose inline `<code>` (paragraphs, lists, blockquotes) keeps its tinted pill box;
-  chrome inline `<code>` stays unboxed; and inline `<code>` inside headings (`h1`–`h6`)
-  and tables (`table`) drops its background, border, and padding while scaling by
-  `--inline-code-unboxed-lift` so tight-leading wrapped headings never collide,
-  alternating-row tables stay calm, and flush lowercase glyphs align closer to
-  surrounding prose. Markdown `<kbd>` keycaps inside tables retain their keycap framing.
-- **Prose-embedded monospace blocks (`--code-block-scale`):** `<pre>` blocks in KPress
-  prose, fallback `.md-body`, and KPress tooltips scale to `--code-block-scale` of their
-  enclosing prose’s `1ex`, sitting one quiet step below inline code.
+- **Inline monospace (`--inline-code-scale`):** One universal rule sizes inline `<code>`
+  (and Markdown `<kbd>`/`<samp>` inside `.kpress` and `.kpress-tooltip`) to
+  `--inline-code-scale` of the enclosing text’s x-height (`1ex`), normalized via
+  `--inline-code-x-height-ratio`. The same rule covers headings, links, paragraphs,
+  lists, table cells, footnotes, KPress tooltips, fallback `.md-body`, chrome notices,
+  Event Log Details, and dialogs.
+  Body-prose and tooltip inline `<code>` (paragraphs, lists, blockquotes) keeps a soft
+  tinted pill with no border (`border: 0`), while headings (`h1`–`h6`), tables
+  (`table`), and chrome stay unboxed (`background: transparent; border: 0; padding: 0`)
+  at the exact same scale so tight-leading wrapped headings never collide and
+  alternating-row tables stay calm.
+  Markdown `<kbd>` keycaps inside tables retain their keycap framing.
+- **Dense tables and prose-embedded monospace blocks (`--kpress-font-size-smaller`,
+  `--code-block-scale`, and `--chrome-code-block-scale`):** Rendered Markdown tables sit
+  uniformly at `0.90×` of document prose (`--kpress-font-size-smaller` on
+  `.kpress-table`, `0.9em` on fallback `.md-body table`), and Document `<pre>` blocks
+  scale to `--code-block-scale` (`0.900×` geometric mean across curated fontsets) so
+  both dense insets share one consistent step below body prose.
+  Inside `.chrome-prose` (PRs, issues, commit bodies) and `.kpress-tooltip`, `<pre>`
+  blocks step slightly tighter to `--chrome-code-block-scale` (`0.86×`), preserving
+  `0.01px` continuity with the `12px` Diff lines directly below.
   Nested `pre code` resets `font-family`, `font-size`, and `font-size-adjust` to
   `inherit` so `1ex` never compounds.
   Bare 4-space indented `<pre>` blocks in KPress prose receive the same surface frame as

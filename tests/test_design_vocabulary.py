@@ -1663,6 +1663,10 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h2"): "relative fallback heading",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h3"): "relative fallback heading",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h4"): "relative fallback heading",
+    (
+        "styles.css",
+        ".md-body:not(.metabrowser-kpress-host) table",
+    ): "relative fallback table (0.90x)",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) .checkbox"): "relative to its text",
     # A treemap cell's label and value are sized from the cell's area, set on each cell inline
     # by treemap-map.js; the stylesheet's defaults are the small size.
@@ -1684,6 +1688,12 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
         "styles.css",
         ":root .git-commit-body .kpress .kpress-prose h3",
     ): "stepped KPress heading token",
+    # Dense Markdown tables sit uniformly on KPress's 0.90x tier (--kpress-font-size-smaller),
+    # matching Document code blocks' 0.90x dense-inset scale across normal and wide layouts.
+    (
+        "styles.css",
+        ":root .kpress .kpress-table",
+    ): "stepped KPress dense-inset table token (0.90x)",
 }
 # The ramp's tokens, and the role tokens that name one of them ("Type Scale"). A font size is
 # one of these, so a size is a decision about a role, not a variable a stylesheet invents.
@@ -5145,6 +5155,7 @@ _EXTERNAL_PROPERTIES: frozenset[str] = frozenset(
         "--kpress-font-size-h2",
         "--kpress-font-size-h3",
         "--kpress-font-size-h4",
+        "--kpress-font-size-smaller",
         "--kpress-line-height-normal",
         "--kpress-toc-toggle-clearance",
         "--kpress-column-inset",
