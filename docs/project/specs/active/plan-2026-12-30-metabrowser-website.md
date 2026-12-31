@@ -31,8 +31,14 @@ The site needs no backend, account, file upload, or hosted Metabrowser session.
 ### The first screen
 
 Pair the [app icon](../../../../images/metabrowser-icon.png) and **Metabrowser** on the
-left of a thin header with **Features**, **Plugins**, **Docs**, and **GitHub** on the
-right. Start the document with this draft copy.
+left of a thin header.
+Set the wordmark in bold Public Sans with the
+[demo’s small caps and letter spacing](https://github.com/jlevy/vidtk/blob/b9affc3eb0df4ea8b5d66b24ee168b76ad986c79/stage/gui.html#L410-L417).
+Use `font-variant-caps: all-small-caps` so every letter is the same height while the
+text stays `Metabrowser`. Place **Features**, **Plugins**, **Docs**, and **GitHub** on
+the right.
+
+Start the document with this draft copy.
 
 > **Browse files, data, and Git changes.**
 
