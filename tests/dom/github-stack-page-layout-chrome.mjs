@@ -257,9 +257,7 @@ try {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await waitFor(`window.innerWidth === 375`);
-    await togglePane();
-    await waitFor(COLLAPSED);
+    await waitFor(`window.innerWidth === 375 && ${COLLAPSED}`);
     await frames();
     for (const value of ["dark", "light"]) {
       await scheme(value);

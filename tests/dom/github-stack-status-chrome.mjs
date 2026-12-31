@@ -294,16 +294,8 @@ try {
         deviceScaleFactor: 1,
         mobile: false,
       });
-      const collapsed = await evaluate(
-        "document.querySelector('.container').hasAttribute('data-nav-collapsed')",
-      );
-      if (collapsed !== (width === 375)) {
-        const key = { key: "\\", code: "Backslash", windowsVirtualKeyCode: 220 };
-        await send("Input.dispatchKeyEvent", { type: "keyDown", text: "\\", ...key });
-        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
-      }
       await waitFor(
-        `document.querySelector('.container').hasAttribute('data-nav-collapsed') === ${width === 375}`,
+        `window.innerWidth === ${width} && document.querySelector('.container').hasAttribute('data-nav-collapsed') === ${width === 375}`,
       );
       await evaluate(
         "Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))",
