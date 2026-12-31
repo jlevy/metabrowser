@@ -17,7 +17,7 @@ You need a Mac on the macOS release that `Package.swift` declares in `platforms`
 an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app accepts:
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
 oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
-Select it in Settings > Setup > Choose metab… or launch the app with
+Select it in Settings > CLI Setup > Choose metab… or launch the app with
 `open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
 minimum. [Installation](../../docs/guide-installation.md) covers both routes.
 

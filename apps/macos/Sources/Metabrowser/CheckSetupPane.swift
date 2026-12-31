@@ -111,6 +111,9 @@ struct CheckSetupView: View {
                         invocation(command: command)
                         verdict
                         if case .report(let report) = model.answer {
+                            if !report.rows.isEmpty {
+                                Divider().padding(.top, 4)
+                            }
                             ForEach(Array(report.rows.enumerated()), id: \.offset) { index, row in
                                 if index > 0 { Divider() }
                                 DoctorCheckRow(row: row)
@@ -140,7 +143,7 @@ struct CheckSetupView: View {
                 ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
             if !model.hasRuntime {
-                Button("Open Setup", action: openSetup)
+                Button("Open CLI Setup", action: openSetup)
             } else if let command {
                 Button("Copy Command") { Self.copy(command) }
             }
@@ -148,7 +151,7 @@ struct CheckSetupView: View {
                 "Give the report and the failing operation to an agent. Review it before sharing: "
                     + "it may contain local paths, account names, or private diagnostic output."
             )
-            .font(SettingsTypography.small).foregroundStyle(.secondary)
+            .font(SettingsTypography.body).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
         .textSelection(.enabled)
@@ -173,10 +176,10 @@ struct CheckSetupView: View {
         if runtime.tried.isEmpty {
             lines.append("No runtime discovery outcomes are available yet.")
         } else {
-            lines += ["Places looked:", RuntimeView.placesLooked(runtime.tried)]
+            lines += ["Places looked:", CLISetupView.placesLooked(runtime.tried)]
         }
         if let notice = runtime.notice { lines.append("Runtime notice: \(DoctorRun.display(notice))") }
-        lines += ["Open Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
+        lines += ["Open CLI Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -191,21 +194,21 @@ struct CheckSetupView: View {
         if let setup = model.setup {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Selected CLI: metab \(setup.runtime.version)").font(SettingsTypography.body).bold()
-                PathText(path: setup.runtime.executable, font: SettingsTypography.smallMonospacedNSFont)
+                PathText(path: setup.runtime.executable, font: SettingsTypography.monospacedNSFont)
             }
         }
         if model.launchSpec != nil {
             if let command {
                 Text(command)
-                    .font(SettingsTypography.smallMonospaced)
+                    .font(SettingsTypography.monospaced)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text("This path contains invisible characters; rerun from the original launch environment.")
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
             }
             Text("Uses the app's tool paths and environment; a terminal rerun may use different settings.")
-                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -214,7 +217,7 @@ struct CheckSetupView: View {
         if !model.hasRuntime {
             Label("No usable metab is selected; Doctor has not run.", systemImage: "info.circle")
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open Setup", action: openSetup)
+            Button("Open CLI Setup", action: openSetup)
         } else if model.isRunning {
             Text("Running metab doctor…").foregroundStyle(.secondary)
         } else {
@@ -279,12 +282,12 @@ struct DoctorCheckRow: View {
             ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                 if Self.isPath(detail) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(detail.name):").font(SettingsTypography.small).foregroundStyle(.secondary)
-                        PathText(path: detail.value, font: SettingsTypography.smallNSFont)
+                        Text("\(detail.name):").font(SettingsTypography.body).foregroundStyle(.secondary)
+                        PathText(path: detail.value, font: SettingsTypography.bodyNSFont)
                     }
                 } else {
                     Text("\(detail.name): \(detail.value)")
-                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -293,7 +296,7 @@ struct DoctorCheckRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let command = remedy.command {
                     HStack(alignment: .top) {
-                        Text(command).font(SettingsTypography.smallMonospaced)
+                        Text(command).font(SettingsTypography.monospaced)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Copy Fix") { CheckSetupView.copy(command) }
@@ -349,7 +352,7 @@ extension View {
 struct ReportTextView: NSViewRepresentable {
     let text: String
 
-    static let font = SettingsTypography.smallMonospacedNSFont
+    static let font = SettingsTypography.monospacedNSFont
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()

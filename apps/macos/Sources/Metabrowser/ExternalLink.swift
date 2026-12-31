@@ -12,9 +12,9 @@ import SwiftUI
 struct ExternalLink: NSViewRepresentable {
     let title: String
     let destination: URL
-    var font: NSFont = SettingsTypography.smallNSFont
+    var font: NSFont = SettingsTypography.bodyNSFont
 
-    init(_ title: String, destination: URL, font: NSFont = SettingsTypography.smallNSFont) {
+    init(_ title: String, destination: URL, font: NSFont = SettingsTypography.bodyNSFont) {
         self.title = title
         self.destination = destination
         self.font = font

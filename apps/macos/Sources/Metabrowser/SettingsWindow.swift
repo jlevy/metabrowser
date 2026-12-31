@@ -2,33 +2,38 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// Shared typography for Metabrowser > Settings…: headings plus two plain-text sizes
-/// (body at `NSFont.systemFontSize` and small at `NSFont.smallSystemFontSize`), avoiding
-/// extra-small caption text and intermediate callout sizes across panes.
+/// Shared typography for Metabrowser > Settings… and its startup setup prompt: one
+/// legible proportional size (`NSFont.systemFontSize`) for headings, labels, and
+/// primary/secondary prose, and a smaller monospaced size (`NSFont.smallSystemFontSize`)
+/// for copyable commands, agent instructions, paths, and raw diagnostic reports.
 enum SettingsTypography {
     static let heading: Font = .headline
     static let body: Font = .body
-    static let small: Font = .subheadline
-    static let smallMonospaced: Font = .system(.subheadline, design: .monospaced)
+    static let monospaced: Font = .system(size: NSFont.smallSystemFontSize, design: .monospaced)
 
     static let bodyNSFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
-    static let smallNSFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    static let smallMonospacedNSFont: NSFont = .monospacedSystemFont(
+    static let monospacedNSFont: NSFont = .monospacedSystemFont(
         ofSize: NSFont.smallSystemFontSize, weight: .regular)
 }
 
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
 enum SettingsTab: Int, CaseIterable {
-    /// Runtime selection, folders, window preferences, and discovery.
-    case setup
-    /// The plugins a new server discovers with that `metab`.
+    /// Finding, installing, updating, and choosing `metab`.
+    case cliSetup
+    /// Session restore and external-link preferences.
+    case general
+    /// Local Built-in Plugins, Cache, and Logs directories.
+    case folders
+    /// The plugins a new server discovers with the selected `metab`.
     case plugins
     /// The report of `metab --doctor --json`, which Help > Check Setup… also shows.
     case checkSetup
 
     var label: String {
         switch self {
-        case .setup: "Setup"
+        case .cliSetup: "CLI Setup"
+        case .general: "General"
+        case .folders: "Folders"
         case .plugins: "Plugins"
         case .checkSetup: "Check Setup"
         }
@@ -38,7 +43,9 @@ enum SettingsTab: Int, CaseIterable {
     /// decorative and says nothing to assistive apps.
     var image: NSImage? {
         switch self {
-        case .setup: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        case .cliSetup: NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        case .folders: NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         case .plugins: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
         case .checkSetup: NSImage(systemSymbolName: "stethoscope", accessibilityDescription: nil)
         }
@@ -64,21 +71,25 @@ final class SettingsWindowController: NSWindowController {
     init(
         runtime: RuntimeModel, runtimeActions: RuntimeActions, plugins: PluginListModel,
         checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions,
-        folders: SettingsFolders
+        folders: SettingsFolders, app: AppIdentity = appIdentity
     ) {
         tabs.tabStyle = .toolbar
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
-                case .setup:
-                    Self.pane(RuntimeView(model: runtime, plugins: plugins, actions: runtimeActions, folders: folders))
+                case .cliSetup:
+                    Self.pane(CLISetupView(model: runtime, actions: runtimeActions, app: app))
+                case .general:
+                    Self.pane(GeneralSettingsView())
+                case .folders:
+                    Self.pane(FoldersSettingsView(runtime: runtime, plugins: plugins, folders: folders))
                 case .plugins:
                     Self.pane(PluginsView(
                         runtime: runtime, model: plugins, refresh: runtimeActions.refresh,
                         openBuiltinPlugins: folders.openBuiltinPlugins))
                 case .checkSetup:
                     Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
-                        tabs?.selectedTabViewItemIndex = SettingsTab.setup.rawValue
+                        tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
                     }))
                 }
             // The window's title names the pane shown, as in the system's settings windows.
@@ -105,7 +116,10 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError("unused") }
 
     /// The pane on screen, or the one the window shows when it next opens.
-    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .setup }
+    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .cliSetup }
+
+    /// Whether the Settings window is currently visible on screen.
+    var isWindowVisible: Bool { window?.isVisible == true }
 
     private var placed = false
 

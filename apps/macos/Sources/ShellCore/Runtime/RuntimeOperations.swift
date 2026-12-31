@@ -185,7 +185,7 @@ public final class RuntimeOperations {
 }
 
 /// What Settings says while it has neither a runtime nor first-run status to show, from
-/// what is running now (`RuntimeView`). It says it is looking only while a search runs:
+/// what is running now (`CLISetupView`). It says it is looking only while a search runs:
 /// it said so whenever both were missing, so a choice rejected during the first search
 /// left it looking forever.
 public nonisolated enum RuntimeActivity: Equatable, Sendable {

@@ -149,31 +149,31 @@ case "$scenario" in
   no-metab)
     launch "$copy" "$folder"
     step "No uv and no metab" \
-      "Settings opens on Setup and shows the minimum metab version, with a notice when that version is pending on PyPI." \
-      "It shows \"Watching for metab in ~/.local/bin.\" and offers \"Refresh\" and \"Choose metab…\"." \
-      "Places looked lists the places searched, scrolling within the tab when it is long; Folders (Cache and Logs Open buttons) stay reachable and offer Setup or Finder without a runtime." \
-      "Open \"Installation and troubleshooting on GitHub\" and check the README's Installation section." \
-      "If the minimum is on PyPI, the README gives the uv tool install and upgrade steps." \
-      "If pending, the Developer preview section explains how to build and select the checkout's .venv/bin/metab." \
+      "The non-modal \"Metabrowser CLI Setup\" startup prompt opens explaining that Metabrowser requires metab via uv." \
+      "Check the external links (docs.astral.sh/uv and GitHub setup instructions), then click \"Continue Setup\"." \
+      "The startup prompt closes and Settings opens on \"CLI Setup\" (5 tabs: CLI Setup, General, Folders, Plugins, Check Setup)." \
+      "CLI Setup shows \"Install the metab CLI\", Step 1 (uv link + copyable installer), Step 2 (uv tool install metabrowser@latest)," \
+      "Step 3 (\"Watching for metab in:\" ~/.local/bin), the \"Using a coding agent?\" card (\"Copy Instructions for Agent\")," \
+      "prominent \"Refresh\", \"Choose metab…\", and \"Places looked\" scrolling within the tab." \
+      "Check that \"General\" shows session restore and external-link preview toggles, and \"Folders\" keeps Cache and Logs reachable without a runtime." \
       "No folder window opens."
     install_link "$uv_path" "$home/.local/bin/uv"
     step "uv installed (linked into the scratch ~/.local/bin)" \
-      "Settings still shows the required runtime and watches ~/.local/bin." \
-      "Refresh still reports no usable metab, and no folder window opens."
+      "Settings > CLI Setup still shows the required runtime and watches ~/.local/bin." \
+      "Clicking Refresh stays in Settings (never re-popping the startup prompt), reports no usable metab, and opens no folder window."
     install_link "$checkout_metab" "$home/.local/bin/metab"
     step "metab installed (this checkout's, linked into the scratch ~/.local/bin)" \
-      "Within a few seconds, the notes folder opens in its own window without clicking Refresh." \
-      "Settings shows metab $current from ~/.local/bin."
+      "Within a few seconds, the notes folder opens in its own window without clicking Refresh (and any open startup prompt auto-dismisses)." \
+      "Settings > CLI Setup shows metab $current from ~/.local/bin and the inline \"Install or Upgrade\" section."
     ;;
   old-metab)
     install_link "$uv_path" "$home/.local/bin/uv"
     install_stand_in metab-0.12.0 "$home/.local/bin/metab"
     launch "$copy" "$folder"
     step "An older metab (a stand-in that reports 0.12.0)" \
-      "Settings opens on Setup and shows the minimum metab version." \
-      "It names ~/.local/bin/metab, reports version 0.12.0 as incompatible, and explains why." \
-      "The README's Installation section leads to the upgrade steps for a released minimum or the source" \
-      "checkout instructions when the minimum is pending on PyPI." \
+      "The startup \"Metabrowser CLI Setup\" prompt opens naming metab 0.12.0 at ~/.local/bin/metab as older than required." \
+      "Click \"Continue Setup\": Settings opens on \"CLI Setup\" with \"Update metab to ... or later\", the incompatibility notice," \
+      "copyable \"uv tool install metabrowser@latest\", and \"Copy Instructions for Agent\"." \
       "No folder window opens."
     if [[ -n "$(server_pids)" ]]; then
       check_fail "a server started from the older metab: $(server_pids | tr '\n' ' ')"
@@ -182,13 +182,14 @@ case "$scenario" in
     fi
     install_link "$checkout_metab" "$home/.local/bin/metab"
     step "Upgraded (the stand-in replaced by this checkout's metab)" \
-      "Within a few seconds, without clicking anything, the notes folder opens in its own window."
+      "Within a few seconds, without clicking anything, the notes folder opens in its own window." \
+      "Settings > CLI Setup shows metab $current."
     install_link "$checkout_metab" "$home/.local/bin/metab-checkout"
     install_stand_in metab-upgraded "$home/.local/bin/metab"
     step "Upgraded again under the running server (a wrapper that reports 1.0.0)" \
       "Within a few seconds an alert: \"metab was updated to 1.0.0\"," \
       "\"1 open folder runs a server started from metab ${current%%+*}…\"." \
-      "Restart Servers reloads the folder's window on a new port; Settings shows metab 1.0.0."
+      "Restart Servers reloads the folder's window on a new port; Settings > CLI Setup shows metab 1.0.0."
     ;;
   disk-image)
     install_link "$checkout_metab" "$home/.local/bin/metab"
@@ -200,7 +201,8 @@ case "$scenario" in
     step "Opened from a disk image" \
       "An alert: \"Move Metabrowser to Applications\", naming the disk image \"Metabrowser Setup Check\"." \
       "Show in Finder opens the Applications folder and selects the app in the image; nothing is moved." \
-      "Continue dismisses it, and Don't remind me stops it for this copy's identity."
+      "Continue dismisses it, and Don't remind me stops it for this copy's identity." \
+      "If launched without metab, the startup CLI setup prompt waits until this alert is dismissed rather than overlapping it."
     ;;
 esac
 echo

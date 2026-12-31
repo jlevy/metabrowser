@@ -839,6 +839,7 @@ still deliver what it was given:
 | `app_not_found` | LaunchServices knows no Metabrowser app |
 | `app_not_installed` | The app LaunchServices names is not at an install location below, as a build left where it was built is not |
 | `app_not_marked` | The app is not named Metabrowser or does not declare the marker below, being an older build or another app |
+| `app_too_old` | The app’s version (`CFBundleShortVersionString`) is missing, unreadable, or older than the minimum compatible macOS app version (`MINIMUM_MACOS_APP_VERSION` in `cli/present.py`); update the app from GitHub Releases |
 | `app_cannot_select_folder` | `--path` names a folder inside TARGET, and the app opens each folder in a window of its own; it is refused before LaunchServices is asked |
 | `lookup_failed` | LaunchServices could not be asked, as when a sandbox denies its database |
 | `open_failed` | `open` failed or did not return in time |
@@ -860,6 +861,9 @@ Every handoff, a file’s or a URL’s, first checks the bundle LaunchServices n
 - **Marked:** its `Info.plist` declares `MetabrowserOpensURLs` true, which every build
   that takes what `metab open` sends declares: an older build drops a URL while `open`
   still succeeds, and an app an override names must not be handed a file it would run.
+- **Current:** its `Info.plist` declares a `CFBundleShortVersionString` meeting
+  `MINIMUM_MACOS_APP_VERSION` in `cli/present.py`; an older or unversioned build is
+  refused with `app_too_old` and a link to GitHub Releases.
 
 Each identifier’s bundle is checked in turn, so a stray registration of the release
 identifier does not hide an installed development build, and the first refusal is

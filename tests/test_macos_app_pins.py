@@ -46,9 +46,11 @@ from metabrowser.cli import clone_report
 from metabrowser.cli.clone_report import LOG_INTERVAL_S, CloneReport, saying_while_waiting
 from metabrowser.cli.doctor import LAUNCH_STORAGE_OVERRIDES, STORAGE_OVERRIDES
 from metabrowser.cli.present import (
+    MINIMUM_MACOS_APP_VERSION,
     MINIMUM_METAB_KEY,
     OPENS_URLS_KEY,
     Presentable,
+    meets_release,
     resolve_target,
 )
 from metabrowser.commit_ids import SHORT_COMMIT_CHARS
@@ -272,6 +274,25 @@ def test_the_app_declares_its_minimum_metab_for_the_doctor() -> None:
 
     info = plistlib.loads((APP / "Resources" / "Info.plist").read_bytes())
     assert info.get(MINIMUM_METAB_KEY) == ".".join(str(part) for part in _minimum_metab())
+
+
+def test_the_minimum_macos_app_version_does_not_exceed_this_checkouts_app() -> None:
+    """``MINIMUM_MACOS_APP_VERSION`` is a valid dotted numeric release and does not exceed
+    ``apps/macos/VERSION``, so a CLI bump cannot accidentally lock out the macOS app
+    developed in the same checkout.
+    """
+
+    assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", MINIMUM_MACOS_APP_VERSION), (
+        f"MINIMUM_MACOS_APP_VERSION is not a dotted numeric release: {MINIMUM_MACOS_APP_VERSION!r}"
+    )
+    app_version = (APP / "VERSION").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", app_version), (
+        f"apps/macos/VERSION is not a dotted numeric release: {app_version!r}"
+    )
+    assert meets_release(app_version, MINIMUM_MACOS_APP_VERSION) is True, (
+        f"MINIMUM_MACOS_APP_VERSION ({MINIMUM_MACOS_APP_VERSION}) exceeds apps/macos/VERSION "
+        f"({app_version}); bump apps/macos/VERSION or lower the CLI floor"
+    )
 
 
 def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None:

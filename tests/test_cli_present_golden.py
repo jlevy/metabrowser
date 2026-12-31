@@ -53,7 +53,9 @@ import pytest
 from metabrowser.cli import present
 from metabrowser.cli.present import (
     APP_BUNDLE_NAME,
+    APP_VERSION_KEY,
     DEV_BUNDLE_ID,
+    MINIMUM_MACOS_APP_VERSION,
     OPENS_URLS_KEY,
     RELEASE_BUNDLE_ID,
     AppLookupError,
@@ -127,7 +129,11 @@ class _Sandbox:
         (notes / "run-me.command").write_text("echo hi\n")
         # `~/Applications/Metabrowser.app` with the sandbox as the home folder, and in two
         # other home folders.
-        self.current = _app(tmp_path / "Applications", "Metabrowser.app", {OPENS_URLS_KEY: True})
+        self.current = _app(
+            tmp_path / "Applications",
+            "Metabrowser.app",
+            {OPENS_URLS_KEY: True, APP_VERSION_KEY: MINIMUM_MACOS_APP_VERSION},
+        )
         self.older_home = tmp_path / "older-home"
         self.older = _app(self.older_home / "Applications", "Metabrowser.app", {})
         self.copy_home = tmp_path / "copy-home"
@@ -138,7 +144,9 @@ class _Sandbox:
         _app(self.copy_home / "Applications", "Metabrowser.app", terminal_info)
         # Where `make macos-app` leaves a development build, and where Terminal is.
         self.build = _app(
-            tmp_path / "apps/macos/build/dev", "Metabrowser.app", {OPENS_URLS_KEY: True}
+            tmp_path / "apps/macos/build/dev",
+            "Metabrowser.app",
+            {OPENS_URLS_KEY: True, APP_VERSION_KEY: MINIMUM_MACOS_APP_VERSION},
         )
         self.terminal = _app(tmp_path / "Utilities", "Terminal.app", terminal_info)
         self.opener = _stand_in(tmp_path / "system", "open")
