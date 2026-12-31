@@ -727,6 +727,18 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func anInitiallyUsablePathAndLeavingLowDataModeReleaseDeferredWork() {
+        let available = Recorder<Bool>()
+        let monitor = SystemReachability(onTransition: { _ in }, onRecheckFailures: {})
+        monitor.onAvailable = { available.append(true) }
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true))
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: false))
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true, isConstrained: true))
+        #expect(available.count == 1)
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true))
+        #expect(available.count == 2)
+    }
+
     @Test func systemReachabilityFeedsTransitionsAndDebouncedRecheck() async {
         let transitions = Recorder<ConnectivityTransition>()
         let rechecks = Recorder<Bool>()

@@ -45,6 +45,11 @@ def _font_pull(
         "--all",
         help="Pull all curated built-in and installed custom fontsets.",
     ),
+    builtins_only: bool = typer.Option(
+        False,
+        "--builtins-only",
+        help="With --all, skip custom fontsets and locally edited built-ins.",
+    ),
     force: bool = typer.Option(
         False,
         "--force",
@@ -64,6 +69,7 @@ def _font_pull(
         ctx,
         target=target,
         pull_all=pull_all,
+        builtins_only=builtins_only,
         force=force,
         reset=reset,
         output=OutputManager(context),

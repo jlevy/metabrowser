@@ -8,6 +8,9 @@
 public nonisolated enum ChildEnvironment {
     public static let systemPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
+    /// Manual offline mode, as read by `metabrowser.connectivity.is_offline_env`.
+    public static let offlineVariable = "METABROWSER_OFFLINE"
+
     /// Identity, locale, temporary-directory, ssh-agent, and proxy names. Everything
     /// else is dropped. `metab` runs Git over ssh with `BatchMode`, so without the agent
     /// socket an ssh remote fails; Git and `gh` honor the proxy variables.
@@ -19,6 +22,7 @@ public nonisolated enum ChildEnvironment {
         // An app started with it, as `make run` starts a development build, records no
         // recent target, and neither does any `metab` it runs.
         RecentTargets.recordVariable,
+        offlineVariable,
         // The configuration directory (`configuration_directory` in `metabrowser.home`),
         // which holds the recent targets and `config.yml`. An app started with one, as
         // the hand checks start a development build, keeps its list there: the `metab`

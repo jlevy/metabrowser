@@ -15,6 +15,8 @@ final class SystemReachability {
     private let monitorQueue = DispatchQueue(
         label: "\(appIdentity.bundleIdentifier).reachability", qos: .utility)
     private let recheckDelay: Duration
+    /// An initially usable path needs no server hint but may unblock deferred work.
+    var onAvailable: () -> Void = {}
     private let onTransition: (ConnectivityTransition) -> Void
     private let onRecheckFailures: () -> Void
     private var stateMachine: ConnectivityStateMachine
@@ -76,8 +78,12 @@ final class SystemReachability {
     }
 
     func handlePathUpdate(_ snapshot: NetworkSnapshot) {
-        guard let transition = stateMachine.update(snapshot) else { return }
-        apply(transition)
+        let first = stateMachine.current == nil
+        if let transition = stateMachine.update(snapshot) {
+            apply(transition)
+        } else if first {
+            onAvailable()
+        }
     }
 
     func handleWake() {
@@ -95,6 +101,7 @@ final class SystemReachability {
             recheckTask = nil
         }
         onTransition(transition)
+        if payload.hint == .online && !payload.constrained { onAvailable() }
         if transition.shouldRecheckFailures {
             scheduleRecheck()
         }

@@ -18,7 +18,8 @@ The macOS app is an alpha preview: disk images are published on
 and you can also build the app from source on your Mac.
 Current alpha images (`0.2.0`) are ad hoc signed and not yet notarized by Apple;
 Developer ID signing, notarization, and a Homebrew cask are planned for a future
-release. On `main`, the app needs `metab` 0.19.0 or later.
+release. On `main`, the app needs `metab` 0.20.0 or later.
+Until that release reaches PyPI, use the CLI from the same source checkout.
 See the [app release notes](../apps/macos/README.md#release-notes) for the changes and
 [The macOS App](#the-macos-app) for how to install, verify, and select a runtime.
 
@@ -110,9 +111,12 @@ metab font pull --all
 metab docs
 ```
 
-The macOS app also runs `metab font pull --all` quietly in the background once it adopts
-a compatible `metab` runtime.
-In a source checkout, `make fonts-pull` runs the same command.
+In a source checkout, `make fonts-pull` runs `metab font pull --all`. The macOS app adds
+`--builtins-only` for background downloads, so custom fontsets and edited definitions
+require an explicit pull.
+It waits for a network connection outside Low Data Mode.
+Launching the app with `METABROWSER_OFFLINE=1` disables background font downloads and
+passes offline mode to its servers.
 
 Doctor can report missing optional tools while local files still work.
 Read the affected capability and remedy in each row;

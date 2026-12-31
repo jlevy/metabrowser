@@ -513,18 +513,41 @@ nonisolated enum ContractGolden {
         let setup = RuntimeSetup(
             runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
             tools: ToolPaths())
-        let spec = FontWarmup.spec(
+        let spec = try #require(FontWarmup.spec(
             setup: setup,
             inherited: [
                 "HOME": "\(ContractGolden.sandbox)/home",
                 "METABROWSER_CACHE_DIR": "\(ContractGolden.sandbox)/ignored-cache",
-            ])
+                "METABROWSER_OFFLINE": "0",
+            ], network: NetworkSnapshot(isSatisfied: true)))
         #expect(spec.executable == "/opt/metab")
         #expect(spec.arguments == pull.words)
         #expect(spec.environment["HOME"] == "\(ContractGolden.sandbox)/home")
         #expect(spec.environment["METABROWSER_CACHE_DIR"] == nil)
         #expect(pull.words == FontWarmup.arguments)
         #expect(pull.result.succeeded)
+    }
+
+    @Test(arguments: ["1", "yes", " ON ", "True"])
+    func offlineLaunchSkipsWarmupAndKeepsServersOffline(value: String) {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        let inherited = ["METABROWSER_OFFLINE": value, "METABROWSER_CACHE_DIR": "/untrusted"]
+        let child = ChildEnvironment.build(inherited: inherited, toolDirectories: [])
+        #expect(child["METABROWSER_OFFLINE"] == value)
+        #expect(child["METABROWSER_CACHE_DIR"] == nil)
+        #expect(FontWarmup.spec(
+            setup: setup, inherited: inherited, network: NetworkSnapshot(isSatisfied: true)) == nil)
+    }
+
+    @Test func warmupDefersUntilOnlineAndOutOfLowDataMode() {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        for network in [nil, NetworkSnapshot(isSatisfied: false), NetworkSnapshot(isSatisfied: true, isConstrained: true)] {
+            #expect(FontWarmup.spec(setup: setup, inherited: [:], network: network) == nil)
+        }
     }
 
     // MARK: - Check Setup

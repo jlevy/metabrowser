@@ -302,6 +302,7 @@ def pull_fontsets(
     *,
     target: str | None,
     pull_all: bool,
+    builtins_only: bool,
     force: bool,
     reset: bool,
     output: OutputManager | None = None,
@@ -312,6 +313,8 @@ def pull_fontsets(
 
     if bool(target) == pull_all:
         ctx.fail("provide either a fontset ID/file path or --all (not both)")
+    if builtins_only and (not pull_all or reset):
+        ctx.fail("--builtins-only requires --all and cannot be combined with --reset")
 
     out = output if output is not None else OutputManager(CommandContext())
     registry = _registry(cache_root, allow_loopback=allow_loopback)
@@ -354,7 +357,8 @@ def pull_fontsets(
                 selected = [
                     entry
                     for entry in registry.list_entries()
-                    if (
+                    if (not builtins_only or (entry.builtin and not entry.edited))
+                    and (
                         entry.effective_fontset is None
                         or entry.effective_fontset.delivery != "system"
                     )

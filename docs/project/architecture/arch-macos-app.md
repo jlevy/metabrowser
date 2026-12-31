@@ -447,6 +447,10 @@ shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, 
 oldest `metab` the app runs.
 The app needs the [Open File bridge](#open-links-and-the-host-descriptor): the server
 marks files it can open and supplies the media type for a downloaded copy.
+Background font downloads use `metab font pull --all --builtins-only` so only unmodified
+bundled definitions can supply download URLs.
+`FontWarmup` skips manual offline mode and waits for `SystemReachability` to report a
+usable connection outside Low Data Mode.
 The app also uses `GET /api/identity`, `metab serve --exit-on-eof`, `metab open`,
 `metab recent`, and `--color`. A development build of the minimum counts as it, or no
 checkout would run, so the number alone does not prove the redesigned CLI, and

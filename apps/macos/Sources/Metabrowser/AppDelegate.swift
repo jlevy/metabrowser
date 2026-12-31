@@ -165,9 +165,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
         }
-        if let launchable = selection.launchableSetup {
-            warmFontsIfNeeded(for: launchable)
-        }
         startWatching()
         startReachability()
     }
@@ -180,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRecheckFailures: { [weak self] in
                 self?.recheckFailuresAfterReconnect()
             })
+        monitor.onAvailable = { [weak self] in self?.warmFontsIfNeeded() }
         reachability = monitor
         monitor.start()
     }
@@ -1182,7 +1180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLog.app.info(
             "using metab \(found.runtime.version, privacy: .public) at \(found.runtime.executable, privacy: .public) (\(found.runtime.source.label, privacy: .public))"
         )
-        warmFontsIfNeeded(for: found)
+        warmFontsIfNeeded()
         runtimeModel.guide = nil
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
@@ -1199,12 +1197,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func warmFontsIfNeeded(for setup: RuntimeSetup) {
-        guard !isQuitting else { return }
-        guard warmedFontsForRuntime != setup.runtime else { return }
+    private func warmFontsIfNeeded() {
+        guard !isQuitting, let setup = operations.launchableSetup(),
+              warmedFontsForRuntime != setup.runtime,
+              let command = FontWarmup.spec(
+                setup: setup, inherited: ProcessInfo.processInfo.environment,
+                network: reachability?.currentSnapshot)
+        else { return }
         warmedFontsForRuntime = setup.runtime
         fontWarmupTask?.cancel()
-        let command = FontWarmup.spec(setup: setup, inherited: ProcessInfo.processInfo.environment)
         let targetRuntime = setup.runtime
         fontWarmupTask = Task.detached(priority: .utility) { [weak self] in
             let result = await CommandRunner.live(command, FontWarmup.timeout)

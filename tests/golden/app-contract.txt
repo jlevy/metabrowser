@@ -705,7 +705,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 event-log/empty
-# metab font pull --all
+# metab font pull --all --builtins-only
 exit: 0
 --- stdout ---
 --- stderr ---

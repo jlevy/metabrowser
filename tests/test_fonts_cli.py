@@ -29,6 +29,7 @@ from metabrowser.fonts import (
     compile_fontset_schema,
     fontset_schema_sha256,
     load_builtin_fontset,
+    load_builtin_fontset_text,
 )
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
@@ -216,6 +217,38 @@ def test_doctor_fonts_check_states_and_offline_safety(
     warned = fonts_check()
     assert warned.state == "warning"
     assert "noto" in warned.summary
+
+
+def test_font_warmup_selects_only_unedited_builtins(tmp_path: Path) -> None:
+    env = {**_storage_env(tmp_path), "METABROWSER_OFFLINE": "1"}
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    for name in BUILTIN_FONTSET_IDS:
+        if name != "system":
+            _seed_cached_builtin(root, name)
+    stock = load_builtin_fontset_text("public")
+    overrides = {
+        "public": stock.replace("sans_medium: 550", "sans_medium: 605").encode(),
+        "noto": b"broken: [",
+        "custom": stock.replace("id: public", "id: custom").encode(),
+    }
+    for name, raw in overrides.items():
+        write_font_cache_file(root, f"fonts/installed/{name}.fontset.yml", raw)
+
+    warmup = _run_metab(["font", "pull", "--all", "--builtins-only", "--json"], env=env)
+    assert warmup.exit_code == 0, warmup.stderr
+    assert {item["id"] for item in json.loads(warmup.stdout)["results"]} == (
+        set(BUILTIN_FONTSET_IDS) - {"system"} - overrides.keys()
+    )
+    manual = _run_metab(["font", "pull", "--all", "--json"], env=env)
+    assert manual.exit_code == 1
+    data = json.loads(manual.stdout)
+    assert {item["id"] for item in data["errors"]} == {"noto", "custom"}
+    assert "public" in {item["id"] for item in data["results"]}
+    for flags in (["--all", "--reset"], ["public"]):
+        refused = _run_metab(["font", "pull", *flags, "--builtins-only"], env=env)
+        assert refused.exit_code != 0
+    for name, raw in overrides.items():
+        assert installed_fontset_path(root, name).read_bytes() == raw
 
 
 def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:

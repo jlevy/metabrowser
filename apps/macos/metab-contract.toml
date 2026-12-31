@@ -212,9 +212,9 @@ note = "Settings > Check Setup, which Help > Check Setup… opens: one row of th
 
 [[command]]
 id = "font-pull-all"
-argv = ["font", "pull", "--all"]
+argv = ["font", "pull", "--all", "--builtins-only"]
 source = "Sources/ShellCore/Setup/FontWarmup.swift"
-note = "Warms the local font cache asynchronously once a runtime is adopted so Clean and Noto render offline from local blobs. Only the exit status is observed; offline or older-runtime failures are silent."
+note = "Warms unmodified bundled fontsets in the background when online and outside Low Data Mode. Only the exit status is observed. Manual offline mode disables the command."
 
 [[command]]
 id = "acquire"
@@ -360,6 +360,13 @@ source = "Sources/ShellCore/Runtime/ChildEnvironment.swift"
 golden = "cli-api-event-log.tryscript.md"
 metab = "src/metabrowser/home.py"
 note = "Not set by the app: passed through from the app's own environment, with XDG_STATE_HOME, so a server it starts writes its event log (metabrowser.event_log) where a terminal's would."
+
+[[env]]
+name = "METABROWSER_OFFLINE"
+source = "Sources/ShellCore/Runtime/ChildEnvironment.swift"
+metab = "src/metabrowser/connectivity.py"
+golden = "cli-api-connectivity.tryscript.md"
+note = "An app launched in manual offline mode passes the setting to every child and skips automatic font downloads."
 
 [[env]]
 name = "METABROWSER_EVENT_LOG"

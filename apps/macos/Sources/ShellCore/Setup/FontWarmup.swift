@@ -1,17 +1,21 @@
 import Foundation
 
-/// Warms Metabrowser's local font cache (`metab font pull --all`) in the background once
-/// a compatible runtime is adopted so curated fontsets (`kpress`, `public`, `hanken`,
-/// `hyperlegible`, `noto`, `plex`) stay offline-ready.
-/// Failures (offline, older `metab`, or timeout) are silent: browsing continues cleanly
-/// on fallback fonts.
+/// Only unmodified bundled fontsets may download automatically. Custom sources need
+/// an explicit pull, and browsing uses fallback fonts if the warmup cannot run.
 public nonisolated enum FontWarmup {
-    public static let arguments = ["font", "pull", "--all"]
+    public static let arguments = ["font", "pull", "--all", "--builtins-only"]
     public static let timeout = Duration.seconds(60)
 
-    /// Uses the same executable and environment as a new folder server.
-    public static func spec(setup: RuntimeSetup, inherited: [String: String]) -> LaunchSpec {
-        LaunchSpec(
+    /// Wait for a usable network path. A manual offline request takes precedence
+    /// over any connectivity hint, including a return to Wi-Fi or a wake from sleep.
+    public static func spec(
+        setup: RuntimeSetup, inherited: [String: String], network: NetworkSnapshot?
+    ) -> LaunchSpec? {
+        guard let network, network.isSatisfied, !network.isConstrained else { return nil }
+        let offline = inherited[ChildEnvironment.offlineVariable]?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        guard !["1", "true", "yes", "on"].contains(offline) else { return nil }
+        return LaunchSpec(
             executable: setup.runtime.executable,
             arguments: arguments,
             environment: ChildEnvironment.build(

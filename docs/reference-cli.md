@@ -1195,6 +1195,10 @@ metab font export --format json
 metab font remove noto
 ```
 
+`metab font pull --all` includes installed custom fontsets and edited built-ins.
+Use `metab font pull --all --builtins-only` to download only unedited built-ins.
+The macOS app uses this narrower selection for automatic downloads.
+
 `metab font export --format json` writes a deterministic JSON catalog of all curated
 built-in fontsets (including `contract`, `default`, `schema_sha256`, `builtin_order`,
 and each fontset’s `sources_digest` and validated `Fontset/v1` definition) for
