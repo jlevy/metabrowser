@@ -5,7 +5,7 @@ title: Agent operations views for Claude Code and Codex
 kind: epic
 status: in_progress
 priority: 2
-version: 37
+version: 42
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 refs:
   - kind: pr
@@ -65,6 +65,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1340
     at: 2026-12-30T22:47:39.394Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1347
+    at: 2026-12-31T01:17:18.599Z
 delegate: codex@spud10
 labels:
   - linear
@@ -89,10 +92,14 @@ child_order_hints:
   - is-01mb4cphh12m5yc9g7z3qk4d75
   - is-01mb4cpj3e4cb91v2gd4g3cktj
   - is-01mb4cpjpn3ac7anr5verg3mcq
+  - is-01mb4tqzz2cd8am6rcnyv961a6
+  - is-01mb4tr0mrec2aty4vkzqh5rwr
+  - is-01mb4tr18te960z6vkd4s0p9jj
+  - is-01mb4tr1w12743qma5bwce2yxn
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:40.914Z
-updated_at: 2026-12-30T22:47:39.395Z
+updated_at: 2026-12-31T01:17:18.600Z
 started_at: 2026-12-04T00:03:35.201Z
 duplicate_of: null
 extensions:
