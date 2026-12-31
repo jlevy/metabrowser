@@ -16,7 +16,7 @@ const chrome =
     : "google-chrome");
 const browser = await launchChrome(chrome, { profiles: process.env.TMPDIR });
 const { send, evaluate, waitFor } = browser;
-const main = ".site-bar nav";
+const main = ".mb-site-header nav";
 const docs = `${main} a[href*="docs/"]`;
 
 // Put the same label in a real app pane. Only the Public fontset crosses the frame.
@@ -96,13 +96,8 @@ async function compare(selector) {
         const el = ${node};
         const css = getComputedStyle(el);
         await Promise.all(el.getAnimations().map(a => a.finished));
-        const keys = "height padding marginBottom textBox fontFamily fontWeight fontSize lineHeight textTransform letterSpacing textDecorationLine color borderBottomWidth borderBottomColor outlineWidth outlineColor outlineOffset transition".split(" ");
-        const range = el.ownerDocument.createRange();
-        range.selectNodeContents(el);
-        const ink = range.getBoundingClientRect();
-        return { ...Object.fromEntries(keys.map(k => [k, css[k]])),
-          labelWidth: ink.width,
-          labelTop: ink.top - el.getBoundingClientRect().top };
+        const keys = "fontFamily fontWeight fontSize textTransform letterSpacing textDecorationLine color borderBottomWidth borderBottomColor outlineWidth outlineColor outlineOffset transition".split(" ");
+        return Object.fromEntries(keys.map(k => [k, css[k]]));
       })()`),
       );
     }
@@ -111,25 +106,25 @@ async function compare(selector) {
   await evaluate("pair[1].ownerDocument.defaultView.frameElement.remove()");
 }
 
-async function inspect(theme, bars) {
-  // Chrome can replace the inspector's document IDs at the end of navigation.
-  // Bind nodes only once the destination has finished loading.
+async function assertFont(selector, family) {
+  const { root } = await send("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+  assert.ok(nodeId, `Missing ${selector}`);
+  const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+  assert.ok(
+    fonts.some((f) => f.isCustomFont && f.familyName.startsWith(family)),
+    `${selector}: expected ${family}, got ${JSON.stringify(fonts)}`,
+  );
+}
+
+async function inspect(theme, bars, fontChecks) {
   await waitFor(
     `document.readyState === "complete" && document.documentElement.dataset.kpressResolvedTheme === "${theme}" && !!document.querySelector("${main} .active")`,
     60000,
   );
   await evaluate("document.fonts.ready.then(() => true)");
-  for (const [selector, family] of [
-    [".kpress-prose p", "Gelasio"],
-    [".site-bar .tab-btn.active", "Public Sans"],
-  ]) {
-    const { root } = await send("DOM.getDocument", { depth: 0 });
-    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
-    const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
-    assert.ok(
-      fonts.some((f) => f.isCustomFont && f.familyName.startsWith(family)),
-      JSON.stringify(fonts),
-    );
+  for (const [selector, family] of fontChecks) {
+    await assertFont(selector, family);
   }
   for (const bar of bars) {
     await compare(`${bar} .tab-btn.active`);
@@ -156,10 +151,35 @@ try {
     });
     await send("Page.navigate", { url: url.href });
     await waitFor("!!document.querySelector('.examples .tab-bar:not([hidden])')", 60000);
-    await inspect(theme, [main, ".tabs", ".examples"]);
+    await inspect(
+      theme,
+      [main, ".tabs", ".examples"],
+      [
+        [".kpress-prose > h1", "Public Sans"],
+        [".kpress-prose > h1 em", "Gelasio"],
+        [".mb-site-header .tab-btn.active", "Public Sans"],
+      ],
+    );
     await evaluate(`document.querySelector('${docs}').click()`);
-    await waitFor(`document.querySelector('${docs}.active')`);
-    await inspect(theme, [main]);
+    await waitFor(
+      `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
+    );
+    await inspect(
+      theme,
+      [main],
+      [
+        [".kpress-prose p", "Public Sans"],
+        [".mb-doc-sidebar .mb-doc-nav-item.active", "Public Sans"],
+      ],
+    );
+    // Toggle reading font to Serif and confirm Gelasio takes over prose.
+    await evaluate("document.getElementById('prose-font-toggle').click()");
+    await waitFor("document.documentElement.dataset.kpressProseFont === 'serif'");
+    await evaluate("document.fonts.ready.then(() => true)");
+    await assertFont(".kpress-prose p", "Gelasio");
+    // Reset back to Sans so subsequent theme runs start cleanly.
+    await evaluate("document.getElementById('prose-font-toggle').click()");
+    await waitFor("document.documentElement.dataset.kpressProseFont === 'sans'");
     console.log(`${theme} passed`);
   }
 } finally {

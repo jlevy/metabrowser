@@ -22,6 +22,56 @@ MANUALS = {
     "docs/README.md": "docs/index.html",
     **{f"docs/{topic.filename}": f"docs/{topic.name}.html" for topic in TOPICS},
 }
+# Grouped left-rail navigation for the static /docs/ document browser.
+# Every published manual route must appear here exactly once.
+NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "Start Here",
+        (
+            ("Documentation Index", "docs/index.html"),
+            ("Quick Start", "docs/quick-start.html"),
+            ("Installation", "docs/installation.html"),
+            ("UI Walkthrough", "docs/interface.html"),
+            ("The Mac App", "docs/macos.html"),
+            ("Working With Agents", "docs/working-with-agents.html"),
+        ),
+    ),
+    (
+        "Agent Workflows",
+        (
+            ("Agent Workflows", "docs/agent-workflows.html"),
+            ("Presenting Targets", "docs/present.html"),
+            ("Inspecting Data", "docs/inspect.html"),
+            ("Pull Request Workflows", "docs/review-workflow.html"),
+        ),
+    ),
+    (
+        "Features & Formats",
+        (
+            ("CLI Reference", "docs/cli.html"),
+            ("Files & Live Updates", "docs/files.html"),
+            ("Git History", "docs/history.html"),
+            ("Pull Requests & Stacks", "docs/pull-requests.html"),
+            ("Agent Sessions", "docs/sessions.html"),
+            ("Guided Reviews", "docs/guided-review.html"),
+            ("Keyboard Shortcuts", "docs/keyboard.html"),
+        ),
+    ),
+    (
+        "Design & Concepts",
+        (
+            ("Concepts", "docs/concepts.html"),
+            ("System Design", "docs/design.html"),
+        ),
+    ),
+    (
+        "Plugins",
+        (
+            ("Plugin Quickstart", "docs/plugin-quickstart.html"),
+            ("Plugin SDK Reference", "docs/plugins.html"),
+        ),
+    ),
+)
 _SCREENSHOTS = {
     "images/screenshot-files.jpg",
     "images/screenshot-commits.jpg",
@@ -29,6 +79,35 @@ _SCREENSHOTS = {
 }
 # KPress has already escaped code examples and normalized attributes to double quotes.
 _DESTINATION = re.compile(r'(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)"')
+
+
+def render_sidebar(current_route: str) -> str:
+    """Render the left navigation rail for the static two-pane /docs/ browser."""
+    nav_routes = [route for _, items in NAV_GROUPS for _, route in items]
+    if set(nav_routes) != set(MANUALS.values()) or len(nav_routes) != len(MANUALS):
+        raise ValueError("NAV_GROUPS must cover every published manual route exactly once")
+    directory = posixpath.dirname(current_route)
+    groups: list[str] = []
+    for title, items in NAV_GROUPS:
+        links: list[str] = []
+        for label, route in items:
+            href = posixpath.relpath(route, directory)
+            active = route == current_route
+            cls = "mb-doc-nav-item active" if active else "mb-doc-nav-item"
+            current = ' aria-current="page"' if active else ""
+            links.append(f'<a class="{cls}" href="{escape(href)}"{current}>{escape(label)}</a>')
+        groups.append(
+            f'<div class="mb-doc-nav-group">'
+            f'<div class="mb-doc-nav-title">{escape(title)}</div>'
+            f"{''.join(links)}"
+            f"</div>"
+        )
+    return (
+        '<aside class="mb-doc-sidebar" id="doc-sidebar" aria-label="Manuals">'
+        f"{''.join(groups)}"
+        "</aside>"
+        '<div class="mb-doc-backdrop" id="doc-backdrop" hidden></div>'
+    )
 
 
 def readme_sections(markdown: str) -> dict[str, str]:

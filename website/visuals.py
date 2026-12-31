@@ -24,18 +24,20 @@ def _regions(stylesheet: Path) -> str:
         if mode not in ("start", "controls") or not closing.startswith("end */"):
             raise ValueError(f"Invalid standalone region in {stylesheet.name}")
         if mode == "controls":
-            # KPress prose styles all links. A control inside a document
-            # must keep the chrome's own ink, hover and focus rules.
-            block = f":root :is(.site-bar, .gallery, .quick-start) {{\n{block}\n}}"
+            # KPress prose styles all links. Controls inside the header,
+            # start strip, or showcase keep the chrome's ink, hover, and focus rules.
+            block = f":root :is(.mb-site-header, .mb-showcase, .mb-start) {{\n{block}\n}}"
         fragments.append(block)
     return re.sub(r"/\*.*?\*/", "", "\n".join(fragments), flags=re.DOTALL)
 
 
 def theme(package: Path) -> str:
     rules = _regions(package / "static/styles.css")
-    # KPress resolves the system theme before first paint. Bind it to the
-    # app's dark palette, including every alias used by a control state.
+    # KPress resolves the system theme and reading-font preference before first
+    # paint. Bind both attributes directly to Metabrowser's dark palette and
+    # sans-prose rules so static pages stay in sync with the app.
     rules = rules.replace('[data-theme="dark"]', '[data-kpress-resolved-theme="dark"]')
+    rules = rules.replace('[data-prose-font="sans"]', '[data-kpress-prose-font="sans"]')
     # In a standalone page KPress owns the document host, including the
     # desktop outline on the right and the narrow-screen drawer.
     reader = _regions(package / "builtin_plugins/markdown/markdown.css")
@@ -62,7 +64,11 @@ def icons(package: Path) -> dict[str, str]:
     stroke = _one(r"^\s*var S =\s*'([^']+)';", registry, "S")
     attrs = _one(r"^\s*var SA = \x60([^\x60]+)\x60;", registry, "SA")
     attrs = attrs.replace("${S}", stroke)
-    result = _glyphs(registry, "ICONS", ("copy",))
+    result = _glyphs(
+        registry,
+        "ICONS",
+        ("copy", "sun", "moon", "monitor", "serif", "sans", "list"),
+    )
     result.update(_glyphs(sdk, "destinationGlyphs", ("github", "arrowRight")))
     css = (package / "static/styles.css").read_text(encoding="utf-8")
     mask = _one(

@@ -82,12 +82,26 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
         if path.is_file():
             assert sha256(path.read_bytes()).hexdigest().startswith(path.stem.rsplit("-", 1)[1])
     css = next(assets.glob("*.css")).read_text(encoding="utf-8")
+    assert "--kpress-doc-accent: var(--link);" in css
+    assert '[data-kpress-prose-font="sans"]' in css
     urls = re.findall(r"""url\(["']?([^)"']+)""", css)
     assert urls
     for url in urls:
         if url.startswith("data:"):
             continue
         assert (assets / url).is_file() and (assets / url).parent == assets
+    home_html = (first / "index.html").read_text(encoding="utf-8")
+    assert "mono-planetaire" not in home_html
+    assert 'id="theme-toggle"' in home_html
+    assert 'class="mb-card-grid"' in home_html
+    install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
+    assert "mono-planetaire" not in install_html
+    assert 'id="doc-sidebar"' in install_html
+    assert 'id="prose-font-toggle"' in install_html
+    assert (
+        'class="mb-doc-nav-item active" href="installation.html" aria-current="page"'
+        in install_html
+    )
 
 
 def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:

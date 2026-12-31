@@ -1,10 +1,23 @@
-<div class="site-bar" id="get-started">
-  <a class="header-path wordmark" href="$home#get-started"><span><img src="$icon" width="28" height="28" alt="">Metabrowser</span></a>
-  <nav class="tab-bar" aria-label="Main">
-    <a class="tab-btn$start_state" href="$home#get-started"$start_current>Get started</a>
-    <a class="tab-btn" href="$home#features">Features</a>
-    <a class="tab-btn" href="$home#plugins">Plugins</a>
-    <a class="tab-btn$docs_state" href="$docs"$docs_current>Docs</a>
-    <a class="tab-btn" href="$repo">$github GitHub</a>
-  </nav>
-</div>
+<header class="mb-site-header$header_class">
+  <div class="mb-site-bar">
+    <div class="mb-site-brand">
+      $drawer_btn
+      <a class="header-path wordmark" href="$home"><span><img src="$icon" width="24" height="24" alt="">Metabrowser</span></a>
+    </div>
+    <div class="mb-site-nav-group">
+      <nav class="tab-bar" aria-label="Main">
+        <a class="tab-btn$start_state" href="$home"$start_current>Overview</a>
+        <a class="tab-btn$docs_state" href="$docs"$docs_current>Docs</a>
+        <a class="tab-btn" href="$repo">$github GitHub</a>
+      </nav>
+      <div class="mb-header-controls">
+        $font_btn
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch color theme" title="Theme: System" data-theme-icon="system">
+          <span class="theme-icon theme-icon-system">$monitor</span>
+          <span class="theme-icon theme-icon-light">$sun</span>
+          <span class="theme-icon theme-icon-dark">$moon</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</header>

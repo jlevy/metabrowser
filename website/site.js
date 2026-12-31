@@ -1,5 +1,95 @@
 // @ts-check
 (() => {
+  const root = document.documentElement;
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+  /** @param {string} key @param {string} value */
+  function savePref(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Storage can be blocked in private contexts.
+    }
+  }
+
+  /** @param {string} mode */
+  function applyTheme(mode) {
+    const valid = mode === "light" || mode === "dark" ? mode : "system";
+    const resolved = valid === "system" ? (darkQuery.matches ? "dark" : "light") : valid;
+    root.dataset.kpressTheme = valid;
+    root.dataset.kpressResolvedTheme = resolved;
+    const button = document.getElementById("theme-toggle");
+    if (button instanceof HTMLButtonElement) {
+      button.dataset.themeIcon = valid;
+      const label = valid === "system" ? "System" : valid === "dark" ? "Dark" : "Light";
+      button.title = `Theme: ${label} (click to switch)`;
+      button.setAttribute("aria-label", `Theme: ${label}. Click to switch.`);
+    }
+  }
+
+  const themeButton = document.getElementById("theme-toggle");
+  if (themeButton instanceof HTMLButtonElement) {
+    applyTheme(root.dataset.kpressTheme || "system");
+    themeButton.onclick = () => {
+      const order = ["system", "light", "dark"];
+      const current = root.dataset.kpressTheme || "system";
+      const next = order[(order.indexOf(current) + 1) % order.length];
+      savePref("kpress.theme", next);
+      applyTheme(next);
+    };
+    darkQuery.addEventListener("change", () => {
+      if ((root.dataset.kpressTheme || "system") === "system") {
+        applyTheme("system");
+      }
+    });
+  }
+
+  // Docs reading-font toggle (Public Sans <-> Gelasio Serif).
+  const fontButton = document.getElementById("prose-font-toggle");
+  if (fontButton instanceof HTMLButtonElement) {
+    /** @param {string} face */
+    const applyProseFont = (face) => {
+      const next = face === "serif" ? "serif" : "sans";
+      root.dataset.kpressProseFont = next;
+      fontButton.dataset.proseIcon = next;
+      const label = next === "serif" ? "Serif (Gelasio)" : "Sans (Public Sans)";
+      fontButton.title = `Reading font: ${label} (click to switch)`;
+      fontButton.setAttribute("aria-label", `Reading font: ${label}. Click to switch.`);
+    };
+    applyProseFont(root.dataset.kpressProseFont || "sans");
+    fontButton.onclick = () => {
+      const next = root.dataset.kpressProseFont === "serif" ? "sans" : "serif";
+      savePref("kpress.proseFont", next);
+      applyProseFont(next);
+    };
+  }
+
+  // Mobile manual-rail drawer on /docs/ pages.
+  const drawerToggle = document.getElementById("doc-drawer-toggle");
+  const drawerBackdrop = document.getElementById("doc-backdrop");
+  if (drawerToggle instanceof HTMLButtonElement && drawerBackdrop instanceof HTMLElement) {
+    /** @param {boolean} open */
+    const setDrawer = (open) => {
+      document.body.classList.toggle("mb-docs-nav-open", open);
+      drawerToggle.setAttribute("aria-expanded", String(open));
+      drawerBackdrop.hidden = !open;
+    };
+    drawerToggle.onclick = () => setDrawer(!document.body.classList.contains("mb-docs-nav-open"));
+    drawerBackdrop.onclick = () => setDrawer(false);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && document.body.classList.contains("mb-docs-nav-open")) {
+        setDrawer(false);
+        drawerToggle.focus();
+      }
+    });
+  }
+
+  // Homepage-only interactive start strip and quiet feature showcase.
+  const screenEl = document.getElementById("screen");
+  if (!(screenEl instanceof HTMLElement)) {
+    return;
+  }
+
   /** @template {Element} T
    * @param {string} selector
    * @param {new () => T} kind
@@ -17,6 +107,7 @@
   const copyLabel = feedback.textContent;
   const command = get(".command code", HTMLElement);
   const examples = get(".examples div", HTMLElement);
+  const defaultNote = get("#cli-default-note", HTMLElement);
   const hint = get(".hint", HTMLElement);
   get("#download", HTMLAnchorElement).onclick = () => {
     get(".mac-guide", HTMLElement).hidden = false;
@@ -34,7 +125,9 @@
       }
       get("#target", HTMLElement).textContent = button.dataset.target ?? ".";
       get(".hint code", HTMLElement).textContent = button.dataset.search ?? "";
-      hint.hidden = !button.dataset.search;
+      const hasSearch = Boolean(button.dataset.search);
+      hint.hidden = !hasSearch;
+      defaultNote.hidden = hasSearch;
     };
   }
   copy.onclick = async () => {
@@ -58,7 +151,7 @@
     }, 1500);
   };
 
-  const screen = get("#screen", HTMLElement);
+  const screen = screenEl;
   const still = get("#still", HTMLAnchorElement);
   const image = get("#still img", HTMLImageElement);
   const screenshot = get("#screenshot", HTMLAnchorElement);
@@ -224,17 +317,4 @@
     full.load();
     sync();
   };
-  function markLocation() {
-    for (const link of document.querySelectorAll(".site-bar nav a")) {
-      const current = link.getAttribute("href") === (location.hash || "#get-started");
-      link.classList.toggle("active", current);
-      if (current) {
-        link.setAttribute("aria-current", "location");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    }
-  }
-  window.addEventListener("hashchange", markLocation);
-  markLocation();
 })();

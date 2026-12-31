@@ -17,6 +17,7 @@ from kpress.format import (
     DocumentTree,
     RenderOptions,
     materialize_package_assets,
+    parse_markdown,
     render_page,
 )
 
@@ -30,7 +31,14 @@ from metabrowser.fonts.schema import ResolvedFontFace
 from metabrowser.kpress_adapter import document_options, kpress_asset_url_prefix
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from website import visuals
-from website.manuals import MANUALS, REPO, quick_start, readme_sections, rewrite
+from website.manuals import (
+    MANUALS,
+    REPO,
+    quick_start,
+    readme_sections,
+    render_sidebar,
+    rewrite,
+)
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
@@ -106,6 +114,79 @@ def build(output: Path, media: Path | None = None) -> None:
                 file.unlink()
 
 
+def _render_inline_markdown(markdown: str) -> str:
+    """Render concise card copy through KPress's sanitized Markdown parser."""
+    tree = parse_markdown(markdown.strip(), title="", trust_mode="sanitized")
+    html = tree.html.strip()
+    if html.startswith("<p>") and html.endswith("</p>") and html.count("<p>") == 1:
+        return html[3:-4]
+    return html
+
+
+def _render_home_sections(
+    features: list[dict[str, str]],
+    manuals_highlights: list[list[str]],
+    arrow_svg: str,
+) -> str:
+    """Build reusable hairline card grids for features and built-in manuals."""
+    feature_cards: list[str] = []
+    for item in features:
+        body_html = _render_inline_markdown(item["body"])
+        feature_cards.append(
+            '<div class="mb-card">'
+            f'<h3 class="mb-card-title">{escape(item["title"])}</h3>'
+            f'<p class="mb-card-body">{body_html}</p>'
+            "</div>"
+        )
+    manual_cards: list[str] = []
+    for title, href, summary in manuals_highlights:
+        manual_cards.append(
+            f'<a class="mb-card mb-manual-card" href="{escape(href)}">'
+            f'<span class="mb-card-title">{escape(title)}</span>'
+            f'<span class="mb-card-body">{escape(summary)}</span>'
+            "</a>"
+        )
+    return (
+        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
+        '<div class="mb-section-head">'
+        '<div><p class="mb-section-eyebrow">Capabilities</p>'
+        '<h2 id="features-heading">Built for speed, scale, and extensibility</h2></div>'
+        f'<a class="mb-section-link" href="../docs/metabrowser-system-design.md">System design {arrow_svg}</a>'
+        "</div>"
+        f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
+        "</section>"
+        '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
+        '<div class="mb-section-head">'
+        '<div><p class="mb-section-eyebrow">Documentation</p>'
+        '<h2 id="manuals-heading">Read the same manuals shipped with <code>metab docs</code></h2></div>'
+        f'<a class="mb-section-link" href="../docs/README.md">Open doc browser {arrow_svg}</a>'
+        "</div>"
+        '<p class="mb-editorial-note">'
+        "Every guide below is rendered directly from the repository’s checked-in Markdown—"
+        '<span class="mb-serif-accent">one source for GitHub, the CLI, the Mac app, and the web.</span>'
+        "</p>"
+        f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
+        "</section>"
+    )
+
+
+def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
+    """Mount the static two-pane Metabrowser document browser around KPress's viewport."""
+    body_tag = '<body class="kpress-frame" data-kpress-frame>'
+    main_tag = '<main class="kpress-page-main kpress-viewport" data-kpress-viewport>'
+    close_body = "</body>"
+    if body_tag not in html or main_tag not in html or close_body not in html:
+        raise ValueError("Unexpected KPress standalone page structure")
+    html = html.replace(body_tag, '<body class="kpress-frame mb-docs-body" data-kpress-frame>', 1)
+    html = html.replace(
+        main_tag,
+        f'{nav}\n  <div class="mb-doc-shell">\n    {sidebar}\n'
+        '    <main class="kpress-page-main kpress-viewport mb-doc-pane" data-kpress-viewport>',
+        1,
+    )
+    return html.replace(close_body, "  </div>\n</body>", 1)
+
+
 def render(output: Path, media: Path | None) -> None:
     """A checkout has a still gallery. A filmed build requires the complete local set."""
     source = (SITE / "index.md").read_text(encoding="utf-8")
@@ -123,7 +204,8 @@ def render(output: Path, media: Path | None) -> None:
         )
     for index, example in enumerate(settings["examples"]):
         examples.append(
-            f'<button class="tab-btn{" active" if index == 0 else ""}" aria-pressed="{str(index == 0).lower()}" '
+            f'<button type="button" class="tab-btn{" active" if index == 0 else ""}" '
+            f'aria-pressed="{str(index == 0).lower()}" '
             f'data-target="{escape(example["target"])}" '
             f'data-search="{escape(example.get("search", ""))}">{escape(example["name"])}</button>'
         )
@@ -167,6 +249,23 @@ def render(output: Path, media: Path | None) -> None:
         tour=escape(tour),
         tour_title="Full walkthrough" if media else "Watch the demo",
     )
+
+    def _no_images(_name: str, _data: bytes) -> str:
+        raise ValueError("Unexpected image in homepage card")
+
+    home_sections = rewrite(
+        DocumentTree(
+            title="",
+            html=_render_home_sections(
+                settings["features"],
+                settings["manuals_highlights"],
+                glyphs["arrowRight"],
+            ),
+            profile="document",
+        ),
+        HOME,
+        _no_images,
+    ).html
     styles = (
         visuals.theme(APP)
         + f"\n:root {{ --doc-max-chars: {DOC_MAX_CHARS_DEFAULT}; }}\n"
@@ -195,29 +294,54 @@ def render(output: Path, media: Path | None) -> None:
         nonlocal manifest
         home = source == HOME
         base = "" if home else "../"
-        start = "" if home else "../index.html"
+        start = "index.html" if home else "../index.html"
+        drawer_btn = (
+            ""
+            if home
+            else (
+                '<button type="button" class="icon-btn mb-drawer-toggle" id="doc-drawer-toggle" '
+                'aria-controls="doc-sidebar" aria-expanded="false" aria-label="Toggle manuals menu" '
+                f'title="Manuals">{glyphs["list"]}</button>'
+            )
+        )
+        font_btn = (
+            ""
+            if home
+            else (
+                '<button type="button" class="icon-btn" id="prose-font-toggle" '
+                'aria-label="Switch reading font" title="Reading font: Sans" '
+                'data-prose-icon="sans">'
+                f'<span class="font-icon font-icon-sans">{glyphs["sans"]}</span>'
+                f'<span class="font-icon font-icon-serif">{glyphs["serif"]}</span>'
+                "</button>"
+            )
+        )
         nav = header.substitute(
             github=glyphs["github"],
+            monitor=glyphs["monitor"],
+            sun=glyphs["sun"],
+            moon=glyphs["moon"],
             icon=base + icon,
             home=start,
             repo=REPO,
             docs=base + MANUALS["docs/README.md"],
+            header_class=" mb-home-header" if home else " mb-docs-header",
+            drawer_btn=drawer_btn,
+            font_btn=font_btn,
             start_state=" active" if home else "",
             docs_state="" if home else " active",
-            start_current=' aria-current="location"' if home else "",
+            start_current=' aria-current="page"' if home else "",
             docs_current="" if home else ' aria-current="page"',
         )
         canonical = route.removesuffix("index.html")
         head = (
             f'<link rel="canonical" href="https://metabrowser.dev/{canonical}">\n'
             f'<link rel="icon" href="{base}{icon}">\n'
-            f'<link rel="stylesheet" href="{base}{css}">'
+            f'<link rel="stylesheet" href="{base}{css}">\n'
+            f'<script defer src="{base}{script}"></script>'
         )
         if home:
-            head += (
-                f'<meta property="og:image" content="https://metabrowser.dev/{posters["overview"]}">'
-                f'<script defer src="{script}"></script>'
-            )
+            head += f'\n<meta property="og:image" content="https://metabrowser.dev/{posters["overview"]}">'
 
         def transform(tree: DocumentTree) -> DocumentTree:
             tree = rewrite(tree, source, save_image)
@@ -226,12 +350,20 @@ def render(output: Path, media: Path | None) -> None:
             slot = "<p>METABROWSER_GALLERY</p>"
             if tree.html.count(slot) != 1:
                 raise ValueError("Expected one <!-- demos --> slot")
-            return replace(tree, html=tree.html.replace(slot, gallery))
+            return replace(tree, html=tree.html.replace(slot, gallery + "\n" + home_sections))
 
-        title = markdown.splitlines()[0].removeprefix("# ").replace("**", "").rstrip(".")
+        title = (
+            markdown.splitlines()[0]
+            .removeprefix("# ")
+            .replace("**", "")
+            .replace("*", "")
+            .rstrip(".")
+        )
         page = render_page(
             DocumentInput(
-                title=f"{title} | Metabrowser",
+                title="Metabrowser — Fast local browser for files, Git, and PRs"
+                if home
+                else f"{title} | Metabrowser",
                 source_path=source,
                 logical_path=route,
                 source_text=markdown,
@@ -239,28 +371,41 @@ def render(output: Path, media: Path | None) -> None:
             ),
             RenderOptions(
                 **document_options(),
+                mono_font="system",
+                prose_font="sans",
                 content_card=False,
                 widgets={"settings": "off"},
                 include_toc="off" if home else "auto",
                 asset_mode="linked",
                 asset_url_prefix=f"{base}{directory}/",
                 head_extra_html=head,
-                header_html=nav,
+                header_html=nav if home else "",
                 transform_tree=transform,
-                footer_html=f'<a href="{start}#get-started">Get started</a>'
+                footer_html=f'<a href="{start}">Overview</a>'
+                f'<a href="{base}docs/quick-start.html">Quick Start</a>'
                 f'<a href="{base}docs/installation.html">Installation</a>'
-                f'<a href="{base}docs/interface.html">User guide</a>'
+                f'<a href="{base}docs/interface.html">UI Walkthrough</a>'
+                f'<a href="{REPO}">GitHub</a>'
                 f'<a href="{base}{credits}">Credits</a>',
             ),
         )
         if page.diagnostics:
             raise ValueError(f"{source}: {page.diagnostics}")
+        html = page.html
+        if home:
+            html = html.replace(
+                '<body class="kpress-frame" data-kpress-frame>',
+                '<body class="kpress-frame mb-home-body" data-kpress-frame>',
+                1,
+            )
+        else:
+            html = _wrap_doc_shell(html, nav, render_sidebar(route))
         # Different page depths address the same output files.
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))
         target = output / route
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(page.html, encoding="utf-8")
+        target.write_text(html, encoding="utf-8")
 
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():

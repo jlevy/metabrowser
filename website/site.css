@@ -1,172 +1,471 @@
-/* KPress owns the reading column. The three tab bars use the app's controls. */
-.kpress-page-main {
-  --kpress-measure: var(--doc-measure);
+/* Metabrowser static site layout — consumes tokens and primitives from styles.css. */
+
+/* ── Shared chrome & header ─────────────────────────────────── */
+body.kpress-frame {
+  font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
-  padding: 0;
 }
+
+.mb-site-header {
+  flex-shrink: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+  color: var(--text);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
 .kpress-page-main .kpress-site-header,
 .kpress-page-main:has(.kpress-toc) .kpress-site-header {
   margin: 0;
-  padding: 0 max(3%, (100% - 1040px) / 2);
+  padding: 0;
   max-width: none;
-  border-color: var(--border);
+  border: 0;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg);
 }
-.site-bar,
-.quick-start,
-.gallery,
-.kpress-site-footer {
-  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
-  color: var(--text);
-}
-.site-bar,
-.examples,
-.command,
-.mac,
-.actions,
-.gallery form,
-.kpress-site-footer {
+
+.mb-site-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 20px;
 }
-.site-bar {
-  flex-wrap: wrap;
-  row-gap: 0;
-  min-height: var(--pane-header-row-height);
+
+.mb-site-header.mb-home-header .mb-site-bar {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px;
 }
-:root .site-bar .header-path.wordmark {
-  --mark: 28px;
+
+.mb-site-brand,
+.mb-site-nav-group,
+.mb-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mb-site-nav-group {
+  gap: 12px;
+}
+
+:root .mb-site-header .header-path.wordmark {
+  --mark: 24px;
   height: var(--section-bar-height);
-  font-size: calc(var(--mark) * 0.6364);
+  font-size: calc(var(--mark) * 0.65);
+  font-weight: var(--weight-bold);
   line-height: 1;
   letter-spacing: 0.12em;
   font-variant-caps: all-small-caps;
   white-space: nowrap;
   text-decoration: none;
 }
+
 .wordmark span {
   display: block;
   line-height: 0;
 }
+
 /* The letters in the 512 px mark share a baseline at y = 339. */
 .wordmark img {
   margin-right: 7px;
   vertical-align: calc(var(--mark) * -173 / 512);
 }
-:root :is(.site-bar, .gallery, .quick-start) .tab-bar {
-  background: var(--bg);
+
+:root :is(.mb-site-header, .mb-showcase, .mb-start) .tab-bar {
+  background: transparent;
   flex-wrap: wrap;
   row-gap: 1px;
   padding-left: 0;
+  border-bottom: 0;
 }
-:root .site-bar .tab-bar {
-  align-self: end;
+
+:root .mb-site-header .tab-bar {
+  align-self: stretch;
   margin-bottom: -1px;
 }
-.site-bar svg {
+
+:root .mb-site-header .tab-btn {
+  block-size: 44px;
+  line-height: calc(44px - var(--tab-active-border-width));
+}
+
+.mb-site-header svg,
+:is(.mb-start, .mb-showcase) svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
-  vertical-align: -0.28em;
-  margin-right: 2px;
+  vertical-align: -0.25em;
 }
-:root .kpress .kpress-prose:has(.gallery) h1 {
-  text-wrap: balance;
+
+.mb-site-header .tab-btn svg {
+  margin-right: 4px;
+  vertical-align: -0.24em;
 }
-:root .kpress .kpress-prose:has(.gallery) h1 strong {
-  display: inline-block;
-  max-width: 100%;
-  font-weight: inherit;
+
+.mb-header-controls {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  gap: 4px;
 }
-.quick-start {
-  margin-block: 1rem 1.5rem;
+
+.mb-header-controls .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.examples,
-.mac,
-.actions,
-.kpress-site-footer {
+
+.mb-header-controls .icon-btn svg {
+  vertical-align: 0;
+}
+
+.theme-icon,
+.font-icon {
+  display: none;
+  line-height: 0;
+}
+
+#theme-toggle[data-theme-icon="system"] .theme-icon-system,
+#theme-toggle[data-theme-icon="light"] .theme-icon-light,
+#theme-toggle[data-theme-icon="dark"] .theme-icon-dark {
+  display: inline-flex;
+}
+
+#prose-font-toggle[data-prose-icon="sans"] .font-icon-sans,
+#prose-font-toggle[data-prose-icon="serif"] .font-icon-serif {
+  display: inline-flex;
+}
+
+:root .mb-site-header .mb-drawer-toggle {
+  display: none;
+}
+
+/* Upright h2s whenever the docs reading font is Sans (matching design-system.md). */
+html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
+  font-style: normal;
+}
+
+/* ── Shared page main & footer ──────────────────────────────── */
+.kpress-page-main {
+  --kpress-measure: var(--doc-measure);
+  background: var(--bg);
+  color: var(--text);
+  padding: 0;
+}
+
+.kpress-page-main > .kpress-doc {
+  padding-top: var(--content-padding-y);
+}
+
+.kpress-page-main .kpress-site-footer,
+.kpress-page-main:has(.kpress-toc) .kpress-site-footer {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--border);
+  margin: 2rem auto 0;
+  padding: 1.25rem 0 2.5rem;
+  width: min(92%, var(--doc-measure));
+  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+  color: var(--muted);
 }
+
+.kpress-site-footer a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.kpress-site-footer a:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+/* ── Two-pane /docs/ document browser ───────────────────────── */
+body.mb-docs-body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+body.mb-docs-body .mb-doc-pane {
+  height: auto;
+  overflow-y: auto;
+  position: relative;
+}
+
+body.mb-docs-body .mb-doc-pane > .kpress-doc {
+  padding-inline: 28px;
+  padding-top: 24px;
+}
+
+body.mb-docs-body .kpress-site-footer {
+  width: min(calc(100% - 56px), var(--doc-measure));
+}
+
+.mb-doc-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--modal-scrim);
+  z-index: 25;
+}
+
+@media (width < 960px) {
+  :root .mb-site-header .mb-drawer-toggle {
+    display: inline-flex;
+  }
+  .mb-doc-sidebar {
+    position: fixed;
+    top: 45px;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    width: min(82vw, 280px);
+    transform: translateX(-100%);
+    transition: transform var(--transition-fast);
+    box-shadow: var(--shadow-md);
+  }
+  body.mb-docs-nav-open .mb-doc-sidebar {
+    transform: translateX(0);
+  }
+  body.mb-docs-body .mb-doc-pane > .kpress-doc {
+    padding-inline: 18px;
+  }
+}
+
+/* ── Homepage (Public Sans dominant, Gelasio italic highlights) ─ */
+body.mb-home-body .kpress-page-main,
+body.mb-home-body .kpress-page-main .kpress {
+  --kpress-measure: 1040px;
+}
+
+body.mb-home-body .kpress-page-main > .kpress-doc {
+  max-width: 1088px;
+  margin: 0 auto;
+  padding: 28px 24px 0;
+}
+
+body.mb-home-body .kpress-doc-layout,
+body.mb-home-body .kpress-long-text {
+  max-width: none;
+  width: 100%;
+}
+
+body.mb-home-body .kpress-prose {
+  font-family: var(--font-sans);
+  --kpress-host-font-prose: var(--font-sans);
+  max-width: none;
+}
+
+body.mb-home-body .kpress-prose > h1:first-child {
+  font-family: var(--font-sans);
+  font-size: clamp(1.9rem, 3.2vw, 2.65rem);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.028em;
+  line-height: 1.13;
+  color: var(--text);
+  max-width: 24ch;
+  text-wrap: balance;
+  margin: 0 0 12px;
+}
+
+/* Subtle Gelasio italic editorial highlight inside Public Sans hero and callouts. */
+body.mb-home-body .kpress-prose > h1:first-child em,
+.mb-serif-accent {
+  font-family: var(--kpress-host-font-serif);
+  font-style: italic;
+  font-weight: var(--mb-prose-body-weight, 400);
+  letter-spacing: -0.01em;
+}
+
+body.mb-home-body .kpress-prose > h1:first-child + p {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 66ch;
+  margin: 0 0 22px;
+}
+
+body.mb-home-body .kpress-site-footer {
+  max-width: 1072px;
+  width: calc(100% - 48px);
+}
+
+/* ── Compact unified Get Started strip ──────────────────────── */
+.mb-start {
+  margin: 0 0 20px;
+  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+}
+
+.mb-start-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+}
+
+.mb-start-cell {
+  background: var(--bg);
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mb-start-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+}
+
+.mb-start-mac-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+/* High-contrast primary CTA using Metabrowser's exact single blue accent. */
+:root .mb-start a.btn.mb-cta {
+  background: var(--link);
+  border-color: var(--link);
+  color: var(--bg);
+  font-weight: var(--weight-bold);
+  padding: 6px 15px;
+  text-decoration: none;
+}
+
+:root .mb-start a.btn.mb-cta:hover {
+  background: var(--link);
+  border-color: var(--link);
+  color: var(--bg);
+  filter: var(--viz-hover-filter);
+}
+
+.mb-start-meta {
+  color: var(--muted);
+  font-size: var(--nav-font-size);
+}
+
+.mb-start-note,
+.hint,
+.mac-guide {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--nav-font-size);
+  line-height: 1.45;
+}
+
+.mac-guide {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+
 .examples {
-  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+  margin: -4px 0 2px;
 }
-.quick-start .command {
-  border: 1px solid var(--code-border);
-  background: var(--code-bg);
-  padding: 6px 10px;
+
+:root .mb-start .examples .tab-btn {
+  block-size: 30px;
+  line-height: calc(30px - var(--tab-active-border-width));
 }
-.quick-start .command code {
+
+.mb-start-link {
+  font-size: var(--nav-font-size);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.mb-start-link:hover {
+  text-decoration: underline;
+}
+
+:root .mb-start .mb-command-bar code {
   border: 0;
   background: transparent;
   padding: 0;
   font-size: var(--body-font-size);
-  overflow-wrap: anywhere;
-  user-select: all;
+  white-space: nowrap;
+  overflow-x: auto;
 }
+
+:root .mb-start #copy {
+  white-space: nowrap;
+  min-width: 6.2em;
+  flex-shrink: 0;
+}
+
 #target {
   display: inline-block;
   max-width: 100%;
   vertical-align: top;
 }
-:root .quick-start #copy {
-  white-space: nowrap;
-  min-width: 10em;
+
+/* ── Feature showcase stage ─────────────────────────────────── */
+.mb-showcase {
+  margin: 0 0 40px;
+  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
 }
-:is(.quick-start, .gallery) svg {
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-  vertical-align: -0.25em;
-}
-.quick-start .mac {
-  justify-content: start;
-  column-gap: 14px;
-}
-.quick-start .browser {
-  margin-block: 1rem 4px;
-}
-.quick-start a.btn {
-  text-decoration: none;
-}
-.hint,
-.mac-guide,
-.caption {
-  margin-top: 6px;
-  color: var(--muted);
-}
-.gallery {
-  width: min(94cqi, calc(var(--doc-measure) + 6rem));
-  margin-inline: calc((100% - min(94cqi, var(--doc-measure) + 6rem)) / 2);
-  margin-block: 0 1.5rem;
-}
-.tabs {
+
+.mb-showcase-frame {
   border: 1px solid var(--border);
-  position: relative;
-  z-index: 1;
+  border-radius: var(--radius-document);
+  background: var(--bg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
 }
-.tabs a {
+
+:root .mb-showcase .tabs {
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+}
+
+.mb-showcase .tabs a {
   flex: 1 0 auto;
   white-space: nowrap;
 }
+
 .screen {
   display: grid;
   aspect-ratio: 1600 / 1094;
   background: var(--sidebar-bg);
-  border: 1px solid var(--border);
-  border-top: 0;
 }
+
 .screen > * {
   grid-area: 1 / 1;
   min-width: 0;
   min-height: 0;
 }
-.gallery dialog video {
+
+.mb-showcase dialog video {
   width: 100%;
   display: block;
   max-height: 81vh;
 }
-.gallery .screen img,
-.gallery .screen video {
+
+.mb-showcase .screen img,
+.mb-showcase .screen video {
   display: block;
   width: 100%;
   height: 100%;
@@ -174,76 +473,200 @@
   object-fit: contain;
   margin: 0;
 }
-.actions {
-  padding-top: 8px;
-  gap: 14px;
+
+.mb-showcase-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  background: var(--sidebar-bg);
+  border-top: 1px solid var(--border);
 }
-#tour {
+
+.mb-showcase-foot .caption {
+  color: var(--text);
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
   margin-left: auto;
 }
-.kpress-page-main .kpress-site-footer,
-.kpress-page-main:has(.kpress-toc) .kpress-site-footer {
-  border-color: var(--border);
-  margin: 0 auto;
-  padding: 1rem 0 2rem;
-  width: min(90%, var(--doc-measure));
-}
-.kpress-page-main > .kpress-doc {
-  padding-top: var(--content-padding-y);
-}
-.kpress-site-footer a {
+
+.actions a {
   color: var(--link);
+  text-decoration: none;
+  white-space: nowrap;
 }
-.gallery dialog {
+
+.actions a:hover {
+  text-decoration: underline;
+}
+
+.mb-showcase dialog {
   padding: 0;
   width: min(96vw, 126vh);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
 }
-.gallery dialog::backdrop {
+
+.mb-showcase dialog::backdrop {
   background: var(--modal-scrim);
 }
-.gallery form {
+
+.mb-showcase dialog form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
 }
-:root :is(.gallery, .quick-start) [hidden] {
+
+/* ── Structured below-the-fold sections ─────────────────────── */
+.mb-section {
+  margin: 0 0 36px;
+  font-family: var(--font-sans);
+}
+
+.mb-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.mb-section-eyebrow {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+
+body.mb-home-body .kpress-prose .mb-section h2 {
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-size: 1.35rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin: 0;
+  color: var(--text);
+}
+
+.mb-section-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--nav-font-size);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.mb-section-link svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  flex-shrink: 0;
+}
+
+.mb-section-link:hover {
+  text-decoration: underline;
+}
+
+.mb-card-body a {
+  color: var(--link);
+}
+
+.mb-manual-card {
+  text-decoration: none;
+  transition: background var(--transition-fast);
+}
+
+.mb-manual-card:hover {
+  background: var(--sidebar-bg);
+  text-decoration: none;
+}
+
+.mb-manual-card .mb-card-title {
+  color: var(--link);
+}
+
+.mb-manual-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mb-editorial-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: var(--body-font-size);
+  line-height: 1.55;
+}
+
+:root :is(.mb-showcase, .mb-start, .mb-site-header) [hidden] {
   display: none;
 }
-@container kpress-doc (width < 760px) {
-  .site-bar {
-    justify-content: center;
+
+/* ── Responsive breakpoints ─────────────────────────────────── */
+@media (width < 840px) {
+  .mb-start-grid,
+  .mb-card-grid,
+  .mb-manual-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .site-bar nav {
-    width: 100%;
-    justify-content: center;
-  }
-  .tabs a {
+  .mb-showcase .tabs a {
     flex-basis: 25%;
   }
-  .tabs a:nth-child(n + 5) {
-    flex-basis: 33.333%;
-  }
 }
-@container kpress-doc (width < 480px) {
-  .tab-bar {
+
+@media (width < 560px) {
+  .mb-site-bar,
+  .mb-site-header.mb-home-header .mb-site-bar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  :root .mb-site-header .header-path.wordmark {
+    --mark: 20px;
+    letter-spacing: 0.08em;
+  }
+  .mb-site-nav-group {
+    gap: 4px;
+  }
+  .mb-header-controls {
+    padding-left: 4px;
+    gap: 2px;
+  }
+  body.mb-home-body .kpress-page-main > .kpress-doc {
+    padding: 20px 14px 0;
+  }
+  :root .mb-site-header .tab-bar {
     --tab-padding-x: var(--tab-compact-padding-x);
   }
-  .quick-start .command code {
+  .examples {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .mb-start-cell {
+    padding: 12px 14px;
+  }
+  :root .mb-start .mb-command-bar code {
     font-size: var(--ui-small-font-size);
+    white-space: normal;
   }
-  .actions {
-    gap: 8px;
-  }
-  .actions svg {
-    display: none;
-  }
-  .tabs a {
+  .mb-showcase .tabs a {
     flex: 1 0 auto;
   }
-}
-@container kpress-doc (width < 380px) {
-  .site-bar a[href$="#get-started"].tab-btn {
-    display: none;
+  .actions {
+    margin-left: 0;
+    gap: 10px;
   }
 }

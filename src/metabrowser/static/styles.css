@@ -4373,6 +4373,7 @@ html[data-app-font="system"] {
    interface sans, flipping the markdown body to the simpler look while
    leaving headings, UI, and code on their own stacks. Set on <html> by the
    pre-paint boot script (server.py) and the settings control (app.js). */
+/* standalone:start */
 html[data-prose-font="sans"] {
   --kpress-host-font-prose: var(--prose-sans-font);
   /* The sans face sets narrower than the serif, so the same character count is
@@ -4380,6 +4381,7 @@ html[data-prose-font="sans"] {
      105" honest across both reading modes instead of only the default one. */
   --doc-char-advance: var(--sans-char-advance);
 }
+/* standalone:end */
 /* Chrome prose (docs/design-system.md, "Serif Is for Documents"). The element that
    holds such a text carries this class, and nothing else sets a face for one: its plain
    text reads `font-family` here, and KPress Markdown inside it reads the prose hook,
@@ -4400,10 +4402,12 @@ html[data-prose-font="sans"] {
    that italic is KPress's own sans style, not the serif's accent. h6 follows the reading
    face like an h2 and keeps its italic because the request this rule answers named only
    h2s. The `md-body` fallback sets no italic, in either face. */
+/* standalone:start */
 html[data-prose-font="sans"] .kpress-prose h2,
 .chrome-prose .kpress-prose h2 {
   font-style: normal;
 }
+/* standalone:end */
 /* The frame: KPress's `.kpress-frame`, a non-scrolling wrapper of the scroll
    pane (server.py). Its transform makes it the containing block for KPress's
    `position: fixed` floating UI (TOC drawer, toggle, and backdrop, tooltips,
@@ -7116,16 +7120,136 @@ a.tab-btn {
    a wide-band fade-in animation so it matches sibling companion rails on
    Overview, Pull Requests, and Issues across resizes and nav toggles. KPress's
    narrow overlay drawer stays bordered and retains its scrollbar for definition. */
+/* standalone:start */
 @container kpress-doc (width >= 70rem) {
+  .kpress-page-main .kpress-toc,
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;
     transition-property: none;
   }
+  .kpress-page-main .kpress-toc::-webkit-scrollbar,
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
   }
 }
+
+/* ── Shared content & document-browser primitives ───────────────
+   Reusable structures built strictly from Metabrowser's own tokens so
+   both static documentation sites and future in-app home/guide surfaces
+   share identical geometry, borders, and active-row semantics. */
+.mb-command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-document);
+  background: var(--code-bg);
+  padding: 8px 12px;
+}
+.mb-command-bar code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: var(--body-font-size);
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.mb-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+}
+.mb-card {
+  background: var(--bg);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.mb-card-title {
+  margin: 0;
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+  line-height: 1.35;
+}
+.mb-card-body {
+  margin: 0;
+  font-size: var(--body-font-size);
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.mb-doc-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.mb-doc-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 12px 0 28px;
+  font-size: var(--nav-font-size);
+  line-height: 1.4;
+}
+.mb-doc-nav-group {
+  margin-bottom: 14px;
+}
+.mb-doc-nav-title {
+  padding: 4px 16px;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+}
+.mb-doc-nav-item {
+  display: block;
+  padding: 5px 16px 5px 14px;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  text-decoration: none;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+.mb-doc-nav-item:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+  text-decoration: none;
+}
+.mb-doc-nav-item.active {
+  background: var(--highlight-bg);
+  border-left-color: var(--highlight-bar);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.mb-doc-nav-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.mb-doc-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+/* standalone:end */
 
 /* KPress's document.css and components.css load on demand after this sheet and
    set `scrollbar-width: thin` on code blocks, tables, math, diagrams, tabs, and
