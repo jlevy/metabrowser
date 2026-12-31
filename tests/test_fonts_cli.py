@@ -24,7 +24,9 @@ from metabrowser.fonts import (
     FONTSET_CONTRACT_ID,
     WOFF2_MAGIC,
     Fontset,
+    FontsetEntry,
     FontsetManifest,
+    FontsetRegistry,
     ResolvedFontFace,
     compile_fontset_schema,
     fontset_schema_sha256,
@@ -374,6 +376,31 @@ def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
     assert offline_pull.exit_code == 1
     offline_data = json.loads(offline_pull.stdout)
     assert any("offline" in item["error"].lower() for item in offline_data["errors"])
+
+
+def test_offline_cli_does_not_fetch_after_cache_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {**_storage_env(tmp_path), "METABROWSER_OFFLINE": "1"}
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "noto")
+    get = FontsetRegistry.get
+
+    def evict(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        assert entry is not None and entry.status == "cached"
+        for path in (root / "fonts/blobs").glob("*.woff2"):
+            path.unlink()
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted a network request after cache eviction")
+
+    monkeypatch.setattr(FontsetRegistry, "get", evict)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    pull = _run_metab(["font", "pull", "noto", "--json"], env=env)
+    assert pull.exit_code == 1
+    assert "offline" in json.loads(pull.stdout)["errors"][0]["error"].lower()
 
 
 def test_font_export_cli_is_deterministic_and_validates_all_builtins(tmp_path: Path) -> None:

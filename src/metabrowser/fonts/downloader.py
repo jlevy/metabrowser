@@ -13,6 +13,7 @@ from http.client import HTTPResponse
 from typing import Final, Literal
 from urllib.parse import urljoin
 
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.fonts.schema import (
     ALLOWED_FONT_HOSTS,
     FONT_WEIGHT_RANGE_RE,
@@ -57,10 +58,20 @@ _WOFF2_URL_RE: Final = re.compile(
 _ANY_URL_RE: Final = re.compile(r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", re.IGNORECASE)
 
 type FetchBytesFn = Callable[[str, int], bytes]
+type OfflineCheck = Callable[[], bool]
 
 
 class FontDownloadError(RuntimeError):
     """Raised when a font stylesheet or `.woff2` binary cannot be safely fetched or verified."""
+
+
+class FontOfflineError(FontDownloadError):
+    """The current network policy forbids a font fetch."""
+
+
+def require_font_network(is_offline: OfflineCheck) -> None:
+    if is_offline():
+        raise FontOfflineError("Font downloads are disabled while Metabrowser is offline.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,10 +109,12 @@ class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
         *,
         allowed_hosts: frozenset[str] = ALLOWED_FONT_HOSTS,
         allow_loopback: bool = False,
+        is_offline: OfflineCheck = is_manual_offline,
     ) -> None:
         super().__init__()
         self._allowed_hosts = allowed_hosts
         self._allow_loopback = allow_loopback
+        self._is_offline = is_offline
 
     def redirect_request(
         self,
@@ -112,6 +125,7 @@ class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
         headers: object,
         newurl: str,
     ) -> urllib.request.Request | None:
+        require_font_network(self._is_offline)
         resolved = urljoin(req.full_url, newurl)
         if not is_allowed_font_url(
             resolved,
@@ -130,6 +144,7 @@ def _default_fetch_bytes(
     allow_loopback: bool = False,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     retries: int = MAX_RETRIES,
+    is_offline: OfflineCheck = is_manual_offline,
 ) -> bytes:
     if not is_allowed_font_url(url, allowed_hosts=allowed_hosts, allow_loopback=allow_loopback):
         allowed = ", ".join(sorted(allowed_hosts))
@@ -138,7 +153,9 @@ def _default_fetch_bytes(
         )
 
     opener = urllib.request.build_opener(
-        _AllowlistedRedirectHandler(allowed_hosts=allowed_hosts, allow_loopback=allow_loopback)
+        _AllowlistedRedirectHandler(
+            allowed_hosts=allowed_hosts, allow_loopback=allow_loopback, is_offline=is_offline
+        )
     )
     last_error: Exception | None = None
     for attempt in range(retries + 1):
@@ -150,6 +167,7 @@ def _default_fetch_bytes(
             },
         )
         try:
+            require_font_network(is_offline)
             with opener.open(request, timeout=timeout_s) as response:
                 http_resp: HTTPResponse = response
                 final_url = str(http_resp.url or url)
@@ -412,37 +430,31 @@ def download_fontset_faces(
     allow_loopback: bool = False,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     fetch_bytes: FetchBytesFn | None = None,
+    is_offline: OfflineCheck = is_manual_offline,
 ) -> list[DownloadedFace]:
     """Download and verify every remote `.woff2` face declared by *fontset*."""
 
     if fontset.delivery == "system":
         return []
-    css_fetcher: FetchBytesFn = (
-        fetch_bytes
-        if fetch_bytes is not None
-        else (
-            lambda url, limit: _default_fetch_bytes(
+
+    def fetcher(hosts: frozenset[str]) -> FetchBytesFn:
+        def fetch(url: str, limit: int) -> bytes:
+            require_font_network(is_offline)
+            if fetch_bytes is not None:
+                return fetch_bytes(url, limit)
+            return _default_fetch_bytes(
                 url,
                 limit,
-                allowed_hosts=GOOGLE_CSS_HOSTS,
+                allowed_hosts=hosts,
                 allow_loopback=allow_loopback,
                 timeout_s=timeout_s,
+                is_offline=is_offline,
             )
-        )
-    )
-    woff2_fetcher: FetchBytesFn = (
-        fetch_bytes
-        if fetch_bytes is not None
-        else (
-            lambda url, limit: _default_fetch_bytes(
-                url,
-                limit,
-                allowed_hosts=ALLOWED_FONT_HOSTS,
-                allow_loopback=allow_loopback,
-                timeout_s=timeout_s,
-            )
-        )
-    )
+
+        return fetch
+
+    css_fetcher = fetcher(GOOGLE_CSS_HOSTS)
+    woff2_fetcher = fetcher(ALLOWED_FONT_HOSTS)
     faces: list[DownloadedFace] = []
     for role_name in ("sans", "serif", "mono"):
         role = fontset.roles.by_name(role_name)

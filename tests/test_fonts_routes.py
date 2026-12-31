@@ -11,7 +11,13 @@ import yaml
 from starlette.testclient import TestClient
 
 from metabrowser import server
-from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset, load_builtin_fontset_text
+from metabrowser.fonts import (
+    WOFF2_MAGIC,
+    FontsetEntry,
+    FontsetRegistry,
+    load_builtin_fontset,
+    load_builtin_fontset_text,
+)
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     blob_path,
@@ -148,6 +154,31 @@ def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(
     assert client.get(f"/api/fonts/blobs/{orphan_sha}.woff2").status_code == 404
     assert client.get("/api/fonts/blobs/not-a-sha.woff2").status_code == 404
     assert client.get("/api/fonts/fontsets/nonexistent.css").status_code == 404
+
+
+def test_offline_pull_refuses_a_cache_miss_after_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    digest = _seed_fontset(root, "noto", WOFF2_MAGIC + b"hit")
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    get = FontsetRegistry.get
+
+    def evict(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        if entry and entry.status == "cached":
+            blob_path(root, digest).unlink()
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted font download after offline cache eviction")
+
+    monkeypatch.setattr(FontsetRegistry, "get", evict)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    response = TestClient(server.app).post("/api/fonts/fontsets/noto/pull", json={})
+    assert response.status_code == 503
+    assert response.json()["code"] == "offline"
+    assert response.json()["fontset"]["status"] == "not_cached"
 
 
 def test_pull_route_handles_system_invalid_and_unknown_fontsets(

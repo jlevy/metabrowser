@@ -18,7 +18,7 @@ from metabrowser.connectivity import (
 )
 from metabrowser.fonts.cache import blob_path, packaged_yaml_digest, pull_fontset
 from metabrowser.fonts.css import compile_fontset_css
-from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, FontDownloadError
+from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, FontDownloadError, FontOfflineError
 from metabrowser.fonts.registry import (
     DEFAULT_FONTSET_ID,
     FontsetEntry,
@@ -26,7 +26,7 @@ from metabrowser.fonts.registry import (
     load_builtin_fontset_text,
 )
 from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE, read_bounded_file_bytes
-from metabrowser.home import PrivateStorageError
+from metabrowser.home import PrivateFileTooLargeError, PrivateStorageError, StorageDirectoryError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 
 MAX_PULL_REQUEST_BYTES: Final = 4 * 1024
@@ -213,19 +213,19 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             status_code=422,
         )
 
-    if (
-        entry.fontset.delivery != "system"
-        and (force or entry.status != "cached")
-        and _request_is_manual_offline(request)
-    ):
+    def offline_response(current: FontsetEntry) -> JSONResponse:
         return JSONResponse(
             {
                 "error": "Font downloads are disabled while Metabrowser is offline.",
                 "code": "offline",
-                "fontset": entry.to_api_dict(),
+                "fontset": current.to_api_dict(),
             },
             status_code=503,
         )
+
+    offline = _request_is_manual_offline(request)
+    if offline and entry.fontset.delivery != "system" and (force or entry.status != "cached"):
+        return offline_response(entry)
 
     source_text = (
         load_builtin_fontset_text(entry.id) if entry.builtin and not entry.edited else None
@@ -241,8 +241,21 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             materialize_installed=True,
             overwrite_installed=False,
             force=force,
+            storage=registry.storage,
+            is_offline=lambda: offline or _request_is_manual_offline(request),
         )
-    except (FontDownloadError, PrivateStorageError) as error:
+    except FontOfflineError:
+        return offline_response(await asyncio.to_thread(registry.get, fontset_id) or entry)
+    except (OSError, StorageDirectoryError, PrivateStorageError, PrivateFileTooLargeError) as error:
+        return JSONResponse(
+            {
+                "error": "Font storage unavailable.",
+                "detail": str(error),
+                "code": "font_storage_failed",
+            },
+            status_code=503,
+        )
+    except FontDownloadError as error:
         return JSONResponse(
             {
                 "error": f"Could not download fontset {fontset_id!r}.",

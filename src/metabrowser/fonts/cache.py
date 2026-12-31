@@ -36,7 +36,13 @@ import yaml
 from pydantic import ValidationError
 from softschema.validate import parse_yaml_text
 
-from metabrowser.fonts.downloader import FetchBytesFn, download_fontset_faces
+from metabrowser.connectivity import is_manual_offline
+from metabrowser.fonts.downloader import (
+    FetchBytesFn,
+    OfflineCheck,
+    download_fontset_faces,
+    require_font_network,
+)
 from metabrowser.fonts.schema import (
     FONTSET_ID_RE,
     FONTSET_MAX_BYTES,
@@ -1145,6 +1151,7 @@ def pull_fontset(
     force: bool = False,
     allow_loopback: bool = False,
     fetch_bytes: FetchBytesFn | None = None,
+    is_offline: OfflineCheck = is_manual_offline,
     storage: FontCacheStorage | None = None,
 ) -> PullResult:
     """Download `.woff2` blobs for *fontset* into `fonts/blobs/`, write manifest & editable YAML.
@@ -1263,10 +1270,13 @@ def pull_fontset(
                 installed_path=inst_path,
             )
 
+        # The entry may have been a hit before we acquired the pull lock.
+        require_font_network(is_offline)
         downloaded = download_fontset_faces(
             fontset,
             allow_loopback=allow_loopback,
             fetch_bytes=fetch_bytes,
+            is_offline=is_offline,
         )
 
         # Serialize blob publication, manifest commit, installed YAML write, and orphan sweep

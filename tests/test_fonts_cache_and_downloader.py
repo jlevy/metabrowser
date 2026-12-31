@@ -385,6 +385,47 @@ def test_downloader_rejects_non_woff2_oversized_and_off_allowlist_redirects(
             pull_fontset(huge_fs, cache_root=cache_root, allow_loopback=True)
 
 
+def test_offline_gate_rechecks_retries_and_injected_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import downloader
+
+    offline = False
+    calls = 0
+
+    class Opener:
+        def open(self, _request: object, *, timeout: float) -> None:
+            nonlocal calls, offline
+            calls += 1
+            offline = True
+            raise TimeoutError
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: Opener())
+    with pytest.raises(downloader.FontOfflineError):
+        downloader._default_fetch_bytes(
+            "https://fonts.gstatic.com/test.woff2", 256, is_offline=lambda: offline
+        )
+    assert calls == 1
+
+    offline = False
+    calls = 0
+
+    def fetch(_url: str, _limit: int) -> bytes:
+        nonlocal calls, offline
+        calls += 1
+        offline = True
+        return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+
+    with pytest.raises(downloader.FontOfflineError):
+        pull_fontset(
+            load_builtin_fontset("public"),
+            cache_root=tmp_path / "cache",
+            fetch_bytes=fetch,
+            is_offline=lambda: offline,
+        )
+    assert calls == 1
+
+
 def test_concurrent_pulls_coalesce_via_single_flight_lock(tmp_path: Path) -> None:
     cache_root = tmp_path / "cache"
     sans_blob = _fake_woff2(b"concurrent-sans")

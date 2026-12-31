@@ -345,7 +345,7 @@ def pull_fontsets(
                 allow_loopback=allow_loopback,
             )
             results.append(_pull_result_dict(pulled))
-        except (FontDownloadError, PrivateStorageError) as error:
+        except (FontDownloadError, PrivateStorageError, OSError, PrivateFileTooLargeError) as error:
             errors.append({"id": fontset.id, "error": str(error)})
     else:
         if pull_all:
@@ -400,7 +400,13 @@ def pull_fontsets(
                     allow_loopback=allow_loopback,
                 )
                 results.append(_pull_result_dict(pulled))
-            except (FontDownloadError, CLIError, PrivateStorageError) as error:
+            except (
+                FontDownloadError,
+                CLIError,
+                PrivateStorageError,
+                OSError,
+                PrivateFileTooLargeError,
+            ) as error:
                 errors.append({"id": entry.id, "error": str(error)})
 
     if out.is_structured:
