@@ -68,6 +68,7 @@ from metabrowser.cache.store_rename import (
     is_legacy_store_key,
 )
 from metabrowser.cache.wire import RecordProblem
+from metabrowser.fonts.cache import BLOBS_DIRNAME, font_store_lock
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
@@ -85,6 +86,8 @@ _AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, 
 _TOP_LEVEL: Final = frozenset(
     (*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP, FINDER_METADATA)
 )
+_FONT_BLOBS: Final = (FONTS, BLOBS_DIRNAME)
+_FONT_BLOB_NAME: Final = re.compile(r"[0-9a-f]{64}\.woff2")
 _SOURCE: Final = "source"
 _STORE: Final = "store"
 _SOFTSCHEMA_DATABASE: Final = re.compile(r"[0-9a-f]{64}\.sqlite")
@@ -96,6 +99,7 @@ _SQLITE_HEADER: Final = b"SQLite format 3\x00"
 _SQLITE_SCHEMA_LIMIT: Final = 65_536
 _REFUSALS = (UnsafeCacheTreeError, PrivateStorageError, ListingLimitError, OSError)
 _CONSEQUENCES: Final = {
+    FONTS: "Downloaded fonts will need to be pulled again. Editable definitions are kept.",
     _SOURCE: "Removing a source loses its cached repository and pull-request metadata.",
     _STORE: (
         "Removing a store leaves its aliases dangling and can permanently lose offline "
@@ -201,7 +205,7 @@ class _Target:
     def opaque_at(self) -> int | None:
         if self.original[0] == PLUGINS:
             return len(self.path) + 1
-        if self.original[0] == FONTS:
+        if self.original == (FONTS,):
             return len(self.path)
         return None
 
@@ -570,6 +574,8 @@ def _pending_target(name: str) -> _Target | None:
         return _Target((SOURCES, key), _SOURCE, key, pending=pending)
     if dot and reserved and kind == _STORE and is_store_key(key):
         return _Target((REPOSITORY_STORES, key), _STORE, key, pending=pending)
+    if dot and reserved and (kind, key) == _FONT_BLOBS:
+        return _Target(_FONT_BLOBS, FONTS, BLOBS_DIRNAME, pending=pending)
     if dot and reserved and kind == "area" and key in _AREAS and separator:
         return _Target((key,), key, key, pending=pending)
     return None
@@ -898,6 +904,12 @@ def _inventory(tree: CacheTree, root: _Root) -> _Inventory:
         if area in root.names:
             inventory.areas[area] = scan.measure(tree, _Target((area,), area, area))
     inventory.pending, inventory.pending_complete = _pending(tree, scan)
+    for item in inventory.pending:
+        if item.original == (FONTS,):
+            # Older cleaners detached editable files along with the binaries.
+            scan.diagnostics.append(
+                f"Kept {'/'.join(item.path)}. Check its installed directory for fontset edits."
+            )
     return inventory
 
 
@@ -1019,24 +1031,27 @@ class _Plan:
 
 def _plan(tree: CacheTree | None, inventory: _Inventory, request: _Request) -> _Plan:
     rows = inventory.candidates
-    if request.fonts_only:
-        selected: list[_Target] = [item for item in inventory.pending if item.original == (FONTS,)]
-        fonts_target = inventory.areas.get(FONTS)
-        if (
-            fonts_target is not None
-            and tree is not None
-            and (fonts_target.measure is None or tree.names((FONTS,), absent_ok=False))
-        ):
-            selected.append(fonts_target)
-        return _Plan([], selected, [], [])
-    if request.whole:
-        selected = [*inventory.pending]
+    if request.fonts_only or request.whole:
+        selected = [
+            item
+            for item in inventory.pending
+            if item.original == _FONT_BLOBS or (request.whole and item.original[0] != FONTS)
+        ]
         if tree is not None:
             for area, target in inventory.areas.items():
-                if target.measure is None or tree.names((area,), absent_ok=False):
+                if area == FONTS:
+                    # The manifest records which installed copies can upgrade.
+                    # Retain that provenance, all edits, and the live lock files.
+                    if target.measure is None or tree.names(_FONT_BLOBS):
+                        selected.append(
+                            inventory.scan.measure(tree, _Target(_FONT_BLOBS, FONTS, BLOBS_DIRNAME))
+                        )
+                elif request.whole and (
+                    target.measure is None or tree.names((area,), absent_ok=False)
+                ):
                     selected.append(target)
         selected.sort(key=lambda item: (_AREAS.index(item.original[0]), item.path))
-        return _Plan(rows, selected, [], [])
+        return _Plan(rows if request.whole else [], selected, [], [])
     if request.threshold:
         rows, excluded = _selected_rows(inventory, request.cutoff, request.min_size)
         return _Plan(rows, [item.target for item in rows], [], excluded)
@@ -1074,7 +1089,8 @@ def _cleanup_result(
         message
         for kind, message in _CONSEQUENCES.items()
         if kind in kinds
-        or (SOURCES if kind == _SOURCE else REPOSITORY_STORES) in kinds
+        or (kind == _SOURCE and SOURCES in kinds)
+        or (kind == _STORE and REPOSITORY_STORES in kinds)
         or (kind == _STORE and LEGACY_REPOSITORY_STORES in kinds)
     ]
     return {
@@ -1116,6 +1132,10 @@ def _validate_plan(tree: CacheTree, inventory: _Inventory, request: _Request, pl
                 f"Cannot verify cache payload {'/'.join(target.path)!r}.{reason}"
             )
         tree.confirm_payload(target.path, target.measure.identity)
+        if target.original == _FONT_BLOBS:
+            for name in tree.names(target.path, absent_ok=False):
+                if not _FONT_BLOB_NAME.fullmatch(name) or tree.is_directory((*target.path, name)):
+                    raise CacheMaintenanceError(f"Cannot clean unrecognized font payload {name!r}.")
 
     if CLEANUP in inventory.root.names:
         tree.confirm_directory((CLEANUP,))
@@ -1181,7 +1201,12 @@ def _apply(
             active = _Target(
                 target.original, target.kind, target.key, target.measure, pending, target.links
             )
-            tree.detach(target.original, pending, target.measure.identity)
+            if target.original == _FONT_BLOBS:
+                # Serialize the rename with publication, never the network fetch.
+                with font_store_lock(tree.home):
+                    tree.detach(target.original, pending, target.measure.identity)
+            else:
+                tree.detach(target.original, pending, target.measure.identity)
             remaining[index] = active
             active = None
         if admission:

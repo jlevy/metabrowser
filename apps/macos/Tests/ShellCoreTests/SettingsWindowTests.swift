@@ -75,7 +75,12 @@ import Testing
             DoctorRun.spec(setup: $0, inherited: [:], appBundle: "/Applications/Metabrowser Dev.app")
         }
         let controller = SettingsWindowController(
-            runtime: runtime, runtimeActions: RuntimeActions(refresh: {}, choose: {}),
+            runtime: runtime, runtimeActions: RuntimeActions(refresh: {
+                var found = runtime.setup
+                found?.tools.fdu = "/Volumes/Home/.local/bin/fdu"
+                runtime.setup = found
+                plugins.refresh(found)
+            }, choose: {}),
             plugins: plugins, checkSetup: checkSetup, checkSetupActions: CheckSetupActions(refresh: {}),
             folders: SettingsFolders(
                 cacheDirectory: cacheDirectory,
@@ -159,8 +164,15 @@ import Testing
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.runs.all.count == 1)
-        fixture.plugins.refresh()
-        #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        // SwiftUI exposes the pane's buttons only to assistive apps. Exercise
+        // the Refresh action from the actual view the toolbar selected.
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let selected = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        let pane = try #require(selected.viewController as? NSHostingController<PluginsView>)
+        pane.rootView.refresh()
+        try #require(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        let refreshed = try #require(fixture.runs.all.last)
+        #expect(refreshed.environment["PATH"]?.split(separator: ":").contains("/Volumes/Home/.local/bin") == true)
     }
 
     @Test func foldersTabShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
@@ -421,7 +433,7 @@ import Testing
         let path = "/opt/" + String(repeating: "a long runtime directory/", count: 12) + "bin/metab"
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen),
-            tools: ToolPaths(git: path + "-git", gh: path + "-gh"))
+            tools: ToolPaths(git: path + "-git", gh: path + "-gh", fdu: path + "-fdu"))
         let longInventory = [
             "{",
             #"  "plugins": ["#,
@@ -443,7 +455,7 @@ import Testing
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-path-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
 
-        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 3), (.folders, 3), (.checkSetup, 2)]
+        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 4), (.folders, 3), (.checkSetup, 2)]
         for (pane, expectedCount) in expectedCounts {
             fixture.controller.show(pane)
             if pane == .checkSetup {
@@ -784,9 +796,22 @@ import Testing
         try? await Task.sleep(for: .milliseconds(300))
         #expect(fixture.runs.all.isEmpty)
         #expect(fixture.plugins.answer == nil)
-        #expect(views(NSTextField.self, in: window.contentView).contains {
-            $0.stringValue.contains("Settings > CLI Setup")
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == "Open CLI Setup" }
         })
+        let pluginsSetupButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Open CLI Setup" })
+        pluginsSetupButton.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .cliSetup })
+
+        fixture.controller.show(.folders)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == "Open CLI Setup" }
+        })
+        let foldersSetupButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Open CLI Setup" })
+        foldersSetupButton.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .cliSetup })
         fixture.runtime.tried = [
             CandidateOutcome(path: "/opt/older/bin/metab", source: .chosen, result: .tooOld(version: "0.11.0"))
         ]
@@ -913,7 +938,7 @@ import Testing
         #expect(checkSetupCLIField.isSelectable && !checkSetupCLIField.isEditable)
 
         fixture.controller.show(.plugins)
-        let pluginsSubtitle = "The plugins a new server discovers with \(versionText)."
+        let pluginsSubtitle = "Plugins for \(versionText). \(RuntimeModel.refreshAdvice)"
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains { $0.stringValue == pluginsSubtitle }
         })
@@ -1364,6 +1389,66 @@ import Testing
         #expect(abs(compactWithProgress.spinner.midY - compactBaseline.spinner.midY) <= 0.5)
         #expect(abs(compactWithProgress.headline.midY - compactBaseline.headline.midY) <= 0.5)
         #expect(abs(compactWithProgress.path.midY - compactBaseline.path.midY) <= 0.5)
+    }
+
+    @Test func openURLPanelUsesIconNotRedProseAndOffersSetupButtonOnlyWhenNeeded() async throws {
+        await runAppKitEventLoop()
+        let opened = Recorder<OpenURLPanel.Request>()
+        let recoveries = Recorder<SetupRecoveryAction>()
+        let controller = OpenURLWindowController(
+            onOpen: { opened.append($0) },
+            onDrop: { _ in },
+            onRecovery: { recoveries.append($0) })
+        let window = try #require(controller.window)
+        window.animationBehavior = .none
+        controller.show()
+        defer { window.close() }
+
+        let field = try #require(views(NSTextField.self, in: window.contentView).first { $0.isEditable })
+        let openButton = try #require(views(NSButton.self, in: window.contentView).first { $0.title == "Open" })
+        let recoveryButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == SetupRecoveryAction.openCLISetup.buttonTitle })
+
+        // Ordinary URL validation error: shows red icon + primary label ink, no CLI Setup button.
+        field.stringValue = "gitlab.com/jlevy/metabrowser"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        openButton.performClick(nil)
+        let validationMessage = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue == OpenURLEntry.Problem.notAFullURL.message
+            })
+        #expect(validationMessage.textColor == .labelColor)
+        #expect(validationMessage.font?.pointSize == NSFont.systemFontSize)
+        let errorIcon = try #require(views(NSImageView.self, in: window.contentView).first)
+        #expect(errorIcon.contentTintColor == .systemRed)
+        #expect(!errorIcon.isHidden)
+        #expect(recoveryButton.isHidden)
+
+        // Runtime unavailable error: offers direct Open CLI Setup… button wired to onRecovery.
+        field.stringValue = "jlevy/metabrowser"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        openButton.performClick(nil)
+        let request = try #require(opened.all.last)
+        controller.failed("Metabrowser needs the metab CLI.", recovery: .openCLISetup, for: request)
+        #expect(!recoveryButton.isHidden)
+        recoveryButton.performClick(nil)
+        #expect(recoveries.all == [.openCLISetup])
+    }
+
+    /// Design-system invariant: native errors and warnings put semantic color on their
+    /// SF Symbol icon and keep body prose in primary or secondary label ink, never bright
+    /// `.systemRed` / `.systemOrange` text.
+    @Test func nativeErrorProseNeverUsesSystemRedOrOrangeTextColor() throws {
+        let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSources = packageRoot.appending(path: "Sources/Metabrowser")
+        let files = FileManager.default.enumerator(at: appSources, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        let forbidden = try Regex(#"\.textColor\s*=\s*\.(?:systemRed|systemOrange)\b"#)
+        let offenders = files.filter { file in
+            (try? String(contentsOf: file, encoding: .utf8))?.contains(forbidden) == true
+        }
+        #expect(offenders.isEmpty, "use a tinted error/warning SF Symbol with .labelColor text in \(offenders.map(\.lastPathComponent))")
     }
 
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.

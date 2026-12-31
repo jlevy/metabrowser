@@ -131,8 +131,8 @@ This document names metrics; it does not restate their values.
 - **Hard gates** (`policy = "gate"`) defend properties the application satisfies and
   must never trade away: the Long Task and Long Animation Frame blocking maxima,
   `interaction_max_ms`, `main_thread_blocked_pct`, the inventory-delivery callback
-  gates, `first_row_ms`, the startup-script gates, render-blocking stylesheet server
-  work, rejected fetches and 5xx responses, rendered and page errors,
+  gates, `first_row_ms`, the `startup_script_requests` gate, render-blocking stylesheet
+  server work, rejected fetches and 5xx responses, rendered and page errors,
   `shell_tools_missing`, `file_catalog_incomplete`, and
   `collapsed_diff_rows_materialized`, which fails a comparison whose folded rows are
   mounted though hidden.
@@ -143,7 +143,8 @@ This document names metrics; it does not restate their values.
   reached and defended, change its policy to `gate` rather than moving the number into
   prose.
 
-The startup-script ceilings bound what that tier costs, not which scripts are in it.
+The `startup_script_requests` gate and informational `startup_script_transfer_kb` target
+track what that tier costs, not which scripts are in it.
 Tests hold membership: `tests/test_check_startup_scripts.py` keeps every on-demand
 bundle out of the startup set, and `tests/test_plugin_extra_assets.py` keeps plugin
 scripts out of the shell’s tags;

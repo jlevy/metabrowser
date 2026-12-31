@@ -130,7 +130,7 @@ public nonisolated enum RuntimeDiscovery {
         }
 
         var runtime = await firstValid(cheapCandidates(env))
-        var tools = resolveTools(loginPath: nil, home: env.home, isExecutable: env.isExecutable)
+        var tools = resolveTools(in: env)
         let needsShell = runtime == nil || tools.gh == nil
             || !(tools.git.map { homebrewBins.contains(($0 as NSString).deletingLastPathComponent) } ?? false)
         var consulted: [String]?
@@ -139,7 +139,7 @@ public nonisolated enum RuntimeDiscovery {
             if runtime == nil {
                 runtime = await firstValid(loginPath.map { ($0 + "/metab", .loginShell) })
             }
-            tools = resolveTools(loginPath: loginPath, home: env.home, isExecutable: env.isExecutable)
+            tools = resolveTools(in: env, loginPath: loginPath)
         }
         return DiscoveryReport(
             setup: runtime.map { RuntimeSetup(runtime: $0, tools: tools) }, tried: tried, loginPath: consulted)
@@ -260,25 +260,29 @@ public nonisolated enum RuntimeDiscovery {
         return nil
     }
 
-    /// `git`, `gh`, and optional `fdu` from the login shell's `PATH` when there is one,
-    /// then Homebrew; `git` falls back to `/usr/bin/git` (the Command Line Tools shim),
-    /// and `fdu` also checks `~/.cargo/bin` and `~/.local/bin` when `home` is known so
-    /// Finder-launched servers find Cargo and uv tool installs.
+    /// Finder has no login PATH. Reuse working selections on launch, then check
+    /// the same Homebrew, Cargo and uv locations as a full Settings search.
     public static func resolveTools(
-        loginPath: [String]?, home: String? = nil, isExecutable: (String) -> Bool
+        in env: DiscoveryEnvironment, loginPath: [String]? = nil, keeping saved: ToolPaths? = nil
     ) -> ToolPaths {
-        func find(_ name: String, after extra: [String]) -> String? {
-            var directories: [String] = []
-            for directory in (loginPath ?? []) + homebrewBins + extra where !directories.contains(directory) {
-                directories.append(directory)
+        let bins = (loginPath ?? []) + homebrewBins
+        func find(_ name: String, saved: String?, extra: [String] = [], alreadyOnPath: [String]? = nil) -> String? {
+            let candidates = (saved.map { [$0] } ?? []) + (bins + extra).map { $0 + "/" + name }
+            return candidates.first { path in
+                guard path.hasPrefix("/"), !path.contains(":"), env.isExecutable(path) else { return false }
+                // Only a directory added solely for fdu needs a new trust decision.
+                // Git and gh may already put a standard Homebrew prefix on PATH.
+                guard let alreadyOnPath else { return true }
+                return alreadyOnPath.contains((path as NSString).deletingLastPathComponent) || env.refusal(path) == nil
             }
-            return directories.lazy.map { $0 + "/" + name }.first(where: isExecutable)
         }
-        let userBins = home.map { [$0 + "/.cargo/bin", $0 + "/.local/bin"] } ?? []
-        return ToolPaths(
-            git: find("git", after: ["/usr/bin"]),
-            gh: find("gh", after: []),
-            fdu: find("fdu", after: userBins))
+        var tools = ToolPaths(
+            git: find("git", saved: saved?.git, extra: ["/usr/bin"]),
+            gh: find("gh", saved: saved?.gh))
+        let userBins = [env.home + "/.cargo/bin", uvToolBinDirectory(env), env.home + "/.local/bin"]
+        tools.fdu = find(
+            "fdu", saved: saved?.fdu, extra: userBins, alreadyOnPath: tools.directories + ChildEnvironment.systemPath)
+        return tools
     }
 
     /// The `PATH` an interactive login shell builds, which is where Terminal finds

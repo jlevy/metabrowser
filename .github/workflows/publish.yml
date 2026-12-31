@@ -2,8 +2,9 @@ name: Publish to PyPI
 
 # Tag-triggered Python release pipeline (D4 Option A2 in
 # docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md):
-#   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main, empty
-#      changelog.d/, empty [tool.uv.sources], and clean doc pins (contents: read).
+#   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main,
+#      CHANGELOG.md section for X.Y.Z, macOS app-contract version rules, empty
+#      [tool.uv.sources], and clean doc pins (contents: read).
 #   2. `gate` runs `.github/workflows/_release-gate.yml` (read-only, cache-free,
 #      parallel Tier 4 matrix + build-once wheel/sdist + immutable artifact-manifest.json).
 #   3. `publish-pypi` is the ONLY job holding `environment: pypi` and `id-token: write`
@@ -40,9 +41,10 @@ jobs:
       version: ${{ steps.validate.outputs.version }}
       commit_sha: ${{ steps.validate.outputs.commit_sha }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -57,13 +59,12 @@ jobs:
         id: validate
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python3 -m devtools.release_plan validate-tag --tag "$RELEASE_TAG"
+        run: python3 -m devtools.release_plan validate-tag --tag "$RELEASE_TAG" --commit-sha "$GITHUB_SHA"
 
   gate:
     needs: plan
     uses: ./.github/workflows/_release-gate.yml
     with:
-      ref: ${{ needs.plan.outputs.tag }}
       commit_sha: ${{ needs.plan.outputs.commit_sha }}
       tag: ${{ needs.plan.outputs.tag }}
       mode: release
@@ -78,12 +79,19 @@ jobs:
       id-token: write
       contents: read
     outputs:
-      pypi_state: ${{ steps.pypi-state.outputs.state }}
+      initial_pypi_state: ${{ steps.pypi-state.outputs.state }}
+    env:
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      MANIFEST_SHA256: ${{ needs.gate.outputs.manifest_sha256 }}
+      BUILD_ATTEMPT: ${{ needs.gate.outputs.build_attempt }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.plan.outputs.commit_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download built distributions and immutable manifest
@@ -92,12 +100,9 @@ jobs:
           name: release-dist
           path: dist
 
-      - name: Verify artifact manifest SHA-256 digests before publishing
-        run: python3 -m devtools.release_plan verify-manifest --dist dist
-
-      - name: Check idempotent PyPI state
+      - name: Verify artifact identity and check idempotent PyPI state
         id: pypi-state
-        run: python3 -m devtools.release_plan pypi-state --manifest dist/artifact-manifest.json
+        run: python3 -m devtools.release_plan pypi-state --mode release
 
       - name: Set up clean uv (no cache)
         uses: ./.github/actions/setup-env
@@ -108,7 +113,9 @@ jobs:
 
       - name: Publish to PyPI
         if: steps.pypi-state.outputs.state == 'absent'
-        run: uv --config-file uv.toml publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+        run: |
+          python3 -m devtools.release_plan verify-manifest --mode release
+          uv --config-file uv.toml publish --trusted-publishing always dist/*.whl dist/*.tar.gz
 
   verify-pypi:
     name: Smoke-test published release from PyPI and emit evidence
@@ -117,11 +124,18 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    env:
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      MANIFEST_SHA256: ${{ needs.gate.outputs.manifest_sha256 }}
+      BUILD_ATTEMPT: ${{ needs.gate.outputs.build_attempt }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.plan.outputs.commit_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download built distributions and immutable manifest
@@ -138,8 +152,7 @@ jobs:
           cache-mode: "none"
 
       - name: Smoke-test the published release from PyPI
-        env:
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        id: smoke
         run: |
           # The just-published release is newer than the 14-day cool-off, so exempt this
           # one first-party package (dependencies keep the cool-off). Refreshing the
@@ -155,6 +168,7 @@ jobs:
                 --refresh-package metabrowser \
                 --exclude-newer-package "metabrowser=$bound" \
                 "metabrowser@$RELEASE_VERSION" doctor; then
+              printf 'bound=%s\n' "$bound" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             printf 'Pinned invocation not ready (attempt %s); retrying...\n' "$attempt" >&2
@@ -163,18 +177,23 @@ jobs:
           printf 'Pinned metabrowser@%s failed --help/doctor after publish\n' "$RELEASE_VERSION" >&2
           exit 1
 
+      - name: Verify the published files against the manifest
+        id: verified
+        run: python3 -m devtools.release_plan pypi-state --mode release --require-match
+
       - name: Emit separate release evidence record
         env:
-          PYPI_STATE: ${{ needs.publish-pypi.outputs.pypi_state }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          INITIAL_PYPI_STATE: ${{ needs.publish-pypi.outputs.initial_pypi_state }}
+          VERIFIED_PYPI_STATE: ${{ steps.verified.outputs.state }}
+          SMOKE_BOUND: ${{ steps.smoke.outputs.bound }}
         run: |
           python3 -m devtools.release_plan write-evidence \
-            --manifest dist/artifact-manifest.json \
             --output release-evidence.json \
             --mode release \
-            --pypi-state "$PYPI_STATE" \
-            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --help" \
-            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION doctor"
+            --initial-pypi-state "$INITIAL_PYPI_STATE" \
+            --pypi-state "$VERIFIED_PYPI_STATE" \
+            --probe "uv --config-file uv.toml tool run --refresh-package metabrowser --exclude-newer-package metabrowser=$SMOKE_BOUND metabrowser@$RELEASE_VERSION --help" \
+            --probe "uv --config-file uv.toml tool run --refresh-package metabrowser --exclude-newer-package metabrowser=$SMOKE_BOUND metabrowser@$RELEASE_VERSION doctor"
 
       - name: Upload release evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

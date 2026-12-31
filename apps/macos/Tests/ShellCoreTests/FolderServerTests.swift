@@ -296,7 +296,7 @@ import Testing
         let starting = Task { await subject.start() }
         #expect(await eventually { subject.supervisor.state == .starting })
         let choice = runtime.startChoice()
-        _ = runtime.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        _ = runtime.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         gate.release()
         #expect(await starting.value == .launched)
         #expect(children.launched.all == ["/opt/b/metab"])

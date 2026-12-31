@@ -45,9 +45,9 @@ metab plugins list --json          # inventory and discovery errors for scripts
 metab doctor --plugins-dir ./examples
 ```
 
-`--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
-operator-directory JavaScript-only boundaries, view keys, and high-priority kind
-conflicts, and checks that the packaged repository-cache record schemas are intact.
+`metab doctor` validates manifests, `index.js` files, installed-plugin data-hook
+imports, operator-directory JavaScript-only boundaries, view keys, and high-priority
+kind conflicts, and checks that the packaged repository-cache record schemas are intact.
 After the verdict it reports GitHub CLI’s state, which never changes the exit status
 ([diagnostics](reference-cli.md#diagnostics-and-plugins)). All three modes take
 `--json`, write data to standard output and errors to standard error, and exit nonzero
@@ -1567,10 +1567,46 @@ refused when it loads, with a message naming the required version, and `metab do
 reports the same problem first.
 There is no negotiation and no shim for an older surface: update the plugin against the
 release it targets and set `sdk_version` to match.
-A break is recorded in `CHANGELOG.md`, and until its release in
-[`changelog.d/`](../changelog.d/README.md);
+A break is recorded in `CHANGELOG.md` at release time;
 [Compatibility and Legacy Code](dev-workflow.md#compatibility-and-legacy-code) explains
 the policy.
+
+#### Moving from SDK 0.9 to 0.10
+
+CLI 0.19.0 provides SDK 0.9. The 0.20.0 development builds require SDK 0.10. The host
+checks the manifest before loading the plugin, even when the plugin never calls the
+changed method. A 0.9 manifest fails on a 0.10 host, and a 0.10 manifest fails on a 0.9
+host.
+
+1. Keep a working 0.19.0 environment for users who still need the old plugin.
+   In a separate environment, check the new host with `metab --version` and
+   `metab plugins show markdown --json`. The built-in plugin’s `plugin.sdk_version`
+   identifies the SDK to target.
+
+2. Find calls to `window.metabrowser.renderIndexProgress`, including calls through
+   aliases and wrappers.
+   Replace the message string in the second argument with a
+   [progress descriptor](#rendering-and-formatting).
+   For example, to show a file count as a folder scan advances, use this call.
+
+   ```javascript
+   window.metabrowser.renderIndexProgress(status, {
+     label: "Scanning the folder",
+     count: indexedFiles,
+     unit: "file",
+     verb: "scanned",
+   });
+   ```
+
+   Omit `count` and `total` until a measurement is available.
+   Keep `label` for the spinner’s accessible name.
+
+3. Set `sdk_version = "0.10"` under `[plugin]` in `manifest.toml` and update the
+   package’s Metabrowser dependency and lock together.
+   Restart the server. Use `metab plugins list --json` and `metab doctor` in the target
+   environment, adding `--plugins-dir PATH` to each command for directory-based
+   discovery. Check the plugin appears without errors, then exercise its views and data
+   hooks with the [testing checklist](#testing-checklist).
 
 ## Packaging a Python Plugin
 

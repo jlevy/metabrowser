@@ -64,6 +64,7 @@ WORKFLOWS: Final = Path(".github") / "workflows"
 ACTIONS: Final = Path(".github") / "actions"
 CI: Final = WORKFLOWS / "ci.yml"
 NIGHTLY: Final = WORKFLOWS / "nightly.yml"
+PUBLISH: Final = WORKFLOWS / "publish.yml"
 RELEASE_GATE: Final = WORKFLOWS / "_release-gate.yml"
 
 TIER_TARGETS: Final = ("test-parallel", "test-serial", "test-chrome", "test-goldens")
@@ -580,7 +581,7 @@ def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) ->
     for job_name, target in (
         ("admitted-git", "test-admitted-git"),
         ("macos-tier", "test-macos"),
-        ("live-github", "test-live-github"),
+        ("live-github", "test-live-github-installation"),
     ):
         job = found.get(job_name)
         if job is None:
@@ -744,6 +745,23 @@ def check_macos_webkit_stylesheet_triggers(root: Path) -> list[str]:
     return errors
 
 
+def check_publish(publish: Json) -> list[str]:
+    """Validate ``publish.yml``: ``plan`` checks out full history for tag validation."""
+
+    errors: list[str] = []
+    plan = jobs(publish).get(PLAN_JOB)
+    if plan is None:
+        return [f"publish.yml has no {PLAN_JOB} job"]
+    checkouts = [
+        step for step in steps(plan) if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if not checkouts or any(
+        _mapping(step.get("with")).get("fetch-depth") != 0 for step in checkouts
+    ):
+        errors.append(f"publish.yml {PLAN_JOB} job must check out with fetch-depth: 0")
+    return errors
+
+
 def verify(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     actions_dir = root / ACTIONS
@@ -757,6 +775,8 @@ def verify(root: Path = ROOT) -> list[str]:
     errors += check_ci(ci, expected)
     if (root / NIGHTLY).is_file():
         errors += check_nightly(load(root / NIGHTLY), ci, expected)
+    if (root / PUBLISH).is_file():
+        errors += check_publish(load(root / PUBLISH))
     if (root / RELEASE_GATE).is_file():
         errors += check_release_gate(load(root / RELEASE_GATE))
     errors += check_macos_webkit_stylesheet_triggers(root)

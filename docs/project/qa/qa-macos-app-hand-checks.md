@@ -839,13 +839,13 @@ mkdir -p "$stand_in"
 
 1. **The tabs.** Metabrowser > Settings… opens at CLI Setup, with **CLI Setup**,
    **General**, **Folders**, **Plugins**, and **Check Setup** along the toolbar.
-   **CLI Setup** shows runtime status, **Refresh**, **Choose metab…**, the collapsible
-   **Install or Upgrade Instructions** disclosure (with copyable
-   `uv tool install metabrowser@latest` and **Copy Instructions for Agent**), and
-   **Places looked**; **General** holds the session restore and external-link preview
-   toggles; **Folders** holds the Built-in Plugins, Cache, and Logs paths with **Open**
-   buttons. Resize both dimensions, then click each tab: the chosen frame stays still,
-   and each pane scrolls when necessary.
+   **CLI Setup** shows runtime status, **Refresh**, **Choose metab…**, the inline
+   **Install or Upgrade** section (with copyable `uv tool install metabrowser@latest`
+   and **Copy Instructions for Agent**), and **Places looked**; **General** holds the
+   session restore and external-link preview toggles; **Folders** holds the Built-in
+   Plugins, Cache, and Logs paths with **Open** buttons.
+   Resize both dimensions, then click each tab: the chosen frame stays still, and each
+   pane scrolls when necessary.
    Check the smallest permitted size and a larger window: explanations wrap, path values
    keep one line and gain visible space as the window widens, and the run, copy, and
    help actions remain usable.
@@ -859,10 +859,12 @@ mkdir -p "$stand_in"
    report mode. Without a runtime, **Open CLI Setup** remains available.
 
 2. **The plugins.** Click Plugins: within seconds it lists each plugin of
-   `.venv/bin/metab --plugins` with its name, ID, version, source, and what it requires,
-   and counts them below.
+   `.venv/bin/metab plugins list` with its name, ID, version, source, and what it
+   requires, and counts them below.
    Switch tabs and back: the list shows at once, without discovering again.
-   Refresh discovers them again.
+   **Refresh** checks for newly installed tools and discovers the plugins again.
+   In **CLI Setup**, verify the path to `fdu` or the guidance to check setup if it is
+   missing. Both panes explain how to use **File > Restart Server** for open folders.
    **Open Built-in Plugins Folder** opens the installed folder for the selected runtime
    in Metabrowser.
 
@@ -872,7 +874,7 @@ mkdir -p "$stand_in"
    `config`, `cache`, `event_log`, and `github`, each `ok`, with nothing overlapping at
    any window width. The `metab` check’s app detail names this development build and the
    `metab` it runs, even with a release app installed too.
-   **Copy Command** gives the selected executable and `--doctor --json`. **Raw Report**
+   **Copy Command** gives the selected executable and `doctor --json`. **Raw Report**
    gives selectable text.
    **Copy Report** includes the invocation and the visible diagnostics for an agent.
    **Run Doctor Again** refreshes the result.
@@ -892,7 +894,7 @@ mkdir -p "$stand_in"
 5. **No report.** Replace the stand-in with one whose doctor fails:
 
    ```shell
-   printf '#!/bin/sh\ncase "$*" in\n*--doctor*) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$real" > "$stand_in/metab"
+   printf '#!/bin/sh\ncase "$1" in\ndoctor) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$real" > "$stand_in/metab"
    ```
 
    and run Doctor again.
@@ -985,8 +987,8 @@ exits nonzero. `scripts/test-scripts.sh` checks that accounting on stand-in proc
 
 | Case | What it checks |
 | --- | --- |
-| `no-metab` | Launch opens the non-modal **Metabrowser CLI Setup** startup prompt explaining `metab` and `uv` with working external links to Astral `uv` and GitHub. Clicking **Continue** closes the prompt and opens **Settings > CLI Setup**, showing the minimum version (and pending notice when unreleased), copyable `uv` and `uv tool install metabrowser@latest` commands, **Copy Instructions for Agent** (verify clipboard text), prominent **Refresh**, **Choose metab…**, and **Places looked** scrolling cleanly inside the pane. **Settings > Folders** exposes Cache and Logs **Open** buttons (offering CLI Setup or Finder without a runtime). With only `uv` installed, clicking **Refresh** stays in Settings without re-popping the startup prompt. Once `metab` appears, the app discovers it automatically, closes any open startup prompt, and opens the waiting folder by itself |
-| `old-metab` | Launch opens the **Metabrowser CLI Setup** startup prompt naming `~/.local/bin/metab` (`0.12.0`) as incompatible. Clicking **Continue** opens **Settings > CLI Setup** with the incompatibility notice, `uv tool install metabrowser@latest`, and copyable agent instructions. The script checks that no server starts. Replacing the stand-in opens the waiting folder by itself. A wrapper reporting a newer version under the running server brings the restart offer, and Restart Servers reloads the window on a new port |
+| `no-metab` | Launch opens the non-modal **Metabrowser CLI Setup** startup prompt explaining `metab` and `uv` with a link to the GitHub setup instructions. Verify that link. Clicking **Continue Setup** closes the prompt and opens **Settings > CLI Setup**, where the `uv` link opens Astral’s installation guide. Check the minimum version (and pending notice when unreleased), copyable `uv` and `uv tool install metabrowser@latest` commands, **Copy Instructions for Agent** (verify clipboard text), prominent **Refresh**, **Choose metab…**, and **Places looked** scrolling cleanly inside the pane. **Settings > Folders** exposes Cache and Logs **Open** buttons (offering CLI Setup or Finder without a runtime). With only `uv` installed, clicking **Refresh** stays in Settings without re-popping the startup prompt. Once `metab` appears, the app discovers it automatically, closes any open startup prompt, and opens the waiting folder by itself |
+| `old-metab` | Launch opens the **Metabrowser CLI Setup** startup prompt naming `~/.local/bin/metab` (`0.12.0`) as incompatible. Clicking **Continue Setup** opens **Settings > CLI Setup** with the incompatibility notice, `uv tool install metabrowser@latest`, and copyable agent instructions. The script checks that no server starts. Replacing the stand-in opens the waiting folder by itself. A wrapper reporting a newer version under the running server brings the restart offer, and Restart Servers reloads the window on a new port |
 | `disk-image` | The copy on a read-only image of its own shows “Move Metabrowser to Applications”, naming the image; when no usable `metab` is present, the startup CLI setup prompt defers until the launch notice closes instead of stacking over it |
 
 A choice rejected during the first search is checked by hand within `no-metab`, whose

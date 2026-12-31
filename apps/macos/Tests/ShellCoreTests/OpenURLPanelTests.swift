@@ -348,6 +348,7 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
         _ = panel.answered(.plan(plan), for: request, metab: metab)
         panel.failed("Could not present a window.", for: request)
         #expect(panel.phase == .editing)
+        #expect(panel.recovery == nil)
         #expect(panel.message == "Could not present a window.")
         #expect(panel.canOpen)
         #expect(panel.text == pullRequest.absoluteString)
@@ -356,6 +357,27 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
         #expect(retry.link == request.link)
         #expect(retry != request)
         #expect(panel.message == nil)
+    }
+
+    @Test func runtimeAndUnreadableFailuresSurfaceDirectCLISetupRecoveryAndClearOnEdit() throws {
+        let (checkingPanel, request) = try checking(pullRequest.absoluteString)
+        var panel = checkingPanel
+        _ = panel.answered(.unreadable(reason: "could not run", output: []), for: request, metab: metab)
+        #expect(panel.phase == .editing)
+        #expect(panel.recovery == .openCLISetup)
+        panel.edit("https://github.com/jlevy/tbd")
+        #expect(panel.recovery == nil)
+
+        let openedSecond = panel.open()
+        let second = try #require(openedSecond)
+        panel.failed("Metabrowser needs the metab CLI.", recovery: .openCLISetup, for: second)
+        #expect(panel.recovery == .openCLISetup)
+        panel.edit("gitlab.com/jlevy/tbd")
+        #expect(panel.recovery == nil)
+        let third = panel.open()
+        #expect(third == nil)
+        #expect(panel.message == OpenURLEntry.Problem.notAFullURL.message)
+        #expect(panel.recovery == nil, "ordinary URL validation errors do not offer CLI setup")
     }
 
     /// `metab`'s refusal is said in its own words, and the panel stays open with the text.

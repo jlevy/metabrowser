@@ -59,21 +59,23 @@ struct EventLogLocationTests {
         #expect(EventLogLocation.action(for: .found(segment)) == .open(segment))
 
         let directory = URL(filePath: "/state/events", directoryHint: .isDirectory)
-        guard case .tell(let title, let message) = EventLogLocation.action(for: .empty(directory)) else {
+        guard case .tell(let title, let message, let emptyRecovery) = EventLogLocation.action(for: .empty(directory)) else {
             Issue.record("a directory with no segment was opened")
             return
         }
         #expect(title == "There is no event log yet")
         #expect(message.contains("/state/events"))
+        #expect(emptyRecovery == nil)
 
-        guard case .tell(let failedTitle, let failedMessage) = EventLogLocation.action(for: .unavailable("boom"))
+        guard case .tell(let failedTitle, let failedMessage, let failedRecovery) = EventLogLocation.action(for: .unavailable("boom"))
         else {
             Issue.record("an answer metab could not give was opened")
             return
         }
         #expect(failedTitle == "Could not open the event log")
         #expect(failedMessage.contains("boom"))
-        #expect(failedMessage.contains("Check Setup"))
+        #expect(failedMessage.contains("Open Check Setup…"))
+        #expect(failedRecovery == .openCheckSetup)
     }
 
     /// The segment opens in the log's own directory, where the general rule would put it inside

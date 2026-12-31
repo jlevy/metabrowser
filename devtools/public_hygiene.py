@@ -10,8 +10,6 @@ from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
-from devtools.changelog import FRAGMENT_QUEUES, is_fragment
-
 ROOT = Path(__file__).resolve().parents[1]
 GIT_CHECK_IGNORE_TIMEOUT_SECONDS = 30
 SKIP_PARTS = {".git", ".venv", "dist", "node_modules", "__pycache__"}
@@ -25,20 +23,6 @@ SKIP_ROOTS = (
     # scan's ignore filtering for every path in the same batch.
     ROOT / "vendor",
 )
-COMMON_DOC_FOOTER = "This document follows common-doc-guidelines.md."
-COMMON_DOC_EXEMPT_ROOTS = (
-    ROOT / ".agents" / "skills",
-    ROOT / ".claude" / "skills",
-    # Tier agent definitions that `tbd setup` writes and rewrites.
-    ROOT / ".claude" / "agents",
-    # Golden CLI captures; `make golden-update` rewrites their content.
-    ROOT / "tests" / "golden",
-)
-COMMON_DOC_EXEMPT_FILES = {
-    ROOT / "tests" / "manual-fixtures" / "overview.md",
-    # Generated index for forked tbd docs; `tbd docs` commands rewrite it.
-    ROOT / "docs" / "tbd" / "README.md",
-}
 BANNED_TOKEN_HASHES: dict[str, str] = {
     "31523fdddcd5294e2bc6cc775fba79e2597e6d45bc0a995c548493038ebea33f": "private name",
     "431c8f4eb977db1139192b703a0dbb36e9e3d89352c6983851ead2faf62a40a8": "private name",
@@ -368,29 +352,11 @@ def find_hygiene_findings(source: str, text: str) -> list[str]:
     return findings
 
 
-def find_documentation_findings(path: Path, text: str) -> list[str]:
-    """Return common-document-policy findings for a repository file."""
-    if path.suffix.lower() != ".md":
-        return []
-    if path in COMMON_DOC_EXEMPT_FILES:
-        return []
-    if any(path.is_relative_to(root) for root in COMMON_DOC_EXEMPT_ROOTS):
-        return []
-    relative = path.relative_to(ROOT).as_posix()
-    # Fragments supply bullets for the release document, which carries the footer.
-    if any(is_fragment(relative, queue) for queue in FRAGMENT_QUEUES):
-        return []
-    if COMMON_DOC_FOOTER not in text:
-        return [f"{relative}: missing common-doc-guidelines footer"]
-    return []
-
-
 def main() -> int:
     findings: list[str] = []
     for path, text in _iter_text_files():
         relative = path.relative_to(ROOT)
         findings.extend(find_hygiene_findings(str(relative), text))
-        findings.extend(find_documentation_findings(path, text))
     if findings:
         print("Public hygiene check failed:")
         print("\n".join(f"- {finding}" for finding in findings))

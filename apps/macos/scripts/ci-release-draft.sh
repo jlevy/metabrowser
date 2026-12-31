@@ -20,24 +20,29 @@ variant_settings release
 [[ "$tag_version" == "$version" ]] ||
   die "tag $tag names version $tag_version, but apps/macos/VERSION is $version"
 
+require_release_checkout "$tag"
+[[ "${SIGNED_MODE:-}" == notarized ]] || die "signing job did not report a notarized build"
+
 assets="$(release_assets "$version" "$arch_label")"
 image="$(head -n 1 <<<"$assets")"
 sums="$(sed -n 2p <<<"$assets")"
 notes="release-notes/$version.md"
 
+# A checksum travelling with the image cannot by itself establish which bytes the
+# signing job produced. Use the independent job outputs for both files.
+[[ -f "build/$image" && -f "build/$sums" ]] || die "missing release assets in apps/macos/build/"
+[[ -s "$notes" ]] || die "missing release notes apps/macos/$notes"
+problem="$(github_digest_problem "build/$sums" "sha256:${SIGNED_SUMS_SHA256:-}")"
+[[ -z "$problem" ]] || die "$problem"
+problem="$(asset_problems "build/$image" "build/$sums" "sha256:${SIGNED_IMAGE_SHA256:-}")"
+[[ -z "$problem" ]] || die "$problem"
+
 case "$cmd" in
   verify)
-    [[ -f "build/$image" ]] || die "missing downloaded image apps/macos/build/$image"
-    [[ -f "build/$sums" ]] || die "missing downloaded checksum apps/macos/build/$sums"
-    [[ -s "$notes" ]] || die "missing release notes apps/macos/$notes"
-    (cd build && shasum -a 256 -c "$sums")
-    echo "ok: verified $image against $sums"
+    echo "ok: verified $image and $sums against the signing job"
     ;;
 
   create)
-    [[ -f "build/$image" && -f "build/$sums" ]] || die "missing release assets in apps/macos/build/"
-    [[ -s "$notes" ]] || die "missing release notes apps/macos/$notes"
-
     # Guard against duplicate drafts on workflow retries (draft job holds contents: write,
     # so gh release view can inspect existing draft releases as well as published ones).
     if existing="$(gh release view "$tag" --repo "$release_repository" --json isDraft,assets 2>&1)"; then
@@ -47,7 +52,7 @@ case "$cmd" in
     fi
 
     extra_args=()
-    if [[ "$version" == 0.* || "${MACOS_RELEASE_SIGNING_MODE:-}" == unsigned-alpha ]]; then
+    if [[ "$version" == 0.* ]]; then
       extra_args+=(--prerelease)
     fi
 

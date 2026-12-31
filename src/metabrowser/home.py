@@ -726,6 +726,27 @@ class PrivateDirectory:
         return names
 
     @_without_file_names
+    def list_regular_stats(self, *, max_entries: int) -> dict[str, os.stat_result]:
+        """Return no-follow regular file identities, refusing an incomplete snapshot."""
+
+        # Opening the directory anew gives this scan its own offset even when
+        # other workers hold the same verified descriptor.
+        held = self._require_dir_fd("lists")
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=held)
+        try:
+            files: dict[str, os.stat_result] = {}
+            with os.scandir(fd) as entries:
+                for index, entry in enumerate(entries):
+                    if index >= max_entries:
+                        raise ValueError(f"directory exceeds the limit of {max_entries} entries")
+                    status = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(status.st_mode):
+                        files[entry.name] = status
+            return files
+        finally:
+            os.close(fd)
+
+    @_without_file_names
     def unlink_regular(self, name: str) -> bool:
         """Unlink *name* inside this verified directory only when it is a regular file."""
 
@@ -1055,7 +1076,7 @@ def write_private_file_atomic(
                 if replace:
                     os.replace(path, home / relative_path)
                 else:
-                    rename_without_replacing(path, home / relative_path)
+                    rename_without_replacing(path, home / relative_path, regular_file=True)
             except BaseException:
                 # A sweep can be skipped for a while, so a leftover would outlast it.
                 with contextlib.suppress(OSError):
@@ -1077,15 +1098,16 @@ def write_private_file_atomic(
     )
 
 
-def rename_without_replacing(source: Path, target: Path) -> bool:
+def rename_without_replacing(source: Path, target: Path, *, regular_file: bool = False) -> bool:
     """Rename *source* to *target*, raising :class:`FileExistsError` if *target* exists.
 
     Uses ``renameat2(RENAME_NOREPLACE)`` on Linux or ``renamex_np(RENAME_EXCL)`` on
     macOS, which refuse even an empty target directory that ``os.rename`` would replace.
-    Returns whether that atomic check was used. Where the platform or file system lacks
-    it, the target is checked with ``lstat`` first, which is safe only because every
-    Metabrowser writer of a published path holds the lock that owns it; callers must
-    hold that lock either way.
+    Returns whether that rename was used. Where the file system lacks it,
+    a staged regular file can still be published exclusively with a hard link.
+    This matters for editable files whose other writers do not take our locks.
+    Other callers must hold the lock that owns the target, since the fallback
+    for directories relies on checking the target with ``lstat`` first.
     """
 
     function, flag, dirfd_arguments = _no_replace_rename()
@@ -1103,6 +1125,10 @@ def rename_without_replacing(source: Path, target: Path) -> bool:
             raise FileExistsError(failure, os.strerror(failure))
         if failure not in _NO_REPLACE_UNSUPPORTED_ERRNOS:
             raise OSError(failure, os.strerror(failure))
+    if regular_file:
+        os.link(source, target, follow_symlinks=False)
+        os.unlink(source)
+        return False
     try:
         os.lstat(target)
     except FileNotFoundError:

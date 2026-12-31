@@ -94,14 +94,37 @@ class _CommandResult:
     elapsed_s: float
 
 
-def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]]:
-    """Read-only lint commands ordered heaviest-first so long poles start immediately."""
+def _repo_check_commands() -> list[list[str]]:
+    """Repository invariant checks shared by both ``make lint`` and ``make lint-check``.
+
+    Ordered heaviest-first so long poles start immediately when run concurrently.
+    """
     python = sys.executable
+    return [
+        [python, "-m", "devtools.check_parity"],
+        [python, "-m", "pytest", "-q", "tests/test_docs_discipline.py"],
+        [python, "-m", "devtools.public_hygiene"],
+        [python, "-m", "devtools.check_startup_scripts"],
+        [python, "-m", "devtools.check_plugin_deps"],
+        [python, "-m", "devtools.check_tooltips"],
+        [python, "-m", "devtools.check_goldens"],
+        [python, "-m", "devtools.check_artifact_contracts"],
+        [python, "-m", "devtools.render_icon_catalog", "--check"],
+        [python, "-m", "devtools.check_app_contract", "check"],
+        [python, "-m", "devtools.check_file_type_colors", "--quiet"],
+        [python, "-m", "devtools.check_ci"],
+        [python, "-m", "devtools.check_supply_chain"],
+    ]
+
+
+def _check_commands(*, repo_checks: bool) -> list[list[str]]:
+    """Read-only lint commands ordered heaviest-first so long poles start immediately."""
+    repo = _repo_check_commands() if repo_checks else []
     commands: list[list[str]] = [
         ["basedpyright", "--stats", *SRC_PATHS],
     ]
-    if repo_checks:
-        commands.append([python, "-m", "devtools.check_parity"])
+    if repo:
+        commands.append(repo[0])
     commands.extend(
         [
             ["npx", "--no-install", "tsc", "--noEmit", "-p", TSC_CONFIGS[0]],
@@ -115,22 +138,8 @@ def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]
             ["ruff", "format", "--check", *SRC_PATHS],
         ]
     )
-    if repo_checks:
-        commands.extend(
-            [
-                [python, "-m", "devtools.public_hygiene"],
-                [python, "-m", "devtools.check_goldens"],
-                [python, "-m", "devtools.check_plugin_deps"],
-                [python, "-m", "devtools.check_tooltips"],
-                [python, "-m", "devtools.check_artifact_contracts"],
-                [python, "-m", "devtools.render_icon_catalog", "--check"],
-                [python, "-m", "devtools.check_app_contract", "check", "--against", changelog_base],
-                [python, "-m", "devtools.check_file_type_colors", "--quiet"],
-                [python, "-m", "devtools.changelog", "check", "--against", changelog_base],
-                [python, "-m", "devtools.check_ci"],
-                [python, "-m", "devtools.check_supply_chain"],
-            ]
-        )
+    if len(repo) > 1:
+        commands.extend(repo[1:])
     return commands
 
 
@@ -208,12 +217,7 @@ def main() -> int:
     parser.add_argument(
         "--repo-checks",
         action="store_true",
-        help="Also run the repository invariant checks concurrently (check mode only).",
-    )
-    parser.add_argument(
-        "--changelog-base",
-        default="origin/main",
-        help="Base ref passed to changelog and app-contract checks under --repo-checks.",
+        help="Also run the repository invariant checks concurrently.",
     )
     args = parser.parse_args()
 
@@ -226,10 +230,7 @@ def main() -> int:
             rprint(f"[bold red]Error: {finding}[/bold red]")
         errcount += 1
     if args.check:
-        commands = _check_commands(
-            repo_checks=args.repo_checks,
-            changelog_base=args.changelog_base,
-        )
+        commands = _check_commands(repo_checks=args.repo_checks)
         errcount += _run_checks_parallel(commands)
     else:
         errcount += run(["codespell", "--write-changes", *SRC_PATHS, *DOC_PATHS])
@@ -237,10 +238,21 @@ def main() -> int:
         errcount += run(["ruff", "format", *SRC_PATHS])
         errcount += run(["basedpyright", "--stats", *SRC_PATHS])
         errcount += run(
-            ["npx", "--no-install", "biome", "check", "--write", "--unsafe", *BIOME_PATHS]
+            [
+                "npx",
+                "--no-install",
+                "biome",
+                "check",
+                "--write",
+                "--unsafe",
+                "--error-on-warnings",
+                *BIOME_PATHS,
+            ]
         )
         for config in TSC_CONFIGS:
             errcount += run(["npx", "--no-install", "tsc", "--noEmit", "-p", config])
+        if args.repo_checks:
+            errcount += _run_checks_parallel(_repo_check_commands())
 
     rprint()
 

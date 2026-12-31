@@ -951,15 +951,17 @@ nothing but the values after it on the line.
 
 On a GitHub repository root, `.view-header-standing` sits directly under the heading row
 at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
-watchers, and license, `.view-header-description` (`[data-repo-description]`) sits
-directly under `.view-header-standing` at the same `--view-header-standing-gap` with the
-repository’s description and any GitHub topic tags (`.view-header-topics` /
-`.view-header-topic`) beside it (wrapping cleanly on narrow panes, with `data-tip-text`
-shown only when overflowing, hidden when both are absent or quiet, and reserving
-`--ui-row-height` while `pending`), and `.view-header-homepage` (`[data-repo-homepage]`)
-sits directly below it when the repository links a homepage URL. Each item is one line
-of text at the line’s token’s height, so its baseline is its text’s whatever it holds,
-and a pending skeleton sits the line where its number will.
+watchers, and license.
+The row `.view-header-description` (`[data-repo-description]`) sits directly under
+`.view-header-standing` at the same `--view-header-standing-gap` with the repository’s
+description and any GitHub topic tags (`.view-header-topics` / `.view-header-topic`)
+beside it (wrapping cleanly on narrow panes, with `data-tip-text` shown only when
+overflowing). The description reserves `--ui-row-height` even when there is no
+description or topic to show, so an empty reply leaves the tabs in place.
+The homepage link `.view-header-homepage` (`[data-repo-homepage]`) sits directly below
+it when the repository links a homepage URL. Each item is one line of text at the line’s
+token’s height, so its baseline is its text’s whatever it holds, and a pending skeleton
+sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
 and what is under the header moves down by the line’s height.
 That takes a name that nearly fills its row, which is rare, and wrapping keeps every
@@ -4481,6 +4483,11 @@ character it types.
 On UK and German keyboards, the key in that position types `#`, which
 opens Quick Search for pull requests in a GitHub repository.
 
+Below 560 px, the navigation pane closes so the preview has the full width.
+The chevron and Backslash still open it.
+Widening the window restores the previous split and whether the pane was open.
+The change on resize takes effect immediately.
+
 The chevron is the shared disclosure chevron in an icon button
 ([Every Icon-Only Control Is the Same Control](#every-icon-only-control-is-the-same-control)),
 muted at rest with the hover surface, pointing left at the pane it hides.
@@ -7021,12 +7028,27 @@ adds rules specific to macOS chrome and native views:
   About’s connected CLI line and credit lines match AppKit’s standard About version-line
   font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
   lines share one type size and color.
-  Settings panes use one legible proportional size (`SettingsTypography.body` /
-  `NSFont.systemFontSize`, distinguishing hierarchy with bold headings and primary vs.
+  Settings panes and native input panels (`OpenURLWindowController`,
+  `CLISetupPromptWindowController`) use one legible proportional size
+  (`SettingsTypography.body` / `NSFont.systemFontSize`, distinguishing hierarchy with
+  bold headings and primary vs.
   secondary ink rather than smaller proportional prose) paired with a smaller monospaced
   size (`SettingsTypography.monospaced` / `NSFont.smallSystemFontSize`) for copyable
-  commands, agent instructions, paths, and raw diagnostic reports, keep one vertical
-  scroller per pane, and leave window sizing to AppKit.
+  commands, agent instructions, URL examples, paths, and raw diagnostic reports.
+  Settings panes keep one vertical scroller per pane and leave window sizing to AppKit.
+- **Error and warning presentation:** Keep native error and warning chrome minimal and
+  calm. Put the semantic color on a compact SF Symbol icon (`xmark.octagon.fill` tinted
+  red for errors; `exclamationmark.triangle.fill` tinted amber for warnings) and render
+  all error and warning prose in primary or secondary label ink (`NSColor.labelColor` /
+  `.primary`, `.secondary`). Never paint whole error or warning paragraphs in bright red
+  or orange.
+- **Direct recovery actions over manual instructions:** Never tell a user in prose how
+  to open a menu or find Settings when the app can act automatically or place a direct
+  action button beside the message (`SetupRecoveryAction`: **Open CLI Setup…**, **CLI
+  Setup…**, **Open Check Setup…**). Every error, alert, or empty state that requires
+  configuring or checking `metab` (`OpenURLWindowController`, `PluginsView`,
+  `FoldersSettingsView`, `CheckSetupView`, `StatusView`, and runtime/cache/event-log
+  alerts) provides a direct button that opens the exact Settings tab needed.
 
 ## Review Checklist
 

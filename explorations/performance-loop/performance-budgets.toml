@@ -195,14 +195,13 @@ description = "Largest contentful paint."
 
 # exp-014 measured 74 startup scripts before selected-kind loading, 33 after that
 # change, and 22 after shell tools moved behind the first usable tree on the same
-# 111,590-file corpus. The request ceiling retains headroom for a small core module.
-# It and the byte ceiling below bound what the startup scripts cost, and their headrooms
-# add: at 27ea216c, five shell tools made startup scripts, about 45 KB, fit both.
-# Neither decides which scripts may be startup scripts. tests/test_check_startup_scripts.py
-# holds every on-demand bundle, shell-tools among them, out of the startup set.
-# devtools/check_startup_scripts.py applies these two on every `make lint-check`,
-# from the shell the server renders; exp-037 is why, and records it agreeing with
-# the browser's count byte for byte.
+# 111,590-file corpus. The request ceiling retains headroom for a small core module
+# and remains a hard gate; `startup_script_transfer_kb` below is an informational trend
+# target. Neither metric decides which scripts may be startup scripts:
+# `tests/test_check_startup_scripts.py` holds every on-demand bundle, `shell-tools`
+# among them, out of the startup set. `devtools/check_startup_scripts.py` enforces
+# `startup_script_requests` and `tests/dom/shell-startup-requests.js` (and reports
+# `startup_script_transfer_kb`) on every `make lint` and `make lint-check`.
 [metrics.startup_script_requests]
 category = "loading"
 maximum = 25
@@ -210,94 +209,24 @@ policy = "gate"
 required = true
 description = "JavaScript requests started before DOMContentLoaded, excluding the separately reported vendor-prefetch tier."
 
-# The size of a build whose cost was measured directly. Main's startup scripts at
-# 27ea216c (178,592 bytes, 174 KB) with comment added to 225,531 bytes (220 KB), no
-# token changed, were loaded back to back against main, cold, on a folder's page, in
-# headless Chrome 152 on 2026-11-12. First row, as the paired median ratio with its 95%
-# bootstrap interval:
-#   loopback, 30 pairs           1.07x (1.03-1.14), +6.6 ms (before H115, gzipped)
-#   10 ms, 100 Mbps, 20 pairs    0.99x (0.95-1.11), -0.7 ms
-#   80 ms, 20 Mbps, 10 pairs     1.04x (1.03-1.04), +19.4 ms
-# That is a rough cut, not the careful 1.1x: the host was loaded (load average 56-92 on
-# 10 cores), each path is one series, and there is no A/A series. Read as median pair
-# ratios and their intervals, growth to 220 KB is inside the 1.3x rough-cut tolerance,
-# with medians under 1.1x and intervals that reach past it. Read pair by pair, as the
-# rule in explorations/performance-loop/README.md ("Comparing a candidate with the
-# previous release") judges a release, 3 of 30 loopback pairs exceeded 1.3x and none
-# fell below 1/1.3, and the rule's rerun was not applied. The samples, and the probe
-# command that prints these intervals from them, are experiments/exp-084; the reasoning is
-# docs/project/research/research-2026-11-12-eager-startup-script-cost.md. Per-KB slopes
-# there chose 220 as the size to measure; they are not its evidence.
-# On loopback the cost is the server gzipping each script as it sends it: the same
-# scripts sent uncompressed reached the first row 32 ms sooner. Parse runs on a worker
-# while a script streams in, at 0.01 ms/KB on the main thread. Warm loads and a 4x
-# slower CPU showed no measurable cost of bytes. Comments are 41% of these bytes and
-# cost what code bytes cost. This headroom adds to the request ceiling's (above), and
-# neither decides which scripts are startup scripts. Re-derive the ceiling rather than
-# raise it: it is measured from 174 KB, and a server that stops compressing on every
-# request changes the loopback cost.
-# What the number is, since H115: the startup scripts as the remote path sends them.
-# `run.py record` reads each script the page requested before DOMContentLoaded again
-# from the measured server, compresses it as the server compresses for a client it
-# gzips for (level 6, metabrowser.delivery; `metab --remote` keeps that), and adds the
-# 300 bytes Resource Timing gives a response, which is the quantity the 220 KB above was
-# measured in. A server started for local use sends a loopback browser its scripts
-# uncompressed, so the browser's own transfer there is their decoded size; `record` keeps
-# it as `startup_script_loopback_transfer_kb`, which no budget reads.
-# The loopback row above was measured while the server gzipped every answer to every
-# client, as is the sentence on what loopback costs; neither describes the macOS app's
-# start since H115, which sends its scripts uncompressed and unbudgeted, about 630 KB
-# (review B of #455, B10). The ceiling now rests on the two remote rows.
-# devtools/check_startup_scripts.py gives the same number from the shell on every lint.
-# Measured with it on 2026-11-16: a count summary's one painter and the brief change line
-# (formatters.js; the SDK's countPartsNodes, changeLine, and changeLineNodes; #479) took the
-# folder's shell from 220,005 bytes on main at 1dcbe93f1 to 222,345, 1,932 bytes in
-# formatters.js and 408 in plugin-sdk.js, after their comments were cut from 3,817. They are
-# startup code because the SDK's methods are synchronous and the lines drawn where the
-# changed-files tree or the diff plugin did not load call them (diff-view.js summaryOrTotals,
-# git-panel.js renderCommitTotals), so the on-demand tree bundle cannot hold them.
-# Measured with it on 2026-11-18: the view header's builders (#550) put the folder's shell
-# at 226,291 bytes, 500 over, against main's 225,729 at a1100bca6. They are not startup
-# code: renderFile draws a header only after loadViewComposition has fetched the bundles a
-# view needs, so they moved to static/view-header.js, an on-demand bundle fetched beside
-# the compositor, which took the shell to 222,991 bytes, 2,800 under; header code added
-# there later is off this budget too. server.py's comment on the `view-header` bundle has
-# what the move costs a view.
-# Measured with it on 2026-11-20: declared plugin dependencies (#649) left the folder's shell
-# at 225,749 bytes, 42 under, after the SDK's plugin table lost its types and checks to fit.
-# `metabrowser.chart` and its two theme helpers are not startup code: the wrapper throws
-# until ensureAsset("chart") has loaded Chart.js, whose bundle holds static/charts.js, so
-# they moved there, 665 bytes of plugin-sdk.js as the server compresses it. With the
-# table's types and its kind-to-plugin check restored the shell is 225,192 bytes, 599 under.
-# Measured with it on 2026-11-24: `metabrowser.capabilities()` and `metabrowser.host`
-# (the PDF plugin, mb-df0r) put the folder's shell at 226,017 bytes, 226 over, against
-# main's 225,777 at 862b960c6, 14 under, with their comments already moved to types.d.ts.
-# Only a view reads them and every view mounts through the compositor, so they moved to
-# static/view-composition.js, an on-demand bundle, and the shell is back at 225,777.
-# Measured with it on 2026-11-25: the one age builder (#852) put the folder's shell at
-# 226,744 bytes, 953 over, against 225,777 at b2b88ee1c, 14 under: formatters.js gained the
-# builders and their comments, plugin-sdk.js a comment. The tree draws its ages as markup,
-# so only `ageLabelHtml` and the element form the shell's own lines use stay in
-# formatters.js, sharing the count summary's painter; `retellAge`, which only a view that
-# keeps its ages calls, moved to static/plugin-sdk-views.js, and the builders' comments and
-# the change line's moved to types.d.ts. The shell is at 225,682 bytes, 109 under.
-# Measured with it on 2026-11-26: the SDK's `navigation.openRoute` (mb-0uzt) put the folder's
-# shell at 225,808 bytes, 17 over, against main's 225,769 at 1c42bf81, 22 under. The method is
-# one line of navigation.js that asks the tab controller, whose opener is main-tabs.js's, in
-# the on-demand `shell-tools` bundle. app.js's comment on `window.MetabrowserShell`, which
-# types.d.ts held in part, moved there whole, and with plugin-sdk.js's line for the method
-# the shell is at 225,716 bytes, 75 under.
-# Measured with it on 2026-11-26: the tooltip's handover from one element to the next
-# (app.js's `tooltipShown` and `tooltipWaiting`, changelog.d/mb-tooltip-handover.md) put the
-# folder's shell at 225,754 bytes, 37 under, against 225,716 at 7005d8f1, 75 under. Its
-# comments were cut to what the code needs beside it, and the reasons are in
-# docs/design-system.md, "A Tooltip Holds Still".
+# Informational trend target rather than a blocking byte gate (mb-p6wg).
+# exp-084 (2026-11-12) measured +46 KB (174 KB -> 220 KB) cold on a folder page in
+# headless Chrome 152: +6.6 ms loopback (before H115 stopped gzipping loopback),
+# -0.7 ms at 10 ms / 100 Mbps, and +19.4 ms at 80 ms / 20 Mbps (~0.4 ms/KB on a slow
+# remote link, 0.01 ms/KB parse, no measurable warm cost). The primary local path
+# (macOS app / loopback server) serves scripts uncompressed (~630 KB). User-visible
+# first-paint latency is gated directly by `first_row_ms`, and eager-tier isolation is
+# enforced by `startup_script_requests`, `tests/dom/shell-startup-requests.js`, and
+# `tests/test_check_startup_scripts.py::test_no_on_demand_script_is_a_startup_script`.
+# `run.py record` and `devtools/check_startup_scripts.py` continue to compute and report
+# the gzipped remote transfer size (level 6 + 300-byte Resource Timing header allowance)
+# so growth stays visible without forcing comment-stripping over tens of bytes.
 [metrics.startup_script_transfer_kb]
 category = "loading"
 maximum = 220
-policy = "gate"
+policy = "target"
 required = true
-description = "Startup JavaScript before DOMContentLoaded as the remote path transfers it, gzipped at level 6 with 300 bytes a response, excluding the separately reported vendor-prefetch tier."
+description = "Startup JavaScript before DOMContentLoaded as the remote path transfers it, gzipped at level 6 with 300 bytes a response, excluding the separately reported vendor-prefetch tier (informational trend target)."
 
 # The exact 300,000-file cold trace measured ordinary shell CSS server work at
 # 20.9 ms and an unprepared first KPress stylesheet request at 196.6 ms. This

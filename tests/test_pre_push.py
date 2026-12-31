@@ -131,11 +131,8 @@ def test_browser_paths_are_single_sourced_from_ci_gate() -> None:
         ("README.md", True),
         ("AGENTS.md", True),
         ("CLAUDE.md", True),
-        ("TODO.md", True),
         ("CHANGELOG.md", True),
         ("SUPPLY-CHAIN-SECURITY.md", True),
-        ("changelog.d/mb-tyza.md", True),
-        ("apps/macos/changelog.d/mb-1234.md", True),
         ("explorations/performance-loop/README.md", True),
         ("explorations/README.md", True),
         (".tbd/data-sync/issues/is-1.md", True),
@@ -182,7 +179,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/tweak", head, "refs/heads/docs/tweak", ZERO_SHA)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -191,7 +187,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     assert any("flowmark-rs@" in cmd for cmd in rendered)
     assert any(cmd == "codespell docs/guide.md" for cmd in rendered)
     assert any("devtools.public_hygiene" in cmd for cmd in rendered)
-    assert any("devtools.changelog check --against main" in cmd for cmd in rendered)
     assert any("pytest" in cmd and "tests/test_docs_discipline.py" in cmd for cmd in rendered)
     # Conditional checks should NOT run for an ordinary guide edit.
     assert not any("devtools.check_parity" in cmd for cmd in rendered)
@@ -205,7 +200,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     [
         ("docs/project/architecture/arch-parity-registry.md", "devtools.check_parity"),
         ("docs/project/architecture/arch-app-contract.md", "devtools.check_app_contract"),
-        ("apps/macos/changelog.d/fix-menu.md", "devtools.check_app_contract"),
         ("SUPPLY-CHAIN-SECURITY.md", "devtools.check_supply_chain"),
         ("README.md", "make demo-check"),
         ("docs/demos/quick.md", "make demo-check"),
@@ -222,7 +216,6 @@ def test_docs_only_conditional_checks(tmp_path: Path, doc_path: str, expected_ma
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/cond", head, "refs/heads/docs/cond", ZERO_SHA)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -237,7 +230,6 @@ def test_empty_change_set_still_runs_docs_only_sanity_gate(tmp_path: Path) -> No
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/feat/noop", head, "refs/heads/feat/noop", head)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -257,7 +249,6 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/plus-dirty", head, "refs/heads/docs/plus-dirty", ZERO_SHA)],
-        changelog_base="main",
     )
     assert plan.gate_class == "code-non-browser"
     assert plan.commands == (("make", "lint-check"),)
@@ -267,7 +258,6 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/plus-dirty", head, "refs/heads/docs/plus-dirty", ZERO_SHA)],
-        changelog_base="main",
     )
     assert plan.gate_class == "code-browser"
     assert any(path == "src/metabrowser/static/app.js" for path, _ in plan.browser_matches)
@@ -286,7 +276,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan1 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head1, "refs/heads/feat/tests", base)],
-        changelog_base="main",
     )
     assert plan1.gate_class == "code-non-browser"
     rendered1 = _command_strings(plan1)
@@ -310,7 +299,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan2 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head2, "refs/heads/feat/tests", head1)],
-        changelog_base="main",
     )
     assert plan2.gate_class == "code-browser"
     assert plan2.browser_matches == (
@@ -334,7 +322,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan3 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head3, "refs/heads/feat/tests", head2)],
-        changelog_base="main",
     )
     assert plan3.gate_class == "code-non-browser"
     rendered3 = _command_strings(plan3)
@@ -346,7 +333,7 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     main_head = _git(repo, "rev-parse", "HEAD")
 
     # 1. Direct CLI run while checked out on main -> full.
-    on_main = plan_gate(repo, [], changelog_base="main")
+    on_main = plan_gate(repo, [])
     assert on_main.gate_class == "full"
     assert on_main.commands == (("make", "lint-check", "test"),)
 
@@ -360,7 +347,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     push_main = plan_gate(
         repo,
         [PushRef("refs/heads/docs/only", feat_head, "refs/heads/main", main_head)],
-        changelog_base="main",
     )
     assert push_main.gate_class == "full"
     assert "refs/heads/main" in push_main.reason
@@ -369,7 +355,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     push_tag = plan_gate(
         repo,
         [PushRef("refs/tags/v0.18.0", feat_head, "refs/tags/v0.18.0", ZERO_SHA)],
-        changelog_base="main",
     )
     assert push_tag.gate_class == "full"
 
@@ -377,7 +362,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     delete_ref = plan_gate(
         repo,
         [PushRef("(delete)", ZERO_SHA, "refs/heads/docs/only", feat_head)],
-        changelog_base="main",
     )
     assert delete_ref.gate_class == "full"
 
@@ -389,7 +373,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     missing_sha = plan_gate(
         repo,
         [PushRef("refs/heads/docs/only", feat_head, "refs/heads/docs/only", "f" * 40)],
-        changelog_base="main",
     )
     assert missing_sha.gate_class == "full"
 
@@ -404,7 +387,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     broken_plan = plan_gate(
         repo_broken,
         [PushRef("refs/heads/docs/broken", broken_head, "refs/heads/docs/broken", ZERO_SHA)],
-        changelog_base="main",
     )
     assert broken_plan.gate_class == "full"
     assert "docs-only gate" in broken_plan.reason

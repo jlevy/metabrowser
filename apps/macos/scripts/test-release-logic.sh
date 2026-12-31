@@ -273,10 +273,15 @@ codesign() {
 }
 syspolicy_check() {
   echo "syspolicy_check $*" >>"$stub_calls"
-  [[ "${stub_presubmission:-pass}" == pass ]] || {
-    echo "App has failed one or more pre-notarization checks." >&2
-    return 1
-  }
+  if [[ "${stub_presubmission:-pass}" == pass ]]; then
+    return 0
+  fi
+  if [[ "${stub_presubmission:-}" == ci-xprotect-only && "${3:-}" == --json ]]; then
+    printf '{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}\n'
+    return 70
+  fi
+  echo "App has failed one or more pre-notarization checks." >&2
+  return 70
 }
 ditto() {
   echo "ditto $*" >>"$stub_calls"
@@ -314,6 +319,23 @@ if ((status != 0)) && said "fails the notary service's checks; nothing was submi
   pass "a failed pre-submission check stops before anything is submitted"
 else
   fail "a failed pre-submission check: status $status: $(cat "$work/out")"
+fi
+: >"$stub_calls"
+run env -u CI SIGN_KEYCHAIN="$work/release.keychain-db" APPLE_KEYCHAIN_PROFILE=metabrowser-notary \
+  stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1 \
+  scripts/notarize.sh "$work/release/Metabrowser.app"
+if ((status != 0)) && said "fails the notary service's checks; nothing was submitted" &&
+  ! grep -q "notarytool submit" "$stub_calls"; then
+  pass "notarize.sh outside CI still fails closed on Internal Xprotect Error"
+else
+  fail "notarize.sh outside CI on Internal Xprotect Error: status $status: $(cat "$work/out")"
+fi
+notarize CI=true stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1
+if ((status == 0)) && said "Internal Xprotect Error" &&
+  grep -q "notarytool submit" "$stub_calls" && grep -q "stapler staple" "$stub_calls"; then
+  pass "notarize.sh under CI=true proceeds to notarytool submit when syspolicy_check reports Internal Xprotect Error only"
+else
+  fail "notarize.sh under CI=true on Internal Xprotect Error only: status $status: $(cat "$work/out")"
 fi
 notarize stub_log=accepted-warning.json NOTARIZE=1
 if ((status == 0)) && said "notary record:" && said "notary warning:" &&
@@ -1860,10 +1882,16 @@ fi
 
 # ── CI release build mode & unnotarized alpha check opt-in ────
 run env -u MACOS_RELEASE_SIGNING_MODE bash scripts/ci-release-build.sh
-if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'unsigned-alpha' or 'notarized'"; then
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
   pass "ci-release-build.sh refuses an unset signing mode rather than guessing"
 else
   fail "ci-release-build.sh with unset mode: status $status: $(cat "$work/out")"
+fi
+run env MACOS_RELEASE_SIGNING_MODE=unsigned-alpha bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
+  pass "the signing job refuses ad hoc packaging"
+else
+  fail "ci-release-build.sh accepted a rehearsal mode: status $status: $(cat "$work/out")"
 fi
 run env -u MACOS_SIGN_IDENTITY -u MACOS_CERT_P12_BASE64 -u MACOS_CERT_P12_PASSWORD -u APPLE_API_KEY_P8 -u APPLE_API_KEY_ID \
   MACOS_RELEASE_SIGNING_MODE=notarized bash scripts/ci-release-build.sh
@@ -1896,19 +1924,40 @@ write_checksum "build/$(basename "$dmg")"
 EOF
 chmod +x "$work/ci-notarized/scripts/ci-keychain.sh" "$work/ci-notarized/scripts/release.sh"
 mkdir -p "$work/ci-notarized-state"
-run env CI_KEYCHAIN_DIR="$work/ci-notarized-state" \
-  MACOS_RELEASE_SIGNING_MODE=notarized \
-  MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
-  MACOS_CERT_P12_BASE64="dGVzdA==" \
-  MACOS_CERT_P12_PASSWORD="secret" \
-  APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
-  APPLE_API_KEY_ID="KEYID12345" \
-  APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
-  bash "$work/ci-notarized/scripts/ci-release-build.sh"
+# Give the build and draft the same tagged checkout as the workflow. Only the
+# keychain and release tools are stand-ins. The draft verifies the actual job outputs.
+test_notarized_handoff() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+  local repo="$work/ci-notarized" outputs="$work/ci-notarized-state/outputs" commit
+  mkdir -p "$repo/release-notes"
+  printf 'Release fixture\n' >"$repo/release-notes/$version_now.md"
+  git -C "$repo" init -q --template= || die "could not initialize the tagged fixture"
+  git -C "$repo" add . || die "could not stage the tagged fixture"
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -qm "Fixture tagged release" || die "could not commit the tagged fixture"
+  git -C "$repo" -c tag.gpgsign=false tag "$release_tag" || die "could not tag the fixture"
+  commit="$(git -C "$repo" rev-parse HEAD)" || die "could not read the tagged commit"
+  export RELEASE_TAG="$release_tag" GITHUB_REF="refs/tags/$release_tag" GITHUB_SHA="$commit"
+  export MACOS_RELEASE_SIGNING_MODE=notarized
+  env CI_KEYCHAIN_DIR="$work/ci-notarized-state" GITHUB_OUTPUT="$outputs" \
+    MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
+    MACOS_CERT_P12_BASE64="dGVzdA==" \
+    MACOS_CERT_P12_PASSWORD="secret" \
+    APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
+    APPLE_API_KEY_ID="KEYID12345" \
+    APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
+    bash "$repo/scripts/ci-release-build.sh" || return 1
+  SIGNED_MODE="$(status_value signing_mode <"$outputs")" \
+    SIGNED_IMAGE_SHA256="$(status_value image_sha256 <"$outputs")" \
+    SIGNED_SUMS_SHA256="$(status_value sums_sha256 <"$outputs")" \
+    bash "$repo/scripts/ci-release-draft.sh" verify
+}
+run test_notarized_handoff
 if ((status == 0)) &&
   grep -qF "ephemeral=1 online=1 keychain=$work/ci-notarized-state/release.keychain-db api_key=$work/ci-notarized-state/AuthKey.p8" "$work/ci-notarized-state/release-env" &&
   grep -qF "ci-keychain cleanup" "$work/ci-notarized-state/calls"; then
-  pass "ci-release-build.sh in notarized mode passes SIGN_KEYCHAIN_EPHEMERAL=1 and ONLINE=1 to release.sh and cleans up"
+  pass "the tagged build uses an ephemeral keychain and online preflight, cleans up, and supplies both digests to draft verification"
 else
   fail "ci-release-build.sh notarized wiring: status $status: $(cat "$work/out") env=[$(cat "$work/ci-notarized-state/release-env" 2>/dev/null || true)]"
 fi
@@ -1938,6 +1987,41 @@ if ((status != 0)) && said "names version 99.99.99, but apps/macos/VERSION is"; 
 else
   fail "ci-release-check.sh with mismatched tag: status $status: $(cat "$work/out")"
 fi
+ci_check_copy="$work/ci-check-copy"
+mkdir -p "$ci_check_copy/apps/macos"
+cp -R scripts VERSION release-notes Sources "$ci_check_copy/apps/macos/"
+sed 's/isReleased = false/isReleased = true/' \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift" \
+  >"$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp"
+mv "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp" \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift"
+ci_check_ver="$(tr -d '[:space:]' <"$ci_check_copy/apps/macos/VERSION")"
+git -C "$ci_check_copy" init -q -b main
+git -C "$ci_check_copy" config user.name Fixture
+git -C "$ci_check_copy" config user.email fixture@example.invalid
+git -C "$ci_check_copy" add .
+git -C "$ci_check_copy" commit -qm "release candidate"
+git -C "$ci_check_copy" tag "macos-v$ci_check_ver"
+ci_check_sha="$(git -C "$ci_check_copy" rev-parse HEAD)"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status == 0)) && said "ok: release notes present at apps/macos/release-notes/$ci_check_ver.md" && said "ok: MetabRequirement.isReleased is true"; then
+  pass "ci-release-check.sh passes past version, release-notes, and metab floor checks without changelog.d"
+else
+  fail "ci-release-check.sh happy path: status $status: $(cat "$work/out")"
+fi
+rm -f "$ci_check_copy/apps/macos/release-notes/$ci_check_ver.md"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status != 0)) && said "release-notes/$ci_check_ver.md is missing or empty"; then
+  pass "ci-release-check.sh refuses a missing macOS release-notes file"
+else
+  fail "ci-release-check.sh missing release notes: status $status: $(cat "$work/out")"
+fi
 if (
   gh() {
     case "$*" in
@@ -1951,6 +2035,85 @@ if (
   pass "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 warns on a draft when immutable releases are off (while default stays fatal)"
 else
   fail "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 did not allow an unnotarized alpha draft"
+fi
+
+# ── run_syspolicy_check CI VM XProtect-only tolerance ────────
+# On Apple Virtualization Framework CI VMs (CI=true), syspolicy_check fails with
+# "Internal Xprotect Error" because XProtect has no initialized payload. Everything else
+# — and every failure on a non-CI physical Mac — must fail closed.
+xprotect_only_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}'
+xprotect_plus_other_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"},{"SyspolicyCheckShortError":"Notary Ticket Missing","SyspolicyCheckErrorLevel":"Fatal"}]}'
+empty_output_json='{"output":[]}'
+
+test_syspolicy_case() {
+  local stub_mode="$1" ci_val="$2"
+  (
+    syspolicy_check() {
+      if [[ "$stub_mode" == pass ]]; then
+        echo "App passed all pre-notarization checks."
+        return 0
+      fi
+      if [[ "${3:-}" == --json ]]; then
+        case "$stub_mode" in
+          xprotect-only) printf '%s\n' "$xprotect_only_json" ;;
+          xprotect-plus-other) printf '%s\n' "$xprotect_plus_other_json" ;;
+          empty-output) printf '%s\n' "$empty_output_json" ;;
+          malformed-json) printf '%s\n' 'not valid json {' ;;
+        esac
+        return 70
+      fi
+      echo "App has failed one or more pre-notarization checks." >&2
+      return 70
+    }
+    if [[ "$ci_val" == unset ]]; then
+      unset CI
+    else
+      export CI="$ci_val"
+    fi
+    run_syspolicy_check notary-submission "/fake/Metabrowser.app"
+  )
+}
+
+run test_syspolicy_case pass unset
+if ((status == 0)) && said "App passed all pre-notarization checks"; then
+  pass "run_syspolicy_check passes directly when syspolicy_check exits 0"
+else
+  fail "run_syspolicy_check native pass: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only unset
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed on Internal Xprotect Error outside CI (physical Mac)"
+else
+  fail "run_syspolicy_check tolerated Internal Xprotect Error outside CI: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only true
+if ((status == 0)) && said "Internal Xprotect Error" && said "deferring XProtect scanning"; then
+  pass "run_syspolicy_check tolerates Internal Xprotect Error alone when CI=true"
+else
+  fail "run_syspolicy_check CI XProtect-only tolerance: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-plus-other true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when another finding accompanies Internal Xprotect Error"
+else
+  fail "run_syspolicy_check ignored Notary Ticket Missing alongside Internal Xprotect Error: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case empty-output true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json reports an empty output array on failure"
+else
+  fail "run_syspolicy_check tolerated empty output array on failure: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case malformed-json true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json output is malformed"
+else
+  fail "run_syspolicy_check tolerated malformed JSON: $(cat "$work/out")"
 fi
 
 if ((failures)); then

@@ -6,9 +6,10 @@ windows when you next launch the app.
 Each window shows the same files, history, and pull requests as the web browser, served
 by the `metab` the app runs for that folder.
 
-The app is a developer preview.
-To build it and select a compatible `metab`, follow
-[the installation guide](guide-installation.md#the-macos-app).
+For a compatible app and CLI pair, check the
+[release status](guide-installation.md#release-status).
+The [installation guide](guide-installation.md#the-macos-app) covers the published
+alpha, the signed release path and source builds.
 Once the app is open:
 
 - Press **Command-O** to open a folder or file.
@@ -386,6 +387,15 @@ you open, up to the list’s length.
 - **A folder that is gone** stays listed, since the app never looks at a listed folder
   until you choose it; choosing it says the folder is gone, and removes it.
 - **Clear Menu** empties the list, for `metab` too.
+  It also clears this app’s saved port preferences.
+  Running `metab recent clear` in Terminal clears only the shared list.
+  Neither command closes windows or clears the session the app restores at launch.
+- **Port preferences** help the app reuse WebKit’s cache.
+  The app saves a salted identifier for each folder or cached repository after its
+  server starts, with the port and time, for up to 30 days.
+  The file contains no paths or repository addresses.
+  Launching the app with `METABROWSER_RECORD_RECENT=0` clears these preferences and
+  prevents new entries in either record for that launch.
 - **Only an open changes the order:** File > Open Folder…, Open URL…, Open Recent, a
   drop, Open With, a GitHub link, a folder chosen in the folder chooser or Switch
   Folder…, or `metab` in Terminal.
@@ -442,14 +452,16 @@ to read the full path.
 Invisible characters are shown safely.
 
 - **CLI Setup:** the selected `metab`, its version, path, how it was found, and the
-  `git` and `gh` tools it hands each server.
+  `git`, `gh`, and optional `fdu` tools it hands each server.
   When no usable `metab` is selected, it shows Astral uv install steps, a copyable
   `uv tool install metabrowser@latest` command, a **Copy Instructions for Agent**
   button, and the directory Metabrowser watches automatically; once a runtime is
-  connected, **Install or Upgrade Instructions** keeps the same commands and agent
-  handoff close at hand.
-  **Refresh** reruns discovery, **Choose metab…** selects an executable, and **Places
-  looked** lists every location checked.
+  connected, **Install or Upgrade** keeps the same commands and agent handoff close at
+  hand. **Refresh** in either **CLI Setup** or **Plugins** searches for the runtime and
+  tools again. After installing `fdu`, check its path here and choose **File > Restart
+  Server** in each open folder where you want to use Code Analysis.
+  **Choose metab…** selects an executable, and **Places looked** lists every location
+  checked.
 - **General:** everyday window and link preferences under **Windows & Links**: **Reopen
   the last session’s folders when Metabrowser opens**
   ([The Last Session](#the-last-session)) and **External URL clicks open as preview
@@ -479,9 +491,9 @@ CLI version when a verified runtime is available, and links to the
 
 ## Choosing a metab
 
-At first launch, and again on Settings > CLI Setup > Refresh, the app looks for `metab`
-in several places, among them the one it used last, `METABROWSER_METAB`, and where uv
-and Homebrew install commands; Places looked lists them in the order tried.
+At first launch, and again on Refresh in Settings > CLI Setup or Plugins, the app looks
+for `metab` in several places, among them the one it used last, `METABROWSER_METAB`, and
+where uv and Homebrew install commands; Places looked lists them in the order tried.
 Your login shell’s `PATH` comes last: the login shell runs only when the other places
 miss `metab`, `git`, or `gh`, and it runs your shell’s startup files in the app’s name,
 which can take seconds.
@@ -565,8 +577,8 @@ The app moves nothing itself.
   folder closes, when its window switches to another folder while another window shows
   this one, or when its folder, open in the background, gives up its page to save
   memory.
-- A restarted server comes back on a new port, and local storage is per origin, so what
-  a page kept there starts fresh, as with the CLI.
+- A server may restart on a different port.
+  Another folder can use a previous port once its server stops.
 - Open on a pinned revision or a GitHub repository opens a read-only copy: to change the
   file, open it from a folder on your Mac.
 - The app does not pass the cache’s location variables (`XDG_CACHE_HOME`,

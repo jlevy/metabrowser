@@ -18,7 +18,7 @@ To read a file as it was on another branch or tag, use the revision chooser for 
 [local checkout](#branches-and-tags-of-a-local-checkout) or a
 [repository URL](#branches-and-tags-of-a-repository-url).
 To compare two revisions without opening a window, use
-[`metab --diff`](#diffs-from-a-terminal).
+[`metab diff`](#diffs-from-a-terminal).
 [Git setup](guide-installation.md#git-and-github-setup) lists the requirements.
 See the [Git History Interface](project/architecture/arch-interface-git-history.md) for
 the graph and ref chip rules, and the

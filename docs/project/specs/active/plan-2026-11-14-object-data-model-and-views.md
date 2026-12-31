@@ -1,6 +1,6 @@
 # Feature: Object Data Model, Views, and View State
 
-**Date:** 2026-11-14 (revised 2026-12-19; last updated 2026-12-27)
+**Date:** 2026-11-14 (revised 2026-12-19, last updated 2026-12-30)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
@@ -131,22 +131,20 @@ Paths below are under `src/metabrowser/` unless they start with `docs/`, `tests/
 
 ### What Landed on Main
 
-Current `main` (`5f6b81064`, CLI `0.18.0`) already ships infrastructure that simplifies
-this design compared to earlier drafts:
+CLI 0.19.0 ships the following infrastructure.
 
 - **Flock-free SQLite WAL catalog, hybrid blob store, and operational readiness.**
-  `github/pull_catalog.py` now runs on `main` at **`CATALOG_SCHEMA = 6`** over
-  `cache/local_sqlite.py` (hardened WAL) and `cache/provider_blobs.py` (Model 3
-  `ProviderBlobStore`), shipped in pull requests #1126, #1127, and #1129 (`mb-vzw0`
-  closed; optional Phase 4 tracked as `mb-9jfz`). It carries the `pulls_updated_number`
-  index on `(updated_at DESC, number DESC)`, the `pull_status` table, all 11 tiny
-  operational sidecars consolidated into `pull_ops` and `repo_ops`, `pulls_fts`, a warm
-  RAM overlay, post-backfill `VACUUM`, and zero GitHub `source_alias_lock` or
-  `PROCESS_HANDLES`. New Repository Pulse and Issues tables extend `catalog.sqlite3`
-  starting at **`CATALOG_SCHEMA = 7+`**. `pull_status.py` (`PullStatus`, `PullChecks`),
-  `pull_readiness.py` (`Readiness`), and `pull_statuses_route.py`
-  (`GET /api/plugin/github/pull-statuses`) separate operational merge readiness from the
-  pull-request core record.
+  `github/pull_catalog.py` uses **`CATALOG_SCHEMA = 9`** over `cache/local_sqlite.py`
+  (hardened WAL) and `cache/provider_blobs.py` (Model 3 `ProviderBlobStore`), shipped in
+  pull requests #1126, #1127, and #1129 (`mb-vzw0` closed; optional Phase 4 tracked as
+  `mb-9jfz`). It carries the `pulls_updated_number` index on
+  `(updated_at DESC, number DESC)`, the `pull_status` table, all 11 tiny operational
+  sidecars consolidated into `pull_ops` and `repo_ops`, `pulls_fts`, a warm RAM overlay,
+  post-backfill `VACUUM`, and zero GitHub `source_alias_lock` or `PROCESS_HANDLES`. The
+  catalog includes Repository Pulse and Issues.
+  `pull_status.py` (`PullStatus`, `PullChecks`), `pull_readiness.py` (`Readiness`), and
+  `pull_statuses_route.py` (`GET /api/plugin/github/pull-statuses`) separate operational
+  merge readiness from the pull-request core record.
 - **Shared repository snapshots and rate-limit governor.**
   `github/repository_snapshot.py` (`SnapshotCache`, `Unwritten`, `rate_hold`,
   `publish_revision`) and `github/gh_budget.py` (`BACKGROUND_FLOOR`,
@@ -1288,11 +1286,10 @@ pull requests. No phase carries speculative compatibility layers.
 Phases 1–3 already shipped on `main` (`5f6b81064`; pull requests #1126, #1127, and
 #1129; `mb-vzw0` closed, optional Phase 4 tracked as `mb-9jfz`).
 `cache/local_sqlite.py`, `cache/provider_blobs.py` (`ProviderBlobStore`), and flock-free
-WAL `catalog.sqlite3` at **`CATALOG_SCHEMA = 6`** (all 11 tiny sidecars consolidated
+WAL `catalog.sqlite3` at **`CATALOG_SCHEMA = 9`** (all 11 tiny sidecars consolidated
 into `pull_ops` and `repo_ops`, `pulls_fts`, warm RAM overlay, post-backfill `VACUUM`,
 and zero GitHub `source_alias_lock` or `PROCESS_HANDLES`) are already live.
-New Repository Pulse and Issues tables extend `catalog.sqlite3` starting at
-**`CATALOG_SCHEMA = 7+`**.
+CLI 0.19.0 shipped the Repository Pulse and Issues tables in that schema.
 
 **Confirmed delivery order (Track Order A):** Under
 [OD-7](#od-7-first-implementation-slice-and-alignment-with-repository-pulse), **Track

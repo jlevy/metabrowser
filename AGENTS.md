@@ -57,7 +57,7 @@ Every user-visible functional aspect is also runnable from a command line.
   There is no blanket view-layer exemption.
 
 - Prefer adding a route to adding a CLI mode.
-  `--api` reaches every registered route by construction, so a surface exposed as a
+  `metab api` reaches every registered route by construction, so a surface exposed as a
   route is inspectable and golden-pinned for free.
 
 - `devtools/check_parity.py` enforces route and functional evidence and names what is
@@ -79,8 +79,8 @@ this repository’s structural facts and standing answers.
   pull request, or do not add the layer.
 - The server, browser shell, and built-in plugins ship as one artifact, so `/api/*`,
   `window.metabrowser`, `METABROWSER_SETTINGS`, and the plugin manifest are internal
-  contracts. Change one everywhere in one commit, and write a changelog fragment when a
-  user or plugin author can observe the change.
+  contracts. Change one everywhere in one commit; user-visible changes are summarized in
+  `CHANGELOG.md` at release time.
 - The macOS app and `metab` develop together.
   Change the app and the `metab` contract it uses in the same commit and ship the
   contract change in a CLI minor or major release.
@@ -157,12 +157,11 @@ this repository’s structural facts and standing answers.
   [the map](docs/project/architecture/arch-views-models-routes.md) in the same change.
 - Never add credentials, private organization or repository names, private issue IDs,
   personal absolute paths, customer data, or copied operational artifacts.
-- Write each user-visible release entry as a fragment in the queue for its build
-  product. The [CLI queue](changelog.d/README.md) feeds `CHANGELOG.md`, and the
-  [native queue](apps/macos/changelog.d/README.md) feeds the macOS release notes.
-  One file per change avoids conflicts between open pull requests.
-  A release preparation PR assembles its own queue.
-  `make lint-check` checks both queues and the CLI changelog.
+- Do not edit `CHANGELOG.md` on feature or fix pull requests.
+  Release notes are drafted once during release preparation from Git history, shipped
+  diffs, and referenced beads ([Release Notes](docs/dev-publishing.md#release-notes)).
+  Record any non-obvious breaking behavior, migration step, or security advisory in the
+  pull request description or bead `close_reason`.
 
 ## Durable Storage
 
