@@ -39,10 +39,13 @@ build_notarized() {
 
   state_dir="${CI_KEYCHAIN_DIR:-${RUNNER_TEMP:-}/metabrowser-ci-keychain}"
   export SIGN_KEYCHAIN="$state_dir/release.keychain-db"
+  export SIGN_KEYCHAIN_EPHEMERAL=1
   export APPLE_API_KEY="$state_dir/AuthKey.p8"
   export SIGN_IDENTITY="$MACOS_SIGN_IDENTITY"
 
-  VARIANT=release NOTARIZE=1 scripts/release.sh
+  # Fail fast on bad or mismatched App Store Connect API credentials (e.g., missing
+  # APPLE_API_ISSUER for a team key or pending Apple agreements) before compiling Swift.
+  VARIANT=release NOTARIZE=1 ONLINE="${ONLINE:-1}" scripts/release.sh
   cleanup_keychain
   trap - EXIT
 }

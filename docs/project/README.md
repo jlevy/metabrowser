@@ -221,8 +221,11 @@ Implementation, review, and measurement work currently tracked.
 - [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md): The
   ad hoc signed 0.2.0 alpha shipped with a CLI 0.19.0 minimum.
   The tag workflow requires Developer ID signing and notarization.
-  The planned 0.3.0 release (`mb-r3gg`) still needs CLI publication, owner approval,
-  signing and verification of the download.
+  GitHub protections (`mb-o68b`), CI signing credentials (`mb-22t3`) and signing script
+  hardening (`mb-hsg4`) are recorded as complete.
+  The owner’s local signing rehearsal (`mb-6hsz`) remains open under `mb-i2tn`. The
+  planned 0.3.0 release (`mb-r3gg`) still needs CLI publication, owner approval, signing
+  and verification of the download.
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   in progress under epic `mb-g5d8`; Phase 1 (`mb-ihv9`) is merged on `main`
   (`CATALOG_SCHEMA = 9` after Repository Pulse and GitHub Issues), with Phases 2–4
@@ -366,8 +369,8 @@ Delivered work. A plan can name separate follow-up beads.
   headless Chrome per shard, fast `main` pushes, a Nightly deep matrix including
   `make test-macos` on `macos-26`, and isolated, cache-free, rehearsable Python (`v*`)
   and macOS release pipelines.
-  Owner-only branch protection (`mb-m4ct`), Apple signing setup (`O4`), and residual CI
-  maintenance follow-ups remain under `mb-3mqe`.
+  Owner-only branch protection (`mb-m4ct`) and residual CI maintenance follow-ups remain
+  under `mb-3mqe`.
 
 - [Status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
   Phases 1–3 merged to `main` in formal stacks #1159 (`8b29a1270`), #1176 (`07ba16f6a`),

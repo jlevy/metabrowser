@@ -264,7 +264,7 @@ Run the signing doctor first, `make macos-signing-check`. It only reads, never u
 keychain or asks for anything, and each miss it reports names the step below that fixes
 it; run it again after each step.
 O1 through O3 are pending for local signing.
-O4 and O5 are recorded as complete.
+O4 and O5 are recorded as complete, including the CI signing credentials.
 Recheck the environment and tag protections before release.
 The first real signing and download checks are still pending.
 O6 follows feedback on the alpha.
@@ -321,21 +321,23 @@ KEYCHAIN=~/Library/Keychains/metabrowser-release.keychain-db
   Check: with the keychain unlocked, `ONLINE=1 make macos-signing-check` gets an answer
   from `notarytool history`.
 
-- **O4. CI signing (Owner).** A second Developer ID Application certificate, from a
-  signing request made outside the release keychain, and a second team API key, both for
-  CI only, so each can be revoked alone.
-  The `macos-release` environment, with the owner as its required reviewer, self-review
-  allowed, “Allow administrators to bypass configured protection rules” off, and
-  deployments limited to tags matching `macos-v*`. Environment secrets, never repository
-  secrets, for the CI certificate’s base64 `.p12`, its password, its identity name, the
-  CI key’s `.p8` contents, its key ID, and the issuer ID. Then the CI identity, the
-  exported `.p12`, and the downloaded `.p8` are deleted from the Mac.
-  The release workflow that uses them is `.github/workflows/macos-release.yml`
+- **O4. CI signing, before the first notarized CI release (Owner).** A second Developer
+  ID Application certificate, from a signing request made outside the release keychain,
+  and a second team API key, both for CI only, so each can be revoked alone.
+  The `macos-release` environment is configured with the owner as its required reviewer,
+  self-review allowed, “Allow administrators to bypass configured protection rules” off,
+  and deployments limited to tags matching `macos-v*`. Keep the six secrets scoped to
+  this environment. Verify the presence of `MACOS_SIGN_IDENTITY`,
+  `MACOS_CERT_P12_BASE64`, `MACOS_CERT_P12_PASSWORD`, `APPLE_API_KEY_P8` (raw PEM
+  contents, not base64), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` (required for a team
+  key; omit for an individual key).
+  Then delete the CI identity, the exported `.p12`, and the downloaded `.p8` from the
+  Mac. The release workflow that uses them is `.github/workflows/macos-release.yml`
   ([CI Releases](#ci-releases-githubworkflowsmacos-releaseyml)).
 
-- **O5. Repository settings (Owner).** immutable releases on; a tag ruleset that stops
-  `v*` and `macos-v*` tags being moved or deleted; and, optionally, the policy that
-  requires actions pinned to a full-length commit SHA. `make macos-check-release`
+- **O5. Repository settings (Owner, enabled):** immutable releases on; an active tag
+  ruleset that stops `v*` and `macos-v*` tags being moved or deleted; and the policy
+  that requires actions pinned to a full-length commit SHA. `make macos-check-release`
   refuses a published release that is not immutable.
 
 - **O6. The tap and the cask (Owner).** After alpha feedback, publish each release’s
@@ -489,7 +491,10 @@ Each checks out the push commit by SHA.
    Confirm the exact commit before approving.
    The job checks the tag again and uses the CI Developer ID identity and App Store
    Connect key to sign, notarize and staple the app and image.
-   Missing credentials stop the build.
+   The temporary CI keychain stays unlocked for the job (`SIGN_KEYCHAIN_EPHEMERAL=1`).
+   Before compiling Swift, `ONLINE=1` checks the App Store Connect credentials.
+   The import requires the raw PEM contents of the `.p8` key.
+   Missing or invalid credentials stop the build.
    The job cleans up the temporary keychain and records the digests of the image and
    checksum file separately from the uploaded assets.
 4. **`draft`** has no Apple credentials.

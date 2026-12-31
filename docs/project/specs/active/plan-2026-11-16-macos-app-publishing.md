@@ -12,10 +12,12 @@ image is planned for `macos-v0.3.0` (`mb-r3gg`). The tag workflow requires notar
 The [rollout plan](#rollout-plan) starts with publishing and qualifying the CLI needed
 for background font downloads.
 
-O4 (CI signing setup) and O5 (repository settings) are recorded as complete.
-O1 through O3 remain open for the owner’s local signing setup.
-The first real CI signature, both notarizations, the owner’s approvals and the download
-checks remain unverified.
+The `macos-release` environment and repository protections (`mb-o68b`, O4 and O5), the
+CI signing credentials (`mb-22t3`, O4) and signing script hardening (`mb-hsg4`) are
+recorded as complete.
+The owner’s local signing setup and untagged notarization rehearsal (`mb-6hsz`, O1
+through O3) remain open under `mb-i2tn`. The first real CI signature, both
+notarizations, the owner’s approvals and the download checks remain unverified.
 The approval record must include them.
 The cask and launch checks (`mb-eoez` and `mb-epgm`) are separate follow-ups.
 See the [native app plan](plan-2026-11-10-native-macos-app.md) and
@@ -409,7 +411,9 @@ Its jobs run in order.
 Follow [Each Release](../../../../apps/macos/README.md#each-release) for the `BUILT=ci`
 download and launch checks, O8 and the owner’s approval of the digest and notes.
 Preserve both assets through publication and check them again.
-A local rehearsal uses ad hoc signing and cannot supply the tagged draft.
+The credential-free rehearsal uses ad hoc signing.
+The owner’s separate local signing exercise runs without a tag.
+Only the protected CI job supplies the tagged draft.
 
 ### Components
 
@@ -436,25 +440,31 @@ app’s internal release tooling.
 
 ## Implementation Plan
 
-Each agent-implementable step is a bead under `mb-hl2i`. `mb-e9fm` depends on `mb-63cx`,
-`mb-mww5`, and `mb-eoez`, which close its first signed release, its release workflow,
-and its cask.
+Phase 1 and initial Phase 2 beads landed under `mb-hl2i` and `mb-wzsl`. Remaining work
+to ship notarized `macos-v0.3.0` and follow-up CI/cask delivery is tracked under epic
+**`mb-i2tn`**. `mb-e9fm` depends on `mb-63cx`, `mb-mww5`, and `mb-eoez`, which close its
+first signed release, its release workflow, and its cask.
 
 | Bead | Step | Phase | Depends on |
 | --- | --- | --- | --- |
-| `mb-qu6j` | A read-only signing doctor and the release keychain | 1 | none; lands first, alone |
-| `mb-4hwg` | Gatekeeper checks in `check-dmg.sh` | 1 | none |
-| `mb-tfap` | Check before submitting; read the notary log | 1 | none |
-| `mb-xd4o` | Check a release as a downloader gets it | 1 | `mb-4hwg` |
-| `mb-u36j` | Launch a downloaded release, translocated | 1 | `mb-xd4o` |
-| `mb-63cx` | The release runbook | 1 | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-u36j` |
-| `mb-3ey5` | An ephemeral CI keychain script | 2 | `mb-qu6j` |
-| `mb-yqrs` | An allowlist for the release workflow | 2 | none |
-| `mb-mww5` | The release workflow | 2 | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-3ey5`, `mb-yqrs` |
-| `mb-hijo` | `0.1.0` unnotarized alpha end-to-end CI test and unnotarized install docs | 2 | `mb-mww5` |
-| `mb-r3gg` | First Developer ID signed and notarized CI release, targeting `0.3.0` | 2 | Published CLI, rehearsal, O4, O5, O7, O8 |
-| `mb-eoez` | Lint the generated cask in CI | 2 | none |
-| `mb-epgm` | Launch the development build in CI | 2 | none |
+| `mb-qu6j` | A read-only signing doctor and the release keychain | 1 (done) | none; lands first, alone |
+| `mb-4hwg` | Gatekeeper checks in `check-dmg.sh` | 1 (done) | none |
+| `mb-tfap` | Check before submitting; read the notary log | 1 (done) | none |
+| `mb-xd4o` | Check a release as a downloader gets it | 1 (done) | `mb-4hwg` |
+| `mb-u36j` | Launch a downloaded release, translocated | 1 (done) | `mb-xd4o` |
+| `mb-63cx` | The release runbook | 1 (done) | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-u36j` |
+| `mb-3ey5` | An ephemeral CI keychain script | 2 (done) | `mb-qu6j` |
+| `mb-yqrs` | An allowlist for the release workflow | 2 (done) | none |
+| `mb-mww5` | The release workflow | 2 (done) | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-3ey5`, `mb-yqrs` |
+| `mb-hijo` | `0.1.0` unnotarized alpha end-to-end CI test and unnotarized install docs (`0.2.0` also shipped with an ad hoc signature against `metab` 0.19.0) | 2 (done) | `mb-mww5` |
+| `mb-o68b` | Configure GitHub O5 repository protections and O4 `macos-release` environment rules | 3 (done) | none |
+| `mb-hsg4` | Harden release scripts: ephemeral CI keychain no-timeout contract (`SIGN_KEYCHAIN_EPHEMERAL=1`), `security login-keychain` fix, `ONLINE=1` CI preflight, PEM validation, and measured default UDZO compression | 3 (done) | none |
+| `mb-6hsz` | Owner setup O1–O3 and untagged local notarization rehearsal (verify signing-session checks 1–8 before spending a tag) | 3 (owner) | `mb-hsg4` |
+| `mb-22t3` | Owner setup O4: create dedicated CI Developer ID cert and App Store Connect API key and add the six secrets to `macos-release` | 3 (done) | none |
+| `mb-r3gg` | `0.3.0` notarized CI release (bump `VERSION`, verify `BUILT=ci` and `LAUNCH=1`, update download instructions after publication) | 3 | Published CLI, rehearsal, `mb-o68b`, `mb-hsg4`, `mb-6hsz`, `mb-22t3`, O7, O8 |
+| `mb-eoez` | Lint the generated cask in CI | 4 | none |
+| `mb-epgm` | Launch the development build in CI | 4 | none |
+| `mb-m0ws` | Owner setup O6: publish rendered `metabrowser-app` Homebrew cask to personal tap | 4 (owner) | `mb-r3gg`, `mb-eoez` |
 
 ### Owner-Only Steps
 
@@ -516,24 +526,28 @@ Run `make macos-signing-check` on the owner’s Mac when completing O1 through O
     --keychain ~/Library/Keychains/metabrowser-release.keychain-db
   ```
 
-- [x] **O4. CI signing setup (Q1).** Recheck these settings before approval.
-  - as the Account Holder, create a second Developer ID Application certificate, for CI
+- [x] **O4. CI signing setup (`mb-22t3`, Q1).** Recheck these settings before approval.
+  - *Done (`mb-o68b`, 2026-12-30):* the `macos-release` environment is configured with
+    the owner as required reviewer, self-review allowed, “Allow administrators to bypass
+    configured protection rules” turned off (`can_admins_bypass: false`), and
+    deployments limited to tags matching `macos-v*` (tag policy `#73430934`);
+  - As the Account Holder, create a second Developer ID Application certificate, for CI
     only, from a signing request made outside the release keychain, and export it as a
     `.p12` with a strong password, so the owner’s key never leaves the release keychain
     and each certificate can be revoked alone;
   - create a second team API key, for CI only, as in O2, for the same reason;
-  - create the `macos-release` environment with the owner as required reviewer,
-    self-review allowed, “Allow administrators to bypass configured protection rules”
-    turned off, and deployments limited to tags matching `macos-v*`;
   - add environment secrets, never repository secrets, for the CI certificate’s base64
-    `.p12`, its password, its identity name, the CI key’s `.p8` contents, its key ID,
-    and the issuer ID;
+    `.p12`, its password, its identity name, the CI key’s `.p8` raw PEM contents, its
+    key ID, and the issuer ID;
   - delete the CI identity from the Mac, the exported `.p12`, and the downloaded `.p8`;
     the `.p12` password then lives only in its secret.
 
-- [x] **O5. Repository settings (Q3).** Check immutable releases and the ruleset
-  protecting `v*` and `macos-v*` tags against moves and deletion before tagging.
-  Verify the new release’s immutability after publication.
+- [x] **O5. Repository settings (`mb-o68b`, completed 2026-12-30, Q3):** immutable
+  releases are enabled, active tag ruleset `#30952842` protects `refs/tags/v*` and
+  `refs/tags/macos-v*` against deletion, force-pushes, and updates with no bypass
+  actors, and GitHub Actions’ “require actions to be pinned to a full-length commit SHA”
+  policy is enabled. Check the rules before tagging and verify the new release’s
+  immutability after publication.
 
 - [ ] **O6. Create the tap repository and publish the cask** after the alpha’s first
   round of feedback (Q5).
@@ -700,6 +714,9 @@ owner’s Mac.
   artifacts, not release assets; and the asset names from `common.sh`. The tag workflow
   fixes `MACOS_RELEASE_SIGNING_MODE=notarized`. Ad hoc packaging runs in the
   credential-free rehearsal.
+  The signing job uses an ephemeral CI keychain without an idle timeout
+  (`SIGN_KEYCHAIN_EPHEMERAL=1`), checks the raw PEM `.p8` format and runs an `ONLINE=1`
+  credential check before compiling Swift.
 
 - [ ] **`mb-eoez` Lint the cask in CI.** `macos-app.yml` runs `brew style` and an
   offline `brew audit --cask` on the rendered rehearsal cask in a scratch tap, with

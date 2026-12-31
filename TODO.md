@@ -12,8 +12,9 @@ the current published pair.
 The app on `main` needs the pending CLI 0.20.0 for background font downloads.
 Publish and verify the CLI before qualifying the planned signed and notarized 0.3.0
 image. Follow the
-[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md).
-See [CHANGELOG.md](CHANGELOG.md), [the CLI release queue](changelog.d/README.md), and
+[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
+(epic `mb-i2tn`). See [CHANGELOG.md](CHANGELOG.md),
+[the CLI release queue](changelog.d/README.md), and
 [the native release queue](apps/macos/changelog.d/README.md) for merged changes that
 have yet to ship.
 
@@ -21,7 +22,7 @@ have yet to ship.
 
 | Workstream | Governing plans and tracking |
 | --- | --- |
-| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-r3gg`). Ad hoc signed alpha `macos-v0.2.0`, desktop handoff, Setup and Doctor, and cached mirror restore ship. Registered-root reuse and signed notarized distribution remain open. |
+| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-i2tn`, `mb-r3gg`). Ad hoc signed alphas `macos-v0.1.0` and `macos-v0.2.0`, GitHub O5/O4 environment protections (`mb-o68b`), desktop handoff, Setup and Doctor, and cached mirror restore ship. CI signing credentials are configured (`mb-22t3`). The owner’s local signing rehearsal (`mb-6hsz`), notarized `macos-v0.3.0` (`mb-r3gg`), and registered-root reuse remain open. |
 | Inventory and live files | [Swappable inventory backend on fdu](docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md) (`mb-14ro`). The Python provider ships, and Phase 0 steps 0.1 and 0.2 have landed. Remaining contract alignment, conformance, and vendoring stay open. |
 | Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md) (`mb-mpo0`), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-ww58`, `mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
 | Repository library and cache | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-k7zy`, `mb-0ybg`) and [cache format isolation](docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md) (`mb-x0ay`, `mb-9oao`). Mirror acquisition, pinned reading, cache inventory, explicit cleanup, and format-keyed GitHub stores (Phases 1–2, #1236) ship. Format leases, idle collection, catalog refresh, SSH acquisition, and large repositories remain open. |
@@ -74,8 +75,8 @@ have yet to ship.
 - [Fast two-minute CI and release engineering overhaul](docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md)
   has landed in #1151, #1157, #1165, #1166, and #1167, with both credential-free release
   rehearsals verified green.
-  Owner-only branch protection (`mb-m4ct`), Apple Developer signing setup (`O4`), and
-  residual CI maintenance follow-ups remain under `mb-3mqe`.
+  Owner-only branch protection (`mb-m4ct`) and residual CI maintenance follow-ups remain
+  under `mb-3mqe`.
 - [Status messages, error surfacing, and compatibility rigor](docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
   has landed in formal stacks #1159, #1176, and #1180 (`mb-wsly` closed; separate
   earlier follow-ups `mb-bgev` and `mb-y7x1` remain tracked independently).
