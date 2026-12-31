@@ -16,7 +16,7 @@ struct SetupGuideView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
                     Text(notice)
-                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if guide.suggestsAppUpdate {
@@ -24,12 +24,11 @@ struct SetupGuideView: View {
                         Text(
                             "If a newer metab CLI requires a newer Metabrowser app, download the latest release:"
                         )
-                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         ExternalLink(
                             "Check Metabrowser Releases on GitHub",
-                            destination: ProjectLinks.releases,
-                            font: SettingsTypography.smallNSFont)
+                            destination: ProjectLinks.releases)
                     }
                     .padding(.top, 2)
                 }
@@ -44,11 +43,10 @@ struct SetupGuideView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 ExternalLink(
                     "Install uv (docs.astral.sh/uv)",
-                    destination: ProjectLinks.uvInstallation,
-                    font: SettingsTypography.smallNSFont)
+                    destination: ProjectLinks.uvInstallation)
                 CopyableCommand(text: SetupGuide.uvInstallCommand)
                 Text("Or with Homebrew: \(SetupGuide.uvHomebrewCommand) (then run uv tool update-shell once).")
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -68,40 +66,57 @@ struct SetupGuideView: View {
                 .font(SettingsTypography.body)
                 .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Watching for metab in:").font(SettingsTypography.small).foregroundStyle(.secondary)
+                    Text("Watching for metab in:").font(SettingsTypography.body).foregroundStyle(.secondary)
                     PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Using a coding agent?").font(SettingsTypography.body).bold()
-                Text(
-                    "Copy the complete setup instructions and paste them into a coding agent (such as Claude Code, Codex, or Antigravity) to install and verify metab for you."
-                )
-                .font(SettingsTypography.small).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                CopyActionButton(label: "Copy Instructions for Agent") {
-                    guide.agentInstructions(app: app)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            Divider()
+
+            AgentInstructionsSection(instructions: guide.agentInstructions(app: app))
         }
         .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// A command shown in a monospaced box, with a button that copies it synchronously.
+/// Displays the full copyable agent setup instructions visibly in a selectable box alongside
+/// a fixed-width copy button so users can read or copy them without hidden text or button
+/// resizing.
+struct AgentInstructionsSection: View {
+    let instructions: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Using a coding agent?").font(SettingsTypography.heading)
+            Text(
+                "Give these instructions to a coding agent (such as Claude Code, Codex, or Antigravity) to install or update and verify metab for you:"
+            )
+            .font(SettingsTypography.body).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Text(instructions)
+                .font(SettingsTypography.monospaced)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            CopyActionButton(label: "Copy Instructions for Agent") { instructions }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A command shown in a monospaced box, with a fixed-width button that copies it synchronously.
 struct CopyableCommand: View {
     let text: String
 
     var body: some View {
         HStack(spacing: 8) {
             Text(text)
-                .font(SettingsTypography.smallMonospaced)
+                .font(SettingsTypography.monospaced)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
@@ -115,7 +130,7 @@ struct CopyableCommand: View {
 }
 
 /// Button that copies plain text synchronously to `NSPasteboard.general` and briefly confirms
-/// with a `"Copied"` label.
+/// with a `"Copied"` label without changing width or shifting layout.
 struct CopyActionButton: View {
     let label: String
     var accessibilityLabel: String?
@@ -126,6 +141,7 @@ struct CopyActionButton: View {
     var body: some View {
         NativePushButton(
             title: copied ? "Copied" : label,
+            sizingTitles: [label, "Copied"],
             accessibilityLabel: accessibilityLabel ?? label
         ) {
             NSPasteboard.general.clearContents()
@@ -142,10 +158,11 @@ struct CopyActionButton: View {
     }
 }
 
-/// Native AppKit push button wrapper so VoiceOver labels, dialog key equivalents (`\r` and
-/// `\u{1b}`), and live window click tests behave consistently across SwiftUI panes.
+/// Native AppKit push button wrapper whose intrinsic size stays constant across `sizingTitles`,
+/// so clicking a button never resizes it or shifts adjacent controls.
 struct NativePushButton: NSViewRepresentable {
     let title: String
+    var sizingTitles: [String] = []
     var accessibilityLabel: String?
     var keyEquivalent: String = ""
     var isProminent: Bool = false
@@ -153,8 +170,8 @@ struct NativePushButton: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(
+    func makeNSView(context: Context) -> FixedWidthPushButton {
+        let button = FixedWidthPushButton(
             title: title, target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
         button.bezelStyle = .push
         button.font = SettingsTypography.bodyNSFont
@@ -166,18 +183,19 @@ struct NativePushButton: NSViewRepresentable {
         return button
     }
 
-    func updateNSView(_ button: NSButton, context: Context) {
+    func updateNSView(_ button: FixedWidthPushButton, context: Context) {
         context.coordinator.action = action
+        let allTitles = sizingTitles.isEmpty ? [title] : sizingTitles
+        button.updateSizingTitles(allTitles)
         if button.title != title {
             button.title = title
-            button.invalidateIntrinsicContentSize()
         }
         button.keyEquivalent = keyEquivalent
         button.bezelColor = isProminent ? .controlAccentColor : nil
         button.setAccessibilityLabel(accessibilityLabel ?? title)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSButton, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: FixedWidthPushButton, context: Context) -> CGSize? {
         button.intrinsicContentSize
     }
 
@@ -185,5 +203,33 @@ struct NativePushButton: NSViewRepresentable {
         var action: () -> Void
         init(action: @escaping () -> Void) { self.action = action }
         @objc func clicked(_ sender: Any?) { action() }
+    }
+}
+
+/// `NSButton` subclass whose `intrinsicContentSize` is the maximum size across a fixed set
+/// of candidate titles, guaranteeing the button never resizes when its title toggles.
+final class FixedWidthPushButton: NSButton {
+    private var measuredTitles: [String] = []
+    private var stableSize: NSSize?
+
+    func updateSizingTitles(_ titles: [String]) {
+        guard titles != measuredTitles else { return }
+        measuredTitles = titles
+        let savedTitle = title
+        var maxWidth: CGFloat = 0
+        var maxHeight: CGFloat = 0
+        for candidate in titles {
+            title = candidate
+            let size = super.intrinsicContentSize
+            maxWidth = max(maxWidth, ceil(size.width))
+            maxHeight = max(maxHeight, ceil(size.height))
+        }
+        title = savedTitle
+        stableSize = NSSize(width: maxWidth, height: maxHeight)
+        invalidateIntrinsicContentSize()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        stableSize ?? super.intrinsicContentSize
     }
 }

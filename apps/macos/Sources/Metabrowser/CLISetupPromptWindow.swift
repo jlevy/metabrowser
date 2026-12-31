@@ -120,7 +120,7 @@ struct CLISetupPromptView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = prompt.detailText {
                         Text(detail)
-                            .font(SettingsTypography.small)
+                            .font(SettingsTypography.body)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -130,17 +130,14 @@ struct CLISetupPromptView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ExternalLink(
                             "About uv (docs.astral.sh/uv)",
-                            destination: prompt.uvLinkURL,
-                            font: SettingsTypography.smallNSFont)
+                            destination: prompt.uvLinkURL)
                         ExternalLink(
                             "Setup instructions on github.com/jlevy/metabrowser",
-                            destination: prompt.setupGuideURL,
-                            font: SettingsTypography.smallNSFont)
+                            destination: prompt.setupGuideURL)
                         if let releasesURL = prompt.releasesURL {
                             ExternalLink(
                                 "Metabrowser Releases on GitHub",
-                                destination: releasesURL,
-                                font: SettingsTypography.smallNSFont)
+                                destination: releasesURL)
                         }
                     }
                 }

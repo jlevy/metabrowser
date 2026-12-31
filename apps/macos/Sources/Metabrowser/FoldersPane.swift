@@ -20,15 +20,15 @@ struct FoldersSettingsView: View {
                             PathText(path: PathText.displayPath(directory), font: SettingsTypography.bodyNSFont)
                         case .noRuntime:
                             Text("Select metab to locate built-in plugins")
-                                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                                .font(SettingsTypography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         case .locating:
                             Text("Locating built-in plugins…")
-                                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                                .font(SettingsTypography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         case .unavailable:
                             Text("Built-in plugins folder unavailable")
-                                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                                .font(SettingsTypography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Button("Open", action: openBuiltinPlugins)
@@ -52,7 +52,7 @@ struct FoldersSettingsView: View {
                     "Use the Metabrowser CLI (metab) to inspect or clean cached repositories, "
                         + "or ask an agent to manage the cache for you."
                 )
-                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .textSelection(.enabled)

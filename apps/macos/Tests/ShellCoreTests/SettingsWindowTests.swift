@@ -244,10 +244,11 @@ import Testing
         #expect(noRuntimeView.builtinPluginsStatus == .noRuntime)
     }
 
-    @Test func renderedSettingsTextUsesOnlyBodyAndSmallPlainTextSizes() async throws {
-        // Verify SwiftUI's text styles map to macOS's two plain-text sizes (no caption/callout).
+    @Test func renderedSettingsTextUsesSingleLegibleBodySize() async throws {
+        // Every plain-text label across all five Settings tabs and the startup prompt uses
+        // one legible size (`NSFont.systemFontSize`), distinguishing hierarchy with bold
+        // headings and primary/secondary ink rather than tiny `smallSystemFontSize` text.
         #expect(NSFont.preferredFont(forTextStyle: .body).pointSize == NSFont.systemFontSize)
-        #expect(NSFont.preferredFont(forTextStyle: .subheadline).pointSize == NSFont.smallSystemFontSize)
 
         let fixture = await fixture()
         fixture.runtime.tried = [
@@ -260,7 +261,7 @@ import Testing
         let window = fixture.window
         defer { window.orderOut(nil) }
 
-        let allowed: Set<CGFloat> = [NSFont.systemFontSize, NSFont.smallSystemFontSize]
+        let allowed: Set<CGFloat> = [NSFont.systemFontSize]
         var observed: Set<CGFloat> = []
         func recordSizes(in root: NSView?) {
             for field in views(NSTextField.self, in: root) {
@@ -268,11 +269,12 @@ import Testing
             }
         }
 
-        // Tab 1: CLI Setup (connected)
+        // Tab 1: CLI Setup (connected, including inline Install or Upgrade instructions)
         fixture.controller.show(.cliSetup)
         #expect(await eventually(within: .seconds(10)) {
             let fields = views(NSTextField.self, in: window.contentView)
             return fields.contains { $0.stringValue == "metab \(MetabRequirement.minimum)" }
+                && fields.contains { $0.stringValue == SetupGuide.metabInstallCommand }
                 && fields.contains { $0.stringValue == "/opt/missing/bin/metab" }
         })
         recordSizes(in: window.contentView)
@@ -1044,22 +1046,37 @@ import Testing
                 && buttons.contains { $0.accessibilityLabel() == agentCopyLabel }
         })
 
+        let expectedInstructions = guide.agentInstructions(app: fixture.app)
+        // Full agent instructions are visibly rendered in a selectable box (never hidden).
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue == expectedInstructions && $0.isSelectable && !$0.isEditable
+            }
+        })
+
         let uvButton = try #require(
             views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == uvCopyLabel })
+        let uvSizeBefore = uvButton.frame.size
         uvButton.performClick(nil)
         #expect(NSPasteboard.general.string(forType: .string) == SetupGuide.uvInstallCommand)
+        #expect(await eventually(within: .seconds(10)) { uvButton.title == "Copied" })
+        #expect(uvButton.frame.size == uvSizeBefore, "Copy button must never resize when clicked")
 
         let metabButton = try #require(
             views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == metabCopyLabel })
+        let metabSizeBefore = metabButton.frame.size
         metabButton.performClick(nil)
         #expect(NSPasteboard.general.string(forType: .string) == SetupGuide.metabInstallCommand)
         #expect(await eventually(within: .seconds(10)) { metabButton.title == "Copied" })
+        #expect(metabButton.frame.size == metabSizeBefore, "Copy button must never resize when clicked")
 
         let agentButton = try #require(
             views(NSButton.self, in: window.contentView).first { $0.accessibilityLabel() == agentCopyLabel })
+        let agentSizeBefore = agentButton.frame.size
         agentButton.performClick(nil)
-        #expect(NSPasteboard.general.string(forType: .string) == guide.agentInstructions(app: fixture.app))
+        #expect(NSPasteboard.general.string(forType: .string) == expectedInstructions)
         #expect(await eventually(within: .seconds(10)) { agentButton.title == "Copied" })
+        #expect(agentButton.frame.size == agentSizeBefore, "Agent copy button must never resize when clicked")
     }
 
     @Test func cliSetupPromptWindowRendersSituationsAndManagesCallbacks() async throws {

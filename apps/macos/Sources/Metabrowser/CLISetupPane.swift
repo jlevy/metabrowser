@@ -37,7 +37,6 @@ struct CLISetupView: View {
     let model: RuntimeModel
     let actions: RuntimeActions
     let app: AppIdentity
-    @State private var showsUpgradeInstructions = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -59,22 +58,22 @@ struct CLISetupView: View {
                 }
                 actionRow
                 if let setup = model.setup {
-                    upgradeDisclosure(for: setup)
+                    Divider()
+                    upgradeInstructions(for: setup)
                 }
                 ExternalLink(
                     "Installation and troubleshooting on GitHub",
-                    destination: ProjectLinks.macosSetupGuide,
-                    font: SettingsTypography.smallNSFont)
+                    destination: ProjectLinks.macosSetupGuide)
                 // The pane is the one scroll owner, including long discovery results.
                 if !model.tried.isEmpty {
                     Divider()
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Places looked").font(SettingsTypography.small).foregroundStyle(.secondary)
+                        Text("Places looked").font(SettingsTypography.body).foregroundStyle(.secondary)
                         ForEach(Array(model.tried.enumerated()), id: \.offset) { _, candidate in
                             VStack(alignment: .leading, spacing: 2) {
-                                PathText(path: candidate.path, font: SettingsTypography.smallMonospacedNSFont)
+                                PathText(path: candidate.path, font: SettingsTypography.monospacedNSFont)
                                 Text(Self.describe(candidate.result))
-                                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -103,40 +102,28 @@ struct CLISetupView: View {
         }
     }
 
-    private func upgradeDisclosure(for setup: RuntimeSetup) -> some View {
-        DisclosureGroup(isExpanded: $showsUpgradeInstructions) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Install or upgrade metab via uv:")
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                ExternalLink(
-                    "Install uv (docs.astral.sh/uv)",
-                    destination: ProjectLinks.uvInstallation,
-                    font: SettingsTypography.smallNSFont)
-                CopyableCommand(text: SetupGuide.metabInstallCommand)
-                HStack(spacing: 8) {
-                    CopyActionButton(label: "Copy Instructions for Agent") {
-                        let env = DiscoveryEnvironment.live(saved: nil)
-                        let binDirectory = model.guide?.binDirectory ?? RuntimeDiscovery.uvToolBinDirectory(env)
-                        return SetupGuide.agentInstructions(
-                            app: app,
-                            currentSetup: setup,
-                            tried: model.tried,
-                            binDirectory: binDirectory,
-                            home: env.home)
-                    }
-                    Text("Paste into a coding agent to upgrade and verify metab.")
-                        .font(SettingsTypography.small).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .textSelection(.enabled)
-            .padding(.top, 6)
-        } label: {
-            Text("Install or Upgrade Instructions")
-                .font(SettingsTypography.body)
-                .textSelection(.disabled)
+    private func upgradeInstructions(for setup: RuntimeSetup) -> some View {
+        let env = DiscoveryEnvironment.live(saved: nil)
+        let binDirectory = model.guide?.binDirectory ?? RuntimeDiscovery.uvToolBinDirectory(env)
+        let instructions = SetupGuide.agentInstructions(
+            app: app,
+            currentSetup: setup,
+            tried: model.tried,
+            binDirectory: binDirectory,
+            home: env.home)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Install or Upgrade").font(SettingsTypography.heading)
+            Text("Install or upgrade metab in your terminal with uv:")
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ExternalLink(
+                "Install uv (docs.astral.sh/uv)",
+                destination: ProjectLinks.uvInstallation)
+            CopyableCommand(text: SetupGuide.metabInstallCommand)
+            Divider()
+            AgentInstructionsSection(instructions: instructions)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func found(_ setup: RuntimeSetup) -> some View {

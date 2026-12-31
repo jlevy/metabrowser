@@ -329,10 +329,10 @@ Tab 1 contains **nothing but CLI setup, runtime status, and discovery**.
      (`PathText` or missing hint).
    - Optional `model.notice` (e.g., chosen-file restart reminder or trust advisory).
    - **Action Row:** **Refresh** (standard button style) and **Choose metab…**.
-   - **Collapsible `DisclosureGroup("Install or Upgrade Instructions")`:** collapsed by
-     default when connected so the healthy pane stays compact, expanding to reveal the
-     same `uv` link, `uv tool install metabrowser@latest` copyable command, and **Copy
-     Instructions for Agent** button whenever a user wants to upgrade `metab`.
+   - **Inline Install or Upgrade section:** shown directly below a divider when
+     connected (no disclosure chevron), revealing the `uv` link,
+     `uv tool install metabrowser@latest` copyable command, and the visible selectable
+     agent instructions box with its fixed-width **Copy Instructions for Agent** button.
    - `ExternalLink("Full installation and troubleshooting guide on GitHub", destination: ProjectLinks.macosSetupGuide)`.
    - **Places looked** section when `!model.tried.isEmpty`.
 
@@ -550,8 +550,10 @@ updates all cross-product installation and user docs.
   into `CLISetupPane.swift`, `GeneralPane.swift`, and `FoldersPane.swift`.
 - [x] Upgrade `SetupGuideView.swift` (`CLISetupView` + `CopyableCommand`) with the
   guided `uv` explanation, Astral link, copyable `uv tool install metabrowser@latest`,
-  copyable **Copy Instructions for Agent** card, **Refresh** prominence when no runtime
-  is selected, and collapsible upgrade disclosure when already connected.
+  visible selectable **Using a coding agent?** box with fixed-width **Copy Instructions
+  for Agent** button, **Refresh** prominence when no runtime is selected, unified
+  legible body typography (`NSFont.systemFontSize`), and inline install/upgrade
+  instructions when already connected.
 - [x] Update remaining `"Settings > Setup"` / `"Open Setup"` UI strings across
   `PluginsPane.swift`, `CheckSetupPane.swift`, `StatusView.swift`, `AppDelegate.swift`,
   and `GitHubFailure.swift`.

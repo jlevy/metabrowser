@@ -11,12 +11,12 @@ struct GeneralSettingsView: View {
                     Text(
                         "Session restore reopens local folders and cached GitHub repositories from your last session without cloning uncached repositories."
                     )
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     Text(
                         "When preview popover is off, clicking an external URL opens it directly in your default web browser."
                     )
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }

@@ -2,19 +2,18 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// Shared typography for Metabrowser > Settings…: headings plus two plain-text sizes
-/// (body at `NSFont.systemFontSize` and small at `NSFont.smallSystemFontSize`), avoiding
-/// extra-small caption text and intermediate callout sizes across panes.
+/// Shared typography for Metabrowser > Settings… and its startup setup prompt: one
+/// legible plain-text size (`NSFont.systemFontSize`) across regular, bold heading, and
+/// monospaced text. Hierarchy uses bold headings and primary vs. secondary ink rather
+/// than smaller `smallSystemFontSize` text.
 enum SettingsTypography {
     static let heading: Font = .headline
     static let body: Font = .body
-    static let small: Font = .subheadline
-    static let smallMonospaced: Font = .system(.subheadline, design: .monospaced)
+    static let monospaced: Font = .system(.body, design: .monospaced)
 
     static let bodyNSFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
-    static let smallNSFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    static let smallMonospacedNSFont: NSFont = .monospacedSystemFont(
-        ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    static let monospacedNSFont: NSFont = .monospacedSystemFont(
+        ofSize: NSFont.systemFontSize, weight: .regular)
 }
 
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
