@@ -7,6 +7,7 @@ the standalone clips with three extra scenes, stored beside the output directory
 
 import argparse
 import json
+import shutil
 import subprocess
 from bisect import bisect_right
 from collections.abc import Generator
@@ -75,8 +76,14 @@ def track(directory: Path) -> tuple[list[float], list[Path]]:
         for record in records:
             event: dict[str, str | float] = json.loads(record)
             if event["kind"] == "frame":
-                times.append(float(event["t"]))
-                files.append(directory / "frames" / str(event["file"]))
+                when = float(event["t"])
+                name = str(event["file"])
+                if (times and when < times[-1]) or Path(name).name != name:
+                    raise ValueError(f"Invalid frame record in {directory}: {name}")
+                times.append(when)
+                files.append(directory / "frames" / name)
+    if not files:
+        raise ValueError(f"No recorded frames in {directory}")
     return times, files
 
 
@@ -101,6 +108,40 @@ def frames(masters: Path, captures: Path, cuts: list[Cut]) -> list[Path]:
     return result
 
 
+def prepare(
+    masters: Path, captures: Path, names: list[str], *, posters_only: bool
+) -> dict[str, list[Path]]:
+    """Resolve the edit before replacing any deliveries. Report every missing scene."""
+    problems: list[str] = []
+    for tool in ("cwebp", "ffmpeg"):
+        needed = any(name in FILMS for name in names) if tool == "cwebp" else not posters_only
+        if needed and not shutil.which(tool):
+            problems.append(f"Missing tool on PATH: {tool}")
+    planned: dict[str, list[Path]] = {}
+    for name in names:
+        if name == "walkthrough":
+            continue
+        try:
+            if name in EXTRAS:
+                paths = frames(masters, captures, EXTRAS[name])
+            else:
+                when, cuts = FILMS[name]
+                paths = frames(masters, captures, cuts)
+                if posters_only:
+                    paths = [paths[round(when * FPS)]]
+            for path in dict.fromkeys(paths):
+                if path.suffix not in {".jpg", ".png"} or path.suffix != paths[0].suffix:
+                    raise ValueError(f"Unsupported or mixed frame formats: {path}")
+                if not path.is_file() or not path.stat().st_size:
+                    raise ValueError(f"Missing or empty frame: {path}")
+            planned[name] = paths
+        except (OSError, ValueError, KeyError) as error:
+            problems.append(f"{name}: {error}")
+    if problems:
+        raise ValueError("Check the recording inputs:\n" + "\n".join(problems))
+    return planned
+
+
 def encode(paths: list[Path], video: Path) -> None:
     # The direct app captures are all 2400×1640.
     # The app redraws the map and regroups the tree in one paint. Mix a few
@@ -112,8 +153,6 @@ def encode(paths: list[Path], video: Path) -> None:
     elif video.stem == "grouping":
         filters.append("tmix=frames=6:enable='lt(t,6)'")
     codec = {".jpg": "mjpeg", ".png": "png"}[paths[0].suffix]
-    if any(path.suffix != paths[0].suffix or not path.is_file() for path in paths):
-        raise ValueError(f"Missing or mixed frame formats for {video.name}")
     command = [
         "ffmpeg",
         "-loglevel",
@@ -172,7 +211,13 @@ def poster(frame: Path, output: Path) -> None:
 
 
 def concatenate(videos: list[Path], output: Path) -> None:
-    manifest: str = "".join(f"file '{video.as_uri()}'\n" for video in videos)
+    # FFmpeg reads literal filenames, not percent-encoded file URLs.
+    lines: list[str] = []
+    for video in videos:
+        if "\n" in str(video) or "\r" in str(video):
+            raise ValueError("Newline in video path")
+        path = str(video.resolve()).replace("'", r"'\''")
+        lines.append(f"file 'file:{path}'\n")
     subprocess.run(
         [
             "ffmpeg",
@@ -193,7 +238,7 @@ def concatenate(videos: list[Path], output: Path) -> None:
             "+faststart",
             str(output),
         ],
-        input=manifest.encode(),
+        input="".join(lines).encode(),
         check=True,
     )
 
@@ -211,44 +256,51 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--masters", type=Path, required=True)
     parser.add_argument("--captures", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--check", action="store_true", help="Check inputs without writing media.")
     parser.add_argument("--posters-only", action="store_true", help="Only export WebP posters.")
     parser.add_argument(
         "films", nargs="*", metavar="FILM", help="Names to render. Defaults to all."
     )
     args = parser.parse_args()
+    if not args.check and not args.output:
+        parser.error("--output is required when rendering")
     default_names = list(FILMS) if args.posters_only else [*ORDER, "walkthrough"]
     names: list[str] = args.films or default_names
     for name in names:
         if name not in ORDER and name != "walkthrough":
             parser.error(f"Unknown film: {name}")
+        if args.posters_only and name not in FILMS:
+            parser.error(f"No poster for {name}")
+    try:
+        planned = prepare(args.masters, args.captures, names, posters_only=args.posters_only)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.check:
+        for name, paths in planned.items():
+            print(f"{name}: {len(paths)} frames ready")
+        return
     output: Path = args.output.resolve()
     extras = output.parent / "extras"
     output.mkdir(parents=True, exist_ok=True)
     if not args.posters_only:
         extras.mkdir(exist_ok=True)
-    for name in names:
-        if args.posters_only and name not in FILMS:
-            continue
-        if name == "walkthrough":
-            videos = [(extras if scene in EXTRAS else output) / f"{scene}.mp4" for scene in ORDER]
-            with delivery(output / "walkthrough.mp4") as pending:
-                concatenate(videos, pending)
-            continue
+    for name, paths in planned.items():
         if name in EXTRAS:
-            paths = frames(args.masters, args.captures, EXTRAS[name])
             video = extras / f"{name}.mp4"
         else:
-            when, cuts = FILMS[name]
-            paths = frames(args.masters, args.captures, cuts)
             video = output / f"{name}.mp4"
             with delivery(video.with_suffix(".webp")) as pending:
-                poster(paths[round(when * FPS)], pending)
+                poster(paths[0 if args.posters_only else round(FILMS[name][0] * FPS)], pending)
         if args.posters_only:
             continue
         with delivery(video) as pending:
             encode(paths, pending)
         print(f"{video.name}: {len(paths) / FPS:.2f}s, {video.stat().st_size:,} bytes", flush=True)
+    if "walkthrough" in names:
+        videos = [(extras if scene in EXTRAS else output) / f"{scene}.mp4" for scene in ORDER]
+        with delivery(output / "walkthrough.mp4") as pending:
+            concatenate(videos, pending)
 
 
 if __name__ == "__main__":

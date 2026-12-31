@@ -1,8 +1,8 @@
 // Capture the website's unframed inserts from a running local Metabrowser.
 //
 //   metab serve PATH --no-open --port 4890
-//   node explorations/gui-demo/website/capture.mjs treemap 4890 "$TMPDIR/map"
-//   ffmpeg -framerate 30 -i "$TMPDIR/map/%04d.png" -pix_fmt yuv420p map.mp4
+//   make website-capture SCENE=treemap PORT=4890
+//   make website-posters FILM=treemap
 //
 // Use a disposable HOME and a public corpus under ~/src as in ../corpus.mjs.
 // For treemap serve jlevy/flowmark (7dfd0421). For document serve tests/e2e/docs
@@ -14,7 +14,7 @@
 // #1353 and #974. Enable Work offline on that demo server before filming.
 // Review frames for local paths, errors and private data before publishing.
 import { linkSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { launchChrome } from "../../../tests/dom/chrome-session.mjs";
 
@@ -31,6 +31,7 @@ if (!shoot || !/^\d+$/.test(port) || +port < 1 || +port > 65535 || !output || !p
   throw new Error(`Set TMPDIR and pass ${[...shots.keys()].join("|")} PORT NEW_OUTPUT_DIR`);
 }
 const base = `http://127.0.0.1:${port}`;
+mkdirSync(dirname(output), { recursive: true });
 mkdirSync(output);
 const chrome =
   process.env.CHROME_PATH ??

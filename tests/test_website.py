@@ -147,3 +147,47 @@ def test_a_failed_retake_never_exposes_half_a_movie(tmp_path: Path) -> None:
     with film.delivery(movie) as pending:
         pending.write_bytes(b"second take")
     assert movie.read_bytes() == b"second take"
+
+
+def test_poster_needs_only_the_selected_frame_and_no_encoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(film.shutil, "which", lambda tool: tool if tool == "cwebp" else None)
+    # A later edit can choose a different moment. Select it across a cut.
+    monkeypatch.setitem(film.FILMS, "preview", (1.0, [("first", 0, 1), ("second", 2, 3)]))
+    frame = tmp_path / "second" / f"{2 * film.FPS:04d}.png"
+    frame.parent.mkdir()
+    frame.write_bytes(b"existing poster source")
+    plan = film.prepare(tmp_path, tmp_path, ["preview"], posters_only=True)
+    assert plan["preview"] == [frame]
+    with pytest.raises(ValueError, match="ffmpeg"):
+        film.prepare(tmp_path, tmp_path, ["preview"], posters_only=False)
+
+
+def test_preflight_reports_all_missing_scenes_before_rendering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(film.shutil, "which", lambda tool: tool)
+    monkeypatch.setitem(film.SOURCES, "saved", "demo.take")
+    monkeypatch.setitem(film.FILMS, "one", (0, [("saved", 0, 1)]))
+    monkeypatch.setitem(film.FILMS, "two", (0, [("direct", 0, 1)]))
+    with pytest.raises(ValueError) as failure:
+        film.prepare(tmp_path, tmp_path, ["one", "two"], posters_only=False)
+    assert "track.jsonl" in str(failure.value)
+    assert "0000.png" in str(failure.value)
+    assert not list(tmp_path.iterdir())
+
+
+def test_preflight_rejects_an_incomplete_take_before_resampling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(film.shutil, "which", lambda tool: tool)
+    monkeypatch.setitem(film.SOURCES, "source", "retake")
+    monkeypatch.setitem(film.FILMS, "preview", (0, [("source", 0, 2)]))
+    track = tmp_path / "retake" / "track.jsonl"
+    track.parent.mkdir()
+    track.write_text(
+        '{"kind":"frame","file":"first.jpg","t":0}\n{"kind":"frame","file":"last.jpg","t":1}\n'
+    )
+    with pytest.raises(ValueError, match="Cut outside"):
+        film.prepare(tmp_path, tmp_path, ["preview"], posters_only=False)

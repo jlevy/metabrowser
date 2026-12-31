@@ -43,30 +43,51 @@ to get looping clips and the full walkthrough.
 The build requires the entire set once a directory is supplied.
 Only the selected clip loads, and the walkthrough loads on request.
 
-## Record a feature
+## Record the Sources
 
-Keep the original [vidtk takes](../explorations/gui-demo/README.md#run-it) for the
-quick, pulse, and pull request demos.
-The [edit list](film.py) selects shots by time in each take.
-Use the [capture script](../explorations/gui-demo/website/capture.mjs) for additional
-views. It opens an isolated Chrome session, waits for the selected view, and saves
-numbered lossless frames at double resolution.
+Follow the [vidtk setup](../explorations/gui-demo/README.md#run-it), then record the
+three takes the [edit list](film.py) uses:
 
-Serve only public examples, with a disposable home and private log storage.
-The capture script names the input repositories and revisions.
-For example, serve a Flowmark checkout, then record its treemap from another terminal.
-For `pulls`, use the Metabrowser demo checkout with the All list and documentation for
-[#1353](https://github.com/jlevy/metabrowser/pull/1353) and
-[#974](https://github.com/jlevy/metabrowser/pull/974) in its demo cache.
-Enable **Work offline** for that scene.
-For Network, use an online public checkout with a signed-in GitHub CLI. Refresh a public
-PR and inspect the GitHub API calls before recording.
-Check that no private activity appears in the log.
+```shell
+make demo DEMO=quick-macos-frame
+make demo DEMO=pulse-macos-frame
+make demo DEMO=pulls-macos-frame
+```
+
+These commands keep the takes under `attic/gui-demo/` and prepare the public
+`jlevy/metabrowser` corpus at the checkout’s HEAD, with file modification times from Git
+history. Use `DEMO_FLAGS=--setup` when the Pulls cache needs rebuilding.
+Keep these takes. The editor selects shots by time from the recorded frames.
+
+The [capture script](../explorations/gui-demo/website/capture.mjs) records the
+additional scenes from an already-prepared localhost server.
+It opens an isolated Chrome session, waits for the selected view, and saves numbered
+lossless frames at double resolution.
+Serve only public examples, using the
+[demo corpus isolation](../explorations/gui-demo/corpus.mjs) for a disposable home,
+cache, configuration, state, and private log storage.
+Set `TMPDIR` to writable scratch storage for Chrome profiles.
+
+| Scene | Server preparation |
+| --- | --- |
+| `treemap` | Serve `jlevy/flowmark` at `7dfd0421`. |
+| `document` | Serve `tests/e2e/docs` from `jlevy/kpress` at `ab0a790e`. Its `index.md` supplies Tables, Math, and Mermaid. |
+| `grouping` | Serve a copy of the public Metabrowser corpus files, preserving their Git-derived modification times and excluding `.git`. |
+| `pulls` | Serve the public Metabrowser demo checkout with `.git`. Prepare the All list and the rendered documents for [#1353](https://github.com/jlevy/metabrowser/pull/1353) and [#974](https://github.com/jlevy/metabrowser/pull/974), then enable **Work offline**. |
+| `network` | Serve a public GitHub checkout online with a signed-in `gh`. Open Pulls and Issues, refresh a public PR, and confirm the Network timeline has visible `gh api` calls. Keep the private event log under the demo home so its displayed path starts with `~/`. |
+
+For example, serve the prepared Flowmark checkout, then capture from another terminal:
 
 ```shell
 uv run --frozen metab serve "$FLOWMARK" --no-open --port 4890
-node explorations/gui-demo/website/capture.mjs treemap 4890 "$CAPTURES/treemap"
+make website-capture SCENE=treemap PORT=4890
 ```
+
+Repeat with each scene and its prepared server.
+`website-capture` writes a new `SCENE` subdirectory under `WEBSITE_CAPTURES`, defaulting
+to `attic/gui-demo/website/captures`, and refuses to overwrite an existing capture.
+Move a previous capture aside or choose another capture root before a retake.
+The capture scene is `document` and its finished film is `documents`.
 
 To add a view, name its actions in the capture script, give it a time range and a poster
 time in the edit list, and add a caption to the Markdown.
@@ -78,31 +99,51 @@ states. The cuts also shorten waits and slow some gestures.
 Measure performance separately from the edited footage.
 Review the still and the whole recording for private paths, credentials, and errors.
 
-## Make the edits
+## Make the Edits
 
-Point `TAKES` at the directory holding the original demo folders and `CAPTURES` at the
-parent of the additional frame directories.
-Run the editor with FFmpeg and `cwebp` installed.
+Check sources and tools before encoding, then render the cuts, walkthrough, and WebP
+posters and build the local site:
 
 ```shell
-uv run --frozen python website/film.py --masters "$TAKES" --captures "$CAPTURES" --output "$FILMS"
-make website WEBSITE_MEDIA="$FILMS"
+make website-media-check
+make website-media
 ```
 
-Pass a demo name at the end to update that cut, or `--posters-only` to extract
-screenshots without encoding.
-Regenerate `walkthrough` after changing an individual cut.
-Copy reviewed WebP files to `website/posters/` for the fallback gallery.
-Keep the raw frames and video sets outside Git.
+`website-media-check` reports missing or empty frames, cuts outside the recorded
+timeline, and missing tools.
+Encoding requires FFmpeg with libx264 and `cwebp`. `WEBSITE_MASTERS` defaults to
+`attic/gui-demo`, `WEBSITE_CAPTURES` to `attic/gui-demo/website/captures`,
+`WEBSITE_MEDIA` to `website/media`, and `WEBSITE_OUTPUT` to `website/dist`. Override
+these Make variables to use another local source or output directory.
 
-## Publish
+For posters without video encoding, run `make website-posters`, or select one with
+`make website-posters FILM=treemap`. The output defaults to
+`attic/gui-demo/website/posters`. Override it with `WEBSITE_POSTERS`. The
+[edit list](film.py) names the film keys.
+
+To render a selected clip directly:
+
+```shell
+uv run --frozen python website/film.py --masters attic/gui-demo \
+  --captures attic/gui-demo/website/captures --output website/media treemap
+```
+
+Use the same paths as the Make overrides when working elsewhere.
+Regenerate the walkthrough with `make website-media` after changing a cut.
+Keep raw frames, takes, and local video sets outside Git.
+
+## Deployment
 
 Use [the Render Blueprint](render.yaml) with the repository root as build context.
-It builds the still gallery until the reviewed movie set is staged at build time.
-Publish only the output directory.
-Its HTML revalidates and the files in `assets/` use content hashes for long-lived
-caching. Verify the media release, preview, and domain separately as described in the
+It builds the still gallery until a reviewed movie set is staged at build time.
+The local media commands do not upload recordings or change a release.
+For a future media release, use the existing `demos` release and follow
+[Publishing a Demo From a Release](../docs/dev-workflow.md#publishing-a-demo-from-a-release),
+with the website integration described in the
 [site plan](../docs/project/specs/active/plan-2026-12-30-metabrowser-website.md).
+Deploy only the site output directory.
+Its HTML revalidates and the files in `assets/` use content hashes for long-lived
+caching.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

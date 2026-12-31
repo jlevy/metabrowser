@@ -39,9 +39,27 @@ NODE_MODULES_STAMP := node_modules/.package-lock.json
 
 default: install format lint test
 
-.PHONY: website
+WEBSITE_MASTERS ?= attic/gui-demo
+WEBSITE_CAPTURES ?= attic/gui-demo/website/captures
+WEBSITE_POSTERS ?= attic/gui-demo/website/posters
+WEBSITE_EDITOR = $(UV_RUN) python -m website.film --masters "$(WEBSITE_MASTERS)" --captures "$(WEBSITE_CAPTURES)"
+
+.PHONY: website website-capture website-media-check website-media website-posters
 website:
 	$(UV_RUN) python -m website.build $(if $(WEBSITE_MEDIA),--media "$(WEBSITE_MEDIA)") $(if $(WEBSITE_OUTPUT),--output "$(WEBSITE_OUTPUT)")
+
+website-capture:
+	node explorations/gui-demo/website/capture.mjs "$(SCENE)" "$(PORT)" "$(WEBSITE_CAPTURES)/$(SCENE)"
+
+website-media-check:
+	$(WEBSITE_EDITOR) --check
+
+website-media:
+	$(WEBSITE_EDITOR) --output "$(or $(WEBSITE_MEDIA),website/media)"
+	$(MAKE) website
+
+website-posters:
+	$(WEBSITE_EDITOR) --posters-only --output "$(WEBSITE_POSTERS)" $(if $(FILM),"$(FILM)")
 
 install:
 	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
