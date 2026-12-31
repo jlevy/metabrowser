@@ -2055,7 +2055,10 @@ async function startupSettle() {
   gitOwner.claimGit("abc123");
   loading.tools.resolve();
   await settle();
-  assert.deepEqual(loading.ready.map((pane) => pane.owner), ["git"]);
+  assert.deepEqual(
+    loading.ready.map((pane) => pane.owner),
+    ["git"],
+  );
 
   // A /view/ route whose selection has not claimed the pane yet keeps the
   // shipped loading state, then its own selection settles it.
