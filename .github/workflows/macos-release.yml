@@ -6,14 +6,12 @@ name: macOS app release
 #
 # Signing and notarization are controlled explicitly by MACOS_RELEASE_SIGNING_MODE below
 # (never inferred, never silently falling back):
-#   - unsigned-alpha: ad hoc signature (NOTARIZE=0) for end-to-end alpha testing before
-#                     Apple Developer secrets are configured in `macos-release`.
 #   - notarized:      full Developer ID signing + Apple notarization + stapling
-#                     (NOTARIZE=1) via apps/macos/scripts/ci-keychain.sh.
-#
-# To enable notarization in the next minor release (e.g. 0.3.0):
-#   1. Configure the 6 Apple secrets in the `macos-release` environment (apps/macos/README.md, O4).
-#   2. Change MACOS_RELEASE_SIGNING_MODE below from `unsigned-alpha` to `notarized`.
+#                     (NOTARIZE=1) via apps/macos/scripts/ci-keychain.sh using the six
+#                     Apple secrets in the `macos-release` environment (apps/macos/README.md, O4).
+#   - unsigned-alpha: ad hoc signature (NOTARIZE=0) retained for credential-free rehearsals
+#                     (`.github/workflows/macos-release-rehearsal.yml`) and the earlier
+#                     0.1.0/0.2.0 alphas.
 
 on:
   push:
@@ -28,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MACOS_RELEASE_SIGNING_MODE: unsigned-alpha
+  MACOS_RELEASE_SIGNING_MODE: notarized
   UV_EXCLUDE_NEWER: "14 days"
 
 defaults:
