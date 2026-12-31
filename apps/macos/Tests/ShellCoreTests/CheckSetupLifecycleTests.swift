@@ -139,14 +139,14 @@ import Testing
         let operations = RuntimeOperations(
             selection: selection,
             work: .init(discover: { DiscoveryReport(setup: nil, tried: []) },
-                        validate: { _, _ in (nil, .missing) }, tools: { ToolPaths() }))
+                        validate: { _, _ in (nil, .missing) }, tools: { _ in ToolPaths() }))
         operations.onChange = { fixture.model.withholdUnless(selection.launchableSetup, app: fixture.app) }
         operations.beginRecheck()
         #expect(selection.isChoosing, "the existing choice keeps its ticket")
         #expect(selection.launchableSetup == nil)
         #expect(fixture.model.answer == nil, "withholding is observable before the choice returns")
         #expect(fixture.model.setup == nil)
-        _ = selection.finishChoice(choice, path: "/opt/other", result: .valid(version: MetabRequirement.minimum)) {
+        _ = selection.finishChoice(choice, path: "/opt/other", result: .valid(version: MetabRequirement.minimum)) { _ in
             ToolPaths()
         }
     }

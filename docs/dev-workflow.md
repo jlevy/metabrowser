@@ -624,7 +624,7 @@ that identity changes, and do not add a second reader for the previous one.
 **Plugins are upgraded, not accommodated.** `PLUGIN_SDK_VERSION` in
 `plugin_loader/manifest.py` is the contract the host provides; a manifest declaring
 anything else is refused at load with a message naming the required version, and
-`metab --doctor` reports it.
+`metab doctor` reports it.
 A manifest that omits `sdk_version` resolves to `_IMPLICIT_PLUGIN_SDK_VERSION`, the
 original SDK, a pinned meaning backed by known installed plugins and never the moving
 host version. An external plugin updates and declares the new version; the host ships no

@@ -899,14 +899,17 @@ try {
     sidebarWidth,
   );
 
-  await evaluate(`document.getElementById("nav-network-btn").click()`);
-  await waitFor(`(() => {
-    const panel = document.getElementById("network-status-panel");
-    const summary = panel?.querySelector(".network-status-event-log .event-log-summary");
-    const loading = panel?.querySelector(".network-status-event-log .loading-progress");
-    return Boolean(panel && !panel.hidden && summary && !loading);
-  })()`);
-  await frames();
+  const openCloudStatus = async () => {
+    await evaluate(`document.getElementById("nav-network-btn").click()`);
+    await waitFor(`(() => {
+      const panel = document.getElementById("network-status-panel");
+      const summary = panel?.querySelector(".network-status-event-log .event-log-summary");
+      const loading = panel?.querySelector(".network-status-event-log .loading-progress");
+      return Boolean(panel && !panel.hidden && summary && !loading);
+    })()`);
+    await frames();
+  };
+  await openCloudStatus();
 
   const popoverGeometry = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
@@ -2260,6 +2263,25 @@ try {
   // By kind Name column & GitHub API Priority column never collapse and never overflow
   // .network-status-body; telemetry row never overflows at 320 px; short routes like
   // "GET /api/tree" fit cleanly at 540 px desktop width.
+  // Crossing into a narrow window hides navigation and can dismiss its popovers
+  // when focus moves. Open Cloud Status from an expanded pane at the new width.
+  await evaluate(`document.getElementById("nav-network-btn").click()`);
+  await waitFor(`document.getElementById("network-status-panel").hidden`);
+  const narrowWidths = [540, 460, 420, 360, 320];
+  const setWidth = (width) =>
+    send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await setWidth(narrowWidths[0]);
+  await waitFor(`document.getElementById("tree-pane").inert &&
+    document.querySelector(".container").hasAttribute("data-nav-collapsed")`);
+  await evaluate(`document.getElementById("nav-collapse-toggle").click()`);
+  await waitFor(`!document.getElementById("tree-pane").inert &&
+    !document.querySelector(".container").hasAttribute("data-nav-collapsed")`);
+  await openCloudStatus();
   await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     window.MetabrowserNetworkStatus.monitor.stop();
@@ -2270,18 +2292,12 @@ try {
       await raf();
     }
     panel.querySelector('[data-health-tab="kinds"]')?.click();
-    for (let i = 0; i < 90 && !panel.querySelector(".event-log-table tbody td"); i += 1) {
-      await raf();
-    }
   })()`);
+  await waitFor(`document.querySelector("#network-status-panel .event-log-table tbody td")
+      ?.getBoundingClientRect().width > 0`);
   const narrowAudit = [];
-  for (const vw of [540, 460, 420, 360, 320]) {
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: vw,
-      height: 800,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+  for (const vw of narrowWidths) {
+    await setWidth(vw);
     const probe = await evaluate(`(async () => {
       const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       window.dispatchEvent(new Event("resize"));
@@ -2356,12 +2372,7 @@ try {
     })()`);
     narrowAudit.push(probe);
   }
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await setWidth(1280);
   await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     window.dispatchEvent(new Event("resize"));
@@ -2374,6 +2385,8 @@ try {
     "narrow viewports (540..320 px): all 24 wide meter bars hold identical integer width, By kind Name >= 90 px, GitHub Priority >= 60 px, zero horizontal overflow across tables & telemetry row, and GET /api/tree fits at 540 px",
     narrowAudit.every(
       (p) =>
+        p.panelW > 0 &&
+        p.wideColW > 0 &&
         p.wideColsUniformInt &&
         p.totalsOverflow <= 1 &&
         p.nameW >= 90 &&
@@ -2832,8 +2845,6 @@ try {
   await evaluate(`document.querySelector('.nav-tab-bar [data-tab="git"]')?.click()`);
   await waitFor(`document.querySelectorAll("#tab-git .git-graph-row").length >= 2`);
   await evaluate(`document.querySelector('.nav-tab-bar [data-tab="files"]')?.click()`);
-  await waitFor(`document.querySelectorAll("#tab-files .tree-item").length > 0`);
-
   const readUiPreserved = `(() => ({
     filesCount: document.querySelectorAll("#tab-files .tree-item").length,
     gitCount: document.querySelectorAll("#tab-git .git-graph-row").length,
@@ -2842,6 +2853,8 @@ try {
     sseState: window.__mbSseState ?? null,
     navigatorOnLine: navigator.onLine,
   }))()`;
+  // The retained Files tree can be ready while its Markdown preview is still mounting.
+  await waitFor(`((ui) => ui.filesCount > 0 && ui.previewText)(${readUiPreserved})`);
   const baselineUi = await evaluate(readUiPreserved);
   check(
     "baseline: cached #tab-files, #tab-git, and markdown preview are populated before offline transitions",

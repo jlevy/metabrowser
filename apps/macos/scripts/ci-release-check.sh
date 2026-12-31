@@ -15,17 +15,18 @@ source scripts/common.sh
 source scripts/check-release-lib.sh
 
 tag="${RELEASE_TAG:?RELEASE_TAG must be set}"
-main_ref="${RELEASE_MAIN_REF:-origin/main}"
+main_ref="${RELEASE_MAIN_REF:-refs/remotes/origin/main}"
 
 tag_version="$(version_of_tag "$tag")"
 file_version="$(read_version)"
 [[ "$tag_version" == "$file_version" ]] ||
   die "tag $tag names version $tag_version, but apps/macos/VERSION is $file_version"
+require_release_checkout "$tag"
 echo "ok: tag $tag matches apps/macos/VERSION ($file_version)"
 
 if [[ "${SKIP_MAIN_ANCESTOR_CHECK:-0}" != 1 ]]; then
   git rev-parse --verify "$main_ref" >/dev/null 2>&1 ||
-    git fetch --no-tags origin main:refs/remotes/origin/main
+    git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
   git merge-base --is-ancestor HEAD "$main_ref" ||
     die "tagged commit $(git rev-parse HEAD) is not an ancestor of $main_ref"
   echo "ok: tagged commit $(git rev-parse HEAD) is on $main_ref"

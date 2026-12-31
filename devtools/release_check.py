@@ -19,11 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools.app_contract import ContractError
+from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
+from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_evidence
+from devtools.release_plan import DEFAULT_MAIN_REF, ReleaseError
+
 ROOT: Final = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S: Final = 30
 GH_TIMEOUT_S: Final = 60
 
-Product = Literal["python", "macos"]
 CheckStatus = Literal["PASS", "WARN", "FAIL"]
 Json = dict[str, object]
 
@@ -62,6 +66,19 @@ def _gh_api(endpoint: str) -> Json:
     return cast("Json", parsed)
 
 
+def _download(artifact_id: int) -> bytes:
+    try:
+        return subprocess.run(
+            ["gh", "api", f"{REPOSITORY}/artifacts/{artifact_id}/zip"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=GH_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"could not download evidence artifact {artifact_id}: {exc}") from exc
+
+
 def _latest_workflow_status(
     workflow: str,
     *,
@@ -73,16 +90,34 @@ def _latest_workflow_status(
     if branch:
         query += f"&branch={branch}"
     if head_sha:
-        query += f"&head_sha={head_sha}"
+        query += f"&event=push&head_sha={head_sha}"
     data = ask(f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs?{query}")
     runs = cast("list[object]", data.get("workflow_runs") or [])
     for raw in runs:
         if not isinstance(raw, dict):
             continue
         run = cast("Json", raw)
+        if head_sha and (
+            run.get("event") != "push"
+            or run.get("head_sha") != head_sha
+            or run.get("head_branch") != "main"
+        ):
+            continue
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "none")
         run_id = str(run.get("id") or "")
+        if status == "completed" and conclusion == "success" and workflow == "ci.yml":
+            attempt = run.get("run_attempt")
+            if not run_id.isdecimal() or type(attempt) is not int or attempt < 1:
+                return "failure", "CI run identity is missing"
+            jobs = ask(f"{REPOSITORY}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            verdicts = [
+                cast("Json", job).get("conclusion")
+                for job in cast("list[object]", jobs.get("jobs") or [])
+                if isinstance(job, dict) and cast("Json", job).get("name") == "ci-ok"
+            ]
+            if verdicts != ["success"]:
+                return "failure", f"run {run_id} attempt {attempt} lacks a green ci-ok verdict"
         if status == "completed":
             return conclusion, f"run {run_id} ({conclusion})"
         return status, f"run {run_id} ({status})"
@@ -94,9 +129,10 @@ def evaluate_readiness(
     root: Path = ROOT,
     product: Product = "python",
     commit: str = "HEAD",
-    main_ref: str = "origin/main",
+    main_ref: str = DEFAULT_MAIN_REF,
     require_rehearsal: bool = False,
     ask: Callable[[str], Json] = _gh_api,
+    download: Callable[[int], bytes] = _download,
 ) -> tuple[str, list[ReadinessItem]]:
     """Run all automated readiness checks for *product* at *commit*."""
     items: list[ReadinessItem] = []
@@ -170,22 +206,43 @@ def evaluate_readiness(
                 ReadinessItem("uv sources", "FAIL", f"could not read pyproject.toml at {sha[:7]}")
             )
 
-    # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
-    ci_workflow = "ci.yml" if product == "python" else "macos-app.yml"
-    rehearsal_workflow = (
-        "release-rehearsal.yml" if product == "python" else "macos-release-rehearsal.yml"
-    )
-    try:
-        ci_state, ci_note = _latest_workflow_status(ci_workflow, ask=ask, head_sha=sha)
-        items.append(
-            ReadinessItem(
-                f"CI ({ci_workflow})",
-                "PASS" if ci_state == "success" else "FAIL",
-                ci_note,
-            )
+    else:
+        rc_floor, source, _ = _run_cmd(
+            ["git", "-C", str(root), "show", f"{sha}:{APP}/{REQUIREMENT_FILE}"]
         )
-    except RuntimeError as exc:
-        items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
+        try:
+            if rc_floor:
+                raise ContractError(f"could not read the app's CLI minimum at {sha[:7]}")
+            floor = runtime_floor(source)
+            items.append(
+                ReadinessItem(
+                    "App CLI minimum",
+                    "PASS" if floor.released else "FAIL",
+                    f"metab {floor.minimum} marked {'released' if floor.released else 'pending'}",
+                )
+            )
+        except ContractError as exc:
+            items.append(ReadinessItem("App CLI minimum", "FAIL", str(exc)))
+
+    # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
+    rehearsal_workflow = WORKFLOWS[product]
+    for ci_workflow in ("ci.yml",) if product == "python" else ("ci.yml", "macos-app.yml"):
+        try:
+            ci_state, ci_note = _latest_workflow_status(
+                ci_workflow, ask=ask, branch="main", head_sha=sha
+            )
+            if ci_state == "missing" and ci_workflow == "macos-app.yml":
+                ci_note = matching_evidence("macos", sha, ask, download, mode="native-ci")
+                ci_state = "success"
+            items.append(
+                ReadinessItem(
+                    f"CI ({ci_workflow})",
+                    "PASS" if ci_state == "success" else "FAIL",
+                    ci_note,
+                )
+            )
+        except (ReleaseError, RuntimeError, ValueError) as exc:
+            items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
 
     try:
         nightly_state, nightly_note = _latest_workflow_status("nightly.yml", ask=ask, branch="main")
@@ -200,12 +257,9 @@ def evaluate_readiness(
         items.append(ReadinessItem("Nightly (nightly.yml)", "WARN", str(exc)))
 
     try:
-        reh_state, reh_note = _latest_workflow_status(rehearsal_workflow, ask=ask)
-        status: CheckStatus = (
-            "PASS" if reh_state == "success" else ("FAIL" if require_rehearsal else "WARN")
-        )
-        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", status, reh_note))
-    except RuntimeError as exc:
+        reh_note = matching_evidence(product, sha, ask, download)
+        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", "PASS", reh_note))
+    except (ReleaseError, RuntimeError, ValueError) as exc:
         items.append(
             ReadinessItem(
                 f"Rehearsal ({rehearsal_workflow})",
@@ -230,8 +284,9 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     if product == "python":
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run release-rehearsal.yml -f commit_sha={sha}",
-                "2. Confirm performance-loop comparison and manual browser QA checklist.",
+                f"1. Rehearse safely: gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha}",
+                "2. Require Python rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Check performance, browser and Mac visuals, and offline upgrades with the rehearsed wheel.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
                 "4. Watch publish.yml succeed on PyPI, then create public GitHub Release with --verify-tag.",
                 "5. Run post-release PyPI smoke test and fresh Agent Skill install verification.",
@@ -240,8 +295,10 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     else:
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run macos-release-rehearsal.yml -f commit_sha={sha}",
-                "2. Confirm MetabRequirement.isReleased is true and app release notes are present.",
+                f"1. If native CI skipped this commit, run gh workflow run macos-app.yml --ref main -f commit_sha={sha}",
+                f"   Rehearse safely: gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha}",
+                "2. Require app rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Verify setup and upgrades with the qualified PyPI CLI minimum and review app notes.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
                 "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
             ]
@@ -255,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--product", choices=("python", "macos"), default="python")
     parser.add_argument("--commit", default="HEAD")
-    parser.add_argument("--main-ref", default="origin/main")
+    parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
     parser.add_argument("--require-rehearsal", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)

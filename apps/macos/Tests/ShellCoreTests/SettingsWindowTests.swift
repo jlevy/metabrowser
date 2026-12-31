@@ -75,7 +75,12 @@ import Testing
             DoctorRun.spec(setup: $0, inherited: [:], appBundle: "/Applications/Metabrowser Dev.app")
         }
         let controller = SettingsWindowController(
-            runtime: runtime, runtimeActions: RuntimeActions(refresh: {}, choose: {}),
+            runtime: runtime, runtimeActions: RuntimeActions(refresh: {
+                var found = runtime.setup
+                found?.tools.fdu = "/Volumes/Home/.local/bin/fdu"
+                runtime.setup = found
+                plugins.refresh(found)
+            }, choose: {}),
             plugins: plugins, checkSetup: checkSetup, checkSetupActions: CheckSetupActions(refresh: {}),
             folders: SettingsFolders(
                 cacheDirectory: cacheDirectory,
@@ -159,8 +164,15 @@ import Testing
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.runs.all.count == 1)
-        fixture.plugins.refresh()
-        #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        // SwiftUI exposes the pane's buttons only to assistive apps. Exercise
+        // the Refresh action from the actual view the toolbar selected.
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let selected = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        let pane = try #require(selected.viewController as? NSHostingController<PluginsView>)
+        pane.rootView.refresh()
+        try #require(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        let refreshed = try #require(fixture.runs.all.last)
+        #expect(refreshed.environment["PATH"]?.split(separator: ":").contains("/Volumes/Home/.local/bin") == true)
     }
 
     @Test func foldersTabShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
@@ -421,7 +433,7 @@ import Testing
         let path = "/opt/" + String(repeating: "a long runtime directory/", count: 12) + "bin/metab"
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen),
-            tools: ToolPaths(git: path + "-git", gh: path + "-gh"))
+            tools: ToolPaths(git: path + "-git", gh: path + "-gh", fdu: path + "-fdu"))
         let longInventory = [
             "{",
             #"  "plugins": ["#,
@@ -443,7 +455,7 @@ import Testing
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-path-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
 
-        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 3), (.folders, 3), (.checkSetup, 2)]
+        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 4), (.folders, 3), (.checkSetup, 2)]
         for (pane, expectedCount) in expectedCounts {
             fixture.controller.show(pane)
             if pane == .checkSetup {
@@ -926,7 +938,7 @@ import Testing
         #expect(checkSetupCLIField.isSelectable && !checkSetupCLIField.isEditable)
 
         fixture.controller.show(.plugins)
-        let pluginsSubtitle = "The plugins a new server discovers with \(versionText)."
+        let pluginsSubtitle = "Plugins for \(versionText). \(RuntimeModel.refreshAdvice)"
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains { $0.stringValue == pluginsSubtitle }
         })

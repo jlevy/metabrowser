@@ -160,8 +160,7 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.unit-shards) }}
     runs-on: ubuntu-latest
-    # Main 3.14t 2-shard p90 sets the ceiling (~4-6 min after splitting outlier files);
-    # pull-request 5-shard runs target ~2 min.
+    # Main 3.14t reached p90 9.8 min on two shards. See the split in devtools/ci_gate.py.
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -188,7 +187,7 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.goldens-shards) }}
     runs-on: ubuntu-latest
-    # Decoupled from serial: 3 shards on PR (~1m35s) and 2 shards on main (~2m10s-2m45s).
+    # Main 3.14t reached p90 4.9 min on two shards. See the split in devtools/ci_gate.py.
     timeout-minutes: 6
     steps:
       - name: Checkout

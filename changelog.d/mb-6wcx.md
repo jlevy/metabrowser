@@ -1,8 +1,12 @@
-- Replaced visible inline loading and refreshing status prose with shape-only progress
-  indicators across overview, sidebar, and GitHub views, backed by a static AST and HTML
-  gate (`docs/design-system.md#loading-states-are-shapes-not-sentences`). Bumped
-  `PLUGIN_SDK_VERSION` to `"0.10"` because `window.metabrowser.renderIndexProgress` now
-  accepts a typed `MetabrowserIndexProgress` descriptor instead of a raw message string.
+- **Plugin SDK 0.10.** The host rejects SDK 0.9 manifests.
+  Update the plugin dependency and manifest together.
+  `window.metabrowser.renderIndexProgress` now takes a typed descriptor as its second
+  argument. See the
+  [migration example](docs/plugin-sdk-reference.md#moving-from-sdk-09-to-010). Keep SDK
+  0.9 plugins on CLI 0.19.0 until they are ready.
+
+- Overview, sidebar and GitHub views now show loading indicators and measured progress
+  counts while they update.
 
 - Harmonized merged pull-request icons with an upper-right completion checkmark,
   regular-weight merge commits in the Commits tab and PR Commits view,

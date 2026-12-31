@@ -580,7 +580,7 @@ def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) ->
     for job_name, target in (
         ("admitted-git", "test-admitted-git"),
         ("macos-tier", "test-macos"),
-        ("live-github", "test-live-github"),
+        ("live-github", "test-live-github-installation"),
     ):
         job = found.get(job_name)
         if job is None:

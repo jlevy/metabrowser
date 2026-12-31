@@ -1765,7 +1765,103 @@ function loadStaticScriptInto(sandbox, filename) {
   vm.runInContext(fs.readFileSync(filePath, "utf8"), sandbox, { filename });
 }
 
-async function runPullPageDiagramAndThemeStep(pullPageMod, listMod) {
+async function runDiscussionBudgetStep(issuePageMod, pullPageMod, listMod) {
+  const { sandbox, doc, mb, envelope: pull, locationState } = createDetailEnvironment(listMod);
+  sandbox.document = doc;
+  loadStaticScriptInto(sandbox, "surface-store.js");
+  loadStaticScriptInto(sandbox, "pull-route.js");
+  loadStaticScriptInto(sandbox, "issue-route.js");
+  const pane = doc.createElement("div");
+  pane.id = "preview-pane";
+  doc.body.append(pane);
+
+  // Keep DOM and host counts below their limits. Only the discussion bytes can evict.
+  const chars = 256 * 1024;
+  const budgets = { maxRetainedRawBytes: 5 * chars, maxSingleSurfaceRawBytes: 3 * chars };
+  const store = sandbox.MetabrowserSurfaceStore.create({ pane, budgets });
+  const fallback = sandbox.fetch;
+  const detail = (kind, number, size) => {
+    const env = kind === "issue" ? makeIssueDetailEnvelope() : structuredClone(pull);
+    env.number = number;
+    env.record.number = number;
+    env.record[kind].number = number;
+    const comments = kind === "issue" ? env.record.comments : env.record.review_comments;
+    comments[0].body = String(number).padEnd(size, "語");
+    return env;
+  };
+  sandbox.fetch = async (url, options) => {
+    const match = /^\/api\/plugin\/github\/(issue|pull)\?number=(\d+)/.exec(url);
+    if (match) {
+      return makeResponse(200, detail(match[1], Number(match[2]), chars));
+    }
+    if (url === "/api/plugin/github/issue-refresh") {
+      const env = detail("issue", JSON.parse(options.body).number, 2 * chars);
+      env.record_revision = "b".repeat(64);
+      return makeResponse(200, { issue: env });
+    }
+    return fallback(url, options);
+  };
+  global.fetch = sandbox.fetch;
+  const mounts = {};
+  for (const [kind, route, render] of [
+    ["issue", sandbox.MetabrowserIssueRoute, issuePageMod.mountIssuePage],
+    ["pull", sandbox.MetabrowserPullRoute, pullPageMod.mountPullPage],
+  ]) {
+    mounts[kind] = route.createViewMount({
+      sdk: {
+        ensureKindAssets: async () => {},
+        getRegisteredView: () => ({ render: (host, ctx) => render(host, ctx, mb) }),
+      },
+      isCurrent: () => true,
+      beginNavigation: () => store.stats().activeKey !== null,
+      endNavigation() {},
+      getSurfaceStore: () => store,
+      renderNode(node) {
+        const wrapper = doc.createElement("div");
+        wrapper.className = "preview-surface-host";
+        wrapper.append(node);
+        pane.replaceChildren(wrapper);
+      },
+      showLoadFailure() {
+        assert.fail("discussion failed to mount");
+      },
+    });
+  }
+  const counts = [];
+  const chargedKiB = [];
+  try {
+    for (let i = 1; i <= 5; i += 1) {
+      const kind = i % 2 ? "issue" : "pull";
+      locationState.pathname = `/${kind}/${i}`;
+      const mount = mounts[kind];
+      const handle = await mount(i, kind === "issue" ? kind : "pull-request", {
+        number: i,
+        tab: "",
+        open() {},
+      });
+      await handle.ready;
+      await settle();
+      const entry = store.acquire(`${kind}:${i}`);
+      assert.ok(entry.weight.rawPayloadBytes >= 2 * chars, `uncharged ${kind} response`);
+      assert.ok(store.stats().totalRawPayloadBytes <= budgets.maxRetainedRawBytes);
+      chargedKiB.push(Math.floor(entry.weight.rawPayloadBytes / 1024));
+      counts.push(store.stats().totalSurfaces);
+      if (i === 5) {
+        handle.refresh();
+        await settle();
+        assert.ok(entry.weight.rawPayloadBytes > budgets.maxSingleSurfaceRawBytes);
+      }
+    }
+    assert.deepEqual(counts, [1, 2, 2, 2, 2]);
+    store.suspendActive("leave");
+    assert.equal(store.acquire("issue:5"), null);
+    return { chargedKiB, counts, oversizedDisposed: store.stats().totalSurfaces === 0 };
+  } finally {
+    store.disposeAll();
+  }
+}
+
+function createDetailEnvironment(listMod) {
   const recordedPulls = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
   );
@@ -1925,6 +2021,20 @@ async function runPullPageDiagramAndThemeStep(pullPageMod, listMod) {
   global.IntersectionObserver = sandbox.IntersectionObserver;
   global.fetch = sandbox.fetch;
 
+  return {
+    sandbox,
+    mb,
+    doc,
+    envelope,
+    locationState,
+    diagramEvents,
+    diagramsBalanced: () => diagramDraws === diagramDisposes && diagramDraws === 2,
+  };
+}
+
+async function runPullPageDiagramAndThemeStep(pullPageMod, listMod) {
+  const { doc, mb, locationState, diagramEvents, diagramsBalanced } =
+    createDetailEnvironment(listMod);
   const host = doc.createElement("div");
   doc.body.append(host);
   const handle = pullPageMod.mountPullPage(
@@ -1987,7 +2097,7 @@ async function runPullPageDiagramAndThemeStep(pullPageMod, listMod) {
     eventsOnReturnToConv,
     eventsOnThemeResume,
     convSlotStateAfterFallbackResume,
-    diagramsBalancedAfterDispose: diagramDraws === diagramDisposes && diagramDraws === 2,
+    diagramsBalancedAfterDispose: diagramsBalanced(),
   };
 }
 
@@ -2284,6 +2394,11 @@ async function main() {
     await import(pathToFileURL(path.join(githubDir, "stack-page.js")).href),
   );
 
+  if (process.argv.includes("--discussion-budgets")) {
+    const result = await runDiscussionBudgetStep(issuePageMod, pullPageMod, listMod);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
   const steps = [
     await runToolbarStep(chromeMod),
     await runPullsPageStep(pullsPageMod, listMod),

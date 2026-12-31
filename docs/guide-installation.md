@@ -14,13 +14,19 @@ The CLI is published on [PyPI](https://pypi.org/project/metabrowser/). Run
 These guides follow `main`. For changes since the latest release, see the
 [changelog](../CHANGELOG.md) and its [unreleased entries](../changelog.d/).
 
-The macOS app is an alpha preview: signed, notarized disk images (`0.3.0` and later) are
-published as immutable releases on
-[GitHub Releases](https://github.com/jlevy/metabrowser/releases) under `macos-v*` tags,
-and you can also build the app from source on your Mac.
-On `main`, the app needs `metab` 0.19.0 or later.
-See the [app release notes](../apps/macos/README.md#release-notes) for the changes and
-[The macOS App](#the-macos-app) for how to install, verify, and select a runtime.
+The
+[0.2.0 alpha for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
+ships with an ad hoc signature and no Apple notarization.
+It requires a separate installation of `metab` 0.19.0 or later.
+[CLI 0.19.0](https://github.com/jlevy/metabrowser/releases/tag/v0.19.0) is the release
+tested with that image.
+The alpha uses **Settings > Setup** to choose a runtime.
+On `main`, this tab is **Settings > CLI Setup**.
+
+On `main`, the app needs `metab` 0.20.0 or later for automatic font downloads.
+Until that CLI reaches PyPI, select the runtime from the same source checkout.
+The first Developer ID signed and notarized image is planned for 0.3.0. See
+[The macOS App](#the-macos-app) for the download and verification steps.
 
 ## Requirements
 
@@ -77,9 +83,12 @@ To open a folder once without installing, let uv run the latest release in a tem
 tool environment:
 
 ```shell
+uvx metabrowser@latest --version
 uvx metabrowser@latest serve ./path/to/directory
 ```
 
+These examples use the subcommands introduced in 0.19.0. If a release cutoff selects an
+earlier build, use `uvx metabrowser@latest --help` to check its syntax.
 For a reproducible local, CI, or agent run, replace `<version>` with the release you
 reviewed:
 
@@ -120,20 +129,29 @@ Metabrowser installs KPress, its Markdown renderer, at the exact version that
 Do not install a second KPress beside it or override it with a workspace source.
 No Node.js, npm, or database is needed to run Metabrowser.
 
-Check the installation before adding GitHub access or the Mac app, and optionally warm
-the local font cache so curated font themes (`kpress`, `public`, `hanken`,
-`hyperlegible`, `noto`, and `plex`) render offline from disk:
+Check the installation before adding GitHub access or the Mac app.
 
 ```shell
 metab --version
 metab doctor
-metab font pull --all
 metab docs
+metab serve ./path/to/directory
 ```
 
-The macOS app also runs `metab font pull --all` quietly in the background once it adopts
-a compatible `metab` runtime.
-In a source checkout, `make fonts-pull` runs the same command.
+Press Control-C to stop the server.
+On builds with `metab font`, you can download the unmodified built-in fontsets for
+offline reading while you have a connection.
+
+```shell
+metab font pull --all --builtins-only
+```
+
+The source app runs that command automatically outside Low Data Mode.
+`METABROWSER_OFFLINE=1` disables background downloads and passes offline mode to its
+servers. To include edited definitions and custom sources you trust, run
+`metab font pull --all` explicitly.
+See
+[Font Themes and Local Font Cache](reference-cli.md#font-themes-and-local-font-cache).
 
 Doctor can report missing optional tools while local files still work.
 Read the affected capability and remedy in each row;
@@ -148,6 +166,44 @@ To run the code on `main` before it is released, use a source checkout:
 make install
 uv --config-file uv.toml run --frozen metab serve ./path/to/directory
 ```
+
+### Upgrade and Roll Back
+
+Before switching builds, record the executable selected in the app’s **Settings > CLI
+Setup** and run `metab --version` and `metab plugins list` in that environment.
+Keep the previous runtime available until you have checked the new one.
+If a plugin targets SDK 0.9, keep its environment on 0.19.0 until you can update the
+[plugin and host together](plugin-sdk-reference.md#the-sdk-version).
+
+Stop running servers, switch to the new CLI and check `metab doctor`. Try a repository
+you already cached, with its actual URL in place of the example.
+
+```shell
+METABROWSER_OFFLINE=1 metab serve https://github.com/owner/repo
+```
+
+Check the pull requests and issues you viewed before, then restart offline and check
+again.
+A new GitHub cache format copies a compatible catalog and recent payloads on first
+use. The original store stays in place for a rollback.
+Other details may need a connection.
+Keep the cache until you have verified both builds.
+See
+[Configuration and Environment Variables](reference-cli.md#configuration-and-environment-variables).
+
+To roll back, quit the app and stop any servers.
+Select your previous installation or restore it with the matching uv command below.
+Replace `<version>` with the CLI version you recorded before upgrading.
+For the 0.2.0 alpha’s tested pair, use 0.19.0.
+
+- For a plain install, run `uv tool install --reinstall 'metabrowser==<version>'`.
+- For an accelerated install, run
+  `uv tool install --reinstall --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'`.
+
+Restore the matching plugin versions, verify `metab --version` and `metab doctor`, and
+select that runtime in the matching app’s Settings with **Choose metab…**. If you have
+only the newer app, use `metab serve` in a browser until you can restore a compatible
+app. The app on `main` cannot launch a server with 0.19.0.
 
 ## Diagnose Your Setup
 
@@ -288,8 +344,10 @@ brew install jlevy/tap/fdu
 # or: uv tool install fdu
 ```
 
-Run `metab doctor` (or **Help > Check Setup…** in the Mac app) after installing to
-verify that `fdu` is found and `code-analysis` is active.
+Run `metab doctor` after installing to verify that `fdu` is found and `code-analysis` is
+active. In the Mac app, click **Refresh** in **Settings > CLI Setup** or **Plugins**,
+then use **Help > Check Setup…** to verify the result.
+Choose **File > Restart Server** in each open folder where you want Code Analysis.
 
 Cached repositories and pull requests need macOS or Linux and a filesystem that keeps
 Unix ownership and permissions; native Windows is not supported.
@@ -311,27 +369,51 @@ Without the extension, pull requests still open and show no stack labels.
 
 ## The macOS App
 
-### Install from a GitHub Release disk image
+### Verify a Download
 
-Download `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from a `macos-v*`
-release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-Verify the download’s checksum, immutable release asset digest, and GitHub build
-provenance attestation before opening it:
+Download the disk image and its `.sha256` file from the same `macos-v*` release.
+For the [current alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
+use `version=0.2.0`. For another release set `version` to the number on its tag.
+In the download folder, verify the checksum and the build’s GitHub attestation.
 
 ```shell
-shasum -a 256 -c Metabrowser-<version>-arm64.dmg.sha256
-gh release verify-asset macos-v<version> Metabrowser-<version>-arm64.dmg --repo jlevy/metabrowser
-gh attestation verify Metabrowser-<version>-arm64.dmg \
-  --repo jlevy/metabrowser \
+version=0.2.0
+image="Metabrowser-$version-arm64.dmg"
+shasum -a 256 -c "$image.sha256"
+gh attestation verify "$image" --repo jlevy/metabrowser \
   --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
-  --source-ref refs/tags/macos-v<version>
+  --source-ref "refs/tags/macos-v$version"
 ```
 
-Open the `.dmg`, drag **Metabrowser.app** into `/Applications`, and launch it.
-Disk images from `0.3.0` onward are Developer ID signed, notarized by Apple, and stapled
-for offline verification, so browser downloads open directly after macOS Gatekeeper’s
-standard first-open confirmation and preserve macOS folder privacy grants across
-upgrades.
+Stop if either check fails.
+
+### Install a Developer ID Signed and Notarized Release
+
+Use this path once the release notes confirm Apple notarization.
+For 0.2.0 follow [the alpha instructions](#install-the-unnotarized-020-alpha).
+For a notarized build, set `version` to its release number in the download check above,
+then verify the immutable release asset.
+
+```shell
+gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
+```
+
+If verification passes, open the disk image in Finder, drag **Metabrowser.app** to
+**Applications** and open it there.
+Confirm the normal first-launch prompt.
+If Gatekeeper blocks the app, stop and check the release notes and download.
+Keep quarantine intact.
+
+### Install the Unnotarized 0.2.0 Alpha
+
+After verifying the [alpha download](#verify-a-download), open the disk image and drag
+**Metabrowser.app** to **Applications**. macOS may block this ad hoc build because Apple
+has not notarized it.
+If you trust the verified alpha and choose to proceed, try opening it once, click
+**Done**, then go to **System Settings > Privacy & Security**. Under **Security**, click
+**Open Anyway** for Metabrowser and authenticate.
+You may need to grant folder access again after an upgrade.
+The [0.2.0 release notes](../apps/macos/release-notes/0.2.0.md) cover this alpha.
 
 ### Build the preview from source
 
@@ -408,8 +490,15 @@ The repository publishes a Metabrowser skill for coding agents:
 npx skills add jlevy/metabrowser --skill metabrowser
 ```
 
-That shorthand follows the installer’s own defaults, which suits interactive use.
-Automation should pin the installer version and a source tag, reviewed under the
+That shorthand follows the repository’s default branch.
+For a matching version, run the installer against `./skills/metabrowser` in a checkout
+of the CLI’s release tag.
+For example, from a checkout of `v0.19.0` run
+`npx skills add ./skills/metabrowser --skill metabrowser`. Refresh the skill separately
+after upgrading the CLI. If the agent still uses `--present` or `--doctor` with 0.19.0
+or later, check which skill copy it loaded.
+The current commands are `metab open` and `metab doctor`. Automation should pin the
+installer version and a source tag, reviewed under the
 [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) like any other dependency.
 
 The skill installs no Metabrowser: it runs a local `metab` when there is one and

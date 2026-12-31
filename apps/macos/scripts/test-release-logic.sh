@@ -1860,10 +1860,16 @@ fi
 
 # ── CI release build mode & unnotarized alpha check opt-in ────
 run env -u MACOS_RELEASE_SIGNING_MODE bash scripts/ci-release-build.sh
-if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'unsigned-alpha' or 'notarized'"; then
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
   pass "ci-release-build.sh refuses an unset signing mode rather than guessing"
 else
   fail "ci-release-build.sh with unset mode: status $status: $(cat "$work/out")"
+fi
+run env MACOS_RELEASE_SIGNING_MODE=unsigned-alpha bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
+  pass "the signing job refuses ad hoc packaging"
+else
+  fail "ci-release-build.sh accepted a rehearsal mode: status $status: $(cat "$work/out")"
 fi
 run env -u MACOS_SIGN_IDENTITY -u MACOS_CERT_P12_BASE64 -u MACOS_CERT_P12_PASSWORD -u APPLE_API_KEY_P8 -u APPLE_API_KEY_ID \
   MACOS_RELEASE_SIGNING_MODE=notarized bash scripts/ci-release-build.sh
@@ -1896,19 +1902,40 @@ write_checksum "build/$(basename "$dmg")"
 EOF
 chmod +x "$work/ci-notarized/scripts/ci-keychain.sh" "$work/ci-notarized/scripts/release.sh"
 mkdir -p "$work/ci-notarized-state"
-run env CI_KEYCHAIN_DIR="$work/ci-notarized-state" \
-  MACOS_RELEASE_SIGNING_MODE=notarized \
-  MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
-  MACOS_CERT_P12_BASE64="dGVzdA==" \
-  MACOS_CERT_P12_PASSWORD="secret" \
-  APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
-  APPLE_API_KEY_ID="KEYID12345" \
-  APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
-  bash "$work/ci-notarized/scripts/ci-release-build.sh"
+# Give the build and draft the same tagged checkout as the workflow. Only the
+# keychain and release tools are stand-ins. The draft verifies the actual job outputs.
+test_notarized_handoff() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+  local repo="$work/ci-notarized" outputs="$work/ci-notarized-state/outputs" commit
+  mkdir -p "$repo/release-notes"
+  printf 'Release fixture\n' >"$repo/release-notes/$version_now.md"
+  git -C "$repo" init -q --template= || die "could not initialize the tagged fixture"
+  git -C "$repo" add . || die "could not stage the tagged fixture"
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -qm "Fixture tagged release" || die "could not commit the tagged fixture"
+  git -C "$repo" -c tag.gpgsign=false tag "$release_tag" || die "could not tag the fixture"
+  commit="$(git -C "$repo" rev-parse HEAD)" || die "could not read the tagged commit"
+  export RELEASE_TAG="$release_tag" GITHUB_REF="refs/tags/$release_tag" GITHUB_SHA="$commit"
+  export MACOS_RELEASE_SIGNING_MODE=notarized
+  env CI_KEYCHAIN_DIR="$work/ci-notarized-state" GITHUB_OUTPUT="$outputs" \
+    MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
+    MACOS_CERT_P12_BASE64="dGVzdA==" \
+    MACOS_CERT_P12_PASSWORD="secret" \
+    APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
+    APPLE_API_KEY_ID="KEYID12345" \
+    APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
+    bash "$repo/scripts/ci-release-build.sh" || return 1
+  SIGNED_MODE="$(status_value signing_mode <"$outputs")" \
+    SIGNED_IMAGE_SHA256="$(status_value image_sha256 <"$outputs")" \
+    SIGNED_SUMS_SHA256="$(status_value sums_sha256 <"$outputs")" \
+    bash "$repo/scripts/ci-release-draft.sh" verify
+}
+run test_notarized_handoff
 if ((status == 0)) &&
   grep -qF "ephemeral=1 online=1 keychain=$work/ci-notarized-state/release.keychain-db api_key=$work/ci-notarized-state/AuthKey.p8" "$work/ci-notarized-state/release-env" &&
   grep -qF "ci-keychain cleanup" "$work/ci-notarized-state/calls"; then
-  pass "ci-release-build.sh in notarized mode passes SIGN_KEYCHAIN_EPHEMERAL=1 and ONLINE=1 to release.sh and cleans up"
+  pass "the tagged build uses an ephemeral keychain and online preflight, cleans up, and supplies both digests to draft verification"
 else
   fail "ci-release-build.sh notarized wiring: status $status: $(cat "$work/out") env=[$(cat "$work/ci-notarized-state/release-env" 2>/dev/null || true)]"
 fi

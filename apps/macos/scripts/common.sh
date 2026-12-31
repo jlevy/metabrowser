@@ -27,6 +27,20 @@ quietly() {
   output="$("$@" 2>&1)" || die "$1 failed: $output"
 }
 
+# The tag workflows fetch all tags while checking out the immutable push SHA.
+# Recheck at signing and drafting, even when an earlier job already checked the tag.
+require_release_checkout() {
+  local tag="$1" checkout target
+  [[ "${MACOS_RELEASE_SIGNING_MODE:-}" == notarized ]] ||
+    die "MACOS_RELEASE_SIGNING_MODE must be 'notarized' for a tagged release"
+  [[ "$tag" == "macos-v$(read_version)" && "${GITHUB_REF:-}" == "refs/tags/$tag" ]] ||
+    die "release tag does not match the push event and apps/macos/VERSION"
+  checkout="$(git rev-parse --verify HEAD)" || die "cannot resolve checked-out commit"
+  [[ "$checkout" == "${GITHUB_SHA:-}" ]] || die "release checkout differs from the push commit"
+  target="$(git rev-parse --verify "refs/tags/$tag^{commit}")" || die "missing tag $tag"
+  [[ "$target" == "$checkout" ]] || die "$tag resolves to $target, expected $checkout"
+}
+
 # The variant decides the bundle's identity. Two copies with one bundle identifier share
 # user defaults, privacy (TCC) grants, and LaunchServices registration, and a URL scheme
 # claimed twice has no defined target, so a development build never takes the release

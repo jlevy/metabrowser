@@ -74,6 +74,9 @@ final class SettingsWindowController: NSWindowController {
         folders: SettingsFolders, app: AppIdentity = appIdentity
     ) {
         tabs.tabStyle = .toolbar
+        let openSetup: () -> Void = { [weak tabs] in
+            tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
+        }
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
@@ -83,19 +86,15 @@ final class SettingsWindowController: NSWindowController {
                     Self.pane(GeneralSettingsView())
                 case .folders:
                     Self.pane(FoldersSettingsView(
-                        runtime: runtime, plugins: plugins, folders: folders, openSetup: { [weak tabs] in
-                            tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
-                        }))
+                        runtime: runtime, plugins: plugins, folders: folders, openSetup: openSetup))
                 case .plugins:
                     Self.pane(PluginsView(
-                        runtime: runtime, model: plugins, openBuiltinPlugins: folders.openBuiltinPlugins,
-                        openSetup: { [weak tabs] in
-                            tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
-                        }))
+                        runtime: runtime, model: plugins, refresh: runtimeActions.refresh,
+                        openBuiltinPlugins: folders.openBuiltinPlugins, openSetup: openSetup))
                 case .checkSetup:
-                    Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
-                        tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
-                    }))
+                    Self.pane(CheckSetupView(
+                        model: checkSetup, runtime: runtime, actions: checkSetupActions,
+                        openSetup: openSetup))
                 }
             // The window's title names the pane shown, as in the system's settings windows.
             pane.title = tab.label

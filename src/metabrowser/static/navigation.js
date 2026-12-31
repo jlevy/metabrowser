@@ -1195,20 +1195,18 @@
         return phase === "unreachable" ? selection : null;
       },
       /**
-       * Settle a startup no owner claimed — a `/commit/` route in a folder
-       * that is not a repository, or navigation that failed to start. Nothing
-       * is selected or loading then, so the pane shows the prompt.
-       *
+       * Only an unclaimed startup may show a route failure or idle prompt.
+       * @param {string} [message]
        * @returns {PreviewPlaceholder}
        */
-      settleUnclaimed() {
+      settleUnclaimed(message = PREVIEW_IDLE_MESSAGE) {
         if (phase !== "starting") {
           return NO_PLACEHOLDER;
         }
         generation += 1;
         owner = "none";
         phase = "idle";
-        return Object.freeze({ message: PREVIEW_IDLE_MESSAGE, paint: "idle" });
+        return Object.freeze({ message, paint: "idle" });
       },
       snapshot() {
         return Object.freeze({

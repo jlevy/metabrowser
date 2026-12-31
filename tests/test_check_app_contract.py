@@ -730,6 +730,52 @@ def _stand_in(tmp_path: Path, body: str) -> str:
     return str(path)
 
 
+_COMMANDS = (
+    'for word in "$@"; do if [ "$word" = --help ]; then'
+    ' case "$1" in recent|logs|plugins|config|cache|font) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
+    ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi; done; '
+)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
+def test_app_contract_probes_the_requested_wheel_before_marking_it_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract = app_contract.load()
+    path = tmp_path / check_app_contract.APP / check_app_contract.REQUIREMENT_FILE
+    path.parent.mkdir(parents=True)
+    requirement = "public static let minimumRelease = [0, 20, 0]\npublic static let isReleased = "
+    path.write_text(requirement + "false\n")
+    development = _stand_in(tmp_path, _COMMANDS + 'echo "metab 0.20.0.dev2+abcdef0"')
+    wheel = tmp_path / "wheel"
+    wheel.mkdir()
+    requested: list[str] = []
+
+    def install(_root: Path, _directory: Path, version: str) -> str:
+        requested.append(version)
+        return str(wheel / "metab")
+
+    monkeypatch.setattr(check_app_contract, "_published_metab", install)
+    assert (
+        check_app_contract.qualify(contract, tmp_path, development, require_published=False) == []
+    )
+    assert requested == []
+    # A matching version number alone does not prove the app's font command works.
+    _stand_in(wheel, 'if [ "$1" = font ]; then exit 2; fi; ' + _COMMANDS + 'echo "metab 0.20.0"')
+    failed = check_app_contract.qualify(contract, tmp_path, development, require_published=True)
+    assert requested == ["0.20.0"] and any("font pull" in reason for reason in failed)
+    path.write_text(requirement + "true\n")
+    _stand_in(wheel, _COMMANDS + 'echo "metab 0.20.1"')
+    failed = check_app_contract.qualify(contract, tmp_path, development, require_published=False)
+    assert requested == ["0.20.0", "0.20.0"] and any("0.20.1" in reason for reason in failed)
+    _stand_in(wheel, _COMMANDS + 'echo "metab 0.20.0"')
+    assert check_app_contract.qualify(contract, tmp_path, development, require_published=True) == []
+    _stand_in(tmp_path, _COMMANDS + 'echo "metab 0.19.0"')
+    assert check_app_contract.qualify(contract, tmp_path, development, require_published=False)
+    with pytest.raises(ContractError, match="isReleased"):
+        check_app_contract.runtime_floor(requirement + "maybe")
+
+
 @pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
 def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> None:
     contract = app_contract.load()
@@ -738,12 +784,7 @@ def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> No
     assert {surface.id for surface, _ in commands} >= {"serve", "recent-list", "doctor"}
     assert not any(surface.id in ("acquire", "serve-path") for surface, _ in commands)
 
-    current = _stand_in(
-        tmp_path,
-        'for word in "$@"; do if [ "$word" = --help ]; then'
-        ' case "$1" in recent|logs|plugins|config|cache|font) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
-        ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi; done; echo "metab 0.13.0"',
-    )
+    current = _stand_in(tmp_path, _COMMANDS + 'echo "metab 0.13.0"')
     assert check_app_contract.accepts(contract, current) == []
     older = _stand_in(
         tmp_path,

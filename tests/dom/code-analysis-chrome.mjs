@@ -61,6 +61,7 @@ const OVERVIEW_TAB = `document.querySelector('${ACTIVE} > .tab-bar > .tab-btn[da
 const SUMMARY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-summary-totals')`;
 const IGNORED = `document.querySelector('${ACTIVE} [data-active-view="true"] input[data-chip-check="ca-include-ignored"]')`;
 const DIAGNOSTICS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-diagnostics .section-disclosure-trigger')`;
+const RETRY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-retry-btn')`;
 
 const inspectLayout = `(() => {
   const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
@@ -163,6 +164,7 @@ try {
         type,
         key,
         code,
+        ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}),
         windowsVirtualKeyCode: virtualKey,
         nativeVirtualKeyCode: virtualKey,
       });
@@ -208,6 +210,19 @@ try {
     mobile: false,
   });
   const narrow = await chrome.evaluate(inspectLayout);
+  // A failed keyboard retry should be immediately repeatable. Once it succeeds,
+  // focus should remain in the report, even though the Retry button is gone.
+  await chrome.send("Network.setBlockedURLs", { urls: ["*code-analysis/report*"] });
+  await chrome.evaluate(`${IGNORED}.click()`);
+  await chrome.waitFor(`${RETRY} !== null`, 10000);
+  await chrome.evaluate(`${RETRY}.focus(); window.firstRetry = ${RETRY}`);
+  await key("Enter", "Enter", 13);
+  await chrome.waitFor(`${RETRY} !== null && ${RETRY} !== window.firstRetry`, 10000);
+  const retryFocused = await chrome.evaluate(`document.activeElement === ${RETRY}`);
+  await chrome.send("Network.setBlockedURLs", { urls: [] });
+  await key("Enter", "Enter", 13);
+  await chrome.waitFor(`${SUMMARY} !== null`, 30000);
+  const recoveredFocus = await chrome.evaluate(`document.activeElement === ${DIAGNOSTICS}`);
   const resources = await chrome.evaluate(
     `performance.getEntriesByType('resource').map((entry) => new URL(entry.name).pathname)`,
   );
@@ -232,7 +247,9 @@ try {
       requestsAfterRevisit,
       narrow,
       forbiddenLoaded,
-      requests,
+      requests: requests.slice(0, requestsAfterRevisit),
+      retryFocused,
+      recoveredFocus,
     })}\n`,
   );
 } finally {

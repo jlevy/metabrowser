@@ -136,7 +136,12 @@ private final class LogWriter: Sendable {
         let writer = LogWriter(child, every: .milliseconds(50))
         defer { writer.stop() }
         let started = Task { await subject.start() }
+        // Measure the quiet periods from a running child. The main actor can leave the
+        // start task queued while the test's clock is already running.
+        try #require(await eventually { subject.pid == child.pid })
+        let written = child.outputProgress
         try await Task.sleep(for: .milliseconds(2500))  // more than twice the quiet period
+        #expect(child.outputProgress > written)
         #expect(subject.state == .starting)
         #expect(child.signals.isEmpty)
         child.say(servingLine)

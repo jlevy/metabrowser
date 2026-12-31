@@ -78,6 +78,8 @@ def test_code_summary_lazy_loading_keyboard_themes_layout_and_retention_in_chrom
     assert "145" in measured["afterSpace"]["summary"]
     assert measured["afterTab"]["diagnosticsFocused"] is True
     assert measured["diagnosticsOpened"] is True
+    assert measured["retryFocused"] is True
+    assert measured["recoveredFocus"] is True
     assert measured["retained"]["checked"] is True
     assert measured["retained"]["summary"] == measured["afterSpace"]["summary"]
     assert measured["retained"]["diagnosticsExpanded"] == "true"

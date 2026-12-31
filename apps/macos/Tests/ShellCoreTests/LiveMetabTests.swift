@@ -48,7 +48,7 @@ struct LiveMetabTests {
         defer { try? FileManager.default.removeItem(at: configuration) }
         let log = root.appending(path: "server.log")
         let launch = CLIServeLaunch()
-        let tools = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile)
+        let tools = RuntimeDiscovery.resolveTools(in: .live(saved: nil))
         let subject = ServerSupervisor(
             spec: LaunchSpec(
                 executable: path, arguments: launch.arguments(serving: root),
@@ -314,7 +314,7 @@ struct LiveMetabTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: "live", source: .chosen, fingerprint: nil),
-            tools: RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile))
+            tools: RuntimeDiscovery.resolveTools(in: .live(saved: nil)))
         let absent = URL(string: "https://github.com/metabrowser-live-test/no-such-repository")!
         let answer = await RepositoryCache.lookUp(
             absent, folder: folder.path(percentEncoded: false), with: setup, inherited: ProcessInfo.processInfo.environment)
@@ -327,7 +327,7 @@ struct LiveMetabTests {
         let path = try #require(liveMetab)
         let configuration = try temporaryDirectory("configuration")
         defer { try? FileManager.default.removeItem(at: configuration) }
-        let tools = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile)
+        let tools = RuntimeDiscovery.resolveTools(in: .live(saved: nil))
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: "live", source: .chosen, fingerprint: nil), tools: tools)
         var spec = DoctorRun.spec(
@@ -460,7 +460,7 @@ struct LiveMetabTests {
         let path = try #require(liveMetab)
         return RuntimeSetup(
             runtime: Runtime(executable: path, version: "live", source: .chosen, fingerprint: nil),
-            tools: RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile))
+            tools: RuntimeDiscovery.resolveTools(in: .live(saved: nil)))
     }
 }
 
@@ -506,7 +506,7 @@ struct SourceHistoryWebKitTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let root = directory.appending(path: "checkout", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        let tools = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile)
+        let tools = RuntimeDiscovery.resolveTools(in: .live(saved: nil))
         let git = try #require(tools.git)
         var environment = liveEnvironment(configuration: directory, toolDirectories: tools.directories)
         environment["XDG_CACHE_HOME"] = directory.appending(path: "cache").path(percentEncoded: false)

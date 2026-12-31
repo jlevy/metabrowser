@@ -365,6 +365,9 @@ async function main() {
   assert.match(included.summary, /145/);
   assert.equal(globalThis.document.activeElement, ignored, "report redraw retains scope focus");
 
+  const currentDiagnostics = () =>
+    one(one(h.container, "ca-diagnostics"), "section-disclosure-trigger");
+  currentDiagnostics().focus();
   h.handle.suspend();
   const beforeSuspend = h.requests.length;
   h.inventory();
@@ -378,11 +381,11 @@ async function main() {
   assert.equal(h.ignored(), ignored);
   assert.equal(ignored.checked, true);
   assert.equal(
-    one(one(h.container, "ca-diagnostics"), "section-disclosure-trigger").getAttribute(
-      "aria-expanded",
-    ),
-    "true",
+    globalThis.document.activeElement,
+    currentDiagnostics(),
+    "inventory refresh retains Diagnostics focus",
   );
+  assert.equal(currentDiagnostics().getAttribute("aria-expanded"), "true");
 
   const fail = () => {
     const error = new Error("request failed");
@@ -401,9 +404,23 @@ async function main() {
   const error = one(h.container, "ca-status-region").textContent;
   assert.match(error, /fdu report unavailable/);
   assert.match(one(h.container, "ca-remedy").textContent, /brew install fdu/);
+  const retry = one(h.container, "ca-retry-btn");
+  retry.focus();
+  dispatch(retry, "click");
+  await flush();
+  assert.equal(
+    globalThis.document.activeElement,
+    one(h.container, "ca-retry-btn"),
+    "failed retry retains focus",
+  );
   h.respond((params) => recording[`report_${params.ignored}`]);
   dispatch(one(h.container, "ca-retry-btn"), "click");
   await flush();
+  assert.equal(
+    globalThis.document.activeElement,
+    currentDiagnostics(),
+    "Retry hands focus to Diagnostics",
+  );
   assert.deepEqual(snapshot(h.container), excluded);
   assert.equal(h.requests.at(-1).params.fresh, "1");
 
@@ -426,6 +443,17 @@ async function main() {
   assert.doesNotMatch(h.container.textContent, /stale remedy/);
   h.status(() => recording.status);
 
+  const inProgress = Promise.withResolvers();
+  h.respond(() => inProgress.promise);
+  const reloading = h.handle.refresh({ path: "" });
+  ignored.focus();
+  inProgress.resolve(recording.report_exclude);
+  await reloading;
+  assert.equal(
+    globalThis.document.activeElement,
+    ignored,
+    "a completed request cannot steal focus",
+  );
   const delayed = Promise.withResolvers();
   h.respond(() => delayed.promise);
   toggle(ignored, true);

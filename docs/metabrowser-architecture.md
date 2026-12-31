@@ -14,8 +14,8 @@ to this structure.
 
 ## From a Target to a Page
 
-1. A reader or agent gives `metab TARGET --present` a folder, file, or GitHub URL. With
-   the default automatic preference, a compatible installed Mac app opens the target.
+1. A reader or agent gives `metab open TARGET` a folder, file, or GitHub URL. With the
+   default automatic preference, a compatible installed Mac app opens the target.
    When no app can take it, `metab` starts a server and opens the page in a browser if
    browser delivery is enabled.
    The app supervises the servers it launches.
@@ -30,7 +30,7 @@ to this structure.
 3. Opening a file returns its kind and available views.
    A plugin supplies the renderer and can register a route for data the view needs.
    For example, a SQLite view asks the shared table routes for a page of records.
-   The same routes are available through `metab --api`.
+   The same routes are available through `metab api`.
    [Views, Models, and Routes](project/architecture/arch-views-models-routes.md) maps
    the visible pages to their data.
 
@@ -38,7 +38,7 @@ to this structure.
 
 ```text
 metab CLI (cli/)                          native macOS shell (apps/macos/)
-  │ serves, or answers --api in process     │ supervises servers for open roots
+  │ serves, or answers api in process       │ supervises servers for open roots
   ▼                                         ▼
 server and routes (server.py)  ◄──  kinds and plugin system (plugin_loader/)
   ├─ source session (source.py): a folder’s working tree, or a pinned revision
@@ -55,7 +55,7 @@ Module paths are under `src/metabrowser/` unless they start with `apps/`.
 
 | Layer | Modules | Job | Document |
 | --- | --- | --- | --- |
-| CLI | `cli/` | Parse the one flat command, start the server and open the page, run `--api`, `--show`, `--walk`, and `--diff` in process, and tunnel to a remote host | [CLI](project/architecture/arch-cli.md) |
+| CLI | `cli/` | Parse subcommands, start the server and open the page, run `api`, `show`, `walk` and `diff` in process, and tunnel to a remote host | [CLI](project/architecture/arch-cli.md) |
 | Server and routes | `server.py`, `view_routes.py`, `paths_safe.py`, `gz_io.py`, `http_caching.py`, `asset_stamps.py`, `inert_html.py`, `kpress_adapter.py` | Resolve every path beneath the served root, answer envelopes, raw bytes, and assets, and apply the content-trust model | [Server and Content](project/architecture/arch-server-and-content.md), [the map](project/architecture/arch-views-models-routes.md) |
 | Inventory provider and engine | `inventory_engine/` (`contract.py`, `coordinator.py`, `factory.py`, engines under `providers/`), `inventory_rollup.py`, `file_type_registry.py`; the Python engine’s `walker.py` and `watch_backends.py`; `walk.py` for `--walk` | Hold a bounded index of the served tree and answer bounded, versioned queries over it | [Inventory Provider](project/architecture/arch-inventory-provider.md), [Python Engine](project/architecture/arch-inventory-engine-python.md) |
 | Live delivery | `events.py`, `events_route.py`, `sse.py`, `active_tracker.py`, `activity.py`; `static/catalog-feed.js` | Carry the provider’s change feed to the browser’s stores, and recover a client that falls behind | [Live Delivery](project/architecture/arch-live-delivery.md) |

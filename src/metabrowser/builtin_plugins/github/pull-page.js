@@ -59,6 +59,7 @@ import {
   RENDERED_PARTS,
   renderSuggestionPreview,
   renderTimelineEventRow,
+  reportResponseBytes,
   scrollToCommentFragment,
   sharedRenderedTextCache,
   wrapResolvedThread,
@@ -2590,6 +2591,7 @@ export function renderedTextsHeld() {
  *   ownsConversation?(): boolean,
  *   scheduleComparison?(callback: () => void): () => void,
  *   render(model: PullModel, identity: import("./pull-stacks.js").StackIdentity | null, envelope?: PullEnvelope | null): void,
+ *   onRawPayloadBytes?: (bytes: number) => void,
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
@@ -3276,6 +3278,7 @@ export function createPullController(deps, options) {
     shownRequest = request;
     const previousTiming = JSON.stringify(refreshDetail());
     envelope = next;
+    reportResponseBytes(deps.onRawPayloadBytes, next);
     if (JSON.stringify(refreshDetail()) !== previousTiming) {
       deps.refreshDetailChanged?.();
     }
@@ -12087,6 +12090,7 @@ export function mountPullPage(container, ctx, mb) {
   const controller = createPullController(
     {
       errors: mb.errors,
+      onRawPayloadBytes: ctx.onRawPayloadBytes,
       savedData: mb.savedGitHubData,
       async request(method, route, options) {
         /** @type {Record<string, string>} */

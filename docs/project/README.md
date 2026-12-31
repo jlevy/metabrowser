@@ -217,12 +217,14 @@ Implementation, review, and measurement work currently tracked.
   preference, the GitHub status check (`mb-si2g`, #581), and cached mirror session
   restore (#1244) shipped; app-side status checks, live-server registry reuse, and named
   UI commands remain under `mb-jl8o`
-- [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
-  Phase 1 signing/verification tooling, CI release and rehearsal workflows, unsigned
-  alphas `macos-v0.1.0` (`mb-hijo`) and `macos-v0.2.0`, GitHub O5 protections and O4
-  `macos-release` environment rules (`mb-o68b`), and pre-notarization script hardening
-  (`mb-hsg4`) shipped; owner O1–O4 Apple credentials (`mb-6hsz`, `mb-22t3`) and
-  notarized `macos-v0.3.0` (`mb-r3gg`) remain open under epic `mb-i2tn`
+- [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md): The
+  ad hoc signed 0.2.0 alpha shipped with a CLI 0.19.0 minimum.
+  The tag workflow requires Developer ID signing and notarization.
+  GitHub protections (`mb-o68b`), CI signing credentials (`mb-22t3`) and signing script
+  hardening (`mb-hsg4`) are recorded as complete.
+  The owner’s local signing rehearsal (`mb-6hsz`) remains open under `mb-i2tn`. The
+  planned 0.3.0 release (`mb-r3gg`) still needs CLI publication, owner approval, signing
+  and verification of the download.
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   in progress under epic `mb-g5d8`; Phase 1 (`mb-ihv9`) is merged on `main`
   (`CATALOG_SCHEMA = 9` after Repository Pulse and GitHub Issues), with Phases 2–4
@@ -239,10 +241,11 @@ Implementation, review, and measurement work currently tracked.
 - [Instant transitions and stable layout](specs/active/plan-2026-11-11-ui-apparent-performance.md):
   retained surfaces, fixed boxes at first paint, and prediction behind admission
   control, each a measured performance-loop round
-- [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): unsigned alpha
-  `macos-v0.1.0`, folder switching, Setup and Doctor, navigation history, and cached
-  mirror restore shipped; signed notarized distribution, warm folder retention, host
-  mode and the agent front door, and app-managed runtime work remain under `mb-1apq`
+- [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): ad hoc signed
+  alpha `macos-v0.2.0`, folder switching, Setup and Doctor, navigation history, and
+  cached mirror restore shipped; signed notarized distribution, warm folder retention,
+  host mode and the agent front door, and app-managed runtime work remain under
+  `mb-1apq`
 - [Paying down the flat-tree delivery cost](specs/active/plan-2026-09-15-flat-tree-delivery-cost.md):
   per-page catalog hashing is shipped; larger batches and attached-walk costs remain
 - [Functional UI and CLI parity](specs/active/plan-2026-09-10-functional-ui-cli-parity.md):
@@ -365,8 +368,8 @@ Delivered work. A plan can name separate follow-up beads.
   headless Chrome per shard, fast `main` pushes, a Nightly deep matrix including
   `make test-macos` on `macos-26`, and isolated, cache-free, rehearsable Python (`v*`)
   and macOS release pipelines.
-  Owner-only branch protection (`mb-m4ct`), Apple signing setup (`O4`), and residual CI
-  maintenance follow-ups remain under `mb-3mqe`.
+  Owner-only branch protection (`mb-m4ct`) and residual CI maintenance follow-ups remain
+  under `mb-3mqe`.
 
 - [Status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
   Phases 1–3 merged to `main` in formal stacks #1159 (`8b29a1270`), #1176 (`07ba16f6a`),
@@ -398,8 +401,9 @@ Delivered work. A plan can name separate follow-up beads.
   Phase 1 (`mb-ihv9`), Phase 0 SQLite WAL (#1126, #1127, #1129), Phase 1 (#1134–#1136,
   #1138), Phase 2 (#1139–#1141), Phase 3 (#1144–#1146), Phase 3.5 (#1160–#1164, #1143),
   Phase 3.6 (#1185–#1186), Phase 3.7 (#1188, #1189, #1191), and Phases 4–5 Issues
-  (#1200–#1204 and #1212–#1216). Pre-release `CATALOG_SCHEMA` consolidation remains
-  tracked separately in `mb-s7nt` (and `mb-6f7f`).
+  (#1200–#1204 and #1212–#1216). CLI 0.19.0 shipped schema 9.
+  [Cache format isolation](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md#released-versions)
+  covers migration from earlier releases.
 
 - [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
   shared SDK primitives, structural vocabulary guardrails, and automatic in-place

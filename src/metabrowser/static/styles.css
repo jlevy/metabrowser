@@ -3497,7 +3497,8 @@ html.theme-anim .menu {
   font-size: var(--nav-font-size);
   width: var(--tree-pane-width);
   min-width: 180px;
-  max-width: none;
+  /* Leave the chevron in reach when a wide split is revealed in a smaller window. */
+  max-width: calc(100% - var(--content-padding-x) - var(--view-header-up-size));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

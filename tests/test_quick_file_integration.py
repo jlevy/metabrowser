@@ -295,8 +295,9 @@ def test_navigation_returns_explicit_palette_outcomes_and_revalidates_hits() -> 
     # The palette's view wins; otherwise an anchored address asks for the Source view.
     assert "await selectFile(path, context.viewId || preferredView || " in apply_navigation
     # The file already shown takes the view a caller names too: the event log's Show in
-    # timeline goes from its Errors view to its Timeline without leaving the file.
-    assert "showPreviewTab(path, context.viewId || shownView)" in apply_navigation
+    # timeline goes from its Errors view to its Timeline without leaving the file. The
+    # target lets the compositor resolve an address when no explicit view won.
+    assert "showPreviewTab(path, context.viewId || shownView, target)" in apply_navigation
 
     init_block = _function_source(js, "initQuickFileFinder")
     assert "fileNeedsRevalidate.add(path)" in init_block
@@ -350,9 +351,7 @@ def test_plugin_navigation_can_prefer_a_destination_view() -> None:
     render_start = js.index("function renderFile(data, preferredViewId, claim, options = {})")
     render = js[render_start : render_start + 5000]
     assert 'const path = data.path || "";' in render
-    # The caller's view, unless one was asked for by name while the file loaded.
-    assert "preferredViewId: takeAwaitedPreviewView(path) ?? preferredViewId" in render
-    assert "options.views.find((view) => view.id === options.preferredViewId)" in composition
+    # file-surface-retention-session.js exercises view selection during asset and file loads.
     assert "options.views.find((view) => view.default)" in composition
 
     assert 'export const TREEMAP_VIEW_ID = "treemap";' in treemap_map

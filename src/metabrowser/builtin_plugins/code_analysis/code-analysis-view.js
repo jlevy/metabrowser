@@ -120,7 +120,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   const diagBodyId = `ca-diagnostics-body-${++diagnosticsIdSeq}`;
   const root = el(doc, "div", { class: "ca-root" });
   const controls = el(doc, "div", { class: "ca-controls" });
-  const statusRegion = el(doc, "div", { class: "ca-status-region", "aria-live": "polite" });
+  const statusRegion = el(doc, "div", {
+    class: "ca-status-region",
+    "aria-live": "polite",
+    tabindex: "-1",
+  });
   const content = el(doc, "div", { class: "ca-report" });
   container.textContent = "";
   root.append(controls, statusRegion, content);
@@ -336,6 +340,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     });
     diagnosticSection.append(el(doc, "h2", { class: "section-heading" }, trigger), body);
     content.append(diagnosticSection);
+    if (!suspended && doc.activeElement === statusRegion) {
+      trigger.focus({ preventScroll: true });
+    }
   }
 
   function renderStatus() {
@@ -354,6 +361,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           retry,
         ),
       );
+      if (!suspended && doc.activeElement === statusRegion) {
+        retry.focus({ preventScroll: true });
+      }
       return copy;
     } else if (!report) {
       statusRegion.append(mb.createLoadingProgress("missing", "Loading code analysis", doc));
@@ -361,6 +371,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   }
 
   function retireReport() {
+    // Keep focus inside Code while Diagnostics or Retry is absent. Hand it back
+    // only if the user has not moved elsewhere during the request.
+    const hadFocus =
+      content.contains(doc.activeElement) || statusRegion.contains(doc.activeElement);
     activeAbort?.abort();
     activeAbort = null;
     requestSeq += 1;
@@ -368,6 +382,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     loadError = null;
     renderReport();
     renderStatus();
+    if (hadFocus && !suspended) {
+      statusRegion.focus({ preventScroll: true });
+    }
   }
 
   /** @param {{ fresh: boolean }} requestOptions */

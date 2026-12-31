@@ -11,11 +11,18 @@ import yaml
 from starlette.testclient import TestClient
 
 from metabrowser import server
-from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset, load_builtin_fontset_text
+from metabrowser.fonts import (
+    WOFF2_MAGIC,
+    FontsetEntry,
+    FontsetRegistry,
+    load_builtin_fontset,
+    load_builtin_fontset_text,
+)
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     blob_path,
     installed_fontset_path,
+    remove_fontset,
     write_font_cache_file,
 )
 from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
@@ -150,6 +157,86 @@ def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(
     assert client.get("/api/fonts/fontsets/nonexistent.css").status_code == 404
 
 
+@pytest.mark.parametrize("damage", ["truncate", "replace", "manifest-length"])
+def test_blob_integrity_is_checked_before_and_after_immutable_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    raw = WOFF2_MAGIC + b"payload"
+    digest = _seed_fontset(root, "noto", raw)
+    url = f"/api/fonts/blobs/{digest}.woff2"
+    client = TestClient(server.app)
+    assert client.get(url).content == raw
+
+    blob = blob_path(root, digest)
+    if damage == "manifest-length":
+        path = root / "fonts/manifests/noto.yml"
+        manifest = path.read_bytes()
+        path.write_bytes(manifest.replace(f"size_bytes: {len(raw)}".encode(), b"size_bytes: 1"))
+    else:
+        blob.write_bytes(raw[:5] if damage == "truncate" else raw[:-1] + b"!")
+    damaged = client.get(url)
+    assert damaged.status_code == 404
+    assert "no-store" in damaged.headers["cache-control"]
+    assert digest not in client.get("/api/fonts/fontsets/noto.css").text
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    miss = client.post("/api/fonts/fontsets/noto/pull", json={})
+    assert miss.status_code == 503
+    assert miss.json()["fontset"]["status"] == "not_cached"
+    _seed_fontset(root, "noto", raw)
+    assert client.get(url).content == raw
+
+
+def test_offline_pull_refuses_a_cache_miss_after_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    digest = _seed_fontset(root, "noto", WOFF2_MAGIC + b"hit")
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    get = FontsetRegistry.get
+
+    def evict(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        if entry and entry.status == "cached":
+            blob_path(root, digest).unlink()
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted font download after offline cache eviction")
+
+    monkeypatch.setattr(FontsetRegistry, "get", evict)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    response = TestClient(server.app).post("/api/fonts/fontsets/noto/pull", json={})
+    assert response.status_code == 503
+    assert response.json()["code"] == "offline"
+    assert response.json()["fontset"]["status"] == "not_cached"
+
+
+def test_pull_route_rejects_an_override_removed_after_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    edited = load_builtin_fontset_text("public").replace("sans_medium: 550", "sans_medium: 605")
+    write_font_cache_file(root, "fonts/installed/public.fontset.yml", edited.encode())
+    get = FontsetRegistry.get
+
+    def remove_after_selection(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        assert entry and entry.edited
+        assert remove_fontset(fontset_id, cache_root=root).removed_installed
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted to fetch a removed override")
+
+    monkeypatch.setattr(FontsetRegistry, "get", remove_after_selection)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    response = TestClient(server.app).post("/api/fonts/fontsets/public/pull", json={})
+    assert response.status_code == 503
+    assert "removed" in response.json()["detail"]
+    assert not installed_fontset_path(root, "public").exists()
+
+
 def test_pull_route_handles_system_invalid_and_unknown_fontsets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -188,6 +275,155 @@ def test_pull_route_handles_system_invalid_and_unknown_fontsets(
     offline_resp = client.post("/api/fonts/fontsets/kpress/pull", json={})
     assert offline_resp.status_code == 503
     assert offline_resp.json()["code"] == "offline"
+
+
+@pytest.mark.parametrize("state", ["missing", "relative", "file", "link"])
+def test_shell_falls_back_without_writing_to_unusable_font_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    import asyncio
+
+    from tests.test_browser_recent_ui import shell_request
+
+    root = tmp_path / "unavailable"
+    if state == "relative":
+        monkeypatch.chdir(tmp_path)
+    if state == "file":
+        root.write_bytes(b"keep")
+    elif state == "link":
+        target = tmp_path / "target"
+        target.mkdir(mode=0o700)
+        root.symlink_to(target)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", root.name if state == "relative" else str(root))
+    response = asyncio.run(server.index(shell_request()))
+    assert response.status_code == 200
+    assert 'id="app-fontset-css"' in bytes(response.body).decode()
+    client = TestClient(server.app)
+    assert client.get("/api/fonts/fontsets/public.css").status_code == 200
+    assert client.post("/api/fonts/fontsets/system/pull", json={}).status_code == 200
+    if state != "missing":
+        assert "font" in caplog.text.lower() and "storage" in caplog.text.lower()
+    if state == "file":
+        assert root.read_bytes() == b"keep"
+    elif state == "link":
+        assert list(root.iterdir()) == []
+    else:
+        assert not root.exists()
+
+
+def test_font_reads_run_outside_the_request_loop_and_recover_from_a_listing_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import asyncio
+    import os
+
+    from metabrowser.fonts import cache
+    from metabrowser.home import PrivateDirectory
+    from tests.test_browser_recent_ui import shell_request
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    digest = _seed_fontset(root, "public", WOFF2_MAGIC + b"payload")
+    raw = load_builtin_fontset_text("system").replace("id: system", "id: studio").encode()
+    installed = write_font_cache_file(root, "fonts/installed/studio.fontset.yml", raw)
+    original = PrivateDirectory.list_regular_stats
+
+    def scan(directory: PrivateDirectory, *, max_entries: int) -> dict[str, os.stat_result]:
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return original(directory, max_entries=max_entries)
+
+    monkeypatch.setattr(PrivateDirectory, "list_regular_stats", scan)
+    client = TestClient(server.app)
+    with monkeypatch.context() as bounded:
+        bounded.setattr(cache, "MAX_FONTSET_FILES", 1)
+        assert asyncio.run(server.index(shell_request())).status_code == 200
+        assert "limit" in caplog.text
+        assert installed.read_bytes() == raw
+    assert "studio" in client.get("/api/fonts/fontsets").text
+    assert client.get("/api/fonts/fontsets/studio.css").status_code == 200
+    assert client.get(f"/api/fonts/blobs/{digest}.woff2").status_code == 200
+
+
+def test_registry_reuses_verification_and_invalidates_on_cache_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from metabrowser.fonts import registry as module
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    raw = WOFF2_MAGIC + b"fixture"
+    digest = _seed_fontset(root, "public", raw)
+    registry = FontsetRegistry(cache_root=root)
+    verify = Mock(wraps=module.manifest_blobs_present)
+    monkeypatch.setattr(module, "manifest_blobs_present", verify)
+    assert registry.known_blob_digests() == {digest}
+    assert registry.read_blob(digest) == raw
+    assert registry.known_blob_digests() == {digest}
+    assert verify.call_count == 1
+    (root / "fonts/manifests/public.yml").unlink()
+    assert registry.read_blob(digest) is None
+    assert not registry.known_blob_digests()
+    _seed_fontset(root, "public", raw)
+    assert registry.read_blob(digest) == raw
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid", "transient"])
+def test_registry_keeps_healthy_verification_when_another_set_needs_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from unittest.mock import Mock
+
+    from metabrowser.fonts import registry as module
+    from metabrowser.fonts.cache import FontCacheStorage
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    healthy = WOFF2_MAGIC + b"healthy"
+    recovering = WOFF2_MAGIC + b"recovering"
+    digest = _seed_fontset(root, "public", healthy)
+    other = _seed_fontset(root, "noto", recovering)
+    if damage == "missing":
+        blob_path(root, other).unlink()
+    elif damage == "invalid":
+        installed_fontset_path(root, "noto").write_bytes(b"broken: [")
+
+    verified: list[str] = []
+    original = module.manifest_blobs_present
+    failing = damage == "transient"
+
+    def verify(base: Path, manifest: FontsetManifest, *, storage: FontCacheStorage) -> bool:
+        verified.append(manifest.fontset_id)
+        if failing and manifest.fontset_id == "noto":
+            return False
+        return original(base, manifest, storage=storage)
+
+    read = Mock(wraps=module.read_verified_blob)
+    monkeypatch.setattr(module, "manifest_blobs_present", verify)
+    monkeypatch.setattr(module, "read_verified_blob", read)
+    registry = FontsetRegistry(cache_root=root)
+    entry = registry.get("noto")
+    assert entry is not None and entry.status == (
+        "invalid" if damage == "invalid" else "not_cached"
+    )
+    for _ in range(3):
+        assert registry.read_blob(digest) == healthy
+    assert read.call_count == 3
+    assert verified.count("public") == 1
+
+    # A refused read can succeed on retry without any change to file identity.
+    failing = False
+    if damage == "missing":
+        write_font_cache_file(root, f"fonts/blobs/{other}.woff2", recovering)
+    elif damage == "invalid":
+        installed_fontset_path(root, "noto").write_text(load_builtin_fontset_text("noto"))
+    restored = registry.get("noto")
+    assert restored is not None and restored.status == "cached"
+    assert registry.read_blob(other) == recovering
+    assert verified.count("public") == 1
+    # A changed face invalidates its own verification, even at the same size.
+    blob_path(root, digest).write_bytes(healthy[:-1] + b"!")
+    assert registry.read_blob(digest) is None
+    assert digest not in registry.known_blob_digests()
 
 
 def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(

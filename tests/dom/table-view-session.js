@@ -745,6 +745,57 @@ async function ready(view) {
   return view;
 }
 
+async function retainedDestinations() {
+  const path = "people.csv";
+  const view = await ready(mount(path, "q=COMMA"));
+  const search = find(view.container, hasClass("table-search"));
+  const snapshot = () => {
+    const page = shown(view);
+    return {
+      address: page.address,
+      search: search.value,
+      rows: page.table.drawn,
+      record: page.record?.title ?? null,
+    };
+  };
+  const filtered = snapshot();
+  takeRequests();
+  view.handle.suspend();
+  await sdk.navigation.open({ path: "notes.md" });
+  await sdk.navigation.open({ path });
+  view.handle.resume();
+  await settle();
+  const bare = snapshot();
+  assert.equal(bare.search, "");
+  assert.equal(bare.rows, 5);
+  // Popstate fired while away. Only resume can read the earlier entry.
+  view.handle.suspend();
+  history.back();
+  history.back();
+  view.handle.resume();
+  await settle();
+  assert.deepEqual(snapshot(), filtered);
+  view.handle.suspend();
+  await sdk.navigation.open({ path, query: "record=%402" });
+  view.handle.resume();
+  await settle();
+  const record = snapshot();
+  assert.ok(record.record);
+  await sdk.navigation.open({ path });
+  emit("metabrowser:navigation-fragment");
+  await settle();
+  assert.deepEqual(snapshot(), bare);
+  step("a retained file follows the address through a tree visit, Back, and a record link", {
+    bare,
+    back: filtered,
+    record,
+    requests: takeRequests(),
+  });
+  view.handle.dispose();
+  assert.equal(windowListeners.get("metabrowser:navigation-fragment").length, 0);
+  view.container.remove();
+}
+
 async function refusals() {
   const bad = mount("people.csv", "f.score=gt:high");
   await ready(bad);
@@ -1884,6 +1935,37 @@ async function recordLinks() {
   });
   view.handle.dispose();
   view.container.remove();
+
+  // A single-table folder opens on the clean address. Its catalog and a
+  // sibling table must leave the retained record alone until we return.
+  const single = await ready(
+    mount(scope.path, "table=people&record=r.ada", {
+      table: scope.table,
+      catalogAddress: { path: scope.path, query: "catalog=1" },
+      live: "external",
+    }),
+  );
+  const title = shown(single).record.title;
+  assert.ok(title);
+  for (const address of ["catalog=1", "table=other"]) {
+    await sdk.navigation.open({ path: scope.path, query: address });
+    emit("metabrowser:navigation-fragment");
+    await settle();
+    assert.equal(shown(single).record.title, title);
+  }
+  single.handle.suspend();
+  await sdk.navigation.open({ path: scope.path });
+  single.handle.resume();
+  await settle();
+  assert.equal(shown(single).record, null);
+  assert.equal(shown(single).table.drawn, 1);
+  await sdk.navigation.open({ path: scope.path, query: "table=people&record=r.ada" });
+  emit("metabrowser:navigation-fragment");
+  await settle();
+  assert.equal(shown(single).record.title, title);
+  single.handle.dispose();
+  single.container.remove();
+  takeRequests();
   assert.deepEqual(unrecorded, []);
 }
 
@@ -3882,6 +3964,7 @@ async function main() {
   modelInvariants();
   liveInvariants();
   await wholeTable();
+  await retainedDestinations();
   await refusals();
   await windowedTable();
   await placeAndHistory();

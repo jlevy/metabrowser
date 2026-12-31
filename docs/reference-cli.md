@@ -582,6 +582,11 @@ table fits within 88 columns; pass `-v`/`--verbose` to list hook routes undernea
 run `metab plugins show <name>` for one plugin’s full manifest.
 The structured inventory includes both `plugins` and `errors`. Discovery errors leave
 the accepted plugins in the output and set a nonzero exit status.
+If discovery reports an SDK mismatch, check `metab --version` and the
+`plugin.sdk_version` in `metab plugins show markdown --json`. The SDK 0.10 host rejects
+0.9 manifests even for plugins that never call `renderIndexProgress`. Keep those plugins
+with CLI 0.19.0 until you can
+[upgrade the plugin and host together](plugin-sdk-reference.md#moving-from-sdk-09-to-010).
 See [inspecting plugins](plugin-sdk-reference.md#inspecting-plugins).
 [Diagnose Your Setup](guide-installation.md#diagnose-your-setup) explains how to choose
 the right runtime, use the remedies, and share a report with an agent.
@@ -1136,11 +1141,19 @@ If only a development build supports that format, use that build or give the old
 separate cache with `--cache-dir`. `metab doctor` reports the same format mismatch.
 A cache an older release wrote is migrated the first time a repository in it is opened.
 Migration preserves the downloaded mirrors.
-That first open writes to the cache, so it needs a cache you can write once; a read-only
-copy is not migrated.
-Stop older `metab` processes before migrating a shared cache.
+Stop older `metab` processes before migrating a shared cache and give the new CLI write
+access for the first open.
 [The repository cache](project/architecture/arch-repository-stores.md) describes the
-layout, and the repair for each refusal that concerns it.
+layout and how to resolve each migration error.
+
+GitHub catalogs are separate from the mirrors.
+Since 0.19.0 each provider format has its own store.
+Two builds can use different stores even when they have the same SQLite schema.
+On first use, a new store can copy a compatible catalog and recent payloads from an
+earlier one. The original store remains available on rollback.
+Changes made in either store after that copy stay there.
+A cache reset or cleanup can remove data needed offline.
+See [Upgrade and Roll Back](guide-installation.md#upgrade-and-roll-back).
 
 ### Repository Cache Cleanup
 
@@ -1169,6 +1182,9 @@ Use the disk’s free-space reading to confirm how much space you recovered.
 Close Metabrowser sessions using the cache before applying.
 Whole-cache cleanup clears repository, provider, staging, plugin, and font payloads and
 preserves configuration, recent targets, and application state.
+Both `--fonts` and `--all` remove downloaded binaries under `fonts/blobs/` and keep
+installed definitions, manifests, and locks.
+Use `metab font remove <id>` to delete an installed definition and its manifest.
 After cleanup, opening a repository fetches its mirror again.
 Cached comparisons and revisions that the origin no longer serves may be lost.
 
@@ -1179,6 +1195,10 @@ builds you launch later.
 Legacy admission can run offline without cloning.
 
 ### Font Themes and Local Font Cache
+
+The `metab font` commands and `metab cache clean --fonts` require a build newer than
+0.19.0. Check `metab font pull --help` for `--builtins-only` before using it in
+automation.
 
 Metabrowser ships seven curated fontsets (`kpress`, `public` as the default, `hanken`,
 `hyperlegible`, `noto`, `plex`, and `system`) defined by the `Fontset/v1` schema
@@ -1199,6 +1219,10 @@ metab font export --format json
 metab font remove noto
 ```
 
+`metab font pull --all` includes installed custom fontsets and edited built-ins.
+Use `metab font pull --all --builtins-only` to download only unedited built-ins.
+The macOS app uses this narrower selection for automatic downloads.
+
 `metab font export --format json` writes a deterministic JSON catalog of all curated
 built-in fontsets (including `contract`, `default`, `schema_sha256`, `builtin_order`,
 and each fontset’s `sources_digest` and validated `Fontset/v1` definition) for
@@ -1216,12 +1240,31 @@ Editable copies of pulled fontsets live under
 heading layers, or OpenType features takes effect on browser reload without restarting
 the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
 while sweeping unreferenced `.woff2` files.
-Each manifest (`fonts/manifests/<id>.yml`) records the `packaged_sha256` of the built-in
-YAML it was materialized from: when `metab` upgrades, untouched built-in fontsets serve
-the new packaged defaults immediately and refresh their cached copy on the next
-`metab font pull` (including the macOS app’s background `FontWarmup`), while any
-user-edited `.fontset.yml` is preserved untouched.
+Each built-in manifest records the `packaged_sha256` of the original editable copy.
+While that copy matches its digest, Metabrowser uses the latest packaged defaults.
+Normal pulls and macOS background downloads leave the editable file in place across
+upgrades.
+If you edit it during a pull, the pull keeps your edit and the previous offline
+fonts. Retry the pull to download fonts for the new definition.
+Importing a separate file with `metab font pull <path>` replaces the installed
+definition with the same ID. Keep a separate copy of custom definitions if you clear the
+cache directory by hand.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
+
+If the font cache is unavailable, pages still open with bundled fonts.
+Metabrowser verifies the size and digest of each cached font before serving it.
+Run `metab font pull <id>` while online to replace missing or damaged downloads.
+Offline mode also blocks a download if the cache changes during a pull.
+
+If a pull would exceed a directory’s entry limit, it stops before installing files.
+Back up your edits and run `metab font remove <id>` for an unused fontset.
+Removal by ID works even if an overfull directory prevents listing the installed sets.
+To clear downloaded files while keeping your definitions, use
+`metab cache clean --fonts --apply`.
+
+If Metabrowser can’t verify every manifest, it keeps unused font files after a pull or
+removal. Restore access and run `metab font pull <id> --force` online to rebuild the
+affected manifest and retry cleanup.
 
 ### Content Trust
 

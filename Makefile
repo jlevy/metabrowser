@@ -33,7 +33,7 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix biome-fix-staged browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
 
 ENV_STAMP := .venv/.metab-env.stamp
 PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
@@ -64,8 +64,14 @@ $(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)
 hooks-install: | $(ENV_STAMP)
 	npx --no-install lefthook install
 
+BIOME_FIX := npx --no-install biome check --write --unsafe --no-errors-on-unmatched --
+
 biome-fix:
-	npx --no-install biome check --write --unsafe --no-errors-on-unmatched $(STAGED_FILES)
+	$(BIOME_FIX) $(STAGED_FILES)
+
+# Preserve argument boundaries through Make, including whitespace inside a path.
+biome-fix-staged:
+	xargs -0 -r $(BIOME_FIX)
 
 browser-types:
 	npx --no-install tsc --noEmit -p tsconfig.json
@@ -301,6 +307,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cli_github_url_golden.py \
 	tests/test_acquire_stall_and_hangup.py \
 	tests/test_acquire_phases.py \
+	tests/test_github_live_identity.py \
 	tests/test_github_pulls.py \
 	tests/test_github_pulls_mirror.py \
 	tests/test_github_pulls_jobs.py \
@@ -379,10 +386,9 @@ test-admitted-git:
 	$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) -- \
 		$(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
-# The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
-# covers and when to run it.
-.PHONY: test-macos test-live-github
-test-macos test-live-github: | $(ENV_STAMP)
+# Additional checks for Nightly and releases. See "Test Tiers" in docs/dev-e2e-testing.md.
+.PHONY: test-macos test-live-github test-live-github-installation
+test-macos test-live-github test-live-github-installation: | $(ENV_STAMP)
 
 # Tests that need macOS: its extended ACLs, or a case-insensitive file system. They are
 # part of `make test` on a Mac and skip on Linux. Here a skip is a failure, so this
@@ -390,10 +396,13 @@ test-macos test-live-github: | $(ENV_STAMP)
 test-macos:
 	METABROWSER_REQUIRE_MACOS_TIER=1 $(UV_RUN) pytest -rs -m macos_tier
 
-# Read-only smoke tests against public repositories on github.com. They need the
-# network, an admitted Git, and a gh signed in to github.com.
+# Both read-only checks need the network and an admitted Git. Pin the expected
+# identity so a failed account check can never select the installation tests.
 test-live-github:
-	METABROWSER_LIVE_GITHUB=1 $(UV_RUN) pytest -rs -m live_github
+	METABROWSER_LIVE_GITHUB=1 METABROWSER_LIVE_GITHUB_IDENTITY=user $(UV_RUN) pytest -rPs -m live_github
+
+test-live-github-installation:
+	METABROWSER_LIVE_GITHUB=1 METABROWSER_LIVE_GITHUB_IDENTITY=installation $(UV_RUN) pytest -rPs -m live_github
 
 # Regenerate every recorded fixture and golden after an intended surface change.
 # The order is the dependency order: the recorders write the response fixtures the
