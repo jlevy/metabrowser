@@ -150,9 +150,9 @@ case "$scenario" in
     launch "$copy" "$folder"
     step "No uv and no metab" \
       "The non-modal \"Metabrowser CLI Setup\" startup prompt opens explaining that Metabrowser requires metab via uv." \
-      "Check the external links (docs.astral.sh/uv and GitHub setup instructions), then click \"Continue Setup\"." \
+      "Check the GitHub setup instructions link, then click \"Continue Setup\"." \
       "The startup prompt closes and Settings opens on \"CLI Setup\" (5 tabs: CLI Setup, General, Folders, Plugins, Check Setup)." \
-      "CLI Setup shows \"Install the metab CLI\", Step 1 (uv link + copyable installer), Step 2 (uv tool install metabrowser@latest)," \
+      "CLI Setup shows \"Install the metab CLI\". Check the docs.astral.sh/uv link and copyable installer in Step 1, Step 2 (uv tool install metabrowser@latest)," \
       "Step 3 (\"Watching for metab in:\" ~/.local/bin), the \"Using a coding agent?\" card (\"Copy Instructions for Agent\")," \
       "prominent \"Refresh\", \"Choose metab…\", and \"Places looked\" scrolling within the tab." \
       "Check that \"General\" shows session restore and external-link preview toggles, and \"Folders\" keeps Cache and Logs reachable without a runtime." \

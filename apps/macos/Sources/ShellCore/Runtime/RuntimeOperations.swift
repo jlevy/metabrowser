@@ -24,8 +24,8 @@ public final class RuntimeOperations {
         /// A file's fingerprint, taken before it is validated, and its validation, given
         /// where it came from (`RuntimeDiscovery.validate`).
         public var validate: (String, RuntimeSource) async -> (FileFingerprint?, CandidateResult)
-        /// The tools a newly chosen runtime can add to the previous selection.
-        public var tools: () -> ToolPaths
+        /// Resolves tools with the retained selections as the trust context.
+        public var tools: (ToolPaths?) -> ToolPaths
         /// Why the app may not run a file it found by itself now, or nil if it may
         /// (`ExecutableTrust`).
         public var refusal: (String) -> String?
@@ -33,7 +33,7 @@ public final class RuntimeOperations {
         public init(
             discover: @escaping () async -> DiscoveryReport,
             validate: @escaping (String, RuntimeSource) async -> (FileFingerprint?, CandidateResult),
-            tools: @escaping () -> ToolPaths,
+            tools: @escaping (ToolPaths?) -> ToolPaths,
             refusal: @escaping (String) -> String? = { ExecutableTrust.refusal($0) }
         ) {
             self.discover = discover

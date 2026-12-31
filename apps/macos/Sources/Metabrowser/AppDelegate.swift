@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let fingerprint = FileFingerprint.of(path)
                     return (fingerprint, await RuntimeDiscovery.validate(path, .live(saved: nil), source: source))
                 },
-                tools: { RuntimeDiscovery.resolveTools(in: .live(saved: nil)) }))
+                tools: { RuntimeDiscovery.resolveTools(in: .live(saved: nil), keeping: $0) }))
         operations.onChange = { [weak self] in self?.presentRuntime() }
         operations.onStart = { start in
             if case .recheck(let path) = start {

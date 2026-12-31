@@ -59,12 +59,6 @@ public nonisolated struct ToolPaths: Codable, Equatable, Sendable {
         self.fdu = fdu
     }
 
-    /// Keep the selected Git and GitHub CLI paths across a runtime choice while
-    /// admitting a newly installed tool absent from an older setup.
-    func fillingGaps(from found: ToolPaths) -> ToolPaths {
-        ToolPaths(git: git ?? found.git, gh: gh ?? found.gh, fdu: fdu ?? found.fdu)
-    }
-
     /// The directories that go first on the child's `PATH`, in order.
     public var directories: [String] {
         var result: [String] = []
