@@ -45,9 +45,9 @@ metab plugins list --json          # inventory and discovery errors for scripts
 metab doctor --plugins-dir ./examples
 ```
 
-`--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
-operator-directory JavaScript-only boundaries, view keys, and high-priority kind
-conflicts, and checks that the packaged repository-cache record schemas are intact.
+`metab doctor` validates manifests, `index.js` files, installed-plugin data-hook
+imports, operator-directory JavaScript-only boundaries, view keys, and high-priority
+kind conflicts, and checks that the packaged repository-cache record schemas are intact.
 After the verdict it reports GitHub CLI’s state, which never changes the exit status
 ([diagnostics](reference-cli.md#diagnostics-and-plugins)). All three modes take
 `--json`, write data to standard output and errors to standard error, and exit nonzero
