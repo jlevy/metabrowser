@@ -244,6 +244,7 @@ def test_rows_with_a_pull_request_are_placed_by_their_own_height_in_chrome(
     assert unchanged["sameFocus"] is True and unchanged["scrollTop"] == scrolled["scrollTop"]
     arrived = result["arrived"]
     assert arrived["asks"] > unchanged["asks"]
+    assert unchanged["refreshing"] is True and arrived["refreshing"] is False
     # The rows above grew, so the list is taller, and the row at the top of the view is the
     # one that was, at the offset it was; the focused element is the same one, in view.
     assert arrived["scrollHeight"] > unchanged["scrollHeight"] + 1000
@@ -256,6 +257,8 @@ def test_rows_with_a_pull_request_are_placed_by_their_own_height_in_chrome(
     # and in view, with the same element.
     before, after = result["footBefore"], result["footAfter"]
     assert before["focusedIndex"] == BRANCHES + 1 and before["sameFocus"] is True
+    assert after["asks"] > before["asks"]
+    assert before["refreshing"] is True and after["refreshing"] is False
     assert after["scrollHeight"] > before["scrollHeight"] + 1000
     assert abs(after["scrollTop"] + after["clientHeight"] - after["scrollHeight"]) <= 1, after
     assert (after["focusedIndex"], after["focusedInView"], after["sameFocus"]) == (

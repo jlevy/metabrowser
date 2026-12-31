@@ -198,11 +198,17 @@ const OVERRIDE = `(() => {
   window.fetch = async (input, init) => {
     const response = await real(input, init);
     const url = typeof input === "string" ? input : input.url;
-    if (!url.includes("/api/source/refs") || window.__phase === "real") {
+    const route = new URL(url, location.href);
+    if (route.pathname !== "/api/source/refs" ||
+        route.searchParams.get("kind") !== "branch" || route.searchParams.has("q")) {
       return response;
     }
+    window.__branchStatus = response.status;
+    if (!response.ok) {
+      return response;
+    }
+    const body = await response.json();
     window.__asks += 1;
-    const body = await response.clone().json();
     if (window.__phase === "bare") {
       body.refs.slice(0, ${ABOVE}).forEach((row) => {
         delete row.pulls;
@@ -227,6 +233,8 @@ const TOP_ROW = `(() => {
     offset: Math.round((item.getBoundingClientRect().top - edge) * 10) / 10,
   } : null;
 })()`;
+const REFRESHING =
+  "window.MetabrowserSourceRefSelector.mounted().snapshot().listing?.pull_requests?.refreshing";
 const VIEW_STATE = `(() => {
   const list = ${LIST};
   const box = list.getBoundingClientRect();
@@ -243,6 +251,7 @@ const VIEW_STATE = `(() => {
     focusedIndex: mine ? Number(focused.parentElement.getAttribute("aria-posinset")) : null,
     withPulls: ${LIST}.querySelectorAll(".source-ref-selector-pull").length,
     asks: window.__asks,
+    refreshing: ${REFRESHING},
     mutations: window.__mutations,
   };
 })()`;
@@ -392,26 +401,44 @@ try {
     result[name] = await listed(heights);
   }
   // 6. Pull requests that arrive for rows above a list scrolled to its middle.
+  // The idle prefetch can start before the tree is visible. Give every branch read on
+  // these new pages the same partial listing, including one already warm at open.
+  await chrome.send("Page.enable");
+  await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: OVERRIDE });
   /** Load the page again, and open the list with the server still filling its pull requests. */
   const openFilling = async () => {
     await chrome.send("Page.navigate", { url: `${server.base}/view/` });
     await chrome.waitFor(
-      `${MOUNTED} && document.querySelectorAll("#tree-content .tree-item").length > 0`,
+      `window.__phase === "bare" && ${MOUNTED} && document.querySelectorAll("#tree-content .tree-item").length > 0`,
     );
-    await chrome.evaluate(OVERRIDE);
     await chrome.evaluate(
       `${ROOT}.querySelector(".source-ref-selector-toggle").click(); ${ROOT}.querySelector('.source-ref-selector-kinds button[data-chip-value="branch"]').click(); true`,
     );
-    await chrome.waitFor(
-      `${SETTLED} && window.MetabrowserSourceRefSelector.mounted().snapshot().listing?.pull_requests?.refreshing === true`,
-    );
+    await chrome.waitFor(`window.__asks > 0 && ${SETTLED} && ${REFRESHING} === true`);
     await chrome.evaluate(FRAMES);
   };
-  /** Wait for the list to ask again once more, and for what it draws to settle. */
-  const nextAsk = async () => {
-    const asks = await chrome.evaluate("window.__asks");
-    await chrome.waitFor(`window.__asks > ${asks} && ${SETTLED}`, 15000);
+  // The last poll can finish between changing phase and the next CDP call. Compare
+  // with the count from the measured view and wait for the selector to apply its answer.
+  const nextView = async (before, arrived) => {
+    if (arrived) {
+      await chrome.evaluate(`window.__phase = "arrived"; true`);
+    }
+    try {
+      await chrome.waitFor(
+        `window.__asks > ${before.asks} && ${SETTLED} && ${REFRESHING} === ${!arrived}`,
+        15000,
+      );
+    } catch (error) {
+      const current = await chrome.evaluate(`(() => {
+        const shown = window.MetabrowserSourceRefSelector.mounted().snapshot();
+        return { asks: window.__asks, phase: window.__phase, status: window.__branchStatus,
+          open: shown.open, refreshing: ${REFRESHING}, loading: shown.loading,
+          confirmed: shown.listingConfirmed, height: ${LIST}.scrollHeight };
+      })()`);
+      throw new Error(`Branch poll stopped at ${JSON.stringify(current)}`, { cause: error });
+    }
     await chrome.evaluate(FRAMES);
+    return chrome.evaluate(VIEW_STATE);
   };
   await openFilling();
   result.fillingBefore = await chrome.evaluate(VIEW_STATE);
@@ -432,12 +459,9 @@ try {
   await chrome.evaluate(WATCH);
   result.scrolled = await chrome.evaluate(VIEW_STATE);
   // An ask that finds nothing new: nothing in the list's document changes.
-  await nextAsk();
-  result.unchanged = await chrome.evaluate(VIEW_STATE);
+  result.unchanged = await nextView(result.scrolled, false);
   // The pull requests arrive for the rows above the view, and the server is done.
-  await chrome.evaluate(`window.__phase = "arrived"; true`);
-  await nextAsk();
-  result.arrived = await chrome.evaluate(VIEW_STATE);
+  result.arrived = await nextView(result.unchanged, true);
 
   // 7. The same at the foot, where End left the list.
   await openFilling();
@@ -449,9 +473,7 @@ try {
   await chrome.evaluate(`window.__focused = document.activeElement; true`);
   await chrome.evaluate(WATCH);
   result.footBefore = await chrome.evaluate(VIEW_STATE);
-  await chrome.evaluate(`window.__phase = "arrived"; true`);
-  await nextAsk();
-  result.footAfter = await chrome.evaluate(VIEW_STATE);
+  result.footAfter = await nextView(result.footBefore, true);
   console.log(JSON.stringify(result));
 } finally {
   await chrome.close();
