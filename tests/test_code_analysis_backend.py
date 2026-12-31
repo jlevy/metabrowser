@@ -555,6 +555,40 @@ def test_projection_cache_single_flight_and_eviction() -> None:
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("first_refresh", [False, True])
+def test_refresh_rescans_after_an_edit_during_a_scan(tmp_path: Path, first_refresh: bool) -> None:
+    async def run() -> None:
+        cache = ProjectionCache[str]()
+        source = tmp_path / "example.py"
+        source.write_text("import old")
+        key = ("graph",)
+        entered, release = asyncio.Event(), asyncio.Event()
+        scans: list[str] = []
+
+        async def scan() -> str:
+            snapshot = source.read_text()
+            scans.append(snapshot)
+            entered.set()
+            await release.wait()
+            return snapshot
+
+        first = asyncio.create_task(cache.get_or_compute(key, scan, fresh=first_refresh))
+        await entered.wait()
+        source.write_text("import edited")
+        # Queue both refreshes and an ordinary reader before releasing the old scan.
+        readers = [
+            asyncio.create_task(cache.get_or_compute(key, scan, fresh=fresh))
+            for fresh in (True, True, False)
+        ]
+        asyncio.get_running_loop().call_soon(release.set)
+        assert await first == "import old"
+        assert await asyncio.gather(*readers) == ["import edited"] * len(readers)
+        assert scans == ["import old", "import edited"]
+        assert cache.get(key) == "import edited"
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_projection_cache_reaps_work_after_last_waiter_leaves(fails: bool) -> None:
     async def run() -> None:
@@ -573,7 +607,7 @@ def test_projection_cache_reaps_work_after_last_waiter_leaves(fails: bool) -> No
         key = ("report",)
         waiter = asyncio.create_task(cache.get_or_compute(key, compute))
         await entered.wait()
-        shared = cache._in_flight[key]
+        shared = cache._in_flight[key].task
         waiter.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiter
