@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import os
 import subprocess
+import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
+from devtools.rehearsal import WORKFLOWS, Product, macos_evidence, matching_rehearsal
 from devtools.release_check import evaluate_readiness, render_report
+from devtools.release_plan import EVIDENCE_SCHEMA_VERSION, Json, ReleaseError, sha256_file
 from tests.required_tools import require_git
 
 
@@ -44,17 +53,142 @@ def _init_repo(tmp_path: Path) -> tuple[Path, str]:
     return repo, _git(repo, "rev-parse", "HEAD")
 
 
-def test_release_check_passes_when_ci_and_release_invariants_are_green(tmp_path: Path) -> None:
-    repo, sha = _init_repo(tmp_path)
+def _archive(record: Json) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("release-evidence.json"), json.dumps(record))
+    return buffer.getvalue()
 
-    def fake_ask(endpoint: str) -> dict[str, object]:
+
+def _python_record(sha: str) -> Json:
+    return {
+        "schema_version": EVIDENCE_SCHEMA_VERSION,
+        "product": "python",
+        "mode": "rehearsal",
+        "tag": "",
+        "commit_sha": sha,
+        "checkout_sha": sha,
+        "version": "0.20.0.dev10+abcdef0",
+        "manifest_sha256": "a" * 64,
+        "run_id": 1001,
+        "run_attempt": 2,
+        "build_attempt": 1,
+        "artifacts": [
+            {
+                "kind": kind,
+                "filename": f"metabrowser-0.20.0.dev10+abcdef0{suffix}",
+                "size_bytes": 42,
+                "sha256": "a" * 64,
+            }
+            for kind, suffix in (("wheel", "-py3-none-any.whl"), ("sdist", ".tar.gz"))
+        ],
+    }
+
+
+def _actions(
+    product: Product, sha: str, record: Json, *, expired: bool = False
+) -> Callable[[str], Json]:
+    payload = _archive(record)
+
+    def ask(endpoint: str) -> Json:
+        if "/artifacts?" in endpoint:
+            return {
+                "artifacts": [
+                    {"name": f"rehearsal-{product}-{'b' * 40}", "id": 33},
+                    {
+                        "name": f"rehearsal-{product}-{sha}",
+                        "id": 22,
+                        "expired": expired,
+                        "size_in_bytes": len(payload),
+                        "digest": f"sha256:{hashlib.sha256(payload).hexdigest()}",
+                        "workflow_run": {"id": 1001},
+                    },
+                ]
+            }
+        if endpoint.endswith("/runs/1001"):
+            return {
+                "id": 1001,
+                "run_attempt": 2,
+                "status": "completed",
+                "conclusion": "success",
+                "path": f".github/workflows/{WORKFLOWS[product]}",
+                "event": "workflow_dispatch",
+                "head_branch": "main",
+                "head_sha": "b" * 40,
+            }
+        if "/jobs?" in endpoint:
+            return {"jobs": [{"name": "ci-ok", "conclusion": "success"}]}
         return {
             "workflow_runs": [
-                {"id": 1001, "status": "completed", "conclusion": "success"},
+                {
+                    "id": 2000,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "head_sha": sha,
+                    "head_branch": "main",
+                    "event": "push",
+                }
             ]
         }
 
+    return ask
+
+
+@pytest.mark.parametrize("product", ["python", "macos"])
+def test_rehearsal_uses_input_and_tested_checkout_instead_of_latest_dispatch(
+    tmp_path: Path, product: Product
+) -> None:
+    repo, sha = _init_repo(tmp_path)
+    if product == "macos":
+        build = repo / "apps/macos/build"
+        build.mkdir(parents=True)
+        (build.parent / "VERSION").write_text("0.3.0\n")
+        image = build / "Metabrowser-0.3.0-arm64.dmg"
+        image.write_bytes(b"rehearsal")
+        checksum = image.with_suffix(".dmg.sha256")
+        checksum.write_text(f"{sha256_file(image)}  {image.name}\n")
+        record = macos_evidence(repo, sha, 1001, 2)
+        image.write_bytes(b"wrong")
+        with pytest.raises(ReleaseError, match="checksum"):
+            macos_evidence(repo, sha, 1001, 2)
+    else:
+        record = _python_record(sha)
+    payload = _archive(record)
+    run = matching_rehearsal(product, sha, _actions(product, sha, record), lambda _id: payload)
+    assert "run 1001 attempt 2" in run
+    for key, value in {
+        "checkout_sha": "c" * 40,
+        "commit_sha": "b" * 40,
+        "product": "other",
+        "mode": "release",
+        "run_id": 999,
+        "run_attempt": 1,
+        "artifacts": [],
+    }.items():
+        changed = {**record, key: value}
+        with pytest.raises(ReleaseError):
+            matching_rehearsal(
+                product,
+                sha,
+                _actions(product, sha, changed),
+                lambda _id, data=changed: _archive(data),
+            )
+    with pytest.raises(ReleaseError, match="digest"):
+        matching_rehearsal(product, sha, _actions(product, sha, record), lambda _id: b"substituted")
+    with pytest.raises(ReleaseError, match="expired"):
+        matching_rehearsal(
+            product, sha, _actions(product, sha, record, expired=True), lambda _id: payload
+        )
+
+
+def test_release_check_passes_when_ci_and_release_invariants_are_green(tmp_path: Path) -> None:
+    repo, sha = _init_repo(tmp_path)
+    record = _python_record(sha)
+    fake_ask = _actions("python", sha, record)
+
     resolved, items = evaluate_readiness(
+        download=lambda _id: _archive(record),
         root=repo,
         product="python",
         commit=sha,

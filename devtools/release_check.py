@@ -19,11 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_rehearsal
+from devtools.release_plan import ReleaseError
+
 ROOT: Final = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S: Final = 30
 GH_TIMEOUT_S: Final = 60
 
-Product = Literal["python", "macos"]
 CheckStatus = Literal["PASS", "WARN", "FAIL"]
 Json = dict[str, object]
 
@@ -62,6 +64,19 @@ def _gh_api(endpoint: str) -> Json:
     return cast("Json", parsed)
 
 
+def _download(artifact_id: int) -> bytes:
+    try:
+        return subprocess.run(
+            ["gh", "api", f"{REPOSITORY}/artifacts/{artifact_id}/zip"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=GH_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"could not download evidence artifact {artifact_id}: {exc}") from exc
+
+
 def _latest_workflow_status(
     workflow: str,
     *,
@@ -97,6 +112,7 @@ def evaluate_readiness(
     main_ref: str = "origin/main",
     require_rehearsal: bool = False,
     ask: Callable[[str], Json] = _gh_api,
+    download: Callable[[int], bytes] = _download,
 ) -> tuple[str, list[ReadinessItem]]:
     """Run all automated readiness checks for *product* at *commit*."""
     items: list[ReadinessItem] = []
@@ -172,9 +188,7 @@ def evaluate_readiness(
 
     # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
     ci_workflow = "ci.yml" if product == "python" else "macos-app.yml"
-    rehearsal_workflow = (
-        "release-rehearsal.yml" if product == "python" else "macos-release-rehearsal.yml"
-    )
+    rehearsal_workflow = WORKFLOWS[product]
     try:
         ci_state, ci_note = _latest_workflow_status(ci_workflow, ask=ask, head_sha=sha)
         items.append(
@@ -200,12 +214,9 @@ def evaluate_readiness(
         items.append(ReadinessItem("Nightly (nightly.yml)", "WARN", str(exc)))
 
     try:
-        reh_state, reh_note = _latest_workflow_status(rehearsal_workflow, ask=ask)
-        status: CheckStatus = (
-            "PASS" if reh_state == "success" else ("FAIL" if require_rehearsal else "WARN")
-        )
-        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", status, reh_note))
-    except RuntimeError as exc:
+        reh_note = matching_rehearsal(product, sha, ask, download)
+        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", "PASS", reh_note))
+    except (ReleaseError, RuntimeError, ValueError) as exc:
         items.append(
             ReadinessItem(
                 f"Rehearsal ({rehearsal_workflow})",

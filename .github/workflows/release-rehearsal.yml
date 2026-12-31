@@ -101,7 +101,7 @@ jobs:
       - name: Upload rehearsal evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-rehearsal-evidence
+          name: rehearsal-python-${{ needs.plan.outputs.commit_sha }}
           path: release-evidence.json
           if-no-files-found: error
           overwrite: true
