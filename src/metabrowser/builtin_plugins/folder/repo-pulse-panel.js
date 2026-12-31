@@ -48,6 +48,8 @@ import {
   renderTimelineAxis,
   renderTimelineCaption,
 } from "./pulse-timeline-chart.js";
+import { sanitizeFolderRollupState } from "./rollup-controls.js";
+import { warmTreemapRollup } from "./treemap-map.js";
 
 // Bounded Overview digest row counts (docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md).
 // One shared preview cap keeps every Overview summary list balanced so README stays visible on first paint.
@@ -59,13 +61,10 @@ export const OVERVIEW_RECENT_RELEASES = OVERVIEW_PREVIEW_LIMIT;
 // Mirrors FIRST_ROLLUP_WAIT_MS in file-overview-panel.js: fast cached pulse answers paint on
 // frame 0 without growing the panel after commit; slower indexing paints the loading skeleton.
 export const FIRST_PULSE_WAIT_MS = 100;
-// Idle preload fires on the next idle browser frame via `requestIdleCallback` (bounded by this
-// ceiling on browsers without `requestIdleCallback`), warming sibling root tabs only after
+// Idle preload fires on the next idle browser frame via `mb.warmup` T2 (falling back to
+// `mb.whenIdle` when the coordinator is absent), warming sibling root tabs only after
 // Overview has painted and cleanly cancelling on disposal before it runs.
 const OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS = 1500;
-// `repo-metadata` already embeds the latest 10 releases; only warm full `"github-releases"`
-// pagination when the repository has more releases than that preview carries.
-const OVERVIEW_RELEASES_PRELOAD_THRESHOLD = 10;
 // Matches `CONTRIBUTORS_PAGE_LIMIT` in `contributors-model.js` so warming `"git-contributors"`
 // hits the exact projection key `Contributors (C)` acquires on first click.
 const OVERVIEW_CONTRIBUTORS_PRELOAD_LIMIT = "50";
@@ -73,9 +72,62 @@ const OVERVIEW_PRIMARY_SETTLED_EVENT = "metabrowser:overview-primary-settled";
 
 /** @type {WeakSet<Document>} */
 const preloadedTabStylesByDoc = new WeakSet();
-let tabModulesPreloaded = false;
+/** @type {WeakMap<Document, Promise<void>>} */
+const preloadingTabStylesByDoc = new WeakMap();
+/** @type {Promise<typeof import("./pulse-view.js") | null> | null} */
+let pulseViewModPromise = null;
+/** @type {Promise<typeof import("./activity-view.js") | null> | null} */
+let activityViewModPromise = null;
+/** @type {Promise<typeof import("./contributors-view.js") | null> | null} */
+let contributorsViewModPromise = null;
+/** @type {Promise<typeof import("./pulse-model.js") | null> | null} */
+let pulseModelModPromise = null;
+/** @type {typeof import("./pulse-model.js") | null} */
+let loadedPulseModelMod = null;
 /** @type {WeakMap<MetabrowserObjectsApi, string>} */
 const notifiedOverviewSettledRevByStore = new WeakMap();
+
+/** @returns {Promise<typeof import("./pulse-view.js") | null>} */
+function loadPulseViewMod() {
+  if (!pulseViewModPromise) {
+    const p = import("./pulse-view.js").catch(() => {
+      if (pulseViewModPromise === p) {
+        pulseViewModPromise = null;
+      }
+      return null;
+    });
+    pulseViewModPromise = p;
+  }
+  return pulseViewModPromise;
+}
+
+/** @returns {Promise<typeof import("./activity-view.js") | null>} */
+function loadActivityViewMod() {
+  if (!activityViewModPromise) {
+    const p = import("./activity-view.js").catch(() => {
+      if (activityViewModPromise === p) {
+        activityViewModPromise = null;
+      }
+      return null;
+    });
+    activityViewModPromise = p;
+  }
+  return activityViewModPromise;
+}
+
+/** @returns {Promise<typeof import("./contributors-view.js") | null>} */
+function loadContributorsViewMod() {
+  if (!contributorsViewModPromise) {
+    const p = import("./contributors-view.js").catch(() => {
+      if (contributorsViewModPromise === p) {
+        contributorsViewModPromise = null;
+      }
+      return null;
+    });
+    contributorsViewModPromise = p;
+  }
+  return contributorsViewModPromise;
+}
 
 /**
  * Notify deferred hidden panels (such as the sidebar Pulls panel) once Overview's primary
@@ -126,71 +178,136 @@ function notifyOverviewPrimarySettled(mb) {
 }
 
 /**
- * Extract `releases_total` from a `"repo-metadata"` snapshot, returning `null` when unknown.
+ * Lazily import `pulse-model.js` once (strictly during root-repo T2 idle preload).
+ * Clears the cached promise on rejection so subsequent attempts can retry.
  *
- * @param {unknown} metaSnap
- * @returns {number | null}
+ * @returns {Promise<typeof import("./pulse-model.js") | null>}
  */
-function readReleasesTotal(metaSnap) {
-  if (!metaSnap || typeof metaSnap !== "object") {
-    return null;
+function loadPulseModelLazy() {
+  if (loadedPulseModelMod) {
+    return Promise.resolve(loadedPulseModelMod);
   }
-  const rec = /** @type {Record<string, unknown>} */ (metaSnap);
-  if (typeof rec.releases_total === "number" && Number.isFinite(rec.releases_total)) {
-    return Math.max(0, Math.trunc(rec.releases_total));
+  if (!pulseModelModPromise) {
+    const p = import("./pulse-model.js")
+      .then((mod) => {
+        loadedPulseModelMod = mod;
+        return mod;
+      })
+      .catch(() => {
+        if (pulseModelModPromise === p) {
+          pulseModelModPromise = null;
+        }
+        return null;
+      });
+    pulseModelModPromise = p;
   }
-  const repo =
-    rec.repository && typeof rec.repository === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.repository)
-      : null;
-  const standing =
-    repo?.standing && typeof repo.standing === "object"
-      ? /** @type {Record<string, unknown>} */ (repo.standing)
-      : null;
-  if (typeof standing?.releases_total === "number" && Number.isFinite(standing.releases_total)) {
-    return Math.max(0, Math.trunc(standing.releases_total));
-  }
-  return null;
+  return pulseModelModPromise;
 }
 
 /**
- * Preload sibling root tab JS modules and stylesheets at idle with zero API cost.
- * Strictly invoked from Git / GitHub repository root Overview (`path === ""`, `is_repo === true`).
+ * Schedule a T2 idle warmup task via `mb.warmup.registerWarmup("T2", ...)` when available,
+ * falling back to `mb.whenIdle` in stripped standalone harnesses.
  *
- * @param {Document} doc
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} id
+ * @param {(ctx: {signal?: AbortSignal, generation?: number}) => void | Promise<unknown>} fn
+ * @param {{priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number}} [options]
+ * @returns {(() => void) | null}
  */
-export function preloadRootTabAssets(doc) {
-  if (
-    doc &&
-    !preloadedTabStylesByDoc.has(doc) &&
-    doc.head &&
-    typeof doc.createElement === "function"
-  ) {
-    preloadedTabStylesByDoc.add(doc);
-    for (const sheet of ["./pulse-tab.css", "./activity.css", "./contributors.css"]) {
-      const href = new URL(sheet, import.meta.url).href;
-      const exists =
-        typeof doc.querySelector === "function" &&
-        Boolean(
-          doc.querySelector(`link[rel="stylesheet"][href="${href}"]`) ||
-            doc.querySelector(`link[rel="preload"][href="${href}"]`),
-        );
-      if (exists) {
-        continue;
-      }
-      const link = doc.createElement("link");
-      link.rel = "preload";
-      link.setAttribute("as", "style");
-      link.href = href;
-      doc.head.append(link);
+function scheduleT2Warmup(mb, id, fn, options = {}) {
+  const warmup = /** @type {any} */ (mb)?.warmup;
+  if (warmup && typeof warmup.registerWarmup === "function") {
+    try {
+      return warmup.registerWarmup("T2", id, fn, options);
+    } catch {
+      // Fall back to `mb.whenIdle` below.
     }
   }
-  if (!tabModulesPreloaded) {
-    tabModulesPreloaded = true;
-    void import("./pulse-view.js").catch(() => {});
-    void import("./activity-view.js").catch(() => {});
-    void import("./contributors-view.js").catch(() => {});
+  if (typeof mb.whenIdle !== "function") {
+    return null;
   }
+  try {
+    return mb.whenIdle(
+      () => {
+        if (options.signal?.aborted) {
+          return undefined;
+        }
+        try {
+          const out = fn({ signal: options.signal });
+          if (out && typeof (/** @type {Promise<unknown>} */ (out).catch) === "function") {
+            return /** @type {Promise<unknown>} */ (out).catch(() => {});
+          }
+          return out;
+        } catch {
+          // Ignore synchronous warmup errors in stripped harnesses.
+          return undefined;
+        }
+      },
+      { timeout: options.timeoutMs ?? OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Preload sibling root tab JS modules and attach their class-scoped stylesheets non-blockingly
+ * during T2 idle (zero API cost) so `ensurePulseStyles` / `ensureActivityStyles` /
+ * `ensureContributorsStyles` resolve synchronously on first tab click with 0 FOUC / 0 BUSY frames.
+ * Strictly invoked from Git / GitHub repository root Overview (`path === ""`, `is_repo === true`).
+ * Latches `preloadedTabStylesByDoc` only after all modules and stylesheets settle cleanly so
+ * transient import or stylesheet failures can retry.
+ *
+ * @param {Document} doc
+ * @returns {Promise<void>}
+ */
+export function preloadRootTabAssets(doc) {
+  const canAttachStyles = Boolean(
+    doc?.head && typeof doc.head.append === "function" && typeof doc.createElement === "function",
+  );
+  const pPulse = loadPulseViewMod();
+  const pActivity = loadActivityViewMod();
+  const pContrib = loadContributorsViewMod();
+  void loadPulseModelLazy();
+  if (!canAttachStyles || preloadedTabStylesByDoc.has(doc)) {
+    return Promise.all([pPulse, pActivity, pContrib]).then(() => undefined);
+  }
+  const existingJob = preloadingTabStylesByDoc.get(doc);
+  if (existingJob) {
+    return existingJob;
+  }
+  const job = Promise.all([pPulse, pActivity, pContrib])
+    .then(async ([pulseMod, activityMod, contributorsMod]) => {
+      await Promise.all([
+        pulseMod?.ensurePulseStyles?.(doc, { nonBlocking: true }),
+        activityMod?.ensureActivityStyles?.(doc, { nonBlocking: true }),
+        contributorsMod?.ensureContributorsStyles?.(doc, { nonBlocking: true }),
+      ]);
+      const allAttached =
+        typeof doc.querySelector !== "function" ||
+        ["./pulse-tab.css", "./activity.css", "./contributors.css"].every((rel) =>
+          Boolean(
+            doc.querySelector(
+              `link[rel="stylesheet"][href="${new URL(rel, import.meta.url).href}"]`,
+            ),
+          ),
+        );
+      if (pulseMod && activityMod && contributorsMod && allAttached) {
+        preloadedTabStylesByDoc.add(doc);
+      } else {
+        preloadedTabStylesByDoc.delete(doc);
+      }
+    })
+    .catch(() => {
+      preloadedTabStylesByDoc.delete(doc);
+    })
+    .finally(() => {
+      if (preloadingTabStylesByDoc.get(doc) === job) {
+        preloadingTabStylesByDoc.delete(doc);
+      }
+    });
+  preloadingTabStylesByDoc.set(doc, job);
+  return job;
 }
 
 const UTC_MONTHS = Object.freeze([
@@ -2977,188 +3094,754 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   let lastAutoPulseRevision = mb.objects.scope().revision;
   let pinChangedEventSeen = window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
 
-  // Idle root-Overview preloader: strictly gated on repository root (`path === ""`,
-  // `is_repo === true`, `!pinStale`) after Overview's initial paint settles.
+  // Idle root-Overview T2 preloader: strictly gated on repository root (`path === ""`,
+  // `is_repo === true`, `!pinStale`) after Overview's initial paint settles. Warms the exact
+  // projection keys, stylesheets, object-list module, rollup, and counterparts consumed on
+  // first click by Treemap, Pulse, Activity, and Contributors.
   /** @type {MetabrowserProjectionHandle[]} */
   const preloadHandles = [];
+  /** @type {Array<() => void>} */
+  const preloadUnsubscribers = [];
   /** @type {(() => void) | null} */
   let cancelIdlePreload = null;
-  /** @type {(() => void) | null} */
-  let cancelReleasesPreload = null;
+  /** @type {AbortController | null} */
+  let preloadAbortController = null;
   let idlePreloadScheduled = false;
   let idlePreloadExecuted = false;
-  let releasesPreloadScheduled = false;
-  let activityWarmed = false;
+  let idlePreloadCompleted = false;
+  let t2Running = false;
+  let githubWarmupInFlight = false;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let pulse30dHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let pulse30dCommitBarsHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let updatesAllHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let contributorsDirHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let ghActivityAllHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let ghActivity30dHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let ghReleasesHandle = null;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let row0DetailHandle = null;
+  let row0DetailKey = "";
+  /** @type {MetabrowserProjectionHandle | null} */
+  let row0GhHandle = null;
+  let row0GhLogin = "";
+  let pulse30dCommitBarsWarmed = false;
+  let activity30dWarmed = false;
+  let activity30dWarming = false;
+  let activityAllWarmed = false;
+  let releasesWarmed = false;
+  /** @type {Set<string>} */
+  const warmedCounterparts = new Set();
+  let lastRefreshedUpdatesAllGhRev = "";
+
+  function isPinStaleNow() {
+    return pinChangedEventSeen || window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+  }
+
+  /** @returns {unknown} */
+  function currentMetaSnapshot() {
+    return (
+      metadataHandle?.get() ??
+      (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null)
+    );
+  }
+
+  /**
+   * Wait until *handle* completes its current fetch (or full refresh when `waitForRefresh` is
+   * true), or immediately when *signal* aborts or the panel is disposed.
+   *
+   * @param {MetabrowserProjectionHandle | null} handle
+   * @param {AbortSignal | undefined} signal
+   * @param {{waitForRefresh?: boolean}} [waitOpts]
+   * @returns {Promise<void>}
+   */
+  function waitForProjectionSettle(handle, signal, waitOpts = {}) {
+    if (!handle || disposed || signal?.aborted) {
+      return Promise.resolve();
+    }
+    const waitForRefresh = waitOpts.waitForRefresh === true;
+    const isSettled = () => {
+      const f = handle.freshness();
+      if (f === "current" || f === "stale" || f === "error" || handle.error()) {
+        return true;
+      }
+      if (!waitForRefresh && handle.get() !== undefined) {
+        return true;
+      }
+      return false;
+    };
+    if (isSettled()) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        unsub();
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const unsub = handle.subscribe(() => {
+        if (disposed || isSettled()) {
+          finish();
+        }
+      });
+      signal?.addEventListener("abort", finish, { once: true });
+      if (disposed || signal?.aborted || isSettled()) {
+        finish();
+      }
+    });
+  }
+
+  /**
+   * @param {MetabrowserProjectionHandle} handle
+   * @param {() => void} [onUpdate]
+   * @returns {MetabrowserProjectionHandle}
+   */
+  function trackPreloadHandle(handle, onUpdate) {
+    preloadHandles.push(handle);
+    if (onUpdate) {
+      preloadUnsubscribers.push(handle.subscribe(onUpdate));
+    }
+    return handle;
+  }
 
   function clearIdlePreload() {
+    if (preloadAbortController) {
+      preloadAbortController.abort();
+      preloadAbortController = null;
+    }
     if (cancelIdlePreload) {
       cancelIdlePreload();
       cancelIdlePreload = null;
     }
-    if (cancelReleasesPreload) {
-      cancelReleasesPreload();
-      cancelReleasesPreload = null;
+    for (const unsub of preloadUnsubscribers.splice(0)) {
+      unsub();
     }
     for (const handle of preloadHandles.splice(0)) {
       handle.release();
     }
+    row0DetailHandle?.release();
+    row0DetailHandle = null;
+    row0DetailKey = "";
+    row0GhHandle?.release();
+    row0GhHandle = null;
+    row0GhLogin = "";
+    pulse30dHandle = null;
+    pulse30dCommitBarsHandle = null;
+    updatesAllHandle = null;
+    contributorsDirHandle = null;
+    ghActivityAllHandle = null;
+    ghActivity30dHandle = null;
+    ghReleasesHandle = null;
+    pulse30dCommitBarsWarmed = false;
+    activity30dWarmed = false;
+    activity30dWarming = false;
+    activityAllWarmed = false;
+    releasesWarmed = false;
+    warmedCounterparts.clear();
+    lastRefreshedUpdatesAllGhRev = "";
+    idlePreloadCompleted = false;
+    idlePreloadScheduled = false;
+  }
+
+  function onPulse30dPreloadUpdate() {
+    if (disposed || t2Running || !idlePreloadExecuted || isPinStaleNow() || !pulse30dHandle) {
+      return;
+    }
+    const snap = pulse30dHandle.get();
+    if (canRequestCommitBars(snap) && !pulse30dCommitBarsWarmed) {
+      pulse30dCommitBarsWarmed = true;
+      try {
+        pulse30dCommitBarsHandle = trackPreloadHandle(
+          mb.objects.projection({
+            name: "git-pulse-commits",
+            params: { window: "30d", scope: "default", sync: "0" },
+          }),
+        );
+      } catch {
+        pulse30dCommitBarsHandle = null;
+      }
+    }
+    if (isGithub) {
+      void maybeWarmGitHub(currentMetaSnapshot());
+    }
   }
 
   /**
-   * Schedule an idle callback via `mb.whenIdle` when available, ignoring stripped browserless
-   * sandboxes whose VM global omits `performance` / `requestIdleCallback`.
-   *
-   * @param {() => void} fn
-   * @returns {(() => void) | null}
+   * Once `github-activity` (`window: "all"`) settles to `"current"` during T2, refresh
+   * `updates` (`window: "all"`) once if its cached snapshot still lists `github-activity` as
+   * pending so clicking `Activity` paints with 0 post-click requests.
    */
-  function scheduleIdleTask(fn) {
-    if (typeof mb.whenIdle !== "function") {
-      return null;
+  function onGhActivityAllPreloadUpdate() {
+    if (disposed || !idlePreloadExecuted || isPinStaleNow() || !ghActivityAllHandle) {
+      return;
     }
-    try {
-      return mb.whenIdle(fn, { timeout: OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS });
-    } catch {
-      return null;
+    if (!updatesAllHandle) {
+      return;
+    }
+    const ghSnap = ghActivityAllHandle.get();
+    if (!ghSnap || typeof ghSnap !== "object") {
+      return;
+    }
+    const ghRec = /** @type {Record<string, unknown>} */ (ghSnap);
+    if (ghRec.state !== "current" || ghRec.refreshing === true) {
+      return;
+    }
+    const rev = typeof ghRec.revision === "string" ? ghRec.revision : "";
+    if (!rev || rev === lastRefreshedUpdatesAllGhRev) {
+      return;
+    }
+    const updatesSnap = updatesAllHandle.get();
+    const hasPendingGh = Boolean(
+      updatesSnap &&
+        typeof updatesSnap === "object" &&
+        Array.isArray(/** @type {Record<string, unknown>} */ (updatesSnap).sources) &&
+        /** @type {Array<Record<string, unknown>>} */ (
+          /** @type {Record<string, unknown>} */ (updatesSnap).sources
+        ).some((s) => s && s.id === "github-activity" && s.state !== "ready"),
+    );
+    if (hasPendingGh) {
+      lastRefreshedUpdatesAllGhRev = rev;
+      void updatesAllHandle.refresh().catch(() => {});
     }
   }
 
-  /** @param {unknown} metaSnap */
-  function maybeScheduleReleasesPreload(metaSnap) {
+  /**
+   * Warm the exact row #1 detail projections (`git-contributor` + on GitHub
+   * `github-contributors?login=<login>&recent_limit=10`) that `Contributors` auto-selects on
+   * first click, sequentially and honoring *opts.signal*.
+   *
+   * @param {{signal?: AbortSignal, includeGithub?: boolean}} [opts]
+   * @returns {Promise<void>}
+   */
+  async function maybeWarmFirstContributor(opts = {}) {
+    const signal = opts.signal;
+    const includeGithub = opts.includeGithub !== false;
     if (
-      !isGithub ||
-      !isRootPath ||
       disposed ||
-      releasesPreloadScheduled ||
       !idlePreloadExecuted ||
-      pinChangedEventSeen ||
-      window.MetabrowserSourcePinGuard?.hasChanged?.() === true ||
-      typeof mb.whenIdle !== "function"
+      isPinStaleNow() ||
+      signal?.aborted ||
+      !contributorsDirHandle
     ) {
       return;
     }
-    if (mb.autoRefreshHeld(metaSnap)) {
+    const dirSnap = contributorsDirHandle.get();
+    if (!dirSnap || typeof dirSnap !== "object") {
       return;
     }
-    const releasesTotal = readReleasesTotal(metaSnap);
-    if (releasesTotal === null || releasesTotal <= OVERVIEW_RELEASES_PRELOAD_THRESHOLD) {
+    const dirObj = /** @type {Record<string, unknown>} */ (dirSnap);
+    const dirProg =
+      dirObj.progress && typeof dirObj.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (dirObj.progress)
+        : null;
+    if (dirObj.is_repo === false || dirProg?.state !== "ready") {
       return;
     }
-    releasesPreloadScheduled = true;
-    cancelReleasesPreload = scheduleIdleTask(() => {
-      cancelReleasesPreload = null;
-      if (
-        disposed ||
-        pinChangedEventSeen ||
-        window.MetabrowserSourcePinGuard?.hasChanged?.() === true
-      ) {
+    const rawRows = Array.isArray(dirObj.rows) ? dirObj.rows : [];
+    if (rawRows.length === 0) {
+      return;
+    }
+    let mod = contributorsModel;
+    if (!mod) {
+      try {
+        mod = await import("./contributors-model.js");
+        if (!disposed) {
+          contributorsModel ??= mod;
+        }
+      } catch {
         return;
       }
+    }
+    if (disposed || !idlePreloadExecuted || isPinStaleNow() || signal?.aborted || !mod) {
+      return;
+    }
+    const ghSnap = githubContributorsHandle?.get() ?? null;
+    const desc = mod.describeContributorsView(
+      dirSnap,
+      ghSnap,
+      {
+        window: "all",
+        scope: "default",
+        sort: "commits",
+        q: "",
+        includeBots: true,
+        includeCoauthors: false,
+        selectedId: null,
+      },
+      {
+        isGithub,
+        accumulatedRows: rawRows,
+        formatInteger: mb.formatInteger,
+      },
+    );
+    const row0 = desc.selectedRow ?? mod.resolveSelectedContributor(desc.rows, null);
+    if (!row0 || row0.gitIds.length === 0) {
+      return;
+    }
+    const idParam = mod.capDetailGitIds(row0.gitIds).join(",");
+    if (idParam && idParam !== row0DetailKey) {
+      row0DetailHandle?.release();
+      row0DetailHandle = null;
+      row0DetailKey = idParam;
       try {
-        preloadHandles.push(
-          mb.objects.projection({ name: "github-releases" }, { speculative: true }),
+        row0DetailHandle = mb.objects.projection({
+          name: "git-contributor",
+          params: {
+            id: idParam,
+            scope: "default",
+            commits_limit: "10",
+            include_identities: "0",
+            sync: "0",
+          },
+        });
+      } catch {
+        row0DetailHandle = null;
+      }
+    }
+    await waitForProjectionSettle(row0DetailHandle, signal);
+    if (!includeGithub || disposed || !idlePreloadExecuted || isPinStaleNow() || signal?.aborted) {
+      return;
+    }
+    const login = isGithub && row0.login ? row0.login : "";
+    if (
+      login &&
+      login.toLowerCase() !== row0GhLogin.toLowerCase() &&
+      !mb.autoRefreshHeld(currentMetaSnapshot())
+    ) {
+      row0GhHandle?.release();
+      row0GhHandle = null;
+      row0GhLogin = login;
+      try {
+        row0GhHandle = mb.objects.projection(
+          {
+            name: "github-contributors",
+            params: { login, recent_limit: "10" },
+          },
+          { speculative: true },
         );
       } catch {
-        // Projection not registered in stripped harnesses.
+        row0GhHandle = null;
       }
-    });
+    }
+    await waitForProjectionSettle(row0GhHandle, signal, { waitForRefresh: true });
+  }
+
+  /**
+   * Warm Pulse's `github-activity` (`window: "30d"`) with the exact `branch` list extracted
+   * from `pulse30dHandle` once it settles, matching `pulse-view.js`'s first-click key.
+   *
+   * @param {unknown} metaSnap
+   * @param {AbortSignal | undefined} [signal]
+   * @returns {Promise<void>}
+   */
+  async function maybeWarmPulse30dGitHubActivity(metaSnap, signal) {
+    if (
+      !isGithub ||
+      disposed ||
+      !idlePreloadExecuted ||
+      activity30dWarmed ||
+      activity30dWarming ||
+      isPinStaleNow() ||
+      signal?.aborted ||
+      mb.autoRefreshHeld(metaSnap)
+    ) {
+      return;
+    }
+    const snap = pulse30dHandle?.get() ?? null;
+    const fresh = pulse30dHandle?.freshness() ?? "absent";
+    if (pulse30dHandle && !snap && fresh !== "error" && !pulse30dHandle.error()) {
+      return;
+    }
+    const rec =
+      snap && typeof snap === "object" ? /** @type {Record<string, unknown>} */ (snap) : null;
+    if (rec?.is_repo === false) {
+      return;
+    }
+    const progress =
+      rec?.progress && typeof rec.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.progress)
+        : null;
+    const rawBranches = Array.isArray(rec?.active_branches) ? rec.active_branches : [];
+    if (progress?.state === "indexing" && rawBranches.length === 0) {
+      return;
+    }
+    /** @type {readonly string[]} */
+    let branches = [];
+    if (rawBranches.length > 0) {
+      if (loadedPulseModelMod) {
+        branches = loadedPulseModelMod.extractActiveBranchNames(rec);
+      } else {
+        activity30dWarming = true;
+        try {
+          const mod = await loadPulseModelLazy();
+          if (mod) {
+            branches = mod.extractActiveBranchNames(rec);
+          }
+        } finally {
+          activity30dWarming = false;
+        }
+      }
+    }
+    if (
+      disposed ||
+      !idlePreloadExecuted ||
+      activity30dWarmed ||
+      isPinStaleNow() ||
+      signal?.aborted ||
+      mb.autoRefreshHeld(currentMetaSnapshot())
+    ) {
+      return;
+    }
+    activity30dWarmed = true;
+    /** @type {Record<string, string | readonly string[]>} */
+    const params = { window: "30d" };
+    if (branches.length > 0) {
+      params.branch = branches;
+    }
+    try {
+      ghActivity30dHandle = trackPreloadHandle(
+        mb.objects.projection({ name: "github-activity", params }, { speculative: true }),
+      );
+    } catch {
+      ghActivity30dHandle = null;
+    }
+    await waitForProjectionSettle(ghActivity30dHandle, signal, { waitForRefresh: true });
+  }
+
+  /**
+   * Warm sibling GitHub projections (`github-activity` for `all` and `30d`+`branch`,
+   * `github-releases` unconditionally, and row #1 `github-contributors?login=`) sequentially
+   * once the T2 idle preload has run and repository metadata holds no automatic ask. A paint
+   * after its hold lifts warms them then, so a hold at the idle moment defers the warm-up
+   * rather than skipping it.
+   *
+   * @param {unknown} metaSnap
+   * @param {AbortSignal | undefined} [signal]
+   * @returns {Promise<void>}
+   */
+  async function maybeWarmGitHub(metaSnap, signal) {
+    if (
+      !isGithub ||
+      disposed ||
+      !idlePreloadExecuted ||
+      githubWarmupInFlight ||
+      isPinStaleNow() ||
+      signal?.aborted ||
+      mb.autoRefreshHeld(metaSnap)
+    ) {
+      return;
+    }
+    const stopped = () =>
+      disposed ||
+      !idlePreloadExecuted ||
+      isPinStaleNow() ||
+      Boolean(signal?.aborted) ||
+      mb.autoRefreshHeld(currentMetaSnapshot());
+    githubWarmupInFlight = true;
+    try {
+      if (!activityAllWarmed && !stopped()) {
+        activityAllWarmed = true;
+        try {
+          ghActivityAllHandle = trackPreloadHandle(
+            mb.objects.projection(
+              { name: "github-activity", params: { window: "all" } },
+              { speculative: true },
+            ),
+            onGhActivityAllPreloadUpdate,
+          );
+          onGhActivityAllPreloadUpdate();
+        } catch {
+          ghActivityAllHandle = null;
+        }
+        await waitForProjectionSettle(ghActivityAllHandle, signal, { waitForRefresh: true });
+      }
+      if (stopped()) {
+        return;
+      }
+      await maybeWarmPulse30dGitHubActivity(currentMetaSnapshot(), signal);
+      if (stopped()) {
+        return;
+      }
+      if (!releasesWarmed) {
+        releasesWarmed = true;
+        try {
+          ghReleasesHandle = trackPreloadHandle(
+            mb.objects.projection({ name: "github-releases" }, { speculative: true }),
+          );
+        } catch {
+          ghReleasesHandle = null;
+        }
+        await waitForProjectionSettle(ghReleasesHandle, signal, { waitForRefresh: true });
+      }
+      if (stopped()) {
+        return;
+      }
+      await maybeWarmFirstContributor({ signal, includeGithub: true });
+    } finally {
+      githubWarmupInFlight = false;
+    }
   }
 
   function scheduleRootIdlePreload() {
+    const hasScheduler =
+      typeof (/** @type {any} */ (mb)?.warmup?.registerWarmup) === "function" ||
+      typeof mb.whenIdle === "function";
     if (
       !isRootPath ||
       disposed ||
+      suspended ||
       idlePreloadScheduled ||
+      idlePreloadCompleted ||
       detectRootKind() === "folder" ||
-      typeof mb.whenIdle !== "function"
+      !hasScheduler
     ) {
       return;
     }
     idlePreloadScheduled = true;
-    cancelIdlePreload = scheduleIdleTask(() => {
-      cancelIdlePreload = null;
-      if (
-        disposed ||
-        !isRootPath ||
-        detectRootKind() === "folder" ||
-        pinChangedEventSeen ||
-        window.MetabrowserSourcePinGuard?.hasChanged?.() === true
-      ) {
-        return;
-      }
-      const livePulse = pulseHandle.get();
-      if (
-        !livePulse ||
-        typeof livePulse !== "object" ||
-        /** @type {Record<string, unknown>} */ (livePulse).is_repo === false
-      ) {
-        return;
-      }
-      idlePreloadExecuted = true;
-      // 1. Zero-API-cost asset prefetch (tab modules + stylesheets).
-      preloadRootTabAssets(doc);
-      // 2. Local Git projection warming (0 GitHub API cost).
-      try {
-        preloadHandles.push(
-          mb.objects.projection({
-            name: "git-pulse",
-            params: { window: "30d", scope: "default", include_churn: "1", sync: "0" },
-          }),
-        );
-      } catch {
-        // Ignore when projection is unavailable.
-      }
-      try {
-        preloadHandles.push(
-          mb.objects.projection({
-            name: "git-contributors",
-            params: {
-              window: "all",
-              scope: "default",
-              sort: "commits",
-              include_bots: "1",
-              include_coauthors: "0",
-              limit: OVERVIEW_CONTRIBUTORS_PRELOAD_LIMIT,
-              sync: "0",
-            },
-          }),
-        );
-      } catch {
-        // Ignore when projection is unavailable.
-      }
-      // 3. Speculative GitHub warming (<= 3 core pts total, 0 GraphQL pts, honoring autoPause).
-      if (isGithub) {
-        maybeWarmGitHub(
-          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null,
-        );
-      }
-    });
-  }
+    cancelIdlePreload = scheduleT2Warmup(
+      mb,
+      "folder:root-tabs",
+      async (ctx) => {
+        if (
+          disposed ||
+          suspended ||
+          ctx?.signal?.aborted ||
+          !isRootPath ||
+          detectRootKind() === "folder" ||
+          isPinStaleNow()
+        ) {
+          cancelIdlePreload = null;
+          if (!disposed && !idlePreloadCompleted) {
+            idlePreloadScheduled = false;
+          }
+          return;
+        }
+        const livePulse = pulseHandle.get();
+        if (
+          !livePulse ||
+          typeof livePulse !== "object" ||
+          /** @type {Record<string, unknown>} */ (livePulse).is_repo === false
+        ) {
+          cancelIdlePreload = null;
+          return;
+        }
+        idlePreloadExecuted = true;
+        t2Running = true;
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        preloadAbortController = controller;
+        const onT2Abort = () => controller?.abort();
+        ctx?.signal?.addEventListener("abort", onT2Abort, { once: true });
+        const warmSignal = controller?.signal ?? ctx?.signal;
+        const shouldStop = () =>
+          disposed ||
+          suspended ||
+          Boolean(warmSignal?.aborted) ||
+          !isRootPath ||
+          detectRootKind() === "folder" ||
+          isPinStaleNow();
 
-  /**
-   * Warm Activity and the releases speculatively once the idle preload has run and the
-   * repository metadata holds no automatic ask. A paint after its hold lifts warms them
-   * then, so a hold at the idle moment defers the warm-up rather than skipping it.
-   *
-   * @param {unknown} metaSnap
-   */
-  function maybeWarmGitHub(metaSnap) {
-    if (!isGithub || disposed || !idlePreloadExecuted || mb.autoRefreshHeld(metaSnap)) {
-      return;
-    }
-    if (!activityWarmed) {
-      activityWarmed = true;
-      try {
-        preloadHandles.push(
-          mb.objects.projection(
-            { name: "github-activity", params: { window: "30d" } },
-            { speculative: true },
-          ),
-        );
-      } catch {
-        // Ignore when projection is unavailable.
-      }
-    }
-    maybeScheduleReleasesPreload(metaSnap);
+        try {
+          // 1. Zero-API-cost asset prefetch (tab modules + non-blocking stylesheet attach + object-list).
+          await preloadRootTabAssets(doc);
+          if (shouldStop()) {
+            return;
+          }
+          try {
+            mb.objects?.prefetchList?.();
+          } catch {
+            // Ignore in stripped harnesses.
+          }
+
+          // 2. Local counterpart prefetch (0 GitHub API cost; runs even under GitHub rate-limit holds).
+          if (typeof mb.prefetchCounterpart === "function") {
+            for (const view of ["pulse", "activity", "contributors"]) {
+              if (shouldStop()) {
+                return;
+              }
+              if (warmedCounterparts.has(view)) {
+                continue;
+              }
+              try {
+                await mb.prefetchCounterpart("/view/", { view });
+                if (!shouldStop()) {
+                  warmedCounterparts.add(view);
+                }
+              } catch {
+                // Ignore counterpart prefetch errors in T2 warmup.
+              }
+            }
+          }
+          if (shouldStop()) {
+            return;
+          }
+
+          // 3. Local Treemap full rollup warming (0 GitHub API cost).
+          if (typeof mb.fetchRollup === "function") {
+            try {
+              const rollupPref = sanitizeFolderRollupState(mb.prefs?.get?.("folder.rollup", null));
+              await warmTreemapRollup(mb, "", rollupPref.includeIgnored, { signal: warmSignal });
+            } catch {
+              // Ignore in stripped harnesses.
+            }
+          }
+          if (shouldStop()) {
+            return;
+          }
+
+          // 4. Local `git-pulse` (30d + churn) and `git-pulse-commits` (30d) projections.
+          if (!pulse30dHandle) {
+            try {
+              pulse30dHandle = trackPreloadHandle(
+                mb.objects.projection({
+                  name: "git-pulse",
+                  params: { window: "30d", scope: "default", include_churn: "1", sync: "0" },
+                }),
+                onPulse30dPreloadUpdate,
+              );
+            } catch {
+              pulse30dHandle = null;
+            }
+          }
+          await waitForProjectionSettle(pulse30dHandle, warmSignal);
+          if (shouldStop()) {
+            return;
+          }
+          if (
+            pulse30dHandle &&
+            canRequestCommitBars(pulse30dHandle.get()) &&
+            !pulse30dCommitBarsWarmed
+          ) {
+            pulse30dCommitBarsWarmed = true;
+            try {
+              pulse30dCommitBarsHandle = trackPreloadHandle(
+                mb.objects.projection({
+                  name: "git-pulse-commits",
+                  params: { window: "30d", scope: "default", sync: "0" },
+                }),
+              );
+            } catch {
+              pulse30dCommitBarsHandle = null;
+            }
+          }
+          await waitForProjectionSettle(pulse30dCommitBarsHandle, warmSignal);
+          if (shouldStop()) {
+            return;
+          }
+
+          // 5. Local `updates` (all) projection.
+          if (!updatesAllHandle) {
+            try {
+              updatesAllHandle = trackPreloadHandle(
+                mb.objects.projection({
+                  name: "updates",
+                  params: { window: "all", scope: "default" },
+                }),
+              );
+            } catch {
+              updatesAllHandle = null;
+            }
+          }
+          await waitForProjectionSettle(updatesAllHandle, warmSignal);
+          if (shouldStop()) {
+            return;
+          }
+
+          // 6. Local `git-contributors` (all) + row #1 `git-contributor` detail projection.
+          if (!contributorsDirHandle) {
+            try {
+              contributorsDirHandle = trackPreloadHandle(
+                mb.objects.projection({
+                  name: "git-contributors",
+                  params: {
+                    window: "all",
+                    scope: "default",
+                    sort: "commits",
+                    include_bots: "1",
+                    include_coauthors: "0",
+                    limit: OVERVIEW_CONTRIBUTORS_PRELOAD_LIMIT,
+                    sync: "0",
+                  },
+                }),
+                () => {
+                  if (!t2Running) {
+                    void maybeWarmFirstContributor();
+                  }
+                },
+              );
+            } catch {
+              contributorsDirHandle = null;
+            }
+          }
+          await waitForProjectionSettle(contributorsDirHandle, warmSignal);
+          if (shouldStop()) {
+            return;
+          }
+          await maybeWarmFirstContributor({ signal: warmSignal, includeGithub: false });
+          if (shouldStop()) {
+            return;
+          }
+
+          // 7. Fallback `/api/source/refs` warm for Pulse Band 3 when `source-ref-selector.js`
+          // is absent/unmounted and has not yet cached both `"branch"` and `"tag"`. When a
+          // mounted `source-ref-selector` is present, its own T1 `chrome:source-refs` warmup
+          // (and open-popover / `pull_requests.refreshing` guard) already owns `/api/source/refs`.
+          if (
+            typeof window !== "undefined" &&
+            typeof window.location?.origin === "string" &&
+            window.location.origin.startsWith("http")
+          ) {
+            const selector = /** @type {any} */ (window).MetabrowserSourceRefSelector;
+            const selectorOwnsRefs =
+              typeof selector?.prefetchRefs === "function" && Boolean(selector?.mounted?.());
+            const refsAlreadyWarm =
+              selectorOwnsRefs ||
+              (typeof selector?.readCachedRefs === "function" &&
+                selector.readCachedRefs("branch") !== null &&
+                selector.readCachedRefs("tag") !== null);
+            if (!refsAlreadyWarm) {
+              const pulseMod = await loadPulseViewMod();
+              if (shouldStop()) {
+                return;
+              }
+              await pulseMod?.prefetchPulseRefs?.(mb, { signal: warmSignal });
+            }
+          }
+          if (shouldStop()) {
+            return;
+          }
+
+          // 8. Speculative GitHub warming (sequential, honoring autoPause / rate-limit holds).
+          if (isGithub) {
+            await maybeWarmGitHub(currentMetaSnapshot(), warmSignal);
+          }
+          if (!shouldStop()) {
+            idlePreloadCompleted = true;
+          }
+        } finally {
+          t2Running = false;
+          ctx?.signal?.removeEventListener("abort", onT2Abort);
+          if (preloadAbortController === controller) {
+            preloadAbortController = null;
+          }
+          cancelIdlePreload = null;
+          if (!disposed && !idlePreloadCompleted) {
+            idlePreloadScheduled = false;
+          }
+        }
+      },
+      { scope: "route:/view/", timeoutMs: OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS },
+    );
   }
 
   function repaint() {
@@ -3327,7 +4010,10 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     }
     if (!pinStale && desc.state === "ready" && pulseObj && pulseObj.is_repo !== false) {
       scheduleRootIdlePreload();
-      maybeWarmGitHub(metaSnap);
+      if (!t2Running) {
+        void maybeWarmGitHub(metaSnap);
+        void maybeWarmFirstContributor();
+      }
     }
   }
 
@@ -3385,17 +4071,16 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     }
     suspended = true;
     inView = false;
+    if (preloadAbortController) {
+      preloadAbortController.abort();
+      preloadAbortController = null;
+    }
     if (cancelIdlePreload) {
       cancelIdlePreload();
       cancelIdlePreload = null;
-      if (!idlePreloadExecuted) {
-        idlePreloadScheduled = false;
-      }
     }
-    if (cancelReleasesPreload) {
-      cancelReleasesPreload();
-      cancelReleasesPreload = null;
-      releasesPreloadScheduled = false;
+    if (!idlePreloadCompleted) {
+      idlePreloadScheduled = false;
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);

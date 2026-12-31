@@ -2563,6 +2563,10 @@ async def index(
         "provides": "MetabrowserSurfaceStore",
     }
     main_tabs_asset = {"src": _static_asset_url("main-tabs.js"), "provides": "MetabrowserMainTabs"}
+    warmup_scheduler_asset = {
+        "src": _static_asset_url("warmup-scheduler.js"),
+        "provides": "MetabrowserWarmup",
+    }
     on_demand_script_bundles = {
         # Idle prefetch and plugin demand share this loader. A plugin may call
         # synchronous mb.render() while its module evaluates, before idle runs.
@@ -2581,6 +2585,7 @@ async def index(
         "shell-tools": [
             surface_store_asset,
             main_tabs_asset,
+            warmup_scheduler_asset,
             {"src": menus_url, "provides": "MetabrowserMenus"},
             {"src": known_file_catalog_url},
             {"src": catalog_feed_url},

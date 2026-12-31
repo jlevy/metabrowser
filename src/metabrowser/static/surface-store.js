@@ -1567,20 +1567,27 @@
       return markAllFilesDirty();
     }
 
-    /** @type {MetabrowserSurfaceStore["clearHomePins"]} */
-    function clearHomePins() {
+    /** @param {{ preserveCleanRoot?: boolean }} [options] */
+    function clearHomePins(options = {}) {
       clearPins();
+      const preserveCleanRoot = options?.preserveCleanRoot === true;
       const rootKey = fileSurfaceKey("");
       /** @param {SurfaceEntry} entry */
       const isHomeEntry = (entry) =>
         entry.key === rootKey || entry.key === "pulls:list" || entry.key === "issues:list";
-      if (activeEntry && isHomeEntry(activeEntry)) {
+      /** @param {SurfaceEntry} entry */
+      const isCleanHomeEntry = (entry) =>
+        preserveCleanRoot &&
+        entry.key === rootKey &&
+        !entry.validator.revalidateFile &&
+        !entry.validator.rerenderRequired;
+      if (activeEntry && isHomeEntry(activeEntry) && !isCleanHomeEntry(activeEntry)) {
         // Keep the active home surface visible until its replacement commits so going home
         // never flashes a blank pane, while forcing a fresh render rather than resuming it.
         activeEntry.validator.revalidateFile = true;
         activeEntry.validator.rerenderRequired = true;
       }
-      evict((entry) => entry !== activeEntry && isHomeEntry(entry));
+      evict((entry) => entry !== activeEntry && isHomeEntry(entry) && !isCleanHomeEntry(entry));
     }
 
     /** @type {MetabrowserSurfaceStore["evictFile"]} */

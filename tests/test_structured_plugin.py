@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,10 @@ from metabrowser.builtin_plugins.structured.parser import (
 )
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.source import read_artifact_window
+from tests.required_tools import require_node
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PARSED_WARMUP_JS = Path(__file__).resolve().parent / "dom" / "structured-parsed-warmup-behavior.js"
 
 
 def test_parse_small_json(tmp_path: Path) -> None:
@@ -411,3 +416,19 @@ def test_parsed_endpoint_serializes_yaml_dates_binary_sets_and_non_finite_floats
     assert isinstance(cached.parsed["at"], datetime)
     assert cached.parsed["bin"] == b"hello"
     assert cached.parsed["tags"] == {"alpha", "beta"}
+
+
+def test_structured_table_mount_t2_parsed_prefetch_and_invalidation() -> None:
+    """Mounting `table` warms `/parsed` into the bounded LRU cache consumed by `tree`."""
+    require_node()
+    result = subprocess.run(
+        ["node", str(PARSED_WARMUP_JS), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"structured parsed warmup failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "structured parsed warmup OK" in result.stdout

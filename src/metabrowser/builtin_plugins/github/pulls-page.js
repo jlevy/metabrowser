@@ -960,6 +960,150 @@ export function mountPullsPage(container, _ctx, mb) {
   const listening = new AbortController();
   const { signal } = listening;
   let sessionAbort = new AbortController();
+  const PULL_HOVER_PREFETCH_MS = 60;
+  const PULLS_PAGE_TOP_ROWS = 5;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let hoverPrefetchTimer = null;
+  let topWarmKey = "";
+  /** @type {(() => void) | null} */
+  let cancelTopWarmup = null;
+  const warmup = /** @type {{
+    registerWarmup?: (
+      tier: "T1" | "T2" | "T3",
+      id: string,
+      fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+      options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+    ) => () => void,
+    pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
+    cancelScope?: (scope: string) => void,
+  } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
+  const unsubSavedWarm = mb.savedGitHubData?.subscribe(() => {
+    topWarmKey = "";
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+  });
+
+  function clearHoverPrefetch() {
+    if (hoverPrefetchTimer !== null) {
+      clearTimeout(hoverPrefetchTimer);
+      hoverPrefetchTimer = null;
+    }
+  }
+
+  /** @param {EventTarget | null} target */
+  function pullNumberFromTarget(target) {
+    if (!(target instanceof Element)) {
+      return null;
+    }
+    const item = target.closest(".mb-object-item[data-object-id], [data-number]");
+    if (!item) {
+      return null;
+    }
+    const raw = item.getAttribute("data-object-id") ?? item.getAttribute("data-number");
+    const num = Number(raw);
+    return Number.isSafeInteger(num) && num >= 1 ? num : null;
+  }
+
+  /** @param {number} num @param {AbortSignal} [warmSignal] */
+  function warmPullIntent(num, warmSignal) {
+    if (!Number.isSafeInteger(num) || num <= 0 || suspended || stopped || disposed) {
+      return;
+    }
+    void mb.prefetchCounterpart?.(`/pull/${num}`)?.catch?.(() => {});
+    if (activeSession?.peekPull) {
+      activeSession.peekPull(num);
+      activeSession.warmPulls?.([num]);
+      return;
+    }
+    void pullsRequest(mb.perf, "GET", `/api/plugin/github/pull?number=${num}&warm=1`, {
+      signal: warmSignal ?? sessionAbort.signal,
+    }).catch(() => {});
+  }
+
+  /** @param {number[]} candidates */
+  function scheduleTopPullsWarmup(candidates) {
+    if (suspended || stopped || disposed) {
+      return;
+    }
+    /** @type {number[]} */
+    const topNums = [];
+    for (const num of candidates) {
+      if (Number.isSafeInteger(num) && num >= 1 && !topNums.includes(num)) {
+        topNums.push(num);
+        if (topNums.length >= PULLS_PAGE_TOP_ROWS) {
+          break;
+        }
+      }
+    }
+    if (topNums.length === 0) {
+      return;
+    }
+    const key = topNums.join(",");
+    if (key === topWarmKey) {
+      return;
+    }
+    topWarmKey = key;
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (suspended || stopped || disposed || warmSignal?.aborted) {
+        return;
+      }
+      if (activeSession?.warmPulls) {
+        activeSession.warmPulls(topNums);
+        for (const num of topNums) {
+          if (suspended || stopped || disposed || warmSignal?.aborted) {
+            return;
+          }
+          await Promise.resolve(mb.prefetchCounterpart?.(`/pull/${num}`)).catch(() => {});
+        }
+        return;
+      }
+      for (const num of topNums) {
+        if (suspended || stopped || disposed || warmSignal?.aborted) {
+          return;
+        }
+        await Promise.resolve(mb.prefetchCounterpart?.(`/pull/${num}`)).catch(() => {});
+        if (suspended || stopped || disposed || warmSignal?.aborted) {
+          return;
+        }
+        await pullsRequest(mb.perf, "GET", `/api/plugin/github/pull?number=${num}&warm=1`, {
+          signal: warmSignal ?? sessionAbort.signal,
+        }).catch(() => {});
+      }
+    };
+
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelTopWarmup = warmup.registerWarmup(
+        "T2",
+        "pulls-page:top-rows",
+        ({ signal: s }) => run(s),
+        { scope: "page:pulls" },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void run(ac.signal), { timeout: 2000 });
+      cancelTopWarmup = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
+  }
   const scrollRoot =
     /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   const shell = createListPageShell(container, doc, {
@@ -1410,6 +1554,7 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     pageRowLines?.want(lineRows, source);
     pageRowReadiness?.want(readyRows, source);
+    scheduleTopPullsWarmup(mounted);
   }
 
   /** @param {string | null} name */
@@ -1665,6 +1810,48 @@ export function mountPullsPage(container, _ctx, mb) {
         { signal: sessionSignal },
       );
     }
+    if (typeof listHost.addEventListener === "function") {
+      listHost.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (suspended || stopped || disposed) {
+            return;
+          }
+          const num = pullNumberFromTarget(event.target);
+          if (num === null) {
+            return;
+          }
+          clearHoverPrefetch();
+          warmPullIntent(num, sessionSignal);
+          warmup?.pauseForNavigation?.("pulls-page-row-intent");
+        },
+        { passive: true, signal: sessionSignal },
+      );
+      listHost.addEventListener(
+        "pointerover",
+        (event) => {
+          if (suspended || stopped || disposed) {
+            return;
+          }
+          const num = pullNumberFromTarget(event.target);
+          if (num === null) {
+            return;
+          }
+          clearHoverPrefetch();
+          hoverPrefetchTimer = setTimeout(() => {
+            hoverPrefetchTimer = null;
+            if (!suspended && !stopped && !disposed) {
+              warmPullIntent(num, sessionSignal);
+            }
+          }, PULL_HOVER_PREFETCH_MS);
+        },
+        { passive: true, signal: sessionSignal },
+      );
+      listHost.addEventListener("pointerout", clearHoverPrefetch, {
+        passive: true,
+        signal: sessionSignal,
+      });
+    }
   }
 
   function attachListSessionListeners() {
@@ -1837,6 +2024,7 @@ export function mountPullsPage(container, _ctx, mb) {
               if (suspended || stopped || disposed) {
                 return;
               }
+              warmup?.pauseForNavigation?.("pulls-page-row-open");
               if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {
                 activeSession.controller.activate(object.number);
                 return;
@@ -1884,7 +2072,11 @@ export function mountPullsPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  const ready = Promise.all([headerReady, listReady]).then(() => {});
+  const ready = Promise.all([headerReady, listReady]).then(() => {
+    if (!suspended && !stopped && !disposed) {
+      resumeWarmupIfCurrent(mountWarmupGen);
+    }
+  });
 
   /** Whether `window.location.search` differs from the retained `pageQuery`. */
   function queryChanged() {
@@ -1902,6 +2094,11 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     suspended = true;
     sessionAbort.abort();
+    clearHoverPrefetch();
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+    topWarmKey = "";
+    warmup?.cancelScope?.("page:pulls");
     clearAgeTimer();
     toolbar?.suspend?.();
     unsubListFacets?.();
@@ -1967,6 +2164,7 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     suspend();
     stopped = true;
+    unsubSavedWarm?.();
     sessionAbort.abort();
     clearAgeTimer();
     listening.abort();

@@ -2641,6 +2641,8 @@ type MetabrowserSdk = {
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
   prefetchCounterpart(page: string, options?: { view?: string }): Promise<void>;
+  /** Drop cached `/api/counterpart` answers so subsequent headers revalidate. */
+  invalidateCounterpartCache?(): void;
   /** A view-phase destination mark before the label by default.
    * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
@@ -2758,6 +2760,8 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Unified top-down tiered warmup coordinator (`shell-tools`, static/warmup-scheduler.js). */
+  warmup?: MetabrowserWarmup;
   /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
   kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
@@ -7092,6 +7096,73 @@ declare global {
     reconfigure(options: Partial<MetabrowserSurfaceStoreOptions>): void;
   }>;
 
+  type WarmupTier = "T1" | "T2" | "T3";
+
+  type WarmupTaskContext = Readonly<{
+    signal: AbortSignal;
+    generation: number;
+  }>;
+
+  type WarmupTaskFn = (ctx: WarmupTaskContext) => unknown;
+
+  type WarmupRegistrationOptions = {
+    /** Higher runs first within the same tier (default 0). */
+    priority?: number;
+    /** Logical scope for bulk cancellation, e.g. "route:/view/", "pull:123", "panel:git". */
+    scope?: string;
+    /** Optional caller AbortSignal; aborting removes the task and aborts its run signal. */
+    signal?: AbortSignal;
+    /** Optional idle deadline passed to `mb.whenIdle` (default 2000 ms for T1, 3000 ms for T2/T3). */
+    timeoutMs?: number;
+    /** Max retries on non-abort failure (default 0). */
+    retries?: number;
+  };
+
+  type WarmupSnapshot = Readonly<{
+    paused: boolean;
+    generation: number;
+    running: string | null;
+    queued: Readonly<{ T1: string[]; T2: string[]; T3: string[] }>;
+  }>;
+
+  type MetabrowserWarmup = Readonly<{
+    registerWarmup(
+      tier: WarmupTier,
+      id: string,
+      fn: WarmupTaskFn,
+      options?: WarmupRegistrationOptions,
+    ): () => void;
+    pauseForNavigation(reason?: string, options?: { hard?: boolean; settleMs?: number }): number;
+    resumeWhenIdle(): void;
+    cancelScope(scope: string): void;
+    isPaused(): boolean;
+    generation(): number;
+    snapshot(): WarmupSnapshot;
+    reset(): void;
+    dispose(): void;
+  }>;
+
+  type WarmupSchedulerDeps = {
+    whenIdle?: (callback: () => void, options?: { timeout?: number }) => () => void;
+    document?: Pick<
+      Document,
+      "visibilityState" | "addEventListener" | "removeEventListener"
+    > | null;
+    setTimer?: (fn: () => void, ms: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+    pauseSafetyMs?: number;
+    interactiveSelector?: string;
+    installListeners?: boolean;
+  };
+
+  type MetabrowserWarmupRuntime = Readonly<{
+    PAUSE_SAFETY_MS: number;
+    DEFAULT_TIER_TIMEOUT_MS: Readonly<Record<WarmupTier, number>>;
+    INTERACTIVE_NAV_SELECTOR: string;
+    createWarmupScheduler(deps?: WarmupSchedulerDeps): MetabrowserWarmup;
+    shell(): MetabrowserWarmup;
+  }>;
+
   type MetabrowserSurfaceStoreRuntime = Readonly<{
     DEFAULT_BUDGETS: Readonly<SurfaceStoreBudgets>;
     PREFER_DETACHED_KINDS: ReadonlySet<string>;
@@ -7124,6 +7195,7 @@ declare global {
       surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;
     MetabrowserSurfaceStore?: MetabrowserSurfaceStoreRuntime;
+    MetabrowserWarmup?: MetabrowserWarmupRuntime;
     __metabrowserPendingSurface?: PendingSurfaceRecord | null;
     __metabrowserFontEpoch?: number;
     __metabrowserThemeEpoch?: number;

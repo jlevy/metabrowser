@@ -1183,7 +1183,7 @@ $ node tests/dom/repo-pulse-session.js
         "releasesPostBody": {
           "speculative": true
         },
-        "githubRequestCount": 6
+        "githubRequestCount": 9
       },
       "ghFewReleases": {
         "preloadedSheets": [
@@ -1196,8 +1196,10 @@ $ node tests/dom/repo-pulse-session.js
         "activityPostBody": {
           "speculative": true
         },
-        "releasesPostBody": null,
-        "githubRequestCount": 4
+        "releasesPostBody": {
+          "speculative": true
+        },
+        "githubRequestCount": 9
       },
       "ghRateLimited": {
         "preloadedSheets": [
@@ -1225,7 +1227,7 @@ $ node tests/dom/repo-pulse-session.js
         "releasesPostBody": {
           "speculative": true
         },
-        "githubRequestCount": 7,
+        "githubRequestCount": 10,
         "githubPostsWhileHeld": 0
       },
       "localGitRoot": {

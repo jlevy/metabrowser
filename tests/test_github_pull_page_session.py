@@ -1417,3 +1417,453 @@ def test_selected_core_preview_waits_for_description_and_keeps_parts_pending(ini
         "crossOwnerRetirement": True,
         "stagedReplacement": "A retained through B cancellation until C commits",
     }
+
+
+def test_pull_page_t3_timeline_commits_warmup_and_stack_page_keep_hold_diff() -> None:
+    """PR page warms pull-timeline Plane-A cache and pull-commits in T3 while on Guided Review;
+    stack-page caches into documentStacks for 0-fetch hydration and passes {inHand: true} to holdDiff."""
+    import subprocess
+    from pathlib import Path
+
+    from tests.required_tools import require_node
+
+    repo_root = Path(__file__).resolve().parents[1]
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { FakeElement, FakeNode } = require("./tests/dom/pulls-test-dom.js");
+if (!FakeElement.prototype.after) {
+  FakeElement.prototype.after = function (...nodes) {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      if (n && typeof n === "object") {
+        n.parentNode = this.parentNode;
+        this.parentNode.childNodes.splice(idx + 1 + i, 0, n);
+      }
+    }
+  };
+}
+if (!FakeElement.prototype.replaceWith) {
+  FakeElement.prototype.replaceWith = function (...nodes) {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    if (idx < 0) return;
+    const mapped = nodes.filter(Boolean);
+    for (const n of mapped) {
+      if (typeof n === "object") n.parentNode = this.parentNode;
+    }
+    this.parentNode.childNodes.splice(idx, 1, ...mapped);
+    this.parentNode = null;
+  };
+}
+if (!FakeElement.prototype.querySelector) {
+  FakeElement.prototype.querySelector = () => null;
+}
+if (!FakeElement.prototype.querySelectorAll) {
+  FakeElement.prototype.querySelectorAll = () => [];
+}
+if (!Object.getOwnPropertyDescriptor(FakeElement.prototype, "children")) {
+  Object.defineProperty(FakeElement.prototype, "children", {
+    get() {
+      return (this.childNodes ?? []).filter((n) => n && n.localName !== "#text");
+    },
+    configurable: true,
+  });
+}
+
+(async () => {
+  const doc = {
+    visibilityState: "visible",
+    hidden: false,
+    body: new FakeElement("body"),
+    activeElement: null,
+    createElement: (tag) => new FakeElement(tag),
+    createTextNode: (t) => new FakeNode("#text", String(t)),
+    createDocumentFragment: () => new FakeNode("#fragment"),
+    importNode: (n) => new FakeElement(n?.localName || "svg"),
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.document = doc;
+  globalThis.Element = FakeElement;
+  globalThis.HTMLElement = FakeElement;
+  globalThis.Node = FakeNode;
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return { body: { firstElementChild: new FakeElement("svg") } };
+    }
+  };
+  const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
+  const sdkSandbox = createSdkSandbox();
+  globalThis.window = {
+    metabrowser: sdkSandbox.metabrowser,
+    location: { pathname: "/stack/12/docs", search: "", hash: "" },
+    history: { state: null, pushState() {}, replaceState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+    navigator: { onLine: true },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    value: { onLine: true },
+    configurable: true,
+    writable: true,
+  });
+
+  const stackPage = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/stack-page.js")).href
+  );
+  const compPrefetch = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/comparison-prefetch.js")).href
+  );
+
+  // 1. prefetchStack populates documentStacks -> mountStackPage hydrates with 0 GET stack fetches!
+  const left = "1".repeat(40);
+  const right = "2".repeat(40);
+  const compRoute = `/api/plugin/github/stack-comparison?number=12&left=${left}&right=${right}`;
+  const stackEnvelope = {
+    source: "https://github.com/octo/demo",
+    number: 12,
+    state: "current",
+    reason: null,
+    fetched_at: new Date().toISOString(),
+    fresh_for_s: 300,
+    probe: { number: 12, held: null, every_s: 300 },
+    base_ref: "main",
+    head_ref: "stack-12",
+    states: { draft: 0, open: 1, merged: 0, closed: 0 },
+    authors: [{ login: "alice", avatar_url: null }],
+    mergers: [],
+    commits: 1,
+    labels: [],
+    moved: null,
+    files: ["docs/guide.md"],
+    pending: [],
+    lacking: [],
+    members: [
+      {
+        number: 12,
+        title: "Stack change 12",
+        state: "open",
+        draft: false,
+        fetching: false,
+        head: right,
+        base: left,
+        base_ref: "main",
+        head_ref: "stack-12",
+        author: { login: "alice", avatar_url: null },
+        labels: [],
+      },
+    ],
+    comparison: {
+      key: `${left}...${right}`,
+      left,
+      right,
+      route: compRoute,
+      rendered_route: `/api/plugin/github/stack-rendered?number=12`,
+      size_route: `/api/plugin/github/stack-size?number=12`,
+      files: ["docs/guide.md"],
+    },
+    guide: null,
+  };
+
+  const subs = new Set();
+  const savedGitHubData = {
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    reset() {
+      for (const fn of [...subs]) fn();
+    },
+  };
+  const counterparts = [];
+  const warmups = [];
+  const cancelledScopes = [];
+  const fetched = [];
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url));
+    if (String(url).startsWith("/api/plugin/github/stack?")) {
+      return { ok: true, status: 200, headers: { get: () => '"s-12"' }, json: async () => stackEnvelope };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+  };
+
+  const mb = {
+    ...require("./tests/dom/sdk-ref-fixture.js").refHelpers(doc),
+    savedGitHubData,
+    errors: { withRequestDeadline: (fn, opts) => fn(opts?.owner) },
+    perf: { measure: (_l, fn) => fn(), measureAsync: (_l, fn) => fn() },
+    prefetchCounterpart: async (p) => { counterparts.push(p); },
+    warmup: {
+      registerWarmup(tier, id, fn, options) {
+        warmups.push({ tier, id, fn, options });
+        return () => {};
+      },
+      pauseForNavigation() { return 1; },
+      cancelScope(scope) { cancelledScopes.push(scope); },
+    },
+    createMountClaim: sdkSandbox.metabrowser.createMountClaim,
+    createLoadingProgress: () => new FakeElement("div"),
+    ensureKindAssets: async () => {},
+    getRegisteredView: () => ({
+      prefetch: async () => ({ files: [{ path: "docs/guide.md" }] }),
+      typeCounts: async () => ({ docs: 1 }),
+      summary: async () => ({ dispose() {} }),
+      render: async (host) => {
+        host.textContent = "docs diff rendered";
+        return { dispose() {}, firstScreenSettled: Promise.resolve() };
+      },
+    }),
+    titleNodes: (t) => [String(t)],
+    formatInteger: String,
+    formatFileCount: (n) => `${n} files`,
+    formatTimestamp: String,
+    actorIdentity: () => new FakeElement("span"),
+    ageLabel: () => new FakeElement("span"),
+    relativeTime: () => "just now",
+    retellAge() {},
+    icons: { toggle: "<svg></svg>" },
+    pulseGlyph: () => "<svg></svg>",
+    objects: { registerHealthProvider: () => () => {} },
+    mountCounterpart: async () => {},
+    loadRepositoryLinks: async () => null,
+  };
+
+  // Pre-seed documentComparisons for Docs group so holdDiff receives { inHand: true }!
+  const docsKey = compPrefetch.comparisonKey({ ...stackPage.diffComparison(stackEnvelope.comparison), group: "docs" });
+  await compPrefetch.documentComparisons.read(docsKey, async () => ({ files: [{ path: "docs/guide.md" }] }));
+
+  const warmed = await stackPage.prefetchStack(12, undefined, mb);
+  assert.ok(warmed !== null && warmed.number === 12);
+  assert.ok(counterparts.includes("/stack/12"));
+  assert.equal(fetched.length, 1);
+
+  const beforeMount = fetched.length;
+  const subsBeforeMount = subs.size;
+  const host = new FakeElement("div");
+  const handle = stackPage.mountStackPage(host, { number: 12, tab: "docs" }, mb);
+  await handle.ready;
+  for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(
+    fetched.filter((u) => u.startsWith("/api/plugin/github/stack?")).length - beforeMount,
+    0,
+    "mountStackPage must hydrate from documentStacks with 0 GET stack fetches",
+  );
+  // Because comparison was inHand in documentComparisons, holdDiff uses the extended hold delay (inHand: true)
+  // and leaves no spinner flash once rendered.
+  assert.ok(host.textContent.includes("docs diff rendered"));
+  assert.ok(
+    warmups.some((w) => w.tier === "T3" && w.id === "stack:12:counterparts"),
+    "stack page must register T3 sibling counterpart warmup",
+  );
+
+  // Suspend cancels stack scope; savedGitHubData reset clears documentStacks!
+  handle.suspend();
+  assert.ok(cancelledScopes.includes("stack:12"));
+  savedGitHubData.reset();
+  assert.equal(stackPage.documentStacks.get(12), undefined, "savedGitHubData reset must clear documentStacks");
+  handle.dispose();
+  assert.equal(subs.size, subsBeforeMount, "mountStackPage dispose must leak 0 savedGitHubData subscriptions");
+
+  // 1b. Single-flight join: mountStackPage while prefetchStack is in flight sends 1 GET /stack, not 2 (B3/C2)!
+  let releaseInflightStack = null;
+  let stackJoinGets = 0;
+  const origStackFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/api/plugin/github/stack?")) {
+      stackJoinGets += 1;
+      await new Promise((resolve) => { releaseInflightStack = resolve; });
+      return { ok: true, status: 200, headers: { get: () => '"s-13"' }, json: async () => ({ ...stackEnvelope, number: 13 }) };
+    }
+    return origStackFetch(url);
+  };
+  const stackPrefetchP = stackPage.prefetchStack(13, undefined, mb);
+  const joinHost = new FakeElement("div");
+  const joinHandle = stackPage.mountStackPage(joinHost, { number: 13, tab: "docs" }, mb);
+  for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(stackJoinGets, 1, "mountStackPage must join in-flight prefetchStack instead of duplicating GET");
+  releaseInflightStack?.(undefined);
+  await Promise.all([stackPrefetchP, joinHandle.ready]);
+  assert.equal(stackJoinGets, 1, "stack single-flight join must complete with exactly 1 GET /stack");
+  joinHandle.dispose();
+  globalThis.fetch = origStackFetch;
+
+  // 2. Behavioral PR page test on Guided Review: Plane-A pull-timeline cache GET & pull-commits T3 warmup run!
+  const pullPage = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/pull-page.js")).href
+  );
+  const prWarmups = [];
+  const prCancelled = [];
+  const prFetched = [];
+  const prRev = "d".repeat(64);
+  const prHead = "3".repeat(40);
+  const prBase = "4".repeat(40);
+  const guidedBody = "Intro\n```guided-review\n- step 1\n```\n";
+  const prEnvelope = {
+    source: "https://github.com/octo/demo",
+    reader: "gh:alice",
+    number: 88,
+    state: "current",
+    reason: null,
+    fetched_at: new Date().toISOString(),
+    verified_at: new Date().toISOString(),
+    verified_by: "record",
+    record_revision: prRev,
+    fresh_for_s: 300,
+    refreshing: false,
+    core_preview: null,
+    last_refresh: { outcome: "succeeded", at: new Date().toISOString() },
+    record: {
+      source: "https://github.com/octo/demo",
+      reader: "gh:alice",
+      pull: {
+        number: 88,
+        title: "Guided PR",
+        body: guidedBody,
+        state: "open",
+        draft: false,
+        merged: false,
+        author: "alice",
+        created_at: "2026-12-24T10:00:00Z",
+        updated_at: "2026-12-24T10:00:00Z",
+        head: { sha: prHead, ref: "feat" },
+        base: { sha: prBase, ref: "main" },
+        html_url: "https://github.com/octo/demo/pull/88",
+        labels: [],
+      },
+      comparison: { base: prBase, head: prHead },
+      comments: [],
+      reviews: [],
+      review_threads: [],
+      checks: { total: 0, passed: 0, failed: 0, pending: 0, items: [] },
+    },
+  };
+  globalThis.window.location = { pathname: "/pull/88/guided", search: "", hash: "" };
+  globalThis.fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    prFetched.push(`${method} ${url}`);
+    if (String(url).startsWith("/api/plugin/github/pull?")) {
+      return { ok: true, status: 200, headers: { get: () => '"p-88"' }, json: async () => prEnvelope };
+    }
+    if (String(url).startsWith("/api/plugin/github/pull-timeline?")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"tl-88"' },
+        json: async () => ({
+          state: "complete",
+          record_revision: prRev,
+          events: [{ kind: "commit", oid: prHead, subject: "feat commit" }],
+        }),
+      };
+    }
+    if (String(url).startsWith("/api/plugin/github/pull-commits?")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"cm-88"' },
+        json: async () => ({
+          source: "https://github.com/octo/demo",
+          number: 88,
+          state: "current",
+          reason: null,
+          commit_source: "local",
+          head: prHead,
+          base: prBase,
+          base_ref: "main",
+          comparison_available: true,
+          refreshing: false,
+          capped: false,
+          head_checks: null,
+          commits: [],
+        }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+  };
+
+  const prMb = {
+    ...mb,
+    ...require("./tests/dom/sdk-ref-fixture.js").refHelpers(doc),
+    ...require("./tests/dom/sdk-ref-fixture.js").agesFrom(doc, () => ({ label: "now", className: "age" })),
+    formatTimestamp: () => "now",
+    sourceKind: () => "git_revision",
+    navigation: { href: () => "/view/", open: async () => {} },
+    plugins: { load: async () => ({}) },
+    ensureAsset: async () => {},
+    loadChangedFilesTree: async () => ({ statusBreakdown: () => [] }),
+    whenIdle: (cb) => {
+      cb();
+      return () => {};
+    },
+    warmup: {
+      registerWarmup(tier, id, fn, options) {
+        prWarmups.push({ tier, id, fn, options });
+        return () => {};
+      },
+      pauseForNavigation() { return 1; },
+      cancelScope(scope) { prCancelled.push(scope); },
+    },
+  };
+
+  const prHost = new FakeElement("main");
+  const prHandle = pullPage.mountPullPage(
+    prHost,
+    { number: 88, tab: "guided", reader: { initial: { etag: '"p-88"', body: prEnvelope, verified: null, at: Date.now() }, fetchAfterMs: 0 } },
+    prMb,
+  );
+  prHandle.activate();
+  for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r));
+
+  const timelineWarmup = prWarmups.find((w) => w.tier === "T3" && w.id === "pull:88:timeline");
+  const commitsWarmup = prWarmups.find((w) => w.tier === "T3" && w.id === "pull:88:commits");
+  assert.ok(timelineWarmup, "Guided Review must schedule T3 Plane-A pull-timeline cache warmup");
+  assert.ok(commitsWarmup, "Guided Review must schedule T3 pull-commits warmup");
+
+  // Run both T3 warmups while still on Guided Review!
+  await timelineWarmup.fn({ signal: new AbortController().signal, generation: 1 });
+  await commitsWarmup.fn({ signal: new AbortController().signal, generation: 1 });
+  assert.ok(
+    prFetched.some((r) => r.startsWith("GET /api/plugin/github/pull-timeline?")),
+    "Plane-A GET pull-timeline must execute on Guided Review",
+  );
+  assert.equal(
+    prFetched.some((r) => r.startsWith("POST /api/plugin/github/pull-timeline-refresh")),
+    false,
+    "upstream POST pull-timeline-refresh must stay gated on Conversation",
+  );
+  assert.ok(
+    prFetched.some((r) => r.startsWith("GET /api/plugin/github/pull-commits?")),
+    "T3 warmup must prefetch GET pull-commits before Commits tab is clicked",
+  );
+
+  // Suspend cancels pull:88 warmup scope cleanly.
+  prHandle.suspend();
+  assert.ok(prCancelled.includes("pull:88"));
+  prHandle.dispose();
+
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

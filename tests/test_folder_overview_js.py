@@ -10,6 +10,7 @@ from tests.required_tools import require_node
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_JS = Path(__file__).resolve().parent / "dom" / "folder-overview-behavior.js"
+T2_WARMUP_TEST_JS = Path(__file__).resolve().parent / "dom" / "folder-t2-warmup-behavior.js"
 
 
 def test_folder_overview_composer() -> None:
@@ -25,6 +26,22 @@ def test_folder_overview_composer() -> None:
         f"folder Overview behavior failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
     )
     assert "folder overview OK" in result.stdout
+
+
+def test_folder_sibling_t2_warmup_and_cache_alignment() -> None:
+    """T2 warms exact Treemap/Pulse/Activity/Contributors keys and attaches stylesheets."""
+    require_node()
+    result = subprocess.run(
+        ["node", str(T2_WARMUP_TEST_JS), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"folder T2 warmup failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "folder T2 warmup OK" in result.stdout
 
 
 def _overview_rules() -> str:

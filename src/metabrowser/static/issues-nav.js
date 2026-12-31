@@ -92,8 +92,11 @@
    *   scrollRoot(): HTMLElement | null,
    *   openIssue(route: {number: number, replace?: boolean}): Promise<unknown>,
    *   pageFor(number: number): unknown,
-   *   schedulePrefetch(callback: () => void): unknown,
+   *   schedulePrefetch(callback: () => void | Promise<unknown>): unknown,
    *   cancelPrefetch(handle: unknown): void,
+   *   pauseForNavigation?(reason: string): number | undefined,
+   *   resumeWhenIdle?(pauseGen?: number): void,
+   *   prefetchList?(): void | Promise<unknown>,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    *   onDisabled?: () => void,
@@ -147,6 +150,7 @@
           return;
         }
         try {
+          deps.prefetchList?.();
           const view = await deps.loadView(KIND);
           if (!view) {
             throw new Error("no plugin renders the list of issues");
@@ -168,8 +172,12 @@
                 operationalStatus: deps.operationalStatus?.() ?? null,
                 refreshParts: deps.refreshParts?.() ?? null,
                 scrollRoot: deps.scrollRoot(),
-                open: (/** @type {{number: number, replace?: boolean}} */ route) =>
-                  deps.openIssue(route),
+                open: (/** @type {{number: number, replace?: boolean}} */ route) => {
+                  const pauseGen = deps.pauseForNavigation?.("nav:issues:open");
+                  return Promise.resolve(deps.openIssue(route)).finally(() => {
+                    deps.resumeWhenIdle?.(pauseGen);
+                  });
+                },
                 pageFor: (/** @type {number} */ number) => deps.pageFor(number),
                 onPageChange: (listener) => deps.routes.onPageChange(listener),
                 filterChanged,
@@ -214,10 +222,17 @@
         return;
       }
       shown = true;
+      const pauseGen = deps.pauseForNavigation?.("nav:issues");
       if (handle === null) {
-        void ensureMounted();
+        void ensureMounted()
+          .then(() => /** @type {any} */ (handle)?.whenReady?.())
+          .finally(() => {
+            deps.resumeWhenIdle?.(pauseGen);
+          });
       } else {
-        handle.setShown(true);
+        void Promise.resolve(handle.setShown(true)).finally(() => {
+          deps.resumeWhenIdle?.(pauseGen);
+        });
       }
     }
 
@@ -309,7 +324,7 @@
         prefetch = deps.schedulePrefetch(() => {
           prefetch = null;
           if (!disposed && !disabled && handle === null) {
-            void ensureMounted();
+            return ensureMounted();
           }
         });
       }
@@ -493,6 +508,30 @@
       if (!routes || !sdk) {
         return;
       }
+      const warmup = /** @type {{
+        registerWarmup?: (
+          tier: "T1" | "T2" | "T3",
+          id: string,
+          fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+          options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+        ) => () => void,
+        pauseForNavigation?: (reason?: string) => number,
+        resumeWhenIdle?: () => void,
+        generation?: () => number,
+      } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
+      /** @param {string} reason */
+      const pauseWarmup = (reason) => warmup?.pauseForNavigation?.(reason);
+      /** @param {number | undefined} [pauseGen] */
+      const resumeWarmup = (pauseGen) => {
+        if (
+          typeof warmup?.resumeWhenIdle === "function" &&
+          (pauseGen === undefined ||
+            typeof warmup?.generation !== "function" ||
+            warmup.generation() === pauseGen)
+        ) {
+          warmup.resumeWhenIdle();
+        }
+      };
       const nav = createIssuesNav({
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
@@ -523,8 +562,28 @@
             console.error("metabrowser issues tab: the issue could not open", error);
           }),
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
-        schedulePrefetch: (callback) =>
-          sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+        pauseForNavigation: pauseWarmup,
+        resumeWhenIdle: resumeWarmup,
+        prefetchList: () => sdk.objects?.prefetchList?.(),
+        schedulePrefetch: (callback) => {
+          const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await Promise.resolve(sdk.objects?.prefetchList?.()).catch(() => {});
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await callback();
+          };
+          if (typeof warmup?.registerWarmup === "function") {
+            return warmup.registerWarmup("T1", "nav:issues", ({ signal: s }) => run(s), {
+              scope: "nav:issues",
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            });
+          }
+          return sdk.whenIdle(() => void run(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
           const said = document.createElement("p");
@@ -550,6 +609,25 @@
       const container = document.getElementById("tab-issues");
       listening = new AbortController();
       const { signal } = listening;
+      const tabTrigger = document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]');
+      /** @type {number | undefined} */
+      let pointerPauseGen;
+      tabTrigger?.addEventListener(
+        "pointerdown",
+        () => {
+          pointerPauseGen = pauseWarmup("nav:issues");
+          sdk.objects?.prefetchList?.();
+        },
+        { passive: true, signal },
+      );
+      const cancelPointerPause = () => {
+        if (pointerPauseGen !== undefined) {
+          resumeWarmup(pointerPauseGen);
+          pointerPauseGen = undefined;
+        }
+      };
+      tabTrigger?.addEventListener("pointercancel", cancelPointerPause, { passive: true, signal });
+      tabTrigger?.addEventListener("pointerleave", cancelPointerPause, { passive: true, signal });
       container?.addEventListener(
         "focusin",
         (event) => {
