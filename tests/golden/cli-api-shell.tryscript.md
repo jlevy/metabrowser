@@ -1253,6 +1253,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/softschema/describe",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/sqlite/children",
       "methods": [
         "GET",
@@ -1558,7 +1566,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 146
+  "count": 147
 }
 ? 0
 ```

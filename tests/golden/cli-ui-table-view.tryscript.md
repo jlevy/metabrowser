@@ -13,16 +13,33 @@ $ node tests/dom/softschema-collection-session.js
 {
   "cold index": "Indexing the collection",
   "collection discovery": "512 paths checked",
+  "single-table auto-open": {
+    "table": "person/v2",
+    "live": "external",
+    "catalog": "/view/people?catalog=1#table"
+  },
+  "multi-table catalog": {
+    "href": "/view/people#table",
+    "sections": [
+      "Tables",
+      "Problems (1)"
+    ]
+  },
+  "unknown table alert": "Table “missing-table” was not found in this folder.",
+  "lru eviction": {
+    "max": 4,
+    "evictedOldest": true
+  },
   "partial index": "Some records may be missing because the scan reached its total size limit and 2 paths could not be read.",
   "bounded scan": "Some records may be missing because the scan reached its file and folder limit and 1 file was too large to read.",
-  "published table": {
-    "label": "Person",
-    "count": "577 records",
-    "href": "/view/people?table=person%2Fv2"
+  "record file view": {
+    "action": "Open in table",
+    "href": "/view/people?table=example%3APerson%2Fv1&record=r.ada"
   },
-  "background refresh": "the catalog stays visible during a quiet refresh",
-  "return before the renderer arrives": "the catalog keeps the same links",
-  "return from a mounted table": "/view/people?table="
+  "schema file view": {
+    "title": "Person",
+    "stats": "2 fields · 1 required · 1 definition"
+  }
 }
 ? 0
 ```

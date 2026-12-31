@@ -44,7 +44,8 @@ html          builtin active html                   -                           
 image         builtin active -                      -                           1     -
 markdown      builtin active markdown,mermaid       pdf                         4     -
 pdf           builtin active pdf                    -                           1     2
-softschema    builtin active -                      structured,table            1     1
+softschema    builtin active -                      markdown,structured,        4     2
+                                                    table
 sqlite        builtin active sqlite                 table                       3     3
 structured    builtin active structured             table                       3     1
 table         builtin active -                      -                           0     5
@@ -480,19 +481,25 @@ $ metab plugins list --json
       "static_root": "[BUILTIN]/softschema",
       "kinds": [],
       "requires": [
+        "markdown",
         "structured",
         "table"
       ],
       "python_requires": [
+        "pyyaml",
         "softschema",
         "starlette"
       ],
       "views": [
-        "table"
+        "table",
+        "record",
+        "record",
+        "schema"
       ],
-      "view_count": 1,
+      "view_count": 4,
       "data_hooks": [
-        "collection"
+        "collection",
+        "describe"
       ],
       "disabled_data_hooks": []
     },
@@ -844,7 +851,7 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents, table

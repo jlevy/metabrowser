@@ -36,7 +36,7 @@ from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from metabrowser.plugin_api import (
     TABLE_CELL_PREVIEW_CHARS,
@@ -278,6 +278,36 @@ def _filter_test(table: MemoryTable, item: Filter) -> RowTest:
 
         return contains
     wanted = table.operand_key(number, value)
+    if item.op in ("eq", "ne") and getattr(table.columns[number], "list", False):
+        list_keys_fn = getattr(table, "list_keys", None)
+        if callable(list_keys_fn):
+            get_list_keys = cast(
+                "Callable[[int, int], Sequence[SortKey] | None]",
+                list_keys_fn,
+            )
+
+            def list_test(index: int) -> bool:
+                if table.is_null(index, number):
+                    return False
+                elements = get_list_keys(index, number)
+                if elements is None:
+                    return False
+                matched = False
+                for key in elements:
+                    if key == NULL_KEY:
+                        continue
+                    if (
+                        key[0] == 1
+                        and wanted[0] == 1
+                        and (type(key[1]) is bool) != (type(wanted[1]) is bool)
+                    ):
+                        continue
+                    if key == wanted:
+                        matched = True
+                        break
+                return matched if item.op == "eq" else not matched
+
+            return list_test
     compare = _COMPARISONS[item.op]
 
     def test(index: int) -> bool:
@@ -328,12 +358,23 @@ class Scan:
     examined: int
 
 
-def scan(table: MemoryTable, tests: Sequence[RowTest], budget: Budget, *, descending: bool) -> Scan:
+def scan(
+    table: MemoryTable,
+    tests: Sequence[RowTest],
+    budget: Budget,
+    *,
+    descending: bool,
+    row_subset: Sequence[int] | None = None,
+) -> Scan:
     """Visit the rows in file order, or its reverse, keeping those every test passes,
     until the budget runs out."""
 
-    total = table.row_count
-    visit = range(total - 1, -1, -1) if descending else range(total)
+    if row_subset is not None:
+        total = len(row_subset)
+        visit: Sequence[int] = _Reversed(row_subset) if descending else row_subset
+    else:
+        total = table.row_count
+        visit = range(total - 1, -1, -1) if descending else range(total)
     if not tests:
         return Scan(matches=visit, complete=True, examined=total)
     matches: list[int] = []
@@ -503,7 +544,13 @@ def _next_after(
     return token if token is not None else positional_cursor(end, table.generation)
 
 
-def page(table: MemoryTable, query: TableQuery, budget: Budget) -> TablePage:
+def page(
+    table: MemoryTable,
+    query: TableQuery,
+    budget: Budget,
+    *,
+    row_subset: Sequence[int] | None = None,
+) -> TablePage:
     """One page of a memory table's rows, in the collection envelope."""
 
     tests: list[RowTest] = [_filter_test(table, item) for item in query.filters]
@@ -515,7 +562,13 @@ def page(table: MemoryTable, query: TableQuery, budget: Budget) -> TablePage:
     limit = page_row_limit(query.limit, table.cells_per_row(columns))
     # A query with no sort is in file order, so its scan visits rows in that order and
     # what it finds before the budget runs out is a prefix of the answer.
-    found = scan(table, tests, budget, descending=query.sort is None and query.order == "desc")
+    found = scan(
+        table,
+        tests,
+        budget,
+        descending=query.sort is None and query.order == "desc",
+        row_subset=row_subset,
+    )
     count_complete = found.complete and not table.rows_cut
     examined = None if found.complete else found.examined
     ordering = _ordered(table, query, found.matches, budget) if found.complete else None

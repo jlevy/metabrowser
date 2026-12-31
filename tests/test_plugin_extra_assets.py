@@ -174,6 +174,13 @@ def test_asset_config_names_every_plugin_once_and_each_kind_by_plugin() -> None:
     assert list(assets["plugins"]) == [plugin.name for plugin in server._LOADED_PLUGINS]
     assert assets["kinds"]["markdown"] == ["markdown"]
     assert assets["kinds"]["structured"] == ["structured"]
+    assert assets["kinds"]["folder"] == ["folder"]
+    assert assets["offeredViews"]["markdown"] == {"record": "softschema"}
+    assert assets["offeredViews"]["structured"] == {
+        "record": "softschema",
+        "schema": "softschema",
+    }
+    assert assets["offeredViews"]["folder"]["table"] == "softschema"
     assert all(name in assets["plugins"] for names in assets["kinds"].values() for name in names)
 
 

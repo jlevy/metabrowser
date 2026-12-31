@@ -225,6 +225,42 @@ def list_plugins(
         )
     headers = ["NAME", "SOURCE", "STATUS", "KINDS", "REQUIRES", "VIEWS", "HOOKS"]
     if rows:
+        # Wrap wide comma-separated REQUIRES cells across continuation rows whenever the
+        # table would exceed MAX_HELP_WIDTH (88 cols) so no line overflows or truncates.
+        column_gap = 1
+        col_widths = [
+            max(len(headers[i]), *(len(row[i]) for row in rows)) for i in range(len(headers))
+        ]
+        total_width = sum(col_widths) + column_gap * (len(headers) - 1)
+        if total_width > MAX_HELP_WIDTH:
+            req_idx = 4
+            other_width = sum(w for i, w in enumerate(col_widths) if i != req_idx) + column_gap * (
+                len(headers) - 1
+            )
+            max_req_width = max(len(headers[req_idx]), MAX_HELP_WIDTH - other_width)
+            wrapped_rows: list[list[str]] = []
+            for row in rows:
+                req_cell = row[req_idx]
+                if len(req_cell) <= max_req_width or "," not in req_cell:
+                    wrapped_rows.append(row)
+                    continue
+                tokens = req_cell.split(",")
+                lines: list[str] = []
+                current = ""
+                for idx, tok in enumerate(tokens):
+                    suffix = "," if idx < len(tokens) - 1 else ""
+                    piece = f"{tok}{suffix}"
+                    if current and len(current) + len(piece) > max_req_width:
+                        lines.append(current)
+                        current = piece
+                    else:
+                        current = f"{current}{piece}"
+                if current:
+                    lines.append(current)
+                wrapped_rows.append([*row[:req_idx], lines[0], *row[req_idx + 1 :]])
+                for cont in lines[1:]:
+                    wrapped_rows.append(["", "", "", "", cont, "", ""])
+            rows = wrapped_rows
         out.table(
             headers,
             rows,
@@ -238,7 +274,7 @@ def list_plugins(
                 _dim_dash,
                 _dim_dash,
             ),
-            column_gap=1,
+            column_gap=column_gap,
         )
         if disabled_notes:
             pal = out.stdout_palette

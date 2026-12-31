@@ -1,0 +1,218 @@
+/* On-demand styles for SoftSchema collection overview, record, and schema views.
+   Uses only semantic design tokens from static/styles.css — zero local color literals
+   and zero --font-mono chrome declarations. */
+
+.softschema-overview,
+.softschema-record-view,
+.softschema-schema-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--content-padding-y);
+  max-width: 64rem;
+}
+
+.softschema-overview-header,
+.softschema-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.softschema-overview-title,
+.softschema-detail-title {
+  margin: 0;
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+}
+
+.softschema-overview-stats,
+.softschema-detail-stats {
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.softschema-meta-pills,
+.softschema-state-pills,
+.softschema-defs-list,
+.softschema-constraint-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--chip-cluster-gap);
+}
+
+.softschema-state-pills {
+  margin-inline-start: 8px;
+}
+
+.softschema-pill {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+
+.softschema-pill[data-state="valid"] {
+  border-color: var(--status-success);
+  color: var(--status-success-soft-text);
+}
+
+.softschema-pill[data-state="repaired"] {
+  border-color: var(--status-warning);
+  color: var(--status-warning-text);
+}
+
+.softschema-pill[data-state="invalid"],
+.softschema-pill[data-state="malformed"],
+.softschema-pill[data-state="unreadable"] {
+  border-color: var(--status-error);
+  color: var(--status-error-text);
+}
+
+.softschema-pill[data-state="unbound"],
+.softschema-pill[data-state="info"] {
+  border-color: var(--status-info);
+  color: var(--status-info-text);
+}
+
+.softschema-table-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.softschema-table-link {
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.softschema-table-link:hover {
+  text-decoration: underline;
+}
+
+.softschema-table-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.softschema-schema-link {
+  color: var(--muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.softschema-schema-link:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.softschema-table-desc,
+.softschema-detail-desc {
+  margin: 0;
+  color: var(--muted);
+}
+
+.softschema-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.softschema-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.softschema-open-table {
+  margin-inline-start: auto;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.softschema-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(8em, 12em) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.softschema-meta-grid > dt {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.softschema-meta-grid > dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.softschema-diagnostic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.softschema-diagnostic-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.softschema-fields-table {
+  width: 100%;
+}
+
+.softschema-field-title {
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+
+.softschema-muted {
+  color: var(--muted);
+}
+
+.softschema-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-end: var(--content-padding-y);
+}
+
+.softschema-status-row[hidden] {
+  display: none;
+}
+
+.softschema-record-markdown {
+  min-width: 0;
+}
+
+.softschema-problem-path {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.softschema-problem-path:hover {
+  text-decoration: underline;
+}
