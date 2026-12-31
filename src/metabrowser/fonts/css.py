@@ -186,25 +186,88 @@ def _parse_weight_bounds(weight: str | int) -> tuple[int, int]:
     return (min(parts[0], parts[-1]), max(parts[0], parts[-1]))
 
 
-def _range_intersects(unicode_range: str | None, codepoint_lo: int, codepoint_hi: int) -> bool:
+def _parse_unicode_ranges(unicode_range: str | None) -> list[tuple[int, int]]:
+    """Parse a CSS `unicode-range` descriptor into sorted, merged `(lo, hi)` intervals."""
     if not unicode_range:
-        return True
+        return [(0x0000, 0x10FFFF)]
+    raw: list[tuple[int, int]] = []
     for raw_part in unicode_range.split(","):
         token = raw_part.strip().upper()
         if not token.startswith("U+"):
             continue
         body = token[2:]
         if "?" in body:
-            lo_hex = body.replace("?", "0")
-            hi_hex = body.replace("?", "F")
-            lo = int(lo_hex, 16)
-            hi = int(hi_hex, 16)
+            lo = int(body.replace("?", "0"), 16)
+            hi = int(body.replace("?", "F"), 16)
         elif "-" in body:
             lo_s, hi_s = body.split("-", 1)
             lo = int(lo_s, 16)
             hi = int(hi_s, 16)
         else:
             lo = hi = int(body, 16)
+        lo = max(0x0000, min(0x10FFFF, lo))
+        hi = max(0x0000, min(0x10FFFF, hi))
+        if lo <= hi:
+            raw.append((lo, hi))
+    if not raw:
+        return []
+    raw.sort()
+    merged: list[tuple[int, int]] = [raw[0]]
+    for lo, hi in raw[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1:
+            merged[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def _subtract_unicode_ranges(
+    base: list[tuple[int, int]], excluded: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Return sorted, disjoint intervals representing `base \\ excluded`."""
+    if not base or not excluded:
+        return list(base)
+    result: list[tuple[int, int]] = []
+    ex_idx = 0
+    ex_len = len(excluded)
+    for lo, hi in base:
+        cur = lo
+        while ex_idx < ex_len and excluded[ex_idx][1] < cur:
+            ex_idx += 1
+        j = ex_idx
+        while j < ex_len and excluded[j][0] <= hi:
+            ex_lo, ex_hi = excluded[j]
+            if ex_lo > cur:
+                result.append((cur, ex_lo - 1))
+            cur = max(cur, ex_hi + 1)
+            if cur > hi:
+                break
+            j += 1
+        if cur <= hi:
+            result.append((cur, hi))
+    return result
+
+
+def _format_unicode_ranges(intervals: list[tuple[int, int]]) -> str:
+    """Format sorted `(lo, hi)` codepoint intervals as a CSS `unicode-range` list."""
+    parts: list[str] = []
+    for lo, hi in intervals:
+        if lo == hi:
+            parts.append(f"U+{lo:04X}")
+        else:
+            parts.append(f"U+{lo:04X}-{hi:04X}")
+    return ", ".join(parts)
+
+
+def _merge_unicode_range_strings(range_strings: list[str]) -> list[tuple[int, int]]:
+    if not range_strings:
+        return []
+    return _parse_unicode_ranges(", ".join(range_strings))
+
+
+def _range_intersects(unicode_range: str | None, codepoint_lo: int, codepoint_hi: int) -> bool:
+    for lo, hi in _parse_unicode_ranges(unicode_range):
         if lo <= codepoint_hi and hi >= codepoint_lo:
             return True
     return False
@@ -680,14 +743,17 @@ def _compile_fontset_base(
         "serif": [],
         "mono": [],
     }
+    emitted_primary_roles: set[FontRoleName] = set()
 
     if emit_faces and face_src_fn is not None:
         for role_name in role_names:
             role = fontset.roles.by_name(role_name)
+            emitted_override_range_strs: list[str] = []
             for idx, override in enumerate(role.overrides):
                 ov_faces = override_faces_by_key.get((role_name, idx), [])
                 if not ov_faces:
                     continue
+                emitted_override_range_strs.append(override.unicode_range)
                 ov_family = _scoped_family(
                     override.family,
                     role=role_name,
@@ -710,6 +776,7 @@ def _compile_fontset_base(
                             stretch_override=override.stretch,
                         )
                     )
+            excluded_ranges = _merge_unicode_range_strings(emitted_override_range_strs)
             family = _scoped_family(
                 role.family,
                 role=role_name,
@@ -717,6 +784,15 @@ def _compile_fontset_base(
                 family_tag=safe_tag,
             )
             for face in primary_faces_by_role[role_name]:
+                unicode_range_override: str | None = None
+                if excluded_ranges:
+                    remaining = _subtract_unicode_ranges(
+                        _parse_unicode_ranges(face.unicode_range), excluded_ranges
+                    )
+                    if not remaining:
+                        continue
+                    unicode_range_override = _format_unicode_ranges(remaining)
+                emitted_primary_roles.add(role_name)
                 blocks.append(
                     _emit_font_face(
                         family,
@@ -725,6 +801,7 @@ def _compile_fontset_base(
                         src_url=face_src_fn(face),
                         feature_settings=role.feature_settings,
                         size_adjust=role.size_adjust,
+                        unicode_range_override=unicode_range_override,
                         stretch_override=role.stretch,
                     )
                 )
@@ -735,8 +812,12 @@ def _compile_fontset_base(
 
     def role_stack(role_name: FontRoleName) -> str:
         role = fontset.roles.by_name(role_name)
-        parts: list[str] = [_quote_family(fam) for fam in emitted_override_families[role_name]]
-        if primary_faces_by_role[role_name]:
+        parts: list[str] = []
+        # Keep the primary family FIRST in the stack (with override codepoints subtracted
+        # from its unicode-range above) so WebKit and Blink both resolve 1ex, 1cap, and
+        # line-box metrics from the primary face rather than from a size-adjusted numeral
+        # or glyph override (e.g., Public's Arimo 105.1% U+0030-0039 override).
+        if role_name in emitted_primary_roles:
             primary_family = _scoped_family(
                 role.family,
                 role=role_name,
@@ -744,11 +825,12 @@ def _compile_fontset_base(
                 family_tag=safe_tag,
             )
             parts.append(_quote_family(primary_family))
-        elif use_bundled_offline:
+        elif use_bundled_offline and not emitted_override_families[role_name]:
             if role_name == "sans" and "Source Sans 3 Variable" not in role.fallback:
                 parts.append(_OFFLINE_BUNDLED_SANS)
             elif role_name == "serif" and "PT Serif" not in role.fallback:
                 parts.append(_OFFLINE_BUNDLED_SERIF)
+        parts.extend(_quote_family(fam) for fam in emitted_override_families[role_name])
         parts.append(role.fallback)
         return ", ".join(parts)
 
@@ -886,13 +968,16 @@ def compile_fontset_css(
     sans_stack = base.sans_stack
     use_bundled_offline = base.use_bundled_offline
     emitted_sidebar_override_families: list[str] = []
+    emitted_sidebar_primary = False
 
     if fontset.delivery == "cached" and manifest is not None:
         sans_role = fontset.roles.sans
+        emitted_sidebar_override_range_strs: list[str] = []
         for idx, override in enumerate(sans_role.overrides):
             ov_faces = override_faces_by_key.get(("sans", idx), [])
             if not ov_faces:
                 continue
+            emitted_sidebar_override_range_strs.append(override.unicode_range)
             sb_ov_family = _scoped_family(
                 override.family,
                 role="sans",
@@ -915,6 +1000,7 @@ def compile_fontset_css(
                         stretch_override=override.stretch,
                     )
                 )
+        sidebar_excluded_ranges = _merge_unicode_range_strings(emitted_sidebar_override_range_strs)
         sidebar_family = _scoped_family(
             sans_role.family,
             role="sans",
@@ -922,6 +1008,15 @@ def compile_fontset_css(
             sidebar=True,
         )
         for face in primary_faces_by_role["sans"]:
+            unicode_range_override = None
+            if sidebar_excluded_ranges:
+                remaining = _subtract_unicode_ranges(
+                    _parse_unicode_ranges(face.unicode_range), sidebar_excluded_ranges
+                )
+                if not remaining:
+                    continue
+                unicode_range_override = _format_unicode_ranges(remaining)
+            emitted_sidebar_primary = True
             blocks.append(
                 _emit_font_face(
                     sidebar_family,
@@ -930,14 +1025,15 @@ def compile_fontset_css(
                     src_url=src_fn(face),
                     feature_settings=sans_role.feature_settings,
                     size_adjust=sans_role.size_adjust,
+                    unicode_range_override=unicode_range_override,
                     stretch_override=sans_role.stretch,
                 )
             )
 
     sidebar_stack: str | None = None
-    if primary_faces_by_role["sans"] or emitted_sidebar_override_families:
-        sb_parts = [_quote_family(fam) for fam in emitted_sidebar_override_families]
-        if primary_faces_by_role["sans"]:
+    if emitted_sidebar_primary or emitted_sidebar_override_families:
+        sb_parts: list[str] = []
+        if emitted_sidebar_primary:
             sb_primary = _scoped_family(
                 fontset.roles.sans.family,
                 role="sans",
@@ -945,6 +1041,7 @@ def compile_fontset_css(
                 sidebar=True,
             )
             sb_parts.append(_quote_family(sb_primary))
+        sb_parts.extend(_quote_family(fam) for fam in emitted_sidebar_override_families)
         sb_parts.append("var(--app-sans-system)")
         sidebar_stack = ", ".join(sb_parts)
     elif use_bundled_offline:

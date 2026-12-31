@@ -131,6 +131,7 @@ ALLOWED_TAGS: Final = frozenset(
         "thead",
         "tr",
         "ul",
+        "wbr",
     }
 )
 DROPPED_WITH_CONTENT: Final = frozenset(
