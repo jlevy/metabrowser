@@ -63,7 +63,7 @@ case "$cmd" in
       --verify-tag \
       --latest=false \
       ${extra_args[@]+"${extra_args[@]}"} \
-      --title "Metabrowser for macOS $version" \
+      --title "macOS App v$version" \
       --notes-file "$notes" \
       "build/$image" \
       "build/$sums"

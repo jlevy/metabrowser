@@ -1,11 +1,18 @@
 # Installation
 
-You can start with Metabrowser in either of two ways: install the `metab` CLI with uv
-and browse folders in your web browser (with no Mac app needed), or download and launch
-the [native macOS preview](#the-macos-app) and follow its guided CLI setup.
-Both use the same `metab` runtime and can be installed or upgraded independently.
-The optional [agent skill](#the-agent-skill) lets a coding agent inspect repositories
-and open the same files and reviews for you.
+There are two ways to install Metabrowser:
+
+1. **On macOS (recommended) — [Native macOS App](#the-macos-app) + CLI:** Download
+   `Metabrowser-0.3.1-arm64.dmg` (Apple silicon / `arm64` only; no Intel Mac build),
+   drag **Metabrowser.app** to **Applications**, and open it.
+   First launch walks you through installing `uv` and `metab`, giving you **both** the
+   desktop app and the CLI.
+2. **On Linux, or CLI and web browser only — [Install uv](#install-uv) and
+   [Install `metab`](#install-metab):** Run `uv tool install metabrowser@latest` (or
+   `uvx metabrowser@latest serve .`). On macOS you can add the native app later at any
+   time.
+
+For coding agents, also see [The Agent Skill](#the-agent-skill).
 
 ## Release Status
 
@@ -15,18 +22,14 @@ These guides follow `main`. See the [changelog](../CHANGELOG.md) for published r
 and the repository commit history for changes since the latest release.
 
 The
-[0.2.0 alpha for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
-ships with an ad hoc signature and no Apple notarization.
-It requires a separate installation of `metab` 0.19.0 or later.
-[CLI 0.19.0](https://github.com/jlevy/metabrowser/releases/tag/v0.19.0) is the release
-tested with that image.
-The alpha uses **Settings > Setup** to choose a runtime.
-On `main`, this tab is **Settings > CLI Setup**.
-
-On `main`, the app needs `metab` 0.20.0 or later for automatic font downloads.
-Until that CLI reaches PyPI, select the runtime from the same source checkout.
-The first Developer ID signed and notarized image is planned for 0.3.0. See
-[The macOS App](#the-macos-app) for the download and verification steps.
+[0.3.1 release for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
+is Developer ID signed, Apple notarized, and stapled for offline Gatekeeper
+verification. For 0.3.1 and `main`, the app needs `metab` 0.20.0 or later
+([CLI 0.20.0](https://github.com/jlevy/metabrowser/releases/tag/v0.20.0) is the
+qualified release). The earlier
+[0.2.0 alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0) was ad hoc
+signed and paired with `metab` 0.19.0. See [The macOS App](#the-macos-app) for download
+and verification steps.
 
 ## Requirements
 
@@ -38,6 +41,121 @@ The first Developer ID signed and notarized image is planned for 0.3.0. See
 | Inspect source-line metrics in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
+
+## The macOS App
+
+**Platform:** Apple silicon (`arm64`) Macs on macOS 26 or later (no Intel Mac build).
+On macOS, starting here is the easiest way to get both **Metabrowser.app** and the
+`metab` CLI:
+
+1. Download **`Metabrowser-0.3.1-arm64.dmg`** from
+   [GitHub Releases (`macOS App v0.3.1`)](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
+   (Developer ID signed and Apple notarized).
+2. Open the disk image, drag **Metabrowser.app** into **Applications**, and launch it.
+3. Follow the welcome **CLI Setup** prompt to install `uv` and `metab`. Once finished,
+   you have both the Mac app and `metab` in your terminal (`metab open` automatically
+   opens targets in the Mac app).
+
+### Verify a Download
+
+Before opening a downloaded disk image, you can optionally verify its SHA-256 checksum,
+immutable GitHub Release asset signature, and GitHub build provenance attestation.
+Download both `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from the same
+`macos-v*` release (for the
+[current release](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1), use
+`version=0.3.1`):
+
+```shell
+version=0.3.1
+image="Metabrowser-$version-arm64.dmg"
+shasum -a 256 -c "$image.sha256"
+gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
+gh attestation verify "$image" --repo jlevy/metabrowser \
+  --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
+  --source-ref "refs/tags/macos-v$version"
+```
+
+Stop if any check fails.
+If Gatekeeper blocks a signed, notarized build, stop and check the release notes and
+download; keep quarantine intact.
+
+### Choose the runtime and open a folder
+
+If a compatible `metab` is already installed, the app discovers it automatically on
+launch. If `metab` is missing, older than the app requires, or skipped during automatic
+discovery, the app opens a welcome CLI setup prompt; click **Continue Setup** to open
+**Settings > CLI Setup**, which provides Astral uv installation instructions, a copyable
+`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
+and **Refresh** (while also watching for `metab` to appear automatically).
+
+If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
+install or upgrade it where the app can find it.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > CLI Setup >
+Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
+to open a folder. The app starts its server and displays its files in a window.
+
+If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
+the app uses. If you installed or updated `metab` while the app was running, use
+**Settings > CLI Setup > Refresh**. Restart any folder servers the app offers to
+restart. See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and
+trust checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the
+report.
+
+To update the app, download a newer disk image from GitHub Releases or rebuild it from
+an updated checkout.
+A disk image you build with `make macos-dmg` is signed for the Mac that built it.
+Drag the app from the image to Applications and open it there.
+The [macOS build guide](../apps/macos/README.md) has the build, test, and signing
+details.
+
+### Independent Updates and Compatibility
+
+The `metab` CLI and `Metabrowser.app` release separately and can be installed or
+upgraded in either order at any time:
+
+- **App newer than CLI:** the app’s startup CLI setup prompt and **Settings > CLI
+  Setup** (as well as `metab doctor`) report the required minimum `metab` version and
+  guide upgrading with `uv tool install metabrowser@latest`.
+- **CLI newer than app (compatible):** the app detects the updated `metab` executable
+  automatically, uses it for new windows, and offers **Restart Servers** for
+  already-open windows.
+- **CLI newer than app (incompatible):** `metab open` refuses handoff to the older app
+  bundle with `app_too_old` (falling back to your web browser when `open_in` is `auto`),
+  and `metab doctor` and **Help > Check Setup…** flag the older app bundle with a link
+  to [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+  If a newer `metab` fails validation on launch, the startup prompt and **Settings > CLI
+  Setup** link to GitHub Releases as well.
+
+### Build the preview from source
+
+Use an Apple silicon Mac with the Xcode version in [Requirements](#requirements).
+Install the repository’s [pinned uv and Node versions](dev-workflow.md#set-up).
+In a terminal, clone the source and build the app:
+
+```shell
+git clone https://github.com/jlevy/metabrowser.git
+cd metabrowser
+make install
+make macos-app
+```
+
+Open the app at the path the build prints.
+To build it and open a folder in one step, run `make macos-run FOLDER=path/to/folder`.
+To send a page to the app from a terminal or a coding agent, install the built app in
+Applications and open it once.
+See
+[Opening From a Terminal or an Agent](guide-macos-app.md#opening-from-a-terminal-or-an-agent).
+
+### Install the Unnotarized 0.2.0 Alpha
+
+If you need to roll back to the older ad hoc signed
+[0.2.0 alpha](../apps/macos/release-notes/0.2.0.md) (paired with `metab` 0.19.0), verify
+the checksum and attestation with `version=0.2.0` under
+[Verify a Download](#verify-a-download), then open the disk image and drag
+**Metabrowser.app** to **Applications**. Because 0.2.0 was not notarized by Apple, try
+opening it once, click **Done**, then go to **System Settings > Privacy & Security**,
+click **Open Anyway** for Metabrowser, and authenticate.
+You may need to grant folder access again after an upgrade.
 
 ## Install uv
 
@@ -366,121 +484,6 @@ gh stack --version
 Metabrowser only reads stack metadata.
 Without the extension, pull requests still open and show no stack labels.
 [Reviewing pull requests](reference-plugin-github.md) covers what these tools enable.
-
-## The macOS App
-
-### Verify a Download
-
-Download the disk image and its `.sha256` file from the same `macos-v*` release.
-For the [current alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
-use `version=0.2.0`. For another release set `version` to the number on its tag.
-In the download folder, verify the checksum and the build’s GitHub attestation.
-
-```shell
-version=0.2.0
-image="Metabrowser-$version-arm64.dmg"
-shasum -a 256 -c "$image.sha256"
-gh attestation verify "$image" --repo jlevy/metabrowser \
-  --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
-  --source-ref "refs/tags/macos-v$version"
-```
-
-Stop if either check fails.
-
-### Install a Developer ID Signed and Notarized Release
-
-Use this path once the release notes confirm Apple notarization.
-For 0.2.0 follow [the alpha instructions](#install-the-unnotarized-020-alpha).
-For a notarized build, set `version` to its release number in the download check above,
-then verify the immutable release asset.
-
-```shell
-gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
-```
-
-If verification passes, open the disk image in Finder, drag **Metabrowser.app** to
-**Applications** and open it there.
-Confirm the normal first-launch prompt.
-If Gatekeeper blocks the app, stop and check the release notes and download.
-Keep quarantine intact.
-
-### Install the Unnotarized 0.2.0 Alpha
-
-After verifying the [alpha download](#verify-a-download), open the disk image and drag
-**Metabrowser.app** to **Applications**. macOS may block this ad hoc build because Apple
-has not notarized it.
-If you trust the verified alpha and choose to proceed, try opening it once, click
-**Done**, then go to **System Settings > Privacy & Security**. Under **Security**, click
-**Open Anyway** for Metabrowser and authenticate.
-You may need to grant folder access again after an upgrade.
-The [0.2.0 release notes](../apps/macos/release-notes/0.2.0.md) cover this alpha.
-
-### Build the preview from source
-
-Use an Apple silicon Mac with the Xcode version in [Requirements](#requirements).
-Install the repository’s [pinned uv and Node versions](dev-workflow.md#set-up).
-In a terminal, clone the source and build the app:
-
-```shell
-git clone https://github.com/jlevy/metabrowser.git
-cd metabrowser
-make install
-make macos-app
-```
-
-Open the app at the path the build prints.
-To build it and open a folder in one step, run `make macos-run FOLDER=path/to/folder`.
-To send a page to the app from a terminal or a coding agent, install the built app in
-Applications and open it once.
-See
-[Opening From a Terminal or an Agent](guide-macos-app.md#opening-from-a-terminal-or-an-agent).
-
-### Choose the runtime and open a folder
-
-If a compatible `metab` is already installed, the app discovers it automatically on
-launch. If `metab` is missing, older than the app requires, or skipped during automatic
-discovery, the app opens a welcome CLI setup prompt; click **Continue Setup** to open
-**Settings > CLI Setup**, which provides Astral uv installation instructions, a copyable
-`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
-and **Refresh** (while also watching for `metab` to appear automatically).
-
-If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
-install or upgrade it where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > CLI Setup >
-Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
-to open a folder. The app starts its server and displays its files in a window.
-
-If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
-the app uses. If you installed or updated `metab` while the app was running, use
-**Settings > CLI Setup > Refresh**. Restart any folder servers the app offers to
-restart. See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and
-trust checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the
-report.
-
-To update the preview, download a newer disk image from GitHub Releases or rebuild it
-from an updated checkout.
-A disk image you build with `make macos-dmg` is signed for the Mac that built it.
-Drag the app from the image to Applications and open it there.
-The [macOS build guide](../apps/macos/README.md) has the build, test, and signing
-details.
-
-### Independent Updates and Compatibility
-
-The `metab` CLI and `Metabrowser.app` release separately and can be installed or
-upgraded in either order at any time:
-
-- **App newer than CLI:** the app’s startup CLI setup prompt and **Settings > CLI
-  Setup** (as well as `metab doctor`) report the required minimum `metab` version and
-  guide upgrading with `uv tool install metabrowser@latest`.
-- **CLI newer than app (compatible):** the app detects the updated `metab` executable
-  automatically, uses it for new windows, and offers **Restart Servers** for
-  already-open windows.
-- **CLI newer than app (incompatible):** `metab open` refuses handoff to the older app
-  bundle with `app_too_old` (falling back to your web browser when `open_in` is `auto`),
-  and `metab doctor` and **Help > Check Setup…** flag the older app bundle with a link
-  to [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-  If a newer `metab` fails validation on launch, the startup prompt and **Settings > CLI
-  Setup** link to GitHub Releases as well.
 
 ## The Agent Skill
 
