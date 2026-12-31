@@ -89,6 +89,13 @@ from metabrowser.cache.free_space import (
     size_text,
     volume_free_bytes,
 )
+from metabrowser.cli.present import (
+    MACOS_RELEASES_URL,
+    MINIMUM_MACOS_APP_VERSION,
+    _minimum_release,
+    meets_release,
+    read_app_version,
+)
 from metabrowser.invisible_chars import display_segment
 from metabrowser.tool_install import Remedy
 
@@ -120,10 +127,6 @@ METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
     "checkout": "git pull && make install",
     "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
 }
-_RELEASE: Final = re.compile(r"^([0-9]+(?:\.[0-9]+)*)")
-# App metadata is also interpolated into the quoted upgrade templates. Accept only a
-# complete ASCII dotted numeric release, never the running version's development suffix.
-_MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
 # check compares with that build's minimum, not the app LaunchServices finds first, which
@@ -198,37 +201,6 @@ def _copyable_command(arguments: Sequence[str]) -> str:
     if any(_shown(argument) != argument for argument in arguments):
         return "A path contains invisible characters; rerun from the original launch environment."
     return shlex.join(arguments)
-
-
-def _release(version: str) -> tuple[int, ...] | None:
-    match = _RELEASE.match(version)
-    return tuple(int(part) for part in match.group(1).split(".")) if match else None
-
-
-def _minimum_release(minimum: str) -> tuple[int, ...] | None:
-    if _MINIMUM_RELEASE.fullmatch(minimum) is None:
-        return None
-    try:
-        return tuple(int(part) for part in minimum.split("."))
-    except ValueError:
-        # Python rejects excessively long numeric components; they are invalid app
-        # metadata too, rather than a reason for Doctor to fail without a report.
-        return None
-
-
-def meets_release(version: str, minimum: str) -> bool | None:
-    """Whether *version*'s release numbers are *minimum*'s or later, missing ones zero.
-
-    As the app's ``MetabRequirement.accepts`` compares: a development build of the minimum,
-    ``0.13.0.devN``, meets ``0.13.0``. ``None`` when the running version names no
-    release numbers or the minimum is not a complete dotted numeric release.
-    """
-
-    found, needed = _release(version), _minimum_release(minimum)
-    if found is None or needed is None:
-        return None
-    width = max(len(found), len(needed))
-    return found + (0,) * (width - len(found)) >= needed + (0,) * (width - len(needed))
 
 
 def metab_install() -> tuple[MetabInstallMethod, Path]:
@@ -366,13 +338,15 @@ def metab_check(
     app_path: str | None,
     app_minimum: str | None,
     looked_up: bool,
+    app_version: str | None = None,
     plugin_dirs: Sequence[Path] = (),
 ) -> Check:
-    """This ``metab``: its version, where it runs from, and the app's minimum if known.
+    """This ``metab``: its version, where it runs from, and the app's compatibility if known.
 
     *looked_up* says whether ``open_in`` looked for the app, which it does unless the
-    preference is ``browser``; *app_path* is the app it found that takes a target, and
-    *app_minimum* the oldest ``metab`` that app names.
+    preference is ``browser``; *app_path* is the app bundle being checked, *app_minimum*
+    the oldest ``metab`` that app names, and *app_version* its
+    ``CFBundleShortVersionString`` if present.
     """
 
     from softschema import yaml_parser_mode
@@ -445,6 +419,61 @@ def metab_check(
             "Python selection. Follow the installation options for the matching requirement.",
             url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
         )
+    if app_path is not None and app_version is not None:
+        shown_version = _shown(app_version)
+        details.append(
+            ("app version", f"{shown_version} (needs {MINIMUM_MACOS_APP_VERSION} or later)")
+        )
+        app_meets = meets_release(app_version, MINIMUM_MACOS_APP_VERSION)
+        if app_meets is False:
+            app_message = (
+                f"Metabrowser.app {shown_version} is older than {MINIMUM_MACOS_APP_VERSION}, "
+                f"the oldest macOS app compatible with metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to this app build and falls back "
+                        "to a browser under open_in auto",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
+        elif app_meets is None:
+            app_message = (
+                f"cannot compare Metabrowser.app version {shown_version} with "
+                f"{MINIMUM_MACOS_APP_VERSION}, the oldest macOS app compatible with "
+                f"metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to an app build whose version it "
+                        "cannot verify",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
     rerun = [*invocation, "doctor", "--json"]
     for directory in plugin_dirs:
         rerun.extend(("--plugins-dir", str(directory)))
@@ -1307,16 +1336,32 @@ def doctor_checks(
     running = running_app()
     if running is not None:
         app_path, app_minimum = running
+        app_version = read_app_version(Path(app_path))
+        metab_app_path: str | None = app_path
         looked_up = True
     else:
         app_path, app_minimum = open_in.app_path, open_in.app_minimum_metab
+        app_version = open_in.app_version
+        metab_app_path = app_path
+        if metab_app_path is None:
+            app_section = open_in.section.get("app")
+            if (
+                isinstance(app_section, dict)
+                and app_section.get("code") == "app_too_old"
+                and isinstance(app_section.get("bundle_path"), str)
+            ):
+                metab_app_path = app_section["bundle_path"]
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
     return (
         plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
         metab_check(
-            app_path=app_path, app_minimum=app_minimum, looked_up=looked_up, plugin_dirs=plugin_dirs
+            app_path=metab_app_path,
+            app_minimum=app_minimum,
+            app_version=app_version,
+            looked_up=looked_up,
+            plugin_dirs=plugin_dirs,
         ),
         git_check(),
         config,

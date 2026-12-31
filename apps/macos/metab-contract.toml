@@ -224,6 +224,22 @@ app_runs = false
 because = "The app never runs it: it is the command the status view tells a person to try in Terminal when a clone failed on the network."
 output = "shown"
 
+[[command]]
+id = "help"
+argv = ["--help"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent to run `metab --help` for full CLI usage."
+output = "shown"
+
+[[command]]
+id = "open-with-destination"
+argv = ["open", "{target}", "--open-in", "browser", "--dry-run"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent that `metab open` accepts `--open-in auto|app|browser` to target the native app or a browser."
+output = "shown"
+
 # ── Routes ──────────────────────────────────────────────────────────────────────────────
 #
 # What the app asks a ready server over HTTP. `literal` is the route as the Swift source

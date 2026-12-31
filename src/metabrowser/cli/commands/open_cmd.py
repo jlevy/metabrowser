@@ -42,7 +42,10 @@ def _open_action(
         "--open-in",
         metavar="<where>",
         callback=validate_open_in,
-        help=f"Destination: auto, app, or browser (env: {OPEN_IN_ENV}; config: open_in).",
+        help=(
+            f"Destination: auto (native app when found, else browser), app, or browser "
+            f"(env: {OPEN_IN_ENV}; config: open_in)."
+        ),
         show_default=False,
     ),
     app_bundle_id: str | None = typer.Option(
@@ -64,7 +67,7 @@ def _open_action(
     ),
     offline: bool = offline_option(),
 ) -> None:
-    """Open a folder, file, or GitHub URL in the app or a browser."""
+    """Open a folder, file, or GitHub URL in the native macOS app (when found) or a browser."""
     context = prepare_command_context(ctx, allow_config_dir=False, offline=offline)
     if open_in == "browser" and app_bundle_id is not None:
         ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")

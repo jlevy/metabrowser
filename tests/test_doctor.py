@@ -49,7 +49,16 @@ from metabrowser.cli.doctor import (
     plugins_check,
     running_app,
 )
-from metabrowser.cli.present import MINIMUM_METAB_KEY, DoctorOpenIn
+from metabrowser.cli.present import (
+    APP_BUNDLE_NAME,
+    APP_VERSION_KEY,
+    DEV_BUNDLE_ID,
+    MACOS_RELEASES_URL,
+    MINIMUM_MACOS_APP_VERSION,
+    MINIMUM_METAB_KEY,
+    OPENS_URLS_KEY,
+    DoctorOpenIn,
+)
 from metabrowser.git.process import GIT_DOWNLOAD_PAGE, git_upgrade_remedy
 from metabrowser.tool_install import Remedy, install_method
 from tests.provider_store_support import ANOTHER_FORMAT, catalog_of_format, snapshot
@@ -653,12 +662,14 @@ def test_githubs_remedy_names_a_command_only_for_one_it_runs(
     assert status.to_json()["remedy"] == (remedy.to_json() if remedy is not None else None)
 
 
-def _bundle(root: Path, minimum: str | None) -> Path:
+def _bundle(root: Path, minimum: str | None, *, version: str | None = None) -> Path:
     contents = root / "Metabrowser.app" / "Contents"
     contents.mkdir(parents=True)
     info: dict[str, object] = {"CFBundleIdentifier": "io.github.jlevy.metabrowser.dev"}
     if minimum is not None:
         info[MINIMUM_METAB_KEY] = minimum
+    if version is not None:
+        info[APP_VERSION_KEY] = version
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     return root / "Metabrowser.app"
 
@@ -1035,3 +1046,158 @@ def test_event_log_check_reports_policy_and_saved_storage_without_claiming_live_
     assert disabled_details["segments"] == "1"
     assert "does not observe running servers" in disabled.summary
     assert disabled.remedy is not None and "restart" in disabled.remedy.text
+
+
+def test_a_macos_app_older_than_minimum_is_a_warning_with_releases_remedy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "0.20.0")
+    app = "/Applications/Metabrowser.app"
+
+    check = metab_check(app_path=app, app_minimum="0.19.0", app_version="0.1.0", looked_up=True)
+
+    assert check.state == "warning"
+    assert check.summary == (
+        f"Metabrowser.app 0.1.0 is older than {MINIMUM_MACOS_APP_VERSION}, "
+        "the oldest macOS app compatible with metab 0.20.0"
+    )
+    assert ("app version", f"0.1.0 (needs {MINIMUM_MACOS_APP_VERSION} or later)") in check.details
+    assert check.remedy == Remedy(
+        f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from GitHub Releases.",
+        url=MACOS_RELEASES_URL,
+    )
+    assert check.problem is None
+
+
+def test_a_c_first_uv_install_still_gets_the_releases_remedy_when_only_the_app_is_old(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import softschema
+
+    _metab(monkeypatch, tmp_path, "0.20.0")
+    monkeypatch.setattr(softschema, "yaml_parser_mode", lambda: "c-first")
+
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app",
+        app_minimum="0.19.0",
+        app_version="0.1.0",
+        looked_up=True,
+    )
+
+    assert check.state == "warning"
+    assert check.remedy is not None and check.remedy.url == MACOS_RELEASES_URL
+
+
+@pytest.mark.parametrize(
+    "version", [MINIMUM_MACOS_APP_VERSION, f"{MINIMUM_MACOS_APP_VERSION}-dev", "0.3.0"]
+)
+def test_a_macos_app_meeting_minimum_is_ok(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    _metab(monkeypatch, tmp_path, "0.20.0")
+    app = "/Applications/Metabrowser.app"
+
+    check = metab_check(app_path=app, app_minimum="0.19.0", app_version=version, looked_up=True)
+
+    assert check.state == "ok"
+    assert check.remedy is None
+    assert (
+        "app version",
+        f"{version} (needs {MINIMUM_MACOS_APP_VERSION} or later)",
+    ) in check.details
+
+
+def test_unparseable_app_version_warns_with_releases_remedy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "0.20.0")
+
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app",
+        app_minimum="0.19.0",
+        app_version="unversioned",
+        looked_up=True,
+    )
+
+    assert check.state == "warning"
+    assert "cannot compare Metabrowser.app version unversioned" in check.summary
+    assert check.remedy is not None and check.remedy.url == MACOS_RELEASES_URL
+
+
+def test_mutually_outdated_metab_and_app_preserves_metab_upgrade_and_notes_app_compatibility(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "0.18.0")
+
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app",
+        app_minimum="0.19.0",
+        app_version="0.1.0",
+        looked_up=True,
+    )
+
+    assert check.state == "warning"
+    assert check.summary.startswith("metab 0.18.0 is older than 0.19.0")
+    assert check.remedy == Remedy(
+        "Upgrade the uv tool install:", command="uv tool install --upgrade 'metabrowser>=0.19.0'"
+    )
+    details = dict(check.details)
+    assert (
+        f"Metabrowser.app 0.1.0 is older than {MINIMUM_MACOS_APP_VERSION}"
+        in details["app compatibility"]
+    )
+    assert MACOS_RELEASES_URL in details["app compatibility"]
+
+
+def test_doctor_checks_warn_when_running_app_or_open_in_app_is_too_old(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from metabrowser.cli import present
+
+    _storage(monkeypatch, tmp_path / "home")
+    old_running = _bundle(tmp_path / "running-old", "0.1.0", version="0.1.0")
+    monkeypatch.setenv(DOCTOR_APP_ENV, str(old_running))
+    checks = doctor_checks(plugin_count=1, plugin_problems=(), open_in=_open_in((), ()))
+    metab = next(check for check in checks if check.id == "metab")
+    assert metab.state == "warning"
+    assert f"Metabrowser.app 0.1.0 is older than {MINIMUM_MACOS_APP_VERSION}" in metab.summary
+    assert metab.remedy is not None and metab.remedy.url == MACOS_RELEASES_URL
+
+    current_running = _bundle(tmp_path / "running-ok", "0.1.0", version=MINIMUM_MACOS_APP_VERSION)
+    monkeypatch.setenv(DOCTOR_APP_ENV, str(current_running))
+    ok_checks = doctor_checks(plugin_count=1, plugin_problems=(), open_in=_open_in((), ()))
+    ok_metab = next(check for check in ok_checks if check.id == "metab")
+    assert ok_metab.state == "ok"
+    assert ok_metab.remedy is None
+
+    # From a terminal (no METABROWSER_DOCTOR_APP), doctor_open_in's app_too_old finding also
+    # feeds metab_check with the outdated bundle's version.
+    monkeypatch.delenv(DOCTOR_APP_ENV, raising=False)
+    installed_root = tmp_path / "terminal-home" / "Applications" / f"{APP_BUNDLE_NAME}.app"
+    (installed_root / "Contents").mkdir(parents=True)
+    (installed_root / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": DEV_BUNDLE_ID,
+                "CFBundleName": APP_BUNDLE_NAME,
+                OPENS_URLS_KEY: True,
+                APP_VERSION_KEY: "0.1.0",
+                MINIMUM_METAB_KEY: "0.1.0",
+            }
+        )
+    )
+    monkeypatch.setattr(present, "install_locations", lambda: (str(installed_root),))
+    monkeypatch.setattr(
+        present,
+        "bundle_lookup",
+        lambda bundle_id: installed_root if bundle_id == DEV_BUNDLE_ID else None,
+    )
+    monkeypatch.delenv("METABROWSER_OPEN_IN", raising=False)
+    open_in = present.doctor_open_in()
+    terminal_checks = doctor_checks(plugin_count=1, plugin_problems=(), open_in=open_in)
+    terminal_metab = next(check for check in terminal_checks if check.id == "metab")
+    assert terminal_metab.state == "warning"
+    assert (
+        f"Metabrowser.app 0.1.0 is older than {MINIMUM_MACOS_APP_VERSION}" in terminal_metab.summary
+    )
+    assert terminal_metab.remedy is not None and terminal_metab.remedy.url == MACOS_RELEASES_URL

@@ -79,7 +79,10 @@ def _logs_open(
         "--open-in",
         metavar="<where>",
         callback=validate_open_in,
-        help=f"Destination: auto, app, or browser (env: {OPEN_IN_ENV}; config: open_in).",
+        help=(
+            f"Destination: auto (native app when found, else browser), app, or browser "
+            f"(env: {OPEN_IN_ENV}; config: open_in)."
+        ),
         show_default=False,
     ),
     app_bundle_id: str | None = typer.Option(

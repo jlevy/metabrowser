@@ -105,6 +105,11 @@ private let repository = URL(string: "https://github.com/octo/absent")!
             #expect(!failure.headline.isEmpty && !failure.explanation.isEmpty)
             #expect(failure.steps.allSatisfy { $0.purpose.hasSuffix(":") })
         }
+        for line in [GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFoundWithoutGh] {
+            let failure = try #require(diagnosed(line))
+            #expect(failure.explanation.contains("Settings > CLI Setup"))
+            #expect(!failure.explanation.contains("Settings > Setup"))
+        }
     }
 
     /// GitHub answered a rate-limited or failed request, so the window does not send the
@@ -140,7 +145,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
     /// Only a failure a sign-in in Terminal can fix starts again when the app becomes
     /// active: a network failure can be minutes into a clone, which a retry fetches from
     /// zero; a rate limit asks for fewer requests; and without `gh` nothing changes until
-    /// a Refresh in Settings > Setup.
+    /// a Refresh in Settings > CLI Setup.
     @Test func onlyWhatASignInFixesRechecksOnActivation() {
         #expect(GitHubFailure.Kind.allCases.filter(\.rechecksOnActivation) == [.notSignedIn, .notFound])
         let rechecks = { (line: String) in self.diagnosed(line)?.rechecksOnActivation }

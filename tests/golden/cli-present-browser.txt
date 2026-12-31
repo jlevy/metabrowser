@@ -737,7 +737,8 @@ exit: 0
       "bundle_path": "<ROOT>/Applications/Metabrowser.app",
       "code": "app_found",
       "reason": "the app takes a target",
-      "minimum_metab": null
+      "minimum_metab": null,
+      "app_version": "0.2.0"
     }
   },
   "problems": []
@@ -771,7 +772,8 @@ exit: 0
       "bundle_path": null,
       "code": "app_not_found",
       "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
-      "minimum_metab": null
+      "minimum_metab": null,
+      "app_version": null
     }
   },
   "problems": []
@@ -809,7 +811,8 @@ exit: 1
       "bundle_path": null,
       "code": "app_not_found",
       "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
-      "minimum_metab": null
+      "minimum_metab": null,
+      "app_version": null
     }
   },
   "problems": [
@@ -849,7 +852,8 @@ exit: 1
       "bundle_path": null,
       "code": "app_not_found",
       "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
-      "minimum_metab": null
+      "minimum_metab": null,
+      "app_version": null
     }
   },
   "problems": [
@@ -879,7 +883,8 @@ exit: 1
       "bundle_path": null,
       "code": "app_not_found",
       "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
-      "minimum_metab": null
+      "minimum_metab": null,
+      "app_version": null
     }
   },
   "problems": [
