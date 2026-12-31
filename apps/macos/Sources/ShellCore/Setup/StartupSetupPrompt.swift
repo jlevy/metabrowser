@@ -16,10 +16,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     public var headline: String
     public var leadText: String
     public var detailText: String?
-    public var moreHelpText: String
     public var primaryActionLabel: String
     public var secondaryActionLabel: String
-    public var uvLinkURL: URL
     public var setupGuideURL: URL
     public var releasesURL: URL?
 
@@ -61,58 +59,48 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     public init(
         tried: [CandidateOutcome],
         home: String,
-        minimum: String = MetabRequirement.minimum,
-        minimumIsReleased: Bool = MetabRequirement.isReleased
+        minimum: String = MetabRequirement.minimum
     ) {
         let minimum = DoctorRun.display(minimum)
         let situation = Self.classify(tried: tried, home: home)
         self.situation = situation
         self.windowTitle = "Metabrowser CLI Setup"
-        self.moreHelpText = "You can find more setup instructions on GitHub."
-        self.primaryActionLabel = "Continue"
-        self.secondaryActionLabel = "Not Now"
-        self.uvLinkURL = ProjectLinks.uvHome
+        self.headline = "Welcome!"
+        self.primaryActionLabel = "Continue Setup"
+        self.secondaryActionLabel = "Cancel"
         self.setupGuideURL = ProjectLinks.macosSetupGuide
+
+        let intro = "Either you are setting up Metabrowser for the first time, or you need to reconfigure your CLI."
 
         switch situation {
         case .missing:
-            self.headline = "Metabrowser requires the metab CLI"
             self.leadText =
-                "Metabrowser requires the metab CLI installed, which is a Python package you can install via uv. Continue to open Settings, which will guide you through this one-time process."
-            self.detailText = minimumIsReleased
-                ? nil
-                : "This preview needs metab \(minimum) or later, which is pending on PyPI. You can choose a source checkout’s metab in Settings."
+                "\(intro) Metabrowser requires the metab CLI to run. Click Continue Setup to open Settings and follow the setup instructions there."
+            self.detailText = nil
             self.releasesURL = nil
 
         case .outdated(let foundVersion, let path, let shortfall):
-            self.headline = "Metabrowser requires metab \(minimum) or later"
             if let shortfall {
                 self.leadText =
-                    "Metabrowser found metab \(foundVersion) (\(DoctorRun.display(shortfall))), which is incompatible with this app (requires metab \(minimum) or later). Continue to open Settings, which will guide you through updating metab via uv."
+                    "\(intro) Metabrowser requires the metab CLI (version \(minimum) or later) to run, and found metab \(foundVersion) (\(DoctorRun.display(shortfall))). Click Continue Setup to open Settings and follow the update instructions there."
             } else {
                 self.leadText =
-                    "Metabrowser found metab \(foundVersion), but this app requires metab \(minimum) or later. Continue to open Settings, which will guide you through updating metab via uv."
+                    "\(intro) Metabrowser requires the metab CLI (version \(minimum) or later) to run, and found metab \(foundVersion). Click Continue Setup to open Settings and follow the update instructions there."
             }
-            let location = "Found at \(path)."
-            self.detailText = minimumIsReleased
-                ? location
-                : "\(location) metab \(minimum) is pending on PyPI; you can choose a source checkout’s metab in Settings."
+            self.detailText = "Found at \(path)."
             self.releasesURL = nil
 
         case .unavailable(let summary, let suggestAppUpdate):
-            self.headline = "Metabrowser could not use the installed metab CLI"
             if suggestAppUpdate {
                 self.leadText =
-                    "Metabrowser found a metab executable, but could not validate it for this app (requires metab \(minimum) or later). Continue to open Settings to install or choose a working metab via uv, or check GitHub Releases if a newer metab CLI requires a newer Metabrowser app."
+                    "\(intro) Metabrowser requires the metab CLI to run, but could not validate the installed executable. Click Continue Setup to open Settings and follow the setup instructions there, or check GitHub Releases if this app needs an update."
                 self.releasesURL = ProjectLinks.releases
             } else {
                 self.leadText =
-                    "Metabrowser skipped an installed metab executable during automatic discovery. Continue to open Settings to install metab via uv or choose the executable explicitly if you trust it."
+                    "\(intro) Metabrowser requires the metab CLI to run, but automatic discovery skipped the installed executable. Click Continue Setup to open Settings and follow the setup instructions there."
                 self.releasesURL = nil
             }
-            self.detailText = minimumIsReleased
-                ? summary
-                : "\(summary) This preview needs metab \(minimum) or later, which is pending on PyPI."
+            self.detailText = summary
         }
     }
 }

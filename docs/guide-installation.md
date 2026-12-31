@@ -374,7 +374,7 @@ See
 
 If a compatible `metab` is already installed, the app discovers it automatically on
 launch. If `metab` is missing, older than the app requires, or skipped during automatic
-discovery, the app opens a welcome CLI setup prompt; click **Continue** to open
+discovery, the app opens a welcome CLI setup prompt; click **Continue Setup** to open
 **Settings > CLI Setup**, which provides Astral uv installation instructions, a copyable
 `uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
 and **Refresh** (while also watching for `metab` to appear automatically).

@@ -14,6 +14,11 @@ struct SetupGuideView: View {
                 Text(guide.heading)
                     .font(SettingsTypography.heading)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Metabrowser requires the metab CLI (version \(MetabRequirement.minimum) or later) to serve folders and GitHub repositories. Follow these one-time steps to set it up."
+                )
+                .font(SettingsTypography.body)
+                .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
                     Text(notice)
                         .font(SettingsTypography.body).foregroundStyle(.secondary)

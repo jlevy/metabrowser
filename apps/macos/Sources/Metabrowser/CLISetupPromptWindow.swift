@@ -4,10 +4,10 @@ import SwiftUI
 
 /// Non-modal startup window shown when automatic discovery finds no usable `metab` CLI.
 ///
-/// Explains why Metabrowser needs `metab` and `uv`, links to Astral’s `uv` docs and
-/// Metabrowser’s GitHub setup guide via `ExternalLink`, and leads directly to
-/// Settings → CLI Setup on Continue. Never runs a modal loop, so `SetupWatch`, external
-/// link clicks, and signal-driven quit remain responsive.
+/// Explains what is missing or incompatible and directs the user to click Continue to
+/// follow the step-by-step instructions in Settings → CLI Setup, without repeating those
+/// instructions here. Never runs a modal loop, so `SetupWatch`, external link clicks, and
+/// signal-driven quit remain responsive.
 final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate {
     static let contentWidth: CGFloat = 500
 
@@ -124,13 +124,7 @@ struct CLISetupPromptView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(prompt.moreHelpText)
-                        .font(SettingsTypography.body)
-                        .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 4) {
-                        ExternalLink(
-                            "About uv (docs.astral.sh/uv)",
-                            destination: prompt.uvLinkURL)
                         ExternalLink(
                             "Setup instructions on github.com/jlevy/metabrowser",
                             destination: prompt.setupGuideURL)

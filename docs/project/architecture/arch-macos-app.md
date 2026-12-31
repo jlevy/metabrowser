@@ -492,11 +492,13 @@ outcomes into `.missing`, `.outdated`, or `.unavailable` (setting `suggestAppUpd
 when a candidate was rejected so GitHub Releases is surfaced alongside Settings), and
 `StartupPromptPolicy` governs presentation: it defers behind `LaunchLocationNotice` when
 launched from a disk image, suppresses re-popping while Settings is visible (including
-during in-Settings **Refresh**), closes on **Continue** to open **Settings > CLI
+during in-Settings **Refresh**), closes on **Continue Setup** to open **Settings > CLI
 Setup**, and closes automatically when a runtime is adopted.
 `CLISetupPromptWindowController` (`CLISetupPromptWindow.swift`) renders the prompt in a
-non-modal `NSWindow` using `SettingsTypography`, selectable prose, and `ExternalLink`
-(`ProjectLinks.uvHome`, `ProjectLinks.macosSetupGuide`, and `ProjectLinks.releases`).
+non-modal `NSWindow` using `SettingsTypography`, selectable prose directing the user to
+**Continue Setup** into **Settings > CLI Setup** without duplicating the setup steps,
+and `ExternalLink` (`ProjectLinks.macosSetupGuide` and, when a candidate was rejected,
+`ProjectLinks.releases`).
 
 **Settings > CLI Setup** (`CLISetupView` and `SetupGuideView`) displays the required
 version, discovery notices, Astral `uv` install steps (`ProjectLinks.uvInstallation`),

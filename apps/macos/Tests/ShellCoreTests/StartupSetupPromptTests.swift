@@ -11,24 +11,21 @@ import Testing
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .missing),
         ]
         for tried in [[], missingCandidates] {
-            let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0", minimumIsReleased: true)
+            let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
             #expect(prompt.situation == .missing)
             #expect(prompt.windowTitle == "Metabrowser CLI Setup")
-            #expect(prompt.headline == "Metabrowser requires the metab CLI")
-            #expect(prompt.leadText
-                == "Metabrowser requires the metab CLI installed, which is a Python package you can install via uv. Continue to open Settings, which will guide you through this one-time process.")
+            #expect(prompt.headline == "Welcome!")
+            #expect(prompt.leadText.contains("setting up Metabrowser for the first time"))
+            #expect(prompt.leadText.contains("reconfigure your CLI"))
+            #expect(prompt.leadText.contains("Metabrowser requires the metab CLI to run"))
+            #expect(prompt.leadText.contains("Continue Setup to open Settings"))
+            #expect(!prompt.leadText.contains("uv tool install"), "welcome prompt delegates instructions to Settings")
             #expect(prompt.detailText == nil)
-            #expect(prompt.moreHelpText == "You can find more setup instructions on GitHub.")
-            #expect(prompt.primaryActionLabel == "Continue")
-            #expect(prompt.secondaryActionLabel == "Not Now")
-            #expect(prompt.uvLinkURL == ProjectLinks.uvHome)
+            #expect(prompt.primaryActionLabel == "Continue Setup")
+            #expect(prompt.secondaryActionLabel == "Cancel")
             #expect(prompt.setupGuideURL == ProjectLinks.macosSetupGuide)
             #expect(prompt.releasesURL == nil)
         }
-
-        let prerelease = StartupSetupPrompt(tried: [], home: home, minimum: "0.20.0", minimumIsReleased: false)
-        #expect(prerelease.situation == .missing)
-        #expect(prerelease.detailText?.contains("pending on PyPI") == true)
     }
 
     @Test func outdatedSituationPrefersFirstTooOldCandidateAndAbbreviatesHome() {
@@ -38,13 +35,12 @@ import Testing
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .tooOld(version: "0.11.0")),
             CandidateOutcome(path: "/usr/local/bin/metab", source: .homebrew, result: .rejected("could not run")),
         ]
-        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0", minimumIsReleased: true)
+        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
         #expect(prompt.situation == .outdated(foundVersion: "0.12.0", path: "~/bin/metab", shortfall: nil))
-        #expect(prompt.headline == "Metabrowser requires metab 0.19.0 or later")
+        #expect(prompt.headline == "Welcome!")
         #expect(prompt.leadText.contains("0.12.0"))
         #expect(prompt.leadText.contains("0.19.0"))
-        #expect(prompt.leadText.contains("Settings"))
-        #expect(prompt.leadText.contains("uv"))
+        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
         #expect(prompt.detailText == "Found at ~/bin/metab.")
         #expect(prompt.releasesURL == nil)
     }
@@ -60,9 +56,7 @@ import Testing
             == .outdated(foundVersion: devVersion, path: "~/.local/bin/metab", shortfall: expectedShortfall))
         #expect(prompt.leadText.contains(devVersion))
         #expect(prompt.leadText.contains(expectedShortfall))
-        #expect(prompt.leadText.contains(MetabRequirement.minimum))
-        #expect(prompt.leadText.contains("Settings"))
-        #expect(prompt.leadText.contains("uv"))
+        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
         #expect(prompt.releasesURL == nil)
     }
 
@@ -72,13 +66,12 @@ import Testing
             CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .missing),
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted(reason)),
         ]
-        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0", minimumIsReleased: true)
+        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
         #expect(prompt.situation == .unavailable(
             summary: "Automatic discovery skipped /opt/homebrew/bin/metab: \(reason).",
             suggestAppUpdate: false))
-        #expect(prompt.headline == "Metabrowser could not use the installed metab CLI")
-        #expect(prompt.leadText.contains("Settings"))
-        #expect(prompt.leadText.contains("uv"))
+        #expect(prompt.headline == "Welcome!")
+        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
         #expect(prompt.detailText == "Automatic discovery skipped /opt/homebrew/bin/metab: \(reason).")
         #expect(prompt.releasesURL == nil)
     }
@@ -88,11 +81,11 @@ import Testing
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
             CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .rejected("unexpected output")),
         ]
-        let prompt = StartupSetupPrompt(tried: untrustedFirst, home: home, minimum: "0.19.0", minimumIsReleased: true)
+        let prompt = StartupSetupPrompt(tried: untrustedFirst, home: home, minimum: "0.19.0")
         #expect(prompt.situation == .unavailable(
             summary: "~/.local/bin/metab could not be used: unexpected output.",
             suggestAppUpdate: true))
-        #expect(prompt.headline == "Metabrowser could not use the installed metab CLI")
+        #expect(prompt.headline == "Welcome!")
         #expect(prompt.leadText.contains("GitHub Releases"))
         #expect(prompt.detailText == "~/.local/bin/metab could not be used: unexpected output.")
         #expect(prompt.releasesURL == ProjectLinks.releases)
@@ -103,7 +96,7 @@ import Testing
         let dirtyReason = "bad\u{0000}\u{202E}\noutput"
         let rejected = StartupSetupPrompt(
             tried: [CandidateOutcome(path: dirtyPath, source: .loginShell, result: .rejected(dirtyReason))],
-            home: home, minimum: "0.19.0", minimumIsReleased: true)
+            home: home, minimum: "0.19.0")
         let texts = [rejected.headline, rejected.leadText, rejected.detailText ?? ""]
         for text in texts {
             #expect(!text.contains("\u{1B}"))
@@ -115,7 +108,7 @@ import Testing
 
         let outdated = StartupSetupPrompt(
             tried: [CandidateOutcome(path: dirtyPath, source: .loginShell, result: .tooOld(version: "0.12\u{1B}x"))],
-            home: home, minimum: "0.19.0", minimumIsReleased: true)
+            home: home, minimum: "0.19.0")
         if case .outdated(let foundVersion, let path, _) = outdated.situation {
             #expect(!foundVersion.contains("\u{1B}"))
             #expect(!path.contains("\u{1B}") && !path.contains("\n"))

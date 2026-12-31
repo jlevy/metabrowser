@@ -1015,17 +1015,13 @@ import Testing
             expectedURL: ProjectLinks.macosSetupGuide,
             in: window.contentView)
 
-        // Startup CLI setup prompt window (unavailable state exposing all three links)
+        // Startup CLI setup prompt window (unavailable state exposing setup guide + Releases links)
         let promptController = CLISetupPromptWindowController()
         promptController.window?.animationBehavior = .none
         let prompt = StartupSetupPrompt(tried: rejected, home: home)
         promptController.show(prompt)
         defer { promptController.closePrompt() }
 
-        try await verifyLink(
-            title: "About uv (docs.astral.sh/uv)",
-            expectedURL: ProjectLinks.uvHome,
-            in: promptController.window?.contentView)
         try await verifyLink(
             title: "Setup instructions on github.com/jlevy/metabrowser",
             expectedURL: ProjectLinks.macosSetupGuide,
@@ -1144,7 +1140,7 @@ import Testing
             #expect(rect.minY >= 0 && rect.maxY <= contentBounds.height + 0.5)
         }
 
-        // Clicking Continue closes the prompt and fires onContinue without firing onDismiss.
+        // Clicking Continue Setup closes the prompt and fires onContinue without firing onDismiss.
         try #require(await eventually(within: .seconds(10)) {
             views(NSButton.self, in: window.contentView).contains { $0.title == unavailable.primaryActionLabel }
         })
@@ -1163,14 +1159,14 @@ import Testing
         #expect(continued.all.count == 1)
         #expect(dismissed.all.isEmpty)
 
-        // Clicking Not Now closes and fires onDismiss once.
+        // Clicking Cancel closes and fires onDismiss once.
         controller.show(missing)
         try #require(await eventually(within: .seconds(10)) {
             views(NSButton.self, in: window.contentView).contains { $0.title == missing.secondaryActionLabel }
         })
-        let notNowButton = try #require(
+        let cancelButton = try #require(
             views(NSButton.self, in: window.contentView).first { $0.title == missing.secondaryActionLabel })
-        notNowButton.performClick(nil)
+        cancelButton.performClick(nil)
         #expect(!window.isVisible)
         #expect(dismissed.all.count == 1)
 

@@ -524,15 +524,14 @@ output. Without a selected CLI, **Copy Report** includes runtime discovery resul
 ## What the App Shows Without a Usable metab
 
 When automatic discovery at launch finds no usable `metab`, Metabrowser shows a
-non-modal **Metabrowser CLI Setup** prompt window explaining what happened: whether
-`metab` is missing, older than the app requires (naming the detected version and path),
-or unusable (skipped by the trust check or rejected during validation).
-The prompt links to [uv](https://docs.astral.sh/uv/) and
-[the installation guide](guide-installation.md#the-macos-app), and links to
-[GitHub Releases](https://github.com/jlevy/metabrowser/releases) if a newer `metab`
+non-modal **Metabrowser CLI Setup** prompt window stating what happened (whether `metab`
+is missing, older than the app requires, or unusable) and directing you to click
+**Continue Setup** to follow the setup instructions in **Settings > CLI Setup**. The
+prompt also links to [the installation guide](guide-installation.md#the-macos-app), and
+to [GitHub Releases](https://github.com/jlevy/metabrowser/releases) if a newer `metab`
 failed validation and may require a newer app build.
 
-Click **Continue** to open **Settings > CLI Setup** (or **Not Now** to dismiss the
+Click **Continue Setup** to open **Settings > CLI Setup** (or **Cancel** to dismiss the
 prompt). **Settings > CLI Setup** shows the required version, why discovery skipped or
 rejected any candidates it found, Astral uv installation commands, the copyable
 `uv tool install metabrowser@latest` command, and **Copy Instructions for Agent** to

@@ -26,13 +26,12 @@ import Testing
     }
 
     @Test func theSetupUvAndReleaseLinksMatchTheirDestinations() {
-        #expect(ProjectLinks.uvHome.absoluteString == "https://docs.astral.sh/uv/")
         #expect(ProjectLinks.uvInstallation.absoluteString
             == "https://docs.astral.sh/uv/getting-started/installation/")
         #expect(ProjectLinks.macosSetupGuide.absoluteString
             == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#the-macos-app")
         #expect(ProjectLinks.releases.absoluteString == "https://github.com/jlevy/metabrowser/releases")
-        for url in [ProjectLinks.uvHome, ProjectLinks.uvInstallation, ProjectLinks.macosSetupGuide, ProjectLinks.releases] {
+        for url in [ProjectLinks.uvInstallation, ProjectLinks.macosSetupGuide, ProjectLinks.releases] {
             #expect(url.scheme == "https")
         }
     }
