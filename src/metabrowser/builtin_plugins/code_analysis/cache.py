@@ -12,6 +12,7 @@ changes.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
@@ -54,6 +55,26 @@ def resolve_fdu_cache_dir() -> Path | None:
     return fdu_dir
 
 
+class _ProjectionFlight[T]:
+    """One scan, possibly queued behind the scan it supersedes."""
+
+    def __init__(
+        self,
+        compute: Callable[[], Coroutine[Any, Any, T]],
+        previous: asyncio.Task[T] | None,
+    ) -> None:
+        self.started = False
+
+        async def run() -> T:
+            if previous is not None:
+                # Serialize scans for a key even if the earlier scan fails.
+                await asyncio.wait((previous,))
+            self.started = True
+            return await compute()
+
+        self.task = asyncio.create_task(run())
+
+
 class ProjectionCache[T]:
     """Bounded TTL LRU cache with per-key single-flight async deduplication."""
 
@@ -66,7 +87,7 @@ class ProjectionCache[T]:
         self._max_entries = max_entries
         self._ttl_s = ttl_s
         self._items: OrderedDict[tuple[object, ...], tuple[float, T]] = OrderedDict()
-        self._in_flight: dict[tuple[object, ...], asyncio.Task[T]] = {}
+        self._in_flight: dict[tuple[object, ...], _ProjectionFlight[T]] = {}
 
     def get(self, key: tuple[object, ...]) -> T | None:
         """Return a fresh cached value for *key*, or ``None``."""
@@ -102,17 +123,26 @@ class ProjectionCache[T]:
         else:
             self._items.pop(key, None)
 
-        task = self._in_flight.get(key)
-        if task is None or task.done():
-            task = asyncio.create_task(compute())
-            self._in_flight[key] = task
-        try:
-            value = await asyncio.shield(task)
-        finally:
-            if self._in_flight.get(key) is task and task.done():
-                self._in_flight.pop(key, None)
-        self.put(key, value)
-        return value
+        flight = self._in_flight.get(key)
+        # A running scan may have read a file before the edit that prompted Refresh.
+        # Publish its successor immediately so all readers share the queued scan.
+        if flight is None or (fresh and flight.started):
+            flight = _ProjectionFlight(compute, flight.task if flight else None)
+            self._in_flight[key] = flight
+            flight.task.add_done_callback(functools.partial(self._finished, key))
+        # A disconnect cancels only this wait. As in ComparisonCache, wait() leaves
+        # exception retrieval to the callback even when every reader disconnects.
+        await asyncio.wait((flight.task,))
+        return flight.task.result()
+
+    def _finished(self, key: tuple[object, ...], task: asyncio.Task[T]) -> None:
+        # Both clear() and Refresh retire the previous task's right to publish.
+        flight = self._in_flight.get(key)
+        current = flight is not None and flight.task is task
+        if not task.cancelled() and task.exception() is None and current:
+            self.put(key, task.result())
+        if current:
+            del self._in_flight[key]
 
     def clear(self) -> None:
         """Drop all cached projections (in-flight tasks finish cleanly without leaking)."""

@@ -951,15 +951,17 @@ nothing but the values after it on the line.
 
 On a GitHub repository root, `.view-header-standing` sits directly under the heading row
 at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
-watchers, and license, `.view-header-description` (`[data-repo-description]`) sits
-directly under `.view-header-standing` at the same `--view-header-standing-gap` with the
-repository’s description and any GitHub topic tags (`.view-header-topics` /
-`.view-header-topic`) beside it (wrapping cleanly on narrow panes, with `data-tip-text`
-shown only when overflowing, hidden when both are absent or quiet, and reserving
-`--ui-row-height` while `pending`), and `.view-header-homepage` (`[data-repo-homepage]`)
-sits directly below it when the repository links a homepage URL. Each item is one line
-of text at the line’s token’s height, so its baseline is its text’s whatever it holds,
-and a pending skeleton sits the line where its number will.
+watchers, and license.
+The row `.view-header-description` (`[data-repo-description]`) sits directly under
+`.view-header-standing` at the same `--view-header-standing-gap` with the repository’s
+description and any GitHub topic tags (`.view-header-topics` / `.view-header-topic`)
+beside it (wrapping cleanly on narrow panes, with `data-tip-text` shown only when
+overflowing). The description reserves `--ui-row-height` even when there is no
+description or topic to show, so an empty reply leaves the tabs in place.
+The homepage link `.view-header-homepage` (`[data-repo-homepage]`) sits directly below
+it when the repository links a homepage URL. Each item is one line of text at the line’s
+token’s height, so its baseline is its text’s whatever it holds, and a pending skeleton
+sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
 and what is under the header moves down by the line’s height.
 That takes a name that nearly fills its row, which is rare, and wrapping keeps every
