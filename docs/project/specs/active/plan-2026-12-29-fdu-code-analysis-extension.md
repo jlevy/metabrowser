@@ -622,6 +622,15 @@ in scope.
 - **Additional report tables:** Document metrics, classification, file rankings, and age
   distributions remain available through the report API and CLI. Add browser
   presentations only for a concrete use case beyond the source-line summary.
+- **Incremental tally progress for cold scans:** Stream measured file and commit tallies
+  (`N of M files graphed`, `N of M commits scanned`) over opt-in terminating NDJSON
+  using the shared platform primitives planned in
+  [Incremental Tally Progress for CLI-Backed Plugins](plan-2026-12-31-progressive-plugin-tallies.md).
+- **MenuMeter tool telemetry, declarative `[[external_tool]]`, and generic macOS
+  discovery:** Migrate `code-analysis` off imperative `fdu_status.py` and surface `fdu`
+  calls under the dedicated `Tools` MenuMeter channel and `fdu` Event Log tag as planned
+  in
+  [External-CLI Plugin Telemetry, Health, and Diagnostics](plan-2026-12-31-external-cli-plugin-platform.md).
 - **Folder Overview mini-section (`mb-1szj`, deferred):** Add a compact
   `code-analysis.summary` panel to Folder Overview once the **Code** tab MVP is
   validated, accompanied by hoisting `mb.folderOverview` into
