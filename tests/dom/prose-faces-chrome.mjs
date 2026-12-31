@@ -115,23 +115,19 @@ const MARK = `async (probes, waitMs, pollMs) => {
   };
   const rootStyle = getComputedStyle(document.documentElement);
   const inlineScale = Number.parseFloat(rootStyle.getPropertyValue("--inline-code-scale"));
-  // Resolve --inline-code-unboxed-lift via CSS calc() rather than parsing raw formula text.
-  const liftProbe = document.createElement("span");
-  liftProbe.style.cssText =
-    "position:absolute;width:calc(100px * var(--inline-code-unboxed-lift, 1));height:0";
-  document.body.append(liftProbe);
-  const inlineUnboxedLift = liftProbe.getBoundingClientRect().width / 100;
-  liftProbe.remove();
   const blockScale = Number.parseFloat(rootStyle.getPropertyValue("--code-block-scale"));
+  const chromeBlockScale = Number.parseFloat(
+    rootStyle.getPropertyValue("--chrome-code-block-scale"),
+  );
   const monoBlockScale = Number.parseFloat(rootStyle.getPropertyValue("--mono-block-scale"));
   if (!(inlineScale > 0 && inlineScale < 1)) {
     throw new Error("inline code's optical scale must be below one");
   }
-  if (!(inlineUnboxedLift >= 1 && inlineScale * inlineUnboxedLift <= 1)) {
-    throw new Error("unboxed inline code scale must sit between inlineScale and 1.0x");
-  }
   if (!(blockScale > 0 && blockScale < inlineScale)) {
-    throw new Error("prose code block optical scale must sit below inline code scale");
+    throw new Error("document code block optical scale must sit below inline code scale");
+  }
+  if (!(chromeBlockScale > 0 && chromeBlockScale < blockScale)) {
+    throw new Error("chrome-prose code block optical scale must sit below document code block scale");
   }
   if (!(monoBlockScale > 0 && monoBlockScale < 1)) {
     throw new Error("standalone chrome mono block scale must be below one");
@@ -166,21 +162,23 @@ const MARK = `async (probes, waitMs, pollMs) => {
       paddingTop,
     } = style;
     const ex = xHeight(code);
-    if (role === "prose-block") {
+    if (role === "prose-block" || role === "chrome-prose-block") {
       // Both <pre> and <pre><code> measure against the enclosing prose parent of <pre>,
-      // proving exact --code-block-scale and zero 1ex compounding.
+      // proving exact --code-block-scale (documents) or --chrome-code-block-scale
+      // (.chrome-prose / tooltips) and zero 1ex compounding.
       const pre = code.tagName === "PRE" ? code : code.closest("pre");
       const enclosing = pre?.parentElement ?? code.parentElement;
       const encEx = xHeight(enclosing);
+      const target = role === "chrome-prose-block" ? chromeBlockScale : blockScale;
       return {
         fontFamily,
         fontSize: Number.parseFloat(fontSize),
         fontSizeAdjust,
         ex,
         encEx,
-        expected: encEx * blockScale,
+        expected: encEx * target,
         ratio: ex / encEx,
-        targetRatio: blockScale,
+        targetRatio: target,
       };
     }
     if (role === "chrome-block") {
@@ -212,7 +210,6 @@ const MARK = `async (probes, waitMs, pollMs) => {
     }
     const parent = code.parentElement;
     const encEx = xHeight(parent);
-    const targetScale = role === "inline-unboxed" ? inlineScale * inlineUnboxedLift : inlineScale;
     return {
       fontFamily,
       fontSize: Number.parseFloat(fontSize),
@@ -223,9 +220,9 @@ const MARK = `async (probes, waitMs, pollMs) => {
       paddingTop,
       ex,
       encEx,
-      expected: encEx * targetScale,
+      expected: encEx * inlineScale,
       ratio: ex / encEx,
-      targetRatio: targetScale,
+      targetRatio: inlineScale,
     };
   };
   const docScope = [...document.querySelectorAll(".metabrowser-markdown-document")].find(unstaged);
@@ -248,6 +245,7 @@ const MARK = `async (probes, waitMs, pollMs) => {
     const table = docScope.querySelector("table");
     const th = table?.querySelector("th");
     const td = table?.querySelector("td");
+    const docBodySize = Number.parseFloat(rootStyle.getPropertyValue("--document-body-font-size"));
     if (table && th && td) {
       const thStyle = getComputedStyle(th);
       const tdStyle = getComputedStyle(td);
@@ -260,6 +258,8 @@ const MARK = `async (probes, waitMs, pollMs) => {
         tdOverflowWrap: tdStyle.overflowWrap,
         tdHyphens: tdStyle.hyphens,
         tdMinWidth: tdStyle.minWidth,
+        tdFontSize: Number.parseFloat(tdStyle.fontSize),
+        expectedTableFontSize: docBodySize * 0.9,
         tdWbrCount: table.querySelectorAll("td wbr").length,
       };
     }
@@ -326,8 +326,12 @@ const MARK = `async (probes, waitMs, pollMs) => {
           ["p > code", "inline", codeStyle(tooltipScope, "p > code", "inline")],
           ["p > kbd", "inline", codeStyle(tooltipScope, "p > kbd", "inline")],
           ["p > samp", "inline", codeStyle(tooltipScope, "p > samp", "inline")],
-          ["pre", "prose-block", codeStyle(tooltipScope, "pre", "prose-block")],
-          ["pre > code", "prose-block", codeStyle(tooltipScope, "pre > code", "prose-block")],
+          ["pre", "chrome-prose-block", codeStyle(tooltipScope, "pre", "chrome-prose-block")],
+          [
+            "pre > code",
+            "chrome-prose-block",
+            codeStyle(tooltipScope, "pre > code", "chrome-prose-block"),
+          ],
         ]
       : null,
     chromeMonoChecks: chromeMonoScope
@@ -567,8 +571,8 @@ const PAGES = [
         heading: "A message section",
         code: [
           ["h1 > code", "inline-unboxed"],
-          ["pre.kpress-code > code", "prose-block"],
-          ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
+          ["pre.kpress-code > code", "chrome-prose-block"],
+          ["pre:not(.kpress-code):not(.code-block) > code", "chrome-prose-block"],
         ],
       },
       {
@@ -645,8 +649,8 @@ const PAGES = [
         text: "A commit body paragraph",
         code: [
           ["p > code", "inline"],
-          ["pre.kpress-code", "prose-block"],
-          ["pre.kpress-code > code", "prose-block"],
+          ["pre.kpress-code", "chrome-prose-block"],
+          ["pre.kpress-code > code", "chrome-prose-block"],
         ],
       },
     ],
@@ -764,7 +768,7 @@ async function main() {
             );
             const tw = read.tableWrapChecks;
             check(
-              `${where}: rendered Markdown table enforces whole-word wrapping without header hyphenation or 6rem floor`,
+              `${where}: rendered Markdown table enforces 0.90x size and whole-word wrapping without header hyphenation or 6rem floor`,
               tw != null &&
                 tw.thWordBreak === "normal" &&
                 tw.thOverflowWrap === "break-word" &&
@@ -774,6 +778,7 @@ async function main() {
                 tw.tdOverflowWrap === "break-word" &&
                 tw.tdHyphens === "none" &&
                 tw.tdMinWidth === "0px" &&
+                Math.abs(tw.tdFontSize - tw.expectedTableFontSize) <= 0.1 &&
                 tw.tdWbrCount > 0,
               JSON.stringify(tw),
             );
@@ -904,9 +909,9 @@ async function main() {
                 );
               } else if (role === "inline-boxed") {
                 check(
-                  `${label}: ${selector} keeps tinted pill framing in body prose`,
+                  `${label}: ${selector} keeps borderless tinted pill framing in body prose`,
                   code != null &&
-                    code.borderTopWidth !== "0px" &&
+                    code.borderTopWidth === "0px" &&
                     code.backgroundColor !== "rgba(0, 0, 0, 0)",
                   JSON.stringify(code),
                 );

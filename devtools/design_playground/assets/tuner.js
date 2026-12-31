@@ -1292,7 +1292,7 @@
     if (spec.id === "proseLineHeight") {
       return n.toFixed(2);
     }
-    if (spec.id === "inlineCodeScale") {
+    if (spec.id === "inlineCodeScale" || spec.id === "codeBlockScale") {
       return `${n.toFixed(3).replace(/0$/, "")}×`;
     }
     if (spec.unit === "%") {
@@ -1913,9 +1913,11 @@
     }
     monoSa = Math.min(112, Math.max(88, Math.round(monoSa * 10) / 10));
 
-    // 2. Uniform 0.935x boxed inline monospace height & KPress-normalized all-caps label scale.
-    const inlineScaleRaw = 0.935 * (monoSa / 100) * (xH(pMono) / sansX);
-    const inlineScale = Math.min(1.15, Math.max(0.75, Math.round(inlineScaleRaw * 200) / 200));
+    // 2. Uniform Step 2 geometric-mean monospace heights (0.96x inline code, 0.90x document
+    // code blocks) & KPress-normalized all-caps label scale.
+    const monoRatio = (monoSa / 100) * (xH(pMono) / sansX);
+    const inlineScale = Math.min(1.15, Math.max(0.75, Math.round(0.96 * monoRatio * 200) / 200));
+    const codeBlockScale = Math.min(1.1, Math.max(0.75, Math.round(0.9 * monoRatio * 200) / 200));
     const labelCapsRaw = 0.66 / Number(pSans.capHeight || sansA);
     const labelCaps = Math.min(1.1, Math.max(0.85, Math.round(labelCapsRaw * 100) / 100));
 
@@ -1939,6 +1941,7 @@
     state.serifSizeAdjust = serifSa;
     state.monoSizeAdjust = monoSa;
     state.inlineCodeScale = inlineScale;
+    state.codeBlockScale = codeBlockScale;
     state.labelCapsScale = labelCaps;
     state.sansLight = solveVarW(pSans, sansStem * 0.9);
     state.uiNormal = 400;
@@ -2116,7 +2119,7 @@
       prose_line_height: Number(Number(state.proseLineHeight ?? 1.5).toFixed(3)),
       mono_block_px: Number(state.monoBlockPx),
       inline_code_scale: Number(Number(state.inlineCodeScale).toFixed(3)),
-      code_block_scale: Number(Number(state.codeBlockScale).toFixed(2)),
+      code_block_scale: Number(Number(state.codeBlockScale).toFixed(3)),
     };
 
     const weights = {};

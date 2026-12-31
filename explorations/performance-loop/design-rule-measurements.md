@@ -849,19 +849,30 @@ from primary `@font-face` rules and list the primary family first:
   hollow outlines on even rows and headers.
   Dropping background, border, and padding on heading and table `code:not(pre *)`
   eliminates both defects.
-- **Boxed (`0.935×`) versus unboxed (`0.970×`) calibration:** Restoring `Public`
-  (`0.920 → 0.935`) and `Hanken` (`0.920 → 0.940`) plus `tuner.js` (`0.92 → 0.935`)
-  brings all five calibrated fontsets (`Public`, `Hanken`, `Hyperlegible`, `Noto`,
-  `Plex`) onto Step 2’s `0.935×` geometric-mean `(A, s)` target for boxed prose pills.
-  Measured directly on rendered `c`, `x`, `s`, and `A` ink bounds, leaving unboxed
-  heading/table inline code at `0.920` dropped `Public` lowercase `c` top by `7.1%`
-  (`0.94 px` CSS / `1.9` Retina pixels at `25.2 px` `h1`) and uppercase `A` by `10.0%`
-  in Sans and `13.2%` in Serif (`Gelasio 103.4%`). Multiplying unboxed heading/table
-  inline code by `--inline-code-unboxed-lift: calc(0.97 / 0.935)` lifts every calibrated
-  fontset to `0.970×` geometric mean (`Public Sans` `c` top `0.980×`, `Public Serif` `c`
-  top `0.979×`). This boxed-versus-unboxed split is a deliberate trade-off between
-  fixed-pitch width (~25% wider than proportional sans) and flush x-height alignment,
-  captured in one CSS token so it can be revisited cleanly if needed.
+- **Unified inline monospace (`0.960×`), shared `0.90×` dense-inset tier for tables and
+  Document `<pre>` blocks, and `0.86×` `.chrome-prose` blocks:** Initial Step 2
+  restoration (`0.935×` boxed, `0.970×` unboxed) showed in live review that bordered
+  prose pills read slightly small beside running prose and looked cleaner without
+  KPress’s `1 px` hairline pill border, while `0.86×` Document `<pre>` blocks sat
+  smaller than even wide-table inline code (`6.47 px` vs.
+  `6.70 px` on `Public` Serif).
+  Simplifying the token model across every curated fontset:
+  1. Removes `--inline-code-unboxed-lift` and borders on prose/tooltip inline `<code>`
+     (`border: 0`, keeping soft tinted fill in prose/tooltips and unboxed framing in
+     headings, tables, and chrome) so **one** Step 2 `--inline-code-scale` (`0.960×`
+     geometric-mean `(A, s)` height: `Public` `0.96`, `Hanken` `0.96`, `Hyperlegible`
+     `0.945`, `Noto` `0.94`, `Plex` `0.96`, `KPress`/`System` `0.95`) governs every
+     inline code run.
+  2. Sets every rendered Markdown table uniformly to KPress’s `0.90×` tier
+     (`--kpress-font-size-smaller`: `13.50 px` on `15 px` docs, putting table inline
+     `<code>` at `0.90 × 0.960 = 0.864×`, `6.70 px` `1ex` on `Public`) and calibrates
+     Document `<pre>` blocks via the same Step 2 ratio to `0.900×` geometric mean
+     (`Public` `0.90`, `Hanken` `0.90`, `Hyperlegible` `0.885`, `Noto` `0.88`, `Plex`
+     `0.90`, `KPress`/`System` `0.90`; `6.77 px` Serif / `6.98 px` Sans on `Public`,
+     clearing `82–85` columns at `660 px`).
+  3. Keeps `.chrome-prose` (PRs, issues, commit bodies) and `.kpress-tooltip` `<pre>`
+     blocks at `--chrome-code-block-scale: 0.86` (`6.67 px` on `Public`), preserving
+     `0.01 px` optical continuity with `12 px` Diff/Source lines (`6.66 px`).
 
 ## Table Text Wrapping
 
