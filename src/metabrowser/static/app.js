@@ -7539,7 +7539,9 @@ function appendLiveEvents(path, batch) {
       }
       // Append to the currently-rendered log tab if it's visible. Charts are
       // not extended: they show the events there were when the file loaded.
-      const logPane = queryHtml('[data-tab-content="log"]');
+      const logPane = queryHtml(
+        '.preview-surface-host[data-surface-state="active"] > [data-tab-content="log"]',
+      );
       if (logPane && logPane.style.display !== "none") {
         var startIdx = cached.events.length - batch.events.length;
         // The agents plugin's agent-log renderers, which drew this pane, export
@@ -7550,6 +7552,9 @@ function appendLiveEvents(path, batch) {
           .then((agents) => agents.loadLogRenderers())
           .then(
             (agentLog) => {
+              if (!logPane.isConnected) {
+                return;
+              }
               var tail = "";
               for (var j = 0; j < batch.events.length; j++) {
                 tail += agentLog.renderLogEvent(logPane, batch.events[j], startIdx + j);
@@ -7861,53 +7866,44 @@ function _mirrorActiveFromFsEntry(entry) {
     }
   }
   var wasActive = activeFiles.has(entry.path);
+  if (!entry.active && !wasActive) {
+    return;
+  }
   if (entry.active) {
     activeFiles.set(entry.path, { pid_alive: pidLabel });
-    const rt = window.MetabrowserSurfaceStore;
-    if (rt) {
-      const store = rt.shell();
-      const key = rt.fileSurfaceKey(entry.path);
-      const activeEntry = store.active();
-      if (activeEntry?.key === key) {
-        activeEntry.retainable = false;
-      } else {
-        store.evict(key);
-      }
+  } else {
+    activeFiles.delete(entry.path);
+  }
+  // A change of activity invalidates reuse, not the currently displayed log.
+  // Its stream can still deliver a batch after the last observed write.
+  const rt = window.MetabrowserSurfaceStore;
+  if (rt) {
+    const store = rt.shell();
+    const key = rt.fileSurfaceKey(entry.path);
+    const shown = store.active();
+    if (shown?.key === key) {
+      shown.retainable = false;
+    } else {
+      store.evict(key);
     }
-    refreshActivityBadge(entry.path);
-    // Inactive→active for the currently viewed file: switch the
-    // header badge to "Live" and open the live stream if not
-    // already running.
+  }
+  refreshActivityBadge(entry.path);
+  if (entry.active) {
     if (!wasActive && currentPath === entry.path) {
-      var badge =
-        (activePreviewRoot(document.getElementById("preview-pane")) ?? document).querySelector(
-          ".file-header-badge.badge-running",
-        ) ?? null;
+      const badge = activePreviewRoot(document.getElementById("preview-pane"))?.querySelector(
+        ".file-header-badge.badge-running",
+      );
       if (badge) {
         badge.className = "file-header-badge badge-live";
         badge.textContent = "Live";
       }
-      var cachedData = fileCache.get(currentPath);
-      if (cachedData && !currentLiveStream) {
-        maybeOpenLiveStream(currentPath, cachedData);
-      }
+      maybeOpenLiveStream(currentPath, fileCache.get(currentPath));
     }
-  } else if (wasActive) {
-    activeFiles.delete(entry.path);
-    if (window.MetabrowserSurfaceStore) {
-      window.MetabrowserSurfaceStore.shell().evict(
-        window.MetabrowserSurfaceStore.fileSurfaceKey(entry.path),
-      );
-    }
-    refreshActivityBadge(entry.path);
-    // Active→inactive for the currently viewed file: flag the file cache so
-    // the next view reflects the now-frozen content.
-    if (currentPath === entry.path) {
-      fileNeedsRevalidate.add(currentPath);
-      boundMapSize(fileNeedsRevalidate, ETAG_REVALIDATE_MAX);
-      if (!currentLiveStream) {
-        selectFile(currentPath);
-      }
+  } else if (currentPath === entry.path) {
+    fileNeedsRevalidate.add(currentPath);
+    boundMapSize(fileNeedsRevalidate, ETAG_REVALIDATE_MAX);
+    if (!currentLiveStream) {
+      selectFile(currentPath);
     }
   }
 }

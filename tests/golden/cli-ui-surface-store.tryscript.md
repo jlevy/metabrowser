@@ -31,7 +31,14 @@ $ node tests/dom/file-surface-retention-session.js
     "folder:treemap:": 2,
     "folder:asyncLazy:": 1
   },
-  "mathRefreshCalls": 1
+  "mathRefreshCalls": 1,
+  "liveLog": {
+    "streams": 1,
+    "rows": [
+      "after idle"
+    ],
+    "closedOnLeave": true
+  }
 }
 ? 0
 ```

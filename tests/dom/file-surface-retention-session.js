@@ -64,6 +64,12 @@ const SHELL_FUNCTIONS = [
   "takeAwaitedPreviewView",
   "showPreviewTab",
   "selectPreviewTab",
+  "closeLiveStream",
+  "maybeOpenLiveStream",
+  "openLiveStream",
+  "scopedEventSource",
+  "appendLiveEvents",
+  "_mirrorActiveFromFsEntry",
   "invalidateFilePreviews",
   "clearBrowserFileCache",
 ];
@@ -391,10 +397,11 @@ function createShell(fetchHandler) {
     },
     cachePut: (map, key, value) => map.set(key, value),
     evictFileCacheMetadata() {},
-    closeLiveStream() {},
+    currentLiveStream: null,
+    pageConnections: null,
+    refreshActivityBadge() {},
     resetTextChunkGrowth() {},
     settleHoverPrefetchForSelection: async () => {},
-    maybeOpenLiveStream() {},
     knownFileCatalog: null,
     responsePerfMeta: () => ({}),
     measureNextPaint: async () => {},
@@ -535,6 +542,77 @@ function makeResponse(status, body, etag = null) {
     json: async () => body,
     text: async () => JSON.stringify(body),
   };
+}
+
+async function liveLog() {
+  const path = "live.jsonl";
+  const { sandbox, requests, preview } = createShell((name) =>
+    makeResponse(200, {
+      path: name,
+      kind: name === path ? "agent-log" : "text",
+      type: name === path ? "jsonl" : "text",
+      bytes_read: 5,
+      events: [],
+      views: [{ id: name === path ? "log" : "source", default: true }],
+    }),
+  );
+  const streams = [];
+  sandbox.EventSource = class extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      this.closed = false;
+      streams.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+  };
+  sandbox.metabrowser.plugins = {
+    load: async () => ({ loadLogRenderers: async () => ({ renderLogEvent: (_, row) => row }) }),
+  };
+  const activity = (active) => sandbox._mirrorActiveFromFsEntry({ path, type: "file", active });
+  activity(true);
+  await sandbox.navigateToPath(path);
+  const store = sandbox.getSurfaceStore();
+  const host = store.active().host;
+  const log = host.querySelector('[data-tab-content="log"]');
+  const rows = [];
+  log.insertAdjacentHTML = (_position, text) => rows.push(text);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, "/api/stream?path=live.jsonl&cursor=5");
+  const append = () =>
+    streams[0].dispatchEvent(
+      new MessageEvent("append", { data: JSON.stringify({ events: ["after idle"], cursor: 16 }) }),
+    );
+  activity(false);
+  assert.ok(
+    store.active()?.host === host && preview.contains(host),
+    "idle removed the visible log",
+  );
+  assert.equal(store.active().retainable, false);
+  assert.equal(streams[0].closed, false);
+  append();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rows, ["after idle"]);
+  activity(true);
+  assert.equal(streams.length, 1);
+  assert.equal(requests.length, 1);
+  // A batch already waiting for its renderer must also leave the disposed host alone.
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  sandbox.metabrowser.plugins.load = () => held;
+  append();
+  await sandbox.navigateToPath("next.txt");
+  release({ loadLogRenderers: async () => ({ renderLogEvent: (_, row) => row }) });
+  assert.equal(streams[0].closed, true);
+  assert.equal(preview.contains(host), false);
+  append();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rows, ["after idle"]);
+  return { streams: streams.length, rows, closedOnLeave: streams[0].closed };
 }
 
 async function runAllScenarios() {
@@ -941,6 +1019,7 @@ async function runAllScenarios() {
     requests: requests.length,
     renderCounts,
     mathRefreshCalls: mathRefreshCalls.length,
+    liveLog: await liveLog(),
   };
 }
 
