@@ -10,7 +10,7 @@ import os
 import sys
 import threading
 from array import array
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
@@ -50,7 +50,7 @@ from metabrowser.plugin_api import (
 )
 
 from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
-from .offer import collection_root, offers_collection
+from .offer import collection_scope, offers_collection
 from .schema_meta import ResolvedFieldMeta, resolve_top_level_fields, schema_root_metadata
 
 if TYPE_CHECKING:
@@ -200,6 +200,11 @@ def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple
             for k, v in mapping.items():
                 key_name = k if isinstance(k, str) else str(sanitize_scalar(k))
                 if isinstance(v, (Mapping, list)):
+                    nodes += 1
+                    if nodes > max_nodes:
+                        out_map[key_name] = "…"
+                        truncated = True
+                        break
                     out_map[key_name] = None
                     pending.append((key_name, v))
                 else:
@@ -218,6 +223,11 @@ def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple
             pending_list: list[tuple[int, Any]] = []
             for idx, item in enumerate(items):
                 if isinstance(item, (Mapping, list)):
+                    nodes += 1
+                    if nodes > max_nodes:
+                        out_list.append("…")
+                        truncated = True
+                        break
                     out_list.append(None)
                     pending_list.append((idx, item))
                 else:
@@ -264,7 +274,7 @@ def _number_operand(raw: str) -> int | float | None:
         parsed = float(raw)
     except ValueError:
         return None
-    return parsed if math.isfinite(parsed) else None
+    return None if math.isnan(parsed) else parsed
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +313,7 @@ class _Memory:
         table_keys: Mapping[tuple[str, str], _Row],
         key_fields: Mapping[str, str | None],
         ref_index: Mapping[tuple[str, str, str], tuple[int, ...]],
+        state_column: str,
         generation: str,
         complete: bool,
     ) -> None:
@@ -312,12 +323,19 @@ class _Memory:
         self.table_keys = table_keys
         self.key_fields = key_fields
         self.ref_index = ref_index
+        self.state_column = state_column
         self.generation = generation
         self.rows_cut = self.truncated = not complete
         self.sort_indexes: dict[str, array[int]] = {}
         self.lock = threading.Lock()
         self.fields = {item.name: item for item in schema.fields}
         self._rows_by_key = {row.key: row for row in rows}
+        counts: Counter[str] = Counter()
+        for row in rows:
+            st = row.values.get(state_column)
+            if isinstance(st, str) and st:
+                counts[st] += 1
+        self.state_counts: dict[str, int] = dict(sorted(counts.items()))
 
     @property
     def row_count(self) -> int:
@@ -347,6 +365,12 @@ class _Memory:
     def sort_key(self, index: int, column: int) -> memory.SortKey:
         return _sort(self._value(index, column))
 
+    def list_keys(self, index: int, column: int) -> tuple[memory.SortKey, ...] | None:
+        value = self._value(index, column)
+        if not isinstance(value, list):
+            return None
+        return tuple(_sort(item) for item in value if item is not None and not _is_nan(item))
+
     def text(self, index: int, column: int) -> str | None:
         value = self._value(index, column)
         if value is None:
@@ -372,7 +396,9 @@ class _Memory:
             if type(value) is bool:
                 return (1, value)
             number = memory.cursor_number(value)
-            return None if number is None else (1, number)
+            if number is None or (isinstance(number, float) and math.isnan(number)):
+                return None
+            return (1, number)
         if rank in (2, 3) and type(value) is str:
             return (rank, value)
         return None
@@ -428,19 +454,18 @@ class _Memory:
                 continue
 
             # First-class scalar list cells (including lists of references such as related_term_ids).
-            if (
-                field.list
-                and isinstance(value, list)
-                and all(item is None or _is_scalar(item) for item in value)
-            ):
+            if field.list and isinstance(value, list):
                 item_cap = _LIST_PAGE_MAX_ITEMS if max_chars is not None else _LIST_RECORD_MAX_ITEMS
-                rendered_items: list[Cell] = []
-                for item in value[:item_cap]:
-                    if field.ref is not None and (key_val := _key_str(item)) is not None:
-                        target_row = self._resolve_target(field.ref.table, key_val)
-                        if target_row is not None:
-                            rendered_items.append(
-                                {
+                window = value[:item_cap]
+                if all(item is None or _is_scalar(item) for item in window):
+                    remaining_bytes = max_bytes
+                    rendered_items: list[Cell] = []
+                    list_truncated = len(value) > item_cap
+                    for item in window:
+                        if field.ref is not None and (key_val := _key_str(item)) is not None:
+                            target_row = self._resolve_target(field.ref.table, key_val)
+                            if target_row is not None:
+                                elem: Cell = {
                                     "ref": {
                                         "table": field.ref.table,
                                         "key": target_row.key,
@@ -449,10 +474,8 @@ class _Memory:
                                         ),
                                     }
                                 }
-                            )
-                        else:
-                            rendered_items.append(
-                                {
+                            else:
+                                elem = {
                                     "ref": {
                                         "table": field.ref.table,
                                         "key": None,
@@ -460,13 +483,43 @@ class _Memory:
                                         "missing": True,
                                     }
                                 }
+                        else:
+                            elem = self._scalar_cell(
+                                item, max_chars=max_chars, max_bytes=remaining_bytes
                             )
+                        if remaining_bytes is not None:
+                            cost = (
+                                len(elem.encode("utf-8"))
+                                if isinstance(elem, str)
+                                else len(json.dumps(elem, ensure_ascii=False).encode("utf-8"))
+                            ) + 2
+                            if cost > remaining_bytes and rendered_items:
+                                list_truncated = True
+                                break
+                            remaining_bytes = max(0, remaining_bytes - cost)
+                        rendered_items.append(elem)
+                    if list_truncated and field.ref is None:
+                        sample_texts = [
+                            text
+                            for item in value[: min(len(value), 2048)]
+                            if (text := _scalar_text(item)) is not None
+                        ]
+                        joined = ", ".join(sample_texts)
+                        total_chars = len(joined)
+                        if len(value) > 2048:
+                            joined += ", …"
+                            total_chars = max(total_chars, len(joined) + (len(value) - 2048) * 4)
+                        preview_text = joined
+                        if max_chars is not None and len(preview_text) > max_chars:
+                            preview_text = preview_text[:max_chars]
+                        if max_bytes is not None:
+                            preview_text = cut_utf8(preview_text, max_bytes)
+                        if len(preview_text) >= total_chars:
+                            total_chars = len(preview_text) + 1
+                        cells[name] = {"text": preview_text, "length": total_chars}
                     else:
-                        rendered_items.append(
-                            self._scalar_cell(item, max_chars=max_chars, max_bytes=max_bytes)
-                        )
-                cells[name] = rendered_items
-                continue
+                        cells[name] = rendered_items
+                    continue
 
             # Scalar reference cell.
             if (
@@ -525,6 +578,9 @@ def _extract_entry_field(entry: Mapping[str, Any], known_fields: Collection[str]
     raw_field = entry.get("field")
     if isinstance(raw_field, str) and raw_field:
         return raw_field
+    raw_property = entry.get("property")
+    if isinstance(raw_property, str) and raw_property:
+        return raw_property
     raw_pointer = entry.get("pointer")
     if isinstance(raw_pointer, str) and raw_pointer:
         segments = [seg for seg in raw_pointer.strip("/").split("/") if seg]
@@ -736,9 +792,17 @@ def _detect_key_field(
     table: str,
     rows: Sequence[_Row],
     schemas: Sequence[CollectionSchema],
-) -> str | None:
+) -> tuple[str | None, bool, bool]:
+    """Return ``(key_field, is_explicit_or_id, has_stem_match)`` for *table*.
+
+    - Explicit ``x-softschema`` keys win unconditionally.
+    - ``id`` is used whenever at least one unique non-null value exists so a single invalid
+      or duplicate row never drops all incoming references to valid rows in the table.
+    - Heuristic ``*_id`` primary keys require either ``len(rows) >= 2`` or contract stem /
+      ``record_id`` agreement so 1-row child tables do not promote foreign keys to PKs.
+    """
     if table == _PROBLEMS or not rows:
-        return None
+        return None, False, False
     authored = _authored_key_order(rows)
     authored_index = {name: idx for idx, name in enumerate(authored)}
 
@@ -751,24 +815,40 @@ def _detect_key_field(
             seen.add(val)
         return True
 
+    def has_any_unique(field_name: str) -> bool:
+        counts: Counter[str] = Counter()
+        for row in rows:
+            val = _key_str(row.values.get(field_name))
+            if val is not None:
+                counts[val] += 1
+        return any(cnt == 1 for cnt in counts.values())
+
     explicit = _schema_declared_key(schemas)
     if explicit and explicit in authored_index:
-        return explicit
+        return explicit, True, True
 
-    if "id" in authored_index and is_unique_all("id"):
-        return "id"
+    if "id" in authored_index and has_any_unique("id"):
+        return "id", True, True
+
+    short_name = (table.partition(":")[2] or table).partition("/")[0].lower()
+
+    def matches_stem(name: str) -> bool:
+        stem = name.removesuffix("_id").replace("_", "").lower()
+        return name == "record_id" or bool(stem and stem in short_name)
 
     candidates = [
         name
         for name in authored
-        if name.endswith("_id") and not name.endswith("_ids") and is_unique_all(name)
+        if name.endswith("_id")
+        and not name.endswith("_ids")
+        and is_unique_all(name)
+        and (len(rows) >= 2 or matches_stem(name))
     ]
     if not candidates:
-        return None
+        return None, False, False
     if len(candidates) == 1:
-        return candidates[0]
-
-    short_name = (table.partition(":")[2] or table).partition("/")[0].lower()
+        chosen = candidates[0]
+        return chosen, False, matches_stem(chosen)
 
     def rank(name: str) -> tuple[int, int, int]:
         stem = name.removesuffix("_id").replace("_", "").lower()
@@ -776,7 +856,46 @@ def _detect_key_field(
         is_record_id = 0 if name == "record_id" else 1
         return (matches_contract, is_record_id, authored_index[name])
 
-    return min(candidates, key=rank)
+    chosen = min(candidates, key=rank)
+    return chosen, False, matches_stem(chosen)
+
+
+def _resolve_key_fields(
+    groups: Mapping[str, tuple[_Row, ...]],
+    schemas_by_table: Mapping[str, Sequence[CollectionSchema]],
+) -> dict[str, str | None]:
+    """Detect primary keys across tables and demote heuristic FKs whose values match another PK."""
+    detected = {
+        name: _detect_key_field(name, rows, schemas_by_table.get(name, ()))
+        for name, rows in groups.items()
+    }
+    strong_values: dict[str, set[str]] = {}
+    for table, (field_name, is_strong, has_stem) in detected.items():
+        if field_name is None or not (is_strong or has_stem):
+            continue
+        vals = {
+            v for row in groups[table] if (v := _key_str(row.values.get(field_name))) is not None
+        }
+        if vals:
+            strong_values[table] = vals
+
+    resolved: dict[str, str | None] = {}
+    for table, (field_name, is_strong, has_stem) in detected.items():
+        if field_name is None or is_strong or has_stem:
+            resolved[table] = field_name
+            continue
+        # Heuristic `*_id` without stem agreement: if all its values already belong to
+        # another table's strong primary key, treat it as a foreign key instead of a PK.
+        own_vals = {
+            v for row in groups[table] if (v := _key_str(row.values.get(field_name))) is not None
+        }
+        if own_vals and any(
+            other != table and own_vals <= other_vals for other, other_vals in strong_values.items()
+        ):
+            resolved[table] = None
+        else:
+            resolved[table] = field_name
+    return resolved
 
 
 def _build_key_maps(
@@ -837,6 +956,9 @@ def _iter_nested_ref_candidates(
                 continue
             mapping: Mapping[Any, Any] = current
             for k, v in mapping.items():
+                visited += 1
+                if visited > max_nodes:
+                    return
                 key_name = k if isinstance(k, str) else None
                 if isinstance(v, (Mapping, list)):
                     stack.append((v, depth + 1, key_name))
@@ -846,6 +968,9 @@ def _iter_nested_ref_candidates(
             if depth >= max_depth:
                 continue
             for item in current:
+                visited += 1
+                if visited > max_nodes:
+                    return
                 if isinstance(item, (Mapping, list)):
                     stack.append((item, depth + 1, parent_key))
                 elif (candidate := _key_str(item)) is not None:
@@ -885,11 +1010,14 @@ def _infer_field_ref(
     own_key: str | None,
     rows: Sequence[_Row],
     *,
+    field_type: FieldType,
     is_list: bool,
     global_keys: Mapping[str, _Location],
     key_fields: Mapping[str, str | None],
 ) -> FieldRef | None:
     if field_name == own_key or field_name.startswith("$"):
+        return None
+    if not is_list and field_type in ("boolean", "real", "date", "datetime"):
         return None
     non_null_pairs = [
         (row, value) for row in rows if (value := row.values.get(field_name)) is not None
@@ -1150,7 +1278,9 @@ def _build_schema(
             kind = "text"
         elif meta is not None:
             mapped, is_list = meta.table_field_type()
-            if mapped is not None:
+            if meta.json_type == "array" and meta.item_type is None:
+                kind, is_list = _infer_unbound_field(observed_vals)
+            elif mapped is not None:
                 kind = mapped
             else:
                 kind, is_list = _infer_unbound_field(observed_vals)
@@ -1162,6 +1292,7 @@ def _build_schema(
             field_name,
             key_field,
             rows,
+            field_type=kind,
             is_list=is_list,
             global_keys=global_keys,
             key_fields=key_fields,
@@ -1301,6 +1432,18 @@ def _compute_table_labels(
     }
 
 
+_SUBFOLDER_SLICE_LIMIT: Final = 16
+
+
+def _table_held_bytes(table: _Memory) -> int:
+    row_bytes = sum(512 + 72 * len(row.values) for row in table.rows)
+    row_key_bytes = 72 * len(table._rows_by_key)
+    ref_bytes = 80 * len(table.ref_index) + 16 * sum(
+        len(indices) for indices in table.ref_index.values()
+    )
+    return memory.index_bytes(table) + row_bytes + row_key_bytes + ref_bytes
+
+
 @dataclass(frozen=True, slots=True)
 class _Projection:
     generation: str
@@ -1310,13 +1453,84 @@ class _Projection:
     schemas_by_table: dict[str, tuple[CollectionSchema, ...]]
     field_meta: dict[str, dict[str, ResolvedFieldMeta]]
     state_columns: dict[str, str]
+    locations_count: int
+    table_keys_count: int
+    _slice_lock: threading.Lock = dc_field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
+    _slices: OrderedDict[str, dict[str, _Memory]] = dc_field(
+        default_factory=OrderedDict, repr=False, compare=False
+    )
+
+    def tables_for(self, prefix: str) -> dict[str, _Memory]:
+        """Return tables scoped to *prefix* (``""`` for the whole collection) cheaply."""
+        if not prefix:
+            return self.tables
+        with self._slice_lock:
+            cached = self._slices.get(prefix)
+            if cached is not None:
+                self._slices.move_to_end(prefix)
+                return cached
+        needle = prefix + "/"
+        sliced: dict[str, _Memory] = {}
+        for name, full in self.tables.items():
+            kept_indices = [idx for idx, row in enumerate(full.rows) if row.path.startswith(needle)]
+            if not kept_indices:
+                continue
+            if len(kept_indices) == len(full.rows):
+                sliced[name] = full
+                continue
+            old_to_new = {old_i: new_i for new_i, old_i in enumerate(kept_indices)}
+            sub_ref_index: dict[tuple[str, str, str], tuple[int, ...]] = {}
+            if full.ref_index:
+                for edge, indices in full.ref_index.items():
+                    remapped = tuple(old_to_new[idx] for idx in indices if idx in old_to_new)
+                    if remapped:
+                        sub_ref_index[edge] = remapped
+            sliced[name] = _Memory(
+                full.schema(),
+                tuple(full.rows[idx] for idx in kept_indices),
+                locations=full.locations,
+                table_keys=full.table_keys,
+                key_fields=full.key_fields,
+                ref_index=sub_ref_index,
+                state_column=full.state_column,
+                generation=full.generation,
+                complete=not full.truncated,
+            )
+        with self._slice_lock:
+            existing = self._slices.get(prefix)
+            if existing is not None:
+                self._slices.move_to_end(prefix)
+                return existing
+            self._slices[prefix] = sliced
+            if len(self._slices) > _SUBFOLDER_SLICE_LIMIT:
+                self._slices.popitem(last=False)
+        return sliced
 
     @property
     def held_bytes(self) -> int:
-        return sum(
-            memory.index_bytes(table) + sum(512 + 72 * len(row.values) for row in table.rows)
-            for table in self.tables.values()
+        # Accounts for table rows, `_rows_by_key`, `ref_index`, `incoming_refs`, key maps,
+        # sort indexes, and cached subfolder slices. Measured 2026-12-31 with tracemalloc on
+        # a 500-node x 100-link graph (50k edges): net retained 0.75 MiB vs ~1.05 MiB
+        # reported (conservative upper bound, avoiding the 1.79x undercount before).
+        base = sum(_table_held_bytes(table) for table in self.tables.values())
+        incoming = 96 * len(self.incoming_refs) + 64 * sum(
+            len(counts) for counts in self.incoming_refs.values()
         )
+        key_maps = 72 * (self.locations_count + self.table_keys_count)
+        with self._slice_lock:
+            slices = list(self._slices.values())
+        slice_bytes = sum(
+            memory.index_bytes(sub)
+            + 72 * len(sub._rows_by_key)
+            + 80 * len(sub.ref_index)
+            + 16 * sum(len(indices) for indices in sub.ref_index.values())
+            for mapping in slices
+            for name, sub in mapping.items()
+            if sub is not self.tables.get(name)
+        )
+        return base + incoming + key_maps + slice_bytes
 
 
 _PROJECTIONS = memory.MemoryCache[_Projection](
@@ -1369,7 +1583,8 @@ class CollectionSource:
         self.folder_prefix = folder_prefix
         self.source_wire = source_wire
 
-    def _projection(self, *, collection_wide: bool = False) -> _Projection:
+    def _projection(self) -> _Projection:
+        """Build or reuse ONE collection-wide projection shared across root and all subfolders."""
         version = self.version
         snapshot = version.snapshot
         if snapshot is None:
@@ -1379,18 +1594,12 @@ class CollectionSource:
                 else "The collection index is building."
             )
             raise SourceUnreadableError(reason)
-        prefix = "" if collection_wide else self.folder_prefix
 
         def build() -> _Projection:
             groups, schemas_by_table, state_columns = _group(snapshot)
-            key_fields = {
-                name: _detect_key_field(name, rows, schemas_by_table.get(name, ()))
-                for name, rows in groups.items()
-            }
+            key_fields = _resolve_key_fields(groups, schemas_by_table)
             table_keys, global_keys = _build_key_maps(groups, key_fields)
 
-            # Build collection-wide schemas first so referenced_by and labels stay consistent
-            # across subfolder scopes.
             raw_schemas: dict[str, TableSchema] = {}
             field_meta: dict[str, dict[str, ResolvedFieldMeta]] = {}
             for name, all_rows in groups.items():
@@ -1406,7 +1615,6 @@ class CollectionSource:
                 raw_schemas[name] = schema
                 field_meta[name] = meta
 
-            # Populate `TableSchema.referenced_by` on every target table.
             incoming_edges: dict[str, list[FieldRef]] = defaultdict(list)
             for src_name, src_schema in raw_schemas.items():
                 for relation in src_schema.references:
@@ -1427,29 +1635,25 @@ class CollectionSource:
             tables: dict[str, _Memory] = {}
             incoming_by_target: dict[tuple[str, str], list[BackrefCount]] = defaultdict(list)
             for name, all_rows in groups.items():
-                rows = tuple(
-                    row for row in all_rows if not prefix or row.path.startswith(prefix + "/")
-                )
-                if not rows:
+                if not all_rows:
                     continue
                 schema = final_schemas[name]
                 ref_index = _build_ref_index(
-                    schema, rows, table_keys=table_keys, global_keys=global_keys
+                    schema, all_rows, table_keys=table_keys, global_keys=global_keys
                 )
+                state_col = state_columns.get(name, "$state")
                 tables[name] = _Memory(
                     schema,
-                    rows,
+                    all_rows,
                     locations=global_keys,
                     table_keys=table_keys,
                     key_fields=key_fields,
                     ref_index=ref_index,
+                    state_column=state_col,
                     generation=version.generation,
                     complete=snapshot.complete,
                 )
-                # Populate O(1) reverse-reference counts whenever building the
-                # collection-wide (`prefix == ""`) projection so both root and subfolder
-                # callers share one populated cache entry.
-                if not prefix and ref_index:
+                if ref_index:
                     rel_by_pair = {(rel.table, rel.fields[0]): rel for rel in schema.references}
                     for (
                         target_table,
@@ -1478,9 +1682,15 @@ class CollectionSource:
                 schemas_by_table=schemas_by_table,
                 field_meta=field_meta,
                 state_columns=state_columns,
+                locations_count=len(global_keys),
+                table_keys_count=len(table_keys),
             )
 
-        return _PROJECTIONS.load((self.identity, prefix), version.generation, build)
+        return _PROJECTIONS.load(self.identity, version.generation, build)
+
+    def _scoped_tables(self) -> tuple[_Projection, dict[str, _Memory]]:
+        projection = self._projection()
+        return projection, projection.tables_for(self.folder_prefix)
 
     def generation(self) -> str:
         return self.version.generation
@@ -1488,7 +1698,7 @@ class CollectionSource:
     def tables(self) -> Sequence[TableInfo]:
         if self.version.snapshot is None:
             return ()
-        projection = self._projection()
+        projection, tables = self._scoped_tables()
         return tuple(
             TableInfo(
                 name,
@@ -1497,22 +1707,16 @@ class CollectionSource:
                 True,
                 len(table.rows),
             )
-            for name, table in projection.tables.items()
+            for name, table in tables.items()
         )
 
     def table_summaries(self) -> list[dict[str, Any]]:
         """Summary entries for `/api/plugin/softschema/collection`."""
         if self.version.snapshot is None:
             return []
-        projection = self._projection()
+        projection, tables = self._scoped_tables()
         out: list[dict[str, Any]] = []
-        for name, table in projection.tables.items():
-            state_col = projection.state_columns.get(name, "$state")
-            state_counts: Counter[str] = Counter()
-            for row in table.rows:
-                state = row.values.get(state_col)
-                if isinstance(state, str) and state:
-                    state_counts[state] += 1
+        for name, table in tables.items():
             bound = projection.schemas_by_table.get(name, ())
             schema_path = self.source_wire(bound[0].path) if bound else None
             out.append(
@@ -1520,7 +1724,7 @@ class CollectionSource:
                     "id": name,
                     "label": projection.labels.get(name, _short_contract_label(name)),
                     "count": len(table.rows),
-                    "state_counts": dict(sorted(state_counts.items())),
+                    "state_counts": dict(table.state_counts),
                     "schema_path": schema_path,
                 }
             )
@@ -1570,6 +1774,9 @@ class CollectionSource:
         version = self.version
         snapshot = version.snapshot
         state = "failed" if version.failed else "indexing" if version.indexing else "ready"
+        complete = (
+            (snapshot.complete and not version.provisional) if snapshot is not None else False
+        )
         payload: dict[str, Any] = {
             "type": "softschema_describe",
             "scope": "folder",
@@ -1577,7 +1784,7 @@ class CollectionSource:
             "root": self.root_wire,
             "generation": version.generation,
             "state": state,
-            "complete": snapshot.complete if snapshot is not None else False,
+            "complete": complete,
             "cache_available": version.cache_available,
             "ignore_scope": version.ignore_scope,
             "summary": None,
@@ -1587,13 +1794,13 @@ class CollectionSource:
         if snapshot is None:
             return payload
 
-        projection = self._projection()
+        projection, tables = self._scoped_tables()
         total_records = 0
         total_states: Counter[str] = Counter()
         described_tables: list[dict[str, Any]] = []
         problems_list: list[dict[str, Any]] = []
 
-        for name, model in projection.tables.items():
+        for name, model in tables.items():
             if name == _PROBLEMS:
                 for row in model.rows[:200]:
                     raw_problem = str(row.values.get("problem") or "")
@@ -1612,13 +1819,8 @@ class CollectionSource:
                 continue
 
             total_records += len(model.rows)
-            state_col = projection.state_columns.get(name, "$state")
-            table_states: Counter[str] = Counter()
-            for row in model.rows:
-                row_state = row.values.get(state_col)
-                if isinstance(row_state, str) and row_state:
-                    table_states[row_state] += 1
-                    total_states[row_state] += 1
+            for row_state, count in model.state_counts.items():
+                total_states[row_state] += count
 
             bound = projection.schemas_by_table.get(name, ())
             root_meta = schema_root_metadata(bound[0].document) if bound else {}
@@ -1632,14 +1834,14 @@ class CollectionSource:
                     "schema_title": root_meta.get("title"),
                     "schema_description": root_meta.get("description"),
                     "key_fields": list(schema.key),
-                    "state_counts": dict(sorted(table_states.items())),
+                    "state_counts": dict(model.state_counts),
                     "fields": self._describe_fields(
                         name, schema, projection.field_meta.get(name, {})
                     ),
                 }
             )
 
-        problems_model = projection.tables.get(_PROBLEMS)
+        problems_model = tables.get(_PROBLEMS)
         problem_count = len(problems_model.rows) if problems_model is not None else 0
         payload["summary"] = {
             "total_records": total_records,
@@ -1690,7 +1892,8 @@ class CollectionSource:
         return payload
 
     def _table(self, table: str) -> _Memory:
-        found = self._projection().tables.get(table)
+        _, tables = self._scoped_tables()
+        found = tables.get(table)
         if found is None:
             raise TableNotFoundError(f"{table!r} is not a collection table", table=table)
         return found
@@ -1701,32 +1904,22 @@ class CollectionSource:
     def rows(self, table: str, query: TableQuery, budget: Budget) -> TablePage:
         model = self._table(table)
         ref = query.ref
+        subset: Sequence[int] | None = None
         if ref is not None:
             matching_relations = [
                 relation for relation in model.schema().references if ref.matches(relation)
             ]
             if len(matching_relations) == 1:
                 src_field = matching_relations[0].fields[0]
-                indices = model.ref_index.get((ref.table, src_field, ref.key), ())
-                relevant = tuple(model.rows[i] for i in indices)
+                subset = model.ref_index.get((ref.table, src_field, ref.key), ())
             else:
                 index_set: set[int] = set()
                 for relation in matching_relations:
                     src_field = relation.fields[0]
                     index_set.update(model.ref_index.get((ref.table, src_field, ref.key), ()))
-                relevant = tuple(model.rows[i] for i in sorted(index_set))
-            model = _Memory(
-                model.schema(),
-                relevant,
-                locations=model.locations,
-                table_keys=model.table_keys,
-                key_fields=model.key_fields,
-                ref_index={},
-                generation=model.generation,
-                complete=not model.truncated,
-            )
-        result = memory.page(model, query, budget)
-        if query.sort is not None and ref is None:
+                subset = tuple(sorted(index_set))
+        result = memory.page(model, query, budget, row_subset=subset)
+        if query.sort is not None:
             _PROJECTIONS.trim()
         return replace(
             result,
@@ -1745,9 +1938,7 @@ class CollectionSource:
 
     def record(self, table: str, key: str, budget: Budget) -> TableRecord:
         model, selected = self._record(table, key)
-        incoming = self._projection(collection_wide=True).incoming_refs.get(
-            (table, selected.key), ()
-        )
+        incoming = self._projection().incoming_refs.get((table, selected.key), ())
         cells = model.cells_for(
             selected, tuple(model.fields), max_chars=None, max_bytes=TABLE_RECORD_VALUE_BYTES
         )
@@ -1799,15 +1990,25 @@ def _open_local(
 ) -> CollectionSource:
     resolved_folder = folder.resolve()
     resolved_served = served_root.resolve()
-    root = collection_root(resolved_folder, resolved_served)
-    folder_prefix = resolved_folder.relative_to(root).as_posix() if resolved_folder != root else ""
-    index = index_for(root, resolved_served)
+    scan_root, scoped_subdir = collection_scope(resolved_folder, resolved_served)
+    display_root = (scan_root / scoped_subdir) if scoped_subdir else scan_root
+    folder_prefix = (
+        resolved_folder.relative_to(scan_root).as_posix() if resolved_folder != scan_root else ""
+    )
+    index = index_for(scan_root, resolved_served, scoped_subdir=scoped_subdir)
     version = index.request(
         wait=INDEX_WAIT_SECONDS if wait else None,
-        focus_prefix=folder_prefix,
+        focus_prefix="" if scoped_subdir else folder_prefix,
     )
     prefix = "../" * len(directory.parts)
-    root_path = "" if root == resolved_served else root.relative_to(resolved_served).as_posix()
+    scan_root_path = (
+        "" if scan_root == resolved_served else scan_root.relative_to(resolved_served).as_posix()
+    )
+    display_root_path = (
+        ""
+        if display_root == resolved_served
+        else display_root.relative_to(resolved_served).as_posix()
+    )
 
     def identity_at_root(path: str) -> str:
         identity = directory.relative_identity(os.fsencode(prefix + path))
@@ -1817,12 +2018,10 @@ def _open_local(
 
     return CollectionSource(
         version,
-        identity=("filesystem", str(resolved_served), str(root)),
-        root_wire=identity_at_root(root_path),
+        identity=("filesystem", str(resolved_served), str(scan_root), scoped_subdir),
+        root_wire=identity_at_root(display_root_path),
         folder_prefix=folder_prefix,
-        source_wire=lambda path: identity_at_root(f"{root_path}/{path}" if root_path else path),
+        source_wire=lambda path: identity_at_root(
+            f"{scan_root_path}/{path}" if scan_root_path else path
+        ),
     )
-
-
-def _table_label(name: str) -> str:
-    return _short_contract_label(name)

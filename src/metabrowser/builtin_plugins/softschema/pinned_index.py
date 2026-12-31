@@ -25,7 +25,7 @@ from metabrowser.storage_lease import (
 from metabrowser.table_source import NoTableSourceError
 
 from . import offer
-from .indexer import INDEX_LIMIT, INDEX_WAIT_SECONDS, CollectionVersion
+from .indexer import INDEX_LIMIT, INDEX_WAIT_SECONDS, CollectionVersion, _snapshot_indices
 from .pinned_reader import pinned_table, scan_pinned_collection
 
 if TYPE_CHECKING:
@@ -181,21 +181,29 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
                     continue
                 offered = True
                 samples += 1
-                if (
-                    window.has_more
-                    and ref.stored_size is not None
-                    and ref.stored_size <= offer.POINTER_BYTES
+                is_md = ref.logical_ext.lower() == ".md"
+                if window.has_more and (
+                    is_md
+                    or (ref.stored_size is not None and ref.stored_size <= offer.POINTER_BYTES)
                 ):
                     window = await read_content_window(ref, max_bytes=offer.POINTER_BYTES)
-                if not window.has_more:
-                    pointer = offer.relative_schema_pointer(text_name, window.data)
-                    if pointer:
+                if not window.has_more or is_md:
+                    pointer = await asyncio.to_thread(
+                        offer.relative_schema_pointer, text_name, window.data
+                    )
+                    if pointer and not offer.pointer_enters_denied_dir(pointer.split("/")):
                         target = await parent.resolve(pointer.encode("utf-8"))
-                        if target is not None and target.file is not None:
-                            pointer_found = True
-                            common = target.parts[:-1]
-                            while prefix != common[: len(prefix)]:
-                                prefix = prefix[:-1]
+                        if target is not None and target.file is not None and target.parts:
+                            target_parts = [
+                                part.decode("utf-8", errors="ignore") for part in target.parts
+                            ]
+                            if offer.is_schema_filename(
+                                target_parts[-1]
+                            ) and not offer.pointer_enters_denied_dir(target_parts):
+                                pointer_found = True
+                                common = target.parts[:-1]
+                                while prefix != common[: len(prefix)]:
+                                    prefix = prefix[:-1]
             except (ContentReadError, UnicodeError):
                 folder.require_active()
                 readable = False
@@ -262,6 +270,21 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
     return root
 
 
+async def peek_pinned_scope(
+    folder: DirectoryRef,
+) -> tuple[DirectoryRef | None, CollectionVersion | None]:
+    """Return ``(collection_root, warm_version)`` for a pinned folder without starting a scan."""
+    root = await _scope(folder)
+    if root is None:
+        return None, None
+    state = _current(folder)
+    key = (folder.source_identity, root.identity)
+    task = state.scans.get(key)
+    if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+        return root, task.result()
+    return root, None
+
+
 async def offers_pinned(folder: DirectoryRef) -> bool:
     return await _scope(folder) is not None
 
@@ -279,6 +302,7 @@ async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
         generation = await asyncio.to_thread(
             lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
         )
+        folders, by_path = _snapshot_indices(snapshot)
         scan_root.require_active()
         return CollectionVersion(
             snapshot,
@@ -286,6 +310,8 @@ async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
             indexing=False,
             cache_available=False,
             ignore_scope="pinned",
+            record_folders=folders,
+            records_by_path=by_path,
         )
 
 

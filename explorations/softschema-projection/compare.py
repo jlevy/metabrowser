@@ -119,10 +119,7 @@ def eager(root: Path, database: Path, table: str, prefix: str) -> Stats:
         scan = api.scan_collection(root)
     assert scan.complete
     groups, schemas_by_table, state_columns = tables._group(scan)
-    key_fields = {
-        name: tables._detect_key_field(name, group, schemas_by_table.get(name, ()))
-        for name, group in groups.items()
-    }
+    key_fields = tables._resolve_key_fields(groups, schemas_by_table)
     _, global_keys = tables._build_key_maps(groups, key_fields)
     for name, group in groups.items():
         tables._build_schema(

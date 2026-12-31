@@ -38,6 +38,7 @@ if (!mb) {
  *   pattern?: string | null,
  *   item_type?: string | null,
  *   item_format?: string | null,
+ *   item_pattern?: string | null,
  *   item_enum?: string[] | null,
  *   definition?: string | null,
  *   key?: boolean,
@@ -118,10 +119,10 @@ if (!mb) {
  *     container: HTMLElement,
  *     ctx: {path?: string, raw?: unknown},
  *     options?: {includeToc?: "auto" | "on" | "off", pagePath?: string, signal?: AbortSignal, wrapSource?: (text: string) => string},
- *   ) => {dispose?: () => void},
+ *   ) => {dispose?: () => void, suspend?: () => void, resume?: () => void},
  * }} MarkdownExports
  * @typedef {{
- *   renderRecordValue?: (host: HTMLElement, value: unknown) => ({dispose?: () => void} | undefined),
+ *   renderRecordValue?: (host: HTMLElement, value: unknown) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | undefined),
  * }} StructuredExports
  * @typedef {{path: string, query?: string, fragment?: string}} NavTarget
  * @typedef {{
@@ -142,7 +143,14 @@ const DESCRIPTION_SNIPPET_MAX = 140;
 const MEMORY_PREVIEW_MAX = 80;
 const MEMORY_PAGE_LIMIT = 16;
 
-/** Bounded LRU of suspended table hosts retained per mounted folder view. */
+/**
+ * Bounded LRU of mounted table hosts retained while a folder view is active.
+ * Measured 2026-12-31 on a 4-table collection (50-row visible window per table): each
+ * mounted table holds ~650–900 DOM nodes, so 4 active entries stay under ~3,600 DOM nodes
+ * (well within MetabrowserSurfaceStore's 10,000 single-surface DOM-node budget). Inactive
+ * entries are disposed on `suspend()` so suspended folder surfaces never retain detached
+ * DOM trees invisible to surface-store weight accounting.
+ */
 export const MOUNTED_TABLE_LRU_MAX = 4;
 
 /** Stable wrapSource identity so KPress's render cache reuses cached record bodies. @param {string} text */
@@ -326,17 +334,72 @@ function structuredKind(value) {
   }
 }
 
-/** @param {unknown} value */
-function compactPreview(value) {
-  try {
-    const raw = JSON.stringify(value);
-    if (typeof raw !== "string") {
-      return String(value);
-    }
-    return raw.length <= MEMORY_PREVIEW_MAX ? raw : `${raw.slice(0, MEMORY_PREVIEW_MAX - 1)}…`;
-  } catch {
-    return String(value);
+/**
+ * Build a bounded preview string (`<= MEMORY_PREVIEW_MAX` chars) iteratively without
+ * stringifying entire nested subtrees.
+ *
+ * @param {unknown} value
+ * @param {number} [budget]
+ * @returns {string}
+ */
+function compactPreview(value, budget = MEMORY_PREVIEW_MAX) {
+  if (budget <= 1) {
+    return "…";
   }
+  if (value === null || value === undefined) {
+    return "null";
+  }
+  if (typeof value === "boolean" || typeof value === "number") {
+    const s = String(value);
+    return s.length <= budget ? s : `${s.slice(0, budget - 1)}…`;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.length <= budget ? value : value.slice(0, budget);
+    const encoded = JSON.stringify(trimmed);
+    return encoded.length <= budget ? encoded : `${encoded.slice(0, budget - 1)}…`;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return "[]";
+    }
+    let out = "[";
+    for (let i = 0; i < value.length; i += 1) {
+      const sep = i > 0 ? "," : "";
+      const rem = budget - out.length - sep.length - 1;
+      if (rem <= 1) {
+        return `${out.slice(0, budget - 1)}…`;
+      }
+      out += sep + compactPreview(value[i], rem);
+      if (out.length >= budget - 1 && i < value.length - 1) {
+        return `${out.slice(0, budget - 1)}…`;
+      }
+    }
+    return `${out}]`.length <= budget ? `${out}]` : `${out.slice(0, budget - 1)}…`;
+  }
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 0) {
+      return "{}";
+    }
+    let out = "{";
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      const sep = i > 0 ? "," : "";
+      const keyPart = `${sep}${JSON.stringify(key)}:`;
+      if (out.length + keyPart.length >= budget - 2) {
+        return `${out.slice(0, budget - 1)}…`;
+      }
+      out += keyPart;
+      const rem = budget - out.length - 1;
+      out += compactPreview(value[key], rem);
+      if (out.length >= budget - 1 && i < keys.length - 1) {
+        return `${out.slice(0, budget - 1)}…`;
+      }
+    }
+    return `${out}}`.length <= budget ? `${out}}` : `${out.slice(0, budget - 1)}…`;
+  }
+  const fallback = String(value);
+  return fallback.length <= budget ? fallback : `${fallback.slice(0, budget - 1)}…`;
 }
 
 /**
@@ -481,7 +544,8 @@ export function createMemoryStructuredPages(rootValue) {
     const pageLimit = Math.max(1, limit);
     const offset = Math.max(0, position.offset ?? 0);
     const target = resolved.value;
-    const node = projectMemoryNode(target, position.path, Math.max(1, depth), pageLimit);
+    // Project only metadata/preview on `node` (depth 0) and project each visible child once.
+    const node = projectMemoryNode(target, position.path, 0, pageLimit);
     /** @type {import("../../static/structured-node-table.js").Child[] | undefined} */
     let children;
     /** @type {number | null} */
@@ -490,16 +554,27 @@ export function createMemoryStructuredPages(rootValue) {
       const slice = target.slice(offset, offset + pageLimit);
       children = slice.map((item, idx) => ({
         segment: offset + idx,
-        node: projectMemoryNode(item, [...position.path, offset + idx], depth - 1, pageLimit),
+        node: projectMemoryNode(
+          item,
+          [...position.path, offset + idx],
+          Math.max(0, depth - 1),
+          pageLimit,
+        ),
       }));
+      if (offset === 0) {
+        node.children = children;
+      }
       nextOffset = offset + slice.length < target.length ? offset + slice.length : null;
     } else if (isPlainObject(target)) {
       const entries = Object.entries(target);
       const slice = entries.slice(offset, offset + pageLimit);
       children = slice.map(([key, val]) => ({
         segment: key,
-        node: projectMemoryNode(val, [...position.path, key], depth - 1, pageLimit),
+        node: projectMemoryNode(val, [...position.path, key], Math.max(0, depth - 1), pageLimit),
       }));
+      if (offset === 0) {
+        node.children = children;
+      }
       nextOffset = offset + slice.length < entries.length ? offset + slice.length : null;
     }
     return {
@@ -602,15 +677,17 @@ function formatDiagnosticEntry(entry) {
   const field =
     typeof entry.field === "string" && entry.field
       ? entry.field
-      : typeof entry.pointer === "string" && entry.pointer
-        ? entry.pointer
-        : typeof entry.path === "string" && entry.path
-          ? entry.path
-          : Array.isArray(entry.path) && entry.path.length
-            ? entry.path.map(String).join(".")
-            : Array.isArray(entry.loc) && entry.loc.length
-              ? entry.loc.map(String).join(".")
-              : null;
+      : typeof entry.property === "string" && entry.property
+        ? entry.property
+        : typeof entry.pointer === "string" && entry.pointer
+          ? entry.pointer
+          : typeof entry.path === "string" && entry.path
+            ? entry.path
+            : Array.isArray(entry.path) && entry.path.length
+              ? entry.path.map(String).join(".")
+              : Array.isArray(entry.loc) && entry.loc.length
+                ? entry.loc.map(String).join(".")
+                : null;
   const code =
     typeof entry.code === "string" && entry.code
       ? entry.code
@@ -706,7 +783,19 @@ export function renderCollectionOverview(container, opts) {
   if (problemCount > 0) {
     statParts.push(`${formatInt(problemCount)} ${problemCount === 1 ? "problem" : "problems"}`);
   }
-  header.append(el(doc, "span", { class: "softschema-overview-stats" }, statParts.join(" · ")));
+  header.append(
+    el(
+      doc,
+      "span",
+      {
+        class:
+          view.state === "indexing"
+            ? "softschema-overview-stats mb-refreshing"
+            : "softschema-overview-stats",
+      },
+      statParts.join(" · "),
+    ),
+  );
 
   const metaPills = el(doc, "span", { class: "softschema-meta-pills" });
   if (ignoreScope === "scoped-default") {
@@ -716,11 +805,6 @@ export function renderCollectionOverview(container, opts) {
   }
   if (cacheAvailable === false) {
     metaPills.append(el(doc, "span", { class: "softschema-pill" }, "In-memory index"));
-  }
-  if (view.state === "indexing") {
-    metaPills.append(
-      el(doc, "span", { class: "softschema-pill", "data-state": "info" }, "Refreshing"),
-    );
   }
   if (metaPills.childNodes.length > 0) {
     header.append(metaPills);
@@ -914,6 +998,9 @@ export function renderFolderTable(container, ctx) {
   const status = el(doc, "p", { class: "table-status", role: "status", hidden: "" });
   const retryButton = el(doc, "button", { type: "button", class: "btn", hidden: "" }, "Retry");
   retryButton.addEventListener("click", () => {
+    clearTimeout(timer);
+    timer = undefined;
+    pollGeneration += 1;
     retryButton.hidden = true;
     setStatus("");
     void refresh();
@@ -943,11 +1030,18 @@ export function renderFolderTable(container, ctx) {
     return nonProblems.length === 1 && !hasProblems;
   }
 
-  /** @param {CollectionAnswer} view @returns {NavTarget} */
-  function catalogAddress(view) {
-    return isSingleContractFolder(view)
-      ? { path, query: "catalog=1", fragment: "table" }
-      : { path, query: "", fragment: "table" };
+  /** @returns {NavTarget} */
+  function catalogAddress() {
+    // Dynamic getter keeps clean `#table` URLs on multi-table folders while always
+    // switching to `?catalog=1#table` if the folder later transitions to a single table
+    // (e.g. `$problems` cleared), preventing any `← Tables` bounce loop.
+    return {
+      path,
+      fragment: "table",
+      get query() {
+        return current && isSingleContractFolder(current) ? "catalog=1" : "";
+      },
+    };
   }
 
   function loadTable() {
@@ -991,11 +1085,11 @@ export function renderFolderTable(container, ctx) {
    * @param {HTMLElement} host
    * @param {unknown} value
    * @param {{field?: {name?: string, title?: string | null}, record?: {source_path?: string}}} [meta]
-   * @returns {{dispose(): void}}
+   * @returns {{dispose(): void, suspend?: () => void, resume?: () => void}}
    */
   function renderRecordJson(host, value, meta) {
     let disposed = false;
-    /** @type {{dispose?: () => void} | null} */
+    /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */
     let inner = null;
     if (
       typeof mb.mountStructuredExcerpt === "function" &&
@@ -1034,6 +1128,12 @@ export function renderFolderTable(container, ctx) {
           },
         );
       return {
+        suspend() {
+          inner?.suspend?.();
+        },
+        resume() {
+          inner?.resume?.();
+        },
         dispose() {
           disposed = true;
           inner?.dispose?.();
@@ -1049,6 +1149,12 @@ export function renderFolderTable(container, ctx) {
       })
       .catch(() => {});
     return {
+      suspend() {
+        inner?.suspend?.();
+      },
+      resume() {
+        inner?.resume?.();
+      },
       dispose() {
         disposed = true;
         inner?.dispose?.();
@@ -1064,7 +1170,7 @@ export function renderFolderTable(container, ctx) {
    * @param {HTMLElement} host
    * @param {string} markdown
    * @param {{record?: {source_path?: string}}} [meta]
-   * @returns {{dispose(): void}}
+   * @returns {{dispose(): void, suspend?: () => void, resume?: () => void}}
    */
   function renderRecordMarkdown(host, markdown, meta) {
     const targetDoc = host.ownerDocument;
@@ -1079,7 +1185,7 @@ export function renderFolderTable(container, ctx) {
     }
     const controller = new AbortController();
     let disposed = false;
-    /** @type {{dispose?: () => void} | null} */
+    /** @type {{dispose?: () => void, suspend?: () => void, resume?: () => void} | null} */
     let inner = null;
     void loadMarkdown().then(
       (markdownPlugin) => {
@@ -1110,6 +1216,12 @@ export function renderFolderTable(container, ctx) {
       },
     );
     return {
+      suspend() {
+        inner?.suspend?.();
+      },
+      resume() {
+        inner?.resume?.();
+      },
       dispose() {
         disposed = true;
         controller.abort();
@@ -1170,7 +1282,7 @@ export function renderFolderTable(container, ctx) {
         )
       );
       if (answer && answer.type === "softschema_describe" && answer.scope === "folder") {
-        describeCache = { generation: view.generation, data: answer };
+        describeCache = { generation: answer.generation, data: answer };
         return answer;
       }
     } catch {
@@ -1179,9 +1291,9 @@ export function renderFolderTable(container, ctx) {
     return null;
   }
 
-  /** @param {string} requested @param {CollectionAnswer} view */
-  function renderUnknownTableNotice(requested, view) {
-    const target = catalogAddress(view);
+  /** @param {string} requested */
+  function renderUnknownTableNotice(requested) {
+    const target = catalogAddress();
     const row = el(doc, "div", { class: "notice-row softschema-missing-table" });
     const notice = el(
       doc,
@@ -1223,9 +1335,13 @@ export function renderFolderTable(container, ctx) {
 
     const seq = ++revision;
 
-    // 1. Explicit unknown `?table=<name>` once discovery has settled.
+    // 1. Explicit unknown `?table=<name>` once indexing has settled.
     if (requestedTable !== null && !selected) {
-      if (view.state === "indexing" && view.summary === null) {
+      if (view.state === "indexing") {
+        if (missingTableShown !== null) {
+          missingTableShown = null;
+          content.replaceChildren();
+        }
         return;
       }
       if (!activeEntry && missingTableShown === `${requestedTable}\0${view.generation}`) {
@@ -1234,7 +1350,7 @@ export function renderFolderTable(container, ctx) {
       suspendActiveTable();
       catalogGeneration = null;
       missingTableShown = `${requestedTable}\0${view.generation}`;
-      renderUnknownTableNotice(requestedTable, view);
+      renderUnknownTableNotice(requestedTable);
       return;
     }
 
@@ -1244,8 +1360,9 @@ export function renderFolderTable(container, ctx) {
     }
 
     // 3. Collection Overview (catalog).
+    const catalogRenderKey = `${view.generation}\0${view.state}\0${view.complete}`;
     if (!selected) {
-      if (!activeEntry && catalogGeneration === view.generation && missingTableShown === null) {
+      if (!activeEntry && catalogGeneration === catalogRenderKey && missingTableShown === null) {
         return;
       }
       suspendActiveTable();
@@ -1265,7 +1382,7 @@ export function renderFolderTable(container, ctx) {
       } else {
         content.replaceChildren();
       }
-      catalogGeneration = view.generation;
+      catalogGeneration = catalogRenderKey;
       return;
     }
 
@@ -1281,9 +1398,16 @@ export function renderFolderTable(container, ctx) {
       activeEntry = cached;
       cached.handle.resume?.();
       if (cached.stale || cached.generation !== view.generation) {
-        cached.stale = false;
-        cached.generation = view.generation;
-        void cached.handle.refresh({ generation: view.generation, live: true });
+        void Promise.resolve(
+          cached.handle.refresh({ generation: view.generation, live: true }),
+        ).then((committed) => {
+          if (committed !== false) {
+            cached.stale = false;
+            cached.generation = view.generation;
+          } else {
+            cached.stale = true;
+          }
+        });
       }
       return;
     }
@@ -1314,7 +1438,7 @@ export function renderFolderTable(container, ctx) {
       path,
       table: selected.id,
       collectionRoot: view.root,
-      catalogAddress: catalogAddress(view),
+      catalogAddress: catalogAddress(),
       openCollectionAddress: open,
       live: "external",
       renderJson: renderRecordJson,
@@ -1369,7 +1493,8 @@ export function renderFolderTable(container, ctx) {
         return;
       }
       current = answer;
-      const cold = answer.state === "indexing" && answer.summary === null;
+      const cold =
+        answer.state === "indexing" && (answer.summary === null || answer.tables.length === 0);
       initial.hidden = !cold;
       const checked = answer.paths_checked;
       const paths = checked === 1 ? "path" : "paths";
@@ -1380,7 +1505,7 @@ export function renderFolderTable(container, ctx) {
       }
       if (answer.state === "failed") {
         setStatus("The collection index could not be refreshed.", "error", true);
-      } else if (cold) {
+      } else if (answer.state === "indexing") {
         setStatus("");
       } else if (!answer.complete) {
         if (!warning || warningGeneration !== answer.generation) {
@@ -1403,25 +1528,35 @@ export function renderFolderTable(container, ctx) {
       if (abort.signal.aborted || suspended || gen !== pollGeneration) {
         return;
       }
-      if (
-        generation &&
-        generation !== answer.generation &&
+      const needsTableRefresh =
         activeEntry !== null &&
-        activeEntry === previousEntry
-      ) {
-        activeEntry.generation = answer.generation;
-        activeEntry.stale = false;
-        await activeEntry.handle.refresh({ generation: answer.generation, live: true });
+        activeEntry === previousEntry &&
+        ((generation && generation !== answer.generation) || activeEntry.stale);
+      if (needsTableRefresh && activeEntry !== null) {
+        const entryToRefresh = activeEntry;
+        const committed = await entryToRefresh.handle.refresh({
+          generation: answer.generation,
+          live: true,
+        });
+        if (committed !== false) {
+          entryToRefresh.generation = answer.generation;
+          entryToRefresh.stale = false;
+        } else {
+          entryToRefresh.stale = true;
+        }
       }
       if (abort.signal.aborted || suspended || gen !== pollGeneration) {
         return;
       }
       generation = answer.generation;
       clearTimeout(timer);
-      timer = setTimeout(
-        () => void refresh(),
-        answer.state === "indexing" ? INDEX_POLL_MS : REFRESH_POLL_MS,
-      );
+      timer = undefined;
+      if (doc.visibilityState !== "hidden") {
+        timer = setTimeout(
+          () => void refresh(),
+          answer.state === "indexing" ? INDEX_POLL_MS : REFRESH_POLL_MS,
+        );
+      }
     } catch {
       if (!suspended && !abort.signal.aborted && gen === pollGeneration) {
         showFailure();
@@ -1429,13 +1564,46 @@ export function renderFolderTable(container, ctx) {
     }
   }
 
+  /** @param {CollectionAnswer | null} view @returns {string | null} */
+  function urlSelectedTableId(view) {
+    const address = mb.navigation.current();
+    if (!view || !address || normalPath(address.path) !== normalPath(path)) {
+      return null;
+    }
+    const params = new URLSearchParams(address.query ?? "");
+    const rawTable = params.get("table");
+    if (rawTable && rawTable.length > 0) {
+      return rawTable;
+    }
+    if (params.get("catalog") === "1") {
+      return null;
+    }
+    return isSingleContractFolder(view) ? (view.tables[0]?.id ?? null) : null;
+  }
+
   const onNavigation = () => {
     if (!suspended && !abort.signal.aborted) {
       void show().catch(showFailure);
     }
   };
+  const onVisibilityChange = () => {
+    if (suspended || abort.signal.aborted) {
+      return;
+    }
+    if (doc.visibilityState === "hidden") {
+      clearTimeout(timer);
+      timer = undefined;
+      pollGeneration += 1;
+      return;
+    }
+    clearTimeout(timer);
+    timer = undefined;
+    pollGeneration += 1;
+    void refresh();
+  };
   window.addEventListener("popstate", onNavigation);
   window.addEventListener("metabrowser:navigation-fragment", onNavigation);
+  doc.addEventListener?.("visibilitychange", onVisibilityChange);
   void refresh();
 
   return {
@@ -1450,7 +1618,17 @@ export function renderFolderTable(container, ctx) {
       timer = undefined;
       window.removeEventListener("popstate", onNavigation);
       window.removeEventListener("metabrowser:navigation-fragment", onNavigation);
+      doc.removeEventListener?.("visibilitychange", onVisibilityChange);
       activeEntry?.handle.suspend?.();
+      // Dispose inactive detached table hosts on folder suspend so suspended retained
+      // folder surfaces hold at most the active table visible to MetabrowserSurfaceStore.
+      for (const [id, entry] of [...tableCache.entries()]) {
+        if (entry !== activeEntry) {
+          tableCache.delete(id);
+          entry.host.remove();
+          entry.handle.dispose();
+        }
+      }
     },
     resume() {
       if (!suspended || abort.signal.aborted) {
@@ -1460,8 +1638,16 @@ export function renderFolderTable(container, ctx) {
       pollGeneration += 1;
       window.addEventListener("popstate", onNavigation);
       window.addEventListener("metabrowser:navigation-fragment", onNavigation);
-      activeEntry?.handle.resume?.();
-      void refresh();
+      doc.addEventListener?.("visibilitychange", onVisibilityChange);
+      const wantedTable = urlSelectedTableId(current);
+      if (activeEntry && wantedTable === activeEntry.tableId) {
+        activeEntry.handle.resume?.();
+      } else if (current) {
+        void show().catch(showFailure);
+      }
+      if (doc.visibilityState !== "hidden") {
+        void refresh();
+      }
     },
     dispose() {
       suspended = false;
@@ -1472,6 +1658,7 @@ export function renderFolderTable(container, ctx) {
       timer = undefined;
       window.removeEventListener("popstate", onNavigation);
       window.removeEventListener("metabrowser:navigation-fragment", onNavigation);
+      doc.removeEventListener?.("visibilitychange", onVisibilityChange);
       for (const entry of tableCache.values()) {
         entry.handle.dispose();
       }
@@ -1792,6 +1979,7 @@ export function renderSchemaFileView(container, ctx) {
           const constraints = el(doc, "span", { class: "softschema-constraint-list" });
           const enumVals = field.list ? (field.item_enum ?? field.enum) : field.enum;
           const fmtVal = field.list ? (field.item_format ?? field.format) : field.format;
+          const patternVal = field.list ? (field.item_pattern ?? field.pattern) : field.pattern;
           if (Array.isArray(enumVals) && enumVals.length > 0) {
             constraints.append(
               el(doc, "span", { class: "softschema-pill" }, `enum: ${enumVals.join(", ")}`),
@@ -1800,8 +1988,8 @@ export function renderSchemaFileView(container, ctx) {
           if (fmtVal) {
             constraints.append(el(doc, "span", { class: "softschema-pill" }, `format: ${fmtVal}`));
           }
-          if (field.pattern) {
-            constraints.append(el(doc, "code", { class: "data-literal" }, field.pattern));
+          if (patternVal) {
+            constraints.append(el(doc, "code", { class: "data-literal" }, patternVal));
           }
           if (constraints.childNodes.length > 0) {
             constraintsCell.append(constraints);

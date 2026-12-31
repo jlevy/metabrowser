@@ -531,21 +531,29 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   of wide rows stays within `TABLE_PAGE_CELLS_MAX` cells, and return that number as the
   page’s `limit`.
 
-The table plugin also draws the table: its exports are
-`mountTable(container, {path, renderJson})`, which mounts the table view for the table
-at `path` and returns a handle with `ready`, `dispose()`, and `refresh()`. `refresh()`
-asks the current question again and draws the new answer in place, keeping the focused
-row, the row at the top of the view, and the selection by row key, for a source whose
-content changes while it is shown.
+The table plugin also draws the table: its exports are `mountTable(container, options)`,
+which mounts the table view for the table at `path` and returns a handle with `ready`,
+`suspend()`, `resume()`, `dispose()`, and `refresh(options?)`. `refresh()` asks the
+current question again and draws the new answer in place, keeping the focused row, the
+row at the top of the view, and the selection by row key, for a source whose content
+changes while it is shown.
+When `live: "external"` is passed, the caller drives updates via
+`handle.refresh({ generation, live: true })`, while the table view owns the Pause /
+Resume pill, holds back updates while paused or hidden, and replays them on Resume.
 For a source with several tables, load the same plugin export
 `renderTableCatalog(container, groups)` for the linked overview.
 Each group supplies a title and rows with a label, formatted estimate, address and
 navigation callback.
-Use `catalogAddress` with `mountTable` to expose the catalog in the shared toolbar.
+Use `catalogAddress` (`{ path, query?, fragment? }`) with `mountTable` to expose the
+catalog in the shared toolbar and preserve a target view fragment such as `table`.
 
-`renderJson(element, value)`, optional, draws a JSON value (a `{json}` cell) into a
-record’s element and returns a handle with `dispose()`, which the view calls when the
-record goes; without it the value is its JSON text.
+`renderJson(element, value, meta?)`, optional, draws a JSON value (a `{json}` cell) into
+a record’s element with `{ field, record }` metadata and returns a handle with
+`dispose()` (and optional `suspend()`/`resume()`), which the view calls when the record
+goes or the view suspends; without it the value is its JSON text.
+`renderMarkdown(element, markdown, meta?)`, optional, draws a record’s `body_markdown`
+document into the record body host with `{ record }` metadata and returns the same
+disposable/suspendable handle contract.
 The structured kind’s Table view passes the structured plugin’s inline tree (in
 `builtin_plugins/structured/index.js`). Give your kind a Table view that mounts it:
 

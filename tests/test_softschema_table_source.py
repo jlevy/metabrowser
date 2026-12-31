@@ -1225,3 +1225,1065 @@ def test_single_file_views_offer_record_and_schema_tabs(tmp_path: Path) -> None:
     assert "schema" in [v["id"] for v in _api_file("item.schema.yaml")["views"]]
     assert "record" not in [v["id"] for v in _api_file("item.schema.yaml")["views"]]
     assert "schema" not in [v["id"] for v in _api_file("tsconfig.json")["views"]]
+
+
+# ── Security, correctness, and count-level performance regressions ─────────────
+
+
+def test_schema_meta_unwrap_bounds_exponential_dag_and_deep_chains() -> None:
+    """Bounded iterative unwrapping prevents O(2^N) hangs and RecursionError."""
+    import time
+
+    from metabrowser.builtin_plugins.softschema.schema_meta import resolve_top_level_fields
+
+    # 1. Exponential $ref + nullable anyOf diamond DAG (N=25).
+    defs_dag: dict[str, Any] = {
+        f"D{i}": {
+            "$ref": f"#/$defs/D{i + 1}",
+            "anyOf": [{"type": "null"}, {"$ref": f"#/$defs/D{i + 1}"}],
+        }
+        for i in range(25)
+    }
+    defs_dag["D25"] = {"type": "string"}
+    t0 = time.monotonic()
+    resolved = resolve_top_level_fields(
+        {"properties": {"x": {"$ref": "#/$defs/D0"}}, "$defs": defs_dag}
+    )
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5, f"exponential unwrap took {elapsed:.3f}s"
+    assert resolved["x"].nullable is True
+
+    # 2. 1,000-node linear $ref chain at JSON depth 3 (no RecursionError).
+    defs_chain: dict[str, Any] = {f"C{i}": {"$ref": f"#/$defs/C{i + 1}"} for i in range(1000)}
+    defs_chain["C1000"] = {"type": "integer"}
+    resolved_chain = resolve_top_level_fields(
+        {"properties": {"n": {"$ref": "#/$defs/C0"}}, "$defs": defs_chain}
+    )
+    assert "n" in resolved_chain
+
+    # 3. 450 nested nullable anyOf unions (no RecursionError).
+    nested: dict[str, Any] = {"type": "string"}
+    for _ in range(450):
+        nested = {"anyOf": [{"type": "null"}, nested]}
+    resolved_nested = resolve_top_level_fields({"properties": {"u": nested}})
+    assert resolved_nested["u"].nullable is True
+
+
+def test_bounded_yaml_rejects_alias_and_merge_bombs_and_sanitizes_describe(
+    tmp_path: Path,
+) -> None:
+    """Bounded YAML parsing rejects alias/merge bombs, and /describe handles non-JSON values."""
+    import time
+
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    # 1. Alias bomb & merge-key bomb in relative_schema_pointer finish instantaneously.
+    alias_bomb = (
+        b"a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1]\n"
+        b"b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n"
+        b"c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]\n"
+        b"d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c]\n"
+        b"softschema:\n  schema: ../s.schema.yaml\n"
+    )
+    merge_bomb = (
+        b"base: &b {"
+        + b", ".join(f"k{i}: {i}".encode() for i in range(300))
+        + b"}\n"
+        + b"\n".join(f"m{i}: {{<<: *b}}".encode() for i in range(500))
+        + b"\n"
+    )
+    t0 = time.monotonic()
+    assert offer.relative_schema_pointer("bomb.yaml", alias_bomb) is None
+    assert offer.relative_schema_pointer("merge.yaml", merge_bomb) is None
+    assert time.monotonic() - t0 < 0.5
+
+    # 2. /describe on schema YAML alias bomb, cyclic alias, YAML dates, .nan, surrogates, >512KiB.
+    server._set_root_dir(tmp_path)
+    (tmp_path / "bomb.schema.yaml").write_text(
+        "x-softschema:\n"
+        "  a: &a [x, x, x, x, x, x, x, x, x]\n"
+        "  b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n"
+        "  c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]\n"
+        "  d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c]\n"
+        "  e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d]\n"
+        "  f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e]\n"
+        "  g: [*f, *f, *f, *f, *f, *f, *f, *f, *f]\n"
+        "properties: {}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cycle.schema.yaml").write_text(
+        "x-softschema: &x\n  contract: ex:A/v1\n  self: *x\nproperties: {}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "scalars.schema.yaml").write_text(
+        "$schema: https://json-schema.org/draft/2020-12/schema\n"
+        "x-softschema:\n  contract: ex:S/v1\n  created: 2026-01-01\n  bad: .nan\n"
+        "properties:\n  tags:\n    type: array\n    items:\n      type: string\n      pattern: '^[a-z]+$'\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "surrogate.schema.json").write_text(
+        '{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"\\ud800","properties":{}}',
+        encoding="utf-8",
+    )
+    (tmp_path / "huge.schema.yaml").write_text(
+        "x-softschema:\n  contract: ex:H/v1\nproperties:\n" + ("  a: {type: string}\n" * 35_000),
+        encoding="utf-8",
+    )
+
+    with TestClient(server.app) as client:
+        assert (
+            client.get(
+                "/api/plugin/softschema/describe", params={"path": "bomb.schema.yaml"}
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                "/api/plugin/softschema/describe", params={"path": "cycle.schema.yaml"}
+            ).status_code
+            == 404
+        )
+        scalars_res = client.get(
+            "/api/plugin/softschema/describe", params={"path": "scalars.schema.yaml"}
+        )
+        assert scalars_res.status_code == 200, scalars_res.text
+        sd = scalars_res.json()
+        assert sd["softmeta"]["created"] == "2026-01-01"
+        assert sd["fields"][0]["item_pattern"] == "^[a-z]+$"
+
+        surr_res = client.get(
+            "/api/plugin/softschema/describe", params={"path": "surrogate.schema.json"}
+        )
+        assert surr_res.status_code == 200, surr_res.text
+        assert "\ufffd" in surr_res.json()["title"]
+
+        assert (
+            client.get(
+                "/api/plugin/softschema/describe", params={"path": "huge.schema.yaml"}
+            ).status_code
+            == 404
+        )
+
+        # Oversized query tokens rejected with 400 bad_query.
+        long_tok = client.get(
+            "/api/plugin/softschema/describe", params={"path": "", "table": "x" * 2048}
+        )
+        assert long_tok.status_code == 400
+        assert long_tok.json()["code"] == "bad_query"
+
+
+def test_describe_file_branch_enforces_lease_and_never_leaks_host_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping served root mid-request returns 409 source_changed, never an absolute host path."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import routes
+
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    (root_a / "_schemas").mkdir(parents=True)
+    (root_a / "items").mkdir(parents=True)
+    root_b.mkdir()
+    (root_a / "_schemas" / "Item.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "x-softschema": {"contract": "ex:Item/v1"},
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root_a / "items" / "a.json").write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Item/v1", "schema": "../_schemas/Item.schema.json"},
+                "id": "a1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    server._set_root_dir(root_a)
+
+    original = routes._describe_record_single
+
+    def swap_during_describe(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        result = original(*args, **kwargs)
+        server._set_root_dir(root_b)
+        return result
+
+    monkeypatch.setattr(routes, "_describe_record_single", swap_during_describe)
+    with TestClient(server.app) as client:
+        res = client.get("/api/plugin/softschema/describe", params={"path": "items/a.json"})
+        assert res.status_code == 409, res.text
+        assert res.json()["code"] == "source_changed"
+        assert str(root_a) not in res.text
+
+
+def test_denied_dot_dirs_and_non_schema_pointers_rejected(tmp_path: Path) -> None:
+    """Explicit schema pointers never enter `.git`/denied dot-dirs or read non-schema files."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]\n\trepositoryformatversion = 0\n")
+    (tmp_path / ".git" / "evil.schema.json").write_text(
+        json.dumps({"x-softschema": {"contract": "ex:Evil/v1"}, "type": "object", "properties": {}})
+    )
+    (tmp_path / "sub").mkdir()
+    rec_git = tmp_path / "sub" / "evil.json"
+    rec_git.write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Evil/v1", "schema": "../.git/evil.schema.json"},
+                "id": "e1",
+            }
+        )
+    )
+    rec_cfg = tmp_path / "sub" / "cfg.json"
+    rec_cfg.write_text(
+        json.dumps(
+            {"softschema": {"contract": "ex:Cfg/v1", "schema": "../.git/config"}, "id": "c1"}
+        )
+    )
+
+    assert offer._schema_pointer(rec_git, tmp_path) is None
+    assert offer._schema_pointer(rec_cfg, tmp_path) is None
+    assert offer.collection_root(tmp_path / "sub", tmp_path) == (tmp_path / "sub").resolve()
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        col = client.get("/api/plugin/softschema/collection", params={"path": "sub", "wait": "1"})
+        assert col.status_code == 200
+        desc = client.get("/api/plugin/softschema/describe", params={"path": "sub/evil.json"})
+        assert desc.status_code == 200
+        assert desc.json()["state"] == "unbound"
+        assert desc.json()["schema_path"] is None
+
+
+def test_gitignored_subtree_referencing_tracked_ancestor_schema_scans_records(
+    tmp_path: Path,
+) -> None:
+    """Gitignored subtree pointing to a tracked ancestor schema scans and binds its records."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    (tmp_path / ".gitignore").write_text("runs/\n", encoding="utf-8")
+    (tmp_path / "_schemas").mkdir()
+    (tmp_path / "_schemas" / "Item.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "title": "Item",
+                "x-softschema": {"contract": "ex:Item/v1"},
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "score": {"type": "integer"}},
+                "required": ["id"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    items_dir = tmp_path / "runs" / "local" / "items"
+    items_dir.mkdir(parents=True)
+    (items_dir / "a.json").write_text(
+        json.dumps(
+            {
+                "softschema": {
+                    "contract": "ex:Item/v1",
+                    "schema": "../../../_schemas/Item.schema.json",
+                },
+                "id": "i1",
+                "score": 42,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert offer.offers_collection(items_dir, tmp_path) is True
+    assert offer.collection_root(items_dir, tmp_path) == items_dir.resolve()
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        res = client.get(
+            "/api/plugin/softschema/collection",
+            params={"path": "runs/local/items", "wait": "1"},
+        )
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert len(data["tables"]) == 1
+        assert data["tables"][0]["id"] == "ex:Item/v1"
+        assert data["tables"][0]["count"] == 1
+        assert data["tables"][0]["state_counts"] == {"valid": 1}
+        assert data["tables"][0]["schema_path"] == "_schemas/Item.schema.json"
+
+
+def test_key_detection_resilient_for_id_and_guards_single_row_child_fk(tmp_path: Path) -> None:
+    """Single broken `id` row keeps valid refs alive, and 1-row child FK is not promoted to PK."""
+    from starlette.testclient import TestClient
+
+    (tmp_path / "people").mkdir()
+    (tmp_path / "orders").mkdir()
+    (tmp_path / "metrics").mkdir()
+    (tmp_path / "people" / "p1.json").write_text(
+        json.dumps({"softschema": "ex:Person/v1", "id": "ada", "name": "Ada"})
+    )
+    (tmp_path / "people" / "p2.json").write_text(
+        json.dumps({"softschema": "ex:Person/v1", "name": "BrokenMissingId"})
+    )
+    (tmp_path / "orders" / "o1.json").write_text(
+        json.dumps({"softschema": "ex:Order/v1", "order_id": "ord1", "buyer": "ada"})
+    )
+    (tmp_path / "metrics" / "m1.json").write_text(
+        json.dumps({"softschema": "ex:Metric/v1", "person_id": "ada", "score": 99})
+    )
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        assert (
+            client.get(
+                "/api/plugin/softschema/collection", params={"path": "", "wait": "1"}
+            ).status_code
+            == 200
+        )
+        order_schema = client.get(
+            "/api/plugin/table/schema", params={"path": "", "table": "ex:Order/v1"}
+        ).json()
+        assert any(ref["table"] == "ex:Person/v1" for ref in order_schema["references"])
+
+        metric_schema = client.get(
+            "/api/plugin/table/schema", params={"path": "", "table": "ex:Metric/v1"}
+        ).json()
+        assert metric_schema["key"] == []
+        assert any(
+            ref["table"] == "ex:Person/v1" and ref["fields"] == ["person_id"]
+            for ref in metric_schema["references"]
+        )
+
+
+def test_long_markdown_frontmatter_pointer_over_64kib(tmp_path: Path) -> None:
+    """Markdown records >64 KiB still extract frontmatter schema pointers cleanly."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    (tmp_path / "_schemas").mkdir()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "_schemas" / "Essay.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "title": "Essay",
+                "x-softschema": {"contract": "ex:Essay/v1"},
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "required": ["id"],
+            }
+        )
+    )
+    essay = tmp_path / "docs" / "long.md"
+    essay.write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: ex:Essay/v1\n"
+        "  schema: ../_schemas/Essay.schema.json\n"
+        "  envelope: essay\n"
+        "essay:\n"
+        "  id: essay-1\n"
+        "---\n" + ("Long essay body text.\n" * 4000),
+        encoding="utf-8",
+    )
+    assert essay.stat().st_size > offer.POINTER_BYTES
+    assert (
+        offer._schema_pointer(essay, tmp_path)
+        == (tmp_path / "_schemas" / "Essay.schema.json").resolve()
+    )
+    assert offer.collection_root(tmp_path / "docs", tmp_path) == tmp_path.resolve()
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        desc = client.get("/api/plugin/softschema/describe", params={"path": "docs/long.md"})
+        assert desc.status_code == 200, desc.text
+        assert desc.json()["state"] == "valid"
+        assert desc.json()["schema_path"] == "_schemas/Essay.schema.json"
+
+
+def test_scalar_list_filters_bounds_untyped_array_and_node_budgets(tmp_path: Path) -> None:
+    """Scalar-list eq/ne filters, cumulative byte cap, untyped array refs, unclosed ---, and B5 bounds."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer, source
+
+    # 1. Node budgets in _json_safe and _iter_nested_ref_candidates.
+    safe_tree, truncated = source._json_safe([[] for _ in range(10_000)], max_nodes=100)
+    assert truncated is True
+    assert len(safe_tree) <= 101
+
+    candidates = list(
+        source._iter_nested_ref_candidates({"items": ["id_val"] * 10_000}, max_nodes=256)
+    )
+    assert len(candidates) <= 256
+
+    # 2. Unclosed Markdown horizontal rule `---` does not offer Record.
+    assert offer.has_schema_marker(".md", b"---\n\nSome prose\nsoftschema: example\n") is False
+    assert offer.offers_record_file(b"---\n\nSome prose\nsoftschema: example\n", ".md") is False
+
+    # 3. Scalar-list eq/ne filters, cumulative TABLE_RECORD_VALUE_BYTES cap, untyped array refs,
+    # missing_property field_diagnostics, and NaN/Inf filter/cursor rules.
+    (tmp_path / "_schemas").mkdir()
+    (tmp_path / "terms").mkdir()
+    (tmp_path / "items").mkdir()
+    (tmp_path / "_schemas" / "Item.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "x-softschema": {"contract": "ex:Item/v1"},
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "weight": {"type": "number"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "ranks": {"type": "array", "items": {"type": "integer"}},
+                    "related_term_ids": {"type": "array"},
+                    "big_list": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["id", "weight"],
+            }
+        )
+    )
+    (tmp_path / "terms" / "t1.json").write_text(
+        json.dumps({"softschema": "ex:Term/v1", "id": "term_a", "name": "Term A"})
+    )
+    (tmp_path / "items" / "e1.json").write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Item/v1", "schema": "../_schemas/Item.schema.json"},
+                "id": "e1",
+                "weight": 1.5,
+                "tags": ["alpha", "beta"],
+                "ranks": [1, 2],
+                "related_term_ids": ["term_a"],
+                "big_list": ["x" * 2000 for _ in range(300)],
+            }
+        )
+    )
+    (tmp_path / "items" / "e2.json").write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Item/v1", "schema": "../_schemas/Item.schema.json"},
+                "id": "e2",
+                "weight": 2.5,
+                "tags": ["beta", "gamma"],
+                "ranks": [2, 3],
+            }
+        )
+    )
+    (tmp_path / "items" / "e3.json").write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Item/v1", "schema": "../_schemas/Item.schema.json"},
+                "id": "e3",
+                "tags": ["gamma"],
+                "ranks": [3],
+            }
+        )
+    )
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        assert (
+            client.get(
+                "/api/plugin/softschema/collection", params={"path": "", "wait": "1"}
+            ).status_code
+            == 200
+        )
+        # C1: scalar-list eq/ne on string and integer list columns.
+        eq_tags = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "ex:Item/v1", "f.tags": "eq:alpha"},
+        )
+        assert eq_tags.status_code == 200
+        assert [r["cells"]["id"] for r in eq_tags.json()["rows"]] == ["e1"]
+
+        ne_tags = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "ex:Item/v1", "f.tags": "ne:alpha"},
+        )
+        assert sorted(r["cells"]["id"] for r in ne_tags.json()["rows"]) == ["e2", "e3"]
+
+        eq_ranks = client.get(
+            "/api/plugin/table/rows", params={"path": "", "table": "ex:Item/v1", "f.ranks": "eq:1"}
+        )
+        assert [r["cells"]["id"] for r in eq_ranks.json()["rows"]] == ["e1"]
+
+        ne_ranks = client.get(
+            "/api/plugin/table/rows", params={"path": "", "table": "ex:Item/v1", "f.ranks": "ne:1"}
+        )
+        assert sorted(r["cells"]["id"] for r in ne_ranks.json()["rows"]) == ["e2", "e3"]
+
+        # C7: NaN filter refused with 400 bad_query.
+        nan_filter = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "ex:Item/v1", "f.weight": "gt:nan"},
+        )
+        assert nan_filter.status_code == 400
+
+        # C7: rank-1 NaN cursor refused with 400 bad_query.
+        from metabrowser.table_source import encode_cursor
+
+        bad_cursor = encode_cursor(["weight", "asc", 1, {"real": "nan"}, 1])
+        assert bad_cursor is not None
+        nan_cursor_res = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "ex:Item/v1", "sort": "weight", "after": bad_cursor},
+        )
+        assert nan_cursor_res.status_code == 400
+
+        # C10(2): untyped {"type": "array"} infers scalar list with ref chips.
+        item_schema = client.get(
+            "/api/plugin/table/schema", params={"path": "", "table": "ex:Item/v1"}
+        ).json()
+        rel_field = next(f for f in item_schema["fields"] if f["name"] == "related_term_ids")
+        assert rel_field["list"] is True
+        assert rel_field["ref"]["table"] == "ex:Term/v1"
+
+        # A8 + C10(3): scalar-list record cell respects cumulative TABLE_RECORD_VALUE_BYTES.
+        e1_key = source.record_key_for_path("items/e1.json")
+        e1_rec = client.get(
+            "/api/plugin/table/record", params={"path": "", "table": "ex:Item/v1", "key": e1_key}
+        )
+        assert e1_rec.status_code == 200
+        assert len(e1_rec.content) < 80_000
+        big_cell = e1_rec.json()["cells"]["big_list"]
+        assert isinstance(big_cell, dict) and "text" in big_cell and "length" in big_cell
+
+        # C8: missing_property populates field_diagnostics on `weight`.
+        e3_key = source.record_key_for_path("items/e3.json")
+        e3_rec = client.get(
+            "/api/plugin/table/record", params={"path": "", "table": "ex:Item/v1", "key": e3_key}
+        )
+        assert e3_rec.status_code == 200
+        assert "weight" in e3_rec.json()["field_diagnostics"]
+
+
+def test_describe_record_single_detects_edits_while_index_warm_and_uses_public_api(
+    tmp_path: Path,
+) -> None:
+    """Warm-index fast path validates live file & schema stat stamps and uses no private imports."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import routes
+
+    # A9: No private softschema.collection imports in routes.py; A13: _table_label removed.
+    routes_src = Path(routes.__file__).read_text(encoding="utf-8")
+    assert (
+        "_bind" not in routes_src
+        and "_read_record" not in routes_src
+        and "_scan_file" not in routes_src
+    )
+    from metabrowser.builtin_plugins.softschema import source
+
+    assert not hasattr(source, "_table_label")
+
+    (tmp_path / "_schemas").mkdir()
+    (tmp_path / "items").mkdir()
+    schema_path = tmp_path / "_schemas" / "Item.schema.json"
+    schema_path.write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "x-softschema": {"contract": "ex:Item/v1"},
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "score": {"type": "integer"}},
+                "required": ["id", "score"],
+            }
+        )
+    )
+    rec_path = tmp_path / "items" / "a.json"
+    rec_path.write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Item/v1", "schema": "../_schemas/Item.schema.json"},
+                "id": "a1",
+                "score": 10,
+            }
+        )
+    )
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        # Warm the folder CollectionIndex.
+        assert (
+            client.get(
+                "/api/plugin/softschema/collection", params={"path": "items", "wait": "1"}
+            ).status_code
+            == 200
+        )
+        before = client.get(
+            "/api/plugin/softschema/describe", params={"path": "items/a.json"}
+        ).json()
+        assert before["state"] == "valid"
+
+        # Mutate the record on disk without revisiting the folder's Table view.
+        rec_path.write_text(
+            json.dumps(
+                {
+                    "softschema": {
+                        "contract": "ex:Item/v1",
+                        "schema": "../_schemas/Item.schema.json",
+                    },
+                    "id": "a1",
+                    "score": "NOT-AN-INT",
+                }
+            )
+        )
+        after = client.get(
+            "/api/plugin/softschema/describe", params={"path": "items/a.json"}
+        ).json()
+        assert after["state"] == "invalid"
+        assert after["errors"]
+
+
+def test_collection_index_stop_unblocks_wait_immediately(tmp_path: Path) -> None:
+    """Stopping a CollectionIndex wakes request(wait=...) immediately instead of hanging."""
+    import threading
+    import time
+
+    from metabrowser.builtin_plugins.softschema import indexer
+
+    idx = indexer.CollectionIndex(tmp_path, tmp_path)
+    # Simulate a queued refresh whose scope closed before running (`_ready` still unset).
+    idx._started = time.monotonic()
+    idx._ready.clear()
+
+    def stop_soon() -> None:
+        time.sleep(0.05)
+        idx.stop()
+
+    t = threading.Thread(target=stop_soon)
+    t.start()
+    t0 = time.monotonic()
+    view = idx.request(wait=5.0)
+    elapsed = time.monotonic() - t0
+    t.join()
+    assert elapsed < 1.0, f"request(wait=5.0) hung for {elapsed:.2f}s after stop()"
+    assert view.indexing is False
+
+
+def test_count_level_performance_invariants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Count-level regressions for D1, D2, D3, D4, D5, D6, and D9."""
+    from metabrowser.builtin_plugins.softschema import indexer, offer, source
+
+    # D1: `/api/file` on an ordinary large JSON file never re-opens via `_file_prefix`.
+    server._set_root_dir(tmp_path)
+    big_json = tmp_path / "package-lock.json"
+    big_json.write_text(
+        json.dumps({"name": "demo", "packages": {f"p{i}": {"v": i} for i in range(400)}})
+    )
+    prefix_calls = 0
+    orig_prefix = server._file_prefix
+
+    def spy_prefix(target: Path | None) -> tuple[bytes, str] | None:
+        nonlocal prefix_calls
+        prefix_calls += 1
+        return orig_prefix(target)
+
+    monkeypatch.setattr(server, "_file_prefix", spy_prefix)
+    body = _api_file("package-lock.json")
+    assert body["kind"] == "structured"
+    assert prefix_calls == 0, (
+        "_api_file must pass in-memory leading bytes without calling _file_prefix"
+    )
+
+    # D2: `_samples()` filters non-data files before calling `ignore(...)`, and
+    # `collection_root()` reuses cached HierarchicalGitIgnore without redundant builds.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("*.log\nbuild/\n", encoding="utf-8")
+    code_dir = repo / "src"
+    code_dir.mkdir(parents=True)
+    for i in range(30):
+        (code_dir / f"mod_{i}.py").write_text("x = 1\n")
+    ignore_calls = 0
+
+    def spy_ignore(path: str | Path, *, is_dir: bool = False) -> bool:
+        nonlocal ignore_calls
+        ignore_calls += 1
+        return False
+
+    assert list(offer._samples(code_dir, ignore=spy_ignore)) == []
+    assert ignore_calls == 0, "non-data .py files must be filtered before calling ignore()"
+
+    # D3 + D4 + D5 + D6 + D9: collection indexing, warm no-op refresh, single projection,
+    # query.ref sort index reuse, and O(1) has_collection.
+    col = tmp_path / "col"
+    (col / "_schemas").mkdir(parents=True)
+    (col / "_schemas" / "Doc.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "x-softschema": {"contract": "ex:Doc/v1"},
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "parent": {"type": ["string", "null"]},
+                },
+            }
+        )
+    )
+    for sub in range(4):
+        d = col / f"sub_{sub}"
+        d.mkdir()
+        for j in range(5):
+            (d / f"d{j}.json").write_text(
+                json.dumps(
+                    {
+                        "softschema": {
+                            "contract": "ex:Doc/v1",
+                            "schema": "../_schemas/Doc.schema.json",
+                        },
+                        "id": f"s{sub}_{j}",
+                        "parent": "s0_0" if not (sub == 0 and j == 0) else None,
+                    }
+                )
+            )
+
+    import softschema.collection as ss_col
+
+    scan_calls = 0
+    orig_scan = ss_col.scan_collection_reader
+
+    def spy_scan(*args: Any, **kwargs: Any) -> Any:
+        nonlocal scan_calls
+        scan_calls += 1
+        return orig_scan(*args, **kwargs)
+
+    monkeypatch.setattr(ss_col, "scan_collection_reader", spy_scan)
+
+    # D3: wait=True skips focused-folder double scan (exactly 1 scan_collection_reader call).
+    idx = indexer.index_for(col, tmp_path)
+    v1 = idx.request(wait=10.0, focus_prefix="sub_0")
+    assert v1.snapshot is not None and v1.indexing is False
+    assert scan_calls == 1, f"expected 1 scan_collection_reader with wait=10.0, got {scan_calls}"
+
+    # D4: warm no-op refresh with unchanged stat stamps skips scan_collection_reader completely!
+    idx._started = 0.0
+    v2 = idx.request(wait=10.0)
+    assert v2.generation == v1.generation
+    assert scan_calls == 1, f"warm no-op refresh must skip scan_collection_reader, got {scan_calls}"
+
+    # D9: has_collection uses precomputed O(1) record_folders.
+    assert "sub_0" in v2.record_folders
+    assert indexer.has_collection(col / "sub_0") is True
+    assert indexer.has_collection(col / "_schemas") is False
+
+    # D5 + D6: single collection-wide _Projection across subfolders + query.ref reuses sort_indexes.
+    source._PROJECTIONS.clear()
+    root_src = source.CollectionSource(
+        v2,
+        identity=("test", str(col)),
+        root_wire="col",
+        folder_prefix="",
+        source_wire=lambda p: f"col/{p}",
+    )
+    sub_src = source.CollectionSource(
+        v2,
+        identity=("test", str(col)),
+        root_wire="col",
+        folder_prefix="sub_1",
+        source_wire=lambda p: f"col/{p}",
+    )
+    assert len(root_src.tables()) == 1
+    assert len(sub_src.tables()) == 1
+    assert len(source._PROJECTIONS.keys()) == 1, (
+        "subfolders must share one collection-wide _Projection"
+    )
+
+    from metabrowser.table_source import Budget, RefFilter, TableQuery
+
+    target_key = source.record_key_for_path("sub_0/d0.json")
+    page = root_src.rows(
+        "ex:Doc/v1",
+        TableQuery(
+            sort="id",
+            order="asc",
+            ref=RefFilter(table="ex:Doc/v1", key=target_key),
+        ),
+        Budget.start(),
+    )
+    assert page.count == 19
+    assert "id" in root_src._table("ex:Doc/v1").sort_indexes, (
+        "query.ref must reuse model sort_indexes"
+    )
+
+
+def test_table_view_external_live_recovery_and_lifecycle_invariants() -> None:
+    """Verify real table-view.js cold-load recovery, Pause/schema sync, and recordMounts lifecycle."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    assert node is not None
+    script = r"""
+import assert from "node:assert/strict";
+import { mountTable } from "./src/metabrowser/builtin_plugins/table/table-view.js";
+
+class ClassList {
+  constructor() { this.set = new Set(); }
+  add(...xs) { for (const x of xs) this.set.add(x); }
+  remove(...xs) { for (const x of xs) this.set.delete(x); }
+  toggle(x, f) { if (f === undefined) { this.set.has(x) ? this.set.delete(x) : this.set.add(x); } else if (f) { this.set.add(x); } else { this.set.delete(x); } }
+  contains(x) { return this.set.has(x); }
+}
+class Node {
+  constructor(tag) {
+    this.localName = tag;
+    this.tagName = tag.toUpperCase();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.style = { setProperty() {}, removeProperty() {} };
+    this.classList = new ClassList();
+    this.listeners = new Map();
+    this.hidden = false;
+    this.scrollTop = 0;
+    this.clientWidth = 800;
+    this.clientHeight = 600;
+    this.value = "";
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.childNodes.indexOf(this);
+    return i >= 0 ? (this.parentNode.childNodes[i + 1] ?? null) : null;
+  }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "class") { this.classList = new ClassList(); for (const c of String(v).split(/\s+/).filter(Boolean)) this.classList.add(c); } }
+  getAttribute(k) { return this.attrs.get(k) ?? null; }
+  removeAttribute(k) { this.attrs.delete(k); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, new Set()); this.listeners.get(t).add(fn); }
+  removeEventListener(t, fn) { this.listeners.get(t)?.delete(fn); }
+  append(...kids) {
+    for (const k of kids) {
+      const n = typeof k === "string" ? { nodeType: 3, textContent: k, parentNode: this } : k;
+      n.parentNode = this;
+      this.childNodes.push(n);
+    }
+  }
+  insertBefore(n, ref) {
+    n.parentNode = this;
+    const idx = this.childNodes.indexOf(ref);
+    if (idx < 0) this.childNodes.push(n); else this.childNodes.splice(idx, 0, n);
+  }
+  replaceChildren(...kids) { this.childNodes = []; this.append(...kids); }
+  remove() { if (this.parentNode) { const i = this.parentNode.childNodes.indexOf(this); if (i >= 0) this.parentNode.childNodes.splice(i, 1); this.parentNode = null; } }
+  contains(t) { let c = t; while (c) { if (c === this) return true; c = c.parentNode; } return false; }
+  focus() { doc.activeElement = this; }
+  get textContent() { return this.childNodes.map((c) => c.textContent ?? "").join(""); }
+  set textContent(v) { this.childNodes = v === "" ? [] : [{ nodeType: 3, textContent: String(v), parentNode: this }]; }
+  querySelector(sel) {
+    const cls = sel.startsWith(".") ? sel.slice(1) : null;
+    const stack = [...this.childNodes];
+    while (stack.length) {
+      const n = stack.shift();
+      if (n.nodeType === 3) continue;
+      if (cls ? n.classList.contains(cls) : n.localName === sel) return n;
+      stack.unshift(...n.childNodes);
+    }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const cls = sel.startsWith(".") ? sel.slice(1) : null;
+    const stack = [...this.childNodes];
+    while (stack.length) {
+      const n = stack.shift();
+      if (n.nodeType === 3) continue;
+      if (cls ? n.classList.contains(cls) : n.localName === sel) out.push(n);
+      stack.unshift(...n.childNodes);
+    }
+    return out;
+  }
+}
+
+const doc = {
+  activeElement: null,
+  visibilityState: "visible",
+  createElement: (tag) => { const n = new Node(tag); n.ownerDocument = doc; return n; },
+  addEventListener() {},
+  removeEventListener() {},
+};
+const win = {
+  addEventListener() {},
+  removeEventListener() {},
+  requestAnimationFrame: (fn) => setTimeout(fn, 0),
+  cancelAnimationFrame: (id) => clearTimeout(id),
+  setTimeout,
+  clearTimeout,
+  getSelection: () => ({ toString: () => "" }),
+};
+const history = { state: null, back() {}, replaceState() {} };
+
+// 1. Cold-load failure recovery (`!page` on 422 -> recovers on next live generation).
+let coldPhase = 0;
+let schemaCalls = 0;
+let rowsCalls = 0;
+const makeSdk = (fetchImpl, currentQuery = "") => ({
+  fetchPluginData: fetchImpl,
+  navigation: {
+    current: () => ({ path: "items", query: currentQuery }),
+    href: (t) => `/view/${t.path}${t.query ? `?${t.query}` : ""}${t.fragment ? `#${t.fragment}` : ""}`,
+    open: async () => {},
+  },
+  fileTypeIcon: () => ({ className: "", style: "", svg: "" }),
+  escapeHtml: (s) => String(s),
+  anchoredScrollTop: () => 0,
+  menus: {
+    open() {},
+    close() {},
+    dismissible: () => ({ open() {}, close() {}, dispose() {} }),
+  },
+});
+
+const host1 = doc.createElement("div");
+const h1 = mountTable(
+  host1,
+  { path: "items", table: "ex:Item/v1", live: "external" },
+  {
+    sdk: makeSdk(async (_plugin, route) => {
+      if (route === "schema") {
+        schemaCalls += 1;
+        if (coldPhase === 0) {
+          throw Object.assign(new Error("building"), { payload: { code: "source_unreadable", error: "The collection index is building." } });
+        }
+        return {
+          table: "ex:Item/v1",
+          generation: "G2",
+          fields: [{ name: "id", title: "ID", type: "text", sortable: true, filterable: true }],
+          default_columns: ["id"],
+          key: ["id"],
+          references: [],
+          referenced_by: [],
+        };
+      }
+      rowsCalls += 1;
+      return {
+        generation: "G2",
+        columns: ["id"],
+        rows: [{ key: "r.1", cells: { id: "a1" } }],
+        count: 1,
+        count_complete: true,
+        complete: true,
+        truncated: false,
+        next_after: null,
+        limit: 200,
+      };
+    }, "table=ex%3AItem%2Fv1"),
+    window: win,
+    history,
+    location: { search: "?table=ex%3AItem%2Fv1" },
+    document: doc,
+  },
+);
+await h1.ready;
+assert.equal(schemaCalls, 1);
+assert.equal(rowsCalls, 0);
+coldPhase = 1;
+const recovered = await h1.refresh({ generation: "G2", live: true });
+assert.equal(recovered, true, "cold-failed table recovers on next live generation");
+assert.equal(schemaCalls, 2);
+assert.equal(rowsCalls, 1);
+h1.dispose();
+
+// 2. recordMounts suspend/resume propagation & multi-chip list ref focus keys.
+let mdSuspended = 0;
+let mdResumed = 0;
+let mdDisposed = 0;
+const host2 = doc.createElement("div");
+const h2 = mountTable(
+  host2,
+  {
+    path: "items",
+    table: "ex:Item/v1",
+    live: "external",
+    renderMarkdown: () => ({
+      suspend() { mdSuspended += 1; },
+      resume() { mdResumed += 1; },
+      dispose() { mdDisposed += 1; },
+    }),
+  },
+  {
+    sdk: makeSdk(async (_plugin, route) => {
+      if (route === "schema") {
+        return {
+          table: "ex:Item/v1",
+          generation: "G1",
+          fields: [
+            { name: "id", title: "ID", type: "text", sortable: true, filterable: true },
+            { name: "refs", title: "Refs", type: "text", list: true, sortable: false, filterable: true, ref: { table: "ex:Ref/v1", fields: ["refs"], to: ["id"] } },
+          ],
+          default_columns: ["id"],
+          key: ["id"],
+          references: [{ table: "ex:Ref/v1", fields: ["refs"], to: ["id"] }],
+          referenced_by: [],
+        };
+      }
+      if (route === "rows") {
+        return {
+          generation: "G1",
+          columns: ["id"],
+          rows: [{ key: "r.1", cells: { id: "a1" } }],
+          count: 1,
+          count_complete: true,
+          complete: true,
+          truncated: false,
+          next_after: null,
+          limit: 200,
+        };
+      }
+      return {
+        key: "r.1",
+        positional: false,
+        label: "a1",
+        source_path: "items/a1.md",
+        body_markdown: "# Hello",
+        cells: {
+          id: "a1",
+          refs: [
+            { ref: { table: "ex:Ref/v1", key: "r.ref1", label: "Ref 1" } },
+            { ref: { table: "ex:Ref/v1", key: "r.ref2", label: "Ref 2" } },
+          ],
+        },
+        referenced_by: [],
+      };
+    }, "table=ex%3AItem%2Fv1&record=r.1"),
+    window: win,
+    history,
+    location: { search: "?table=ex%3AItem%2Fv1&record=r.1" },
+    document: doc,
+  },
+);
+await h2.ready;
+await new Promise((r) => setTimeout(r, 10));
+h2.suspend();
+assert.equal(mdSuspended, 1, "table suspend() propagates to recordMounts");
+h2.resume();
+assert.equal(mdResumed, 1, "table resume() propagates to recordMounts");
+h2.dispose();
+assert.equal(mdDisposed, 1, "table dispose() disposes recordMounts");
+"""
+    res = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"table-view lifecycle test failed:\n{res.stderr}\n{res.stdout}"

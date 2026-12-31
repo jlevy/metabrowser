@@ -464,13 +464,17 @@ def _views_for_kind(kind: str, *, prefix: tuple[bytes, str] | None = None) -> li
 
 async def _text_views_off_loop(kind: str, ext: str, body: bytes) -> list[dict[str, Any]]:
     """A text blob's views, its kind's offered views decided from its leading bytes on a
-    worker thread, since an offer may parse a bounded prefix; a kind with none is listed
-    on the loop."""
+    worker thread when any offer may parse a bounded prefix; pure <=4 KiB inline-safe
+    predicates and kinds with no offers run directly on the loop without a thread hop."""
 
-    from metabrowser.server import _FILE_OFFER_KINDS
+    from metabrowser.server import _FILE_OFFER_KINDS, _FILE_OFFERS
 
     prefix = (body[:_PREDICATE_PREFIX_BYTES], ext)
-    if kind not in _FILE_OFFER_KINDS:
+    if kind not in _FILE_OFFER_KINDS or all(
+        pred is None or getattr(pred, "_inline_offer", False)
+        for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+        if offer_kind == kind
+    ):
         return _views_for_kind(kind, prefix=prefix)
     return await asyncio.to_thread(_views_for_kind, kind, prefix=prefix)
 

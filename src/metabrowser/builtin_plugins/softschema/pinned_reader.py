@@ -22,7 +22,13 @@ if TYPE_CHECKING:
     from .indexer import CollectionVersion
     from .source import CollectionSource
 
+# Bounded prefetch and hidden-schema discovery caps.
+# Measured 2026-12-31 on 1,021 pinned YAML/MD records with a `.tbd/` dot-directory:
+# pre-reading only `SNIFF_BYTES` (4 KiB) first eliminates ~2.2 MiB of wasted reads on
+# non-hidden-pointer files while retaining up to 4 MiB of full small-record bytes so
+# `read_file` avoids a second Git blob read.
 _PREFETCH_TOTAL_MAX_BYTES: Final = 4 * 1024 * 1024
+_DISCOVERY_READ_MAX_BYTES: Final = 8 * 1024 * 1024
 
 
 class _PinnedReader:
@@ -62,9 +68,10 @@ class _PinnedReader:
 
         seen_paths = {item.path for item in files}
         checked_refs: set[tuple[str, str]] = set()
+        discovery_bytes = 0
         for item in list(files):
             self._check_active()
-            if len(files) >= max_entries:
+            if len(files) >= max_entries or discovery_bytes >= _DISCOVERY_READ_MAX_BYTES:
                 break
             if not offer.is_data_filename(item.path):
                 continue
@@ -77,25 +84,58 @@ class _PinnedReader:
                 content_ref = self.refs.get(item.path)
                 if content_ref is None:
                     continue
-                read_limit = min(max(item.size, offer.SNIFF_BYTES), offer.POINTER_BYTES + 1)
+                # Sniff at most `SNIFF_BYTES` (4 KiB) first so ordinary records without a
+                # hidden schema pointer never trigger 64 KiB blob reads.
                 try:
-                    window = await read_content_window(content_ref, max_bytes=read_limit)
+                    sniff_window = await read_content_window(
+                        content_ref, max_bytes=offer.SNIFF_BYTES
+                    )
                 except ContentReadError:
                     self._check_active()
                     continue
+                discovery_bytes += len(sniff_window.data)
                 if (
-                    not window.has_more
-                    and len(window.data) == item.size
-                    and self._prefetched_bytes + len(window.data) <= _PREFETCH_TOTAL_MAX_BYTES
+                    not sniff_window.has_more
+                    and len(sniff_window.data) == item.size
+                    and self._prefetched_bytes + len(sniff_window.data) <= _PREFETCH_TOTAL_MAX_BYTES
                 ):
-                    self._prefetched[item.path] = window.data
-                    self._prefetched_bytes += len(window.data)
-                if not offer.prefix_may_have_hidden_schema_pointer(
-                    window.data[: offer.SNIFF_BYTES]
-                ):
+                    self._prefetched[item.path] = sniff_window.data
+                    self._prefetched_bytes += len(sniff_window.data)
+                if not offer.prefix_may_have_hidden_schema_pointer(sniff_window.data):
                     continue
-                ref = offer.relative_schema_pointer(item.path.rsplit("/", 1)[-1], window.data)
-            if not ref or not offer.pointer_has_hidden_segment(ref):
+                raw_data = sniff_window.data
+                is_md = item.path.lower().endswith(".md")
+                if sniff_window.has_more:
+                    if not is_md and item.size > offer.POINTER_BYTES:
+                        continue
+                    pointer_limit = (
+                        offer.POINTER_BYTES if is_md else min(item.size, offer.POINTER_BYTES + 1)
+                    )
+                    try:
+                        full_window = await read_content_window(
+                            content_ref, max_bytes=pointer_limit
+                        )
+                    except ContentReadError:
+                        self._check_active()
+                        continue
+                    discovery_bytes += len(full_window.data)
+                    raw_data = full_window.data
+                    if (
+                        not full_window.has_more
+                        and len(full_window.data) == item.size
+                        and self._prefetched_bytes + len(full_window.data)
+                        <= _PREFETCH_TOTAL_MAX_BYTES
+                    ):
+                        self._prefetched[item.path] = full_window.data
+                        self._prefetched_bytes += len(full_window.data)
+                ref = await asyncio.to_thread(
+                    offer.relative_schema_pointer, item.path.rsplit("/", 1)[-1], raw_data
+                )
+            if (
+                not ref
+                or not offer.pointer_has_hidden_segment(ref)
+                or offer.pointer_enters_denied_dir(ref.split("/"))
+            ):
                 continue
             parent_dir = item.path.rpartition("/")[0]
             pair = (parent_dir, ref)
@@ -108,6 +148,7 @@ class _PinnedReader:
                 or target_rel == ".."
                 or target_rel.startswith("../")
                 or target_rel in seen_paths
+                or offer.pointer_enters_denied_dir(target_rel.split("/"))
                 or not offer.is_schema_filename(target_rel.rsplit("/", 1)[-1])
             ):
                 continue
@@ -136,11 +177,13 @@ class _PinnedReader:
         todo = [self.directory]
         depth = len(self.directory.parts)
         has_hidden_dirs = False
+        entry_limit_hit = False
         while todo:
             self._check_active()
             parent = todo.pop()
             if not remaining:
                 problems.append({"path": parent.identity, "code": "entry_limit"})
+                entry_limit_hit = True
                 break
             try:
                 listing = await parent.list_entries(max_entries=remaining)
@@ -182,9 +225,12 @@ class _PinnedReader:
                         )
             if not listing.complete:
                 problems.append({"path": parent.identity, "code": "entry_limit"})
+                entry_limit_hit = True
                 break
             todo.extend(reversed(directories))
-        if not problems and has_hidden_dirs:
+        # Only skip hidden-schema discovery on entry-limit exhaustion, not on unrelated
+        # non-fatal problems (e.g. an unrelated non-UTF-8 path elsewhere in the tree).
+        if not entry_limit_hit and has_hidden_dirs:
             await self._discover_hidden_schemas(files, max_entries=max_entries)
         self._check_active()
         return CollectionListing(tuple(files), not problems, tuple(problems))

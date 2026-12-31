@@ -2072,6 +2072,7 @@ async def index(
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
         "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
+        "OFFERED_VIEW_PLUGINS": _offered_view_plugins(),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -4831,9 +4832,18 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             str, list[dict[str, Any]], dict[str, Any] | None, str | None
         ]:
             classified = _classify_with_plugins(target, ext, file_ctx=ctx)
+            file_prefix: tuple[bytes, str] | None = None
+            if classified in _FILE_OFFER_KINDS:
+                inline_only = all(
+                    pred is None or getattr(pred, "_inline_offer", False)
+                    for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+                    if offer_kind == classified
+                )
+                cap = 4096 if inline_only else CONTENT_PREDICATE_MAX_BYTES + 1
+                file_prefix = (content[:cap].encode("utf-8", errors="replace"), ext)
             return (
                 classified,
-                _views_for_kind(classified, target=target),
+                _views_for_kind(classified, target=target, prefix=file_prefix),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -6831,15 +6841,41 @@ async def _shell_asset_config() -> tuple[str, str]:
     return config() if settled else await asyncio.to_thread(config)
 
 
+def _offered_view_plugins() -> dict[str, dict[str, str]]:
+    """Map ``kind -> {view_id: plugin_name}`` for views loaded only when offered.
+
+    A plugin that owns a kind or declares at least one unconditional view for that kind
+    is already listed under ``kinds[kind]`` and loaded whenever the kind opens. A plugin
+    that contributes only offer-gated views (``offer`` / ``directory_offer``) to a kind
+    is omitted from ``kinds[kind]`` and loaded on demand by ``view-composition.js`` only
+    when an item's ``views`` list actually contains one of its offered view IDs.
+    """
+    unconditional: dict[str, set[str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for kind in plugin.manifest.kind:
+            unconditional.setdefault(kind.id, set()).add(plugin.name)
+        for view in plugin.manifest.view:
+            if view.offer is None and view.directory_offer is None:
+                unconditional.setdefault(view.kind, set()).add(plugin.name)
+    offered: dict[str, dict[str, str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for view in plugin.manifest.view:
+            if (view.offer is not None or view.directory_offer is not None) and (
+                plugin.name not in unconditional.get(view.kind, ())
+            ):
+                offered.setdefault(view.kind, {})[view.id] = plugin.name
+    return offered
+
+
 def _build_plugin_asset_config_block() -> str:
     """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
 
     No plugin asset is an eager shell dependency. The private plugin host
     loads one plugin at most once, when ``app.js`` selects any kind in its
     manifest or code asks for its exports by name (``metabrowser.plugins.load``),
-    which is how a plugin with no kind of its own is reached. Extra classic
-    scripts retain manifest order before ``index.js``; styles load in parallel
-    and settle before the plugin renderer mounts.
+    which is how a plugin with no kind of its own or with offer-gated views on
+    another kind is reached. Extra classic scripts retain manifest order before
+    ``index.js``; styles load in parallel and settle before the plugin renderer mounts.
 
     The prefix and default stylesheet use the same stamp, which also versions the
     plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
@@ -6869,11 +6905,19 @@ def _build_plugin_asset_config_block() -> str:
             "scripts": [f"{prefix}/{extra}" for extra in plugin.manifest.plugin.extra_scripts],
             "styles": styles,
         }
-        owned = {view.kind for view in plugin.manifest.view}
+        owned = {
+            view.kind
+            for view in plugin.manifest.view
+            if view.offer is None and view.directory_offer is None
+        }
         owned.update(kind.id for kind in plugin.manifest.kind)
         for kind in sorted(owned):
             kinds.setdefault(kind, []).append(plugin.name)
-    encoded = _json.dumps({"plugins": plugins, "kinds": kinds}).replace("<", "\\u003c")
+    payload: dict[str, object] = {"plugins": plugins, "kinds": kinds}
+    offered = _offered_view_plugins()
+    if offered:
+        payload["offeredViews"] = offered
+    encoded = _json.dumps(payload).replace("<", "\\u003c")
     return f"<script>window.MetabrowserPluginHost.configureAssets({encoded});</script>"
 
 

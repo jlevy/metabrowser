@@ -538,3 +538,170 @@ def test_pinned_collection_resolves_explicit_hidden_schema_pointer(tmp_path: Pat
             await subject.aclose()
 
     asyncio.run(run())
+
+
+def test_pinned_single_record_describe_matches_table_record_key_and_binds_schema(
+    tmp_path: Path,
+) -> None:
+    """Pinned Git single-record `/describe` binds schema and matches `/table/record` (200)."""
+    from urllib.parse import parse_qs
+
+    from tests.git_pin_harness import pinned_client
+
+    schema = (
+        b'{"$schema":"https://json-schema.org/draft/2020-12/schema",'
+        b'"title":"Person","x-softschema":{"contract":"example:Person/v1"},'
+        b'"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},'
+        b'"required":["id","name"]}'
+    )
+    record = (
+        b'{"softschema":{"contract":"example:Person/v1","schema":"../_schemas/person.schema.json"},'
+        b'"id":"ada","name":"Ada Lovelace"}'
+    )
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b"_schemas/person.schema.json": schema,
+            b"people/ada.json": record,
+        },
+    )
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            desc = await client.get(
+                "/api/plugin/softschema/describe", params={"path": wire_path("people/ada.json")}
+            )
+            assert desc.status_code == 200, desc.text
+            payload = desc.json()
+            assert payload["scope"] == "record"
+            assert payload["state"] == "valid"
+            assert payload["table_label"] == "Person"
+            assert payload["schema_path"] == wire_path("_schemas/person.schema.json")
+            assert payload["folder_path"] == wire_path("people")
+            qs = parse_qs(payload["table_query"])
+            # Warm the folder collection and confirm "Open in table" resolves 200 OK.
+            coll = await client.get(
+                "/api/plugin/softschema/collection",
+                params={"path": payload["folder_path"], "wait": "1"},
+            )
+            assert coll.status_code == 200, coll.text
+            rec_res = await client.get(
+                "/api/plugin/table/record",
+                params={
+                    "path": payload["folder_path"],
+                    "table": qs["table"][0],
+                    "key": qs["record"][0],
+                },
+            )
+            assert rec_res.status_code == 200, rec_res.text
+            assert rec_res.json()["cells"]["name"] == "Ada Lovelace"
+
+    asyncio.run(run())
+
+
+def test_pinned_hidden_schema_survives_unrelated_non_utf8_and_caps_sniff_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unrelated non-UTF-8 entry does not drop hidden schemas, and ordinary records read <=4 KiB."""
+    from metabrowser.builtin_plugins.softschema import offer, pinned_reader
+
+    schema = (
+        b'{"type":"object","properties":{"id":{"type":"string"}},'
+        b'"required":["id"],"x-softschema":{"contract":"example:Item/v1"}}'
+    )
+    record = (
+        b"softschema:\n"
+        b"  contract: example:Item/v1\n"
+        b"  schema: ../.state/schemas/item.schema.json\n"
+        b"id: item-1\n"
+    )
+    plain_large = b"title: plain\n" + (b"line: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" * 400)
+    assert len(plain_large) > offer.SNIFF_BYTES * 3
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b".state/schemas/item.schema.json": schema,
+            b".tbd/config.yml": b"ok: true\n",
+            b"records/item.yaml": record,
+            b"records/plain_large.yaml": plain_large,
+            b"unrelated/\xffbad.txt": b"bad name",
+        },
+    )
+
+    read_limits: list[tuple[str, int]] = []
+    orig_read = pinned_reader.read_content_window
+
+    async def spy_read(ref: Any, *, max_bytes: int) -> Any:
+        read_limits.append((ref.identity, max_bytes))
+        return await orig_read(ref, max_bytes=max_bytes)
+
+    monkeypatch.setattr(pinned_reader, "read_content_window", spy_read)
+
+    async def run() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+            root = await directory(session)
+            result = await scan_pinned_collection(root, max_entries=50)
+            rec = next(r for r in result.records if r.path == "records/item.yaml")
+            assert rec.state == "valid"
+            assert rec.schema == ".state/schemas/item.schema.json"
+            # During hidden-schema discovery, plain_large.yaml must only be sniffed at SNIFF_BYTES,
+            # never 64 KiB (POINTER_BYTES + 1).
+            plain_wire = wire_path("records/plain_large.yaml")
+            plain_reads = [limit for ident, limit in read_limits if ident == plain_wire]
+            assert offer.SNIFF_BYTES in plain_reads
+            assert offer.POINTER_BYTES + 1 not in plain_reads
+        finally:
+            session.close()
+            await subject.aclose()
+
+    asyncio.run(run())
+
+
+def test_pinned_long_markdown_pointer_and_denied_git_pointer(tmp_path: Path) -> None:
+    """Pinned >64 KiB `.md` extracts frontmatter schema pointer; `.git/` pointers are refused."""
+    schema = (
+        b'{"type":"object","properties":{"id":{"type":"string"}},'
+        b'"required":["id"],"x-softschema":{"contract":"example:Essay/v1"}}'
+    )
+    long_md = (
+        b"---\n"
+        b"softschema:\n"
+        b"  contract: example:Essay/v1\n"
+        b"  schema: ../_schemas/essay.schema.json\n"
+        b"  envelope: essay\n"
+        b"essay:\n"
+        b"  id: essay-1\n"
+        b"---\n" + (b"Long pinned markdown essay line.\n" * 2500)
+    )
+    evil_rec = (
+        b"softschema:\n  contract: example:Evil/v1\n  schema: ../.git/evil.schema.json\nid: e1\n"
+    )
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b"_schemas/essay.schema.json": schema,
+            b"docs/essay.md": long_md,
+            b"evil/e1.yaml": evil_rec,
+        },
+    )
+
+    from tests.git_pin_harness import pinned_client
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            coll = await client.get(
+                "/api/plugin/softschema/collection",
+                params={"path": wire_path("docs"), "wait": "1"},
+            )
+            assert coll.status_code == 200, coll.text
+            data = coll.json()
+            assert data["root"] == ""
+            assert data["tables"][0]["state_counts"] == {"valid": 1}
+
+    asyncio.run(run())

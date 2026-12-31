@@ -522,31 +522,100 @@ async function main() {
     }
     assert.equal(autoMount.disposed, 1, "5th distinct table evicts and disposes oldest LRU entry");
     assert.equal(tableRecords.get("org/v1").disposed, 0);
+    const multiCatalogHref = href(tableRecords.get("org/v1").options.catalogAddress);
     assert.equal(
-      href(tableRecords.get("org/v1").options.catalogAddress),
+      multiCatalogHref,
       "/view/people#table",
       "multi-table catalogAddress uses clean #table fragment",
     );
 
-    // 10. View suspend/resume detaches & reattaches both listeners and suspends/resumes active table.
+    // 10. View suspend/resume detaches & reattaches listeners, disposes inactive LRU entries,
+    // and suspends/resumes active table.
     const activeTask = tableRecords.get("task/v1");
+    const inactiveOrg = tableRecords.get("org/v1");
     view.suspend();
     assert.equal(winListeners.get("popstate")?.size, 0);
     assert.equal(winListeners.get("metabrowser:navigation-fragment")?.size, 0);
     assert.equal(activeTask.suspended, 1);
+    assert.equal(inactiveOrg.disposed, 1, "suspend disposes inactive detached table LRU entries");
     view.resume();
     await turn();
     assert.equal(winListeners.get("popstate")?.size, 1);
     assert.equal(winListeners.get("metabrowser:navigation-fragment")?.size, 1);
     assert.equal(activeTask.resumed, 1);
 
+    // 10b. Dynamic catalogAddress transitions cleanly when multi-table becomes single-table.
+    answer = {
+      ...answer,
+      generation: "3b",
+      tables: [{ id: "task/v1", label: "Task", count: 2 }],
+    };
+    poll();
+    await turn();
+    assert.equal(
+      href(activeTask.options.catalogAddress),
+      "/view/people?catalog=1#table",
+      "catalogAddress switches dynamically to ?catalog=1#table once only one contract remains",
+    );
+
+    // 10c. Overview re-renders when state transitions indexing -> ready at unchanged generation,
+    // and uses `.mb-refreshing` rather than visible loading prose.
+    answer = {
+      ...answer,
+      state: "indexing",
+      generation: "same-gen",
+      tables: [
+        { id: "org/v1", label: "Org", count: 3 },
+        { id: "task/v1", label: "Task", count: 2 },
+      ],
+    };
+    current = { path, query: "catalog=1", fragment: "table" };
+    emitWindow("popstate");
+    poll();
+    await turn();
+    const indexingStats = container.querySelector(".softschema-overview-stats");
+    assert.ok(indexingStats?.classList.contains("mb-refreshing"));
+    assert.ok(!container.textContent.includes("Refreshing"));
+    answer = { ...answer, state: "ready" };
+    poll();
+    await turn();
+    const settledStats = container.querySelector(".softschema-overview-stats");
+    assert.ok(!settledStats?.classList.contains("mb-refreshing"));
+
+    // 10d. Provisional indexing suppresses unknown-table alert and empty-folder flash.
+    answer = {
+      ...answer,
+      state: "indexing",
+      complete: false,
+      tables: [{ id: "org/v1", label: "Org", count: 1 }],
+    };
+    current = { path, query: "table=slow-item%2Fv1" };
+    emitWindow("popstate");
+    poll();
+    await turn();
+    assert.equal(container.querySelector('[role="alert"]'), null);
+
+    // Return to activeTask before step 11.
+    answer = {
+      ...answer,
+      state: "ready",
+      complete: true,
+      generation: "3c",
+      tables: [{ id: "task/v1", label: "Task", count: 2 }],
+    };
+    current = { path, query: "table=task%2Fv1" };
+    emitWindow("popstate");
+    poll();
+    await turn();
+    const reattachedTask = tableRecords.get("task/v1");
+
     // 11. Removed table is evicted & disposed before refresh.
-    const refreshedBeforeRemove = activeTask.refreshed.length;
+    const refreshedBeforeRemove = reattachedTask.refreshed.length;
     answer = { ...answer, generation: "4", tables: [] };
     poll();
     await turn();
-    assert.equal(activeTask.disposed, 1, "removed table is disposed on generation change");
-    assert.equal(activeTask.refreshed.length, refreshedBeforeRemove);
+    assert.equal(reattachedTask.disposed, 1, "removed table is disposed on generation change");
+    assert.equal(reattachedTask.refreshed.length, refreshedBeforeRemove);
 
     // 12. Coverage warnings & complete-with-invalid status clearing.
     const status = container.querySelector(".table-status");
@@ -671,6 +740,7 @@ async function main() {
           title: null,
           description: "Category tags.",
           item_enum: ["core", "ext"],
+          item_pattern: "^[a-z]+$",
           format: null,
           pattern: null,
         },
@@ -687,6 +757,7 @@ async function main() {
     assert.match(schemaHost.textContent, /Role/);
     assert.match(fieldsTable.textContent, /text\[\]/);
     assert.match(fieldsTable.textContent, /enum: core, ext/);
+    assert.match(fieldsTable.textContent, /\^\[a-z\]\+\$/);
     schemaView.dispose();
 
     console.log(
@@ -700,7 +771,7 @@ async function main() {
             catalog: href(autoMount.options.catalogAddress),
           },
           "multi-table catalog": {
-            href: href(tableRecords.get("org/v1").options.catalogAddress),
+            href: multiCatalogHref,
             sections: ["Tables", "Problems (1)"],
           },
           "unknown table alert": alertBox.textContent,

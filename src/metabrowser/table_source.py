@@ -858,9 +858,12 @@ def coerce_filter_value(target: TableField, raw: str) -> str | int | float | boo
             raise TableQueryError(f"{raw!r} is not an integer", param=param) from exc
     if target.type == "real":
         try:
-            return float(raw)
+            parsed = float(raw)
         except ValueError as exc:
             raise TableQueryError(f"{raw!r} is not a number", param=param) from exc
+        if math.isnan(parsed):
+            raise TableQueryError("NaN is not a filter value; use null or notnull", param=param)
+        return parsed
     if target.type == "boolean":
         lowered = raw.lower()
         if lowered not in ("true", "false"):

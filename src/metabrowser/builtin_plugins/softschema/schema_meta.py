@@ -16,6 +16,8 @@ from typing import Any, Final
 from metabrowser.plugin_api import FieldType
 
 _X_SOFTSCHEMA: Final = "x-softschema"
+_MAX_UNWRAP_DEPTH: Final = 32
+_MAX_UNWRAP_STEPS: Final = 64
 
 SCALAR_JSON_TYPES: Final[Mapping[str, FieldType]] = {
     "string": "text",
@@ -139,45 +141,7 @@ def _nullable_union_branch(node: Mapping[str, Any]) -> tuple[Mapping[str, Any] |
     return None, False
 
 
-def _unwrap_node(
-    root: Mapping[str, Any],
-    raw: Mapping[str, Any],
-    seen: frozenset[str] = frozenset(),
-) -> tuple[dict[str, Any], bool | None, str | None]:
-    """Resolve ``$ref`` and nullable ``anyOf``/``oneOf`` unions with cycle protection."""
-    node: dict[str, Any] = dict(raw)
-    nullable: bool | None = None
-    definition: str | None = None
-
-    ref = _text(node, "$ref")
-    if ref is not None and ref not in seen:
-        definition = _definition_name(ref) or definition
-        target = _resolve_local_ref(root, ref)
-        if target is not None:
-            resolved_target, target_nullable, target_def = _unwrap_node(root, target, seen | {ref})
-            merged_softmeta = _merge_softmeta(resolved_target, node)
-            overlay = {k: v for k, v in node.items() if k != "$ref"}
-            node = {**resolved_target, **overlay}
-            if merged_softmeta:
-                node[_X_SOFTSCHEMA] = merged_softmeta
-            if target_nullable is True:
-                nullable = True
-            definition = definition or target_def
-
-    branch, union_nullable = _nullable_union_branch(node)
-    if union_nullable:
-        nullable = True
-    if branch is not None:
-        resolved_branch, branch_nullable, branch_def = _unwrap_node(root, branch, seen)
-        merged_softmeta = _merge_softmeta(resolved_branch, node)
-        overlay = {k: v for k, v in node.items() if k not in ("anyOf", "oneOf")}
-        node = {**resolved_branch, **overlay}
-        if merged_softmeta:
-            node[_X_SOFTSCHEMA] = merged_softmeta
-        if branch_nullable is True:
-            nullable = True
-        definition = definition or branch_def
-
+def _finalize_node_nullability(node: dict[str, Any], nullable: bool | None) -> bool | None:
     raw_type = node.get("type")
     if isinstance(raw_type, list):
         non_null = [item for item in raw_type if isinstance(item, str) and item != "null"]
@@ -189,8 +153,110 @@ def _unwrap_node(
     raw_enum = node.get("enum")
     if isinstance(raw_enum, list) and any(item is None for item in raw_enum):
         nullable = True
+    return nullable
 
-    return node, nullable, definition
+
+def _unwrap_node(
+    root: Mapping[str, Any],
+    raw: Mapping[str, Any],
+    seen: frozenset[str] = frozenset(),
+    *,
+    ref_cache: dict[str, tuple[dict[str, Any], bool | None, str | None]] | None = None,
+) -> tuple[dict[str, Any], bool | None, str | None]:
+    """Iteratively resolve ``$ref`` and nullable ``anyOf``/``oneOf`` unions with strict bounds.
+
+    Uses an explicit frame stack (zero Python recursion), enforces ``_MAX_UNWRAP_DEPTH`` and
+    a per-property ``_MAX_UNWRAP_STEPS`` step budget, propagates ``$ref`` cycle sets across
+    subsequent union unwraps, and optionally memoizes resolved ``$ref`` targets per schema.
+    """
+    node: dict[str, Any] = dict(raw)
+    nullable: bool | None = None
+    definition: str | None = None
+    active_seen: frozenset[str] = seen
+    steps = 0
+    cycled = False
+    # Frame: (kind, ref, overlay, def_name, outer_nullable, outer_seen)
+    frames: list[
+        tuple[str, str | None, dict[str, Any], str | None, bool | None, frozenset[str]]
+    ] = []
+
+    while True:
+        # 1. Resolve local $ref when within step/depth bounds and not cyclic.
+        ref = _text(node, "$ref")
+        if ref is not None and ref in active_seen:
+            cycled = True
+        elif ref is not None:
+            def_here = _definition_name(ref)
+            if steps < _MAX_UNWRAP_STEPS and len(frames) < _MAX_UNWRAP_DEPTH:
+                cached = ref_cache.get(ref) if ref_cache is not None else None
+                if cached is not None:
+                    steps += 1
+                    resolved_target, target_nullable, target_def = cached
+                    merged_softmeta = _merge_softmeta(resolved_target, node)
+                    overlay = {k: v for k, v in node.items() if k != "$ref"}
+                    node = {**resolved_target, **overlay}
+                    if merged_softmeta:
+                        node[_X_SOFTSCHEMA] = merged_softmeta
+                    if target_nullable is True:
+                        nullable = True
+                    definition = definition or def_here or target_def
+                    active_seen = active_seen | {ref}
+                    continue
+                target = _resolve_local_ref(root, ref)
+                if target is not None:
+                    steps += 1
+                    overlay = {k: v for k, v in node.items() if k != "$ref"}
+                    frames.append(
+                        ("ref", ref, overlay, definition or def_here, nullable, active_seen)
+                    )
+                    node = dict(target)
+                    nullable = None
+                    definition = None
+                    active_seen = active_seen | {ref}
+                    continue
+            elif def_here and definition is None:
+                definition = def_here
+
+        # 2. Unwrap nullable anyOf / oneOf union branch.
+        branch, union_nullable = _nullable_union_branch(node)
+        if union_nullable:
+            nullable = True
+        if branch is not None and steps < _MAX_UNWRAP_STEPS and len(frames) < _MAX_UNWRAP_DEPTH:
+            steps += 1
+            overlay = {k: v for k, v in node.items() if k not in ("anyOf", "oneOf")}
+            frames.append(("union", None, overlay, definition, nullable, active_seen))
+            node = dict(branch)
+            nullable = None
+            definition = None
+            continue
+
+        # 3. Leaf reached: finalize type-list / enum nullability and fold parent frame.
+        nullable = _finalize_node_nullability(node, nullable)
+        if not frames:
+            return node, nullable, definition
+
+        kind, frame_ref, overlay, outer_def, outer_nullable, outer_seen = frames.pop()
+        if (
+            kind == "ref"
+            and frame_ref is not None
+            and ref_cache is not None
+            and frame_ref not in ref_cache
+            and not cycled
+            and steps < _MAX_UNWRAP_STEPS
+        ):
+            ref_cache[frame_ref] = (dict(node), nullable, definition)
+
+        merged_softmeta = _merge_softmeta(node, overlay)
+        node = {**node, **overlay}
+        if merged_softmeta:
+            node[_X_SOFTSCHEMA] = merged_softmeta
+        nullable = True if (outer_nullable is True or nullable is True) else None
+        definition = outer_def or definition
+        if kind == "ref" and frame_ref is not None:
+            # Keep `frame_ref` in `active_seen` so any outer anyOf/oneOf cannot re-enter it.
+            active_seen = outer_seen | {frame_ref}
+        else:
+            active_seen = outer_seen
 
 
 def resolve_top_level_fields(schema_doc: Mapping[str, Any]) -> dict[str, ResolvedFieldMeta]:
@@ -204,11 +270,12 @@ def resolve_top_level_fields(schema_doc: Mapping[str, Any]) -> dict[str, Resolve
         if isinstance(raw_required, list)
         else set()
     )
+    ref_cache: dict[str, tuple[dict[str, Any], bool | None, str | None]] = {}
     resolved: dict[str, ResolvedFieldMeta] = {}
     for name, raw_prop in properties.items():
         if not isinstance(name, str) or not isinstance(raw_prop, Mapping):
             continue
-        node, nullable, definition = _unwrap_node(schema_doc, raw_prop)
+        node, nullable, definition = _unwrap_node(schema_doc, raw_prop, ref_cache=ref_cache)
         json_type = _text(node, "type")
         enum = _extract_string_enum(node)
         if json_type is None and enum is not None:
@@ -220,7 +287,7 @@ def resolve_top_level_fields(schema_doc: Mapping[str, Any]) -> dict[str, Resolve
         item_enum: tuple[str, ...] | None = None
         raw_items = node.get("items")
         if isinstance(raw_items, Mapping):
-            item_node, _, item_def = _unwrap_node(schema_doc, raw_items)
+            item_node, _, item_def = _unwrap_node(schema_doc, raw_items, ref_cache=ref_cache)
             item_type = _text(item_node, "type")
             item_format = _text(item_node, "format")
             item_pattern = _text(item_node, "pattern")

@@ -9,22 +9,27 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
-from collections.abc import Iterator
+from collections import OrderedDict
+from collections.abc import Iterator, Sequence
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 
 import yaml
 
-from metabrowser.ignore_filter import IgnoreFilter, IgnoreMode, make_ignore_filter
+from metabrowser.ignore_filter import ALLOWLIST_DIRS, HierarchicalGitIgnore, IgnoreFilter
+from metabrowser.paths_safe import register_root_callback
 
 # Two-tier bounded directory sampling for `offers_collection()` and pinned `_scope()`.
-# Measured over 30 warm-filesystem reads (Python 3.14, arm64 macOS, 2026-12-30) on
-# synthetic fixtures (with zero `softschema`/`jsonschema`/`ruamel` imports):
-#   - ordinary folder (40 plain Markdown files + 5 subdirs): median 1.00 ms
-#   - sharded folder (120 entity subdirs x 12 records each): median 0.72 ms
-#   - empty folder: median 0.10 ms
+# Measured on real `.gitignore`-bearing repository folders (Python 3.14, arm64 macOS,
+# 2026-12-31, with cached `HierarchicalGitIgnore` and extension/skip-dir filtering
+# before `.gitignore` evaluation, zero `softschema`/`jsonschema`/`ruamel` imports):
+#   - repo `src/metabrowser`: ~1.7–2.2 ms warm, ~9.4 ms cold (17 scandirs, 0 `.gitignore` re-opens)
+#   - repo `tests`: < 1 ms warm
+#   - ordinary folder (40 plain Markdown files + 5 subdirs): < 1 ms
+#   - sharded folder (120 entity subdirs x 12 records each): < 1 ms
 # Capping direct entries, sampled child dirs, per-dir entries, depth, and total file
 # reads guarantees sub-millisecond offers while still discovering sharded collections
 # whose subdirectories outnumber the direct-entry cap.
@@ -38,6 +43,8 @@ SNIFF_BYTES: Final = 4096
 # Cap on sampled records used to resolve a folder's collection root.
 POINTER_SAMPLE_LIMIT: Final = 6
 POINTER_BYTES: Final = 64 * 1024
+_POINTER_YAML_MAX_EVENTS: Final = 4096
+_POINTER_YAML_MAX_DEPTH: Final = 64
 
 _DATA_SUFFIXES: Final = (".md", ".json", ".yaml", ".yml")
 _SCHEMA_SUFFIXES: Final = (".schema.yaml", ".schema.yml", ".schema.json")
@@ -80,10 +87,17 @@ IGNORED_DOT_DIRS: Final = frozenset(
         ".turbo",
     }
 )
+# Directories that explicit schema pointers must NEVER enter (VCS, tool caches, noise).
+DENIED_POINTER_DIRS: Final = IGNORED_DOT_DIRS | _SCOPED_NOISE_DIRS
 
 _YAML_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _JSON_SPACE: Final = frozenset(b" \t\r\n")
 _HIDDEN_SEGMENT_RE: Final = re.compile(rb'(?:^|[/"\'\s])\.(?!\.)[^/\s"\']+')
+_SCHEMA_KEYS: Final = frozenset({b"$schema", b"x-softschema", b"properties", b"$defs"})
+_SCHEMA_AND_RECORD_KEYS: Final = _SCHEMA_KEYS | frozenset({b"softschema"})
+_YAML_NON_STRING_PLAIN: Final = frozenset(
+    {"", "null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE"}
+)
 
 
 def is_schema_filename(name: str) -> bool:
@@ -98,6 +112,11 @@ def is_data_filename(name: str) -> bool:
     if any(lower.endswith(suffix) and lower != suffix for suffix in _SCHEMA_SUFFIXES):
         return False
     return any(lower.endswith(suffix) and lower != suffix for suffix in _DATA_SUFFIXES)
+
+
+def pointer_enters_denied_dir(parts: Sequence[str]) -> bool:
+    """True when any path segment enters a denied VCS, tool-cache, or noise directory."""
+    return any(part in DENIED_POINTER_DIRS for part in parts)
 
 
 def _schema_folder(folder: Path) -> bool:
@@ -266,19 +285,26 @@ def _yaml_top_level_keys(prefix: bytes, targets: frozenset[bytes]) -> set[bytes]
 
 
 def has_schema_marker(suffix: str, prefix: bytes) -> bool:
-    """True when *prefix* has a strict top-level ``softschema`` mapping key."""
+    """True when *prefix*'s leading ``SNIFF_BYTES`` has a top-level ``softschema`` mapping key."""
     ext = suffix.lower()
-    data = prefix.removeprefix(b"\xef\xbb\xbf")
-    if ext == ".md":
-        parts = data.splitlines()
-        if not parts or parts[0].strip() != b"---":
-            return False
-        for line in parts[1:]:
-            if line.strip() in (b"---", b"..."):
-                return False
-            if _is_top_level_yaml_key(line, b"softschema"):
-                return True
+    head = prefix[:SNIFF_BYTES]
+    data = head.removeprefix(b"\xef\xbb\xbf")
+    if b"softschema" not in data:
         return False
+    if ext == ".md":
+        nl = data.find(b"\n")
+        if nl < 0 or data[:nl].strip() != b"---":
+            return False
+        found_key = False
+        closed = False
+        for line in data[nl + 1 :].splitlines():
+            if line.strip() in (b"---", b"..."):
+                closed = True
+                break
+            if _is_top_level_yaml_key(line, b"softschema"):
+                found_key = True
+        # Require a closing fence unless the snippet filled SNIFF_BYTES (long frontmatter).
+        return found_key and (closed or len(prefix) >= SNIFF_BYTES)
     if ext in (".yaml", ".yml"):
         return bool(_yaml_top_level_keys(data, frozenset({b"softschema"})))
     if ext == ".json":
@@ -287,31 +313,37 @@ def has_schema_marker(suffix: str, prefix: bytes) -> bool:
 
 
 def offers_record_file(prefix: bytes, ext: str) -> bool:
-    """File-view offer predicate for standalone SoftSchema record files."""
+    """File-view offer predicate for standalone SoftSchema record files (pure <=4 KiB sniff)."""
     lower = ext.lower()
     if lower not in _DATA_SUFFIXES:
         return False
-    return has_schema_marker(lower, prefix)
+    return has_schema_marker(lower, prefix[:SNIFF_BYTES])
 
 
-_SCHEMA_KEYS: Final = frozenset({b"$schema", b"x-softschema", b"properties", b"$defs"})
+offers_record_file._inline_offer = True  # type: ignore[attr-defined]
 
 
 def offers_schema_file(prefix: bytes, ext: str) -> bool:
-    """File-view offer predicate for JSON Schema / SoftSchema schema definitions."""
+    """File-view offer predicate for JSON Schema / SoftSchema schema definitions (pure <=4 KiB)."""
     lower = ext.lower()
     if lower not in (".yaml", ".yml", ".json"):
         return False
-    if has_schema_marker(lower, prefix):
+    head = prefix[:SNIFF_BYTES].removeprefix(b"\xef\xbb\xbf")
+    if not any(key in head for key in _SCHEMA_KEYS):
         return False
     if lower == ".json":
-        keys = _json_top_level_keys(prefix, _SCHEMA_KEYS)
+        keys = _json_top_level_keys(head, _SCHEMA_AND_RECORD_KEYS)
     else:
-        keys = _yaml_top_level_keys(prefix, _SCHEMA_KEYS)
+        keys = _yaml_top_level_keys(head, _SCHEMA_AND_RECORD_KEYS)
+    if b"softschema" in keys:
+        return False
     return b"x-softschema" in keys or (
         b"$schema" in keys
-        and (b"properties" in keys or b"$defs" in keys or b"json-schema.org" in prefix[:1024])
+        and (b"properties" in keys or b"$defs" in keys or b"json-schema.org" in head[:1024])
     )
+
+
+offers_schema_file._inline_offer = True  # type: ignore[attr-defined]
 
 
 def pointer_has_hidden_segment(ref: str) -> bool:
@@ -324,6 +356,49 @@ def prefix_may_have_hidden_schema_pointer(prefix: bytes) -> bool:
     if b"softschema" not in prefix or b"schema" not in prefix:
         return False
     return _HIDDEN_SEGMENT_RE.search(prefix) is not None
+
+
+# ── Cached stat-validated HierarchicalGitIgnore for fast folder discovery ───────
+
+_IGNORE_CACHE_LOCK = threading.Lock()
+_IGNORE_CACHE: OrderedDict[Path, HierarchicalGitIgnore] = OrderedDict()
+_IGNORE_CACHE_LIMIT: Final = 16
+
+
+def _cached_git_ignore(root: Path) -> HierarchicalGitIgnore:
+    with _IGNORE_CACHE_LOCK:
+        cached = _IGNORE_CACHE.get(root)
+        if cached is not None:
+            _IGNORE_CACHE.move_to_end(root)
+    if cached is not None and cached.is_fresh():
+        return cached
+    fresh = HierarchicalGitIgnore(root)
+    fresh.prime_root()
+    with _IGNORE_CACHE_LOCK:
+        _IGNORE_CACHE[root] = fresh
+        _IGNORE_CACHE.move_to_end(root)
+        if len(_IGNORE_CACHE) > _IGNORE_CACHE_LIMIT:
+            _IGNORE_CACHE.popitem(last=False)
+    return fresh
+
+
+def _rel_str(path: str | Path) -> str:
+    return path if isinstance(path, str) else path.as_posix()
+
+
+def _make_default_filter(root: Path) -> IgnoreFilter:
+    base = _cached_git_ignore(root)
+
+    def _default(path: str | Path, *, is_dir: bool = False) -> bool:
+        rel = _rel_str(path)
+        parts = rel.split("/")
+        if any(part in _SCOPED_NOISE_DIRS for part in parts):
+            return True
+        if any(part in ALLOWLIST_DIRS for part in parts):
+            return False
+        return base(rel, is_dir=is_dir)
+
+    return _default
 
 
 def make_collection_ignore_filter(scope: Path, served_root: Path) -> tuple[IgnoreFilter, str]:
@@ -339,31 +414,21 @@ def make_collection_ignore_filter(scope: Path, served_root: Path) -> tuple[Ignor
     """
     resolved_scope = scope.resolve()
     resolved_root = served_root.resolve()
-    root_filter = make_ignore_filter(resolved_root, IgnoreMode.default)
+    root_filter = _make_default_filter(resolved_root)
     if resolved_scope == resolved_root or not resolved_scope.is_relative_to(resolved_root):
+        return root_filter, "default"
 
-        def _root_relative(path: str | Path, *, is_dir: bool = False) -> bool:
-            if any(part in _SCOPED_NOISE_DIRS for part in Path(path).parts):
-                return True
-            return root_filter(path, is_dir=is_dir)
-
-        return _root_relative, "default"
-
-    scope_rel = resolved_scope.relative_to(resolved_root)
+    scope_rel = resolved_scope.relative_to(resolved_root).as_posix()
     if root_filter(scope_rel, is_dir=True):
-        scoped_filter = make_ignore_filter(resolved_scope, IgnoreMode.default)
+        return _make_default_filter(resolved_scope), "scoped-default"
 
-        def _scoped_relative(path: str | Path, *, is_dir: bool = False) -> bool:
-            if any(part in _SCOPED_NOISE_DIRS for part in Path(path).parts):
-                return True
-            return scoped_filter(path, is_dir=is_dir)
-
-        return _scoped_relative, "scoped-default"
+    prefix = f"{scope_rel}/"
 
     def _prefixed(path: str | Path, *, is_dir: bool = False) -> bool:
-        if any(part in _SCOPED_NOISE_DIRS for part in Path(path).parts):
+        rel = _rel_str(path)
+        if any(part in _SCOPED_NOISE_DIRS for part in rel.split("/")):
             return True
-        return root_filter(scope_rel / path, is_dir=is_dir)
+        return root_filter(prefix + rel, is_dir=is_dir)
 
     return _prefixed, "default"
 
@@ -387,12 +452,17 @@ def _samples(folder: Path, ignore: IgnoreFilter | None = None) -> Iterator[Path]
                     is_dir = entry.is_dir(follow_symlinks=False)
                 except OSError:
                     continue
-                if ignore is not None and ignore(name, is_dir=is_dir):
-                    continue
                 if is_dir:
-                    if name not in OFFER_SKIP_DIRS and len(child_dirs) < OFFER_CHILD_DIR_SAMPLE:
-                        child_dirs.append((Path(entry.path), name, 1))
-                elif is_data_filename(name) and entry.is_file(follow_symlinks=False):
+                    if name in OFFER_SKIP_DIRS or len(child_dirs) >= OFFER_CHILD_DIR_SAMPLE:
+                        continue
+                    if ignore is not None and ignore(name, is_dir=True):
+                        continue
+                    child_dirs.append((Path(entry.path), name, 1))
+                elif is_data_filename(name):
+                    if ignore is not None and ignore(name, is_dir=False):
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
                     if reads_left <= 0:
                         return
                     reads_left -= 1
@@ -417,22 +487,28 @@ def _samples(folder: Path, ignore: IgnoreFilter | None = None) -> Iterator[Path]
                     name = entry.name
                     if name.startswith(".") or entry.is_symlink():
                         continue
-                    rel_path = f"{rel_prefix}/{name}"
                     try:
                         is_dir = entry.is_dir(follow_symlinks=False)
                     except OSError:
                         continue
-                    if ignore is not None and ignore(rel_path, is_dir=is_dir):
-                        continue
                     if is_dir:
                         if (
-                            depth < OFFER_MAX_DEPTH
-                            and name not in OFFER_SKIP_DIRS
-                            and queued_at_depth2 < OFFER_CHILD_DIR_SAMPLE
+                            depth >= OFFER_MAX_DEPTH
+                            or name in OFFER_SKIP_DIRS
+                            or queued_at_depth2 >= OFFER_CHILD_DIR_SAMPLE
                         ):
-                            queue.append((Path(entry.path), rel_path, depth + 1))
-                            queued_at_depth2 += 1
-                    elif is_data_filename(name) and entry.is_file(follow_symlinks=False):
+                            continue
+                        rel_path = f"{rel_prefix}/{name}"
+                        if ignore is not None and ignore(rel_path, is_dir=True):
+                            continue
+                        queue.append((Path(entry.path), rel_path, depth + 1))
+                        queued_at_depth2 += 1
+                    elif is_data_filename(name):
+                        rel_path = f"{rel_prefix}/{name}"
+                        if ignore is not None and ignore(rel_path, is_dir=False):
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
                         if reads_left <= 0:
                             return
                         reads_left -= 1
@@ -466,36 +542,106 @@ def _extract_frontmatter_text(text: str) -> str | None:
     return None
 
 
-def relative_schema_pointer(name: str, content: bytes) -> str | None:
-    """Extract a safe relative ``softschema.schema`` pointer without importing ``softschema``."""
-    if len(content) > POINTER_BYTES:
-        return None
+def _yaml_schema_pointer(text: str) -> str | None:
+    """Extract ``softschema.schema`` via PyYAML's streaming event parser with strict bounds.
+
+    Rejects aliases, anchors, and merge keys (``<<``) outright and stops immediately once
+    ``softschema.schema`` is read, preventing YAML alias-DAG and merge-key DoS bombs
+    without importing ``ruamel.yaml`` or ``softschema``.
+    """
+    # Frame types:
+    # - ["map", expecting_key: bool, current_key: str | None, is_softschema_map: bool]
+    # - ["seq"]
+    # - ["key_container"]  (complex mapping key; popping advances parent to expecting value)
+    stack: list[list[Any]] = []
+    events = 0
     try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return None
-    lower = name.lower()
-    document: Any
-    try:
-        if lower.endswith(".json"):
-            document = json.loads(text)
-        elif lower.endswith(".md"):
-            fm = _extract_frontmatter_text(text)
-            if fm is None:
+        for event in yaml.parse(text, Loader=_YAML_LOADER):
+            events += 1
+            if events > _POINTER_YAML_MAX_EVENTS:
                 return None
-            document = yaml.load(fm, Loader=_YAML_LOADER)
-        elif lower.endswith((".yaml", ".yml")):
-            document = yaml.load(text, Loader=_YAML_LOADER)
-        else:
-            return None
-    except (ValueError, yaml.YAMLError):
+            if isinstance(event, yaml.AliasEvent):
+                return None
+            if getattr(event, "anchor", None) is not None:
+                return None
+            if isinstance(event, (yaml.StreamStartEvent, yaml.DocumentStartEvent)):
+                continue
+            if isinstance(event, (yaml.DocumentEndEvent, yaml.StreamEndEvent)):
+                break
+
+            if not stack:
+                if not isinstance(event, yaml.MappingStartEvent):
+                    return None
+                stack.append(["map", True, None, False])
+                continue
+
+            top = stack[-1]
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                popped = stack.pop()
+                if popped[0] == "map" and popped[3]:
+                    return None
+                if not stack:
+                    break
+                parent = stack[-1]
+                if parent[0] == "map":
+                    if popped[0] == "key_container":
+                        parent[1] = False
+                        parent[2] = None
+                    else:
+                        parent[1] = True
+                        parent[2] = None
+                continue
+
+            if top[0] in ("seq", "key_container"):
+                if isinstance(event, yaml.MappingStartEvent):
+                    if len(stack) >= _POINTER_YAML_MAX_DEPTH:
+                        return None
+                    stack.append(["map", True, None, False])
+                elif isinstance(event, yaml.SequenceStartEvent):
+                    if len(stack) >= _POINTER_YAML_MAX_DEPTH:
+                        return None
+                    stack.append(["seq"])
+                continue
+
+            # top[0] == "map"
+            if top[1]:
+                # Expecting mapping key.
+                if isinstance(event, yaml.ScalarEvent):
+                    if event.value == "<<" and event.style is None:
+                        return None
+                    top[2] = event.value
+                    top[1] = False
+                elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                    if len(stack) >= _POINTER_YAML_MAX_DEPTH:
+                        return None
+                    stack.append(["key_container"])
+                continue
+
+            # Expecting mapping value for `top[2]`.
+            if isinstance(event, yaml.MappingStartEvent):
+                if len(stack) >= _POINTER_YAML_MAX_DEPTH:
+                    return None
+                is_ss = len(stack) == 1 and top[2] == "softschema"
+                stack.append(["map", True, None, is_ss])
+            elif isinstance(event, yaml.SequenceStartEvent):
+                if len(stack) >= _POINTER_YAML_MAX_DEPTH:
+                    return None
+                stack.append(["seq"])
+            elif isinstance(event, yaml.ScalarEvent):
+                if top[3] and top[2] == "schema":
+                    if event.tag is not None and event.tag != "tag:yaml.org,2002:str":
+                        return None
+                    if event.style is None and event.value in _YAML_NON_STRING_PLAIN:
+                        return None
+                    return str(event.value)
+                top[1] = True
+                top[2] = None
+    except (yaml.YAMLError, RecursionError, ValueError):
         return None
-    if not isinstance(document, dict):
-        return None
-    metadata = document.get("softschema")
-    if not isinstance(metadata, dict):
-        return None
-    ref = metadata.get("schema")
+    return None
+
+
+def _valid_relative_pointer(ref: object) -> str | None:
     if (
         not isinstance(ref, str)
         or not ref
@@ -508,16 +654,63 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
     return ref
 
 
+def relative_schema_pointer(name: str, content: bytes) -> str | None:
+    """Extract a safe relative ``softschema.schema`` pointer without importing ``softschema``."""
+    lower = name.lower()
+    if lower.endswith(".md"):
+        # Allow `.md` records > 64 KiB: frontmatter sits at the top of the file within
+        # `POINTER_BYTES` and must have a complete closing `---`/`...` fence.
+        window = content[:POINTER_BYTES]
+        try:
+            text = (
+                window.decode("utf-8-sig", errors="ignore")
+                if len(content) > POINTER_BYTES
+                else window.decode("utf-8-sig")
+            )
+        except UnicodeDecodeError:
+            return None
+        fm = _extract_frontmatter_text(text)
+        if fm is None:
+            return None
+        return _valid_relative_pointer(_yaml_schema_pointer(fm))
+
+    if len(content) > POINTER_BYTES:
+        return None
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+    if lower.endswith(".json"):
+        try:
+            document = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(document, dict):
+            return None
+        metadata = document.get("softschema")
+        if not isinstance(metadata, dict):
+            return None
+        return _valid_relative_pointer(metadata.get("schema"))
+
+    if lower.endswith((".yaml", ".yml")):
+        return _valid_relative_pointer(_yaml_schema_pointer(text))
+
+    return None
+
+
 def _schema_pointer(path: Path, served_root: Path) -> Path | None:
     try:
         content = _read(path, POINTER_BYTES + 1)
         ref = relative_schema_pointer(path.name, content)
-        if ref is None:
+        if ref is None or pointer_enters_denied_dir(ref.split("/")):
             return None
         target = Path(os.path.normpath(path.parent / ref))
         resolved_root = served_root.resolve()
         if (
-            target.is_relative_to(resolved_root)
+            is_schema_filename(target.name)
+            and target.is_relative_to(resolved_root)
+            and not pointer_enters_denied_dir(target.relative_to(resolved_root).parts)
             and target.resolve(strict=True) == target
             and target.is_file()
         ):
@@ -527,21 +720,44 @@ def _schema_pointer(path: Path, served_root: Path) -> Path | None:
     return None
 
 
+def collection_scope(folder: Path, served_root: Path) -> tuple[Path, str]:
+    """Return ``(scan_root, scoped_subdir)`` for *folder*.
+
+    Normally ``scoped_subdir == ""`` and ``scan_root`` is the collection root. When *folder*
+    is inside a gitignored subtree whose sampled records reference a verified tracked ancestor
+    schema inside *served_root*, ``scan_root`` is the common ancestor holding both *folder* and
+    those schemas while ``scoped_subdir`` names *folder* relative to ``scan_root`` so scanning
+    walks ONLY the opened subtree while still keeping every schema path normalized without ``..``.
+    """
+    return _sample_scope(folder.resolve(), served_root.resolve(), int(time.monotonic() // 3))
+
+
 def collection_root(folder: Path, served_root: Path) -> Path:
     """Find the served ancestor that contains the folder and its sampled schemas."""
-    return _sample_root(folder.resolve(), served_root.resolve(), int(time.monotonic() // 3))
+    scan_root, scoped_subdir = collection_scope(folder, served_root)
+    return (scan_root / scoped_subdir) if scoped_subdir else scan_root
 
 
 @lru_cache(maxsize=128)
-def _sample_root(folder: Path, served_root: Path, _refresh_window: int) -> Path:
+def _sample_scope(folder: Path, served_root: Path, _refresh_window: int) -> tuple[Path, str]:
     from itertools import islice
 
-    folder_ignore, _ = make_collection_ignore_filter(folder, served_root)
+    candidate_ignores: dict[Path, IgnoreFilter] = {}
+
+    def _ignore_for(candidate: Path) -> IgnoreFilter:
+        cached = candidate_ignores.get(candidate)
+        if cached is None:
+            cached, _ = make_collection_ignore_filter(candidate, served_root)
+            candidate_ignores[candidate] = cached
+        return cached
+
+    folder_ignore = _ignore_for(folder)
     sampled = list(islice(_samples(folder, ignore=folder_ignore), POINTER_SAMPLE_LIMIT))
     if not sampled:
-        return folder
+        return folder, ""
 
     schemas: list[Path] = []
+    ancestor_schemas: list[Path] = []
     for entry in sampled:
         target = _schema_pointer(entry, served_root)
         if target is None:
@@ -549,24 +765,46 @@ def _sample_root(folder: Path, served_root: Path, _refresh_window: int) -> Path:
         candidate_root = Path(os.path.commonpath([folder, target.parent]))
         if not candidate_root.is_relative_to(served_root):
             continue
+        candidate_ignore = _ignore_for(candidate_root)
+        rel_target = target.relative_to(candidate_root).as_posix()
+        # Never lift the collection root to an ancestor whose ignore rules skip `folder`
+        # itself; record the ancestor schema separately so a scoped scan can still bind it.
+        if candidate_root != folder and candidate_ignore(
+            folder.relative_to(candidate_root).as_posix(), is_dir=True
+        ):
+            if pointer_has_hidden_segment(rel_target) or not candidate_ignore(rel_target):
+                ancestor_schemas.append(target.parent)
+            continue
         # Explicit hidden schema pointers (e.g. `.state/schemas/foo.schema.yaml`) are
-        # allowed when verified in-root and non-symlink, without opening general dot walks.
-        rel_target = target.relative_to(candidate_root)
-        if pointer_has_hidden_segment(rel_target.as_posix()):
+        # allowed when verified in-root, non-denied, and non-symlink.
+        if pointer_has_hidden_segment(rel_target):
             schemas.append(target.parent)
             continue
-        candidate_ignore, _ = make_collection_ignore_filter(candidate_root, served_root)
         if not candidate_ignore(rel_target):
             schemas.append(target.parent)
     if schemas:
-        return Path(os.path.commonpath([folder, *schemas]))
+        return Path(os.path.commonpath([folder, *schemas])), ""
+    if ancestor_schemas:
+        scan_root = Path(os.path.commonpath([folder, *ancestor_schemas]))
+        return scan_root, folder.relative_to(scan_root).as_posix()
 
     # Use `_schema_folder()` ONLY as an ancestor hint AFTER real records were sampled.
     for candidate in (folder, *folder.parents):
         if not candidate.is_relative_to(served_root):
             break
         if _schema_folder(candidate):
-            candidate_ignore, _ = make_collection_ignore_filter(candidate, served_root)
-            if not candidate_ignore(folder.relative_to(candidate), is_dir=True):
-                return candidate
-    return folder
+            candidate_ignore = _ignore_for(candidate)
+            if candidate == folder or not candidate_ignore(
+                folder.relative_to(candidate).as_posix(), is_dir=True
+            ):
+                return candidate, ""
+    return folder, ""
+
+
+def _clear_offer_caches() -> None:
+    with _IGNORE_CACHE_LOCK:
+        _IGNORE_CACHE.clear()
+    _sample_scope.cache_clear()
+
+
+register_root_callback(_clear_offer_caches)

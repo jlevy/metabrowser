@@ -55,7 +55,6 @@
   border: var(--chip-border) solid var(--border);
   border-radius: var(--radius-pill);
   color: var(--muted);
-  font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
@@ -63,7 +62,6 @@
 
 .softschema-pill[data-state="valid"] {
   border-color: var(--status-success);
-  background: var(--status-success-soft-bg);
   color: var(--status-success-soft-text);
 }
 
@@ -82,7 +80,6 @@
 .softschema-pill[data-state="unbound"],
 .softschema-pill[data-state="info"] {
   border-color: var(--status-info);
-  background: var(--status-info-bg);
   color: var(--status-info-text);
 }
 
@@ -109,7 +106,6 @@
   gap: 4px 10px;
   margin-top: 2px;
   color: var(--muted);
-  font-size: var(--ui-small-font-size);
 }
 
 .softschema-schema-link {
@@ -190,7 +186,6 @@
   margin-inline-start: 6px;
   color: var(--muted);
   font-weight: var(--weight-normal);
-  font-size: var(--ui-small-font-size);
 }
 
 .softschema-muted {

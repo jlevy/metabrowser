@@ -40,7 +40,7 @@ $ metab api '/api/plugin/softschema/collection?path=people&wait=1' -C library --
 
 ```console
 $ jq -c '{root,state,complete,paths_checked,tables}' summary.json
-{"root":"","state":"ready","complete":true,"paths_checked":7,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"_schemas/person.schema.json"}]}
+{"root":"","state":"ready","complete":true,"paths_checked":5,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"_schemas/person.schema.json"}]}
 ? 0
 ```
 
@@ -114,6 +114,7 @@ $ metab api '/api/plugin/softschema/describe?path=_schemas/person.schema.json' -
       "pattern": null,
       "item_type": null,
       "item_format": null,
+      "item_pattern": null,
       "item_enum": null,
       "definition": null,
       "softmeta": {}

@@ -274,7 +274,7 @@ const CELL_PAD_PX = 20;
  *   suspend(): void,
  *   resume(): void,
  *   state(): TableState,
- *   refresh(options?: {generation?: string, live?: boolean}): Promise<void>,
+ *   refresh(options?: {generation?: string, live?: boolean}): Promise<boolean | void>,
  * }} TableHandle
  */
 /**
@@ -290,8 +290,8 @@ const CELL_PAD_PX = 20;
  *   catalogAddress?: {path: string, query?: string, fragment?: string},
  *   openCollectionAddress?: (target: {path: string, query: string, fragment?: string}) => void,
  *   rowAction?: {label: string, render(key: string, position: number | null): HTMLButtonElement | null},
- *   renderJson?: (container: HTMLElement, value: unknown, meta?: {field: TableField, record: RecordAnswer}) => ({dispose?: () => void} | void),
- *   renderMarkdown?: (container: HTMLElement, markdown: string, meta?: {record: RecordAnswer}) => ({dispose?: () => void} | void),
+ *   renderJson?: (container: HTMLElement, value: unknown, meta?: {field: TableField, record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
+ *   renderMarkdown?: (container: HTMLElement, markdown: string, meta?: {record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
  *   live?: "watch" | "external",
  *   onGenerationChange?: (generation: string) => void,
  * }} TableContext
@@ -451,8 +451,10 @@ export function mountTable(container, ctx, host = {}) {
   let watchNotice = null;
   /** The open record's controls by a name that survives a redraw, to put focus back on. @type {Map<string, HTMLElement>} */
   let recordControls = new Map();
-  /** What the open record's JSON values drew, released when the record goes. @type {Array<{dispose?: () => void}>} */
+  /** What the open record's JSON values and Markdown body drew, suspended/released with the record. @type {Array<{dispose?: () => void, suspend?: () => void, resume?: () => void}>} */
   let recordMounts = [];
+  /** Schema metadata updated while a record is open; forces the next live record redraw even if cells match. */
+  let recordSchemaDirty = false;
 
   // ── Markup ───────────────────────────────────────────────────
   const root = el("div", { class: "table-view" });
@@ -502,10 +504,15 @@ export function mountTable(container, ctx, host = {}) {
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
   // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
   // while hidden (styles.css).
+  /** @type {HTMLElement | null} */
+  let catalogLinkEl = null;
   if (ctx.catalogAddress) {
-    toolbar.append(
-      parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
+    catalogLinkEl = parentLink(
+      "table-catalog-link",
+      sdk.navigation.href(ctx.catalogAddress),
+      "Tables",
     );
+    toolbar.append(catalogLinkEl);
   }
   toolbar.append(
     search,
@@ -633,17 +640,26 @@ export function mountTable(container, ctx, host = {}) {
     if (ctx.table === undefined) {
       return true;
     }
-    const qTable = new URLSearchParams(current.query ?? "").get("table");
+    const currentParams = new URLSearchParams(current.query ?? "");
+    const qTable = currentParams.get("table");
     if (qTable === ctx.table) {
       return true;
     }
     // Single-table auto-open mounts on the clean folder address while its catalog
-    // address carries a distinguishing query (such as `catalog=1`).
-    return (
-      qTable === null &&
-      Boolean(ctx.catalogAddress?.query) &&
-      (current.query ?? "") !== ctx.catalogAddress?.query
-    );
+    // address carries distinguishing query params (such as `catalog=1`).
+    if (qTable === null && ctx.catalogAddress?.query) {
+      const catalogParams = new URLSearchParams(ctx.catalogAddress.query);
+      let matchesCatalog = false;
+      for (const [key, val] of catalogParams.entries()) {
+        matchesCatalog = true;
+        if (currentParams.get(key) !== val) {
+          matchesCatalog = false;
+          break;
+        }
+      }
+      return !matchesCatalog;
+    }
+    return false;
   }
 
   function onPopState() {
@@ -1293,14 +1309,16 @@ export function mountTable(container, ctx, host = {}) {
 
   /**
    * Ask the question again, as refresh() does, and draw what changed automatically.
+   *
+   * @returns {Promise<boolean>} True when the live refresh committed without error or pause abort.
    */
   async function liveRefresh() {
     if (disposed || paused || !page) {
-      return;
+      return false;
     }
     if (refreshing || userLoading !== null) {
       refreshAgain = true;
-      return;
+      return false;
     }
     refreshing = true;
     const epoch = liveEpoch;
@@ -1311,13 +1329,16 @@ export function mountTable(container, ctx, host = {}) {
     let recordController = null;
     const nextGen = pendingExternalGeneration;
     let schemaChanged = false;
+    let committed = false;
     try {
       if (nextGen !== null && nextGen !== schemaGeneration) {
         pendingExternalGeneration = null;
         await schemaReady;
         if (!canCommit()) {
-          pendingExternalGeneration = nextGen;
-          return;
+          if (pendingExternalGeneration === null) {
+            pendingExternalGeneration = nextGen;
+          }
+          return false;
         }
         const schemaController = new AbortController();
         liveLoading = schemaController;
@@ -1331,10 +1352,16 @@ export function mountTable(container, ctx, host = {}) {
           }
         }
         if (!canCommit()) {
-          pendingExternalGeneration = nextGen;
-          return;
+          if (pendingExternalGeneration === null) {
+            pendingExternalGeneration = nextGen;
+          }
+          return false;
         }
         schemaChanged = true;
+        recordSchemaDirty = true;
+        if (catalogLinkEl && ctx.catalogAddress) {
+          catalogLinkEl.setAttribute("href", sdk.navigation.href(ctx.catalogAddress));
+        }
         drawChips();
       } else if (nextGen !== null) {
         pendingExternalGeneration = null;
@@ -1348,22 +1375,25 @@ export function mountTable(container, ctx, host = {}) {
           recordTask = showRecord(
             state.record,
             true,
-            schemaChanged,
+            schemaChanged || recordSchemaDirty,
             canCommit,
             recordController.signal,
           ).catch(() => {});
         }
       }
-      await loadRows({ keep: true, live: true, canCommit });
+      await loadRows({ keep: true, live: true, canCommit, rechecked: schemaChanged });
       await recordTask;
+      committed = canCommit() && (nextGen === null || page?.generation === nextGen);
+      return committed;
     } catch (error) {
       await recordTask;
-      if (nextGen !== null && schemaGeneration !== nextGen && pendingExternalGeneration === null) {
+      if (nextGen !== null && page?.generation !== nextGen && pendingExternalGeneration === null) {
         pendingExternalGeneration = nextGen;
       }
       if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
+      return false;
     } finally {
       if (recordController && liveRecordLoading === recordController) {
         liveRecordLoading = null;
@@ -3709,6 +3739,7 @@ export function mountTable(container, ctx, host = {}) {
         syncRecordNav();
         return;
       }
+      recordSchemaDirty = false;
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
     } catch (error) {
       if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
@@ -3750,6 +3781,7 @@ export function mountTable(container, ctx, host = {}) {
   /** Dispose of what the open record's JSON values and Markdown body drew. */
   function releaseRecord() {
     recordActionsEl = null;
+    recordSchemaDirty = false;
     const mounts = recordMounts;
     recordMounts = [];
     for (const mount of mounts) {
@@ -3995,7 +4027,6 @@ export function mountTable(container, ctx, host = {}) {
         recordControls.set(`field:${field.name}`, link);
         value.append(link);
       } else if (view.kind === "list" && view.refItems && view.refItems.length > 0) {
-        let firstRefRecorded = false;
         view.refItems.forEach((entry, idx) => {
           if (idx > 0) {
             value.append(" ");
@@ -4011,10 +4042,7 @@ export function mountTable(container, ctx, host = {}) {
               },
               entry.text,
             );
-            if (!firstRefRecorded) {
-              recordControls.set(`field:${field.name}`, link);
-              firstRefRecorded = true;
-            }
+            recordControls.set(`field:${field.name}:${idx}`, link);
             value.append(link);
           } else if (entry.missing) {
             const chip = el("span", { class: "table-list-chip" }, entry.text);
@@ -4753,6 +4781,9 @@ export function mountTable(container, ctx, host = {}) {
       hideCard();
       sdk.tooltip?.hide(root);
       closeMenu(false);
+      for (const mount of recordMounts) {
+        mount.suspend?.();
+      }
       if (frame) {
         win.cancelAnimationFrame(frame);
         frame = 0;
@@ -4808,6 +4839,9 @@ export function mountTable(container, ctx, host = {}) {
       if (!pageHidden()) {
         onVisibility();
       }
+      for (const mount of recordMounts) {
+        mount.resume?.();
+      }
       // Sync state if the caller reattached this suspended table at a different query
       // (for example, opening a specific record via a cross-table reference).
       const resumedCurrent = sdk.navigation.current();
@@ -4841,7 +4875,7 @@ export function mountTable(container, ctx, host = {}) {
           options.generation === page.generation &&
           options.generation === schemaGeneration
         ) {
-          return;
+          return true;
         }
         if (options.generation !== undefined) {
           pendingExternalGeneration = options.generation;
@@ -4850,30 +4884,68 @@ export function mountTable(container, ctx, host = {}) {
           liveDirty = true;
           heldBack += 1;
           drawPill();
-          return;
+          return false;
         }
         if (pageHidden()) {
           hiddenHeld = true;
-          return;
+          return false;
         }
         if (!page) {
           if (userLoading !== null) {
             refreshAgain = true;
-            return;
+            return false;
           }
           await ready;
-          if (disposed || !page) {
-            return;
+          if (disposed) {
+            return false;
           }
           if (paused) {
             liveDirty = true;
             heldBack += 1;
             drawPill();
-            return;
+            return false;
+          }
+          if (pageHidden()) {
+            hiddenHeld = true;
+            return false;
+          }
+          if (!page) {
+            // Cold-load recovery: initial load failed (e.g. 422 while collection index
+            // was building) leaving `page === null`. Restore the table chrome and reload
+            // schema + rows when a later generation arrives.
+            try {
+              pendingExternalGeneration = null;
+              toolbar.hidden = false;
+              notes.replaceChildren();
+              await loadSchema();
+              if (disposed) {
+                return false;
+              }
+              if (paused) {
+                liveDirty = true;
+                heldBack += 1;
+                drawPill();
+                return false;
+              }
+              if (pageHidden()) {
+                hiddenHeld = true;
+                return false;
+              }
+              drawChips();
+              if (state.record) {
+                void showRecord(state.record);
+              }
+              await loadRows();
+              return Boolean(page);
+            } catch (error) {
+              if (!disposed && !isAbort(error)) {
+                failed(error);
+              }
+              return false;
+            }
           }
         }
-        await liveRefresh();
-        return;
+        return await liveRefresh();
       }
       if (options.generation !== undefined) {
         pendingExternalGeneration = null;

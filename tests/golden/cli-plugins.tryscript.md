@@ -29,27 +29,28 @@ The setup checks that end the report depend on the host, so they are elided here
 
 ```console
 $ metab plugins list
-NAME          SOURCE  STATUS KINDS                  REQUIRES                  VIEWS HOOKS
-------------- ------- ------ ---------------------- ------------------------- ----- -----
-agents        builtin active agent-log,agent-thread structured                    8     6
-binary        builtin active -                      -                             1     1
-code-analysis builtin active -                      -                             1     3
-delimited     builtin active delimited              table                         2     -
-diff          builtin active diff                   structured,pdf,markdown       1     3
-event-log     builtin active event-log              agents                        5     4
-folder        builtin active -                      markdown                      5     -
-fsqlite       builtin active sqlite-store           sqlite,table                  3     3
-github        builtin active -                      markdown,diff                 5    47
-html          builtin active html                   -                             2     -
-image         builtin active -                      -                             1     -
-markdown      builtin active markdown,mermaid       pdf                           4     -
-pdf           builtin active pdf                    -                             1     2
-softschema    builtin active -                      markdown,structured,table     4     2
-sqlite        builtin active sqlite                 table                         3     3
-structured    builtin active structured             table                         3     1
-table         builtin active -                      -                             0     5
-text          builtin active -                      -                             1     -
-unknown-jsonl builtin active -                      agents,table                  3     -
+NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEWS HOOKS
+------------- ------- ------ ---------------------- ----------------------- ----- -----
+agents        builtin active agent-log,agent-thread structured                  8     6
+binary        builtin active -                      -                           1     1
+code-analysis builtin active -                      -                           1     3
+delimited     builtin active delimited              table                       2     -
+diff          builtin active diff                   structured,pdf,markdown     1     3
+event-log     builtin active event-log              agents                      5     4
+folder        builtin active -                      markdown                    5     -
+fsqlite       builtin active sqlite-store           sqlite,table                3     3
+github        builtin active -                      markdown,diff               5    47
+html          builtin active html                   -                           2     -
+image         builtin active -                      -                           1     -
+markdown      builtin active markdown,mermaid       pdf                         4     -
+pdf           builtin active pdf                    -                           1     2
+softschema    builtin active -                      markdown,structured,        4     2
+                                                    table
+sqlite        builtin active sqlite                 table                       3     3
+structured    builtin active structured             table                       3     1
+table         builtin active -                      -                           0     5
+text          builtin active -                      -                           1     -
+unknown-jsonl builtin active -                      agents,table                3     -
 ? 0
 ```
 
