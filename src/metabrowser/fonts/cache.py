@@ -1274,6 +1274,19 @@ def pull_fontset(
             and inst_digest is not None
             and inst_digest == existing.packaged_sha256
         )
+        # A stock selection can outlive the registry scan that chose it. If
+        # there's now an override, keep its offline manifest as well as its YAML.
+        if (
+            packaged_sha256 is not None
+            and not overwrite_installed
+            and inst_digest is not None
+            and inst_digest != packaged_sha256
+            and not is_untouched_builtin
+        ):
+            raise OSError(
+                f"fontset {fontset.id!r} has an installed override. "
+                "Check the installed definition and retry the pull."
+            )
         needs_materialize = materialize_installed and (
             overwrite_installed
             or inst_path is None

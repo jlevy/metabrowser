@@ -876,6 +876,20 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
     assert edited_entry.fontset is not None
     assert edited_entry.fontset.weights.sans_medium == 605
 
+    # A previously selected packaged built-in must not replace the override's
+    # offline manifest if the edit happened before the pull acquired its lock.
+    with pytest.raises(OSError, match="installed override"):
+        pull_fontset(
+            current_fs,
+            cache_root=cache_root,
+            source_yaml_text=current_text,
+            packaged_sha256=current_sha,
+            force=True,
+            fetch_bytes=lambda *_: pytest.fail("a stale stock pull must not fetch"),
+        )
+    assert read_manifest(cache_root, "public") == updated_manifest
+    assert inst.read_text(encoding="utf-8") == user_edited
+
     pull_fontset(
         edited_entry.fontset,
         cache_root=cache_root,
