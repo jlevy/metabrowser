@@ -46,15 +46,25 @@ Start the document with this draft copy.
 > See what dozens or hundreds of agents are changing on local or remote filesystems.
 > Works offline. Fully extensible.
 
-**Open the current folder in your browser** ·
+**This folder** · **CPython** · **Mathlib** ·
 [Install uv](../../../guide-installation.md#install-uv)
 
 ```shell
 uvx metabrowser@latest serve .
 ```
 
-Give this block a stable `#get-started` target, selectable text, and a quiet **Copy**
-action. Put the wide walkthrough directly below it.
+Keep one selectable command at `#get-started` with a quiet **Copy** action.
+Default to **This folder**. For **CPython** or **Mathlib**, replace `.` with the
+[CPython](https://github.com/python/cpython) or
+[Mathlib](https://github.com/leanprover-community/mathlib4) repository URL. Keep these
+examples in the Markdown.
+Selecting one only changes the command and hint.
+Mention that
+[Git clones the repository on first use](../../../reference-plugin-github.md#large-repositories)
+and suggest a filename to try with
+[Quick Search](../../../reference-files.md#quick-search).
+
+Put the wide walkthrough directly below it.
 Link to [installation](../../../guide-installation.md) for everyday use and the Mac
 preview.
 
@@ -73,6 +83,7 @@ Let the examples explain the controls.
 | Heading | Draft caption | Media |
 | --- | --- | --- |
 | Agents | Open an [active session](../../../reference-plugin-agents.md#browsing-agent-history) or watch files change [over SSH](../../../reference-files.md#browsing-a-remote-host). | New clip of **Active sessions** and **Recent**. |
+| GitHub | Press **T** to search thousands of files. Find how CPython approximates π with fractions or how Mathlib proves π is irrational. | New clip opening Python code and a Lean proof from GitHub. |
 | Files | Find the largest folder in **Treemap**, then group files by age to see what changed. | Files clip and [document beside its file tree](../../../../images/screenshot-files.jpg) |
 | Commits | Ask [your agent](../../../guide-working-with-agents.md) to show you what changed in the last commit. | Show the request opening the [split diff](../../../../images/screenshot-commits.jpg) alongside the Pulse clip. |
 | Pulls | Reopen cached PRs offline. [See where diffs open faster than on GitHub.com.](../../../metabrowser-system-design.md#keep-very-large-diffs-readable) | Review clip and [changed files](../../../../images/screenshot-pull-request.jpg) |
@@ -167,6 +178,14 @@ Set **Modified within** to **Live** and follow new files into
 [Recent](../../../reference-files.md#filters-and-the-recent-view) as agents write them.
 Show the host switch so viewers can tell where the work is happening.
 
+Record the GitHub clip at normal speed in the two cached repositories.
+Use Quick Search to open
+[`fractions.py`](https://github.com/python/cpython/blob/4617783c057a3e678fd1d1fd708462c459c2d494/Lib/fractions.py#L388-L395)
+at `limit_denominator`, then
+[`Pi/Irrational.lean`](https://github.com/leanprover-community/mathlib4/blob/36604be04486b321ab9e5691261df4788458d294/Mathlib/Analysis/Real/Pi/Irrational.lean#L283)
+at `irrational_pi`. Label the cached state so the clip shows navigation speed separately
+from the initial download.
+
 Extend [demo publication](../../../dev-workflow.md#publishing-a-demo-from-a-release) to
 publish verified sets for those clips independently of the README. For each new clip,
 publish its set, commit its declaration and link it from Markdown.
@@ -231,6 +250,10 @@ If an older tab requests a retired clip, keep the caption and offer to reload th
 - Check the agent example at the advertised scale with concurrent writers.
   Distinguish active sessions from saved history and show remote updates over a live
   connection.
+- Check that **Copy** always matches the visible command, including after switching back
+  to **This folder**. Keep the local command usable without JavaScript.
+  Try each public [GitHub URL](../../../reference-cli.md#github-urls) with Git and no
+  GitHub sign-in, first with an empty cache and then from the local mirror.
 - Run routine checks offline with small media fixtures and a clean home.
   Require reproducible output, working links, the
   [README quick start](../../../../README.md#quick-start), and rejection of damaged
