@@ -8,7 +8,7 @@
 performance click-walk harness
 ([`click-audit.mjs`](../../../explorations/performance-loop/click-audit.mjs)) across
 Phases 2–5 of
-[Instant Navigation and Smooth Large-Page Scrolling](../specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+[Instant Navigation and Smooth Large-Page Scrolling](../specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 ## Problem and Motivation
 
@@ -142,7 +142,7 @@ demo-recording skill) covering:
 ## References
 
 - [Performance Engineering and Testing Architecture](../../arch-performance.md#systematic-click-walk-transition-auditing)
-- [Instant Navigation and Smooth Large-Page Scrolling](../specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
+- [Instant Navigation and Smooth Large-Page Scrolling](../specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
 - [Shared Demo Toolkit Plan](../specs/active/plan-2026-12-01-shared-demo-toolkit.md)
 - [Performance-Loop Runbook](../../../explorations/performance-loop/README.md)
 

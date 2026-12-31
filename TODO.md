@@ -33,6 +33,14 @@ have yet to ship.
 
 ## Follow-Ups to Delivered Work
 
+- [Instant navigation and smooth large-page scrolling](docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
+  and
+  [Phase 2 surface retention architecture](docs/project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md)
+  have landed across all five performance-loop phases (#1302, Stack #1314, Stack #1321,
+  #1331, Stack #1337, Stack #1346, and Stack #1350; `mb-5j51`, `mb-mbf4`, `mb-wki1`,
+  `mb-mjc0`, `mb-y04k`, `mb-25nv`, and `mb-w4kd` closed).
+  Quiet-desktop paired `wkprobe.mjs` and `click-audit.mjs --backend macos` captures
+  remain tracked in `mb-fs7m`.
 - [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md)
   has landed across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), with follow-up UI
   consistency fixes in #1303, #1308, and #1309. Next-phase inline tally formatting

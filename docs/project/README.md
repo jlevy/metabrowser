@@ -119,17 +119,6 @@ Implementation, review, and measurement work currently tracked.
   automated plugin availability checks (`availability`), shared CLI tool status and
   `metab doctor` infrastructure, and thin native macOS Settings and Check Setup
   surfacing (Overview mini-section deferred post-MVP)
-- [Phase 2 surface retention architecture](specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md):
-  technical design RFC (`mb-nc8f`, under `mb-5j51`) specifying
-  `MetabrowserSurfaceStore`, two-tier connected-hidden and detached LRU retention,
-  `#preview-pane > *` consumer scoping, `suspend()`/`resume()` contracts, PR/Stack
-  sibling sub-tab hosts, `H99a`/`H100`/`H105`, and cache-coherence invariants across all
-  Phase 1 client and server caches
-- [Instant navigation and smooth large-page scrolling](specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
-  five performance-loop phases eliminating duplicate Markdown uploads, Commits tab
-  waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page
-  scroll-jank defects, and `WKWebView` reveal and prewarm delays (Phase 1 shipped in
-  #1302)
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
   active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
   (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
@@ -258,6 +247,24 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Instant navigation and smooth large-page scrolling](specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
+  all five performance-loop phases merged to `main` (`mb-5j51` closed across #1302,
+  Stack #1314, Stack #1321, #1331, Stack #1337, Stack #1346, and Stack #1350),
+  eliminating duplicate Markdown POST uploads, Commits waterfalls, preview DOM
+  teardowns, uncached `/api/counterpart` calls, large-page scroll jank, synchronous
+  main-thread Highlight.js stalls, and native `WKWebView` reveal/prewarm/port-churn
+  delays, alongside consolidated [performance](../arch-performance.md) and
+  [caching](../arch-caching.md) architecture guides and the standalone `vidtk`
+  `click-audit.mjs` harness.
+  Quiet-desktop paired `wkprobe.mjs` and `--backend macos` runs remain tracked
+  separately in `mb-fs7m`.
+
+- [Phase 2 surface retention architecture](specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md):
+  technical design RFC (`mb-nc8f`, `mb-3b9a`, `mb-y2gx` closed under `mb-5j51`) shipped
+  across Stack #1314 (`b976ef698`) and Stack #1321 (`5dd939056`), implementing
+  `MetabrowserSurfaceStore` two-tier connected-hidden and detached LRU retention,
+  reversible `suspend()`/`resume()` hooks, and PR/Stack sibling sub-tab hosts.
 
 - [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/done/plan-2026-12-29-events-model-and-activity-feed.md):
   merged across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), shipping Design System
