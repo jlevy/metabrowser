@@ -144,16 +144,45 @@ function positionalChangedRunRows(changedRun, oldLines, newLines) {
 }
 
 /**
+ * @typedef {{enhanced: boolean, splitLayoutChanged: boolean}} RefinementOutcome
+ */
+
+/**
+ * Whether refined split rows still match the initial positional `(i, i)` pairing.
+ * @param {import("./diff-intraline.js").IntralineRow[]} rows
+ * @param {number} oldCount
+ * @param {number} newCount
+ * @returns {boolean}
+ */
+function isPositionalPairing(rows, oldCount, newCount) {
+  const expectedLength = Math.max(oldCount, newCount);
+  if (rows.length !== expectedLength) {
+    return false;
+  }
+  for (let index = 0; index < expectedLength; index += 1) {
+    const row = rows[index];
+    const expectedOld = index < oldCount ? index : null;
+    const expectedNew = index < newCount ? index : null;
+    if (row.oldIndex !== expectedOld || row.newIndex !== expectedNew) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Cache monotonic split rows and side-specific inner ranges for every changed run.
  * @param {DiffHunkRecord} hunk
  * @param {IntralineBudget} budget
  * @param {AbortSignal | undefined} signal
+ * @returns {RefinementOutcome}
  */
 export function refineHunkChangedRuns(hunk, budget, signal) {
   if (hunk.refinementComplete) {
-    return false;
+    return { enhanced: false, splitLayoutChanged: false };
   }
   let enhanced = false;
+  let splitLayoutChanged = false;
   for (let index = 0; index < hunk.lines.length; ) {
     signal?.throwIfAborted();
     const line = hunk.lines[index];
@@ -232,11 +261,14 @@ export function refineHunkChangedRuns(hunk, budget, signal) {
       }
     }
     enhanced = refinedRun || enhanced;
+    if (!isPositionalPairing(result.rows, oldLines.length, newLines.length)) {
+      splitLayoutChanged = true;
+    }
     hunk.changedRunRows.set(changedRun, rows);
     index = end;
   }
   hunk.refinementComplete = true;
-  return enhanced;
+  return { enhanced, splitLayoutChanged };
 }
 
 /**
@@ -244,14 +276,18 @@ export function refineHunkChangedRuns(hunk, budget, signal) {
  * @param {DiffFileRenderModel} model
  * @param {IntralineBudget} budget
  * @param {AbortSignal | undefined} signal
+ * @returns {RefinementOutcome}
  */
 export function refineFileChangedRuns(model, budget, signal) {
   let enhanced = false;
+  let splitLayoutChanged = false;
   for (const hunk of model.hunks) {
     signal?.throwIfAborted();
-    enhanced = refineHunkChangedRuns(hunk, budget, signal) || enhanced;
+    const outcome = refineHunkChangedRuns(hunk, budget, signal);
+    enhanced = outcome.enhanced || enhanced;
+    splitLayoutChanged = outcome.splitLayoutChanged || splitLayoutChanged;
   }
-  return enhanced;
+  return { enhanced, splitLayoutChanged };
 }
 
 /**
