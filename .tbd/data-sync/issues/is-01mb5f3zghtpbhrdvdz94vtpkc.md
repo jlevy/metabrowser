@@ -5,7 +5,8 @@ title: Metabrowser website and quick start at metabrowser.dev
 kind: epic
 status: in_progress
 priority: 2
-version: 5
+version: 8
+spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 delegate: codex@spud10.local
 labels:
   - linear
@@ -13,10 +14,12 @@ labels:
 dependencies: []
 child_order_hints:
   - is-01mb5f46pcyxczmzdzgmbb6jq7
+  - is-01mb5fkv4m7sy493yf2qvwbv8n
+  - is-01mb5fm9gf756bc5cap9hjfkff
 hold: null
 hold_until: null
 created_at: 2026-12-31T07:13:06.576Z
-updated_at: 2026-12-31T07:13:53.245Z
+updated_at: 2026-12-31T07:22:01.101Z
 started_at: 2026-12-31T07:13:34.425Z
 extensions:
   linear:
