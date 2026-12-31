@@ -33,6 +33,7 @@ from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     run_fdu_report,
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_status import fdu_status
+from metabrowser.builtin_plugins.code_analysis.git_history import run_git_history
 from metabrowser.builtin_plugins.code_analysis.graph_model import (
     DEFAULT_MAX_GRAPH_FILES,
     DEFAULT_MAX_SYMBOLS_PER_FILE,
@@ -329,4 +330,19 @@ async def graph_handler(request: Request) -> JSONResponse:
     return JSONResponse(payload)
 
 
-__all__ = ["graph_handler", "report_handler", "status_handler"]
+async def history_handler(request: Request) -> JSONResponse:
+    """GET ``/api/plugin/code-analysis/history``: bounded Git Code River and file churn."""
+    resolved = _resolve_target_directory(request)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    target_dir, served_rel = resolved
+
+    fresh, err = _parse_bool(request, "fresh", default=False)
+    if err is not None:
+        return _error_response(400, err, code="invalid_parameter", param="fresh")
+
+    payload = await run_git_history(target_dir, served_base_path=served_rel, fresh=fresh)
+    return JSONResponse(payload)
+
+
+__all__ = ["graph_handler", "history_handler", "report_handler", "status_handler"]

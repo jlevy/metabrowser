@@ -152,13 +152,15 @@ class ProjectionCache[T]:
 
 report_cache: ProjectionCache[dict[str, object]] = ProjectionCache()
 graph_cache: ProjectionCache[dict[str, object]] = ProjectionCache()
+history_cache: ProjectionCache[dict[str, object]] = ProjectionCache()
 
 
 def forget_code_analysis_caches() -> None:
-    """Clear all in-memory report/graph projections and the resolved disk cache path."""
+    """Clear all in-memory report/graph/history projections and the resolved disk cache path."""
     global _fdu_cache_dir
     report_cache.clear()
     graph_cache.clear()
+    history_cache.clear()
     _fdu_cache_dir = _FDU_CACHE_SENTINEL
 
 
@@ -171,6 +173,7 @@ __all__ = [
     "ProjectionCache",
     "forget_code_analysis_caches",
     "graph_cache",
+    "history_cache",
     "report_cache",
     "resolve_fdu_cache_dir",
 ]

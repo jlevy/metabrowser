@@ -33,7 +33,7 @@ NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEW
 ------------- ------- ------ ---------------------- ----------------------- ----- -----
 agents        builtin active agent-log,agent-thread structured                  8     6
 binary        builtin active -                      -                           1     1
-code-analysis builtin off    -                      -                           1     3
+code-analysis builtin off    -                      -                           1     4
 delimited     builtin active delimited              table                       2     -
 diff          builtin active diff                   structured,pdf,markdown     1     3
 event-log     builtin active event-log              agents                      5     4
@@ -148,7 +148,8 @@ $ metab plugins list --json
       "data_hooks": [
         "status",
         "report",
-        "graph"
+        "graph",
+        "history"
       ],
       "disabled_data_hooks": []
     },

@@ -787,10 +787,170 @@ def test_routes_return_409_on_non_filesystem_source(
     for url in (
         "/api/plugin/code-analysis/report",
         "/api/plugin/code-analysis/graph",
+        "/api/plugin/code-analysis/history",
     ):
         resp = client.get(url)
         assert resp.status_code == 409
         assert resp.json()["code"] == "unsupported_for_subject"
+
+
+def test_graph_enrichment_layers_depth_profile_audit_and_truncation_invariance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def main(): pass\n")
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(tmp_path)
+
+    full = client.get("/api/plugin/code-analysis/graph").json()
+    limited = client.get("/api/plugin/code-analysis/graph?max_files=1").json()
+
+    by_path = {f["path"]: f for f in full["files"]}
+    assert by_path["src/util.py"]["layer"] == 0
+    assert by_path["src/core.py"]["layer"] == 1
+    assert by_path["src/app.py"]["layer"] == 2
+    assert by_path["src/core.py"]["family"] == "python"
+    assert by_path["src/core.py"]["distribution_key"] == "family:python"
+    assert by_path["src/core.py"]["tangle_index"] == 1
+    assert by_path["src/core.py"]["role"] == "authored-source"
+
+    # Full-population aggregates stay invariant when displayed files are truncated.
+    assert limited["depth_profile"] == full["depth_profile"]
+    assert limited["audit"] == full["audit"]
+    assert limited["annotations"] == full["annotations"]
+    assert any(ann["id"] == "h-code-cycles" for ann in full["annotations"])
+    assert full["depth_profile"]["labels"] == ["L0", "L1", "L2"]
+    assert sum(full["depth_profile"]["total_files"]) == full["totals"]["files"]
+
+
+def test_graph_family_merges_tsx_and_jsx_and_preserves_unmeasured_sloc() -> None:
+    records: list[dict[str, Any]] = [
+        {"record": "header", "schema": "fdu.graph/1", "inventory": {"roots": [], "scope": {}}},
+        {
+            "record": "node",
+            "node": {
+                "key": "f:tsx",
+                "kind": "file",
+                "root": "r0",
+                "path": "web/App.tsx",
+                "attrs": {"size": 200, "allocated": 4096},
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "f:jsx",
+                "kind": "file",
+                "root": "r0",
+                "path": "web/Card.jsx",
+                "attrs": {"size": 150, "allocated": 4096},
+            },
+        },
+        {"record": "summary", "summary": {"complete": True, "coverage": {}}},
+    ]
+    acc = GraphAccumulator()
+    consumer = acc.make_stream_consumer(root_prefixes={"r0": ""})
+    for line in _jsonl_bytes(records):
+        consumer.on_line(line)
+
+    result = acc.finalize(
+        served_base_path="",
+        ignored_mode="exclude",
+        requested_languages=None,
+        metrics_by_path={
+            "web/App.tsx": FileMetricsHint(code_lines=40, physical_lines=52, bytes=200),
+            # Card.jsx intentionally lacks measured code_lines -> stays None and counted unmeasured.
+            "web/Card.jsx": FileMetricsHint(code_lines=None, physical_lines=30, bytes=150),
+        },
+    )
+    files: Any = result["files"]
+    by_path = {f["path"]: f for f in files}
+    assert by_path["web/App.tsx"]["language"] == "tsx"
+    assert by_path["web/App.tsx"]["family"] == "typescript"
+    assert by_path["web/App.tsx"]["distribution_key"] == "family:typescript"
+    assert by_path["web/Card.jsx"]["language"] == "jsx"
+    assert by_path["web/Card.jsx"]["family"] == "javascript"
+    assert by_path["web/Card.jsx"]["code_lines"] is None
+    dp: Any = result["depth_profile"]
+    assert dp["total_code_lines"] == [40]
+    assert dp["unmeasured_files"] == [1]
+
+
+def test_history_route_handles_non_git_and_real_git_repo_with_pr_lineage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain_dir = tmp_path / "plain"
+    plain_dir.mkdir()
+    (plain_dir / "main.py").write_text("x = 1\n")
+    _prepend_fixture_fdu(monkeypatch, "ok")
+
+    plain_client = _build_client(plain_dir)
+    r_plain = plain_client.get("/api/plugin/code-analysis/history")
+    assert r_plain.status_code == 200
+    plain = r_plain.json()
+    assert plain["schema"] == "metabrowser.code_analysis.history/1"
+    assert plain["git_available"] is False
+    assert plain["total_commits"] == 0
+    assert plain["river"]["labels"] == []
+
+    # Build a deterministic local Git repository with conventional commits + PR squash commit.
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+
+    def _git(*args: str, ts: str | None = None) -> None:
+        env = {**git_env}
+        if ts is not None:
+            env["GIT_AUTHOR_DATE"] = ts
+            env["GIT_COMMITTER_DATE"] = ts
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+    _git("init", "-b", "main")
+    (repo / "src" / "engine.py").write_text("def run():\n    return 1\n")
+    (repo / "README.md").write_text("# Demo\n")
+    _git("add", ".")
+    _git("commit", "-m", "feat: initial engine", ts="2026-01-10T10:00:00Z")
+
+    (repo / "src" / "engine.py").write_text("def run():\n    return 2\n\ndef stop():\n    pass\n")
+    (repo / "tests" / "test_engine.py").write_text("def test_run():\n    assert True\n")
+    _git("add", ".")
+    _git("commit", "-m", "fix: expand engine and add tests (#42)", ts="2026-02-15T10:00:00Z")
+
+    forget_code_analysis_caches()
+    git_client = _build_client(repo)
+    r_git = git_client.get("/api/plugin/code-analysis/history")
+    assert r_git.status_code == 200
+    hist = r_git.json()
+    _assert_js_safe_ints(hist)
+    assert hist["git_available"] is True
+    assert hist["total_commits"] == 2
+    assert len(hist["river"]["labels"]) >= 1
+    lang_ids = {s["id"]: s for s in hist["river"]["language_series"]}
+    assert "python" in lang_ids
+    assert lang_ids["python"]["distribution_key"] == "family:python"
+    cat_ids = {s["id"] for s in hist["river"]["category_series"]}
+    assert {"code", "test", "doc"} <= cat_ids
+    kind_ids = {s["id"] for s in hist["river"]["pr_kind_series"]}
+    assert {"feat", "fix"} <= kind_ids
+    assert hist["file_churn"]["src/engine.py"]["commits"] == 2
+    assert len(hist["pr_lineage"]["prs"]) == 1
+    assert hist["pr_lineage"]["prs"][0]["num"] == 42
+    assert "src/engine.py" in hist["pr_lineage"]["paths"]
+
+    # Subfolder scoping narrows paths strictly under src/.
+    r_sub = git_client.get("/api/plugin/code-analysis/history?path=src")
+    assert r_sub.status_code == 200
+    sub_hist = r_sub.json()
+    assert sub_hist["path"] == "src"
+    assert "engine.py" in sub_hist["file_churn"]
+    assert "tests/test_engine.py" not in sub_hist["file_churn"]
 
 
 # ---------------------------------------------------------------------------

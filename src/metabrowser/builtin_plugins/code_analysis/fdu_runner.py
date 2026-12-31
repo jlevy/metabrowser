@@ -569,6 +569,28 @@ def _extract_metrics_hints_and_dirs(
 
             raw_bytes = row.get("bytes")
             raw_alloc = row.get("allocated")
+            raw_time_ns = row.get("time_ns")
+            raw_age_ns = row.get("age_ns")
+            raw_time_s = row.get("time_s")
+            raw_age_s = row.get("age_s")
+            time_s = (
+                float(raw_time_s)
+                if isinstance(raw_time_s, (int, float)) and not isinstance(raw_time_s, bool)
+                else (
+                    _ns_to_seconds(raw_time_ns)
+                    if isinstance(raw_time_ns, int) and not isinstance(raw_time_ns, bool)
+                    else None
+                )
+            )
+            age_s = (
+                float(raw_age_s)
+                if isinstance(raw_age_s, (int, float)) and not isinstance(raw_age_s, bool)
+                else (
+                    _ns_to_seconds(raw_age_ns)
+                    if isinstance(raw_age_ns, int) and not isinstance(raw_age_ns, bool)
+                    else None
+                )
+            )
             metrics_by_path[clean] = FileMetricsHint(
                 code_lines=_int_val(all_metrics, "code_lines"),
                 comment_lines=_int_val(all_metrics, "comment_lines"),
@@ -577,6 +599,8 @@ def _extract_metrics_hints_and_dirs(
                 bytes=raw_bytes if isinstance(raw_bytes, int) else 0,
                 allocated=raw_alloc if isinstance(raw_alloc, int) else 0,
                 file_type=ft if isinstance(ft, str) else None,
+                time_s=time_s,
+                age_s=age_s,
             )
 
     return metrics_by_path, graph_files, retained_dirs
