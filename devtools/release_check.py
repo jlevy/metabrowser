@@ -22,7 +22,7 @@ from typing import Final, Literal, cast
 from devtools.app_contract import ContractError
 from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
 from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_evidence
-from devtools.release_plan import ReleaseError
+from devtools.release_plan import DEFAULT_MAIN_REF, ReleaseError
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S: Final = 30
@@ -129,7 +129,7 @@ def evaluate_readiness(
     root: Path = ROOT,
     product: Product = "python",
     commit: str = "HEAD",
-    main_ref: str = "origin/main",
+    main_ref: str = DEFAULT_MAIN_REF,
     require_rehearsal: bool = False,
     ask: Callable[[str], Json] = _gh_api,
     download: Callable[[int], bytes] = _download,
@@ -312,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--product", choices=("python", "macos"), default="python")
     parser.add_argument("--commit", default="HEAD")
-    parser.add_argument("--main-ref", default="origin/main")
+    parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
     parser.add_argument("--require-rehearsal", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)

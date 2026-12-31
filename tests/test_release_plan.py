@@ -472,3 +472,46 @@ def test_pypi_evidence_records_the_actual_smoke_commands(tmp_path: Path) -> None
     assert args[args.index("--pypi-state") + 1] == "matches"
     assert [args[i + 1] for i, arg in enumerate(args) if arg == "--probe"] == commands
     assert commands and all("--exclude-newer-package metabrowser=2027-" in cmd for cmd in commands)
+
+
+def test_release_gates_ignore_a_tag_named_after_remote_main(tmp_path: Path) -> None:
+    repo, main = _init_release_repo(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/main", main)
+    _git(repo, "checkout", "-qb", "side")
+    _git(repo, "commit", "--allow-empty", "-qm", "not on main")
+    side = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "origin/main", side)
+    _git(repo, "tag", "v0.19.1", side)
+    with pytest.raises(ReleaseError, match="not an ancestor"):
+        validate_tag(commit_sha=side, tag="v0.19.1", root=repo, actual_version="0.19.1")
+    with pytest.raises(ReleaseError, match="not an ancestor"):
+        validate_rehearsal(commit_sha=side, root=repo)
+    assert validate_rehearsal(commit_sha=main, root=repo) == {"commit_sha": main}
+
+    # Exercise the actual native dispatch guard before any candidate code runs.
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/macos-app.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["app"]["steps"]
+    guard = next(step["run"] for step in steps if "CANDIDATE_SHA" in step.get("env", {}))
+
+    def dispatch(candidate: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "-eu", "-c", guard],
+            cwd=repo,
+            env={
+                "PATH": os.environ["PATH"],
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GITHUB_REF": "refs/heads/main",
+                "CANDIDATE_SHA": candidate,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+    _git(repo, "checkout", "-q", "main")
+    assert dispatch(side).returncode != 0
+    assert _git(repo, "rev-parse", "HEAD") == main
+    accepted = dispatch(main)
+    assert accepted.returncode == 0, accepted.stderr

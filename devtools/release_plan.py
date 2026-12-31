@@ -55,6 +55,8 @@ SUMS_NAME: Final = "SHA256SUMS"
 MANIFEST_SCHEMA_VERSION: Final = 2
 EVIDENCE_SCHEMA_VERSION: Final = 2
 PACKAGE_VERSION: Final = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.dev[0-9]+(?:\+[a-z0-9.]+)?)?")
+# A fetched tag named origin/main takes precedence over the remote-tracking branch.
+DEFAULT_MAIN_REF: Final = "refs/remotes/origin/main"
 GIT_TIMEOUT_S: Final = 30
 HTTP_TIMEOUT_S: Final = 30
 PYPI_URL_TEMPLATE: Final = "https://pypi.org/pypi/{package}/{version}/json"
@@ -135,7 +137,7 @@ def _check_main_ancestor(root: Path, commit_sha: str, main_ref: str) -> None:
                 "fetch",
                 "--no-tags",
                 "origin",
-                "main:refs/remotes/origin/main",
+                f"refs/heads/main:{DEFAULT_MAIN_REF}",
             ]
         )
     ancestor = subprocess.run(
@@ -183,7 +185,7 @@ def validate_tag(
     commit_sha: str,
     tag: str,
     root: Path = ROOT,
-    main_ref: str = "origin/main",
+    main_ref: str = DEFAULT_MAIN_REF,
     skip_main_ancestor_check: bool = False,
     actual_version: str | None = None,
 ) -> dict[str, str]:
@@ -213,7 +215,7 @@ def validate_rehearsal(
     *,
     commit_sha: str,
     root: Path = ROOT,
-    main_ref: str = "origin/main",
+    main_ref: str = DEFAULT_MAIN_REF,
     skip_main_ancestor_check: bool = False,
 ) -> dict[str, str]:
     """Validate an explicit immutable commit SHA for credential-free release rehearsal."""
@@ -485,13 +487,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tag.add_argument("--tag", required=True)
     p_tag.add_argument("--commit-sha", required=True)
     p_tag.add_argument("--root", type=Path, default=ROOT)
-    p_tag.add_argument("--main-ref", default="origin/main")
+    p_tag.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
     p_tag.add_argument("--skip-main-ancestor-check", action="store_true")
 
     p_reh = sub.add_parser("validate-rehearsal")
     p_reh.add_argument("--commit-sha", required=True)
     p_reh.add_argument("--root", type=Path, default=ROOT)
-    p_reh.add_argument("--main-ref", default="origin/main")
+    p_reh.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
     p_reh.add_argument("--skip-main-ancestor-check", action="store_true")
 
     p_write = sub.add_parser("write-manifest")

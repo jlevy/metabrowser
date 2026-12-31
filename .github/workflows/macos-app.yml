@@ -123,7 +123,8 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.commit_sha }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$CANDIDATE_SHA" origin/main
+          main_sha="$(git show-ref --verify --hash refs/remotes/origin/main)"
+          git merge-base --is-ancestor "$CANDIDATE_SHA" "$main_sha"
           git checkout --detach "$CANDIDATE_SHA"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 

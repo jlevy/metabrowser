@@ -281,3 +281,21 @@ def test_release_check_flags_leftover_fragments_and_failed_ci(tmp_path: Path) ->
     assert by_name["Changelog queue"] == "FAIL"
     assert by_name["CI (ci.yml)"] == "FAIL"
     assert by_name["Rehearsal (release-rehearsal.yml)"] == "FAIL"
+
+
+def test_readiness_checks_remote_main_even_with_a_matching_tag_name(tmp_path: Path) -> None:
+    repo, main = _init_repo(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/main", main)
+    _git(repo, "commit", "--allow-empty", "-qm", "local only")
+    sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "origin/main", sha)
+    record = _python_record(sha)
+    _, items = evaluate_readiness(
+        root=repo,
+        commit=sha,
+        ask=_actions("python", sha, record),
+        download=lambda _id: _archive(record),
+    )
+    assert [(item.name, item.status) for item in items if item.status != "PASS"] == [
+        ("Main ancestry", "FAIL")
+    ]
