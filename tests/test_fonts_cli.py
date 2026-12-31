@@ -37,6 +37,7 @@ from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     installed_fontset_path,
     manifest_path,
+    remove_fontset,
     write_font_cache_file,
 )
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
@@ -268,6 +269,44 @@ def test_pulling_an_installed_path_keeps_the_editable_file(tmp_path: Path) -> No
     assert os.path.samestat(original, installed.stat())
     assert installed.read_bytes() == raw
     assert not installed_fontset_path(root, "public").exists()
+
+
+@pytest.mark.parametrize("victim", ["custom", "public"])
+def test_bulk_pull_skips_a_definition_removed_during_an_earlier_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, victim: str
+) -> None:
+    import yaml
+
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    for name in BUILTIN_FONTSET_IDS:
+        if name not in {"system", "kpress", victim}:
+            _seed_cached_builtin(root, name)
+    for name in ("kpress", victim):
+        doc = yaml.safe_load(load_builtin_fontset_text("system"))
+        doc.update(id=name, delivery="cached")
+        doc["roles"]["sans"]["faces"] = [{"url": f"https://fonts.gstatic.com/{name}.woff2"}]
+        write_font_cache_file(
+            root, f"fonts/installed/{name}.fontset.yml", yaml.safe_dump(doc).encode()
+        )
+
+    fetched: list[str] = []
+
+    def fetch(url: str, _limit: int, **_kwargs: object) -> bytes:
+        fetched.append(url)
+        if len(fetched) == 1:
+            # --all has already selected both entries, but only the first is locked.
+            assert remove_fontset(victim, cache_root=root).removed_installed
+        return WOFF2_MAGIC + b"first"
+
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", fetch)
+    result = _run_metab(["font", "pull", "--all", "--json"], env=env)
+    assert fetched == ["https://fonts.gstatic.com/kpress.woff2"]
+    assert result.exit_code == 1
+    (failure,) = json.loads(result.stdout)["errors"]
+    assert failure["id"] == victim and "removed" in failure["error"]
+    assert not installed_fontset_path(root, victim).exists()
+    assert not manifest_path(root, victim).exists()
 
 
 def test_font_warmup_selects_only_unedited_builtins(tmp_path: Path) -> None:

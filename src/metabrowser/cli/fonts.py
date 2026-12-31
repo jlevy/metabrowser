@@ -292,6 +292,7 @@ def _pull_one_entry(
         packaged_sha256=packaged_yaml_digest(source_text) if source_text is not None else None,
         materialize_installed=True,
         overwrite_installed=False,
+        require_installed=source_text is None,
         force=force,
         allow_loopback=allow_loopback,
     )
@@ -348,6 +349,7 @@ def pull_fontsets(
                 source_yaml_text=raw_text,
                 materialize_installed=importing,
                 overwrite_installed=importing,
+                require_installed=not importing,
                 force=force,
                 allow_loopback=allow_loopback,
             )

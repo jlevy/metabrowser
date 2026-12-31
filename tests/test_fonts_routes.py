@@ -22,6 +22,7 @@ from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     blob_path,
     installed_fontset_path,
+    remove_fontset,
     write_font_cache_file,
 )
 from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
@@ -209,6 +210,31 @@ def test_offline_pull_refuses_a_cache_miss_after_admission(
     assert response.status_code == 503
     assert response.json()["code"] == "offline"
     assert response.json()["fontset"]["status"] == "not_cached"
+
+
+def test_pull_route_rejects_an_override_removed_after_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_cache(tmp_path, monkeypatch)
+    edited = load_builtin_fontset_text("public").replace("sans_medium: 550", "sans_medium: 605")
+    write_font_cache_file(root, "fonts/installed/public.fontset.yml", edited.encode())
+    get = FontsetRegistry.get
+
+    def remove_after_selection(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        assert entry and entry.edited
+        assert remove_fontset(fontset_id, cache_root=root).removed_installed
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted to fetch a removed override")
+
+    monkeypatch.setattr(FontsetRegistry, "get", remove_after_selection)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    response = TestClient(server.app).post("/api/fonts/fontsets/public/pull", json={})
+    assert response.status_code == 503
+    assert "removed" in response.json()["detail"]
+    assert not installed_fontset_path(root, "public").exists()
 
 
 def test_pull_route_handles_system_invalid_and_unknown_fontsets(

@@ -240,6 +240,7 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             packaged_sha256=pkg_sha,
             materialize_installed=True,
             overwrite_installed=False,
+            require_installed=source_text is None,
             force=force,
             storage=registry.storage,
             is_offline=lambda: offline or _request_is_manual_offline(request),

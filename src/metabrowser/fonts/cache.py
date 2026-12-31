@@ -1332,6 +1332,7 @@ def pull_fontset(
     packaged_sha256: str | None = None,
     materialize_installed: bool = True,
     overwrite_installed: bool = False,
+    require_installed: bool = False,
     force: bool = False,
     allow_loopback: bool = False,
     fetch_bytes: FetchBytesFn | None = None,
@@ -1343,6 +1344,8 @@ def pull_fontset(
     Idempotent: when an existing manifest matches ``fontset.sources_digest()`` and every
     referenced blob is already present on disk (and *force* is False), no network request
     is issued. A normal pull can create an editable definition but never replaces one.
+    Set ``require_installed`` when pulling from an installed definition so a concurrent
+    removal cancels the download instead of reinstalling the stale selection.
     The registry serves upgraded built-ins while the installed file still matches its
     original ``packaged_sha256``. Explicit resets and imports replace that file.
     """
@@ -1395,6 +1398,8 @@ def pull_fontset(
         previous = _manifest_bytes(base, fontset.id, storage=backend)
         existing = parse_manifest_bytes(previous, fontset.id) if previous is not None else None
         installed_copy = _installed_copy(base, fontset.id, storage=backend)
+        if require_installed and installed_copy is None:
+            raise OSError(f"fontset {fontset.id!r} was removed before the pull. Retry.")
         inst_path = installed_copy.path if installed_copy else None
         inst_digest = packaged_yaml_digest(installed_copy.raw) if installed_copy else None
         is_untouched_builtin = (
