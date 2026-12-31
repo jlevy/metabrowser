@@ -716,9 +716,10 @@ def test_commit_cursor_rejects_changed_squash_pairing(
     _import_history(repo, [("main", NOW_S - 90_000, "")])
     squash = _commit(repo, "f", "1", "Work (#12)", when=format_utc_timestamp(NOW_S - 20))
     _commit(repo, "f", "2", "Tip", when=format_utc_timestamp(NOW_S - 10))
+    origin = "refs/remotes/origin"
     for branch in ("main", "master"):
-        _git(repo, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
-    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        _git(repo, "update-ref", f"{origin}/{branch}", "HEAD")
+    _git(repo, "symbolic-ref", f"{origin}/HEAD", f"{origin}/main")
     paths_safe._set_root_dir(repo)
     monkeypatch.setattr(
         updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
@@ -773,7 +774,7 @@ def test_commit_cursor_rejects_changed_squash_pairing(
             patch.setattr(updates_sources, "run_git_at", unavailable)
         cursor = first_page(paired=change == "branch")
     if change == "branch":
-        _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+        _git(repo, "symbolic-ref", f"{origin}/HEAD", f"{origin}/master")
     # A transient failure must not leave a cached page with the wrong pairing.
     first_page(paired=change == "probe")
     stale = client.get("/api/updates", params={**params, "after": cursor})

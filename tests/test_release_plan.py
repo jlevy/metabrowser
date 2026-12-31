@@ -19,6 +19,7 @@ import yaml
 from click.testing import CliRunner
 
 from devtools.release_plan import (
+    DEFAULT_MAIN_REF,
     MANIFEST_NAME,
     Build,
     ReleaseError,
@@ -476,11 +477,11 @@ def test_pypi_evidence_records_the_actual_smoke_commands(tmp_path: Path) -> None
 
 def test_release_gates_ignore_a_tag_named_after_remote_main(tmp_path: Path) -> None:
     repo, main = _init_release_repo(tmp_path)
-    _git(repo, "update-ref", "refs/remotes/origin/main", main)
+    _git(repo, "update-ref", DEFAULT_MAIN_REF, main)
     _git(repo, "checkout", "-qb", "side")
     _git(repo, "commit", "--allow-empty", "-qm", "not on main")
     side = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "tag", "origin/main", side)
+    _git(repo, "tag", DEFAULT_MAIN_REF.removeprefix("refs/remotes/"), side)
     _git(repo, "tag", "v0.19.1", side)
     with pytest.raises(ReleaseError, match="not an ancestor"):
         validate_tag(commit_sha=side, tag="v0.19.1", root=repo, actual_version="0.19.1")

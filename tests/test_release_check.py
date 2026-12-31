@@ -15,7 +15,13 @@ import pytest
 
 from devtools.rehearsal import WORKFLOWS, Product, macos_evidence, matching_evidence
 from devtools.release_check import evaluate_readiness, render_report
-from devtools.release_plan import EVIDENCE_SCHEMA_VERSION, Json, ReleaseError, sha256_file
+from devtools.release_plan import (
+    DEFAULT_MAIN_REF,
+    EVIDENCE_SCHEMA_VERSION,
+    Json,
+    ReleaseError,
+    sha256_file,
+)
 from tests.required_tools import require_git
 
 
@@ -285,10 +291,10 @@ def test_release_check_flags_leftover_fragments_and_failed_ci(tmp_path: Path) ->
 
 def test_readiness_checks_remote_main_even_with_a_matching_tag_name(tmp_path: Path) -> None:
     repo, main = _init_repo(tmp_path)
-    _git(repo, "update-ref", "refs/remotes/origin/main", main)
+    _git(repo, "update-ref", DEFAULT_MAIN_REF, main)
     _git(repo, "commit", "--allow-empty", "-qm", "local only")
     sha = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "tag", "origin/main", sha)
+    _git(repo, "tag", DEFAULT_MAIN_REF.removeprefix("refs/remotes/"), sha)
     record = _python_record(sha)
     _, items = evaluate_readiness(
         root=repo,
