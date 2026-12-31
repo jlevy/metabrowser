@@ -245,7 +245,7 @@ $defs:
         title: Body Px
         type: number
       code_block_scale:
-        default: 0.86
+        default: 0.9
         maximum: 1.2
         minimum: 0.7
         title: Code Block Scale
@@ -257,7 +257,7 @@ $defs:
         title: Doc Body Px
         type: number
       inline_code_scale:
-        default: 0.92
+        default: 0.95
         maximum: 1.2
         minimum: 0.7
         title: Inline Code Scale
@@ -516,4 +516,4 @@ title: Fontset
 type: object
 x-softschema:
   contract: metabrowser.fonts:Fontset/v1
-  schema_sha256: 983781dc155deebe123b1af49251ed5aa9c7af812eac771e00a41ae31599c5e1
+  schema_sha256: 52843324574cd03cc3ce81afd46456f6421e72abb006dcbdc8447fd451d8d204

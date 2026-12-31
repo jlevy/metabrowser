@@ -48,8 +48,8 @@ sizes:
   doc_body_px: 15
   prose_line_height: 1.55
   mono_block_px: 12
-  inline_code_scale: 0.92
-  code_block_scale: 0.86
+  inline_code_scale: 0.945
+  code_block_scale: 0.885
 
 weights:
   sans_light: 360
