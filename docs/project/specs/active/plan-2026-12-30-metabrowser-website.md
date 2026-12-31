@@ -8,7 +8,8 @@
 
 ## Overview
 
-Give someone one link to see Metabrowser at work and try it on their own folder.
+Lead with speed at scale.
+Give visitors one link to see Metabrowser in action and try it on their own folder.
 Make the page feel like a document open in Metabrowser.
 Give the walkthrough the most space and put the command above it.
 
@@ -34,16 +35,16 @@ Pair the [app icon](../../../../images/metabrowser-icon.png) and **Metabrowser**
 left of a thin header.
 Set the wordmark in bold Public Sans with the
 [demo’s small caps and letter spacing](https://github.com/jlevy/vidtk/blob/b9affc3eb0df4ea8b5d66b24ee168b76ad986c79/stage/gui.html#L410-L417).
-Use `font-variant-caps: all-small-caps` so every letter is the same height while the
-text stays `Metabrowser`. Place **Features**, **Plugins**, **Docs**, and **GitHub** on
-the right.
+Keep the text `Metabrowser` and use `font-variant-caps: all-small-caps`. Align the tops
+and baselines of the letters with the **M** and **B** inside the icon.
+Place **Features**, **Plugins**, **Docs**, and **GitHub** on the right.
 
 Start the document with this draft copy.
 
-> **Browse files, data, and Git changes.**
+> **The fastest way to browse millions of files and thousands of PRs.**
 
-> Find what your agent just wrote.
-> Read the report, inspect the data, and review the diff.
+> Works offline. Fully extensible.
+> Built for you and your coding agents.
 
 **Open the current folder in your browser** ·
 [Install uv](../../../guide-installation.md#install-uv)
@@ -59,6 +60,12 @@ preview.
 
 ### Below the walkthrough
 
+Show what makes Metabrowser faster than GitHub.com for cached PR review and more
+customizable than VS Code for browsing project data.
+Time the first visible diff line on the same PR, then open it offline.
+For customization, show a plugin that turns a project’s files into a browsable view with
+the same navigation and CLI access as a built-in view.
+
 Group the first examples under **Features** (`#features`). Give each clip a linkable
 heading and one caption.
 Let the examples explain the controls.
@@ -67,8 +74,9 @@ Let the examples explain the controls.
 | --- | --- | --- |
 | Files | Find the largest folder in **Treemap**, then group files by age to see what changed. | Files clip and [document beside its file tree](../../../../images/screenshot-files.jpg) |
 | Commits | Pick a commit in the graph to see the lines it changed. | Pulse clip and [split diff](../../../../images/screenshot-commits.jpg) |
-| Pulls | Follow a guided review through the diff. Reopen cached pull requests offline. | Review clip and [changed files](../../../../images/screenshot-pull-request.jpg) |
-| Plugins | The Markdown reader is a plugin. [Add a view for your own file format.](../../../plugin-quickstart.md) | A detail of the Files screenshot |
+| Pulls | Reopen cached PRs offline. [See where diffs open faster than on GitHub.com.](../../../metabrowser-system-design.md#keep-very-large-diffs-readable) | Review clip and [changed files](../../../../images/screenshot-pull-request.jpg) |
+| Agents | Ask [your agent](../../../guide-working-with-agents.md) to show you what changed in the last commit. | Show the request opening the diff in Commits. |
+| Plugins | Every built-in view is a plugin. [Build your own in two files](../../../plugin-quickstart.md), without the setup of a [VS Code custom editor](../../../metabrowser-system-design.md#where-metabrowser-fits). | Show a custom view beside the same file in Source. |
 
 End with **Plugins** (`#plugins`) and links to **Get started**, the
 [walkthrough](../../../guide-ui-walkthrough.md), and [docs](../../../README.md).
@@ -204,6 +212,14 @@ If an older tab requests a retired clip, keep the caption and offer to reload th
 
 ## Testing and Rollout
 
+- Check the headline against the release before publishing.
+  Show the [inventory setting](../../../reference-files.md#the-files-tab) used for
+  millions of files and distinguish
+  [cached PRs](../../../reference-plugin-github.md#offline-and-cached-reading) from
+  first fetches. The
+  [GitHub comparison](../../../metabrowser-system-design.md#keep-very-large-diffs-readable)
+  found faster first diff text on three PRs and a slower result on the largest.
+  Back “fastest” with a reproducible comparison and show what the plugin changes.
 - Run routine checks offline with small media fixtures and a clean home.
   Require reproducible output, working links, the
   [README quick start](../../../../README.md#quick-start), and rejection of damaged
