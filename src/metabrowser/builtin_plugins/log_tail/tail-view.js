@@ -182,7 +182,7 @@ export async function mount(mb, container, context, signal) {
       earlierCursor = null;
     }
     if (page.reset || page.omitted || page.lines.length) {
-      output.textContent = rows.length ? rows.join("\n") : "Waiting for a complete record.";
+      output.textContent = rows.length ? rows.join("\n") : "No complete records yet.";
       scroller.scrollTop = scroller.scrollHeight;
     }
   }
@@ -396,7 +396,7 @@ export async function mount(mb, container, context, signal) {
   scroller.addEventListener("scroll", readingPositionChanged);
   doc.addEventListener("selectionchange", readingPositionChanged);
   doc.addEventListener("visibilitychange", updateVisibility);
-  output.textContent = "Waiting for a complete record.";
+  output.textContent = "";
   const stopActive = mb.viewState.subscribeActive(container, (value) => {
     active = value;
     updateVisibility();

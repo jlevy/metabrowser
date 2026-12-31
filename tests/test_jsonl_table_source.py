@@ -131,6 +131,7 @@ def test_jsonl_and_ndjson_expose_log_table_and_raw_views(tmp_path: Path, name: s
         ("log", "v", True),
         ("table", "a", False),
         ("raw", "s", False),
+        ("tail", "l", False),
     ]
     table_view = next(v for v in result["views"] if v["id"] == "table")
     assert table_view["container_class"] == "content-body table-view-host"

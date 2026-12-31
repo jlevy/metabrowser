@@ -383,8 +383,8 @@ class InertRender:
             self.identity,
             self.kind,
             self.ext,
-            "document" if self.link_base is None else "text",
             "images" if self.allow_images else "no-images",
+            "document" if self.link_base is None else "text",
         )
 
     @property

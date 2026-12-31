@@ -83,13 +83,13 @@ async function loadFullJsonl(container, ctx, generationMap, abortMap, renderWith
       );
     }
     renderWithData(fullData);
-  } catch (err) {
+  } catch (_err) {
     if (generation !== generationMap.get(container) || controller?.signal.aborted) {
       return;
     }
     renderMetadataNotice(
       container,
-      `Could not load full log: ${err instanceof Error ? err.message : String(err)}`,
+      "Could not read the full log. Reload or switch to Session or Tail.",
     );
   } finally {
     if (controller && abortMap.get(container) === controller) {
