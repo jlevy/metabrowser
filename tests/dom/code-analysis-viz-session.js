@@ -351,10 +351,43 @@ async function main() {
   });
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).plateId, "karyotype");
 
+  // A failed graph still leaves report loci on the canvas. Every one is keyboard
+  // reachable both with the full file report and with the largest-files fallback.
+  for (const report of [
+    recording.report_exclude,
+    { files: [{ path: "guide.md", served_path: "docs/guide.md" }] },
+  ]) {
+    vizHandle.update({
+      report,
+      graph: null,
+      state: model.withControl(state, { vizMode: "karyotype" }),
+    });
+    assert.equal(details.hidden, false);
+    details.open = true;
+    details.listeners.get("toggle")();
+    const bands = hostMod.inspectCodeAnalysisPlate(stageViewport).layout.bands;
+    assert.ok(bands.length);
+    assert.deepEqual(
+      file.childNodes.map((n) => n.value),
+      bands.map((b) => b.file.path).sort(),
+    );
+    target.focus();
+    key("Enter");
+    assert.deepEqual(vizOpened.at(-1), {
+      p: bands.find((b) => b.file.path === file.value).file.servedPath,
+      opts: { source: true },
+    });
+    vizHandle.suspend();
+    globalThis.document.activeElement = globalThis.document.body;
+    vizHandle.resume();
+    assert.equal(globalThis.document.activeElement, target);
+  }
+
+  const priorOpens = vizOpened.length;
   vizHandle.update({ report: null, graph: null, state });
   assert.equal(details.hidden, true);
   key("Enter");
-  assert.equal(vizOpened.length, 3, "clearing the population retires all jump targets");
+  assert.equal(vizOpened.length, priorOpens, "clearing the population retires all jump targets");
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).layout, null);
   assert.equal(hostMod.inspectCodeAnalysisPlate(stageViewport).backingWidth, 0);
   vizHandle.dispose();

@@ -26,6 +26,7 @@ import {
   formatCount,
   formatPercent,
   graphParams,
+  hasSourceFiles,
   IGNORED_OPTIONS,
   normalizeFolderPath,
   reportParams,
@@ -223,7 +224,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       return;
     }
     if (navOpts?.source) {
-      void mb.navigation.open({ path: servedPath }, { viewId: "source" });
+      void mb.navigation.open({ path: servedPath, query: "plain=1" });
     } else {
       void mb.navigation.open({ path: servedPath });
     }
@@ -940,7 +941,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
 
   function renderVisualization() {
     const losingBrowser =
-      !result?.graph?.files?.length && doc.activeElement?.closest(".ca-source-browser");
+      result &&
+      doc.activeElement?.closest(".ca-source-browser") &&
+      !hasSourceFiles(result.report, result.graph);
     if ((!result || losingBrowser) && vizSlot.contains(doc.activeElement)) {
       refreshBtn.focus();
     }

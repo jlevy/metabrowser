@@ -70,5 +70,9 @@ def test_code_analysis_view_session_invariants() -> None:
     out = run_session("code-analysis-view-session.js")
     assert out["default_ignored"] == "exclude"
     assert out["sections"] == ["code", "documents", "tree", "classification", "files", "ages"]
-    assert out["opened_targets"] == [{"path": "src/core.py"}]
+    assert out["opened_targets"] == [
+        {"path": "src/core.py"},
+        {"path": "guide.md", "query": "plain=1"},
+        {"path": "guide.md", "fragment": "L4-L9"},
+    ]
     assert len(out["error_notices"]) == 1

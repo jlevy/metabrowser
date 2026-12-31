@@ -75,6 +75,14 @@ $ node tests/dom/code-analysis-view-session.js
   "opened_targets": [
     {
       "path": "src/core.py"
+    },
+    {
+      "path": "guide.md",
+      "query": "plain=1"
+    },
+    {
+      "path": "guide.md",
+      "fragment": "L4-L9"
     }
   ],
   "error_notices": [

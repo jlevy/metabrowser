@@ -2,7 +2,7 @@
 // blast-radius & downstream reachability BFS, painting, and hit-testing for the
 // Bow-Tie Core-Periphery Dependency Well plate (emulating vizz `bowtie_loom`).
 
-import { formatCount } from "./code-analysis-model.js";
+import { formatCount, sourceFiles } from "./code-analysis-model.js";
 
 /** Maximum BFS hop depth for live hover impact tracing (mirrors graph_model.py). */
 export const IMPACT_MAX_HOPS = 12;
@@ -133,17 +133,13 @@ export function computeBowtieLayout(graph, state, dims) {
   const innerRx = Math.min(wingRx - 20, nucR + 18);
   const innerRy = Math.min(wingRy - 16, nucR + 14);
 
-  const rawFiles = Array.isArray(graph?.files) ? graph.files : [];
   const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
 
   /** @type {BowtieFile[]} */
   const files = [];
   /** @type {Set<string>} */
   const pathSet = new Set();
-  for (const rf of rawFiles) {
-    if (!rf || typeof rf !== "object" || typeof rf.path !== "string" || !rf.path) {
-      continue;
-    }
+  for (const rf of sourceFiles(graph)) {
     const inDeg = Number(rf.in_degree) || 0;
     const outDeg = Number(rf.out_degree) || 0;
     const sccId = typeof rf.scc_id === "number" ? rf.scc_id : null;

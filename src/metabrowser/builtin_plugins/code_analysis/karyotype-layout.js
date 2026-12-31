@@ -6,7 +6,12 @@
 // servedPath, line: startLine, endLine }` so the Code tab navigates straight to
 // `#Lstart-Lend` in Metabrowser's Source view.
 
-import { formatCount, joinServedPath, normalizeFolderPath } from "./code-analysis-model.js";
+import {
+  formatCount,
+  joinServedPath,
+  normalizeFolderPath,
+  sourceFiles,
+} from "./code-analysis-model.js";
 
 /** Symbol-DNA 5-code legend labels (matching graph_model.py `_BARCODE_KIND_CODE`). */
 export const DNA_LEGEND = Object.freeze([
@@ -220,11 +225,7 @@ export function collectKaryoFiles(report, graph, state) {
   /** @type {Map<string, KaryoFile>} */
   const byPath = new Map();
 
-  const graphFiles = Array.isArray(graph?.files) ? graph.files : [];
-  for (const gf of graphFiles) {
-    if (!gf || typeof gf !== "object" || typeof gf.path !== "string" || !gf.path) {
-      continue;
-    }
+  for (const gf of sourceFiles(graph)) {
     const lang = String(gf.language ?? "unknown");
     const rawSyms = Array.isArray(gf.symbols) ? gf.symbols : [];
     /** @type {KaryoSymbol[]} */
@@ -271,15 +272,7 @@ export function collectKaryoFiles(report, graph, state) {
   }
 
   // Fallback / enrichment from `/report` files so non-graph folders still show SLOC loci.
-  const reportFiles = Array.isArray(report?.files)
-    ? report.files
-    : Array.isArray(report?.views?.largest?.files)
-      ? report.views.largest.files
-      : [];
-  for (const rf of reportFiles) {
-    if (!rf || typeof rf !== "object" || typeof rf.path !== "string" || !rf.path) {
-      continue;
-    }
+  for (const rf of sourceFiles(report)) {
     if (byPath.has(rf.path)) {
       continue;
     }

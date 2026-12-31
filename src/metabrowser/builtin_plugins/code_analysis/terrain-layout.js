@@ -11,6 +11,7 @@ import {
   formatCount,
   joinServedPath,
   normalizeFolderPath,
+  sourceFiles,
 } from "./code-analysis-model.js";
 
 /** KDE elevation grid resolution (matches vizz complexity_terrain). */
@@ -189,16 +190,7 @@ export function collectTerrainFiles(report, graph, state) {
   /** @type {Map<string, TerrainFile>} */
   const byPath = new Map();
 
-  const reportFiles = Array.isArray(report?.files)
-    ? report.files
-    : Array.isArray(report?.views?.largest?.files)
-      ? report.views.largest.files
-      : [];
-
-  for (const raw of reportFiles) {
-    if (!raw || typeof raw !== "object" || typeof raw.path !== "string" || !raw.path) {
-      continue;
-    }
+  for (const raw of sourceFiles(report)) {
     const cls =
       raw.classification && typeof raw.classification === "object" ? raw.classification : null;
     const allM = raw.metrics?.all && typeof raw.metrics.all === "object" ? raw.metrics.all : null;
@@ -234,11 +226,7 @@ export function collectTerrainFiles(report, graph, state) {
     });
   }
 
-  const graphFiles = Array.isArray(graph?.files) ? graph.files : [];
-  for (const gf of graphFiles) {
-    if (!gf || typeof gf !== "object" || typeof gf.path !== "string" || !gf.path) {
-      continue;
-    }
+  for (const gf of sourceFiles(graph)) {
     const existing = byPath.get(gf.path);
     const inDeg = Number(gf.in_degree) || 0;
     const outDeg = Number(gf.out_degree) || 0;

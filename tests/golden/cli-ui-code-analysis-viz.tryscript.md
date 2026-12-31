@@ -69,6 +69,18 @@ $ node tests/dom/code-analysis-viz-session.js
       "opts": {
         "source": true
       }
+    },
+    {
+      "p": "src/core.py",
+      "opts": {
+        "source": true
+      }
+    },
+    {
+      "p": "docs/guide.md",
+      "opts": {
+        "source": true
+      }
     }
   ],
   "plate_host": {

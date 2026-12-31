@@ -183,15 +183,19 @@ async function main() {
 
   const container = new FakeElement("div");
   let plateData = null;
+  let plateActions;
   const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
     doc: globalThis.document,
     vizBridge: {
-      mount: () => ({
-        update(data) {
-          plateData = data;
-        },
-        dispose() {},
-      }),
+      mount: (_host, hooks) => {
+        plateActions = hooks;
+        return {
+          update(data) {
+            plateData = data;
+          },
+          dispose() {},
+        };
+      },
     },
   });
   await flushMicrotasks();
@@ -346,16 +350,24 @@ async function main() {
   assert.equal(plateData.graph.totals.cycles, 1);
   assert.equal(findAll(container, (n) => n.classes.has("notice")).length, 0);
 
-  // An inventory refresh can remove the focused source list when its graph fails.
+  // A graph failure still leaves the report's files in the focused source list.
   const sourceList = new FakeElement("select");
   sourceList.className = "ca-source-browser";
   findAll(container, (n) => n.classes.has("ca-viz-slot"))[0].append(sourceList);
   sourceList.focus();
   forceGraphError = true;
   await handle.refresh({ path: "" });
+  assert.equal(globalThis.document.activeElement, sourceList);
+  plateActions.onOpenPath("guide.md", { source: true });
+  assert.deepEqual(opened.at(-1), { path: "guide.md", query: "plain=1" });
+  plateActions.onOpenPath("guide.md", { line: 4, endLine: 9 });
+  assert.deepEqual(opened.at(-1), { path: "guide.md", fragment: "L4-L9" });
+
+  // Losing the whole report moves focus to a reachable retry.
+  forceReportError = true;
+  await handle.refresh({ path: "" });
   assert.equal(globalThis.document.activeElement, refresh());
 
-  forceReportError = true;
   refresh().focus();
   click(refresh());
   await flushMicrotasks();

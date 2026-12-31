@@ -11,6 +11,7 @@ import {
   paintBowtieBase,
   paintBowtieOverlay,
 } from "./bowtie-layout.js";
+import { hasSourceFiles } from "./code-analysis-model.js";
 import {
   collectKaryoFiles,
   computeKaryotypeLayout,
@@ -223,7 +224,7 @@ function sourceBrowser(doc, onOpenPath) {
     /** @param {import("./code-analysis-view.js").PlateData} next */
     update(next) {
       data = next;
-      details.hidden = !next.graph?.files?.length;
+      details.hidden = !hasSourceFiles(next.report, next.graph);
       if (details.hidden) {
         details.open = false;
         returnFocus = null;

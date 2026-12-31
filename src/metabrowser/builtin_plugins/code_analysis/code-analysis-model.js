@@ -233,6 +233,32 @@ function rec(value) {
 }
 
 /**
+ * The files a visualization can open. Reports without a full file list still
+ * carry the largest files. A closed keyboard browser needs only the first row.
+ *
+ * @param {Record<string, any> | null} projection
+ * @returns {Generator<Record<string, any>>}
+ */
+export function* sourceFiles(projection) {
+  const rows = Array.isArray(projection?.files)
+    ? projection.files
+    : projection?.views?.largest?.files;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (typeof row?.path === "string" && row.path) {
+      yield row;
+    }
+  }
+}
+
+/**
+ * @param {Record<string, any> | null} report
+ * @param {Record<string, any> | null} graph
+ */
+export function hasSourceFiles(report, graph) {
+  return !sourceFiles(graph).next().done || !sourceFiles(report).next().done;
+}
+
+/**
  * @param {string} base
  * @param {string} rel
  * @returns {string}

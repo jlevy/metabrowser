@@ -329,6 +329,30 @@ try {
     `!${browser}.open && document.activeElement === ${browser}.querySelector("summary")`,
   );
 
+  // A file-only Source jump must round-trip even for Markdown, which opens in
+  // Document by default. History and reload have only the URL to select the view.
+  await press("Enter", 13);
+  await chrome.waitFor(`${browser}.open && ${list}.options.length > 0`);
+  await chrome.evaluate(`(() => {
+    const file = ${browser}.querySelector("select");
+    file.value = "README.md";
+    file.dispatchEvent(new Event("change"));
+    ${list}.focus();
+  })()`);
+  assert.equal(await chrome.evaluate(`${list}.selectedOptions[0].textContent`), "README.md");
+  await press("Enter", 13);
+  const markdownSource = `location.pathname.endsWith("/README.md") && location.search === "?plain=1" &&
+    document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"][data-rendered-path="README.md"][data-active-view="source"]') !== null`;
+  await chrome.waitFor(markdownSource);
+  await backToCode();
+  await chrome.waitFor(`document.activeElement === ${list}`);
+  await chrome.evaluate("history.forward()");
+  await chrome.waitFor(markdownSource);
+  await chrome.send("Page.reload", {});
+  await chrome.waitFor(
+    `performance.getEntriesByType("navigation")[0]?.type === "reload" && ${markdownSource}`,
+  );
+
   process.stdout.write(
     `${JSON.stringify({
       eagerLoaded,
