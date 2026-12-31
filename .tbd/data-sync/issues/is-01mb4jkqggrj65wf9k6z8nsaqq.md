@@ -3,9 +3,9 @@ type: is
 id: is-01mb4jkqggrj65wf9k6z8nsaqq
 title: "PR #1342 (merge): add JSONL/NDJSON TableSource, envelope-wrapped record tables, and parser hardening"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 23
+version: 24
 spec_path: docs/project/specs/active/plan-2026-12-30-table-and-softschema-overhaul.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -35,7 +35,12 @@ child_order_hints:
   - is-01mb4r1n57tw62xygxkxjxcq8v
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-30T22:54:53.967Z
-updated_at: 2026-12-31T00:29:53.190Z
+updated_at: 2026-12-31T01:15:06.833Z
 started_at: 2026-12-30T22:55:02.759Z
+closed_at: 2026-12-31T01:15:06.833Z
+close_reason: "Merged in PR #1342 (commit 817048f63ae069c83461f815179b510bb3640df2): JSONL/NDJSON TableSource, envelope-wrapped YAML/JSON record-list tables, and structured parser hardening; all 4 Round-1 reviews (A-D) addressed and 25/25 CI checks passed."
+resolution: null
+duplicate_of: null
 ---
