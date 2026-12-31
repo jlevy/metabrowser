@@ -30,6 +30,7 @@ from metabrowser.fonts.cache import packaged_yaml_digest, parse_manifest_bytes
 from metabrowser.fonts.schema import ResolvedFontFace
 from metabrowser.kpress_adapter import document_options, kpress_asset_url_prefix
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
+from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
 from website.manuals import (
     MANUALS,
@@ -459,7 +460,8 @@ def render(output: Path, media: Path | None) -> None:
             nonlocal hero_html
             tree = rewrite(tree, source, save_image)
             if not home:
-                return tree
+                broken = insert_table_cell_breaks(tree.html)
+                return replace(tree, html=broken) if broken is not tree.html else tree
             slot = "<p>METABROWSER_GALLERY</p>"
             if tree.html.count(slot) != 1:
                 raise ValueError("Expected one <!-- demos --> slot")
