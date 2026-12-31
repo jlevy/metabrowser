@@ -347,19 +347,47 @@ try {
   await waitFor(`document.querySelector(".tree-summary .tree-summary-tracked") !== null`);
   await measure("files");
   await measureRules("files");
-  const tallyRightAlign = await evaluate(`(() => {
-    const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
-    const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
-    if (!summaryBytes || !rowSize) return null;
-    return {
-      summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
-      rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
-    };
-  })()`);
+  const tallyRightAlign = [];
+  for (const [label, height] of [
+    ["non-overflowing", null],
+    ["overflowing", SHORT_PANE_PX],
+  ]) {
+    await evaluate(
+      `document.querySelector(".tree-pane").style.height = ${JSON.stringify(height ? `${height}px` : "")}`,
+    );
+    const sample = await evaluate(`(() => {
+      const scroller = document.getElementById("tree-content");
+      const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
+      const ignoredBytes = document.querySelector(".tree-summary .tree-summary-ignored > .tree-summary-bytes");
+      const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
+      const expectedGutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-width"));
+      if (!scroller || !summaryBytes || !rowSize) return null;
+      return {
+        overflows: scroller.scrollHeight > scroller.clientHeight,
+        gutter: scroller.offsetWidth - scroller.clientWidth,
+        expectedGutter,
+        summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
+        ignoredRight: ignoredBytes ? Math.round(ignoredBytes.getBoundingClientRect().right * 100) / 100 : null,
+        rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
+      };
+    })()`);
+    tallyRightAlign.push({ label, sample });
+  }
+  await evaluate(`document.querySelector(".tree-pane").style.height = ""`);
   check(
-    "files: right-aligned tally totals align flush with tree row sizes below (mb-fgca)",
-    tallyRightAlign !== null &&
-      Math.abs(tallyRightAlign.summaryRight - tallyRightAlign.rowRight) <= 0.5,
+    "files: right-aligned tally totals align flush with tree row sizes across non-overflowing and overflowing states (mb-fgca, mb-o81f)",
+    tallyRightAlign.every(({ label, sample }) => {
+      if (!sample) {
+        return false;
+      }
+      const wantOverflow = label === "overflowing";
+      return (
+        sample.overflows === wantOverflow &&
+        Math.abs(sample.gutter - sample.expectedGutter) <= 0.5 &&
+        Math.abs(sample.summaryRight - sample.rowRight) <= 0.5 &&
+        (sample.ignoredRight === null || Math.abs(sample.ignoredRight - sample.rowRight) <= 0.5)
+      );
+    }),
     JSON.stringify(tallyRightAlign),
   );
   // The line as the inline first paint draws it, before its counts arrive, and as it

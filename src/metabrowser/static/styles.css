@@ -3524,6 +3524,17 @@ html.theme-anim .menu {
   scrollbar-gutter: stable;
   padding: 0 0 8px;
 }
+/* In WebKit, `overflow-y: auto` with `scrollbar-gutter: stable` falls back to OS scroller
+   metrics (17 px classic / 0 px overlay) whenever no scrollbar is instantiated, ignoring
+   `*::-webkit-scrollbar` until the container overflows. Keeping `overflow-y: scroll` in
+   `::-webkit-scrollbar` engines reserves the exact `--scrollbar-width` gutter whether
+   overflowing or not while `*::-webkit-scrollbar-track` stays transparent (0 painted pixels
+   when idle); Firefox keeps `overflow-y: auto; scrollbar-gutter: stable;` above (`mb-o81f`). */
+@supports selector(::-webkit-scrollbar) {
+  .tree-content {
+    overflow-y: scroll;
+  }
+}
 
 .nav-shortcut-hints {
   flex: 0 0 auto;
@@ -4293,6 +4304,11 @@ html[data-prose-font="sans"] .kpress-prose h2,
      transform here; see .preview-frame. */
   container: kpress-doc tab-host / inline-size;
 }
+@supports selector(::-webkit-scrollbar) {
+  .preview-pane {
+    overflow-y: scroll;
+  }
+}
 /* The main page's focus ring, on the frame over the pane rather than on the pane: the
    pane's own outline, inset, paints under a positioned box in it with a ground of its
    own, so a page drawn on the file stage (`.preview-file-stage`), as a pull request's
@@ -4408,7 +4424,8 @@ html[data-prose-font="sans"] .kpress-prose h2,
      the accent bar are one constant shape a reader can track down the tree
      instead of a box that narrows as they go deeper. --tree-depth is
      published by the enclosing .tree-root / .tree-children group. */
-  padding: 2px 12px 2px calc(10px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(10px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
@@ -5514,10 +5531,11 @@ a.tab-btn {
   background: var(--sidebar-bg);
   transition: box-shadow var(--transition-fast);
 }
-/* Match the right edge of rows inside `.tree-content` (which reserves `--scrollbar-width`
-   via `scrollbar-gutter: stable`) so right-aligned totals in the metadata band align flush
-   with file and folder sizes below while the bottom border still spans the full pane width
-   (`mb-fgca`). */
+/* Match the right edge of rows inside `.tree-content` (which holds `--scrollbar-width`
+   in both overflowing and non-overflowing states via `scrollbar-gutter: stable` and
+   `overflow-y: scroll` under `@supports selector(::-webkit-scrollbar)`) so right-aligned
+   totals in the metadata band align flush with file and folder sizes below while the
+   bottom border still spans the full pane width (`mb-fgca`, `mb-o81f`). */
 .nav-metadata-band > .nav-metadata {
   padding-inline-end: calc(var(--pane-header-padding-x) + var(--scrollbar-width));
 }
@@ -11417,6 +11435,11 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   background: var(--bg);
   container-type: inline-size;
   overscroll-behavior: contain;
+}
+@supports selector(::-webkit-scrollbar) {
+  .network-status-body {
+    overflow-y: scroll;
+  }
 }
 .network-status-footer {
   flex: none;

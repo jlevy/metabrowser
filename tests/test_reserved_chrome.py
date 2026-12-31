@@ -40,12 +40,45 @@ def _function(source: str, name: str) -> str:
 
 
 def test_both_panes_keep_their_scrollbar_gutter() -> None:
-    """Scrollbars are classic, so a pane that starts overflowing narrowed by --scrollbar-width."""
+    """Scrollbars are classic, so primary panes hold their custom gutter whether overflowing or not.
+
+    Firefox uses `scrollbar-gutter: stable;` with `overflow-y: auto;`. In WebKit,
+    `overflow-y: auto; scrollbar-gutter: stable;` falls back to OS scroller metrics (17 px
+    classic / 0 px overlay) while idle, so `@supports selector(::-webkit-scrollbar)` pairs
+    every `scrollbar-gutter: stable;` scroller in `styles.css` with `overflow-y: scroll;`
+    after its base rule and (for printed panes) before `@media print` (`mb-o81f`).
+    """
 
     css = _css()
     assert "*::-webkit-scrollbar {" in css, "scrollbars are no longer classic; revisit this"
-    for selector in (".tree-content", ".preview-pane"):
-        assert "scrollbar-gutter: stable;" in _rule(css, selector), selector
+    stable_selectors = re.findall(
+        r"(?m)^(\.[a-z0-9_-]+)\s*\{[^}]*scrollbar-gutter:\s*stable;[^}]*\}",
+        css,
+    )
+    assert {".tree-content", ".preview-pane", ".network-status-body"} <= set(stable_selectors), (
+        stable_selectors
+    )
+    print_idx = css.index("/* ── Print adapter:")
+    for selector in stable_selectors:
+        base_match = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+        assert base_match is not None, selector
+        assert "scrollbar-gutter: stable;" in base_match.group(1), selector
+        webkit_rule = re.search(
+            r"@supports selector\(::-webkit-scrollbar\)\s*\{\s*"
+            + re.escape(selector)
+            + r"\s*\{([^}]*)\}\s*\}",
+            css,
+        )
+        assert webkit_rule is not None, f"missing ::-webkit-scrollbar override for {selector}"
+        assert "overflow-y: scroll;" in webkit_rule.group(1), selector
+        assert webkit_rule.start() > base_match.end(), (
+            f"override for {selector} must follow base rule in cascade"
+        )
+        if selector in {".tree-content", ".preview-pane"}:
+            assert webkit_rule.end() < print_idx, (
+                f"override for {selector} must precede @media print"
+            )
+    assert "padding: 2px var(--pane-header-padding-x) 2px" in _rule(css, ".tree-item")
 
 
 def test_every_tab_fills_one_toolbar_slot_at_one_height() -> None:

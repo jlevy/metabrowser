@@ -387,4 +387,161 @@ import WebKit
             #expect(gutter.rightClear >= 7.0)
         }
     }
+
+    /// In WebKit, `overflow-y: auto; scrollbar-gutter: stable;` falls back to macOS OS scroller
+    /// metrics (17 px classic / 0 px overlay) whenever a scroller does not overflow, ignoring
+    /// `*::-webkit-scrollbar` until overflow starts. Verifies that `.tree-content`, `.preview-pane`,
+    /// and `.network-status-body` hold their exact custom scrollbar gutter (`--scrollbar-width` /
+    /// `--scrollbar-width-main`) across non-overflowing -> overflowing -> non-overflowing
+    /// transitions, and that Files nav tracked/ignored byte totals align flush with folder and file
+    /// row sizes below at narrow, default, and wide widths in flat and grouped layouts (mb-o81f).
+    @Test func filesNavTotalsAlignWithTreeRowsAcrossOverflowAndPrimaryPanesKeepStableGutterInWebKit()
+        async throws
+    {
+        let body = """
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          <div class="tree-pane" id="probe-pane" style="width:300px;height:260px;">
+            <div class="nav-metadata-band" id="nav-metadata-files">
+              <div class="tree-summary tree-summary-split nav-metadata">
+                <span class="tree-summary-line">
+                  <span class="tree-summary-tracked"><strong class="summary-number">12</strong> files</span>
+                  <span class="tree-summary-bytes"><span class="size">1.4 MB</span></span>
+                </span>
+                <span class="tree-summary-ignored">
+                  <span><strong class="summary-number">4</strong> ignored</span>
+                  <span class="tree-summary-bytes"><span class="size">89.2 KB</span></span>
+                </span>
+              </div>
+            </div>
+            <div class="tree-content" id="probe-tree">
+              <div id="tab-files"></div>
+            </div>
+          </div>
+          <div class="preview-pane" id="probe-preview" style="width:260px;height:180px;flex:none;">
+            <div id="probe-preview-inner" style="flex:none;"></div>
+          </div>
+          <div class="network-status-body" id="probe-net" style="width:260px;height:180px;flex:none;">
+            <div id="probe-net-inner" style="flex:none;"></div>
+          </div>
+        </div>
+        """
+        let webView = try await load(body: body, width: 1120, height: 600)
+        let raw = try await webView.evaluateJavaScript("""
+        (() => {
+          const rootStyle = getComputedStyle(document.documentElement);
+          const expectedSlim = parseFloat(rootStyle.getPropertyValue('--scrollbar-width'));
+          const expectedMain = parseFloat(rootStyle.getPropertyValue('--scrollbar-width-main'));
+          const gutterOf = (el) => {
+            const cs = getComputedStyle(el);
+            return Math.round(
+              (el.offsetWidth - el.clientWidth
+                - parseFloat(cs.borderLeftWidth)
+                - parseFloat(cs.borderRightWidth)) * 100
+            ) / 100;
+          };
+          const pane = document.getElementById('probe-pane');
+          const tree = document.getElementById('probe-tree');
+          const tab = document.getElementById('tab-files');
+          const preview = document.getElementById('probe-preview');
+          const previewInner = document.getElementById('probe-preview-inner');
+          const net = document.getElementById('probe-net');
+          const netInner = document.getElementById('probe-net-inner');
+
+          const treeChecks = [];
+          for (const width of [180, 300, 500]) {
+            pane.style.width = `${width}px`;
+            for (const step of [
+              { label: 'flat-idle', grouped: false, count: 2, expectOverflow: false },
+              { label: 'flat-overflow', grouped: false, count: 30, expectOverflow: true },
+              { label: 'flat-return-idle', grouped: false, count: 2, expectOverflow: false },
+              { label: 'grouped-idle', grouped: true, count: 2, expectOverflow: false },
+              { label: 'grouped-overflow', grouped: true, count: 30, expectOverflow: true },
+            ]) {
+              const rows = Array.from({ length: step.count }, (_, i) =>
+                i === 0
+                  ? '<div class="tree-item tree-folder expanded"><span class="tree-toggle"></span><span class="tree-item-name">src</span><span class="tree-item-age-inline">2m</span><span class="size tree-item-size">1.2 MB</span></div>'
+                  : `<div class="tree-item tree-file"><span class="tree-item-icon"></span><span class="tree-item-name">file-${i}.py</span><span class="tree-item-age-inline"><span class="tree-item-age">2m</span><span class="tree-item-activity"></span></span><span class="size tree-item-size">12.3 KB</span></div>`
+              ).join('');
+              tab.innerHTML = step.grouped
+                ? `<section class="tree-section"><div class="tree-section-heading"><span class="tree-section-label">Python</span><span class="heading-tally">12</span></div><div class="tree-root" style="--tree-depth:1">${rows}</div></section>`
+                : `<div class="tree-root" style="--tree-depth:1">${rows}</div>`;
+              tree.offsetHeight;
+              const trackedRight = document.querySelector('.tree-summary-line > :last-child').getBoundingClientRect().right;
+              const ignoredRight = document.querySelector('.tree-summary-ignored > .tree-summary-bytes').getBoundingClientRect().right;
+              const folderRight = tab.querySelector('.tree-folder .tree-item-size').getBoundingClientRect().right;
+              const fileRight = tab.querySelector('.tree-file .tree-item-size').getBoundingClientRect().right;
+              treeChecks.push({
+                label: `${width}px:${step.label}`,
+                overflows: tree.scrollHeight > tree.clientHeight,
+                expectOverflow: step.expectOverflow,
+                gutter: gutterOf(tree),
+                trackedVsFolder: Math.abs(trackedRight - folderRight),
+                trackedVsFile: Math.abs(trackedRight - fileRight),
+                ignoredVsFile: Math.abs(ignoredRight - fileRight),
+              });
+            }
+          }
+
+          const paneChecks = [];
+          for (const [name, el, inner, expected] of [
+            ['preview', preview, previewInner, expectedMain],
+            ['network-status', net, netInner, expectedSlim],
+          ]) {
+            for (const [state, height, expectOverflow] of [
+              ['idle', 40, false],
+              ['overflow', 500, true],
+              ['return-idle', 40, false],
+            ]) {
+              inner.style.height = `${height}px`;
+              el.offsetHeight;
+              paneChecks.push({
+                label: `${name}:${state}`,
+                overflows: el.scrollHeight > el.clientHeight,
+                expectOverflow,
+                gutter: gutterOf(el),
+                expected,
+              });
+            }
+          }
+
+          return JSON.stringify({ expectedSlim, expectedMain, treeChecks, paneChecks });
+        })()
+        """) as? String
+        struct Report: Decodable {
+            struct TreeCheck: Decodable {
+                let label: String
+                let overflows: Bool
+                let expectOverflow: Bool
+                let gutter: Double
+                let trackedVsFolder: Double
+                let trackedVsFile: Double
+                let ignoredVsFile: Double
+            }
+            struct PaneCheck: Decodable {
+                let label: String
+                let overflows: Bool
+                let expectOverflow: Bool
+                let gutter: Double
+                let expected: Double
+            }
+            let expectedSlim: Double
+            let expectedMain: Double
+            let treeChecks: [TreeCheck]
+            let paneChecks: [PaneCheck]
+        }
+        let report = try JSONDecoder().decode(Report.self, from: #require(raw?.data(using: .utf8)))
+        #expect(report.expectedSlim > 0 && report.expectedSlim <= 8.0)
+        #expect(report.expectedMain > report.expectedSlim && report.expectedMain <= 11.0)
+        for check in report.treeChecks {
+            #expect(check.overflows == check.expectOverflow, "\(check.label)")
+            #expect(abs(check.gutter - report.expectedSlim) <= 0.5, "\(check.label) gutter=\(check.gutter)")
+            #expect(check.trackedVsFolder <= 0.5, "\(check.label) trackedVsFolder=\(check.trackedVsFolder)")
+            #expect(check.trackedVsFile <= 0.5, "\(check.label) trackedVsFile=\(check.trackedVsFile)")
+            #expect(check.ignoredVsFile <= 0.5, "\(check.label) ignoredVsFile=\(check.ignoredVsFile)")
+        }
+        for check in report.paneChecks {
+            #expect(check.overflows == check.expectOverflow, "\(check.label)")
+            #expect(abs(check.gutter - check.expected) <= 0.5, "\(check.label) gutter=\(check.gutter)")
+        }
+    }
 }
