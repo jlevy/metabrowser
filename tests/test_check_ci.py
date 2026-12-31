@@ -761,8 +761,10 @@ def test_the_nightly_deep_matrix_requires_all_interpreters_and_outer_tiers(tmp_p
         verify(_repository(tmp_path / "macos", nightly=missing_macos))
     )
 
-    missing_live = NIGHTLY_TEXT.replace("run: make test-live-github", "run: true")
-    assert "nightly.yml job live-github runs no `make test-live-github`" in "\n".join(
+    missing_live = NIGHTLY_TEXT.replace(
+        "run: make test-live-github-installation", "run: make test-live-github"
+    )
+    assert "nightly.yml job live-github runs no `make test-live-github-installation`" in "\n".join(
         verify(_repository(tmp_path / "live", nightly=missing_live))
     )
 

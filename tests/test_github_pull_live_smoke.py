@@ -1,9 +1,8 @@
 """Opt-in live smoke test: read real public pull requests with gh and Git.
 
-Not part of ``make test`` or ``make verify``: it needs the network, an admitted Git, and
-a ``gh`` signed in to github.com. Run it with::
-
-    METABROWSER_LIVE_GITHUB=1 uv --config-file uv.toml run --frozen pytest -rs tests/test_github_pull_live_smoke.py
+Run ``make test-live-github`` with a signed-in user for the release check. Nightly
+uses ``make test-live-github-installation`` to verify public reads and the refusal to
+publish private reader state when GitHub cannot identify a user.
 
 Everything is read-only: ``gh api`` reads of public pull requests, an anonymous clone of
 a small public repository, and ``refs/pull/<n>/head`` fetches. Nothing is written to
@@ -27,6 +26,13 @@ import pytest
 
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS  # pyright: ignore[reportPrivateUsage]
 from tests.admitted_git import require_admitted_git
+from tests.github_live_support import (
+    Identity,
+    check_identity,
+    gh_json,
+    require_account_refusal,
+    summary,
+)
 
 LIVE_ENV = "METABROWSER_LIVE_GITHUB"
 
@@ -65,8 +71,11 @@ def _env(home: Path, path: str | None = None) -> dict[str, str]:
 
 
 def _run(home: Path, *args: str, path: str | None = None) -> subprocess.CompletedProcess[str]:
+    # A refresh may print both the initial 202 and its final answer. JSON mode
+    # emits only the terminal document, including on an unsuccessful refresh.
+    command = [_metab(), "--json"] if args[0] == "api" else [_metab()]
     return subprocess.run(
-        [_metab(), *args],
+        [*command, *args],
         check=False,
         capture_output=True,
         text=True,
@@ -76,37 +85,24 @@ def _run(home: Path, *args: str, path: str | None = None) -> subprocess.Complete
     )
 
 
-def _envelope(result: subprocess.CompletedProcess[str]) -> dict[str, Any]:
-    assert result.returncode == 0, (result.stdout, result.stderr)
-    return json.loads(result.stdout[result.stdout.index("{") :])
+def _envelope(result: subprocess.CompletedProcess[str], *, code: int = 0) -> dict[str, Any]:
+    try:
+        envelope = json.loads(result.stdout)
+    except ValueError:
+        pytest.fail(
+            f"Expected a terminal JSON document, metab exit {result.returncode}", pytrace=False
+        )
+    if not isinstance(envelope, dict):
+        pytest.fail("Expected a JSON object from metab api", pytrace=False)
+    if result.returncode != code:
+        pytest.fail(f"metab exit {result.returncode}, {summary(envelope)}", pytrace=False)
+    return envelope
 
 
-def _gh_json(*args: str) -> Any:
-    return json.loads(
-        subprocess.run(
-            ["gh", "api", "--hostname", "github.com", *args],
-            check=True,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=60,
-        ).stdout
-    )
-
-
-def _require_signed_in_gh() -> None:
-    if shutil.which("gh") is None:
-        pytest.fail(f"{LIVE_ENV}=1 selected the live tier, which needs gh; it is not installed")
-    status = subprocess.run(
-        ["gh", "auth", "status", "--active", "--hostname", "github.com", "--json", "hosts"],
-        check=False,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        timeout=60,
-    )
-    if '"login"' not in status.stdout:
-        pytest.fail(f"{LIVE_ENV}=1 selected the live tier, but gh is not signed in to github.com")
+@pytest.fixture
+def identity() -> Identity:
+    require_admitted_git()
+    return check_identity()
 
 
 def _changed_paths(document: dict[str, Any]) -> set[str]:
@@ -118,7 +114,7 @@ def _changed_paths(document: dict[str, Any]) -> set[str]:
 def _github_files(number: int) -> set[str]:
     return {
         entry["filename"]
-        for entry in _gh_json(f"repos/{REPOSITORY}/pulls/{number}/files?per_page=100")
+        for entry in gh_json(f"repos/{REPOSITORY}/pulls/{number}/files?per_page=100")
     }
 
 
@@ -128,13 +124,13 @@ def _no_gh_path(tmp_path: Path) -> str:
     directory = tmp_path / "no-gh"
     directory.mkdir(exist_ok=True)
     gh = directory / "gh"
-    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.write_text('#!/bin/sh\nprintf "called\\n" >> "$0.called"\nexit 1\n', encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
     return f"{directory}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
-def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, Any]:
-    envelope = _envelope(
+def _open_pull(home: Path, number: int) -> dict[str, Any]:
+    return _envelope(
         _run(
             home,
             "api",
@@ -143,9 +139,40 @@ def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, 
             f"{REPO_URL}/pull/{number}",
         )
     )
+
+
+def _check_installation_pull(tmp_path: Path, number: int, *, merged: bool) -> None:
+    # Public provider reads still work even though there is no authenticated reader.
+    pull = gh_json(f"repos/{REPOSITORY}/pulls/{number}")
+    assert pull["number"] == number and pull["merged"] is merged
+    if merged:
+        assert pull["head"]["repo"]["full_name"].casefold() != REPOSITORY
+    assert len(_github_files(number)) == min(100, pull["changed_files"])
+    home = tmp_path / "home"
+    envelope = _open_pull(home, number)
+    require_account_refusal(envelope)
+    assert envelope["record"] is None and envelope["core_preview"] is None
+    assert envelope["comparison_route"] is None
+    cached = _envelope(
+        _run(
+            home,
+            "api",
+            f"/api/plugin/github/pull?number={number}",
+            "-C",
+            REPO_URL,
+            path=_no_gh_path(tmp_path),
+        )
+    )
+    assert cached["state"] == "absent" and cached["record"] is None
+    assert not (tmp_path / "no-gh" / "gh.called").exists(), "a cached pull GET consulted gh"
+
+
+def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, Any]:
+    envelope = _open_pull(home, number)
     record = envelope["record"]
+    if envelope["state"] != "current" or record is None:
+        pytest.fail(f"Expected a current pull record, got {summary(envelope)}", pytrace=False)
     pull = record["pull"]
-    assert envelope["state"] == "current"
     assert envelope["pin"] == pull["head"]["sha"]
     assert record["reader"].startswith("gh:")
     assert pull["merged"] is merged
@@ -161,9 +188,10 @@ def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, 
     return envelope
 
 
-def test_live_merged_pull_request_from_a_fork(tmp_path: Path) -> None:
-    require_admitted_git()
-    _require_signed_in_gh()
+def test_live_merged_pull_request_from_a_fork(tmp_path: Path, identity: Identity) -> None:
+    if identity == "installation":
+        _check_installation_pull(tmp_path, MERGED_FROM_FORK, merged=True)
+        return
     home = tmp_path / "home"
     first = _check_files_changed(home, MERGED_FROM_FORK, merged=True)
     assert first["record"]["pull"]["head"]["repository"] != REPOSITORY
@@ -182,12 +210,13 @@ def test_live_merged_pull_request_from_a_fork(tmp_path: Path) -> None:
     assert again["record"] == first["record"]
 
 
-def test_live_open_pull_request(tmp_path: Path) -> None:
-    require_admitted_git()
-    _require_signed_in_gh()
-    listed = _gh_json(f"repos/{REPOSITORY}/pulls?state=open&per_page=1")
+def test_live_open_pull_request(tmp_path: Path, identity: Identity) -> None:
+    listed = gh_json(f"repos/{REPOSITORY}/pulls?state=open&per_page=1")
     if not listed:
         pytest.skip(f"{REPOSITORY} has no open pull request today")
+    if identity == "installation":
+        _check_installation_pull(tmp_path, listed[0]["number"], merged=False)
+        return
     _check_files_changed(tmp_path / "home", listed[0]["number"], merged=False)
 
 
@@ -202,35 +231,29 @@ def _github_pull_counts() -> dict[str, int]:
         closed:pullRequests(first:1,states:[CLOSED,MERGED]) { totalCount }
       }
     }"""
-    response = _gh_json(
+    response = gh_json(
         "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"
     )
-    assert not response.get("errors"), response
+    if response.get("errors"):
+        pytest.fail("GitHub GraphQL returned errors for public pull request counts", pytrace=False)
     repository = response["data"]["repository"]
     counts = {state: repository[state]["totalCount"] for state in ("all", "open", "closed")}
     assert all(type(count) is int and count >= 0 for count in counts.values()), counts
     return counts
 
 
-def test_live_list_of_pull_requests(tmp_path: Path) -> None:
+def test_live_list_of_pull_requests(tmp_path: Path, identity: Identity) -> None:
     """Bounded cache windows, exact totals, Open default, and offline catalog reads."""
 
-    require_admitted_git()
-    _require_signed_in_gh()
     home = tmp_path / "home"
     route = "/api/plugin/github/pulls"
     window_route = f"{route}?state=all&sort=created&limit=100"
     # Resolve the explicit repository URL before observing HTTP-route behavior. Cold
     # acquisition performs its separate provider repository-size admission check.
     acquired = _run(home, "fetch", REPO_URL)
-    assert acquired.returncode == 0, (acquired.stdout, acquired.stderr)
+    assert acquired.returncode == 0, "metab fetch could not acquire the public repository"
     offline = _no_gh_path(tmp_path)
     called = tmp_path / "no-gh" / "gh.called"
-    # Observe calls as well as refusing them: silently falling back after consulting gh
-    # must not make a cache-only read look correct.
-    (tmp_path / "no-gh" / "gh").write_text(
-        '#!/bin/sh\nprintf "called\\n" >> "$0.called"\nexit 1\n', encoding="utf-8"
-    )
     absent = _envelope(_run(home, "api", route, "-C", REPO_URL, path=offline))
     assert (absent["state"], absent["reason"], absent["list"]) == ("absent", "not_cached", "open")
     assert absent["rows"] == [] and absent["catalog_fetched"] == 0
@@ -240,8 +263,32 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     before = _github_pull_counts()
     body = tmp_path / "refresh.json"
     body.write_text('{"state": "all", "target": 500}\n', encoding="utf-8")
-    refreshed = _run(home, "api", f"{route}-refresh", "-C", REPO_URL, "--data", str(body))
-    assert refreshed.returncode == 0, (refreshed.stdout, refreshed.stderr)
+    refreshed = _envelope(
+        _run(home, "api", f"{route}-refresh", "-C", REPO_URL, "--data", str(body)),
+        code=1 if identity == "installation" else 0,
+    )
+    if identity == "installation":
+        require_account_refusal(refreshed)
+        assert refreshed["reader"] is None and refreshed["catalog_fetched"] == 0
+        assert refreshed["rows"] == [] and refreshed["generation"] is None
+        cached = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
+        assert cached["state"] == "absent" and cached["rows"] == []
+        assert cached["reader"] is None and cached["generation"] is None
+        assert not called.exists(), "a catalog GET consulted gh after the account refusal"
+
+        github = gh_json(
+            f"repos/{REPOSITORY}/pulls?state=all&sort=created&direction=desc&per_page=100"
+        )
+        after = _github_pull_counts()
+        assert after["all"] == after["open"] + after["closed"]
+        numbers = [row["number"] for row in github]
+        assert numbers == sorted(set(numbers), reverse=True)
+        assert (
+            min(100, before["all"], after["all"])
+            <= len(numbers)
+            <= min(100, max(before["all"], after["all"]))
+        )
+        return
 
     listed = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
     opened = _envelope(_run(home, "api", route, "-C", REPO_URL, path=offline))
@@ -284,9 +331,7 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
             <= max(before[state], after[state])
         ), (state, before, envelope["total"], after)
 
-    github = _gh_json(
-        f"repos/{REPOSITORY}/pulls?state=all&sort=created&direction=desc&per_page=100"
-    )
+    github = gh_json(f"repos/{REPOSITORY}/pulls?state=all&sort=created&direction=desc&per_page=100")
     actual = [row["number"] for row in listed["rows"]]
     expected = [item["number"] for item in github]
     assert actual == sorted(set(actual), reverse=True)

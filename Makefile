@@ -307,6 +307,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cli_github_url_golden.py \
 	tests/test_acquire_stall_and_hangup.py \
 	tests/test_acquire_phases.py \
+	tests/test_github_live_identity.py \
 	tests/test_github_pulls.py \
 	tests/test_github_pulls_mirror.py \
 	tests/test_github_pulls_jobs.py \
@@ -385,10 +386,9 @@ test-admitted-git:
 	$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) -- \
 		$(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
-# The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
-# covers and when to run it.
-.PHONY: test-macos test-live-github
-test-macos test-live-github: | $(ENV_STAMP)
+# Additional checks for Nightly and releases. See "Test Tiers" in docs/dev-e2e-testing.md.
+.PHONY: test-macos test-live-github test-live-github-installation
+test-macos test-live-github test-live-github-installation: | $(ENV_STAMP)
 
 # Tests that need macOS: its extended ACLs, or a case-insensitive file system. They are
 # part of `make test` on a Mac and skip on Linux. Here a skip is a failure, so this
@@ -396,10 +396,13 @@ test-macos test-live-github: | $(ENV_STAMP)
 test-macos:
 	METABROWSER_REQUIRE_MACOS_TIER=1 $(UV_RUN) pytest -rs -m macos_tier
 
-# Read-only smoke tests against public repositories on github.com. They need the
-# network, an admitted Git, and a gh signed in to github.com.
+# Both read-only checks need the network and an admitted Git. Pin the expected
+# identity so a failed account check can never select the installation tests.
 test-live-github:
-	METABROWSER_LIVE_GITHUB=1 $(UV_RUN) pytest -rs -m live_github
+	METABROWSER_LIVE_GITHUB=1 METABROWSER_LIVE_GITHUB_IDENTITY=user $(UV_RUN) pytest -rPs -m live_github
+
+test-live-github-installation:
+	METABROWSER_LIVE_GITHUB=1 METABROWSER_LIVE_GITHUB_IDENTITY=installation $(UV_RUN) pytest -rPs -m live_github
 
 # Regenerate every recorded fixture and golden after an intended surface change.
 # The order is the dependency order: the recorders write the response fixtures the

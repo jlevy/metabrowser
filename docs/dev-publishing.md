@@ -117,13 +117,14 @@ On a retry, rerun the failed jobs to reuse the verified build.
 
 Routine pull-request CI intentionally runs fast (~2–3 minutes on Python 3.13) by moving
 deep compatibility matrices to Nightly and `_release-gate.yml`. Before tagging any
-release, verify all four buckets below:
+release, complete each check below.
 
 | Check | Where it runs | How to verify |
 | --- | --- | --- |
 | **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"` |
 | **Cache-free Tier 4 full matrix & build-once artifacts** (4-Python `unit`/`goldens`/`serial`/`chrome`, all 3 `admitted-git` releases, `macos-26` `test-macos`, wheel/sdist SHA-256 manifest, isolated wheel smoke test) | GitHub Actions (`_release-gate.yml`) | Rehearse via `release-rehearsal.yml` before tagging; re-executed automatically on `v*` tag in `publish.yml` |
-| **Live GitHub read-only smoke tests** (`make test-live-github`) | Nightly (`nightly.yml`) or local | Confirm latest `nightly.yml` `live-github` job is green, or run `make test-live-github` locally |
+| **Live GitHub with the Actions installation token** | Nightly (`nightly.yml`) | Confirm the `live-github` job passed public reads and refused to publish reader data without a verified user. |
+| **Required live GitHub check with a signed-in user** | Local candidate checkout | Run `make test-live-github` with `gh` signed in as a user. Record the commit and result of the [pull record, comparison and catalog checks](dev-e2e-testing.md#test-tiers). |
 | **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3 and 9 through 12 of the [Release Checklist](#release-checklist) |
 
 ## First-Time PyPI Setup
@@ -190,6 +191,13 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    [rehearse the CLI release](#testing-and-rehearsing-the-release-process-safely) and
    run the Python readiness check with `--require-rehearsal` at `RELEASE_COMMIT`. Review
    the Nightly results before approval.
+
+   Run the required signed-in check on `RELEASE_COMMIT` with `gh` authenticated as a
+   user. Record its result and the Nightly `live-github` result for the release.
+
+   ```shell
+   make test-live-github
+   ```
 
 6. After approval of the exact commit and notes, verify the tag is absent (or already
    resolves to `RELEASE_COMMIT`) and create tag `vX.Y.Z` at `RELEASE_COMMIT` via
