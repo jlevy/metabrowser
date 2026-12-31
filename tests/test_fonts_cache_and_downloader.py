@@ -29,6 +29,7 @@ from metabrowser.fonts import (
     compile_fontset_css,
     load_builtin_fontset,
     load_builtin_fontset_text,
+    packaged_yaml_digest,
     parse_fontset_text,
     parse_google_fonts_css,
     pull_fontset,
@@ -777,6 +778,48 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
         overwrite_installed=False,
     )
     assert "sans_medium: 605" in inst.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_builtin_upgrade_preserves_edits_during_download(tmp_path: Path, replace: bool) -> None:
+    root = tmp_path / "cache"
+    stock = load_builtin_fontset_text("public")
+    old = stock.replace("mono_regular: 400", "mono_regular: 450")
+    edited = old.replace("sans_medium: 550", "sans_medium: 605").encode()
+    current = load_builtin_fontset("public")
+    installed = write_font_cache_file(root, "fonts/installed/public.fontset.yml", old.encode())
+    sibling = write_font_cache_file(root, "fonts/installed/public.fontset.json", b"{}")
+    prior = FontsetManifest(
+        fontset_id="public",
+        sources_digest=current.sources_digest(),
+        packaged_sha256=packaged_yaml_digest(old),
+        pulled_at="2026-12-28T00:00:00Z",
+    )
+    write_font_cache_file(root, "fonts/manifests/public.yml", _dump_manifest_yaml(prior).encode())
+
+    def fetch(url: str, _limit: int) -> bytes:
+        if installed.read_bytes() != edited:
+            if replace:
+                write_font_cache_file(root, "fonts/installed/public.fontset.yml", edited)
+            else:
+                installed.write_bytes(edited)
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return _fake_woff2(b"upgrade")
+
+    pull_fontset(
+        current,
+        cache_root=root,
+        source_yaml_text=stock,
+        packaged_sha256=packaged_yaml_digest(stock),
+        force=True,
+        fetch_bytes=fetch,
+    )
+    assert installed.read_bytes() == edited
+    assert sibling.read_bytes() == b"{}"
+    entry = FontsetRegistry(cache_root=root).get("public")
+    assert entry is not None and entry.edited and entry.fontset is not None
+    assert entry.fontset.weights.sans_medium == 605
 
 
 def test_font_cache_storage_protocol_supports_stdlib_and_custom_injection(

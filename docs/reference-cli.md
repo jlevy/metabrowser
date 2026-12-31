@@ -1165,6 +1165,9 @@ Use the disk’s free-space reading to confirm how much space you recovered.
 Close Metabrowser sessions using the cache before applying.
 Whole-cache cleanup clears repository, provider, staging, plugin, and font payloads and
 preserves configuration, recent targets, and application state.
+Both `--fonts` and `--all` remove downloaded binaries under `fonts/blobs/` and keep
+installed definitions, manifests, and locks.
+Use `metab font remove <id>` to delete an installed definition and its manifest.
 After cleanup, opening a repository fetches its mirror again.
 Cached comparisons and revisions that the origin no longer serves may be lost.
 
@@ -1221,6 +1224,8 @@ YAML it was materialized from: when `metab` upgrades, untouched built-in fontset
 the new packaged defaults immediately and refresh their cached copy on the next
 `metab font pull` (including the macOS app’s background `FontWarmup`), while any
 user-edited `.fontset.yml` is preserved untouched.
+If you edit a file while its new fonts download, the pull keeps your edit.
+Keep a separate copy of custom definitions if you clear the cache directory by hand.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
 ### Content Trust
