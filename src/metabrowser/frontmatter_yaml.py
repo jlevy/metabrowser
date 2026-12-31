@@ -507,6 +507,41 @@ class _BoundedConstructor(SafeConstructor):
         return value
 
 
+def _exceeds_int_digit_limit(raw: str) -> bool:
+    """Whether a YAML ``!!int`` scalar exceeds Python's decimal string-digit limit.
+
+    Covers base-60 (``:``), hexadecimal (``0x``), octal (``0o``), binary (``0b``), and
+    decimal literals before ruamel constructs or serializes an oversized integer.
+    """
+
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        return False
+    if ":" in raw:
+        return len(raw) > limit
+    cleaned = raw.strip().replace("_", "")
+    if cleaned.startswith(("+", "-")):
+        cleaned = cleaned[1:]
+    lower = cleaned.lower()
+    for prefix, base, bits in (("0x", 16, 4), ("0o", 8, 3), ("0b", 2, 1)):
+        if lower.startswith(prefix):
+            digits = lower[2:].lstrip("0")
+            # 10**limit requires ceil(limit * log2(10)) bits (~3.32193 bits per decimal digit).
+            if len(digits) * bits > int(limit * 3.3219280948873626) + bits:
+                return True
+            if len(digits) * bits > int((limit - 1) * 3.3219280948873626):
+                try:
+                    built = int(digits, base)
+                except ValueError:
+                    return False
+                try:
+                    str(built)
+                except ValueError:
+                    return True
+            return False
+    return len(cleaned.lstrip("0")) > limit
+
+
 def _written_out_size(root: Node, budget: int, *, native_value: bool = False) -> int:
     """The size of *root* written out without its aliases, never past *budget*.
 
@@ -540,15 +575,10 @@ def _written_out_size(root: Node, budget: int, *, native_value: bool = False) ->
         elif isinstance(node, ScalarNode):
             if native_value and node.tag not in _SCALAR_TAGS and node.tag not in _TEXT_TAGS:
                 raise BoundedYamlError("YAML scalar has an unsupported tag")
-            # YAML 1.1 base-60 integer construction repeatedly multiplies a growing
-            # Python integer. Apply Python's decimal conversion ceiling to its input.
-            if (
-                native_value
-                and node.tag == _TAG + "int"
-                and ":" in node.value
-                and len(node.value) > sys.int_info.default_max_str_digits
-            ):
-                raise BoundedYamlError("YAML base-60 integer is too long", over_budget=True)
+            # Apply Python's decimal conversion ceiling to YAML integer literals (base-60,
+            # hex, octal, binary, decimal) before construction builds an unserializable int.
+            if native_value and node.tag == _TAG + "int" and _exceeds_int_digit_limit(node.value):
+                raise BoundedYamlError("YAML integer exceeds decimal digit limit", over_budget=True)
             size = 1 + len(node.value)
         else:
             if native_value:

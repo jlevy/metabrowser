@@ -61,7 +61,7 @@ def parse_jsonl_bytes(data: bytes) -> dict[str, Any]:
     file_size = len(data)
     large_file = file_size > _LARGE_FILE_BYTES
     return _parse_jsonl_stream(
-        io.StringIO(data.decode("utf-8", errors="replace")),
+        io.StringIO(data.decode("utf-8", errors="replace"), newline=None),
         file_size=file_size,
         source="bytes",
         is_compressed=False,
@@ -158,7 +158,7 @@ def _parse_jsonl_stream(
         try:
             parsed = json.loads(stripped)
             part = json.dumps(parsed, indent=2)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             part = stripped
         raw_bytes += len(part)
         if max_raw_total is not None and raw_bytes > max_raw_total:

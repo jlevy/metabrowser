@@ -1141,7 +1141,7 @@ async function main() {
       segment: idx,
       node: {
         kind: "object",
-        child_count: 3,
+        child_count: idx % 2 === 0 ? 3 : 2,
         children: [
           { segment: "id", node: scalar(String(idx + 1), "number") },
           { segment: "name", node: scalar(`User ${idx + 1}`) },
@@ -1345,6 +1345,215 @@ async function main() {
       await multiMount.ready;
       assert.equal(sawCopyHelper, undefined);
       multiMount.dispose();
+
+      // Truncated inline preview rows must not render unloaded fields as absent ("—"):
+      // initial rows missing loaded fields defer to a depth-2 fetch on expand, and any row
+      // still trimmed after depth-2 renders "…" rather than "—".
+      const partialReads = [];
+      const partialHost = document.createElement("div");
+      const partialMount = mountNodeTable(partialHost, async (pos, _signal, depth) => {
+        partialReads.push({ path: pos.path, depth });
+        if (!pos.path.length) {
+          return {
+            status: "ready",
+            format: "json",
+            document_count: 1,
+            node: { kind: "object", child_count: 1 },
+            children: [
+              {
+                segment: "wide",
+                node: {
+                  kind: "array",
+                  child_count: 2,
+                  record_table_pointer: "/wide",
+                  record_table_columns: ["a", "b", "c"],
+                  children: [
+                    {
+                      segment: 0,
+                      node: {
+                        kind: "object",
+                        child_count: 3,
+                        children: [{ segment: "a", node: scalar("1", "number") }],
+                      },
+                    },
+                    {
+                      segment: 1,
+                      node: {
+                        kind: "object",
+                        child_count: 3,
+                        children: [{ segment: "a", node: scalar("2", "number") }],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        return {
+          status: "ready",
+          format: "json",
+          node: {
+            kind: "array",
+            child_count: 2,
+            record_table_pointer: "/wide",
+            record_table_columns: ["a", "b", "c"],
+          },
+          children: [
+            {
+              segment: 0,
+              node: {
+                kind: "object",
+                child_count: 3,
+                children: [
+                  { segment: "a", node: scalar("1", "number") },
+                  { segment: "b", node: scalar("ok") },
+                ],
+              },
+            },
+            {
+              segment: 1,
+              node: {
+                kind: "object",
+                child_count: 2,
+                children: [
+                  { segment: "a", node: scalar("2", "number") },
+                  { segment: "b", node: scalar("done") },
+                ],
+              },
+            },
+          ],
+          next_offset: null,
+        };
+      });
+      await partialMount.ready;
+      assert.equal(
+        descendants(partialHost, (item) => item.classList?.contains("structured-subtable")).length,
+        0,
+        "partially loaded initial inline rows must not draw a subtable with fabricated absent cells",
+      );
+      const wideRow = descendants(
+        partialHost,
+        (item) => item.localName === "tr" && item.firstChild?.textContent === "wide",
+      )[0];
+      branchButton(wideRow).listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(partialReads.length, 2);
+      assert.equal(partialReads[1].depth, 2);
+      const wideSub = descendants(partialHost, (item) =>
+        item.classList?.contains("structured-subtable"),
+      )[0];
+      assert.ok(wideSub);
+      const wideBodyRows = wideSub.lastChild.childNodes;
+      assert.equal(
+        wideBodyRows[0].childNodes[2].textContent,
+        "…",
+        "unloaded field on a trimmed wide row renders ellipsis rather than absent dash",
+      );
+      assert.equal(
+        wideBodyRows[1].childNodes[2].textContent,
+        "—",
+        "truly absent field on a completely loaded row still renders absent dash",
+      );
+      partialMount.dispose();
+
+      // Clicking Show items then More… keeps items contiguous (Compact table stays above
+      // items rather than stranded mid-array) and requests depth=1 on continuation.
+      const pagingReads = [];
+      const pagingHost = document.createElement("div");
+      const makeRows = (start, count) =>
+        Array.from({ length: count }, (_, idx) => ({
+          segment: start + idx,
+          node: {
+            kind: "object",
+            child_count: 1,
+            children: [{ segment: "id", node: scalar(String(start + idx), "number") }],
+          },
+        }));
+      const pagingMount = mountNodeTable(pagingHost, async (pos, _signal, depth) => {
+        pagingReads.push({ path: pos.path, offset: pos.offset, depth });
+        if (!pos.path.length) {
+          return {
+            status: "ready",
+            format: "json",
+            document_count: 1,
+            node: { kind: "object", child_count: 1 },
+            children: [
+              {
+                segment: "rows",
+                node: {
+                  kind: "array",
+                  child_count: 20,
+                  record_table_pointer: "/rows",
+                  record_table_columns: ["id"],
+                  children: makeRows(0, 16),
+                },
+              },
+            ],
+          };
+        }
+        return {
+          status: "ready",
+          format: "json",
+          node: {
+            kind: "array",
+            child_count: 20,
+            record_table_pointer: "/rows",
+            record_table_columns: ["id"],
+          },
+          children: makeRows(16, 4),
+          next_offset: null,
+        };
+      });
+      await pagingMount.ready;
+      const showItemsBtn = descendants(
+        pagingHost,
+        (item) => item.localName === "button" && item.textContent === "Show items",
+      )[0];
+      assert.ok(showItemsBtn);
+      showItemsBtn.listeners.get("click")();
+      const moreBtn = descendants(
+        pagingHost,
+        (item) => item.localName === "button" && item.textContent === "More…",
+      )[0];
+      assert.ok(moreBtn);
+      moreBtn.listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(pagingReads.at(-1).depth, 1, "Show items More… continuation uses depth 1");
+      const tbodyRows = descendants(pagingHost, (item) => item.localName === "tbody")[0].childNodes;
+      const itemIndices = [];
+      let compactIdx = -1;
+      tbodyRows.forEach((tr, idx) => {
+        if (tr.localName !== "tr") {
+          return;
+        }
+        const text = tr.textContent;
+        if (text.includes("Compact table")) {
+          compactIdx = idx;
+        } else if (tr.firstChild?.localName === "th") {
+          const key = tr.firstChild.firstChild?.textContent?.replace("Copy index", "").trim();
+          if (/^\d+$/.test(key ?? "")) {
+            itemIndices.push({ idx, key: Number(key) });
+          }
+        }
+      });
+      assert.equal(itemIndices.length, 20);
+      assert.deepEqual(
+        itemIndices.map((item) => item.key),
+        Array.from({ length: 20 }, (_, i) => i),
+      );
+      assert.ok(
+        compactIdx > 0 && compactIdx < itemIndices[0].idx,
+        "Compact table control must appear before item 0, never stranded between items 15 and 16",
+      );
+      for (let idx = itemIndices[15].idx + 1; idx < itemIndices[16].idx; idx += 1) {
+        const node = tbodyRows[idx];
+        assert.ok(
+          !node.textContent?.includes("Compact table"),
+          "Compact table must not be stranded between item 15 and item 16",
+        );
+      }
+      pagingMount.dispose();
     } finally {
       mounted.dispose();
       global.document = previousDocument;

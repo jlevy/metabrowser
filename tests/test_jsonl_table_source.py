@@ -823,6 +823,33 @@ const vm = require("node:vm");
   await Promise.resolve();
   assert.equal(treeLoads, 1);
   jsonHandle.dispose();
+
+  // Detached host (Tier-2 retained surface) still populates when loadStructuredTree resolves,
+  // while an explicitly disposed handle skips rendering.
+  let detachedChildren = null;
+  const detachedHost = {
+    isConnected: false,
+    ownerDocument: { createElement: () => ({ className: "" }) },
+    replaceChildren(...nodes) { detachedChildren = nodes; },
+  };
+  const detachedHandle = capturedOpts.renderJson(detachedHost, { detached: true });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(detachedChildren?.length, 1, "renderJson must populate detached host unless disposed");
+  detachedHandle.dispose();
+
+  let cancelledChildren = null;
+  const disposedHost = {
+    isConnected: false,
+    ownerDocument: { createElement: () => ({ className: "" }) },
+    replaceChildren(...nodes) { cancelledChildren = nodes; },
+  };
+  const disposedHandle = capturedOpts.renderJson(disposedHost, { skipped: true });
+  disposedHandle.dispose();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(cancelledChildren, null, "disposed renderJson handle must not mutate host");
+
   handle.suspend();
   handle.resume();
   handle.dispose();
@@ -832,6 +859,8 @@ const vm = require("node:vm");
     ["load", "table"],
     ["mountTable", liveContainer, "metrics.ndjson"],
     ["inlineTree", { nested: true }],
+    ["disposeTree"],
+    ["inlineTree", { detached: true }],
     ["disposeTree"],
     ["suspend"],
     ["resume"],
@@ -850,3 +879,219 @@ const vm = require("node:vm");
         timeout=30,
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
+
+
+def test_deeply_nested_jsonl_line_becomes_bad_line_and_iterative_json_safe(
+    client: TestClient, tmp_path: Path
+) -> None:
+    deep = "[" * 1_500 + "]" * 1_500
+    (tmp_path / "deep.jsonl").write_text(f'{{"ok": 1}}\n{{"a": {deep}}}\n', encoding="utf-8")
+    rec = _ok(client, "record", "deep.jsonl", key="@2")
+    assert rec["diagnostics"] == ["Line 2: JSON nesting exceeds maximum depth"]
+
+    # Direct iterative _json_safe handles >1,500 nesting without RecursionError.
+    nested: Any = "leaf"
+    for _ in range(1_500):
+        nested = [nested]
+    safe = jsonl_source._json_safe(nested)
+    assert isinstance(safe, list)
+
+
+def test_jsonl_bounds_wide_dicts_oversized_scalar_lists_nested_nodes_and_blank_refusal(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Wide object prunes stored row dicts to JSONL_MAX_FIELDS keys.
+    monkeypatch.setattr(jsonl_source, "JSONL_MAX_FIELDS", 3)
+    wide_line = json.dumps({f"k{i}": i for i in range(50)}) + "\n"
+    parsed_wide = jsonl_source.parse_jsonl_table(
+        wide_line.encode("utf-8"), has_more=False, generation="g"
+    )
+    assert parsed_wide.fields_cut is True
+    assert isinstance(parsed_wide.rows[0], dict)
+    assert len(parsed_wide.rows[0]) == 3
+
+    # Oversized scalar lists infer as json (not list=True) and demote non-conforming huge lists.
+    monkeypatch.setattr(jsonl_source, "JSONL_LIST_MAX_ITEMS", 5)
+    monkeypatch.setattr(jsonl_source, "JSONL_TYPE_SAMPLE_ROWS", 1)
+    (tmp_path / "big_list.jsonl").write_text(
+        json.dumps({"nums": list(range(10)), "tags": ["a", "b"]})
+        + "\n"
+        + json.dumps({"nums": [1], "tags": [f"t{i}" for i in range(10)]})
+        + "\n",
+        encoding="utf-8",
+    )
+    schema = _ok(client, "schema", "big_list.jsonl")
+    by_name = {f["name"]: f for f in schema["fields"]}
+    assert (by_name["nums"]["type"], by_name["nums"]["list"]) == ("json", False)
+    assert (by_name["tags"]["type"], by_name["tags"]["list"]) == ("text", True)
+    rows = _rows(client, "big_list.jsonl")
+    assert rows["rows"][1]["cells"]["tags"]["stored"] == "json"
+
+    # Nested nodes are bounded and accounted in parsed_bytes.
+    monkeypatch.setattr(jsonl_source, "JSONL_MAX_NESTED_NODES", 20)
+    dense = (json.dumps({"a": [[] for _ in range(50)]}) + "\n").encode("utf-8")
+    with pytest.raises(jsonl_source.SourceUnreadableError) as exc_info:
+        jsonl_source.parse_jsonl_table(dense, has_more=False, generation="g")
+    assert "nested value limit" in str(exc_info.value.details.get("detail", ""))
+
+    # Blank-only truncated stream refines its refusal message when >1 line was read.
+    with pytest.raises(jsonl_source.SourceUnreadableError) as blank_exc:
+        jsonl_source.parse_jsonl_table(b"\n\n\n", has_more=True, generation="g")
+    assert "No JSON objects appeared" in str(blank_exc.value.details.get("detail", ""))
+
+
+def test_jsonl_list_columns_refuse_ordering_filters(client: TestClient, tmp_path: Path) -> None:
+    (tmp_path / "lists.jsonl").write_text(
+        '{"nums": [10, 2], "tags": ["alpha", "beta"]}\n{"nums": [6], "tags": ["gamma"]}\n',
+        encoding="utf-8",
+    )
+    for op in ("lt", "le", "gt", "ge"):
+        status, body = _get(client, "rows", "lists.jsonl", **{"f.nums": f"{op}:5"})
+        assert (status, body["code"]) == (400, "bad_query"), (op, body)
+    ok = _rows(client, "lists.jsonl", **{"f.tags": "contains:beta"})
+    assert len(ok["rows"]) == 1
+
+
+def test_jsonl_cr_only_line_splitting(client: TestClient, tmp_path: Path) -> None:
+    (tmp_path / "cr.jsonl").write_bytes(b'{"a": 1}\r{"a": 2}\r')
+    body = _rows(client, "cr.jsonl")
+    assert _cells(body) == [{"a": 1}, {"a": 2}]
+
+    # Trailing bare CR under has_more=True drops the potentially cut line.
+    cut = jsonl_source.parse_jsonl_table(b'{"a": 1}\r\n{"a": 2}\r', has_more=True, generation="g")
+    assert cut.rows == [{"a": 1}]
+    assert cut.rows_cut is True
+
+
+def test_jsonl_bool_int_equality_filters_do_not_alias(client: TestClient, tmp_path: Path) -> None:
+    lines = [json.dumps({"flag": True, "num": 1, "u": True})]
+    lines.extend(json.dumps({"flag": False, "num": 0, "u": 1}) for _ in range(1_000))
+    lines.append(json.dumps({"flag": 1, "num": True, "u": False}))
+    lines.append(json.dumps({"flag": 0, "num": False, "u": 0}))
+    (tmp_path / "bools.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # On boolean column, eq:true must not match contradiction int 1.
+    flag_true = _rows(client, "bools.jsonl", **{"f.flag": "eq:true"})
+    assert [r["key"] for r in flag_true["rows"]] == ["@1"]
+    # On integer column, eq:1 must not match contradiction bool True.
+    num_one = _rows(client, "bools.jsonl", **{"f.num": "eq:1"})
+    assert [r["key"] for r in num_one["rows"]] == ["@1"]
+    # On unknown column, eq:1 matches int 1 only and eq:0 matches int 0 only.
+    u_zero = _rows(client, "bools.jsonl", **{"f.u": "eq:0"})
+    assert [r["key"] for r in u_zero["rows"]] == ["@1003"]
+
+
+def test_jsonl_adapter_sniffing_bounds_u2028_recursion_and_cache(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Uncompressed file with >256 KiB leading padding before a Claude line must NOT read past 256 KiB.
+    padded = tmp_path / "padded.jsonl"
+    claude_line = (
+        '{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-19T10:00:00.000Z",'
+        '"sessionId":"5e551011-0000-4000-8000-000000000001","content":"Count the files"}\n'
+    )
+    padded.write_text((" " * 300_000) + "\n" + claude_line, encoding="utf-8")
+    assert server._sniff_jsonl_adapter(padded) is None
+
+    # Literal U+2028 inside a JSON string must not split the record mid-line during sniffing.
+    u2028_line = (
+        '{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-19T10:00:00.000Z",'
+        '"sessionId":"5e551011-0000-4000-8000-000000000001","content":"hello\u2028world"}\n'
+    ).encode("utf-8")
+    assert server._sniff_jsonl_adapter_bytes(u2028_line) == "claude"
+
+    # Deeply nested 100k-bracket line (<256 KiB) must not crash sniffing, /table/*, or /api/file.
+    deep_line = ("[" * 100_000) + ("]" * 100_000) + "\n"
+    with TestClient(server.app) as full_client:
+        for ext in (".jsonl", ".ndjson"):
+            name = f"deep100k{ext}"
+            (tmp_path / name).write_text('{"ok": 1}\n' + deep_line, encoding="utf-8")
+            assert _ok(client, "tables", name)["tables"][0]["id"] == ""
+            rows = _rows(client, name)
+            assert len(rows["rows"]) == 2
+            file_resp = full_client.get("/api/file", params={"path": name})
+            assert file_resp.status_code == 200, file_resp.text
+
+    # Warm folder table requests hit _JSONL_ADAPTER_CACHE with 0 extra prefix reads.
+    (tmp_path / "cached.jsonl").write_text('{"x": 1}\n', encoding="utf-8")
+    server._clear_jsonl_adapter_cache()
+    reads = 0
+    orig_read = server._read_jsonl_sniff_prefix
+
+    def counting_read(target: Path) -> bytes:
+        nonlocal reads
+        reads += 1
+        return orig_read(target)
+
+    monkeypatch.setattr(server, "_read_jsonl_sniff_prefix", counting_read)
+    _ok(client, "tables", "cached.jsonl")
+    _ok(client, "schema", "cached.jsonl")
+    _ok(client, "card", "cached.jsonl", key="@1")
+    assert reads == 1
+
+
+def test_git_pin_jsonl_table_sniff_reads_once_and_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from metabrowser import source as source_mod
+
+    # Verify _table_content_kind on a non-filesystem (Git pin) subject executes only 1
+    # read_content_window on cold miss and 0 on warm cache hit.
+    claude_u2028 = (
+        '{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-19T10:00:00.000Z",'
+        '"sessionId":"5e551011-0000-4000-8000-000000000001","content":"line\u2028break"}\n'
+    ).encode("utf-8")
+    generic_jsonl = b'{"a": 1}\n{"a": 2}\n'
+
+    window_calls: list[int] = []
+
+    class _FakeReader:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+
+        async def stat(self) -> source_mod.ContentStat:
+            return source_mod.ContentStat(size=len(self._payload))
+
+        async def read_window(self, *, offset: int, max_bytes: int) -> source_mod.ContentWindow:
+            window_calls.append(max_bytes)
+            chunk = self._payload[offset : offset + max_bytes]
+            return source_mod.ContentWindow(
+                data=chunk, offset=offset, has_more=offset + len(chunk) < len(self._payload)
+            )
+
+    class _FakePinSubject:
+        kind = "git_pin"
+        identity = "pin:test"
+        filesystem_root = None
+
+    class _FakeSession:
+        subject = _FakePinSubject()
+
+    monkeypatch.setattr(server, "get_source_session", lambda: _FakeSession())
+    server._clear_jsonl_adapter_cache()
+
+    ref_generic = source_mod.ContentRef(
+        identity=GitPath.from_segments(b"events.ndjson").to_wire(),
+        logical_ext=".ndjson",
+        fingerprint="oid-generic-1",
+        stored_size=len(generic_jsonl),
+        reader=_FakeReader(generic_jsonl),
+        storage_tag="git",
+    )
+    kind1 = asyncio.run(server._table_content_kind(ref_generic))
+    kind2 = asyncio.run(server._table_content_kind(ref_generic))
+    assert kind1 == "unknown-jsonl"
+    assert kind2 == "unknown-jsonl"
+    assert window_calls == [server._JSONL_ADAPTER_SNIFF_BYTES]
+
+    ref_claude = source_mod.ContentRef(
+        identity=GitPath.from_segments(b"session.jsonl").to_wire(),
+        logical_ext=".jsonl",
+        fingerprint="oid-claude-u2028",
+        stored_size=len(claude_u2028),
+        reader=_FakeReader(claude_u2028),
+        storage_tag="git",
+    )
+    assert asyncio.run(server._table_content_kind(ref_claude)) == "agent-log"

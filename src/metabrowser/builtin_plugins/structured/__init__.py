@@ -140,13 +140,16 @@ async def parsed_handler(request: Request) -> Response:
         return JSONResponse(
             {**content_error_wire(exc), "path": raw_path}, status_code=exc.http_status
         )
-    return _envelope(
-        path=ref.identity,
-        ext=ext,
-        fingerprint=ref.fingerprint,
-        size=ref.stored_size,
-        payload=payload,
-        headers=headers,
+    return await asyncio.to_thread(
+        functools.partial(
+            _envelope,
+            path=ref.identity,
+            ext=ext,
+            fingerprint=ref.fingerprint,
+            size=ref.stored_size,
+            payload=payload,
+            headers=headers,
+        )
     )
 
 

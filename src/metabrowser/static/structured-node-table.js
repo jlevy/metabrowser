@@ -172,6 +172,28 @@ export function mountNodeTable(host, readPage, options = {}) {
     );
   }
 
+  /** @param {Child[]} items @param {ReadonlyArray<string>} columns */
+  function hasCompleteSubtableFields(items, columns) {
+    const preview = items.slice(0, SUBTABLE_PREVIEW_ROWS);
+    if (!preview.length) {
+      return false;
+    }
+    return preview.every((item) => {
+      if (item.node.kind !== "object") {
+        return false;
+      }
+      const loaded = item.node.children ?? [];
+      if (!loaded.length) {
+        return false;
+      }
+      if (loaded.length >= (item.node.child_count ?? 0)) {
+        return true;
+      }
+      const keys = new Set(loaded.map((child) => child.segment));
+      return columns.every((col) => keys.has(col));
+    });
+  }
+
   /** @param {HTMLElement} text @returns {HTMLSpanElement} */
   function inlineValue(text) {
     const field = doc.createElement("span");
@@ -288,7 +310,7 @@ export function mountNodeTable(host, readPage, options = {}) {
    * @param {Node | null} before
    * @param {AbortSignal} signal
    * @param {{
-   *   count: number, next: number | null, pageLimit?: number, depth: number,
+   *   count: number, next: number | null, pageLimit?: number, depth: number | (() => number),
    *   context: string, focus: HTMLElement, visible: () => boolean, alive: () => boolean,
    *   append: (children: Child[], pageLimit: number) => void,
    *   blocked?: () => boolean, busy?: (loading: boolean) => void,
@@ -354,7 +376,8 @@ export function mountNodeTable(host, readPage, options = {}) {
       try {
         while (remaining > 0) {
           const limit = Math.min(remaining, bound);
-          const page = await readPage({ ...address, offset: cursor }, signal, options.depth, limit);
+          const depth = typeof options.depth === "function" ? options.depth() : options.depth;
+          const page = await readPage({ ...address, offset: cursor }, signal, depth, limit);
           if (signal.aborted || !options.alive()) {
             return;
           }
@@ -490,7 +513,8 @@ export function mountNodeTable(host, readPage, options = {}) {
       // a 2-level wrapped list at root depth 3), wait for a depth-2 load on
       // expand so the compact sub-table has cell values.
       const usableInitial =
-        initial.length >= firstPageSize && (!canSubtable || hasSubtableFields(initial));
+        initial.length >= firstPageSize &&
+        (!canSubtable || hasCompleteSubtableFields(initial, tableColumns));
       const visible = usableInitial ? initial.slice(0, firstPageSize) : [];
       const branchPath = JSON.stringify(address.path);
       // Ancestor redraw discarded this branch's loaded rows and cursor. Restore it
@@ -546,7 +570,7 @@ export function mountNodeTable(host, readPage, options = {}) {
         count: visible.length,
         next: visible.length < node.child_count ? visible.length : null,
         pageLimit,
-        depth: canSubtable ? 2 : 1,
+        depth: () => (canSubtable && !showRawItems && visible.length === 0 ? 2 : 1),
         context: `in ${subject}`,
         focus: opener,
         visible: () => expanded && !showingSubtable(),
@@ -606,16 +630,22 @@ export function mountNodeTable(host, readPage, options = {}) {
           for (const field of item.node.children ?? []) {
             byKey.set(field.segment, field.node);
           }
+          const loadedCount = item.node.children?.length ?? 0;
+          const rowIncomplete = loadedCount < (item.node.child_count ?? 0);
           for (const col of tableColumns) {
             const td = doc.createElement("td");
             const cellNode = byKey.get(col);
             if (cellNode) {
               td.append(literal(describe(cellNode, format), cellNode.kind));
             } else {
-              const absent = doc.createElement("span");
-              absent.className = "structured-subtable-empty";
-              absent.textContent = "—";
-              td.append(absent);
+              const marker = doc.createElement("span");
+              marker.className = "structured-subtable-empty";
+              marker.textContent = rowIncomplete ? "…" : "—";
+              if (rowIncomplete) {
+                marker.setAttribute("aria-label", "Field not loaded");
+                marker.setAttribute("data-tip-text", "Field not loaded");
+              }
+              td.append(marker);
             }
             tr.append(td);
           }
@@ -748,15 +778,6 @@ export function mountNodeTable(host, readPage, options = {}) {
           if (showingSubtable()) {
             drawSubtable();
           } else {
-            drawChildren(
-              body,
-              visible,
-              address,
-              end,
-              AbortSignal.any([signal, descendants.signal]),
-              format,
-              pageLimit,
-            );
             if (showRawItems && canSubtable && hasSubtableFields(visible)) {
               const { content: modeContent } = controlCell(body, address.path.length, end);
               const compactToggle = button("Compact table", () => {
@@ -766,6 +787,15 @@ export function mountNodeTable(host, readPage, options = {}) {
               compactToggle.className = "btn structured-subtable-toggle";
               modeContent.append(compactToggle);
             }
+            drawChildren(
+              body,
+              visible,
+              address,
+              end,
+              AbortSignal.any([signal, descendants.signal]),
+              format,
+              pageLimit,
+            );
           }
         }
         pager.render();

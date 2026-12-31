@@ -286,10 +286,10 @@ Three built-in sources read rows into memory:
   when there is one, and without the Tree view’s YAML re-serialization when there is
   not; any other document is refused with `source_unreadable`, saying why.
 
-Both hold a whole file’s rows in memory and answer through the table plugin’s memory
-engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort indexes,
-cursors, and single-flight parse cache, behind a `MemoryTable` protocol each source
-implements with its rows, sort keys, and cells.
+All three hold a whole file’s rows in memory and answer through the table plugin’s
+memory engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort
+indexes, cursors, and single-flight parse cache, behind a `MemoryTable` protocol each
+source implements with its rows, sort keys, and cells.
 The engine is the built-in sources’ own, not SDK surface.
 
 `tests/test_table_source.py` checks the protocol, `tests/test_delimited_source.py` the

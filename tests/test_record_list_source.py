@@ -946,3 +946,104 @@ def test_parsed_endpoint_wire_coercion_preserves_native_yaml_dates_for_table(
     assert _types(client, "events.yaml") == {"name": "text", "day": "date", "score": "real"}
     (row,) = _cells(_ok(client, "rows", "events.yaml"))
     assert row == {"name": "launch", "day": "2024-01-02", "score": {"real": "nan"}}
+
+
+def test_wrapped_table_resolves_past_64_tables_and_skips_surrogate_keys(
+    client: TestClient, tmp_path: Path
+) -> None:
+    envelope = {f"t{i}": [{"n": i}] for i in range(70)}
+    path = _write(tmp_path, "many_tables.json", envelope)
+    # Direct pointer resolution opens tables past WRAPPED_TABLE_MAX_TABLES cleanly.
+    rows = _ok(client, "rows", path, table="/t65")
+    assert _cells(rows) == [{"n": 65}]
+
+    # Unpaired UTF-16 surrogates in mapping keys must not crash /tables wire encoding.
+    (tmp_path / "surrogate.json").write_text(
+        '{"bad\\ud800key": [{"a": 1}], "good": [{"b": 2}]}',
+        encoding="utf-8",
+    )
+    tables = _ok(client, "tables", "surrogate.json")
+    assert [entry["id"] for entry in tables["tables"]] == ["/good"]
+
+    (tmp_path / "surrogate.yaml").write_text(
+        '"bad\\uD800k":\n  - a: 1\ngood:\n  - b: 2\n',
+        encoding="utf-8",
+    )
+    yaml_tables = _ok(client, "tables", "surrogate.yaml")
+    assert [entry["id"] for entry in yaml_tables["tables"]] == ["/good"]
+
+
+def test_huge_hex_integers_in_yaml_and_jsonc_tables_and_grid_value(
+    client: TestClient, tmp_path: Path
+) -> None:
+    from metabrowser.builtin_plugins.structured.nodes_route import _grid_value
+
+    huge_hex = "0x" + "f" * 4_000
+    assert _grid_value(int(huge_hex, 16)) is False
+
+    # YAML huge hex int is rejected cleanly as source_unreadable (not 500 plugin_error).
+    (tmp_path / "hex_wrapped.yaml").write_text(
+        f"items:\n  - a: {huge_hex}\n",
+        encoding="utf-8",
+    )
+    status, body = _get(client, "rows", "hex_wrapped.yaml", table="/items")
+    assert (status, body["code"]) == (422, "source_unreadable")
+
+    # JSONC <= 8 KiB with huge hex int renders cleanly across schema, rows, record, and card.
+    (tmp_path / "hex_wrapped.json").write_text(
+        f'// jsonc\n{{"items": [{{"a": {huge_hex}, "nested": {{"h": {huge_hex}}}}}]}}\n',
+        encoding="utf-8",
+    )
+    schema = _ok(client, "schema", "hex_wrapped.json", table="/items")
+    assert {f["name"]: f["type"] for f in schema["fields"]} == {"a": "integer", "nested": "json"}
+    rows = _ok(client, "rows", "hex_wrapped.json", table="/items")
+    assert rows["rows"][0]["cells"]["a"] == {"int": huge_hex}
+    rec = _ok(client, "record", "hex_wrapped.json", table="/items", key="@1")
+    assert rec["cells"]["a"] == {"int": huge_hex}
+    assert rec["cells"]["nested"] == {"json": {"h": huge_hex}}
+    card = _ok(client, "card", "hex_wrapped.json", table="/items", key="@1")
+    assert card["label"] == {"int": huge_hex}
+
+
+def test_utf8_bom_json_past_jsonc_limit_opens_as_record_table(
+    client: TestClient, tmp_path: Path
+) -> None:
+    from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
+
+    big_list = [{"id": i, "pad": "x" * 64} for i in range(150)]
+    raw_list = b"\xef\xbb\xbf" + json.dumps(big_list).encode("utf-8")
+    assert len(raw_list) > JSONC_MAX_BYTES
+    (tmp_path / "bom_big.json").write_bytes(raw_list)
+    body = _ok(client, "rows", "bom_big.json", limit="2")
+    assert len(body["rows"]) == 2
+
+    raw_env = b"\xef\xbb\xbf" + json.dumps({"items": big_list}).encode("utf-8")
+    (tmp_path / "bom_env.json").write_bytes(raw_env)
+    env_body = _ok(client, "rows", "bom_env.json", table="/items", limit="2")
+    assert len(env_body["rows"]) == 2
+
+
+def test_wrapped_tables_billed_by_slice_footprint_and_json_length_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A small wrapped table inside a large envelope is billed proportionally, not 100% of envelope.
+    envelope = {
+        "blob": {"data": [{"x": i} for i in range(5_000)]},
+        "small_a": [{"k": 1}, {"k": 2}],
+        "small_b": [{"k": 3}, {"k": 4}],
+    }
+    raw = json.dumps(envelope).encode("utf-8")
+    payload = parser.parse_structured_bytes(raw, ".json", serialize=False)
+    full_est = (
+        payload.source_bytes * records._HELD_BYTES_PER_SOURCE_BYTE
+        + min(payload.node_count, payload.source_bytes) * records._HELD_BYTES_PER_NODE
+    )
+    small = records.build_records(payload, "g", table="/small_a")
+    assert small.parsed_bytes < full_est // 10
+
+    # _json_length stops early once visited nodes exceed _JSON_LENGTH_MAX_NODES and value > bound.
+    monkeypatch.setattr(records, "_JSON_LENGTH_MAX_NODES", 20)
+    huge_nested = [[] for _ in range(500)]
+    built = records.build_records(_payload([{"v": huge_nested}]), "g")
+    cell = built.cells(0, ("v",), max_chars=40)["v"]
+    assert isinstance(cell, dict) and "text" in cell and "length" not in cell

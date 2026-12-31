@@ -37,6 +37,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -486,12 +487,24 @@ def content_generation(handle: TableHandle) -> str:
 # ── Cells ──────────────────────────────────────────────────────
 
 
+def _safe_int_text(value: int) -> str:
+    """Format *value* as decimal text, falling back to hex past Python's str-digit limit."""
+
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            return str(value)
+        except ValueError:
+            return hex(value)
+    return str(value)
+
+
 def integer_cell(value: int) -> Cell:
-    """An integer, or `{int: "<decimal>"}` past what a browser number holds exactly."""
+    """An integer, or `{int: "<decimal-or-hex>"}` past what a browser number holds exactly."""
 
     if -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
         return value
-    return {"int": str(value)}
+    return {"int": _safe_int_text(value)}
 
 
 def real_cell(value: float) -> Cell:
@@ -811,6 +824,12 @@ def check_table_query(query: TableQuery, schema: TableSchema) -> None:
         if not target.filterable:
             raise TableQueryError(
                 f"field {item.field!r} is not filterable", param=f"f.{item.field}"
+            )
+        if target.list and item.op in ("lt", "le", "gt", "ge"):
+            raise TableQueryError(
+                f"field {item.field!r} is a list and does not support ordering filter {item.op!r}",
+                param=f"f.{item.field}",
+                field=item.field,
             )
     for name in query.cols or ():
         _known_field(schema, name, "cols")

@@ -37,12 +37,14 @@ import asyncio
 import contextlib
 import datetime as _dt
 import hashlib
+import io
 import json as _json
 import logging
 import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
@@ -6178,6 +6180,47 @@ def _magic_kind(disk_prefix: bytes | None) -> str | None:
 
 _JSONL_ADAPTER_SNIFF_BYTES = 256 * 1024
 _JSONL_ADAPTER_SNIFF_LINES = 20
+_JSONL_ADAPTER_CACHE_MAX = 256
+_JSONL_CACHE_MISS = object()
+_JsonlSniffEntry = tuple[str, str | None]
+_JsonlCacheKey = tuple[str, str, str, tuple[str, ...]]
+_JSONL_ADAPTER_CACHE: OrderedDict[_JsonlCacheKey, _JsonlSniffEntry] = OrderedDict()
+_JSONL_ADAPTER_CACHE_LOCK = threading.Lock()
+
+
+def _clear_jsonl_adapter_cache() -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE.clear()
+
+
+_paths_safe.register_root_callback(_clear_jsonl_adapter_cache)
+
+
+def _jsonl_adapter_cache_key(ref: ContentRef) -> _JsonlCacheKey:
+    from metabrowser.logutil.parsing import registered_log_adapters
+
+    try:
+        scope = get_source_session().subject.identity
+    except Exception:
+        scope = ""
+    return (scope, ref.storage_tag, ref.fingerprint, registered_log_adapters())
+
+
+def _jsonl_adapter_cache_get(key: _JsonlCacheKey) -> _JsonlSniffEntry | object:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        entry = _JSONL_ADAPTER_CACHE.get(key)
+        if entry is None:
+            return _JSONL_CACHE_MISS
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        return entry
+
+
+def _jsonl_adapter_cache_put(key: _JsonlCacheKey, entry: _JsonlSniffEntry) -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE[key] = entry
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        while len(_JSONL_ADAPTER_CACHE) > _JSONL_ADAPTER_CACHE_MAX:
+            _JSONL_ADAPTER_CACHE.popitem(last=False)
 
 
 def _sniff_jsonl_adapter_lines(lines: list[str]) -> str | None:
@@ -6188,33 +6231,37 @@ def _sniff_jsonl_adapter_lines(lines: list[str]) -> str | None:
     return detect_adapter(lines)
 
 
-def _sniff_jsonl_adapter(target: Path) -> str | None:
-    """Sniff a JSONL/NDJSON file's log adapter from its first non-empty lines."""
-    from metabrowser.jsonl_view import _MAX_LINE_LEN
+def _read_jsonl_sniff_prefix(target: Path) -> bytes:
+    """Read at most ``_JSONL_ADAPTER_SNIFF_BYTES`` logical bytes from *target*.
 
-    lines: list[str] = []
+    Uses ``open_binary`` with bounded chunk reads so uncompressed ``.jsonl``/``.ndjson``
+    files with huge or blank leading lines cannot read past the 256 KiB sniff ceiling.
+    """
+    chunks: list[bytes] = []
+    remaining = _JSONL_ADAPTER_SNIFF_BYTES
     try:
-        with ArtifactPath(target).open_text(
-            errors="replace", max_output_bytes=_JSONL_ADAPTER_SNIFF_BYTES
-        ) as fh:
-            for raw in fh:
-                stripped = raw.strip()
-                if not stripped or len(stripped) > _MAX_LINE_LEN:
-                    continue
-                lines.append(stripped)
-                if len(lines) >= _JSONL_ADAPTER_SNIFF_LINES:
+        with ArtifactPath(target).open_binary(max_output_bytes=_JSONL_ADAPTER_SNIFF_BYTES) as fh:
+            while remaining > 0:
+                chunk = fh.read(min(65_536, remaining))
+                if not chunk:
                     break
+                chunks.append(chunk)
+                remaining -= len(chunk)
     except (ArtifactCompressionError, OSError):
         pass
-    return _sniff_jsonl_adapter_lines(lines)
+    return b"".join(chunks)
 
 
 def _sniff_jsonl_adapter_bytes(data: bytes) -> str | None:
-    """Sniff a JSONL/NDJSON blob prefix's log adapter from its first non-empty lines."""
+    """Sniff a JSONL/NDJSON prefix's log adapter from its first non-empty lines.
+
+    Iterates through ``io.StringIO(..., newline=None)`` rather than ``str.splitlines()``
+    so literal U+2028/U+2029 inside JSON strings never split a record mid-line.
+    """
     from metabrowser.jsonl_view import _MAX_LINE_LEN
 
     lines: list[str] = []
-    for raw in data.decode("utf-8", errors="replace").splitlines():
+    for raw in io.StringIO(data.decode("utf-8", errors="replace"), newline=None):
         stripped = raw.strip()
         if not stripped or len(stripped) > _MAX_LINE_LEN:
             continue
@@ -6224,7 +6271,23 @@ def _sniff_jsonl_adapter_bytes(data: bytes) -> str | None:
     return _sniff_jsonl_adapter_lines(lines)
 
 
-def _classify_content_kind(target: Path, ext: str) -> str:
+def _sniff_jsonl_adapter(target: Path, *, cache_key: _JsonlCacheKey | None = None) -> str | None:
+    """Sniff a JSONL/NDJSON file's log adapter from a bounded 256 KiB byte prefix."""
+    if cache_key is not None:
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            entry = cast(_JsonlSniffEntry, cached)
+            if entry[0] == "adapter":
+                return entry[1]
+    adapter = _sniff_jsonl_adapter_bytes(_read_jsonl_sniff_prefix(target))
+    if cache_key is not None:
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+    return adapter
+
+
+def _classify_content_kind(
+    target: Path, ext: str, *, jsonl_cache_key: _JsonlCacheKey | None = None
+) -> str:
     """The kind ``/api/file`` gives a file on the served folder, for a caller with no
     envelope of its own: an image extension, then text or JSONL through the plugin
     classifier, then a ``magic`` kind, a ``binary = true`` claim, or ``binary`` for bytes that sniff as binary."""
@@ -6234,7 +6297,7 @@ def _classify_content_kind(target: Path, ext: str) -> str:
         text_body, disk_prefix = _sniff_text_body(target)
         if not text_body:
             return _magic_kind(disk_prefix) or _binary_kind(target, ext)
-    adapter = _sniff_jsonl_adapter(target) if ext in JSONL_EXTS else None
+    adapter = _sniff_jsonl_adapter(target, cache_key=jsonl_cache_key) if ext in JSONL_EXTS else None
     return _classify_with_plugins(target, ext, adapter)
 
 
@@ -6386,7 +6449,8 @@ def _classify_served_file(ref: ContentRef) -> str | None:
     target = resolve_session_identity(ref.identity)
     if target is None or not target.is_file():
         return None
-    return _classify_content_kind(target, ref.logical_ext)
+    cache_key = _jsonl_adapter_cache_key(ref) if ref.logical_ext in JSONL_EXTS else None
+    return _classify_content_kind(target, ref.logical_ext, jsonl_cache_key=cache_key)
 
 
 async def _table_content_kind(ref: ContentRef) -> str | None:
@@ -6404,17 +6468,34 @@ async def _table_content_kind(ref: ContentRef) -> str | None:
     kind = plugin_kind_for_git_wire(ref.identity)
     if kind is not None or ref.logical_ext in BROWSER_IMAGE_EXTS:
         return kind or "image"
+    if ref.logical_ext in JSONL_EXTS:
+        cache_key = _jsonl_adapter_cache_key(ref)
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            tag, value = cast(_JsonlSniffEntry, cached)
+            if tag == "binary":
+                return value
+            matched = plugin_kind_for_git_wire(ref.identity, adapter=value)
+            return matched or classify_by_ext(ref.logical_ext, value)
+        prefix = await read_content_window(ref, max_bytes=_JSONL_ADAPTER_SNIFF_BYTES)
+        head_bytes = prefix.data[:SNIFF_PREFIX_BYTES]
+        content_class = classify_prefix(head_bytes)
+        if content_class is ContentClass.BINARY or (
+            ref.logical_ext not in BROWSER_TEXT_EXTS and content_class is not ContentClass.TEXT
+        ):
+            magic = plugin_magic_kind(head_bytes)
+            _jsonl_adapter_cache_put(cache_key, ("binary", magic))
+            return magic
+        adapter = await asyncio.to_thread(_sniff_jsonl_adapter_bytes, prefix.data)
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+        matched = plugin_kind_for_git_wire(ref.identity, adapter=adapter)
+        return matched or classify_by_ext(ref.logical_ext, adapter)
     head = await read_content_window(ref, max_bytes=SNIFF_PREFIX_BYTES)
     content_class = classify_prefix(head.data)
     if content_class is ContentClass.BINARY or (
         ref.logical_ext not in BROWSER_TEXT_EXTS and content_class is not ContentClass.TEXT
     ):
         return plugin_magic_kind(head.data)
-    if ref.logical_ext in JSONL_EXTS:
-        prefix = await read_content_window(ref, max_bytes=_JSONL_ADAPTER_SNIFF_BYTES)
-        adapter = await asyncio.to_thread(_sniff_jsonl_adapter_bytes, prefix.data)
-        matched = plugin_kind_for_git_wire(ref.identity, adapter=adapter)
-        return matched or classify_by_ext(ref.logical_ext, adapter)
     return classify_by_ext(ref.logical_ext)
 
 

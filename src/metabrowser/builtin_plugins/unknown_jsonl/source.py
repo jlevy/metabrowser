@@ -36,10 +36,10 @@ tables (or refusals) sit in ``JSONL_CACHE`` bounded in entries and estimated byt
 
 from __future__ import annotations
 
-import io
 import json
 import math
 import re
+import sys
 import threading
 from array import array
 from collections.abc import Iterator, Mapping, Sequence
@@ -55,6 +55,7 @@ from metabrowser.builtin_plugins.table.memory import (
     SortKey,
     index_bytes,
 )
+from metabrowser.frontmatter_yaml import YAML_MAX_DEPTH
 from metabrowser.plugin_api import (
     TABLE_CARD_MAX_FIELDS,
     TABLE_CELL_PREVIEW_CHARS,
@@ -129,6 +130,26 @@ JSONL_NESTED_READ_CHARS = TABLE_RECORD_VALUE_BYTES
 # RECORDS_BUDGET_CHECK_ROWS since rows may carry nested JSON values).
 JSONL_BUDGET_CHECK_ROWS = 16
 
+# Maximum container nesting depth inside one JSONL object row (matches
+# structured/parser.py STRUCTURED_MAX_DEPTH and frontmatter_yaml.YAML_MAX_DEPTH).
+JSONL_MAX_DEPTH = YAML_MAX_DEPTH
+
+# Maximum total nested containers + nested scalar values retained across a JSONL file
+# (matches STRUCTURED_JSON_MAX_NODES; prevents 16 MiB dense empty-list payloads from
+# retaining >340 MiB of live Python containers in JSONL_CACHE).
+JSONL_MAX_NESTED_NODES = 2_500_000
+
+# Maximum elements in a scalar array that infers/conforms as `list=True` inline chips;
+# larger arrays stay `"json"` so page formatting never iterates millions of elements.
+JSONL_LIST_MAX_ITEMS = 1_000
+
+# Maximum total array elements inspected across sampled rows when inferring a list column.
+JSONL_TYPE_SAMPLE_LIST_ELEMENTS = 10_000
+
+# Maximum nested nodes walked by `_json_length` once a value's length already exceeds the
+# caller's cell bound (keeps cell sizing bounded under ~25 ms even on dense nested arrays).
+_JSON_LENGTH_MAX_NODES = 65_536
+
 # Maximum raw characters stored per malformed/non-object line for the synthetic `$raw` field.
 JSONL_RAW_ERROR_MAX_CHARS = 4096
 
@@ -137,13 +158,16 @@ JSONL_RAW_ERROR_MAX_CHARS = 4096
 JSONL_CACHE_MAX_ENTRIES = 8
 JSONL_CACHE_MAX_BYTES = 256 * 1024 * 1024
 
-# Upper-fit memory estimate coefficients verified against tracemalloc across all five
-# shapes above (1.10x to 2.21x measured held bytes, never below measured).
+# Upper-fit memory estimate coefficients verified against tracemalloc across flat and
+# nested shapes (accounting both top-level cells and retained nested containers/scalars).
 _HELD_BYTES_PER_SOURCE_BYTE = 6
 _HELD_BYTES_PER_ROW = 128
 _HELD_BYTES_PER_CELL = 32
+_HELD_BYTES_PER_NESTED_CONTAINER = 72
+_HELD_BYTES_PER_NESTED_SCALAR = 24
 
 _BOM = b"\xef\xbb\xbf"
+_LINE_SPLIT = re.compile(rb"\r\n|\n|\r")
 _ABSENT = object()
 _PARSE_ERROR_KEY = object()
 _RAW_KEY = object()
@@ -230,10 +254,11 @@ def _infer_scalar_or_mixed(values: Sequence[Any]) -> FieldType:
 def _infer_field(values: Sequence[Any]) -> tuple[FieldType, bool]:
     """Infer ``(field_type, is_list)`` from a field's sampled values.
 
-    When every non-null sampled value is a JSON array holding only homogeneous scalars
-    (with at least one non-null element), infer ``(elem_type, True)`` so scalar arrays
-    render as inline chips and support ``contains:`` filtering and search. Empty-only,
-    nested, or heterogeneous arrays stay ``("json", False)``.
+    When every non-null sampled value is a bounded JSON array holding only homogeneous
+    scalars (with at least one non-null element and at most ``JSONL_LIST_MAX_ITEMS``
+    items), infer ``(elem_type, True)`` so scalar arrays render as inline chips and
+    support ``contains:`` filtering and search. Empty-only, oversized, nested, or
+    heterogeneous arrays stay ``("json", False)``.
     """
 
     present = [value for value in values if value is not None]
@@ -241,12 +266,20 @@ def _infer_field(values: Sequence[Any]) -> tuple[FieldType, bool]:
         return "text", False
     if all(isinstance(value, list) for value in present):
         elements: list[Any] = []
+        inspected = 0
         for item in present:
+            if len(item) > JSONL_LIST_MAX_ITEMS:
+                return "json", False
             for elem in item:
                 if isinstance(elem, _CONTAINERS):
                     return "json", False
                 if elem is not None:
                     elements.append(elem)
+                inspected += 1
+                if inspected >= JSONL_TYPE_SAMPLE_LIST_ELEMENTS:
+                    break
+            if inspected >= JSONL_TYPE_SAMPLE_LIST_ELEMENTS:
+                break
         if not elements:
             return "json", False
         elem_type = _infer_scalar_or_mixed(elements)
@@ -274,7 +307,7 @@ def _conforms_scalar(field_type: FieldType, value: Any) -> bool:
 def _conforms_field(field_type: FieldType, is_list: bool, value: Any) -> bool:
     if not is_list:
         return _conforms_scalar(field_type, value)
-    if not isinstance(value, list):
+    if not isinstance(value, list) or len(value) > JSONL_LIST_MAX_ITEMS:
         return False
     for elem in value:
         if elem is None:
@@ -298,22 +331,75 @@ def _valid_text(text: str) -> str:
     return text
 
 
-def _json_safe(value: Any) -> Any:
-    """Convert a parsed value so every nested key/string is valid UTF-8 and finite JSON."""
+def _int_text(value: int) -> str:
+    """Format *value* as decimal text, falling back to hex past Python's str-digit limit."""
 
-    if value is None or isinstance(value, (bool, int)):
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            return str(value)
+        except ValueError:
+            return hex(value)
+    return str(value)
+
+
+def _json_safe_int(value: int) -> int | str:
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            str(value)
+        except ValueError:
+            return hex(value)
+    return value
+
+
+def _json_safe_scalar(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return _json_safe_int(value)
     if isinstance(value, str):
         return _valid_text(value)
     if isinstance(value, float):
         return value if math.isfinite(value) else _text_of(value)
-    if isinstance(value, Mapping):
-        mapping: Mapping[Any, Any] = value
-        return {_valid_text(str(key)): _json_safe(item) for key, item in mapping.items()}
-    if isinstance(value, list):
-        items: list[Any] = value
-        return [_json_safe(item) for item in items]
     return _valid_text(_text_of(value))
+
+
+def _json_safe(value: Any) -> Any:
+    """Iteratively convert a parsed value so every nested key/string is valid UTF-8 and finite JSON."""
+
+    if not isinstance(value, _CONTAINERS):
+        return _json_safe_scalar(value)
+    root_holder: list[Any] = [None]
+    stack: list[tuple[Any, Any, Any]] = [(value, root_holder, 0)]
+    while stack:
+        current, parent, slot = stack.pop()
+        if isinstance(current, Mapping):
+            out_map: dict[str, Any] = {}
+            parent[slot] = out_map
+            pending: dict[str, Any] = {}
+            mapping: Mapping[Any, Any] = current
+            for key, item in mapping.items():
+                safe_key = _valid_text(str(key))
+                if isinstance(item, _CONTAINERS):
+                    out_map[safe_key] = None
+                    pending[safe_key] = item
+                else:
+                    pending.pop(safe_key, None)
+                    out_map[safe_key] = _json_safe_scalar(item)
+            for safe_key, child in reversed(list(pending.items())):
+                stack.append((child, out_map, safe_key))
+        else:
+            items: list[Any] = current
+            out_list: list[Any] = [None] * len(items)
+            parent[slot] = out_list
+            for idx in range(len(items) - 1, -1, -1):
+                item = items[idx]
+                if isinstance(item, _CONTAINERS):
+                    stack.append((item, out_list, idx))
+                else:
+                    out_list[idx] = _json_safe_scalar(item)
+    return root_holder[0]
 
 
 def _json_string(text: str, limit: int | None = None) -> str:
@@ -326,7 +412,8 @@ def _scalar_json(value: Any, limit: int | None = None) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
-        return int.__repr__(value)
+        text = _int_text(value)
+        return _json_string(text, limit) if text.startswith(("0x", "-0x")) else text
     if isinstance(value, float) and math.isfinite(value):
         return float.__repr__(value)
     if isinstance(value, str):
@@ -398,10 +485,15 @@ def _scalar_length(value: Any, known: dict[int, int]) -> int:
     return len(_scalar_json(value))
 
 
-def _json_length(value: Any, known: dict[int, int]) -> int:
-    """Count the compact JSON length of *value* iteratively without building the string."""
+def _json_length(value: Any, known: dict[int, int], *, max_len: int | None = None) -> int | None:
+    """Count the compact JSON length of *value* iteratively without building the string.
 
-    if not isinstance(value, _CONTAINERS):
+    When *max_len* is set and the walk has already exceeded both *max_len* characters and
+    ``_JSON_LENGTH_MAX_NODES`` visited nodes, stops early and returns ``None``.
+    """
+
+    vtype = type(value)
+    if vtype is not dict and vtype is not list and not isinstance(value, _CONTAINERS):
         return _scalar_length(value, known)
     found = known.get(id(value))
     if found is not None:
@@ -410,17 +502,24 @@ def _json_length(value: Any, known: dict[int, int]) -> int:
     members: list[Iterator[Any]] = []
     mappings: list[bool] = []
     totals: list[int] = []
+    visited = 0
+    grand_total = 0
     item = value
     while True:
         container: Mapping[Any, Any] | list[Any] = item
         nodes.append(container)
-        if isinstance(container, Mapping):
+        if type(container) is dict or isinstance(container, Mapping):
             members.append(iter(container.items()))
             mappings.append(True)
         else:
             members.append(iter(container))
             mappings.append(False)
-        totals.append(2 + max(len(container) - 1, 0))
+        overhead = 2 + max(len(container) - 1, 0)
+        totals.append(overhead)
+        grand_total += overhead
+        visited += 1
+        if max_len is not None and visited >= _JSON_LENGTH_MAX_NODES and grand_total > max_len:
+            return None
         while True:
             member = next(members[-1], _END)
             if member is _END:
@@ -435,17 +534,37 @@ def _json_length(value: Any, known: dict[int, int]) -> int:
                 continue
             if mappings[-1]:
                 key, child = member
-                totals[-1] += len(_json_string(str(key))) + 1
+                key_len = len(_json_string(str(key))) + 1
+                totals[-1] += key_len
+                grand_total += key_len
             else:
                 child = member
-            if not isinstance(child, _CONTAINERS):
-                totals[-1] += _scalar_length(child, known)
+            child_type = type(child)
+            if (
+                child_type is not dict
+                and child_type is not list
+                and not isinstance(child, _CONTAINERS)
+            ):
+                scalar_len = _scalar_length(child, known)
+                totals[-1] += scalar_len
+                grand_total += scalar_len
+                visited += 1
+                if (
+                    max_len is not None
+                    and visited >= _JSON_LENGTH_MAX_NODES
+                    and grand_total > max_len
+                ):
+                    return None
                 continue
             found = known.get(id(child))
             if found is None:
                 item = child
                 break
             totals[-1] += found
+            grand_total += found
+            visited += 1
+            if max_len is not None and visited >= _JSON_LENGTH_MAX_NODES and grand_total > max_len:
+                return None
 
 
 def _nested_text(value: Any) -> str:
@@ -484,7 +603,7 @@ def _text_of(value: Any) -> str:
             return "Infinity" if value > 0 else "-Infinity"
         return repr(value)
     if isinstance(value, int):
-        return str(value)
+        return _int_text(value)
     if isinstance(value, _CONTAINERS):
         return _nested_text(value)
     return str(value)
@@ -524,7 +643,12 @@ def _bound(max_chars: int | None, max_bytes: int | None) -> int | None:
 
 
 def _shown(
-    text: str, *, max_chars: int | None, max_bytes: int | None, length: int | None = None
+    text: str,
+    *,
+    max_chars: int | None,
+    max_bytes: int | None,
+    length: int | None = None,
+    omit_length: bool = False,
 ) -> Cell:
     whole = len(text) if length is None else length
     bound = _bound(max_chars, max_bytes)
@@ -532,10 +656,10 @@ def _shown(
     valid = _valid_text(start)
     cell = text_cell(valid, max_chars=max_chars, max_bytes=max_bytes)
     shown: str = cell if isinstance(cell, str) else cell["text"]
-    if valid is start and len(shown) == whole:
+    if valid is start and len(shown) == whole and not omit_length:
         return shown
     envelope: dict[str, Any] = {"text": shown}
-    if len(shown) != whole:
+    if not omit_length and len(shown) != whole:
         envelope["length"] = whole
     if valid is not start:
         envelope["invalid_utf8"] = True
@@ -545,19 +669,23 @@ def _shown(
 def _nested_cell(
     value: Any, *, max_chars: int | None, max_bytes: int | None, known: dict[int, int]
 ) -> Cell:
-    length = _json_length(value, known)
     bound = _bound(max_chars, max_bytes)
-    fits = bound is None or length <= bound
-    if fits and max_bytes is not None and 4 * length > max_bytes:
+    length = _json_length(value, known, max_len=bound)
+    fits = length is not None and (bound is None or length <= bound)
+    if fits and length is not None and max_bytes is not None and 4 * length > max_bytes:
         text = _json_text(value, length)
         fits = len(text.encode("utf-8", errors="surrogatepass")) <= max_bytes
     if fits:
         return {"json": _json_safe(value)}
+    limit = (
+        bound if bound is not None else (length if length is not None else JSONL_NESTED_READ_CHARS)
+    )
     return _shown(
-        _json_text(value, bound if bound is not None else length),
+        _json_text(value, limit),
         max_chars=max_chars,
         max_bytes=max_bytes,
         length=length,
+        omit_length=length is None,
     )
 
 
@@ -582,19 +710,23 @@ def _scalar_list_cell(
 ) -> Cell:
     """Emit a conforming scalar list as a plain JSON array when it fits the cell bound."""
 
-    length = _json_length(value, known)
     bound = _bound(max_chars, max_bytes)
-    fits = bound is None or length <= bound
-    if fits and max_bytes is not None and 4 * length > max_bytes:
+    length = _json_length(value, known, max_len=bound)
+    fits = length is not None and (bound is None or length <= bound)
+    if fits and length is not None and max_bytes is not None and 4 * length > max_bytes:
         text = _json_text(value, length)
         fits = len(text.encode("utf-8", errors="surrogatepass")) <= max_bytes
     if fits:
         return [_scalar_list_item(item) for item in value]
+    limit = (
+        bound if bound is not None else (length if length is not None else JSONL_NESTED_READ_CHARS)
+    )
     return _shown(
-        _json_text(value, bound if bound is not None else length),
+        _json_text(value, limit),
         max_chars=max_chars,
         max_bytes=max_bytes,
         length=length,
+        omit_length=length is None,
     )
 
 
@@ -875,6 +1007,108 @@ def _schema(table: _JsonlTable) -> TableSchema:
 # ── Streaming parser ───────────────────────────────────────────
 
 
+def _iter_jsonl_lines(data: bytes) -> Iterator[tuple[bytes, bool]]:
+    """Yield ``(line_without_terminator, complete)`` splitting only on CRLF, LF, or CR.
+
+    A final chunk with no line terminator — or ending in a bare trailing ``\\r`` at EOF
+    where a bounded window may have split ``\\r\\n`` — is marked ``complete=False``.
+    """
+
+    pos = 0
+    end = len(data)
+    for match in _LINE_SPLIT.finditer(data):
+        line = data[pos : match.start()]
+        term = match.group(0)
+        pos = match.end()
+        complete = not (term == b"\r" and pos == end)
+        yield line, complete
+    if pos < end:
+        yield data[pos:], False
+
+
+def _inspect_nested(
+    obj: dict[str, Any], *, max_depth: int, remaining_nodes: int
+) -> tuple[int, int] | str:
+    """Check container nesting depth and count nested containers/scalars inside *obj*.
+
+    Returns ``(nested_containers, nested_scalars)``, ``"depth"`` if nesting exceeds
+    *max_depth*, or ``"budget"`` if nested nodes exceed *remaining_nodes*.
+    """
+
+    stack: list[tuple[Any, int]] = []
+    nested_containers = 0
+    nested_scalars = 0
+    for val in obj.values():
+        vtype = type(val)
+        if vtype is dict or vtype is list:
+            nested_containers += 1
+            if nested_containers > remaining_nodes:
+                return "budget"
+            stack.append((val, 1))
+    if not stack:
+        return 0, 0
+    while stack:
+        current, level = stack.pop()
+        if level > max_depth:
+            return "depth"
+        children: Any = current.values() if type(current) is dict else current
+        if not children:
+            continue
+        next_level = level + 1
+        if next_level > max_depth:
+            return "depth"
+        for child in children:
+            ctype = type(child)
+            if ctype is dict or ctype is list:
+                nested_containers += 1
+                if nested_containers + nested_scalars > remaining_nodes:
+                    return "budget"
+                stack.append((child, next_level))
+            else:
+                nested_scalars += 1
+                if nested_containers + nested_scalars > remaining_nodes:
+                    return "budget"
+    return nested_containers, nested_scalars
+
+
+def _retain_row_keys(
+    obj: dict[str, Any], keys: dict[str, None]
+) -> tuple[dict[str, Any], list[str], bool]:
+    """Select retained fields for *obj* without mutating *keys* or scanning past the cap.
+
+    Returns ``(stored_obj, new_keys_to_add, row_fields_cut)``.
+    """
+
+    if len(keys) >= JSONL_MAX_FIELDS:
+        if len(obj) > len(keys):
+            return {k: obj[k] for k in keys if k in obj}, [], True
+        extra = False
+        for key in obj:
+            if key not in keys:
+                extra = True
+                break
+        if extra:
+            return {k: v for k, v in obj.items() if k in keys}, [], True
+        return obj, [], False
+
+    room = JSONL_MAX_FIELDS - len(keys)
+    new_keys: list[str] = []
+    cut = False
+    for key in obj:
+        if key not in keys:
+            if len(new_keys) >= room:
+                cut = True
+                break
+            new_keys.append(key)
+    if not cut:
+        return obj, new_keys, False
+    retained = set(new_keys)
+    pruned = {k: obj[k] for k in keys if k in obj}
+    for k in retained:
+        pruned[k] = obj[k]
+    return pruned, new_keys, True
+
+
 def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _JsonlTable:
     """Parse one bounded read of a JSONL/NDJSON file into a :class:`_JsonlTable`.
 
@@ -890,30 +1124,28 @@ def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _Jsonl
     sample_objects: list[dict[str, Any]] = []
     keys: dict[str, None] = {}
     cells = 0
+    nested_containers = 0
+    nested_scalars = 0
     rows_cut = has_more
     fields_cut = False
     valid_objects = 0
     has_bad_lines = False
     first_bad_detail: str | None = None
-    non_blank_lines = 0
 
-    stream = io.BytesIO(data)
     line_no = 0
-    for raw_line in stream:
+    for stripped, complete in _iter_jsonl_lines(data):
         line_no += 1
-        has_newline = raw_line.endswith(b"\n")
-        if has_more and not has_newline:
+        if has_more and not complete:
             # The window ended mid-line at the byte bound; drop the incomplete trailing line.
             rows_cut = True
             break
-        stripped = raw_line.rstrip(b"\r\n")
         if not stripped.strip():
             continue
-        non_blank_lines += 1
 
         bad_reason: str | None = None
         raw_preview: str = ""
         raw_length = 0
+        line_text: str = ""
         parsed: Any = None
         try:
             line_text = stripped.decode("utf-8")
@@ -940,40 +1172,59 @@ def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _Jsonl
                     raw_length = len(line_text)
                     raw_preview = line_text[:JSONL_RAW_ERROR_MAX_CHARS]
 
-        if bad_reason is not None:
-            if first_bad_detail is None:
-                first_bad_detail = f"Line {line_no}: {bad_reason}"
-            if len(rows) >= JSONL_MAX_ROWS or cells + 2 > JSONL_MAX_CELLS:
-                rows_cut = True
-                break
-            rows.append(
-                _BadLine(
-                    line_no=line_no,
-                    error=bad_reason,
-                    raw=raw_preview,
-                    raw_length=raw_length,
-                )
+        if bad_reason is None:
+            obj: dict[str, Any] = parsed
+            stored_obj, new_keys, row_fields_cut = _retain_row_keys(obj, keys)
+            remaining_nested = JSONL_MAX_NESTED_NODES - (nested_containers + nested_scalars)
+            nested = _inspect_nested(
+                stored_obj, max_depth=JSONL_MAX_DEPTH, remaining_nodes=remaining_nested
             )
-            cells += 2
-            has_bad_lines = True
-            continue
+            if isinstance(nested, tuple):
+                row_containers, row_scalars = nested
+                row_cells = len(stored_obj)
+                if len(rows) >= JSONL_MAX_ROWS or cells + row_cells > JSONL_MAX_CELLS:
+                    rows_cut = True
+                    break
+                for key in new_keys:
+                    keys[key] = None
+                if row_fields_cut:
+                    fields_cut = True
+                rows.append(stored_obj)
+                valid_objects += 1
+                cells += row_cells
+                nested_containers += row_containers
+                nested_scalars += row_scalars
+                if len(sample_objects) < JSONL_TYPE_SAMPLE_ROWS:
+                    sample_objects.append(stored_obj)
+                continue
+            if nested == "depth":
+                bad_reason = "JSON nesting exceeds maximum depth"
+                raw_length = len(line_text)
+                raw_preview = line_text[:JSONL_RAW_ERROR_MAX_CHARS]
+            else:
+                if valid_objects == 0:
+                    bad_reason = "JSON object exceeds maximum nested value limit"
+                    raw_length = len(line_text)
+                    raw_preview = line_text[:JSONL_RAW_ERROR_MAX_CHARS]
+                else:
+                    rows_cut = True
+                    break
 
-        obj: dict[str, Any] = parsed
-        row_cells = min(len(obj), JSONL_MAX_FIELDS)
-        if len(rows) >= JSONL_MAX_ROWS or cells + row_cells > JSONL_MAX_CELLS:
+        if first_bad_detail is None:
+            first_bad_detail = f"Line {line_no}: {bad_reason}"
+        if len(rows) >= JSONL_MAX_ROWS or cells + 2 > JSONL_MAX_CELLS:
             rows_cut = True
             break
-        rows.append(obj)
-        valid_objects += 1
-        cells += row_cells
-        if len(sample_objects) < JSONL_TYPE_SAMPLE_ROWS:
-            sample_objects.append(obj)
-        for key in obj:
-            if key not in keys:
-                if len(keys) >= JSONL_MAX_FIELDS:
-                    fields_cut = True
-                    continue
-                keys[key] = None
+        rows.append(
+            _BadLine(
+                line_no=line_no,
+                error=bad_reason,
+                raw=raw_preview,
+                raw_length=raw_length,
+            )
+        )
+        cells += 2
+        has_bad_lines = True
 
     if valid_objects == 0:
         if first_bad_detail is not None:
@@ -982,11 +1233,14 @@ def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _Jsonl
                 detail=first_bad_detail,
             )
         if has_more:
+            detail_msg = (
+                f"No JSON objects appeared within the {JSONL_PARSE_MAX_BYTES / 2**20:g} MiB read limit."
+                if line_no > 1
+                else f"The first line exceeds the {JSONL_PARSE_MAX_BYTES / 2**20:g} MiB read limit."
+            )
             raise SourceUnreadableError(
                 "This JSONL file does not hold JSON objects to show as a table.",
-                detail=(
-                    f"The first line exceeds the {JSONL_PARSE_MAX_BYTES / 2**20:g} MiB read limit."
-                ),
+                detail=detail_msg,
             )
         # Truly empty or whitespace-only file: empty table with no columns.
         return _JsonlTable(
@@ -1017,6 +1271,8 @@ def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _Jsonl
         source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
         + len(rows) * _HELD_BYTES_PER_ROW
         + cells * _HELD_BYTES_PER_CELL
+        + nested_containers * _HELD_BYTES_PER_NESTED_CONTAINER
+        + nested_scalars * _HELD_BYTES_PER_NESTED_SCALAR
     )
     return _JsonlTable(
         generation=generation,

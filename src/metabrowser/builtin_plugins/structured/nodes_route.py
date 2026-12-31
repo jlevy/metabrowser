@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import re
+import sys
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
@@ -413,7 +414,15 @@ def _grid_value(value: object, depth: int = 0) -> bool:
         return True
     if type(value) is float:
         return math.isfinite(value)
-    return value is None or type(value) in (int, bool)
+    if type(value) is int:
+        limit = sys.get_int_max_str_digits()
+        if limit and value.bit_length() // 3 + 1 > limit:
+            try:
+                str(value)
+            except ValueError:
+                return False
+        return True
+    return value is None or type(value) is bool
 
 
 def _fallback_grid(data: bytes, ext: str, error_byte: int) -> bool:

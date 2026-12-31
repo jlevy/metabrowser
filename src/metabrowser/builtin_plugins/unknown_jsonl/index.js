@@ -39,7 +39,7 @@
     const pending = structuredTreePromise;
     void pending.then(
       (tree) => {
-        if (disposed || !host.isConnected) {
+        if (disposed) {
           return;
         }
         const mount = host.ownerDocument.createElement("div");
@@ -51,7 +51,7 @@
         if (structuredTreePromise === pending) {
           structuredTreePromise = null;
         }
-        if (!disposed && host.isConnected) {
+        if (!disposed) {
           host.textContent = JSON.stringify(value);
         }
       },

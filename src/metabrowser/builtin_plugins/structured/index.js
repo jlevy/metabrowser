@@ -463,6 +463,18 @@ export { expansion, renderInlineTree, renderSourceFallback as renderSource, rend
 /** @type {Promise<TableExports> | null} */
 let table = null;
 
+/** @returns {Promise<TableExports>} */
+function loadTableModule() {
+  table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
+  const pending = table;
+  return pending.catch((err) => {
+    if (table === pending) {
+      table = null;
+    }
+    throw err;
+  });
+}
+
 // A record's value is at most TABLE_RECORD_VALUE_BYTES of JSON, and its tree is
 // drawn whole, not virtualized. Its first draw opens a flat list whole: in headless
 // Chrome a record holding a list of 12,750 integers (65,391 bytes of JSON, the
@@ -526,6 +538,8 @@ mb.registerView("structured", "table", {
     let active = null;
     /** @type {string | null | undefined} */
     let currentTable;
+    /** @type {string | null | undefined} */
+    let mountingTable;
     let mountSeq = 0;
     let suspended = false;
     let disposed = false;
@@ -543,91 +557,116 @@ mb.registerView("structured", "table", {
         return;
       }
       const pointer = selectedTable();
-      if (active && pointer === currentTable) {
+      if (active && pointer === currentTable && mountingTable === undefined) {
         return;
       }
+      if (mountingTable !== undefined && pointer === mountingTable) {
+        return;
+      }
+      const prevTable = currentTable;
       const seq = ++mountSeq;
-      if (pointer !== null) {
-        table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
-        const { mountTable } = await table;
+      mountingTable = pointer;
+      try {
+        if (pointer !== null) {
+          const { mountTable } = await loadTableModule();
+          if (disposed || suspended || seq !== mountSeq) {
+            return;
+          }
+          active?.dispose?.();
+          active = null;
+          const host = container.ownerDocument.createElement("div");
+          host.className = "table-view-mount";
+          container.replaceChildren(host);
+          currentTable = pointer;
+          active = mountTable(host, {
+            path,
+            table: pointer,
+            catalogAddress: { path },
+            openCollectionAddress: openTarget,
+            renderJson: renderRecordValue,
+            onGenerationChange: resetReader,
+          });
+          if (seq === mountSeq) {
+            mountingTable = undefined;
+          }
+          await active.ready;
+          return;
+        }
+
+        if (prevTable !== null && prevTable !== undefined) {
+          // Returning from a wrapped table (?table=) to Values: drop any cached
+          // revision so a file edit that happened while viewing the table does
+          // not trigger a stale-revision 409 on the Values projection.
+          resetReader();
+        }
+        const host = container.ownerDocument.createElement("div");
+        host.className = "table-view-mount";
+        const mounted = await mb.mountStructuredNodeTable(
+          host,
+          async (...args) => (await pages()).table(...args),
+          {
+            initialExpansion: "standalone",
+            openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
+            copyRow: async (...args) => (await pages()).copyRow(...args),
+            loadMore: async (...args) => (await pages()).loadMore(...args),
+            openRecordTable(targetPointer) {
+              openTarget(tableAddress(targetPointer));
+            },
+            recordTableHref:
+              typeof mb.navigation?.href === "function"
+                ? (targetPointer) => mb.navigation.href(tableAddress(targetPointer))
+                : undefined,
+            async mountRecords(recordHost, createRowCopy) {
+              const { mountTable } = await loadTableModule();
+              return mountTable(recordHost, {
+                path,
+                renderJson: renderRecordValue,
+                onGenerationChange: resetReader,
+                rowAction: createRowCopy
+                  ? {
+                      label: "Copy record",
+                      render(_key, position) {
+                        return position === null
+                          ? null
+                          : createRowCopy(`Copy record ${position}`, {
+                              document: 0,
+                              path: [position - 1],
+                              offset: 0,
+                            });
+                      },
+                    }
+                  : undefined,
+              });
+            },
+          },
+        );
         if (disposed || suspended || seq !== mountSeq) {
+          mounted?.dispose?.();
           return;
         }
         active?.dispose?.();
-        const host = container.ownerDocument.createElement("div");
-        host.className = "table-view-mount";
         container.replaceChildren(host);
-        currentTable = pointer;
-        active = mountTable(host, {
-          path,
-          table: pointer,
-          catalogAddress: { path },
-          openCollectionAddress: openTarget,
-          renderJson: renderRecordValue,
-          onGenerationChange: resetReader,
-        });
-        await active.ready;
-        return;
+        currentTable = null;
+        active = mounted;
+        if (seq === mountSeq) {
+          mountingTable = undefined;
+        }
+        await mounted?.ready;
+      } finally {
+        if (seq === mountSeq) {
+          mountingTable = undefined;
+        }
       }
-
-      const mounted = await mb.mountStructuredNodeTable(
-        container,
-        async (...args) => (await pages()).table(...args),
-        {
-          initialExpansion: "standalone",
-          openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
-          copyRow: async (...args) => (await pages()).copyRow(...args),
-          loadMore: async (...args) => (await pages()).loadMore(...args),
-          openRecordTable(pointer) {
-            openTarget(tableAddress(pointer));
-          },
-          recordTableHref:
-            typeof mb.navigation?.href === "function"
-              ? (pointer) => mb.navigation.href(tableAddress(pointer))
-              : undefined,
-          async mountRecords(host, createRowCopy) {
-            table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
-            const { mountTable } = await table;
-            return mountTable(host, {
-              path,
-              renderJson: renderRecordValue,
-              onGenerationChange: resetReader,
-              rowAction: createRowCopy
-                ? {
-                    label: "Copy record",
-                    render(_key, position) {
-                      return position === null
-                        ? null
-                        : createRowCopy(`Copy record ${position}`, {
-                            document: 0,
-                            path: [position - 1],
-                            offset: 0,
-                          });
-                    },
-                  }
-                : undefined,
-            });
-          },
-        },
-      );
-      if (disposed || suspended || seq !== mountSeq) {
-        mounted?.dispose?.();
-        return;
-      }
-      active?.dispose?.();
-      currentTable = null;
-      active = mounted;
-      await mounted?.ready;
     }
 
-    const onPopState = () => {
+    const onNavigation = () => {
       if (!disposed && !suspended) {
         void sync();
       }
     };
-    window.addEventListener?.("popstate", onPopState);
+    window.addEventListener?.("popstate", onNavigation);
+    window.addEventListener?.("metabrowser:navigation-fragment", onNavigation);
     const initialReady = sync();
-    await initialReady;
     return Object.freeze({
       ready: initialReady,
       suspend() {
@@ -636,8 +675,10 @@ mb.registerView("structured", "table", {
         }
         suspended = true;
         mountSeq += 1;
+        mountingTable = undefined;
         stopWarmup();
-        window.removeEventListener?.("popstate", onPopState);
+        window.removeEventListener?.("popstate", onNavigation);
+        window.removeEventListener?.("metabrowser:navigation-fragment", onNavigation);
         active?.suspend?.();
       },
       resume() {
@@ -645,8 +686,8 @@ mb.registerView("structured", "table", {
           return;
         }
         suspended = false;
-        window.addEventListener?.("popstate", onPopState);
-        active?.resume?.();
+        window.addEventListener?.("popstate", onNavigation);
+        window.addEventListener?.("metabrowser:navigation-fragment", onNavigation);
         if (
           container.isConnected !== false &&
           !cancelWarmup &&
@@ -654,7 +695,11 @@ mb.registerView("structured", "table", {
         ) {
           cancelWarmup = scheduleParsedTreeWarmup(path, revision ?? "");
         }
-        void sync();
+        if (active && selectedTable() === currentTable) {
+          active.resume?.();
+        } else {
+          void sync();
+        }
       },
       dispose() {
         if (disposed) {
@@ -663,8 +708,10 @@ mb.registerView("structured", "table", {
         disposed = true;
         suspended = false;
         mountSeq += 1;
+        mountingTable = undefined;
         stopWarmup();
-        window.removeEventListener?.("popstate", onPopState);
+        window.removeEventListener?.("popstate", onNavigation);
+        window.removeEventListener?.("metabrowser:navigation-fragment", onNavigation);
         active?.dispose?.();
         active = null;
       },
