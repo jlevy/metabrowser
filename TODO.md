@@ -7,11 +7,12 @@ Beads track the work.
 ## Release State
 
 The published CLI is
-[0.18.0](https://github.com/jlevy/metabrowser/releases/tag/v0.18.0). The native alpha
-(`macos-v0.1.0`) was qualified against CLI 0.17.0, while `main`’s macOS app targets
-unpublished CLI 0.19.0. Signed macOS distribution has its own
-[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md).
-See [CHANGELOG.md](CHANGELOG.md), [the CLI release queue](changelog.d/README.md), and
+[0.19.0](https://github.com/jlevy/metabrowser/releases/tag/v0.19.0). The native alpha
+(`macos-v0.2.0`) is qualified against CLI 0.19.0. Signed, notarized macOS distribution
+for `macos-v0.3.0` has its own
+[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
+(epic `mb-i2tn`). See [CHANGELOG.md](CHANGELOG.md),
+[the CLI release queue](changelog.d/README.md), and
 [the native release queue](apps/macos/changelog.d/README.md) for merged changes that
 have yet to ship.
 
@@ -19,7 +20,7 @@ have yet to ship.
 
 | Workstream | Governing plans and tracking |
 | --- | --- |
-| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-r3gg`). Unsigned alpha `macos-v0.1.0`, desktop handoff, Setup and Doctor, and cached mirror restore ship. Registered-root reuse and signed notarized distribution remain open. |
+| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-i2tn`, `mb-r3gg`). Unsigned alphas `macos-v0.1.0` and `macos-v0.2.0`, GitHub O5/O4 environment protections (`mb-o68b`), desktop handoff, Setup and Doctor, and cached mirror restore ship. Owner Apple signing setup (`mb-6hsz`, `mb-22t3`), notarized `macos-v0.3.0` (`mb-r3gg`), and registered-root reuse remain open. |
 | Inventory and live files | [Swappable inventory backend on fdu](docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md) (`mb-14ro`). The Python provider ships, and Phase 0 steps 0.1 and 0.2 have landed. Remaining contract alignment, conformance, and vendoring stay open. |
 | Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md) (`mb-mpo0`), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-ww58`, `mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
 | Repository library and cache | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-k7zy`, `mb-0ybg`) and [cache format isolation](docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md) (`mb-x0ay`, `mb-9oao`). Mirror acquisition, pinned reading, cache inventory, explicit cleanup, and format-keyed GitHub stores (Phases 1–2, #1236) ship. Format leases, idle collection, catalog refresh, SSH acquisition, and large repositories remain open. |

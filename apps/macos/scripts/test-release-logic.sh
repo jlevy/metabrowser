@@ -74,7 +74,7 @@ said() {
 
 export HOME="$work/home"
 mkdir -p "$HOME/Library/Keychains"
-unset SIGN_KEYCHAIN SIGN_IDENTITY APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER ONLINE
+unset SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL SIGN_IDENTITY APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER ONLINE
 
 # A commit stamp accounts for assets outside apps/macos when they ship in the bundle.
 test_bundle_input_provenance() {
@@ -498,7 +498,7 @@ reset_case() {
   case_roots="apple-root"
   case_history=0
   : >"$test_release"
-  unset SIGN_IDENTITY ONLINE APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+  unset SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL SIGN_IDENTITY ONLINE APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
 }
 
 security() {
@@ -509,12 +509,16 @@ security() {
         failed) return 50 ;;
         empty) ;;
         0) printf '    "%s"\n' "$test_login" ;;
-        *) printf '    "%s"\n    "%s"\n' "$test_login" "$test_release" ;;
+        *) printf '    "%s"\n    "%s"\n' "$test_login" "${SIGN_KEYCHAIN:-$test_release}" ;;
       esac
       ;;
-    login-keychain) printf '    "%s"\n' "$test_login" ;;
+    login-keychain)
+      # macOS 26 exits 1 with empty output when given `-d user`; require plain `login-keychain`.
+      (($# == 1)) || return 1
+      printf '    "%s"\n' "$test_login"
+      ;;
     find-identity)
-      if [[ "$keychain" == "$test_release" ]]; then
+      if [[ "$keychain" == "${SIGN_KEYCHAIN:-$test_release}" ]]; then
         # shellcheck disable=SC2086 # one word per identity
         identity_listing $case_release_identities
       elif [[ -n "$case_login_identities" ]]; then
@@ -528,7 +532,7 @@ security() {
       case "$*" in
         *"Apple Root CA"*) for cert in $case_roots; do cat "$certs/$cert.pem"; done ;;
         *"Developer ID Application"*)
-          [[ "$keychain" == "$test_release" ]] || return 44
+          [[ "$keychain" == "${SIGN_KEYCHAIN:-$test_release}" ]] || return 44
           for entry in $case_release_identities; do cat "$certs/${entry%%|*}.pem"; done
           ;;
         *"Developer ID Certification Authority"*)
@@ -797,8 +801,43 @@ export ONLINE=1
 case_status="${case_status/unlocked=0/unlocked=1}"
 case_history=1
 doctor 0 1 1 "ONLINE=1 fails when the notary service refuses" "FAIL: notarytool history failed (O2, O3)"
+
+# Ephemeral CI keychains (SIGN_KEYCHAIN_EPHEMERAL=1): must stay unlocked with no idle
+# lock timeout so slow notarization waits cannot auto-lock them mid-job, and must never
+# point at the persistent local release keychain.
+ephemeral_kc="$work/ci-ephemeral.keychain-db"
+: >"$ephemeral_kc"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 1 0 0 "an ephemeral CI keychain with no idle timeout passes release preflight" \
+  "ok: it is unlocked (ephemeral CI keychain, deleted on job exit)" \
+  "ok: it stays unlocked for this ephemeral CI job (no idle lock timeout)"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=1\nuse_lock_interval=0\nlock_interval=900'
+doctor 1 1 1 "an ephemeral CI keychain with a 900 s idle timeout fails release preflight" \
+  "FAIL: an ephemeral CI keychain must not auto-lock mid-notarization"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=0\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 1 1 1 "a locked ephemeral CI keychain fails release preflight" \
+  "FAIL: the ephemeral CI keychain is locked"
+reset_case
+export SIGN_KEYCHAIN_EPHEMERAL=1
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 0 1 1 "SIGN_KEYCHAIN_EPHEMERAL=1 refuses the persistent default release keychain" \
+  "never the persistent release keychain"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=bogus
+doctor 0 1 1 "an invalid SIGN_KEYCHAIN_EPHEMERAL value fails closed" \
+  "FAIL: SIGN_KEYCHAIN_EPHEMERAL must be 0 or 1"
+
 unset -f security keychain_status xcodebuild xcrun
-unset ONLINE SIGN_IDENTITY
+unset ONLINE SIGN_IDENTITY SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL
 
 # ── signature_facts and developer_id_problems ────────────────
 # `codesign -dvvv` output for a notarizable app: a Developer ID signature with the
@@ -1832,6 +1871,60 @@ if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE=notarized requires secret
   pass "ci-release-build.sh in notarized mode fails loudly when secrets are missing rather than falling back"
 else
   fail "ci-release-build.sh in notarized mode without secrets: status $status: $(cat "$work/out")"
+fi
+# ci-release-build.sh in notarized mode exports SIGN_KEYCHAIN_EPHEMERAL=1 and ONLINE=1
+# into scripts/release.sh so bad API credentials fail before compiling Swift and the
+# ephemeral keychain contract is enforced.
+app_copy "$work/ci-notarized"
+cp scripts/ci-release-build.sh "$work/ci-notarized/scripts/"
+cat >"$work/ci-notarized/scripts/ci-keychain.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "ci-keychain $*" >>"$CI_KEYCHAIN_DIR/calls"
+EOF
+cat >"$work/ci-notarized/scripts/release.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+source scripts/common.sh
+variant_settings release
+mkdir -p build
+printf 'ephemeral=%s online=%s keychain=%s api_key=%s identity=%s\n' \
+  "${SIGN_KEYCHAIN_EPHEMERAL:-}" "${ONLINE:-}" "${SIGN_KEYCHAIN:-}" "${APPLE_API_KEY:-}" "${SIGN_IDENTITY:-}" \
+  >"$CI_KEYCHAIN_DIR/release-env"
+printf 'fake dmg\n' >"build/$(basename "$dmg")"
+write_checksum "build/$(basename "$dmg")"
+EOF
+chmod +x "$work/ci-notarized/scripts/ci-keychain.sh" "$work/ci-notarized/scripts/release.sh"
+mkdir -p "$work/ci-notarized-state"
+run env CI_KEYCHAIN_DIR="$work/ci-notarized-state" \
+  MACOS_RELEASE_SIGNING_MODE=notarized \
+  MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
+  MACOS_CERT_P12_BASE64="dGVzdA==" \
+  MACOS_CERT_P12_PASSWORD="secret" \
+  APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
+  APPLE_API_KEY_ID="KEYID12345" \
+  APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
+  bash "$work/ci-notarized/scripts/ci-release-build.sh"
+if ((status == 0)) &&
+  grep -qF "ephemeral=1 online=1 keychain=$work/ci-notarized-state/release.keychain-db api_key=$work/ci-notarized-state/AuthKey.p8" "$work/ci-notarized-state/release-env" &&
+  grep -qF "ci-keychain cleanup" "$work/ci-notarized-state/calls"; then
+  pass "ci-release-build.sh in notarized mode passes SIGN_KEYCHAIN_EPHEMERAL=1 and ONLINE=1 to release.sh and cleans up"
+else
+  fail "ci-release-build.sh notarized wiring: status $status: $(cat "$work/out") env=[$(cat "$work/ci-notarized-state/release-env" 2>/dev/null || true)]"
+fi
+# ci-keychain.sh import refuses a base64-encoded or non-PEM APPLE_API_KEY_P8 secret
+# before decoding the certificate or touching security(1).
+mkdir -p "$work/ci-bad-p8"
+: >"$work/ci-bad-p8/release.keychain-db"
+printf 'pw\n' >"$work/ci-bad-p8/keychain.password"
+run env CI_KEYCHAIN_DIR="$work/ci-bad-p8" \
+  MACOS_CERT_P12_BASE64="dGVzdA==" MACOS_CERT_P12_PASSWORD="secret" \
+  APPLE_API_KEY_P8="LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t" \
+  bash scripts/ci-keychain.sh import
+if ((status != 0)) && said "must be the raw PEM contents"; then
+  pass "ci-keychain.sh import refuses a non-PEM (e.g., base64-encoded) APPLE_API_KEY_P8 secret"
+else
+  fail "ci-keychain.sh import with non-PEM APPLE_API_KEY_P8: status $status: $(cat "$work/out")"
 fi
 run env TAG=macos-v0.1.0 BUILT=ci ALLOW_UNNOTARIZED_ALPHA=bogus bash scripts/check-release.sh
 if ((status != 0)) && said "ALLOW_UNNOTARIZED_ALPHA must be 0 or 1"; then

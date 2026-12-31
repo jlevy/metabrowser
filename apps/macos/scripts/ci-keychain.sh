@@ -58,7 +58,11 @@ case "$cmd" in
 
     security list-keychains -d user | parse_keychain_list >"$search_list_file"
     quietly security create-keychain -p "$password" "$keychain_path"
-    quietly security set-keychain-settings -l -u -t "$release_keychain_lock_seconds" "$keychain_path"
+    # Clear lock-on-sleep and idle timeout: this ephemeral keychain lives only for one
+    # discarded CI job and is deleted on EXIT / if: always(). A 15-minute idle lock would
+    # expire during a slow Apple notarization wait (NOTARY_TIMEOUT=30m) and break DMG
+    # signing headlessly with errSecInteractionNotAllowed.
+    quietly security set-keychain-settings "$keychain_path"
     quietly security unlock-keychain -p "$password" "$keychain_path"
 
     existing=()
@@ -68,6 +72,7 @@ case "$cmd" in
     quietly security list-keychains -d user -s "$keychain_path" ${existing[@]+"${existing[@]}"}
 
     export_env SIGN_KEYCHAIN "$keychain_path"
+    export_env SIGN_KEYCHAIN_EPHEMERAL 1
     echo "ci-keychain: created ephemeral keychain at $keychain_path"
     ;;
 
@@ -77,6 +82,9 @@ case "$cmd" in
       die "ephemeral keychain not initialized; run scripts/ci-keychain.sh create first"
     [[ -n "${MACOS_CERT_P12_BASE64:-}" ]] || die "MACOS_CERT_P12_BASE64 is required"
     [[ -n "${MACOS_CERT_P12_PASSWORD:-}" ]] || die "MACOS_CERT_P12_PASSWORD is required"
+    if [[ -n "${APPLE_API_KEY_P8:-}" && "$APPLE_API_KEY_P8" != *"-----BEGIN "*"PRIVATE KEY-----"* ]]; then
+      die "APPLE_API_KEY_P8 must be the raw PEM contents of the App Store Connect .p8 file (not base64-encoded)"
+    fi
 
     # Verify the committed G2 intermediate before importing it so CI never fetches it.
     [[ -f "$g2_intermediate" ]] || die "$g2_intermediate is missing"

@@ -12,6 +12,10 @@
 # than one notarization, which Apple says usually finishes within 5 minutes, and short
 # enough that a keychain left unlocked after a release locks itself soon after.
 release_keychain_lock_seconds=900
+# What macOS SecKeychainCopySettings reports for lockInterval when no idle timeout is
+# configured (INT_MAX, "no timeout"): required for ephemeral CI keychains so a slow
+# Apple notarization wait cannot auto-lock the keychain before make-dmg.sh signs the DMG.
+no_lock_timeout_seconds=2147483647
 
 # A Developer ID certificate this many days or fewer from expiry fails the doctor, and
 # one within the warning window warns, so the yearly renewal (O9) starts while a release
@@ -106,6 +110,12 @@ parse_keychain_list() {
   sed -n 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p'
 }
 
+# The user's login keychain path. On macOS 26, `security login-keychain -d user` exits 1
+# with empty output; plain `security login-keychain` prints the quoted path.
+login_keychain_path() {
+  security login-keychain 2>/dev/null | parse_keychain_list | head -n 1
+}
+
 # Prints the value of KEY in scripts/keychain-status.swift's KEY=VALUE lines on stdin.
 status_value() {
   sed -n "s/^$1=//p" | head -n 1
@@ -182,9 +192,29 @@ doctor_tools() {
 
 # The release keychain: that it exists and is on the search list, its lock settings,
 # and whether it is unlocked, which only a release may need.
+#
+# Persistent local keychains (SIGN_KEYCHAIN_EPHEMERAL=0, the default) must lock on sleep
+# and after at most release_keychain_lock_seconds idle so an unlocked keychain locks
+# itself after a release. Ephemeral CI keychains created by scripts/ci-keychain.sh
+# (SIGN_KEYCHAIN_EPHEMERAL=1) live only for one discarded runner job and must stay
+# unlocked without an idle timeout, so a slow Apple notarization wait (NOTARY_TIMEOUT)
+# cannot lock the keychain before make-dmg.sh signs the image.
 doctor_keychain() {
   local keychain="$1" status="$2" for_release="$3" entry listed=0 unlocked settings
-  local on_sleep uses_interval interval listing="" restore=""
+  local on_sleep uses_interval interval listing="" restore="" ephemeral="${SIGN_KEYCHAIN_EPHEMERAL:-0}"
+  local persistent_default="$HOME/Library/Keychains/metabrowser-release.keychain-db"
+  case "$ephemeral" in
+    0 | 1) ;;
+    *)
+      doctor_fail "SIGN_KEYCHAIN_EPHEMERAL must be 0 or 1, not '$ephemeral'"
+      return
+      ;;
+  esac
+  if [[ "$ephemeral" == 1 ]] &&
+    [[ "$keychain" == "$persistent_default" || "$keychain" -ef "$persistent_default" ]]; then
+    doctor_fail "SIGN_KEYCHAIN_EPHEMERAL=1 is only for ephemeral CI keychains, never the persistent release keychain ($persistent_default)"
+    return
+  fi
   if [[ "$(status_value exists <<<"$status")" != 1 ]]; then
     doctor_fail "the release keychain does not exist (O1: create it)"
     return
@@ -214,14 +244,18 @@ doctor_keychain() {
   unlocked="$(status_value unlocked <<<"$status")"
   case "$unlocked" in
     1)
-      if ((for_release)); then
+      if [[ "$ephemeral" == 1 ]]; then
+        doctor_ok "it is unlocked (ephemeral CI keychain, deleted on job exit)"
+      elif ((for_release)); then
         doctor_ok "it is unlocked, for this release; lock it when the release is done: security lock-keychain \"$keychain\""
       else
         doctor_warn "it is unlocked; lock it whenever no release is running: security lock-keychain \"$keychain\" (O1)"
       fi
       ;;
     0)
-      if ((for_release)); then
+      if [[ "$ephemeral" == 1 ]]; then
+        doctor_fail "the ephemeral CI keychain is locked; scripts/ci-keychain.sh create must leave it unlocked for the job"
+      elif ((for_release)); then
         doctor_fail "it is locked; unlocking it is the go-ahead for this release, so type its password at the prompt of: security unlock-keychain \"$keychain\" (O7)"
       else
         doctor_ok "it is locked"
@@ -232,16 +266,26 @@ doctor_keychain() {
 
   settings="$(status_value settings <<<"$status")"
   if [[ -n "$settings" ]]; then
-    doctor_warn "its lock settings could not be read ($settings); unlock it, run this again, and lock it"
+    if [[ "$ephemeral" == 1 ]]; then
+      doctor_fail "the ephemeral CI keychain's lock settings could not be read ($settings)"
+    else
+      doctor_warn "its lock settings could not be read ($settings); unlock it, run this again, and lock it"
+    fi
     return
   fi
   # The idle lock is the interval: after `set-keychain-settings -l -u -t 600`, macOS 26
   # reports use_lock_interval=0 with lock_interval=600, so that flag decides nothing and is
-  # only reported. With no -t, the interval is INT_MAX, "no timeout", which fails here.
+  # only reported. With no -t, the interval is INT_MAX (no_lock_timeout_seconds), "no timeout".
   on_sleep="$(status_value lock_on_sleep <<<"$status")"
   uses_interval="$(status_value use_lock_interval <<<"$status")"
   interval="$(status_value lock_interval <<<"$status")"
-  if [[ "$on_sleep" == 1 && "$interval" =~ ^[0-9]+$ ]] &&
+  if [[ "$ephemeral" == 1 ]]; then
+    if [[ "$on_sleep" == 0 && "$interval" =~ ^[0-9]+$ ]] && ((interval >= no_lock_timeout_seconds)); then
+      doctor_ok "it stays unlocked for this ephemeral CI job (no idle lock timeout)"
+    else
+      doctor_fail "an ephemeral CI keychain must not auto-lock mid-notarization (lock on sleep: ${on_sleep:-?}, after ${interval:-?} s idle); clear its lock settings: security set-keychain-settings \"$keychain\""
+    fi
+  elif [[ "$on_sleep" == 1 && "$interval" =~ ^[0-9]+$ ]] &&
     ((interval > 0 && interval <= release_keychain_lock_seconds)); then
     doctor_ok "it locks on sleep and after $interval s idle"
   else
@@ -342,7 +386,7 @@ doctor_identities() {
 # keychain's lock.
 doctor_login_keychain() {
   local keychain="$1" login identities names
-  login="$(security login-keychain -d user 2>/dev/null | parse_keychain_list | head -n 1)" || true
+  login="$(login_keychain_path)" || true
   [[ -n "$login" && ! "$login" -ef "$keychain" ]] || return 0
   identities="$(security find-identity -p codesigning "$login" 2>/dev/null | parse_identities | developer_id_only)" || true
   [[ -n "$identities" ]] || return 0
@@ -400,7 +444,7 @@ doctor_intermediate() {
   if [[ -n "$found" ]]; then
     doctor_ok "the Developer ID - G2 intermediate is installed, in $found"
   else
-    login="$(security login-keychain -d user 2>/dev/null | parse_keychain_list | head -n 1)" || true
+    login="$(login_keychain_path)" || true
     doctor_fail "the Developer ID - G2 intermediate is not installed, so macOS cannot build a G2 identity's chain (O1: install $g2_intermediate, Apple PKI's copy, into the login keychain: security import $g2_intermediate -k \"${login:-LOGIN_KEYCHAIN}\")"
   fi
 }
