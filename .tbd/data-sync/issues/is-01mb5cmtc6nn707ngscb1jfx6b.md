@@ -3,9 +3,9 @@ type: is
 id: is-01mb5cmtc6nn707ngscb1jfx6b
 title: "Address PR #1339 reviews A/B: report-only Code view"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 16
+version: 17
 delegate: codex-tracking-1339
 labels: []
 dependencies: []
@@ -27,8 +27,13 @@ child_order_hints:
   - is-01mb5f1zx1kqdf98m1jc1mxvv5
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-31T06:29:52.643Z
-updated_at: 2026-12-31T07:12:01.439Z
+updated_at: 2026-12-31T08:21:18.331Z
 started_at: 2026-12-31T06:30:02.314Z
+closed_at: 2026-12-31T08:21:18.331Z
+close_reason: "PR #1339 merged as https://github.com/jlevy/metabrowser/commit/54cd09eb11719eebb0f641ce488674ae37cb2b33. Dispositions https://github.com/jlevy/metabrowser/pull/1339#issuecomment-8248025348 record A1-A12 fixed and A13 deferred as open follow-up mb-dapb. Latest PR head 7fa4eb046 passed CI https://github.com/jlevy/metabrowser/actions/runs/52924404640 and macOS run 52924404629. Included refresh regressions 345dcd180 and header regression 7fa4eb046. Coordinator monitors main postmerge CI separately."
+resolution: null
+duplicate_of: null
 ---
 Track every finding from review A and the follow-up review B on PR #1339. Review A: https://github.com/jlevy/metabrowser/pull/1339#issuecomment-8246337894. A1–A12 will be addressed by the report-only Code view and associated correctness/documentation fixes. A13 remains open future vizz work. User authorized takeover; preserve mb-obra delegate claim. Coordinator owns implementation, GitHub replies and merge; this bead tracks findings and evidence.
