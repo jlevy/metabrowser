@@ -15,12 +15,12 @@ installation guide.
 
 The site uses Metabrowser’s own design system and KPress document engine:
 
-- **Typography:** Self-hosted **Public** fontset (`Public Sans` + `Arimo` tabular
+- **Typography:** Self-hosted **Public** fontset (`Public Sans` and `Arimo` tabular
   numerals, `Gelasio`, and `Google Sans Code`) compiled via
-  `metabrowser.fonts.compile_fontset_css("public", ...)` with `font_mode="host"`. The
-  homepage sets headlines, controls, cards, and copy in Public Sans with subtle Gelasio
-  italic highlights; `/docs/` renders manuals with a persisted **Sans / Serif**
-  reading-font toggle and **System / Light / Dark** theme toggle.
+  `metabrowser.fonts.compile_fontset_css("public", ...)` with `mono_font="system"`. The
+  homepage sets upright Gelasio display headings above Public Sans body copy, controls,
+  and cards; `/docs/` renders manuals with Metabrowser’s Settings menu (**System / Light
+  / Dark** theme and **Serif / Sans** reading font).
 - **Shared primitives:** Edit tokens, KPress accent/TOC bridges, controls, and reusable
   layout primitives (`.mb-command-bar`, `.mb-card-grid`, `.mb-doc-shell`,
   `.mb-doc-sidebar`) in [the app stylesheet](../src/metabrowser/static/styles.css)

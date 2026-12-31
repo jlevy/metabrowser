@@ -93,6 +93,9 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
         assert (assets / url).is_file() and (assets / url).parent == assets
     home_html = (first / "index.html").read_text(encoding="utf-8")
     assert "mono-planetaire" not in home_html
+    assert "\u2014" not in home_html
+    assert "mb-serif-accent" not in home_html
+    assert "mb-serif-accent" not in css
     assert 'id="settings-btn"' in home_html
     assert 'id="settings-menu"' in home_html
     assert 'class="mb-card-grid"' in home_html
@@ -106,11 +109,20 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     og_public_url = f"https://metabrowser.dev/assets/{og_files[0].name}"
     for html_path in first.rglob("*.html"):
         text = html_path.read_text(encoding="utf-8")
-        assert '<meta name="description" content="' in text, html_path
-        assert f'<meta property="og:image" content="{og_public_url}">' in text, html_path
-        assert '<meta property="og:image:width" content="1200">' in text, html_path
-        assert '<meta property="og:image:height" content="630">' in text, html_path
-        assert '<meta name="twitter:card" content="summary_large_image">' in text, html_path
+        assert text.count('<meta name="description" content="') == 1, html_path
+        assert text.count('<meta property="og:title" content="') == 1, html_path
+        assert text.count('<meta property="og:type" content="') == 1, html_path
+        assert text.count('<meta property="og:description" content="') == 1, html_path
+        assert text.count('<meta property="og:url" content="') == 1, html_path
+        assert text.count(f'<meta property="og:image" content="{og_public_url}">') == 1, html_path
+        assert text.count('<meta property="og:image:width" content="1200">') == 1, html_path
+        assert text.count('<meta property="og:image:height" content="630">') == 1, html_path
+        assert text.count('<meta name="twitter:card" content="summary_large_image">') == 1, (
+            html_path
+        )
+        assert text.count('<meta name="twitter:title" content="') == 1, html_path
+        assert text.count('<meta name="twitter:description" content="') == 1, html_path
+        assert text.count(f'<meta name="twitter:image" content="{og_public_url}">') == 1, html_path
     assert '<meta property="og:type" content="website">' in home_html
     install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
     assert '<meta property="og:type" content="article">' in install_html

@@ -197,12 +197,15 @@ try {
       const foot = document.querySelector(".mb-showcase-foot").getBoundingClientRect();
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      const settings = document.getElementById("settings-btn").getBoundingClientRect();
       return {
         siteHeaders,
         kpressSiteHeaders,
         captionGap: foot.top - frame.bottom,
         wordmarkX: wordmark.x,
         navRight: nav.right,
+        settingsRight: settings.right,
+        viewportWidth: window.innerWidth,
       };
     })()`);
     assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
@@ -210,6 +213,10 @@ try {
       homeMetrics.kpressSiteHeaders,
       0,
       `${theme} homepage must not nest .kpress-site-header`,
+    );
+    assert.ok(
+      homeMetrics.settingsRight <= homeMetrics.viewportWidth,
+      `${theme} settings button clipped past viewport (${homeMetrics.settingsRight} > ${homeMetrics.viewportWidth})`,
     );
     assert.ok(
       homeMetrics.captionGap >= 10,

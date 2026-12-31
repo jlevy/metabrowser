@@ -30,7 +30,7 @@ features:
   - title: Review pull requests offline
     href: ../docs/reference-plugin-github.md#stack-comparisons
     body: >-
-      Search cached PRs, follow Guided Reviews, and compare multi-PR stacks—including large
+      Search cached PRs, follow Guided Reviews, and compare multi-PR stacks, including large
       diffs past GitHub.com’s display limits.
   - title: Read the whole project
     href: ../docs/reference-files.md#reading-files

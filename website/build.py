@@ -117,7 +117,7 @@ def build(output: Path, media: Path | None = None) -> None:
 
 OG_WIDTH = 1200
 OG_HEIGHT = 630
-OG_ALT = "Metabrowser — Effortlessly browse millions of files and thousands of PRs."
+OG_ALT = "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
 DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
 
 
@@ -130,7 +130,7 @@ def _extract_description(markdown: str, *, limit: int = 180) -> str:
             continue
         if len(plain) <= limit:
             return plain
-        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-—")
+        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
         return f"{cut}…"
     return DEFAULT_DESCRIPTION
 
@@ -202,11 +202,11 @@ def _render_home_sections(
         )
     return (
         '<section class="mb-section" id="features" aria-labelledby="features-heading">'
-        '<h2 id="features-heading">Built for speed, scale, and extensibility</h2>'
+        '<h2 id="features-heading">Built for Speed, Scale, and Extensibility</h2>'
         f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
-        '<h2 id="examples-heading">Try Metabrowser on a large public repository</h2>'
+        '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
         '<p class="mb-editorial-note">'
         "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
         "(requires Git). First run mirrors the repo locally; subsequent opens are instant."
@@ -214,10 +214,10 @@ def _render_home_sections(
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
-        '<h2 id="manuals-heading">Read the same manuals shipped with <code>metab docs</code></h2>'
+        '<h2 id="manuals-heading">Read the Same Manuals Shipped with <code>metab docs</code></h2>'
         '<p class="mb-editorial-note">'
-        "Every guide below is rendered directly from the repository’s checked-in Markdown—"
-        '<span class="mb-serif-accent">one source for GitHub, the CLI, the Mac app, and the web.</span>'
+        "Every guide below is rendered directly from the checked-in repository Markdown: "
+        "one source for GitHub, the CLI, the Mac app, and the web."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
         "</section>"
@@ -420,7 +420,7 @@ def render(output: Path, media: Path | None) -> None:
             .rstrip(".")
         )
         page_title = (
-            "Metabrowser — Effortlessly browse millions of files and thousands of PRs."
+            "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
             if home
             else f"{title} | Metabrowser"
         )
@@ -428,6 +428,8 @@ def render(output: Path, media: Path | None) -> None:
         canonical = route.removesuffix("index.html")
         page_url = f"https://metabrowser.dev/{canonical}"
         og_url = f"https://metabrowser.dev/{og_image}"
+        # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
+        # only the remaining canonical, Open Graph, and Twitter Card tags here.
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
@@ -436,8 +438,6 @@ def render(output: Path, media: Path | None) -> None:
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
             '<meta property="og:site_name" content="Metabrowser">\n'
-            f'<meta property="og:type" content="{"website" if home else "article"}">\n'
-            f'<meta property="og:title" content="{escape(page_title)}">\n'
             f'<meta property="og:description" content="{escape(description)}">\n'
             f'<meta property="og:url" content="{page_url}">\n'
             f'<meta property="og:image" content="{og_url}">\n'
@@ -445,8 +445,6 @@ def render(output: Path, media: Path | None) -> None:
             f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
             f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
             f'<meta property="og:image:alt" content="{escape(OG_ALT)}">\n'
-            '<meta name="twitter:card" content="summary_large_image">\n'
-            f'<meta name="twitter:title" content="{escape(page_title)}">\n'
             f'<meta name="twitter:description" content="{escape(description)}">\n'
             f'<meta name="twitter:image" content="{og_url}">\n'
             f'<meta name="twitter:image:alt" content="{escape(OG_ALT)}">\n'
@@ -509,6 +507,11 @@ def render(output: Path, media: Path | None) -> None:
             )
             html = _wrap_home_shell(html, nav, f"{hero_block}\n{gallery}\n{home_sections}")
         else:
+            html = html.replace(
+                '<meta property="og:type" content="website">',
+                '<meta property="og:type" content="article">',
+                1,
+            )
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
         # Different page depths address the same output files.
