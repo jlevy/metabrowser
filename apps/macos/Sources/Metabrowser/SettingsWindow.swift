@@ -74,7 +74,8 @@ final class SettingsWindowController: NSWindowController {
                     Self.pane(RuntimeView(model: runtime, plugins: plugins, actions: runtimeActions, folders: folders))
                 case .plugins:
                     Self.pane(PluginsView(
-                        runtime: runtime, model: plugins, openBuiltinPlugins: folders.openBuiltinPlugins))
+                        runtime: runtime, model: plugins, refresh: runtimeActions.refresh,
+                        openBuiltinPlugins: folders.openBuiltinPlugins))
                 case .checkSetup:
                     Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
                         tabs?.selectedTabViewItemIndex = SettingsTab.setup.rawValue

@@ -441,7 +441,10 @@ Invisible characters are shown safely.
 - **Setup:** the selected `metab`, its path and discovery results, the `git`, `gh`, and
   optional `fdu` tools it hands each server, the **Folders** section, and whether the
   [last session](#the-last-session) reopens.
-  **Refresh** reruns discovery and **Choose metab…** selects an executable.
+  **Refresh** in either Setup or Plugins searches for the runtime and tools again.
+  After installing `fdu`, check its path here and choose **File > Restart Server** in
+  each open folder where you want to use Code Analysis.
+  **Choose metab…** selects an executable.
   **Folders** shows the built-in plugins folder, the repository cache folder
   (`~/.cache/metabrowser`), and the app’s logs folder, each with an **Open** button to
   browse it in Metabrowser, plus a note pointing to the Metabrowser CLI (`metab`) or an
@@ -465,7 +468,7 @@ CLI version when a verified runtime is available, and links to the
 
 ## Choosing a metab
 
-At first launch, and again on Settings > Setup > Refresh, the app looks for `metab` in
+At first launch, and again on Refresh in Setup or Plugins, the app looks for `metab` in
 several places, among them the one it used last, `METABROWSER_METAB`, and where uv and
 Homebrew install commands; Places looked lists them in the order tried.
 Your login shell’s `PATH` comes last: the login shell runs only when the other places

@@ -24,7 +24,7 @@ public final class RuntimeOperations {
         /// A file's fingerprint, taken before it is validated, and its validation, given
         /// where it came from (`RuntimeDiscovery.validate`).
         public var validate: (String, RuntimeSource) async -> (FileFingerprint?, CandidateResult)
-        /// The tool paths for a chosen file when there is no runtime to keep them from.
+        /// The tools a newly chosen runtime can add to the previous selection.
         public var tools: () -> ToolPaths
         /// Why the app may not run a file it found by itself now, or nil if it may
         /// (`ExecutableTrust`).

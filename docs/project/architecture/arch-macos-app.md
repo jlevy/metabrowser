@@ -413,13 +413,16 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
-Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
+`RuntimeDiscovery.discover` runs on the first launch and on Refresh in Settings > Setup
+or Plugins. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
 `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
 shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
 because it runs the user’s shell startup files in the app’s name.
-Setup saves the runtime with the paths of `git` and `gh` (`RuntimeSettings`), so a later
-launch starts no process to find them.
+Setup saves the runtime and the paths of `git`, `gh` and `fdu` (`RuntimeSettings`). A
+later launch rechecks those paths and looks for new tools without a subprocess.
+A directory added solely for `fdu` must pass `ExecutableTrust`. Refreshing either pane
+also refreshes the plugin inventory, even if only the installed version of a tool
+changed.
 
 Checking a candidate executes it, so the app runs a `metab` it found by itself only if
 no other account can change it (`ExecutableTrust`): every directory and link from `/`,
@@ -436,10 +439,10 @@ When searches, rechecks, and choices overlap, the one started last wins
 (`RuntimeSelection`, `RuntimeOperations`).
 
 The server’s environment is built from an allowlist, never inherited
-(`ChildEnvironment`). `PATH` is the directories of the `git` and `gh` found at setup,
-then the system’s, since a Finder launch would otherwise give the server Apple’s `git`
-shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, or
-`PYTHONPATH` passes.
+(`ChildEnvironment`). `PATH` starts with the directories of `git`, `gh` and `fdu` found
+at setup, then the system’s, since a Finder launch would otherwise give the server
+Apple’s `git` shim and no `gh`, and nothing from a Terminal launch’s `UV_*`,
+`VIRTUAL_ENV`, or `PYTHONPATH` passes.
 
 ### The Version Floor
 

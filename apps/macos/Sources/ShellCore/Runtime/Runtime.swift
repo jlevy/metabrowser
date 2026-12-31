@@ -59,6 +59,12 @@ public nonisolated struct ToolPaths: Codable, Equatable, Sendable {
         self.fdu = fdu
     }
 
+    /// Keep the selected Git and GitHub CLI paths across a runtime choice while
+    /// admitting a newly installed tool absent from an older setup.
+    func fillingGaps(from found: ToolPaths) -> ToolPaths {
+        ToolPaths(git: git ?? found.git, gh: gh ?? found.gh, fdu: fdu ?? found.fdu)
+    }
+
     /// The directories that go first on the child's `PATH`, in order.
     public var directories: [String] {
         var result: [String] = []
@@ -107,13 +113,21 @@ public final class RuntimeSettings {
         defaults.removeObject(forKey: Self.key)
     }
 
+    /// Recheck the optional tool without launching the login shell or revalidating
+    /// an unchanged runtime. A saved setup may predate Code Analysis.
+    public func usable(in env: DiscoveryEnvironment) -> RuntimeSetup? {
+        guard var setup = usable(isExecutable: env.isExecutable, refusal: env.refusal) else { return nil }
+        setup.tools = RuntimeDiscovery.resolveTools(in: env, keeping: setup.tools)
+        return setup
+    }
+
     /// The saved setup if its `metab` is still an executable file at an absolute path and,
     /// unless the user chose it, one no other account can change (`ExecutableTrust`), as
     /// discovery requires. A launch checks only that, so it costs no subprocess; Settings
     /// re-runs `--version`. Without a usable one, the launch searches, and the search says
     /// why it passes over the saved one.
-    public func usable(
-        isExecutable: (String) -> Bool = FileChecks.isExecutableFile,
+    func usable(
+        isExecutable: (String) -> Bool,
         refusal: (String) -> String? = { ExecutableTrust.refusal($0) }
     ) -> RuntimeSetup? {
         guard let setup = load(), setup.runtime.executable.hasPrefix("/"), isExecutable(setup.runtime.executable),

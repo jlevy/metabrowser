@@ -5,6 +5,8 @@ import SwiftUI
 /// What Settings > Setup shows: the `metab` in use, the tools handed to it, and what
 /// discovery looked at. The Plugins pane reads `setup` too.
 @Observable final class RuntimeModel {
+    static let refreshAdvice =
+        "Refresh checks for new tools. For open folders, choose File > Restart Server to use them."
     var setup: RuntimeSetup?
     var tried: [CandidateOutcome] = []
     var isSearching = false
@@ -45,6 +47,9 @@ struct RuntimeView: View {
                 if let setup = model.setup {
                     Text("Runtime").font(SettingsTypography.heading)
                     found(setup)
+                    Text(RuntimeModel.refreshAdvice)
+                        .font(SettingsTypography.small).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if let guide = model.guide {
                     SetupGuideView(guide: guide)
                 } else {
@@ -194,6 +199,14 @@ struct RuntimeView: View {
                 if let path = setup.tools.gh { PathText(path: path) }
                 else {
                     Text("not found (private GitHub URLs and fresh pull request data need it)")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            GridRow {
+                Text("fdu").foregroundStyle(.secondary)
+                if let path = setup.tools.fdu { PathText(path: path) }
+                else {
+                    Text("No usable fdu found for Code Analysis. See Help > Check Setup…")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

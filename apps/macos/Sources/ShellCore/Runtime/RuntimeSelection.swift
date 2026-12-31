@@ -135,7 +135,7 @@ public final class RuntimeSelection {
         next(.choice)
     }
 
-    /// `tools` supplies the tool paths when there is no current setup to keep them from.
+    /// `tools` supplies new installs missing from an earlier setup.
     /// `fingerprint` is the chosen file's, taken before it was validated.
     public func finishChoice(
         _ ticket: Ticket, path: String, result: CandidateResult, fingerprint: FileFingerprint? = nil,
@@ -145,9 +145,10 @@ public final class RuntimeSelection {
         operation = nil
         guard case .valid(let version) = result else { return .rejected(result) }
         isSearchUnanswered = false  // the chosen runtime answers it
+        let found = tools()
         return adopt(RuntimeSetup(
             runtime: Runtime(executable: path, version: version, source: .chosen, fingerprint: fingerprint),
-            tools: setup?.tools ?? tools()))
+            tools: setup?.tools.fillingGaps(from: found) ?? found))
     }
 
     /// Holds new servers off the current runtime until something validates it again,

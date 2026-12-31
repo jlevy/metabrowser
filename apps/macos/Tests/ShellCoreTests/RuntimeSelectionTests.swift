@@ -59,6 +59,18 @@ import Testing
         #expect(saved.load() == a)
     }
 
+    @Test func choosingARuntimeAddsNewlyInstalledToolsWithoutLosingGit() {
+        let saved = settings()
+        let selection = RuntimeSelection(settings: saved, setup: a)
+        let choice = selection.startChoice()
+        let local = "/Volumes/Home/.local/bin/fdu"
+        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: MetabRequirement.minimum)) {
+            ToolPaths(fdu: local)
+        }
+        #expect(selection.launchableSetup?.tools == ToolPaths(git: tools.git, fdu: local))
+        #expect(saved.load() == selection.launchableSetup)
+    }
+
     @Test func aStaleRejectionIsNotReported() {
         let selection = RuntimeSelection(settings: settings(), setup: a)
         let choice = selection.startChoice()

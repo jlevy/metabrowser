@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings > Plugins, kept while the window is closed, so reopening it lists them at once.
     private let pluginList = PluginListModel()
     /// The runtime, and the folders waiting for one. `runtimeModel` only mirrors it.
-    private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable())
+    private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable(in: .live(saved: nil)))
     /// The window each waiting folder was asked to open in (`request(_:into:)`).
     private var waitingWindows = WaitingWindows<BrowserWindowController>()
     /// The recent repositories the user chose that still wait in RuntimeSelection.
@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let fingerprint = FileFingerprint.of(path)
                     return (fingerprint, await RuntimeDiscovery.validate(path, .live(saved: nil), source: source))
                 },
-                tools: { RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile) }))
+                tools: { RuntimeDiscovery.resolveTools(in: .live(saved: nil)) }))
         operations.onChange = { [weak self] in self?.presentRuntime() }
         operations.onStart = { start in
             if case .recheck(let path) = start {
@@ -1128,6 +1128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let request = waitingEnteredLink { checkEnteredLink(request) }
             switch finish.operation {
             case .search:
+                // Refresh also invalidates a cached inventory if the same paths
+                // now contain a newly installed or upgraded tool.
+                if pluginList.setup != nil { pluginList.refresh(found) }
                 if showPanelAfterDiscovery, sessions.openServers.isEmpty, selection.waitingFolders.isEmpty,
                    linksAreIdle, !hasPendingEnteredLink {
                     openFolder(nil)
@@ -1254,10 +1257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
                 runtimeActions: RuntimeActions(
-                    refresh: { [weak self] in
-                        self?.beginDiscovery()
-                        if case .unavailable = self?.pluginList.answer { self?.pluginList.refresh() }
-                    },
+                    refresh: { [weak self] in self?.beginDiscovery() },
                     choose: { [weak self] in self?.chooseRuntime() }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,

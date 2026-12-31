@@ -31,8 +31,8 @@ import SwiftUI
         discover(setup)
     }
 
-    /// Refresh: discovers the plugins again, as a new server would now.
-    func refresh() {
+    /// Refresh always uses the setup the latest runtime search accepted.
+    func refresh(_ setup: RuntimeSetup?) {
         discover(setup)
     }
 
@@ -62,12 +62,13 @@ import SwiftUI
 struct PluginsView: View {
     let runtime: RuntimeModel
     let model: PluginListModel
+    let refresh: () -> Void
     let openBuiltinPlugins: (URL) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let setup = runtime.setup {
-                Text("The plugins a new server discovers with metab \(setup.runtime.version).")
+                Text("Plugins for metab \(setup.runtime.version). \(RuntimeModel.refreshAdvice)")
                     .font(SettingsTypography.small).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let directory = builtinPluginsDirectory {
@@ -82,7 +83,7 @@ struct PluginsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                 HStack {
-                    Button("Refresh") { model.refresh() }.disabled(model.isDiscovering)
+                    Button("Refresh", action: refresh).disabled(runtime.isSearching || model.isDiscovering)
                     Button("Open Built-in Plugins Folder") {
                         if let directory = builtinPluginsDirectory { openBuiltinPlugins(directory) }
                     }

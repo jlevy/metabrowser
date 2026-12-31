@@ -69,7 +69,12 @@ import Testing
             DoctorRun.spec(setup: $0, inherited: [:], appBundle: "/Applications/Metabrowser Dev.app")
         }
         let controller = SettingsWindowController(
-            runtime: runtime, runtimeActions: RuntimeActions(refresh: {}, choose: {}),
+            runtime: runtime, runtimeActions: RuntimeActions(refresh: {
+                var found = runtime.setup
+                found?.tools.fdu = "/Volumes/Home/.local/bin/fdu"
+                runtime.setup = found
+                plugins.refresh(found)
+            }, choose: {}),
             plugins: plugins, checkSetup: checkSetup, checkSetupActions: CheckSetupActions(refresh: {}),
             folders: SettingsFolders(
                 cacheDirectory: cacheDirectory,
@@ -148,8 +153,10 @@ import Testing
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.runs.all.count == 1)
-        fixture.plugins.refresh()
-        #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        try click(tab("Refresh", in: window))
+        try #require(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+        let refreshed = try #require(fixture.runs.all.last)
+        #expect(refreshed.environment["PATH"]?.split(separator: ":").contains("/Volumes/Home/.local/bin") == true)
     }
 
     @Test func setupFoldersSectionShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
