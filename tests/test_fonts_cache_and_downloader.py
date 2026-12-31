@@ -35,6 +35,7 @@ from metabrowser.fonts import (
     pull_fontset,
     read_manifest,
     remove_fontset,
+    sweep_unreferenced_blobs,
 )
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
@@ -383,6 +384,46 @@ def test_downloader_rejects_non_woff2_oversized_and_off_allowlist_redirects(
         )
         with pytest.raises(FontDownloadError, match="exceeded limit"):
             pull_fontset(huge_fs, cache_root=cache_root, allow_loopback=True)
+
+
+def test_incomplete_manifest_scan_defers_sweep_until_recovery(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from metabrowser.home import PrivateDirectory
+
+    root = tmp_path / "cache"
+    raw = _fake_woff2(b"shared")
+    digest = hashlib.sha256(raw).hexdigest()
+    keep = write_font_cache_file(root, f"fonts/blobs/{digest}.woff2", raw)
+    orphan = write_font_cache_file(root, f"fonts/blobs/{'a' * 64}.woff2", b"orphan")
+    manifest = FontsetManifest(
+        fontset_id="noto",
+        sources_digest=load_builtin_fontset("noto").sources_digest(),
+        pulled_at="2026-12-28T00:00:00Z",
+        faces=[
+            ResolvedFontFace(
+                role="sans",
+                weight="400",
+                sha256=digest,
+                size_bytes=len(raw),
+                source_url="https://fonts.gstatic.com/shared.woff2",
+            )
+        ],
+    )
+    write_font_cache_file(root, "fonts/manifests/noto.yml", b"incomplete: [")
+    assert sweep_unreferenced_blobs(root) == ()
+    assert keep.read_bytes() == raw
+    assert orphan.exists()
+    write_font_cache_file(root, "fonts/manifests/noto.yml", _dump_manifest_yaml(manifest).encode())
+    with patch.object(PrivateDirectory, "list_regular_stats", side_effect=PermissionError):
+        assert sweep_unreferenced_blobs(root) == ()
+    with patch.object(DEFAULT_FONT_CACHE_STORAGE, "read_file_bounded", side_effect=PermissionError):
+        assert sweep_unreferenced_blobs(root) == ()
+    assert keep.read_bytes() == raw
+    assert orphan.exists()
+    assert sweep_unreferenced_blobs(root) == ("a" * 64,)
+    assert keep.read_bytes() == raw
+    assert not orphan.exists()
 
 
 def test_normal_pull_repairs_a_corrupt_blob_with_the_expected_name(tmp_path: Path) -> None:

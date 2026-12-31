@@ -309,7 +309,7 @@ def test_font_reads_run_outside_the_request_loop_and_recover_from_a_listing_limi
     monkeypatch.setattr(PrivateDirectory, "list_regular_stats", scan)
     client = TestClient(server.app)
     with monkeypatch.context() as bounded:
-        bounded.setattr(module, "_MAX_DEFINITIONS", 1)
+        bounded.setattr(module, "MAX_FONTSET_FILES", 1)
         assert asyncio.run(server.index(shell_request())).status_code == 200
         assert "limit" in caplog.text
         assert installed.read_bytes() == raw

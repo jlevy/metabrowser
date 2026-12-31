@@ -1233,6 +1233,10 @@ Metabrowser verifies the size and digest of each cached font before serving it.
 Run `metab font pull <id>` while online to replace missing or damaged downloads.
 Offline mode also blocks a download if the cache changes during a pull.
 
+If Metabrowser can’t verify every manifest, it keeps unused font files after a pull or
+removal. Restore access and run `metab font pull <id> --force` online to rebuild the
+affected manifest and retry cleanup.
+
 ### Content Trust
 
 Three switches set how far served content is trusted:

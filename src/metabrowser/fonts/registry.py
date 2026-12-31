@@ -32,8 +32,10 @@ from metabrowser.fonts.cache import (
     INSTALLED_DIRNAME,
     INSTALLED_SUFFIXES,
     MANIFESTS_DIRNAME,
+    MAX_FONTSET_FILES,
     STORAGE_REFUSAL_ERRORS,
     FontCacheStorage,
+    font_regular_stats,
     installed_dir,
     manifest_blobs_present,
     open_regular_retry,
@@ -41,7 +43,7 @@ from metabrowser.fonts.cache import (
     parse_manifest_bytes,
     read_verified_blob,
 )
-from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, MAX_PARSED_FACES_PER_ROLE
+from metabrowser.fonts.downloader import MAX_PARSED_FACES_PER_ROLE
 from metabrowser.fonts.schema import (
     BUILTIN_FONTSETS_DIR,
     FONTSET_CONTRACT_ID,
@@ -54,7 +56,6 @@ from metabrowser.fonts.schema import (
     parse_fontset_text,
     validate_fontset_text,
 )
-from metabrowser.home import PrivateDirectory
 
 log = logging.getLogger(__name__)
 
@@ -80,9 +81,7 @@ _SUFFIX_RANK: Final[dict[str, int]] = {
     suffix: index for index, suffix in enumerate(INSTALLED_SUFFIXES)
 }
 
-# A full installed directory can cost at most one maximum-size font in YAML.
 # Bound binary metadata independently, allowing a full stylesheet per built-in.
-_MAX_DEFINITIONS: Final = MAX_FONT_FILE_BYTES // FONTSET_MAX_BYTES
 _MAX_BLOBS: Final = MAX_PARSED_FACES_PER_ROLE * len(BUILTIN_FONTSET_IDS)
 
 type FontsetStatus = Literal["system", "cached", "stale", "not_cached", "invalid"]
@@ -368,14 +367,7 @@ class FontsetRegistry:
             with self._storage.open_directory(
                 root, f"{FONTS_DIRNAME}/{area}", shared="keep"
             ) as directory:
-                if isinstance(directory, PrivateDirectory):
-                    files = directory.list_regular_stats(max_entries=limit)
-                else:
-                    # Injected stores implement the narrower FontCacheDirectory protocol.
-                    names = directory.list_regular_names()
-                    if len(names) > limit:
-                        raise ValueError(f"font directory exceeds the limit of {limit} entries")
-                    files = {name: directory.stat_entry(name) for name in names}
+                files = font_regular_stats(directory, limit)
         except FileNotFoundError:
             return {}
         return {name: _version(st) for name, st in files.items() if stat.S_ISREG(st.st_mode)}
@@ -385,8 +377,8 @@ class FontsetRegistry:
             root = self.cache_root
             return _Inputs(
                 root,
-                self._versions(root, INSTALLED_DIRNAME, _MAX_DEFINITIONS),
-                self._versions(root, MANIFESTS_DIRNAME, _MAX_DEFINITIONS),
+                self._versions(root, INSTALLED_DIRNAME, MAX_FONTSET_FILES),
+                self._versions(root, MANIFESTS_DIRNAME, MAX_FONTSET_FILES),
                 self._versions(root, BLOBS_DIRNAME, _MAX_BLOBS),
             )
         except STORAGE_REFUSAL_ERRORS as error:

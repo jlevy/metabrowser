@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import secrets
 import stat
@@ -59,6 +60,7 @@ from metabrowser.home import (
     CACHEDIR_TAG_PATH,
     CACHEDIR_TAG_SIGNATURE,
     MAX_READ_OPENS,
+    PrivateDirectory,
     PrivateFileTooLargeError,
     PrivateStorageError,
     application_cache,
@@ -87,6 +89,8 @@ BLOBS_DIRNAME: Final = "blobs"
 INSTALLED_DIRNAME: Final = "installed"
 MANIFESTS_DIRNAME: Final = "manifests"
 LOCKS_DIRNAME: Final = "locks"
+# A full installed directory can cost at most one maximum-size font in YAML.
+MAX_FONTSET_FILES: Final = MAX_FONT_FILE_BYTES // FONTSET_MAX_BYTES
 INSTALLED_SUFFIXES: Final[tuple[str, ...]] = (".fontset.yml", ".fontset.yaml", ".fontset.json")
 _STORE_LOCK_NAME: Final = "_store.lock"
 _PRIVATE_DIR_MODE: Final = 0o700
@@ -106,6 +110,7 @@ STORAGE_REFUSAL_ERRORS: Final[tuple[type[BaseException], ...]] = (
 
 _IN_PROCESS_LOCKS_GUARD = threading.Lock()
 _IN_PROCESS_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+log = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -444,18 +449,12 @@ class _StdlibFontCacheDirectory:
         names: list[str] = []
         if dfd is not None and os.stat in os.supports_dir_fd:
             for entry_name in sorted(os.listdir(dfd)):
-                try:
-                    st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
-                except OSError:
-                    continue
+                st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
                 if stat.S_ISREG(st.st_mode):
                     names.append(entry_name)
         else:
             for entry_name in sorted(os.listdir(self._dir_path)):
-                try:
-                    st = os.lstat(self._dir_path / entry_name)
-                except OSError:
-                    continue
+                st = os.lstat(self._dir_path / entry_name)
                 if stat.S_ISREG(st.st_mode):
                     names.append(entry_name)
         return names
@@ -1012,15 +1011,34 @@ def manifest_blobs_present(
     return True
 
 
+def font_regular_stats(directory: FontCacheDirectory, limit: int) -> dict[str, os.stat_result]:
+    """Return a bounded listing, propagating errors instead of skipping unreadable entries."""
+
+    if isinstance(directory, PrivateDirectory):
+        return directory.list_regular_stats(max_entries=limit)
+    # Injected stores implement the narrower FontCacheDirectory protocol.
+    names = directory.list_regular_names()
+    if len(names) > limit:
+        raise ValueError(f"font directory exceeds the limit of {limit} entries")
+    return {name: directory.stat_entry(name) for name in names}
+
+
 def referenced_blob_digests(
     cache_root: Path | None = None, *, storage: FontCacheStorage | None = None
-) -> set[str]:
-    """Return every blob SHA-256 referenced by any valid manifest in `fonts/manifests/`."""
+) -> set[str] | None:
+    """Return all manifest references, or None if any part of the scan failed."""
 
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
     digests: set[str] = set()
-    for name in _list_regular_names(base, f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}", storage=backend):
+    try:
+        with backend.open_directory(
+            base, f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}", shared="keep"
+        ) as directory:
+            names = font_regular_stats(directory, MAX_FONTSET_FILES)
+    except STORAGE_REFUSAL_ERRORS:
+        return None
+    for name in names:
         if not name.endswith(".yml"):
             continue
         stem = name[:-4]
@@ -1028,7 +1046,7 @@ def referenced_blob_digests(
             continue
         manifest = read_manifest(base, stem, storage=backend)
         if manifest is None:
-            continue
+            return None
         for face in manifest.faces:
             digests.add(face.sha256)
     return digests
@@ -1037,6 +1055,12 @@ def referenced_blob_digests(
 def _sweep_unreferenced_blobs_unlocked(base: Path, *, storage: FontCacheStorage) -> tuple[str, ...]:
     blobs_rel = f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}"
     keep = referenced_blob_digests(base, storage=storage)
+    if keep is None:
+        log.warning(
+            "Kept cached fonts because some manifests could not be verified. "
+            "Restore access and run 'metab font pull <id> --force' to retry cleanup."
+        )
+        return ()
     swept: list[str] = []
     for name in _list_regular_names(base, blobs_rel, storage=storage):
         if not name.endswith(".woff2"):
