@@ -6071,9 +6071,9 @@ a.tab-btn {
 }
 /* Repository description and topic tags directly below `.view-header-standing`, sharing
    the exact same vertical gap (`--view-header-standing-gap`) and horizontal reading inset
-   (`mb-jwe0`, `mb-duym`). Reserves one line height while standing is pending so async
-   arrival causes 0 px CLS, keeps topics right beside the description on wide panes and
-   wraps cleanly on narrow panes, and hides when both description and topics are absent. */
+   (`mb-jwe0`, `mb-duym`). Reserve one line from first paint through a pending or empty
+   reply. Collapsing an empty description moved the tabs by a line and a gap when
+   signed out. Topics may still wrap when the pane is narrow. */
 .view-header-description {
   margin: var(--view-header-standing-gap) 0 0;
   padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
@@ -6089,7 +6089,7 @@ a.tab-btn {
   gap: 4px 10px;
 }
 .view-header-description[hidden] {
-  display: none;
+  visibility: hidden;
 }
 .view-header-description-text {
   flex: 0 1 auto;
