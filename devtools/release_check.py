@@ -285,7 +285,8 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
         lines.extend(
             [
                 f"1. Rehearse safely: gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha}",
-                "2. Confirm performance-loop comparison and manual browser QA checklist.",
+                "2. Require Python rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Check performance, browser and Mac visuals, and offline upgrades with the rehearsed wheel.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
                 "4. Watch publish.yml succeed on PyPI, then create public GitHub Release with --verify-tag.",
                 "5. Run post-release PyPI smoke test and fresh Agent Skill install verification.",
@@ -296,7 +297,8 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
             [
                 f"1. If native CI skipped this commit, run gh workflow run macos-app.yml --ref main -f commit_sha={sha}",
                 f"   Rehearse safely: gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha}",
-                "2. Confirm PyPI qualification of the app CLI minimum and the app release notes.",
+                "2. Require app rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Verify setup and upgrades with the qualified PyPI CLI minimum and review app notes.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
                 "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
             ]

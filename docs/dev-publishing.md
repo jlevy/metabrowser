@@ -14,10 +14,10 @@ See [Release Notes](#release-notes).
 
 ## Agent-Operated Releases
 
-For a Python package release, the coding agent runs the readiness and rehearsal checks,
-lands the release-preparation pull request, pushes the immutable `vX.Y.Z` tag on GitHub,
-watches `publish.yml` publish and verify the package on PyPI, creates the public GitHub
-release with `--verify-tag`, and runs post-release verification.
+For a Python package release, the coding agent lands the release-preparation pull
+request, runs the rehearsal and readiness checks, creates the immutable `vX.Y.Z` tag on
+GitHub, watches `publish.yml` publish and verify the package on PyPI, creates the public
+GitHub release with `--verify-tag`, and runs post-release verification.
 The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
@@ -45,7 +45,9 @@ App tags use `macos-v*`.
    checks PyPI for idempotent retries (`absent` publishes; `matches` skips upload;
    `conflict` fails closed), and runs `uv publish --trusted-publishing always`.
 4. `verify-pypi` runs clean PyPI smoke tests (`--refresh-package metabrowser`) and
-   uploads a separate `release-evidence.json` record.
+   verifies the published digests.
+   Its `release-evidence.json` records the initial PyPI state, final match and exact
+   smoke commands.
 
 Create the tag through the GitHub API (never `git push --tags`):
 
@@ -73,10 +75,9 @@ trigger workflows.
 
 ## Testing and Rehearsing the Release Process Safely
 
-Rehearse the product you plan to release at the approved full commit SHA on `main`. The
-rehearsal workflows hold no publication or Apple signing credentials.
-They validate the candidate’s files at that SHA even if `main` has advanced since
-approval.
+Rehearse the product you plan to release at the candidate’s full commit SHA on `main`.
+The rehearsal workflows hold no publication or Apple signing credentials.
+They validate the candidate’s files at that SHA even if `main` has advanced.
 
 ```shell
 # For a CLI release, run the cache-free gate and isolated wheel probes.
@@ -115,17 +116,28 @@ On a retry, rerun the failed jobs to reuse the verified build.
 
 ## What Must Be Checked Before Every Release
 
-Routine pull-request CI intentionally runs fast (~2–3 minutes on Python 3.13) by moving
-deep compatibility matrices to Nightly and `_release-gate.yml`. Before tagging any
-release, complete each check below.
+[Rehearse the candidate](#testing-and-rehearsing-the-release-process-safely) at
+`RELEASE_COMMIT` and require the matching readiness check to pass with
+`--require-rehearsal`. Use the checklist for the product being tagged.
 
-| Check | Where it runs | How to verify |
-| --- | --- | --- |
-| **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"` |
-| **Cache-free Tier 4 full matrix & build-once artifacts** (4-Python `unit`/`goldens`/`serial`/`chrome`, all 3 `admitted-git` releases, `macos-26` `test-macos`, wheel/sdist SHA-256 manifest, isolated wheel smoke test) | GitHub Actions (`_release-gate.yml`) | Rehearse via `release-rehearsal.yml` before tagging; re-executed automatically on `v*` tag in `publish.yml` |
-| **Live GitHub with the Actions installation token** | Nightly (`nightly.yml`) | Confirm the `live-github` job passed public reads and refused to publish reader data without a verified user. |
-| **Required live GitHub check with a signed-in user** | Local candidate checkout | Run `make test-live-github` with `gh` signed in as a user. Record the commit and result of the [pull record, comparison and catalog checks](dev-e2e-testing.md#test-tiers). |
-| **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3 and 9 through 12 of the [Release Checklist](#release-checklist) |
+| Product | Before tagging |
+| --- | --- |
+| [CLI](#before-tagging-the-cli) | Use `--product python`. Require the cache-free [release gate](../.github/workflows/_release-gate.yml), inspect the rehearsed wheel, compare performance and check upgrades. |
+| [macOS app](#app-release-checklist) | Use `--product macos`. Require native CI and the [app rehearsal](../.github/workflows/macos-release-rehearsal.yml), then check the app with its published CLI minimum. |
+
+For either product, review Nightly’s `live-github` job.
+Confirm it passed public reads and refused to publish reader data with the Actions
+installation token.
+Then run the [signed-in GitHub checks](dev-e2e-testing.md#test-tiers)
+from the rehearsed checkout with `gh` signed in as a user.
+
+```shell
+make test-live-github
+```
+
+Record both results with `RELEASE_COMMIT` before tagging.
+The readiness report treats Nightly failures as warnings and cannot verify the local
+sign-in.
 
 ## First-Time PyPI Setup
 
@@ -142,6 +154,8 @@ the selected PyPI configuration.
 Confirm the repository’s public-hygiene gate is green before changing visibility.
 
 ## Release Checklist
+
+### Before Tagging the CLI
 
 1. Update local `main` and confirm the worktree is clean.
 
@@ -187,19 +201,32 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    The changelog check in `make lint-check` lets this pull request through, because the
    entries it adds come from the fragments it deletes.
 
-5. Once that lands,
-   [rehearse the CLI release](#testing-and-rehearsing-the-release-process-safely) and
-   run the Python readiness check with `--require-rehearsal` at `RELEASE_COMMIT`. Review
-   the Nightly results before approval.
+5. Once that lands, record the full SHA as `RELEASE_COMMIT` and complete the
+   [rehearsal, readiness and live checks](#what-must-be-checked-before-every-release).
+   Download `release-dist` from the successful Python rehearsal.
+   Match the wheel’s checksum to the rehearsal evidence and install it in a clean
+   environment. The rehearsed wheel may carry a development version.
+   The tag workflow builds the release version later.
 
-   Run the required signed-in check on `RELEASE_COMMIT` with `gh` authenticated as a
-   user. Record its result and the Nightly `live-github` result for the release.
+6. Compare the candidate’s `metab docs installation`, `metab docs cli` and
+   `metab docs plugins` with the manuals at that commit.
+   Check `metab open`, `metab doctor` and `metab docs`. Review the
+   [walkthrough screenshots](guide-ui-walkthrough.md) against the running browser UI on
+   public or synthetic examples and run the
+   [macOS hand checks](project/qa/qa-macos-app-hand-checks.md) with the candidate CLI.
 
-   ```shell
-   make test-live-github
-   ```
+7. Test an upgrade from the previous published version to the rehearsed wheel.
+   Start with a disposable cache populated by the previous version.
+   Check pull requests, issues and activity offline before the upgrade, after it, after
+   restart and again with the previous CLI. Keep the older plugin environment available
+   and check the [SDK migration](plugin-sdk-reference.md#the-sdk-version) before
+   announcing compatibility.
+   Record the versions tested and the
+   [rollback procedure](guide-installation.md#upgrade-and-roll-back).
 
-6. After approval of the exact commit and notes, verify the tag is absent (or already
+### Publish the CLI
+
+1. After approval of the exact commit and notes, verify the tag is absent (or already
    resolves to `RELEASE_COMMIT`) and create tag `vX.Y.Z` at `RELEASE_COMMIT` via
    `gh api`:
 
@@ -211,7 +238,7 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    Creating the `vX.Y.Z` tag triggers `publish.yml` (`plan` → cache-free parallel
    `_release-gate.yml` → isolated `publish-pypi` → `verify-pypi`).
 
-7. Watch the `Publish to PyPI` workflow through completion, then create the public
+2. Watch the `Publish to PyPI` workflow through completion, then create the public
    GitHub Release on that verified tag:
 
    ```shell
@@ -223,10 +250,12 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    detects identical SHA-256 digests on PyPI, skips re-uploading, and runs
    `verify-pypi`, while failing closed if PyPI holds differing digests.
 
-8. Verify the published metadata and files on PyPI, including the AGPL license, Python
+### After Publication
+
+1. Verify the published metadata and files on PyPI, including the AGPL license, Python
    classifiers, source and issue links, and release notes.
 
-9. Run isolated smoke tests against the released version.
+2. Run isolated smoke tests against the released version.
    As in the [publish workflow](../.github/workflows/publish.yml), exempt only the
    reviewed Metabrowser release from the cool-off and refresh its package metadata on
    each probe. Dependencies retain the configured cool-off.
@@ -248,72 +277,58 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
      --from "metabrowser==$release_version" metabrowser --help
    ```
 
-10. Verify a fresh, project-local installation of the public Agent Skill.
-    Review and record an exact `skills` installer version under the
-    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
-    Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
-    installer. This keeps the source pin independent of the installer’s GitHub ref
-    handling.
+3. Verify a fresh, project-local installation of the public Agent Skill.
+   Review and record an exact `skills` installer version under the
+   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
+   Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
+   installer. This keeps the source pin independent of the installer’s GitHub ref
+   handling.
 
-    Install the exact Skill installer in a fresh npm prefix.
-    Use the repository’s npm configuration and an exact UTC cutoff so the installer and
-    its dependencies clear the cool-off down to the second.
-    Run the installed binary by its path to keep this check independent of global tools
-    and cached `npx` installs.
+   Install the exact Skill installer in a fresh npm prefix.
+   Use the repository’s npm configuration and an exact UTC cutoff so the installer and
+   its dependencies clear the cool-off down to the second.
+   Run the installed binary by its path to keep this check independent of global tools
+   and cached `npx` installs.
 
-    ```shell
-    SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
-    release_npmrc="$PWD/.npmrc"
-    skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
-    skill_check_dir="$(mktemp -d)"
-    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
-      "$skill_check_dir/installer"
-    (
-      cd "$skill_check_dir/installer" || exit 1
-      NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
-        install "skills@$SKILLS_INSTALLER_VERSION"
-    ) || exit 1
-    git archive --format=tar --output="$skill_check_dir/skill.tar" \
-      "$RELEASE_COMMIT" skills/metabrowser
-    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
-    (
-      cd "$skill_check_dir/project" || exit 1
-      git init -q
-      "$skill_check_dir/installer/node_modules/.bin/skills" add \
-        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
-    )
-    ```
+   ```shell
+   SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
+   release_npmrc="$PWD/.npmrc"
+   skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
+   skill_check_dir="$(mktemp -d)"
+   mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
+     "$skill_check_dir/installer"
+   (
+     cd "$skill_check_dir/installer" || exit 1
+     NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
+       install "skills@$SKILLS_INSTALLER_VERSION"
+   ) || exit 1
+   git archive --format=tar --output="$skill_check_dir/skill.tar" \
+     "$RELEASE_COMMIT" skills/metabrowser
+   tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
+   (
+     cd "$skill_check_dir/project" || exit 1
+     git init -q
+     "$skill_check_dir/installer/node_modules/.bin/skills" add \
+       "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
+   )
+   ```
 
-    Select project-local installation in that directory when prompted.
-    Record the absolute path of its installed `SKILL.md` within that project as
-    `INSTALLED_SKILL`, then verify its bytes:
+   Select project-local installation in that directory when prompted.
+   Record the absolute path of its installed `SKILL.md` within that project as
+   `INSTALLED_SKILL`, then verify its bytes:
 
-    ```shell
-    cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" "$INSTALLED_SKILL"
-    ```
+   ```shell
+   cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" "$INSTALLED_SKILL"
+   ```
 
-    Confirm that the installed skill retains the documented local-`metab` or
-    `uvx metabrowser@latest` runner policy.
-    Record the installer version, source commit, installed path and comparison result as
-    the fresh-install evidence.
+   Confirm that the installed skill retains the documented local-`metab` or
+   `uvx metabrowser@latest` runner policy.
+   Record the installer version, source commit, installed path and comparison result as
+   the fresh-install evidence.
 
-11. Compare the wheel’s `metab docs installation`, `metab docs cli` and
-    `metab docs plugins` with the approved manuals.
-    The skill comes from the same commit separately.
-    Run the installed skill’s local invocation and check the version a fallback
-    `uvx metabrowser@latest` actually selects under the operator’s cutoff.
-    Confirm `metab open`, `metab doctor` and `metab docs` are available on the new CLI.
-    Check the [walkthrough screenshots](guide-ui-walkthrough.md) against this build on
-    public or synthetic examples before shipping.
-
-12. Alongside a clean install, test an upgrade from the previous published version.
-    Start with a disposable cache populated by that version.
-    Check pull requests, issues and activity offline before the upgrade, after it, after
-    restart and again with the previous CLI. Keep the older plugin environment available
-    and check the [SDK migration](plugin-sdk-reference.md#the-sdk-version) before
-    announcing compatibility.
-    Record the versions tested and the
-    [rollback procedure](guide-installation.md#upgrade-and-roll-back).
+4. Run the installed skill’s local invocation with the published CLI. Check the version
+   a fallback `uvx metabrowser@latest` actually selects under the operator’s cutoff.
+   Confirm the published wheel’s manuals and commands match the candidate checks.
 
 ## Choosing a Version
 
@@ -364,17 +379,15 @@ The app’s `VERSION` and the published download instructions still describe 0.2
    `apps/macos/VERSION`, assemble the [app notes](../apps/macos/README.md#release-notes)
    and clear the native fragment queue.
    Keep the public download link on the alpha until the new image is public.
-   Run `make verify`, `make macos-test` and the
-   [manual setup and upgrade checks](project/qa/qa-macos-app-hand-checks.md).
+   Run `make verify` and `make macos-test`.
 
 2. Record the landed commit’s full SHA as `RELEASE_COMMIT`. Confirm O4 and O5 with the
-   owner,
-   [rehearse that exact commit](#testing-and-rehearsing-the-release-process-safely) and
-   require a passing readiness check before tagging.
-
-   ```shell
-   make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT --require-rehearsal"
-   ```
+   owner. Complete the
+   [app rehearsal, readiness and live checks](#what-must-be-checked-before-every-release).
+   Build the ad hoc image locally at that same commit with
+   `make macos-release NOTARIZE=0`. Run the
+   [manual setup and upgrade checks](project/qa/qa-macos-app-hand-checks.md) with the
+   published CLI minimum before tagging.
 
 3. Obtain owner approval for that commit and the notes.
    From the approved checkout look up the tag on GitHub.
