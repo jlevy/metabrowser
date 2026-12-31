@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with Antigravity
 
-**Status:** In Progress (Phases 0 and 1 complete)
+**Status:** Implemented across Phases 0–2 (Phase 0 merged in #1353; Phases 1–2 stacked
+in #1355 and Layer 2)
 
 ## Overview
 
@@ -324,14 +325,14 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 
 ### Phase 2: SoftSchema SQLite Cache Parity with `LOCAL_SQLITE_POOL` (`mb-2xxh`, `mb-jv7n`)
 
-- [ ] Implement normalized per-table SoftSchema SQLite storage (`meta`, `files`,
-  `schemas`, `records`, `problems`, `ref_edges`) in `softschema/indexer.py` with
-  per-file stat diffing, reverse-schema-digest revalidation, atomic generation commits,
-  and bounded per-cell payloads (reading oversized Markdown bodies from source files on
-  disk rather than duplicating them inside SQLite).
-- [ ] Add `PRAGMA user_version`, 100-byte header inspection, and exact `sqlite_schema`
-  admission (`_EXPECTED_SCHEMAS`, zero triggers) matching `pull_catalog.py`.
-- [ ] Add `LOCAL_SQLITE_POOL.replace_database(...)` corruption recovery under
+- [x] Implement normalized per-table SoftSchema SQLite storage (`meta`, `files`,
+  `schemas`, `records`, `problems`) in `softschema/indexer.py` with per-file stat
+  diffing, reverse-schema-digest revalidation, atomic generation commits, and bounded
+  per-cell payloads (reading oversized Markdown bodies from source files on disk rather
+  than duplicating them inside SQLite).
+- [x] Add `PRAGMA user_version`, 100-byte header inspection, and exact `sqlite_schema`
+  admission (`_EXPECTED_SCHEMA`, zero triggers) matching `pull_catalog.py`.
+- [x] Add `LOCAL_SQLITE_POOL.replace_database(...)` corruption recovery under
   maintenance `DirLock`, `LOCAL_SQLITE_POOL.passive_checkpoint(...)`, and bounded
   `VACUUM` hygiene, plus tests verifying corruption recovery, schema refusal,
   plain-folder isolation, and clean RAM-only fallback when cache storage is non-local or

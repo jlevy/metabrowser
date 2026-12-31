@@ -61,9 +61,12 @@ async function main() {
   let answer = {
     root: "kb",
     state: "indexing",
+    phase: "discovering",
     generation: "indexing",
     complete: false,
     paths_checked: 0,
+    records_processed: 0,
+    files_total: 0,
     cache_available: true,
     tables: [],
     summary: null,
@@ -281,16 +284,27 @@ async function main() {
     assert.equal(indicator.hidden, false);
     const cold = indicator.getAttribute("aria-label");
 
-    answer = { ...answer, paths_checked: 512 };
+    answer = { ...answer, phase: "discovering", paths_checked: 512 };
     poll();
     await turn();
     assert.equal(progress.hidden, false);
     const discovery = progress.textContent;
+    assert.equal(discovery, "512 paths checked");
+
+    answer = { ...answer, phase: "indexing", records_processed: 128, files_total: 577 };
+    poll();
+    await turn();
+    assert.equal(progress.hidden, false);
+    const indexingProgress = progress.textContent;
+    assert.equal(indexingProgress, "128 of 577 records");
 
     // 2. Single-table auto-open on clean `#table` URL (1 non-$problems table, no $problems).
     answer = {
       ...answer,
       state: "ready",
+      phase: "ready",
+      records_processed: 577,
+      files_total: 577,
       generation: "1",
       complete: true,
       summary: { problems: [] },
@@ -765,6 +779,7 @@ async function main() {
         {
           "cold index": cold,
           "collection discovery": discovery,
+          "collection indexing": indexingProgress,
           "single-table auto-open": {
             table: autoMount.tableId,
             live: autoMount.options.live,

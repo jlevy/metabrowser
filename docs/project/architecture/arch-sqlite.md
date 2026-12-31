@@ -1,15 +1,17 @@
 # SQLite Architecture
 
-**Status:** Implemented for external read-only readers (`sqlite_readers.py`,
-`sqlite_access.py`, and `builtin_plugins/agents/readers.py`), for `LOCAL_SQLITE_POOL`
+**Status:** Implemented across external read-only readers (`sqlite_readers.py`,
+`sqlite_access.py`, and `builtin_plugins/agents/readers.py`), `LOCAL_SQLITE_POOL`
 (`src/metabrowser/cache/local_sqlite.py`) backing both `catalog.sqlite3` and
-`plugins/softschema/<sha256>.sqlite`, and for Phase 1 NFS/mount-locality safety
+`plugins/softschema/<sha256>.sqlite`, Phase 1 NFS/mount-locality safety
 (`src/metabrowser/cache/mount_locality.py`, `src/metabrowser/dir_lock.py`,
 `metab doctor` `Cache filesystem` reporting, default-cache auto-relocation, and
-`flock`-free `~/.config` writes under `mb-9jfz`). One follow-up phase remains open under
-[Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
-SoftSchema SQLite operational parity with `pull_catalog.py` (`mb-2xxh` and `mb-jv7n`,
-Phase 2).
+`flock`-free `~/.config` writes under `mb-9jfz`), and Phase 2 SoftSchema SQLite
+operational parity with `pull_catalog.py` (`builtin_plugins/softschema/indexer.py`
+normalized v4 tables, exact schema admission, `DirLock` corruption replacement,
+checkpoint/`VACUUM` hygiene, and externalized Markdown bodies under `mb-2xxh` and
+`mb-jv7n`;
+[Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)).
 
 Metabrowser uses SQLite in two distinct roles with different trust models, locking
 rules, and process boundaries: reading external databases that other applications own,
@@ -58,7 +60,7 @@ allowlist entry below.
 | fSQLite snapshot stores | External read-only | User-selected `fsqlite.json` snapshot database | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/fsqlite/reader.py`) | `tests/test_fsqlite_store.py`, `tests/test_sqlite_pool_boundary.py` |
 | Codex agent history stores | External read-only | `~/.codex/{state_<N>.sqlite, thread_history_<N>.sqlite, sqlite/codex.db}` | `builtin_plugins/agents/readers.py::open_readonly` (called by `builtin_plugins/agents/codex.py`) | `tests/test_sqlite_pool_boundary.py` |
 | GitHub provider catalog | Internal writable WAL cache | `sources/<slug>/provider/<format-id>/catalog.sqlite3` | `LOCAL_SQLITE_POOL` (`builtin_plugins/github/pull_catalog.py`, `issue_catalog.py`) | `tests/test_local_sqlite_wal.py`, `tests/test_github_pull_list.py`, `tests/test_github_drawn_from_disk.py`, `tests/test_sqlite_pool_boundary.py` |
-| SoftSchema collection cache | Internal writable WAL cache | `plugins/softschema/<sha256>.sqlite` | `LOCAL_SQLITE_POOL` (`builtin_plugins/softschema/indexer.py`) | `tests/test_local_sqlite_wal.py`, `tests/test_sqlite_pool_boundary.py` |
+| SoftSchema collection cache | Internal writable WAL cache | `plugins/softschema/<sha256>.sqlite` | `LOCAL_SQLITE_POOL` (`builtin_plugins/softschema/indexer.py`) | `tests/test_softschema_sqlite_cache.py`, `tests/test_local_sqlite_wal.py`, `tests/test_sqlite_pool_boundary.py` |
 
 ### External Read-Only Databases
 
@@ -125,10 +127,12 @@ Every SQLite database Metabrowser creates and writes is a **disposable cache** u
   `builtin_plugins/softschema/indexer.py`, which imports `LOCAL_SQLITE_POOL` lazily
   (`_sqlite_pool()`) so browsing a plain folder without opening a SoftSchema collection
   loads no cache modules.
-  Currently stores one serialized JSON snapshot row
-  (`snapshot(id, contents, generation)`) bounded by `_SNAPSHOT_VALUE_MAX_BYTES`;
-  upgrading it to normalized tables and full `LOCAL_SQLITE_POOL` operational parity is
-  tracked in `mb-2xxh` and `mb-jv7n`.
+  Stores normalized v4 relational tables (`meta`, `files`, `schemas`, `records`,
+  `problems`) under `_FORMAT` and `SOFTSCHEMA_CACHE_SCHEMA_VERSION`, with per-cell
+  payloads bounded by `SOFTSCHEMA_CELL_MAX_BYTES` and Markdown prose bodies above
+  `SOFTSCHEMA_BODY_INLINE_MAX_BYTES` externalized (`body_external = 1`) and read on
+  demand from their authoritative source files on disk (`_read_external_markdown_body`
+  in `builtin_plugins/softschema/source.py`).
 
 ## Separate Database vs. Shared Database Rules
 
@@ -174,9 +178,10 @@ Apply three rules before introducing any new SQLite table or database:
 ## Mandatory `LOCAL_SQLITE_POOL` Contract
 
 Every Metabrowser-owned SQLite database is governed by the eight requirements below.
-`LOCAL_SQLITE_POOL` enforces its core pool invariants automatically; caller-supplied
-schema-admission, recovery, and maintenance hooks are built in GitHub’s catalog and
-tracked for SoftSchema parity in
+`LOCAL_SQLITE_POOL` enforces its core pool invariants automatically, and both GitHub’s
+provider catalog (`pull_catalog.py`) and SoftSchema’s collection cache
+(`softschema/indexer.py`) wire the caller-supplied schema-admission, recovery, and
+maintenance hooks summarized in
 [Format Isolation and SoftSchema Parity Status](#8-format-isolation-and-softschema-parity-status).
 
 ### 1. Boundary Enforcement
@@ -198,8 +203,8 @@ entry. Only three narrow exceptions exist outside `local_sqlite.py`:
   before `initialize_from(...)` atomically publishes the file.
 - **Literal `":memory:"` template builders:** Calls whose database argument is the
   literal string `":memory:"` (such as `_empty_catalog` in `pull_catalog.py`,
-  `_empty_snapshot_db` in `softschema/indexer.py`, and worker `hard_heap_limit` setup in
-  `sqlite_access.py`) touch no filesystem path and are permitted anywhere.
+  `_empty_collection_db` in `softschema/indexer.py`, and worker `hard_heap_limit` setup
+  in `sqlite_access.py`) touch no filesystem path and are permitted anywhere.
 
 ### 2. Hardened WAL Profile and Write Discipline
 
@@ -249,28 +254,32 @@ to every pooled connection before any caller query executes:
 
 The pool enforces baseline file-header checks on every cold open, and caller-supplied
 admission hooks validate journal format, `user_version`, and exact schema before writing
-a byte (built in `pull_catalog.py`; tracked for `softschema/indexer.py` in
-[Format Isolation and SoftSchema Parity Status](#8-format-isolation-and-softschema-parity-status)):
+a byte in both `pull_catalog.py` and `softschema/indexer.py`
+([Format Isolation and SoftSchema Parity Status](#8-format-isolation-and-softschema-parity-status)):
 
 - **Pool-enforced 100-byte header check (`_validate_header`) and caller
   `inspect_header`:** Every cold open reads `HEADER_BYTES` (`sqlite_access.py`) before
   calling `sqlite3.connect` and rejects non-SQLite files (`NotSqliteDatabaseError`) and
-  zero-byte reads (`EmptyDatabaseError`). When a caller supplies `inspect_header` (such
-  as `_inspect_catalog_header` in `pull_catalog.py`), `_validate_header` also checks
-  unsupported journal formats (`header[18:20]`) and newer `user_version` numbers
-  (`header[60:64]`).
-- **Read-only write preflight (`_preflight_admit_read_only`):** When a caller provides
-  `admit_write` (such as `_admit_catalog_write` in `pull_catalog.py`), a cold writer
-  executes it read-only before opening `?mode=rw` or switching to WAL so a newer or
-  unknown database is refused with zero disk mutations.
+  zero-byte reads (`EmptyDatabaseError`). Caller-supplied `inspect_header` hooks
+  (`_inspect_catalog_header` in `pull_catalog.py` and `_inspect_softschema_header` in
+  `softschema/indexer.py`) also check unsupported journal formats (`header[18:20]`) and
+  unexpected `user_version` numbers (`header[60:64]`).
+- **Read-only write preflight (`_preflight_admit_read_only`):** Cold writers pass
+  `admit_write` (`_admit_catalog_write` in `pull_catalog.py`, `_admit_softschema_write`
+  in `softschema/indexer.py`), which executes read-only before opening `?mode=rw` or
+  switching to WAL so an incompatible or tampered database is refused with zero disk
+  mutations.
 - **Exact `sqlite_schema` verification:** `pull_catalog.py` checks
   `PRAGMA main.user_version` against `CATALOG_SCHEMA` (and known `_UPGRADES`) and
   compares `SELECT type, name, tbl_name, sql FROM main.sqlite_schema` (excluding only
   `_SQLITE_INTERNAL_SCHEMA` for `sqlite_stat1`) against `_EXPECTED_SCHEMAS`, pinned by
-  `tests/test_github_pull_list.py`. Unrecognized objects, views, or unexpected tables
-  are refused (`CatalogUnusableError` / `UnknownCatalogError`) rather than executed.
-  (`softschema/indexer.py` does not yet pass `inspect_header` or `admit_write`; adding
-  them is part of `mb-2xxh` and `mb-jv7n`.)
+  `tests/test_github_pull_list.py`. `softschema/indexer.py` enforces the exact same rule
+  via `_verify_softschema_schema`, comparing `PRAGMA main.user_version` against
+  `SOFTSCHEMA_CACHE_SCHEMA_VERSION` and `main.sqlite_schema` (bounded by
+  `_SCHEMA_QUERY_LIMIT`, excluding only `_SQLITE_INTERNAL_SCHEMA`) against
+  `_EXPECTED_SCHEMA`, pinned by `tests/test_softschema_sqlite_cache.py`. Unrecognized
+  objects, triggers, views, or unexpected tables are refused (`CatalogUnusableError` /
+  `UnknownCatalogError` / `_SoftSchemaCacheIncompatibleError`) rather than executed.
 - **Zero SQL triggers:** Metabrowser-owned databases never define `CREATE TRIGGER`.
   External-content FTS5 tables (`pulls_fts`, `issues_fts`) update explicitly in Python
   inside the same `BEGIN IMMEDIATE` transaction, keeping all SQL deterministic under
@@ -317,15 +326,21 @@ from `cache/local_sqlite.py`: `.maintenance.lock/owner.json` created by atomic
   `sync_directory`. In `pull_catalog.py`, only unreadability or SQLite corruption
   (`CatalogDamagedError`) triggers `replace_database`; well-formed newer or unknown
   catalogs stay intact until cleared.
+  In `softschema/indexer.py`, `_is_recoverable_cache_error` classifies damaged, empty,
+  non-SQLite, and schema-mismatched rebuildable cache files for atomic
+  `replace_database` under `DirLock`, while leaving privacy, permission,
+  non-local-mount, and transient I/O errors untouched.
 - **Checkpointing and bounded `VACUUM`:** `passive_checkpoint(...)` runs
   `PRAGMA wal_checkpoint(PASSIVE)` under `DirLock`. `vacuum(...)` runs under `DirLock`,
   re-checks an optional `should_vacuum` predicate (for example
   `POST_BACKFILL_VACUUM_MIN_ROWS` with `CATALOG_VACUUM_OP_KEY` /
-  `ISSUE_CATALOG_VACUUM_OP_KEY` in `pull_catalog.py` and `issue_catalog.py`),
-  temporarily raises `SQLITE_LIMIT_ATTACHED` to `1` strictly for `VACUUM`, records
-  completion via `on_vacuumed`, and finishes with a best-effort
-  `PRAGMA wal_checkpoint(TRUNCATE)`. `export_snapshot(...)` produces a self-contained
-  single-file export via `VACUUM INTO`.
+  `ISSUE_CATALOG_VACUUM_OP_KEY` in `pull_catalog.py` and `issue_catalog.py`, and
+  `SOFTSCHEMA_VACUUM_MIN_ROWS`, `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, and
+  `meta.vacuumed_gen` in `softschema/indexer.py`, paired with
+  `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES` for `passive_checkpoint`), temporarily
+  raises `SQLITE_LIMIT_ATTACHED` to `1` strictly for `VACUUM`, records completion via
+  `on_vacuumed`, and finishes with a best-effort `PRAGMA wal_checkpoint(TRUNCATE)`.
+  `export_snapshot(...)` produces a self-contained single-file export via `VACUUM INTO`.
 
 ### 6. Large-Payload Separation
 
@@ -341,10 +356,13 @@ the page cache, slow indexed scans, and magnify WAL writes.
   `blobs/<h[:2]>/<sha256>.json`, published write-ahead before `blob_meta` pointers
   commit
   ([Tier 2 `ProviderBlobStore` Kinds](arch-storage-and-data-flow.md#tier-2-providerblobstore-kinds)).
-- **SoftSchema collection cache:** Large raw Markdown bodies remain on the authoritative
-  local source files on disk rather than being duplicated as multi-megabyte cells inside
-  SQLite (completing this separation from the current single-row
-  `_SNAPSHOT_VALUE_MAX_BYTES` snapshot is part of `mb-2xxh` and `mb-jv7n`).
+- **SoftSchema collection cache:** SQLite values stay capped at
+  `SOFTSCHEMA_CELL_MAX_BYTES` (`builtin_plugins/softschema/indexer.py`), while Markdown
+  prose bodies exceeding `SOFTSCHEMA_BODY_INLINE_MAX_BYTES` are marked
+  `body_external = 1` with empty `body_text` and read on demand from their authoritative
+  local source files on disk (`_read_external_markdown_body` in
+  `builtin_plugins/softschema/source.py`, bounded by `_EXTERNAL_BODY_READ_MAX_BYTES` and
+  `_BODY_MARKDOWN_MAX_BYTES`).
 
 ### 7. Process Lifecycle, Fork Safety, and External `-shm` Truncation Guard
 
@@ -392,21 +410,20 @@ Metabrowser uses two format-isolation mechanisms matched to each store’s owner
   `tests/test_versioned_store_compatibility.py`) so core never enumerates plugin-private
   caches.
 
-SoftSchema already opens through `LOCAL_SQLITE_POOL` with lazy pool import,
-`bound_cache_worker`, `close_database` on stop, and format-hashed filenames.
-The remaining parity items tracked in `mb-2xxh` and `mb-jv7n` (Phase 2 of
+Both internal WAL caches now enforce the full `LOCAL_SQLITE_POOL` contract across
+storage, schema admission, corruption recovery, and maintenance (`mb-2xxh` and
+`mb-jv7n`, Phase 2 of
 [Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)
 and Phase 4 of
-[Standalone Table Platform and SoftSchema Layering Overhaul](../specs/active/plan-2026-12-30-table-and-softschema-overhaul.md))
-are:
+[Standalone Table Platform and SoftSchema Layering Overhaul](../specs/active/plan-2026-12-30-table-and-softschema-overhaul.md)):
 
 | Requirement | GitHub `catalog.sqlite3` | SoftSchema `plugins/softschema/<sha256>.sqlite` |
 | --- | --- | --- |
-| Opened through `LOCAL_SQLITE_POOL` | Built | Built |
-| Normalized relational tables (bounded per-cell payloads) | Built (`_CATALOG_VALUE_MAX_BYTES` and `ProviderBlobStore`) | Planned (`mb-2xxh`, `mb-jv7n`): replace single-row `snapshot` capped at `_SNAPSHOT_VALUE_MAX_BYTES`; keep large Markdown bodies on source files on disk |
-| `PRAGMA user_version`, 100-byte header, and exact `sqlite_schema` admission (zero triggers) | Built (`_inspect_catalog_header`, `_admit_catalog_write`, `_EXPECTED_SCHEMAS`) | Planned (`mb-2xxh`, `mb-jv7n`) |
-| Atomic corruption recovery via `replace_database` under `DirLock` | Built (`_replacing_damage`) | Planned (`mb-2xxh`, `mb-jv7n`): currently catches `sqlite3.Error` and drops to RAM-only |
-| `passive_checkpoint` and bounded `VACUUM` hygiene | Built (`vacuum_catalog_after_backfill`, `POST_BACKFILL_VACUUM_MIN_ROWS`) | Planned (`mb-2xxh`, `mb-jv7n`) |
+| Opened through `LOCAL_SQLITE_POOL` | Built | Built (`_sqlite_pool()`, `bound_cache_worker`, `close_database` on stop) |
+| Normalized relational tables (bounded per-cell payloads) | Built (`_CATALOG_VALUE_MAX_BYTES` and `ProviderBlobStore`) | Built (`_FORMAT` normalized tables `meta`, `files`, `schemas`, `records`, `problems`; per-cell cap `SOFTSCHEMA_CELL_MAX_BYTES`; Markdown bodies above `SOFTSCHEMA_BODY_INLINE_MAX_BYTES` externalized via `body_external = 1` and read on demand by `_read_external_markdown_body` in `softschema/source.py`) |
+| `PRAGMA user_version`, 100-byte header, and exact `sqlite_schema` admission (zero triggers) | Built (`_inspect_catalog_header`, `_admit_catalog_write`, `_EXPECTED_SCHEMAS`) | Built (`SOFTSCHEMA_CACHE_SCHEMA_VERSION`, `_inspect_softschema_header`, `_admit_softschema_write`, `_verify_softschema_schema`, `_EXPECTED_SCHEMA`, `_SQLITE_INTERNAL_SCHEMA`) |
+| Atomic corruption recovery via `replace_database` under `DirLock` | Built (`_replacing_damage`) | Built (`CollectionIndex._save` + `_is_recoverable_cache_error` calling `LOCAL_SQLITE_POOL.replace_database` under `DirLock`, with clean RAM fallback on non-local/unwritable storage) |
+| `passive_checkpoint` and bounded `VACUUM` hygiene | Built (`vacuum_catalog_after_backfill`, `POST_BACKFILL_VACUUM_MIN_ROWS`) | Built (`CollectionIndex._maybe_maintain_database` with `SOFTSCHEMA_VACUUM_MIN_ROWS`, `SOFTSCHEMA_VACUUM_DELETE_MIN_ROWS`, `meta.vacuumed_gen`, and `SOFTSCHEMA_PASSIVE_CHECKPOINT_MIN_WRITES`) |
 
 ## Network Filesystems (NFS, SMB, 9p, and FUSE)
 

@@ -502,11 +502,16 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   `{length, preview: false}`. A reference is `{ref: {table, key, label}}`, and a value
   naming a record that is not there is
   `{ref: {table, key: null, label, missing: true}}`, drawn as its value marked missing.
-- A record can supply a short human-readable `TableRecord.label` for its heading.
-  It still has the same stable key or row position.
+- A record can supply a short human-readable `TableRecord.label` for its heading,
+  optional `body_markdown` prose rendered lazily via `renderMarkdown`, and optional
+  per-field `field_diagnostics` notes rendered inline beside each field in the record
+  inspector. It still has the same stable key or row position.
   A back-reference count links to a `RefFilter` whose optional `via` pair selects the
-  referencing and referenced fields.
-  Match the filter to a declared `FieldRef` with `RefFilter.matches()`.
+  referencing and referenced fields, and may carry an optional human-readable
+  `BackrefCount.table_label`. Match the filter to a declared `FieldRef` with
+  `RefFilter.matches()`. A field with `TableField.list = true` carries a scalar or
+  reference list rendered as inline chips; `TableField.format` (`"url"` or `"uri"`)
+  renders safe `http:`/`https:` links.
 - A file of several tables is a navigation container whose children are its tables:
   `<file>/<table>` reaches the source with `table` set to the inner path, so a source’s
   table ids are its address segments, and its kind declares a `children` hook that lists
@@ -584,10 +589,13 @@ query, in the rows route’s own names (`cols` repeated, one field each), so a l
 reproduces it. It takes the table’s id from the schema answer’s `table`, and builds a
 reference’s address from it.
 It draws what a source answers as the route defines it: a page shorter than asked is
-read on from `next_after`, a `sort_budget` page is a notice naming the field rather than
-an empty table, and `budget`, `source_truncated`, and `truncated` are notices above the
-rows. A `source_unreadable` refusal is the source’s own words in place of the table, so
-say there why the file holds no table, as the record lists say a document is not one.
+read on from `next_after`, windowed tables keep decoded rows bounded to
+`MAX_RETAINED_ROWS` with saved cursor anchors (`MAX_CURSOR_ANCHORS`) and physical
+scroll-segment rebasing (`SEGMENT_REBASE_PX` in `builtin_plugins/table/table-model.js`),
+a `sort_budget` page is a notice naming the field rather than an empty table, and
+`budget`, `source_truncated`, and `truncated` are notices above the rows.
+A `source_unreadable` refusal is the source’s own words in place of the table, so say
+there why the file holds no table, as the record lists say a document is not one.
 A plugin whose files always open in the Table view starts the load when its own module
 is evaluated, as above, so the table plugin’s module is on its way while the shell
 prepares the pane; one that shows it only sometimes asks for it in `render`.

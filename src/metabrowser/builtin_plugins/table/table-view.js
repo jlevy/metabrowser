@@ -1371,7 +1371,7 @@ export function mountTable(container, ctx, host = {}) {
         updated = true;
       } else if (fetchedRows.length > 0) {
         const prevBase = baseIndex;
-        const prevEnd = baseIndex + rows.length;
+        const priorEnd = baseIndex + rows.length;
         const viewportLayout = resolveScrollWindow({
           scrollTop: scroller.scrollTop,
           viewport: (scroller.clientHeight || rowHeight * 20) - measuredTheadHeight(),
@@ -1421,7 +1421,7 @@ export function mountTable(container, ctx, host = {}) {
           count_complete: finished ? true : page.count_complete,
         };
         rows = page.rows;
-        if (baseIndex === prevBase && baseIndex + rows.length === prevEnd) {
+        if (baseIndex === prevBase && baseIndex + rows.length === priorEnd) {
           // A reload that could not shift or grow the retained range cannot make progress on retry.
           moreFailed = true;
         }

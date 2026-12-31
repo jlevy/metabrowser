@@ -13,6 +13,7 @@ $ node tests/dom/softschema-collection-session.js
 {
   "cold index": "Indexing the collection",
   "collection discovery": "512 paths checked",
+  "collection indexing": "128 of 577 records",
   "single-table auto-open": {
     "table": "person/v2",
     "live": "external",

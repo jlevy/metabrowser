@@ -1049,6 +1049,196 @@ async function main() {
       `!__t().q(".table-continue") && !__t().q(".table-stop-scan")`,
     );
     phase("sqlite-search");
+
+    // SoftSchema folder collection: Collection Overview ranking contract tables ahead of
+    // $problems, single-table auto-open on a single-contract subfolder, cross-table ref
+    // chip + hover card across subfolders, and record inspector with rendered Markdown
+    // prose body + inline per-field diagnostics.
+    await chrome.send("Page.navigate", { url: `${base}/view/softschema-collection#table` });
+    await chrome.waitFor(
+      `(() => {
+        const pane = document.querySelector("#preview-pane");
+        const ov = pane?.querySelector(".softschema-overview");
+        return pane?.dataset.renderedPath === "softschema-collection"
+          && Boolean(ov)
+          && ov.querySelectorAll(".softschema-section").length === 2
+          && ov.querySelectorAll(".softschema-table-link").length >= 3
+          && ov.querySelectorAll(".softschema-problems-list tbody tr").length === 1;
+      })()`,
+    );
+    measured.softschemaOverview = await chrome.evaluate(`(() => {
+      const ov = document.querySelector("#preview-pane .softschema-overview");
+      const sections = [...ov.querySelectorAll(".softschema-section")].map(
+        (section) => section.querySelector(".table-catalog-heading")?.textContent?.trim() ?? "",
+      );
+      const tables = [...ov.querySelectorAll(".softschema-table-link")].map((link) =>
+        link.textContent.trim(),
+      );
+      const pills = [...ov.querySelectorAll(".softschema-section:first-of-type .softschema-pill")].map(
+        (pill) => pill.textContent.trim(),
+      );
+      const problems = [...ov.querySelectorAll(".softschema-problems-list tbody tr")].map(
+        (row) => row.querySelector("th")?.textContent?.trim() ?? "",
+      );
+      return {
+        tab: document.querySelector("#preview-pane .tab-btn.active")?.dataset.tab ?? null,
+        sections,
+        tables,
+        pills,
+        problems,
+      };
+    })()`);
+    await shot("7-softschema-overview");
+
+    // Single-table auto-open on a clean single-contract subfolder under entities/.
+    await chrome.send("Page.navigate", {
+      url: `${base}/view/softschema-collection/entities/verified#table`,
+    });
+    await chrome.waitFor(
+      `(() => {
+        try {
+          const pane = document.querySelector("#preview-pane");
+          if (pane?.dataset.renderedPath !== "softschema-collection/entities/verified") return false;
+          ${VIEW};
+          return __t().qa("tbody tr:not(.table-spacer)").length === 2
+            && Boolean(__t().q(".table-catalog-link"));
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    await chrome.evaluate(VIEW);
+    measured.softschemaAutoOpen = await chrome.evaluate(`({
+      hasOverview: Boolean(document.querySelector("#preview-pane .softschema-overview")),
+      rows: __t().qa("tbody tr:not(.table-spacer)").length,
+      catalogHref: __t().q(".table-catalog-link")?.getAttribute("href") ?? null,
+      rowText: __t().qa("tbody tr:not(.table-spacer)").map((tr) => tr.textContent.replace(/\\s+/g, " ").trim()),
+    })`);
+
+    // Cross-table reference chip + hover card from tasks/ referencing entities/.
+    await chrome.send("Page.navigate", {
+      url: `${base}/view/softschema-collection/tasks?table=fixture.sample%3ATask%2Fv1`,
+    });
+    await chrome.waitFor(
+      `(() => {
+        try {
+          const pane = document.querySelector("#preview-pane");
+          if (pane?.dataset.renderedPath !== "softschema-collection/tasks") return false;
+          ${VIEW};
+          return __t().qa("tbody tr:not(.table-spacer)").length === 2
+            && __t().qa("a.table-ref").some((a) => a.textContent.trim() === "Ada Lovelace");
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    await chrome.evaluate(VIEW);
+    const refPoint = await chrome.evaluate(`(() => {
+      const chip = __t().qa("a.table-ref").find((a) => a.textContent.trim() === "Ada Lovelace");
+      const r = chip.getBoundingClientRect();
+      return {
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        href: chip.getAttribute("href"),
+        refTable: chip.dataset.refTable ?? null,
+      };
+    })()`);
+    await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    await sleep(100);
+    await chrome.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: refPoint.x,
+      y: refPoint.y,
+    });
+    await chrome.waitFor(
+      `(() => {
+        const card = document.querySelector(".custom-tooltip .table-card");
+        const tip = document.querySelector(".custom-tooltip");
+        return Boolean(card && tip && getComputedStyle(tip).display !== "none");
+      })()`,
+    );
+    measured.softschemaRefCard = await chrome.evaluate(`(() => {
+      const card = document.querySelector(".custom-tooltip .table-card");
+      return {
+        refTable: ${JSON.stringify(refPoint.refTable)},
+        label: card.querySelector(".table-card-label")?.textContent?.trim() ?? null,
+        fields: [...card.querySelectorAll(".table-card-field")].map((f) =>
+          f.textContent.replace(/\\s+/g, " ").trim(),
+        ),
+      };
+    })()`);
+    await shot("8-softschema-ref-card");
+
+    // Record inspector: rendered Markdown prose body + inline per-field diagnostics.
+    await chrome.send("Page.navigate", {
+      url: `${base}/view/softschema-collection/entities?table=fixture.sample%3AEntity%2Fv1`,
+    });
+    await chrome.waitFor(
+      `(() => {
+        try {
+          const pane = document.querySelector("#preview-pane");
+          if (pane?.dataset.renderedPath !== "softschema-collection/entities") return false;
+          ${VIEW};
+          return __t().qa("tbody tr:not(.table-spacer)").length === 5;
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    await chrome.evaluate(VIEW);
+    await chrome.evaluate(`(() => {
+      const row = __t()
+        .qa("tbody tr:not(.table-spacer)")
+        .find((tr) => tr.textContent.includes("Diagnostic Sample"));
+      const trigger = row.querySelector("a.table-position, a");
+      if (trigger) {
+        trigger.click();
+      } else {
+        row.focus();
+        row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      }
+    })()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          const rec = __t().q(".table-record");
+          if (!rec || rec.hidden) return false;
+          return Boolean(
+            rec.querySelector(".table-record-diagnostic")
+              && rec.querySelector(".table-record-markdown .softschema-record-markdown h1"),
+          );
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    measured.softschemaRecord = await chrome.evaluate(`(() => {
+      const rec = __t().q(".table-record");
+      const title = rec.querySelector(".table-record-title")?.textContent?.trim() ?? null;
+      const mdHost = rec.querySelector(".table-record-markdown .softschema-record-markdown");
+      const fieldDiags = {};
+      const children = [...(rec.querySelector(".table-record-fields")?.children ?? [])];
+      for (let i = 0; i + 1 < children.length; i += 2) {
+        const dt = children[i];
+        const dd = children[i + 1];
+        const notes = [...dd.querySelectorAll(".table-record-diagnostic")].map((n) =>
+          n.textContent.trim(),
+        );
+        if (notes.length > 0) {
+          const fieldName = dt.firstChild?.textContent?.trim() || dt.textContent.trim();
+          fieldDiags[fieldName] = notes;
+        }
+      }
+      return {
+        title,
+        markdownHeading: mdHost?.querySelector("h1")?.textContent?.trim() ?? null,
+        markdownText: mdHost?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+        fieldDiags,
+      };
+    })()`);
+    await shot("9-softschema-record");
+    phase("softschema");
     measured.exceptions = problems;
   } finally {
     if (chrome) {
