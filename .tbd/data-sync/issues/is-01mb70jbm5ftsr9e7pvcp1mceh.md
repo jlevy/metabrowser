@@ -5,7 +5,11 @@ title: Align embedded KPress TOC selection and hover accent with host nav column
 kind: task
 status: in_progress
 priority: 2
-version: 2
+version: 3
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1390
+    at: 2026-12-31T22:24:13.985Z
 delegate: antigravity-52589921@spud10.local
 labels: []
 dependencies: []
@@ -13,7 +17,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-31T21:37:17.956Z
-updated_at: 2026-12-31T21:37:52.154Z
+updated_at: 2026-12-31T22:24:13.986Z
 started_at: 2026-12-31T21:37:52.153Z
 ---
 Bridge KPress public tokens --kpress-doc-accent, --kpress-doc-surface-hover, and --kpress-doc-surface-selected to --link, --hover-bg, and --highlight-bg inside @media screen so embedded TOC active/hover highlights, focus rings, and interactive document controls match the host navigation column instead of KPress's default teal accent.
