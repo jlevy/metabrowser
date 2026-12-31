@@ -1,18 +1,21 @@
 # Performance Engineering and Testing Architecture
 
-**Status:** Built and in use: startup-script budgets and three asset loading tiers,
-progressive inventory and single-flight server caches, scoped ETag and `304` validators,
-duplicate-transfer, Commits-waterfall, and scroll-jank fixes, unified preview surface
-retention (`MetabrowserSurfaceStore`) for File, Folder, Commits/Diff, and GitHub Pull
-Request, Stack, Issue, and list surfaces with reversible `suspend()`/`resume()` hooks,
-sibling sub-tab retention, composite-weight `trim()`, and post-paint warm-up, and the
-measurement and audit harnesses (`run.py`, `transitions.mjs`, `scroll-probe.mjs`,
-`click-audit.mjs`, `wkprobe.mjs`, `bench_serving.py`, `bench_navigation.py`,
-`compare_builds.py`, and `scan_bench.py`). Active and planned work—tiered visible-first
-prefetch with `/api/counterpart` caching, parallel `asset-loader.js` bundles, and
-`/api/events` push notifications, wider batched diff hydration and off-main-thread
-highlighting, and macOS `WKWebView` ready-reveal, prewarming, and sticky ports—is
-tracked in
+**Status:** Built and in use: startup-script budgets and three asset loading tiers with
+parallel `asset-loader.js` bundle loading, progressive inventory and single-flight
+server caches (including revision-scoped `/api/counterpart` caching and points-based
+tiered GitHub prefetch), scoped ETag and `304` validators, duplicate-transfer,
+Commits-waterfall, and scroll-jank fixes, unified preview surface retention
+(`MetabrowserSurfaceStore`) for File, Folder, Commits/Diff, and GitHub Pull Request,
+Stack, Issue, and list surfaces with reversible `suspend()`/`resume()` hooks, sibling
+sub-tab retention, composite-weight `trim()`, and unified top-down warm-up
+(`warmup-scheduler.js`, `T0`–`T5`), wider batched diff hydration, single-pass Split
+intraline diffs, off-main-thread Highlight.js syntax highlighting (`syntax-worker.js`),
+virtualized table row recycling, macOS `WKWebView` ready-time reveal, launch prewarming,
+and sticky ports (`StickyPortStore`), and the measurement and audit harnesses (`run.py`,
+`transitions.mjs`, `scroll-probe.mjs`, `click-audit.mjs`, `wkprobe.mjs`,
+`bench_serving.py`, `bench_navigation.py`, `compare_builds.py`, and `scan_bench.py`).
+Delivery history and remaining follow-ups (such as quiet-desktop macOS paired captures
+and retiring remaining GitHub polling loops) are recorded in
 [Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
 and
 [Phase 2 Unified Surface Retention Architecture](project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md).
@@ -203,11 +206,13 @@ standpoint, three constraints govern every warm-up path:
   any drift fails immediately as `MISSED_PREFETCH` in `click-audit.mjs` or duplicate
   subject-matching requests in `transitions.mjs`.
 
-Active Phase 3 work—consolidating repo-open and page-local warm-up behind
-`warmup-scheduler.js` (`T0`–`T5`), adding `/api/counterpart` server and client caching,
-upgrading `pull_prefetch.py` to points-based tiered concurrency, and pushing GitHub
-refresh updates over `/api/events`—is tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+Repo-open and page-local warm-up run through `static/warmup-scheduler.js` (`T0`–`T5`)
+with `pauseForNavigation()` preemption, revision-scoped `/api/counterpart` server and
+client caching (`counterpart.py` and `static/plugin-sdk-views.js`), parallel
+`asset-loader.js` bundle loading, and points-based tiered concurrency in
+`builtin_plugins/github/pull_prefetch.py` (see
+[Caching and Prefetching Architecture](arch-caching.md#top-down-and-on-demand-prefetching-schemes);
+retiring remaining GitHub polling loops over `/api/events` remains an open follow-up).
 
 ### Large-Page Rendering and Smooth Scrolling
 
@@ -238,14 +243,16 @@ Smooth 60 Hz scrolling enforces four runtime rules:
   batches (`LAYOUT_PROJECTION_BATCH_FILES` and `FOLD_MATERIALIZATION_BATCH_ROWS` in
   `builtin_plugins/diff/diff-view.js`).
 - **Worker isolation:** Rendered Markdown preprocessing shares one lazily constructed
-  Web Worker (`builtin_plugins/markdown/markdown-worker-client.js`) off the main thread.
+  Web Worker (`builtin_plugins/markdown/markdown-worker-client.js`), and large Source
+  and Diff syntax highlighting shares one lazily constructed classic Highlight.js Web
+  Worker (`static/syntax-worker.js`, zero eager startup bytes), keeping heavy parsing
+  off the main thread.
 
-**Active Phase 4 work:** Wider per-frame time-budgeted diff hydration, eliminating Split
-intraline double DOM builds and trapped sticky file bars, measuring `content-visibility`
-across `.diff-file` and PR cards in both Chrome and WebKit, off-main-thread syntax
-highlighting for large Source and Diff views, and table row recycling plus large Files
-tree windowing are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+Wider per-frame time-budgeted diff hydration, single-pass Split intraline diff markup,
+`overflow: clip` on `.diff-file` to preserve sticky file bars, stable Source gutter
+sizing, `table-view.js` virtualized row recycling, and `.tree-node` CSS containment all
+enforce these rules across Chrome and WebKit (completed in
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)).
 
 ### Native macOS `WKWebView` Performance
 
