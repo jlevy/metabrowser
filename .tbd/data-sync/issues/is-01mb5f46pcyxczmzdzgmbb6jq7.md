@@ -3,9 +3,9 @@ type: is
 id: is-01mb5f46pcyxczmzdzgmbb6jq7
 title: Draft the metabrowser.dev design and delivery plan
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
@@ -19,10 +19,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-31T07:13:13.930Z
-updated_at: 2026-12-31T15:40:43.327Z
+updated_at: 2026-12-31T16:49:13.189Z
 started_at: 2026-12-31T07:13:34.440Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-31T16:49:13.189Z
+close_reason: "Updated the existing plan using the plan-spec shortcut, covering the shared renderer, two start paths, native control parity, media timing and launch checks in PR #1365."
 resolution: null
 duplicate_of: null
 ---
