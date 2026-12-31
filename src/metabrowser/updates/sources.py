@@ -274,8 +274,8 @@ async def _default_branch_first_parent_oids(
     tip_oid: str,
     query: UpdateSourceRequest,
     cap: int,
-) -> frozenset[str]:
-    """Bounded first-parent OIDs on the default branch for ``scope=all`` squash-merge pairing."""
+) -> frozenset[str] | None:
+    """Return the default branch's first-parent OIDs, or None if the probe failed."""
     args = [
         *_mailmap_args(location),
         "rev-list",
@@ -288,7 +288,7 @@ async def _default_branch_first_parent_oids(
         raw = await run_git_at(args, location)
     except GitError as exc:
         log.debug("default branch rev-list failed: %s", failure_detail(exc))
-        return frozenset()
+        return None
     return frozenset(
         line
         for line in raw.decode("ascii", errors="replace").splitlines()
@@ -337,6 +337,7 @@ class CommitIndex:
 
     commits: tuple[_Commit, ...]
     default_oids: frozenset[str]
+    memoizable: bool
     cap: int
     token: str
     reason: str | None
@@ -363,6 +364,7 @@ class CommitIndex:
             ),
             changes=tuple(c.change(self.default_oids) for c in selected),
             token=self.token,
+            memoizable=self.memoizable,
             truncated=more or self.reason is not None,
             upper=self.commits[start - 1].row_key() if 0 < start <= len(self.commits) else None,
             lower=selected[-1].row_key() if more else None,
@@ -494,9 +496,10 @@ class CommitsUpdateSource:
                 token="unborn",
             )
 
+        default_branch = query.default_branch
         default_tip = query.default_branch_tip
-        if default_tip is None and query.default_branch is None:
-            _branch_name, default_tip = await resolve_default_branch(
+        if default_tip is None and default_branch is None:
+            default_branch, default_tip = await resolve_default_branch(
                 location, served_ref=query.served_ref
             )
 
@@ -570,7 +573,7 @@ class CommitsUpdateSource:
         is_shallow = boundary is None or bool(boundary)
         shallow_since = await _probe_shallow_since(location, boundary) if boundary else None
 
-        default_oids: frozenset[str] = frozenset()
+        default_oids: frozenset[str] | None = frozenset()
         if default_tip is not None and commits:
             spine = await asyncio.to_thread(_trace_first_parent_oids, default_tip, commits)
             default_oids = (
@@ -583,14 +586,15 @@ class CommitsUpdateSource:
                     cap=self._index_cap,
                 )
             )
+        reason = "history_limit" if limited else "shallow" if is_shallow else None
         return await asyncio.to_thread(
             self._first_page,
             commits,
             query,
+            default_branch,
             default_oids,
             source_token,
-            limited,
-            is_shallow,
+            reason,
             shallow_since,
         )
 
@@ -598,10 +602,10 @@ class CommitsUpdateSource:
         self,
         commits: list[_Commit],
         query: UpdateSourceRequest,
-        default_oids: frozenset[str],
+        default_branch: str | None,
+        default_oids: frozenset[str] | None,
         token: str,
-        limited: bool,
-        is_shallow: bool,
+        reason: str | None,
         shallow_since: int | None,
     ) -> CommitPage:
         # Git traversal and clock order can disagree arbitrarily. Sort before
@@ -610,17 +614,21 @@ class CommitsUpdateSource:
         start = query.commit_offset
         if query.item_commit_oid is not None:
             start = next((i for i, c in enumerate(commits) if c.oid == query.item_commit_oid), 0)
-        reason = "history_limit" if limited else "shallow" if is_shallow else None
+        # A failed probe leaves commits usable without squash pairing. Allow
+        # the next request to retry instead of caching that fallback.
+        spine = default_oids or frozenset()
         if len(commits) > self._commits_cap or start or reason:
-            # Bind multi-slice cursors to the actual indexed walk, including grafts
-            # and shallow boundaries that can change without moving the tip.
-            digest = hashlib.sha256()
+            # A branch retarget, graft, or recovered first-parent probe can
+            # change which commits a PR absorbs without changing the walk's IDs.
+            digest = hashlib.sha256((default_branch or "").encode("utf-8"))
             for commit in commits:
-                digest.update(commit.oid.encode("ascii"))
+                digest.update(b"\0+" if commit.oid in spine else b"\0-")
+                digest.update(" ".join((commit.oid, *commit.parents)).encode("ascii"))
             token = f"{token}:{self._commits_cap}:{reason}:{digest.hexdigest()}"
         return CommitIndex(
             commits=tuple(commits),
-            default_oids=default_oids,
+            default_oids=spine,
+            memoizable=default_oids is not None,
             cap=self._commits_cap,
             token=token,
             reason=reason,

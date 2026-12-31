@@ -674,6 +674,109 @@ def test_sparse_actor_reuses_the_walk_only_within_one_request(
         assert walks == n + 1
 
 
+@pytest.mark.parametrize("change", ["branch", "probe"])
+def test_commit_cursor_rejects_changed_squash_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    repo = tmp_path / "history"
+    # The old root forces the fallback first-parent probe for this window.
+    _import_history(repo, [("main", NOW_S - 90_000, "")])
+    squash = _commit(repo, "f", "1", "Work (#12)", when=format_utc_timestamp(NOW_S - 20))
+    _commit(repo, "f", "2", "Tip", when=format_utc_timestamp(NOW_S - 10))
+    for branch in ("main", "master"):
+        _git(repo, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+
+    class Pulls:
+        id = "pull-requests"
+        kinds = frozenset({"merged"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str:
+            return "stable"
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            merged = UpdateChange(
+                source_id=self.id,
+                subject=Reference(type="pull-request", id="12"),
+                at=NOW_S,
+                kind="merged",
+                title="Work",
+                href="/pull/12",
+                pull_number=12,
+                pull_base_ref="main",
+            )
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(merged,),
+                token="stable",
+            )
+
+    register_update_source(Pulls())
+    client = TestClient(app)
+    params = {"sources": "commits,pull-requests", "window": "24h", "now": str(NOW_S)}
+    run = updates_sources.run_git_at
+
+    async def unavailable(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        if "--first-parent" in args:
+            raise git_process.GitError("transient first-parent failure")
+        return await run(args, *rest, **kwargs)
+
+    def first_page(*, paired: bool) -> str:
+        body = client.get("/api/updates", params=params).json()
+        merged, tip = body["rows"]
+        assert tip["title"] == "Tip"
+        assert [row["subject"]["id"] for row in merged.get("associated", [])] == (
+            [squash] if paired else []
+        )
+        assert body["next_after"]
+        return body["next_after"]
+
+    with monkeypatch.context() as patch:
+        if change == "probe":
+            patch.setattr(updates_sources, "run_git_at", unavailable)
+        cursor = first_page(paired=change == "branch")
+    if change == "branch":
+        _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+    # A transient failure must not leave a cached page with the wrong pairing.
+    first_page(paired=change == "probe")
+    stale = client.get("/api/updates", params={**params, "after": cursor})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "updates_stale"
+
+
+def test_commit_cursor_rejects_reordered_merge_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(
+        repo,
+        [
+            ("main", NOW_S - 3, ""),
+            ("side", NOW_S - 2, "from :1\n"),
+            ("other", NOW_S - 1, "from :1\n"),
+            ("main", NOW_S, "merge :2\nmerge :3\n"),
+        ],
+    )
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    cursor = client.get("/api/updates", params=params).json()["next_after"]
+    assert cursor
+    # The indexed OIDs and the first-parent chain stay put, but the second
+    # parent now identifies a different potential merge.
+    _git(repo, "replace", "--graft", "HEAD", "HEAD^1", "HEAD^3", "HEAD^2")
+    stale = client.get("/api/updates", params={**params, "after": cursor})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "updates_stale"
+
+
 def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     oids = _make_sample_repo(repo)
