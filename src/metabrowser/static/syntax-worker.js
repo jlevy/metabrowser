@@ -38,6 +38,8 @@
   const workerSelf = /** @type {SyntaxWorkerScope} */ (/** @type {unknown} */ (self));
 
   const HIGHLIGHT_TOKEN_CLASS_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+  const HIGHLIGHT_LANGUAGE_RE = /^[A-Za-z0-9_+-]+$/;
+  const ENCODED_TRAVERSAL_RE = /%2e|%2f|%5c/i;
   const NO_HIGHLIGHT_RE = /^(no-?highlight)$/i;
   const LANGUAGE_DETECT_RE = /\blang(?:uage)?-([\w-]+)\b/i;
   /** @type {Readonly<Record<string, string>>} */
@@ -112,7 +114,8 @@
   }
 
   /**
-   * Validate that every script URL stays same-origin under `/static/`.
+   * Validate that every script URL stays same-origin under `/static/*.js`,
+   * rejecting opaque origins, protocol-relative URLs, and path traversal.
    * @param {unknown} rawScripts
    * @returns {string[] | null}
    */
@@ -120,20 +123,24 @@
     if (!Array.isArray(rawScripts) || rawScripts.length === 0) {
       return null;
     }
-    const origin =
-      typeof workerSelf.location?.origin === "string" && workerSelf.location.origin !== "null"
-        ? workerSelf.location.origin
-        : "";
-    const base =
-      typeof workerSelf.location?.href === "string" && workerSelf.location.href
-        ? workerSelf.location.href
-        : origin
-          ? `${origin}/`
-          : "http://localhost/";
+    const rawOrigin = workerSelf.location?.origin;
+    if (rawOrigin === "null") {
+      return null;
+    }
+    const origin = typeof rawOrigin === "string" && rawOrigin ? rawOrigin : "";
+    const base = origin ? `${origin}/` : "http://localhost/";
     /** @type {string[]} */
     const validated = [];
     for (const entry of rawScripts) {
-      if (typeof entry !== "string" || !entry) {
+      if (
+        typeof entry !== "string" ||
+        !entry ||
+        entry.startsWith("//") ||
+        ENCODED_TRAVERSAL_RE.test(entry)
+      ) {
+        return null;
+      }
+      if (!origin && !entry.startsWith("/static/")) {
         return null;
       }
       let parsed;
@@ -145,12 +152,30 @@
       if (origin && parsed.origin !== origin) {
         return null;
       }
-      if (!parsed.pathname.startsWith("/static/")) {
+      if (
+        !parsed.pathname.startsWith("/static/") ||
+        !parsed.pathname.endsWith(".js") ||
+        parsed.pathname.includes("..")
+      ) {
         return null;
       }
       validated.push(origin ? parsed.href : `${parsed.pathname}${parsed.search}`);
     }
     return validated;
+  }
+
+  /**
+   * Highlight.js 11 emits `<span class="hljs-*">` for tokens and
+   * `<span class="language-*">` for embedded sub-languages (e.g. `<script>`/`<style>` in HTML).
+   * @param {string[]} classes
+   * @returns {boolean}
+   */
+  function isValidHighlightClasses(classes) {
+    return (
+      classes.length > 0 &&
+      classes.some((name) => name.startsWith("hljs-") || name.startsWith("language-")) &&
+      classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
+    );
   }
 
   /**
@@ -201,11 +226,7 @@
         const opening = markup.slice(offset, end + 2);
         const match = /^<span class="([^"]+)">$/.exec(opening);
         const classes = match?.[1].split(" ") ?? [];
-        if (
-          classes.length === 0 ||
-          !classes.some((name) => name.startsWith("hljs-")) ||
-          !classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
-        ) {
+        if (!isValidHighlightClasses(classes)) {
           return null;
         }
         classStack.push(classes);
@@ -274,11 +295,7 @@
         const opening = markup.slice(offset, end + 2);
         const match = /^<span class="([^"]+)">$/.exec(opening);
         const classes = match?.[1].split(" ") ?? [];
-        if (
-          classes.length === 0 ||
-          !classes.some((name) => name.startsWith("hljs-")) ||
-          !classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
-        ) {
+        if (!isValidHighlightClasses(classes)) {
           return false;
         }
         depth += 1;
@@ -395,11 +412,12 @@
       if (!validateHighlightMarkup(result.value, source)) {
         return { ok: false, reason: "markup_rejected" };
       }
+      const rawLanguage =
+        typeof result.language === "string" && result.language ? result.language : detected;
       return {
         ok: true,
         html: result.value,
-        language:
-          typeof result.language === "string" && result.language ? result.language : detected,
+        language: HIGHLIGHT_LANGUAGE_RE.test(rawLanguage) ? rawLanguage : "",
       };
     } catch {
       return { ok: false, reason: "lexer_threw" };

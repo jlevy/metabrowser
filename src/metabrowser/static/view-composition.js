@@ -338,6 +338,7 @@
     if (!host) {
       return;
     }
+    cancelHighlightsWithin(host);
     for (const content of /** @type {NodeListOf<HTMLElement>} */ (
       host.querySelectorAll(":scope > [data-tab-content]")
     )) {
@@ -384,6 +385,7 @@
       }
       mountedHandles.get(container)?.resume?.();
     }
+    scheduleHighlightCode(host);
   }
 
   /**
@@ -1659,6 +1661,9 @@
   const inFlightHighlights = new Map();
   /** @type {WeakMap<Element, number>} */
   const highlightElementGenerations = new WeakMap();
+  /** @type {WeakSet<Element>} */
+  const skippedNoGrammarElements = new WeakSet();
+  const VALID_HIGHLIGHT_LANGUAGE_RE = /^[A-Za-z0-9_+-]+$/;
 
   /**
    * Abort any off-main-thread syntax highlights targeting elements inside a
@@ -1714,7 +1719,7 @@
     const classNames = `${el.className || ""} ${el.parentElement?.className || ""}`;
 
     /** @returns {boolean} */
-    function stillCurrent() {
+    function isStillEligible() {
       const htmlEl = /** @type {HTMLElement} */ (el);
       return (
         !controller.signal.aborted &&
@@ -1722,7 +1727,6 @@
         (root === document || root.isConnected) &&
         !el.classList.contains("hljs") &&
         htmlEl.dataset?.highlighted !== "yes" &&
-        (el.textContent ?? "") === source &&
         highlightElementGenerations.get(el) === generation
       );
     }
@@ -1732,7 +1736,16 @@
         if (inFlightHighlights.get(el) === entry) {
           inFlightHighlights.delete(el);
         }
-        if (!stillCurrent()) {
+        if (!isStillEligible()) {
+          return;
+        }
+        const currentText = el.textContent ?? "";
+        if (currentText !== source) {
+          // Concurrent Load more appended text while the worker was in-flight:
+          // re-highlight the updated content instead of leaving it permanently plain.
+          if (syntaxWorker.shouldUseWorker(currentText)) {
+            highlightElementInWorker(el, root, currentText, syntaxWorker);
+          }
           return;
         }
         if (outcome && outcome.ok === true && typeof outcome.html === "string") {
@@ -1742,13 +1755,24 @@
             htmlEl.dataset.highlighted = "yes";
           }
           el.classList.add("hljs");
-          if (outcome.language) {
+          if (
+            typeof outcome.language === "string" &&
+            VALID_HIGHLIGHT_LANGUAGE_RE.test(outcome.language)
+          ) {
             el.classList.add(`language-${outcome.language}`);
           }
           notifySurfaceHostHighlighted(el);
           return;
         }
-        if (outcome && outcome.ok === false && outcome.reason === "no_grammar") {
+        if (outcome && outcome.ok === false) {
+          // Never bypass worker markup validation or re-run rejected/throwing/no-grammar
+          // inputs synchronously on the main thread.
+          if (
+            outcome.reason === "no_grammar" &&
+            /** @type {any} */ (window).METABROWSER_OPTIONAL_ASSETS_LOADED === true
+          ) {
+            skippedNoGrammarElements.add(el);
+          }
           return;
         }
         if (typeof hljs !== "undefined") {
@@ -1762,11 +1786,14 @@
         }
         if (
           controller.signal.aborted ||
-          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
+          (error &&
+            typeof error === "object" &&
+            "name" in error &&
+            (error.name === "AbortError" || error.name === "TimeoutError"))
         ) {
           return;
         }
-        if (stillCurrent() && typeof hljs !== "undefined") {
+        if (isStillEligible() && (el.textContent ?? "") === source && typeof hljs !== "undefined") {
           hljs.highlightElement(el);
           notifySurfaceHostHighlighted(el);
         }
@@ -1803,7 +1830,11 @@
           meta.skipped_kpress_blocks = (meta.skipped_kpress_blocks || 0) + 1;
           continue;
         }
-        if (el.classList.contains("no-highlight")) {
+        if (el.closest(".source-excerpt")) {
+          meta.skipped_source_excerpts = (meta.skipped_source_excerpts || 0) + 1;
+          continue;
+        }
+        if (el.classList.contains("no-highlight") || skippedNoGrammarElements.has(el)) {
           meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
           continue;
         }
@@ -1811,6 +1842,14 @@
           continue;
         }
         const source = el.textContent ?? "";
+        const maxBytes =
+          typeof (/** @type {any} */ (syntaxWorker)?.MAX_BYTES) === "function"
+            ? /** @type {any} */ (syntaxWorker).MAX_BYTES()
+            : Number.POSITIVE_INFINITY;
+        if (source.length > maxBytes) {
+          meta.skipped_over_limit = (meta.skipped_over_limit || 0) + 1;
+          continue;
+        }
         if (workerAvailable && syntaxWorker?.shouldUseWorker(source)) {
           meta.worker_blocks = (meta.worker_blocks || 0) + 1;
           highlightElementInWorker(el, root, source, syntaxWorker);

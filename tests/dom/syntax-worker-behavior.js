@@ -502,18 +502,118 @@ commented: { # comment before first key
     assert.equal(disconnectedEl.innerHTML, "");
     assert.equal(
       mutatedEl.classList.contains("hljs"),
-      false,
-      "element mutated by Load more must ignore stale worker HTML",
+      true,
+      "element mutated by Load more must re-highlight updated text instead of staying permanently plain",
     );
-    assert.equal(mutatedEl.innerHTML, "");
     assert.ok(
-      mutatedEl.textContent.endsWith("// appended by Load more\n"),
-      "appended text must stay intact",
+      mutatedEl.innerHTML.includes("appended by Load more"),
+      "re-highlighted Load more HTML must include the appended text rather than stale pre-append HTML",
     );
     assert.ok(
       metaUpdates.includes(surfaceHost),
       "surface store meta notified after worker highlight",
     );
+
+    // Review A1: HTML/XML blocks containing <script>/<style> sub-language wrappers
+    // (<span class="language-javascript"> / <span class="language-css">) pass validation
+    // in syntax-worker.js without falling back to main-thread Highlight.js.
+    const htmlSubLangSource =
+      "<!doctype html>\n<html><head><style>\nbody { color: red; }\n</style></head><body>\n" +
+      "<script>\nconst answer = 42;\nfunction greet(name) { return 'hi ' + name; }\n</script>\n" +
+      `<p>${"hello ".repeat(800)}</p>\n</body></html>\n`;
+    const htmlEl = makeFakeCodeElement({
+      className: "language-xml",
+      text: htmlSubLangSource,
+      connected: true,
+      surfaceHost,
+    });
+    let mainThreadFallbackCalls = 0;
+    sb.hljs.highlightElement = () => {
+      mainThreadFallbackCalls += 1;
+    };
+    sb.MetabrowserViewComposition.highlightCode({
+      isConnected: true,
+      querySelectorAll: () => [htmlEl],
+    });
+    for (let guard = 0; guard < 5; guard += 1) {
+      while (deferRequests.length > 0) {
+        deferRequests.shift().dispatch();
+      }
+      await wait(10);
+    }
+    assert.equal(
+      htmlEl.classList.contains("hljs"),
+      true,
+      "HTML with <script>/<style> sub-language wrappers must highlight in worker",
+    );
+    assert.ok(
+      htmlEl.innerHTML.includes('class="language-javascript"'),
+      "worker HTML preserves Highlight.js 11 sub-language wrapper spans",
+    );
+    assert.equal(mainThreadFallbackCalls, 0, "sub-language HTML must not fall back to main thread");
+
+    // Review B2: .source-excerpt elements are owned by highlightSourceExcerpt and skipped by highlightCode.
+    const excerptEl = makeFakeCodeElement({
+      className: "language-javascript",
+      text: largeSource,
+      connected: true,
+      surfaceHost,
+    });
+    const origClosest = excerptEl.closest;
+    excerptEl.closest = (sel) => (sel === ".source-excerpt" ? {} : origClosest(sel));
+    sb.MetabrowserViewComposition.highlightCode({
+      isConnected: true,
+      querySelectorAll: () => [excerptEl],
+    });
+    assert.equal(deferRequests.length, 0, "highlightCode must skip .source-excerpt blocks");
+    assert.equal(excerptEl.classList.contains("hljs"), false);
+
+    // Review A2 / B1: TimeoutError from syntax worker must NOT fall back synchronously to main-thread hljs.
+    const timeoutEl = makeFakeCodeElement({
+      className: "language-javascript",
+      text: largeSource,
+      connected: true,
+      surfaceHost,
+    });
+    const origHighlightHtml = sb.MetabrowserSyntaxWorker.highlightHtml;
+    const timeoutErr = new Error("Syntax worker timed out");
+    timeoutErr.name = "TimeoutError";
+    sb.MetabrowserSyntaxWorker = Object.freeze({
+      ...sb.MetabrowserSyntaxWorker,
+      highlightHtml: () => Promise.reject(timeoutErr),
+    });
+    sb.MetabrowserViewComposition.highlightCode({
+      isConnected: true,
+      querySelectorAll: () => [timeoutEl],
+    });
+    await wait(20);
+    assert.equal(
+      mainThreadFallbackCalls,
+      0,
+      "worker TimeoutError must never re-run the hanging grammar synchronously on main thread",
+    );
+    assert.equal(timeoutEl.classList.contains("hljs"), false);
+    sb.MetabrowserSyntaxWorker = Object.freeze({
+      ...sb.MetabrowserSyntaxWorker,
+      highlightHtml: origHighlightHtml,
+    });
+
+    // Review A3: strict /static/*.js URL validation rejects opaque origin, traversal, and non-.js URLs.
+    const opaqueClient = sb.MetabrowserSyntaxWorker.createClient({
+      workerUrl: "//evil.example/static/syntax-worker.js",
+      scriptUrls: ["/static/vendor/highlight.min.js"],
+    });
+    assert.equal(opaqueClient.isAvailable(), false, "protocol-relative worker URL rejected");
+    const traversalClient = sb.MetabrowserSyntaxWorker.createClient({
+      workerUrl: "/static/%2e%2e/api/tree.js",
+      scriptUrls: ["/static/vendor/highlight.min.js"],
+    });
+    assert.equal(traversalClient.isAvailable(), false, "encoded traversal worker URL rejected");
+    const nonJsClient = sb.MetabrowserSyntaxWorker.createClient({
+      workerUrl: "/static/styles.css",
+      scriptUrls: ["/static/vendor/highlight.min.js"],
+    });
+    assert.equal(nonJsClient.isAvailable(), false, "non-.js worker URL rejected");
 
     // Test container disposal via view-composition.js mount() aborts in-flight worker highlight.
     const disposableEl = makeFakeCodeElement({

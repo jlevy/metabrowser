@@ -2688,8 +2688,15 @@ async def index(
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
         # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
         # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
-        # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
-        "syntax-worker": [{"src": _static_asset_url("syntax-worker.js")}],
+        # entries [1:] list only the syntax runtime & grammar scripts so worker
+        # imports stay decoupled from any future DOM-touching optional scripts.
+        # Never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
+        "syntax-worker": [
+            {"src": _static_asset_url("syntax-worker.js")},
+            {"src": _static_asset_url("vendor/highlight.min.js")},
+            {"src": _static_asset_url("vendor/highlight-toml.min.js")},
+            {"src": _static_asset_url("syntax/lean.js")},
+        ],
         # The shared object list host (`mb.objects.mountList`, static/object-list.js):
         # variable-height windowing, compact Overview slices, both keyboard contracts, and
         # automatic in-place updates. On-demand ES module, idle-prefetched once a list

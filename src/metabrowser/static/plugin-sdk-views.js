@@ -2633,7 +2633,7 @@
    * Record one safe plain-text fallback without making diagnostics part of
    * the syntax service's correctness path. Labels are fixed-cardinality and
    * metadata never includes source text.
-   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw"} reason
+   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw" | "timeout"} reason
    * @param {string} language
    * @param {number} inputBytes
    */
@@ -2824,30 +2824,47 @@
   const SYNTAX_WORKER_MIN_BYTES = 4 * 1024;
   /** Safety timeout per active worker highlight so a stalled worker never blocks the queue. */
   const SYNTAX_WORKER_TIMEOUT_MS = 10_000;
+  const ENCODED_TRAVERSAL_RE = /%2e|%2f|%5c/i;
   /** Minimum reserved gutter digits for truncated files (covers up to 999,999 lines). */
   const MIN_TRUNCATED_GUTTER_DIGITS = 6;
   /** Maximum reserved gutter digits (matches the 9-digit `#L` anchor grammar). */
   const MAX_GUTTER_DIGITS = 9;
 
   /**
-   * Validate a same-origin `/static/` asset URL for the syntax worker.
+   * Create a tagged TimeoutError so callers distinguish worker timeouts from
+   * worker unavailability and never re-run a timed-out grammar on the main thread.
+   * @returns {Error}
+   */
+  function syntaxTimeoutError() {
+    const error = new Error("Syntax worker timed out");
+    error.name = "TimeoutError";
+    return error;
+  }
+
+  /**
+   * Validate a same-origin `/static/*.js` asset URL for the syntax worker,
+   * rejecting opaque origins, protocol-relative URLs, and path traversal.
    * @param {unknown} rawUrl
    * @returns {string}
    */
   function validatedStaticWorkerUrl(rawUrl) {
-    if (typeof rawUrl !== "string" || !rawUrl) {
+    if (
+      typeof rawUrl !== "string" ||
+      !rawUrl ||
+      rawUrl.startsWith("//") ||
+      ENCODED_TRAVERSAL_RE.test(rawUrl)
+    ) {
       return "";
     }
-    const origin =
-      typeof global.location?.origin === "string" && global.location.origin !== "null"
-        ? global.location.origin
-        : "";
-    const base =
-      typeof global.location?.href === "string" && global.location.href
-        ? global.location.href
-        : origin
-          ? `${origin}/`
-          : "http://localhost/";
+    const rawOrigin = global.location?.origin;
+    if (rawOrigin === "null") {
+      return "";
+    }
+    const origin = typeof rawOrigin === "string" && rawOrigin ? rawOrigin : "";
+    if (!origin && !rawUrl.startsWith("/static/")) {
+      return "";
+    }
+    const base = origin ? `${origin}/` : "http://localhost/";
     let parsed;
     try {
       parsed = new global.URL(rawUrl, base);
@@ -2857,24 +2874,34 @@
     if (origin && parsed.origin !== origin) {
       return "";
     }
-    if (!parsed.pathname.startsWith("/static/")) {
+    if (
+      !parsed.pathname.startsWith("/static/") ||
+      !parsed.pathname.endsWith(".js") ||
+      parsed.pathname.includes("..")
+    ) {
       return "";
     }
     return origin ? parsed.href : `${parsed.pathname}${parsed.search}`;
   }
 
   /**
-   * Resolve the shell-published stamped script URLs for `syntax-worker.js`.
+   * Resolve the shell-published stamped Highlight.js runtime and grammar script URLs
+   * for `syntax-worker.js` from the dedicated `syntax-worker` bundle entry (`slice(1)`),
+   * decoupling worker imports from any future DOM-touching optional scripts.
    * @returns {string[]}
    */
   function defaultSyntaxWorkerScriptUrls() {
-    const assets = global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
-    if (!Array.isArray(assets)) {
+    const bundleEntries = global.METABROWSER_ASSET_BUNDLES?.["syntax-worker"];
+    const sourceEntries =
+      Array.isArray(bundleEntries) && bundleEntries.length > 1
+        ? bundleEntries.slice(1)
+        : global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
+    if (!Array.isArray(sourceEntries)) {
       return [];
     }
     /** @type {string[]} */
     const urls = [];
-    for (const entry of assets) {
+    for (const entry of sourceEntries) {
       const src =
         typeof entry === "string"
           ? entry
@@ -3058,38 +3085,36 @@
     }
 
     function pump() {
-      if (disposed || fatalError || active) {
-        return;
-      }
-      const request = queue.shift();
-      if (!request) {
-        return;
-      }
-      if (request.signal?.aborted) {
-        detachAbort(request);
-        request.reject(syntaxAbortError());
-        pump();
-        return;
-      }
-      active = request;
-      activeTimer = global.setTimeout(() => {
-        if (active !== request || disposed) {
+      while (!disposed && !fatalError && !active && queue.length > 0) {
+        const request = queue.shift();
+        if (!request) {
           return;
         }
-        active = null;
-        clearActiveTimer();
-        detachAbort(request);
-        terminateWorker();
-        request.reject(new Error("Syntax worker timed out"));
-        pump();
-      }, timeoutMs);
-      try {
-        const currentWorker = ensureWorker();
-        currentWorker.postMessage({ id: request.id, op: request.op, payload: request.payload });
-      } catch (error) {
-        const failure = error instanceof Error ? error : new Error("Syntax worker post failed");
-        if (!fatalError) {
-          fail(failure);
+        if (request.signal?.aborted) {
+          detachAbort(request);
+          request.reject(syntaxAbortError());
+          continue;
+        }
+        active = request;
+        activeTimer = global.setTimeout(() => {
+          if (active !== request || disposed) {
+            return;
+          }
+          active = null;
+          clearActiveTimer();
+          detachAbort(request);
+          terminateWorker();
+          request.reject(syntaxTimeoutError());
+          pump();
+        }, timeoutMs);
+        try {
+          const currentWorker = ensureWorker();
+          currentWorker.postMessage({ id: request.id, op: request.op, payload: request.payload });
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error("Syntax worker post failed");
+          if (!fatalError) {
+            fail(failure);
+          }
         }
       }
     }
@@ -3224,21 +3249,24 @@
     if (!sharedSyntaxWorker().isAvailable()) {
       return false;
     }
+    const maxBytes = syntaxHighlightMaxBytes();
     if (typeof inputBytes === "number") {
-      return inputBytes >= SYNTAX_WORKER_MIN_BYTES;
+      return inputBytes >= SYNTAX_WORKER_MIN_BYTES && inputBytes <= maxBytes;
     }
-    if (source.length >= SYNTAX_WORKER_MIN_BYTES) {
-      return true;
+    if (source.length > maxBytes) {
+      return false;
     }
     // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
     if (source.length * 3 < SYNTAX_WORKER_MIN_BYTES) {
       return false;
     }
-    return utf8ByteLength(source) >= SYNTAX_WORKER_MIN_BYTES;
+    const bytes = utf8ByteLength(source);
+    return bytes >= SYNTAX_WORKER_MIN_BYTES && bytes <= maxBytes;
   }
 
   global.MetabrowserSyntaxWorker = Object.freeze({
     MIN_BYTES: SYNTAX_WORKER_MIN_BYTES,
+    MAX_BYTES: () => syntaxHighlightMaxBytes(),
     TIMEOUT_MS: SYNTAX_WORKER_TIMEOUT_MS,
     createClient: createSyntaxWorkerClient,
     isAvailable: () => sharedSyntaxWorker().isAvailable(),
@@ -3289,7 +3317,17 @@
         ) {
           throw syntaxAbortError();
         }
-        // Worker unavailable, timed out, or failed: fall through to main-thread hljs.
+        if (
+          error &&
+          typeof error === "object" &&
+          "name" in error &&
+          error.name === "TimeoutError"
+        ) {
+          // Never re-run a grammar that hung the worker synchronously on the main thread.
+          recordSyntaxFallback("timeout", language, inputBytes);
+          return null;
+        }
+        // Worker unavailable or fatal init failure: fall through to main-thread hljs.
       }
     }
     if (!(await waitForSyntaxAssets(language, options.signal))) {
