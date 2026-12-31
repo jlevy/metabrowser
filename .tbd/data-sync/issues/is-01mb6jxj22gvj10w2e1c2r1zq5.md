@@ -1,0 +1,16 @@
+---
+type: is
+id: is-01mb6jxj22gvj10w2e1c2r1zq5
+title: Make website films and stills reproducible from local captures without publishing
+kind: task
+status: open
+priority: 2
+version: 1
+spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
+labels: []
+dependencies: []
+parent_id: is-01mb5f3zghtpbhrdvdz94vtpkc
+created_at: 2026-12-31T17:38:44.913Z
+updated_at: 2026-12-31T17:38:44.913Z
+---
+Stack the local recording and rebuild workflow on #1365. Provide one command to rebuild the gallery and walkthrough, a fast screenshot path, and early input checks. Keep all video files, raw takes and publication outside this PR. The demos release remains the intended later host.
