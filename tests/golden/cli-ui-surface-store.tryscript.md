@@ -38,6 +38,17 @@ $ node tests/dom/file-surface-retention-session.js
       "after idle"
     ],
     "closedOnLeave": true
+  },
+  "partialDocuments": {
+    "firstDuringRetry": "Partial",
+    "secondError": "Could not load more content. Select Load more to try again.",
+    "activeError": "Could not load more content. Select Load more to try again."
+  },
+  "addressedDocuments": {
+    "cold": "rendered",
+    "source": "source",
+    "retained": "rendered",
+    "validated": "rendered"
   }
 }
 ? 0

@@ -90,6 +90,7 @@ def _write_folder(root: Path) -> None:
         "Cy,10,2019-12-31,third\n",
         encoding="utf-8",
     )
+    (root / "guide.md").write_text("# Guide\n\n## Install\n", encoding="utf-8")
     # Two lines a row: a value holding a line break.
     (root / "long-text.csv").write_text(
         f'name,note\nAda,"first line\nsecond line\nthird line"\nBob,"{LONG_VALUE.strip()}"\n',

@@ -745,6 +745,57 @@ async function ready(view) {
   return view;
 }
 
+async function retainedDestinations() {
+  const path = "people.csv";
+  const view = await ready(mount(path, "q=COMMA"));
+  const search = find(view.container, hasClass("table-search"));
+  const snapshot = () => {
+    const page = shown(view);
+    return {
+      address: page.address,
+      search: search.value,
+      rows: page.table.drawn,
+      record: page.record?.title ?? null,
+    };
+  };
+  const filtered = snapshot();
+  takeRequests();
+  view.handle.suspend();
+  await sdk.navigation.open({ path: "notes.md" });
+  await sdk.navigation.open({ path });
+  view.handle.resume();
+  await settle();
+  const bare = snapshot();
+  assert.equal(bare.search, "");
+  assert.equal(bare.rows, 5);
+  // Popstate fired while away. Only resume can read the earlier entry.
+  view.handle.suspend();
+  history.back();
+  history.back();
+  view.handle.resume();
+  await settle();
+  assert.deepEqual(snapshot(), filtered);
+  view.handle.suspend();
+  await sdk.navigation.open({ path, query: "record=%402" });
+  view.handle.resume();
+  await settle();
+  const record = snapshot();
+  assert.ok(record.record);
+  await sdk.navigation.open({ path });
+  emit("metabrowser:navigation-fragment");
+  await settle();
+  assert.deepEqual(snapshot(), bare);
+  step("a retained file follows the address through a tree visit, Back, and a record link", {
+    bare,
+    back: filtered,
+    record,
+    requests: takeRequests(),
+  });
+  view.handle.dispose();
+  assert.equal(windowListeners.get("metabrowser:navigation-fragment").length, 0);
+  view.container.remove();
+}
+
 async function refusals() {
   const bad = mount("people.csv", "f.score=gt:high");
   await ready(bad);
@@ -3719,6 +3770,7 @@ async function main() {
   modelInvariants();
   liveInvariants();
   await wholeTable();
+  await retainedDestinations();
   await refusals();
   await windowedTable();
   await placeAndHistory();

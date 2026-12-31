@@ -185,6 +185,7 @@
         esc(view.id) +
         '"' +
         (keyedBar ? viewKey : "") +
+        (view.default ? ' data-default-view="true"' : "") +
         viewMetaAttrs(view, esc) +
         ">" +
         esc(view.label) +
@@ -835,6 +836,29 @@
   }
 
   /**
+   * Fall back to the same view a cold open of this address would choose.
+   * A folder can name any offered tab in its fragment. A file heading, or a
+   * bare file address, opens the default tab even after Source was in front.
+   *
+   * @param {HTMLElement | null} host
+   * @param {{ path: string, query?: string, fragment?: string } | null} target
+   */
+  function destinationView(host, target) {
+    if (!host) {
+      return null;
+    }
+    const buttons = /** @type {NodeListOf<HTMLElement>} */ (
+      host.querySelectorAll(":scope > .tab-bar > .tab-btn[data-tab]")
+    );
+    if (host.querySelector(".folder-header")) {
+      const offered = Array.from(buttons, (button) => button.dataset.tab ?? "");
+      return window.MetabrowserSourceLineAnchors?.preferredView(target, offered) ?? null;
+    }
+    const fallback = Array.from(buttons).find((button) => button.dataset.defaultView);
+    return (fallback ?? buttons[0])?.dataset.tab ?? null;
+  }
+
+  /**
    * Resume a retained file surface via `store.resumeFile` (moved out of startup
    * `app.js` into this on-demand bundle; any retained file surface was created
    * after `view-composition.js` loaded).
@@ -852,17 +876,23 @@
    *   cached: unknown,
    *   etag: string | null,
    *   preferredViewId: string | undefined,
-   *   hasFragment: boolean,
+   *   target: { path: string, query?: string, fragment?: string } | null,
    *   isCurrent: () => boolean,
    *   onClearLoadingTimer: () => void,
    *   onCanonicalizePath: (path: string, isFolder: boolean) => void,
-   *   showTab: (tabId: string) => void,
    *   onAfterResume: () => void,
    * }} options
    * @returns {boolean}
    */
   function resumeRetainedFile(options) {
     if (!options.store || !options.entry) {
+      return false;
+    }
+    const view = options.preferredViewId ?? destinationView(options.entry.host, options.target);
+    if (view && view !== options.entry.activeViewId) {
+      // Stage the addressed view from the cached envelope. Its renderer and
+      // anchor handlers must be ready before the fragment is delivered, and
+      // the previous view must not resume listeners or restore its scroll.
       return false;
     }
     return Boolean(
@@ -875,15 +905,13 @@
         needsRevalidate: options.needsRevalidate,
         cached: Boolean(options.cached),
         etag: options.etag,
-        preferredViewId: options.preferredViewId,
-        hasFragment: options.hasFragment,
+        hasFragment: Boolean(options.target?.fragment || window.location.hash),
         isCurrent: options.isCurrent,
         onBeforeResume: () => {
           options.onClearLoadingTimer();
           options.onCanonicalizePath(options.path, options.entry?.kind === "folder");
           options.preview.dataset.scrollAddress = window.location.pathname;
         },
-        showTab: options.showTab,
         onAfterResume: options.onAfterResume,
       }),
     );
@@ -1043,15 +1071,15 @@
     );
   }
 
-  /** @param {string} [message] */
-  function showTextChunkLoadError(message) {
-    const warning = document.querySelector(".metabrowser-source-truncation-warning");
+  /** @param {HTMLElement} host */
+  function showTextChunkLoadError(host) {
+    const warning = host.querySelector(".metabrowser-source-truncation-warning");
     if (!warning) {
       return;
     }
     warning.setAttribute("role", "alert");
     warning.innerHTML =
-      message || "<strong>Could not load more content.</strong> Select Load more to try again.";
+      "<strong>Could not load more content.</strong> Select Load more to try again.";
   }
 
   /**
@@ -2006,6 +2034,7 @@
     refresh,
     renderTabs,
     resume,
+    destinationView,
     resumeRetainedFile,
     retain,
     scheduleHighlightCode,

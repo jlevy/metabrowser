@@ -607,9 +607,11 @@ export function mountTable(container, ctx, host = {}) {
     return `${recordTemplate.before}${encoded}${recordTemplate.after}`;
   }
 
-  function onPopState() {
-    if (disposed) {
-      return;
+  // A suspended grid misses popstate. A same-file link, unlike Back, doesn't
+  // fire it at all. Reconcile both from the same address, once per change.
+  function reconcileAddress() {
+    if (disposed || suspended) {
+      return false;
     }
     const current = sdk.navigation.current();
     if (
@@ -617,9 +619,19 @@ export function mountTable(container, ctx, host = {}) {
       normalPath(current.path) === normalPath(path) &&
       (ctx.table === undefined || new URLSearchParams(current.query).get("table") === ctx.table)
     ) {
-      cancelPlace();
-      apply(parseState(current.query ?? ""));
+      const next = parseState(current.query ?? "");
+      if (stateQuery(next) !== stateQuery(state)) {
+        cancelPlace();
+        releasePlace();
+        win.clearTimeout(searchTimer);
+        searchTimer = 0;
+        search.value = next.q;
+        pushedRecord = null;
+        apply(next);
+        return true;
+      }
     }
+    return false;
   }
 
   /**
@@ -4539,7 +4551,8 @@ export function mountTable(container, ctx, host = {}) {
   scroller.addEventListener("touchstart", releasePlace, { passive: true });
   search.addEventListener("input", onSearchInput);
   search.addEventListener("keydown", onSearchKey);
-  win.addEventListener("popstate", onPopState);
+  win.addEventListener("popstate", reconcileAddress);
+  win.addEventListener("metabrowser:navigation-fragment", reconcileAddress);
   win.addEventListener("beforeprint", onBeforePrint);
   win.addEventListener("afterprint", onAfterPrint);
   livePill.addEventListener("click", togglePaused);
@@ -4578,6 +4591,9 @@ export function mountTable(container, ctx, host = {}) {
       suspended = true;
       // Save scroll and container width in closure state; never call flushPlace() here
       // because navigation has already pushed the incoming URL onto history.state.
+      // The same record can next arrive by a link from another file. Only
+      // use history.back() while we still own the original push.
+      pushedRecord = null;
       suspendedScrollTop = scroller.scrollTop;
       lastSuspendedWidth = scroller.clientWidth || 0;
       cancelPlace();
@@ -4610,7 +4626,8 @@ export function mountTable(container, ctx, host = {}) {
       }
       resize?.disconnect();
       scroller.removeEventListener("scroll", onScroll);
-      win.removeEventListener("popstate", onPopState);
+      win.removeEventListener("popstate", reconcileAddress);
+      win.removeEventListener("metabrowser:navigation-fragment", reconcileAddress);
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);
       doc.removeEventListener?.("visibilitychange", onVisibility);
@@ -4622,7 +4639,9 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       suspended = false;
-      const scrollMoved = Math.abs(scroller.scrollTop - suspendedScrollTop) >= 1;
+      const changed = reconcileAddress();
+      search.value = state.q;
+      const scrollMoved = !changed && Math.abs(scroller.scrollTop - suspendedScrollTop) >= 1;
       if (scrollMoved) {
         scroller.scrollTop = suspendedScrollTop;
       }
@@ -4635,7 +4654,8 @@ export function mountTable(container, ctx, host = {}) {
       lastObservedHeight = scroller.clientHeight || 0;
       resize?.observe(scroller);
       scroller.addEventListener("scroll", onScroll, { passive: true });
-      win.addEventListener("popstate", onPopState);
+      win.addEventListener("popstate", reconcileAddress);
+      win.addEventListener("metabrowser:navigation-fragment", reconcileAddress);
       win.addEventListener("beforeprint", onBeforePrint);
       win.addEventListener("afterprint", onAfterPrint);
       doc.addEventListener?.("visibilitychange", onVisibility);
@@ -4725,7 +4745,8 @@ export function mountTable(container, ctx, host = {}) {
       closeMenu(false);
       dismissal?.dispose();
       scroller.removeEventListener("scroll", onScroll);
-      win.removeEventListener("popstate", onPopState);
+      win.removeEventListener("popstate", reconcileAddress);
+      win.removeEventListener("metabrowser:navigation-fragment", reconcileAddress);
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);
       doc.removeEventListener?.("visibilitychange", onVisibility);

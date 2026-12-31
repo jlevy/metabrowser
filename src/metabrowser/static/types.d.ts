@@ -490,6 +490,10 @@ type MetabrowserViewCompositionRuntime = Readonly<{
   resume(host: HTMLElement): void;
   /** Resume a retained file/folder surface and reconcile shell state around it. */
   resumeRetainedFile(options: Record<string, unknown>): boolean;
+  destinationView(
+    host: HTMLElement | null,
+    target: MetabrowserNavigationTarget | null,
+  ): string | null;
   /** Schedule optional highlight.js pass under `root` after the next browser paint. */
   scheduleHighlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
   /** Select one tab of a view tab bar; false when the bar lacks it. */
@@ -499,7 +503,7 @@ type MetabrowserViewCompositionRuntime = Readonly<{
   /** Register a shell hook invoked after a view tab changes on the active preview host. */
   setOnTabSelected(callback: ((host: HTMLElement, tabId: string) => void) | null): void;
   /** Show an accessible inline error when loading another text chunk fails. */
-  showTextChunkLoadError(message?: string): void;
+  showTextChunkLoadError(host: HTMLElement): void;
   /** The stage of `path` in the pane, while that file holds its first paint. */
   stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
   /** Subscribe the active folder header summary strip to live `folderContext` updates. */
@@ -7047,11 +7051,9 @@ declare global {
         needsRevalidate?: boolean;
         cached: boolean;
         etag: string | null;
-        preferredViewId?: string;
         hasFragment: boolean;
         isCurrent: () => boolean;
         onBeforeResume: () => void;
-        showTab: (tabId: string) => void;
         onAfterResume?: () => void;
       },
     ): boolean;

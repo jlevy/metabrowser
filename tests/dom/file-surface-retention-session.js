@@ -59,6 +59,8 @@ const SHELL_FUNCTIONS = [
   "fileSelectionFailureOutcome",
   "beginViewCompositionLoad",
   "selectFile",
+  "textChunkRequestOwnsPreview",
+  "loadMoreCurrentText",
   "openedFileOutcome",
   "renderFile",
   "takeAwaitedPreviewView",
@@ -85,6 +87,7 @@ const shellSource = [
   appDeclaration(/^var pullPageHost = null;$/m, "pull page host"),
   appDeclaration(/^var issuePageHost = null;$/m, "issue page host"),
   appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull page dispose"),
+  appDeclaration(/^var textChunkLoadClaim = null;$/m, "chunk load"),
   appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
   appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
   appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
@@ -398,6 +401,8 @@ function createShell(fetchHandler) {
     cachePut: (map, key, value) => map.set(key, value),
     evictFileCacheMetadata() {},
     currentLiveStream: null,
+    textChunkNextBytes: 256,
+    MetabrowserAssets: { ensureAsset: async () => {} },
     pageConnections: null,
     refreshActivityBadge() {},
     resetTextChunkGrowth() {},
@@ -541,6 +546,118 @@ function makeResponse(status, body, etag = null) {
     headers: { get: (name) => (name.toLowerCase() === "etag" ? etag : null) },
     json: async () => body,
     text: async () => JSON.stringify(body),
+  };
+}
+
+async function addressedDocuments() {
+  const path = "guide.md";
+  const etag = '"guide-v1"';
+  const { sandbox, preview, requests, setRouteTarget, lifecycleEvents } = createShell(
+    (name, validator) =>
+      validator === etag
+        ? makeResponse(304, null, etag)
+        : makeResponse(
+            200,
+            {
+              path: name,
+              kind: "markdown",
+              content: "# Install",
+              views: [
+                { id: "source", label: "Source" },
+                { id: "rendered", label: "Document", default: true },
+              ],
+            },
+            etag,
+          ),
+  );
+  const store = sandbox.getSurfaceStore();
+  const visit = async (fragment) => {
+    setRouteTarget({ path, fragment });
+    await sandbox.selectFile(path, fragment === "L1" ? "source" : undefined);
+    return store.active().activeViewId;
+  };
+  const cold = await visit("install");
+  assert.equal(cold, "rendered");
+  await sandbox.navigateToPath("notes.md");
+  const source = await visit("L1");
+  assert.equal(source, "source");
+  preview.scrollTop = 150;
+  await sandbox.navigateToPath("notes.md");
+  lifecycleEvents.length = 0;
+  const retained = await visit("install");
+  assert.equal(retained, cold, "a heading targets Document even after a line opened Source");
+  assert.ok(!lifecycleEvents.includes("resume:md:source:guide.md"));
+  assert.equal(requests.length, 2, "the cached envelope suffices for a change of view");
+  await sandbox.navigateToPath("notes.md");
+  await visit("L1");
+  await sandbox.navigateToPath("notes.md");
+  sandbox.fileNeedsRevalidate.add(path);
+  const validated = await visit("install");
+  assert.equal(requests.at(-1).ifNoneMatch, etag);
+  assert.equal(validated, cold);
+  const host = store.active().host;
+  await sandbox.navigateToPath("notes.md");
+  sandbox.fileNeedsRevalidate.add(path);
+  assert.equal(await visit("install"), cold);
+  assert.equal(store.active().host, host, "an unchanged view resumes in place after a 304");
+  sandbox.showPreviewTab(path, "source");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.active().activeViewId, "source");
+  sandbox.showPreviewTab(path, null, { path, fragment: "install" });
+  assert.equal(store.active().activeViewId, cold, "the same-file heading selects Document");
+  return { cold, source, retained, validated };
+}
+
+async function partialDocuments() {
+  const { sandbox, preview } = createShell((name) =>
+    makeResponse(200, {
+      path: name,
+      kind: "text",
+      content: "opening lines",
+      content_truncated: true,
+      views: [{ id: "source", default: true }],
+    }),
+  );
+  const requests = [];
+  const store = sandbox.getSurfaceStore();
+  async function partial(name) {
+    await sandbox.navigateToPath(name);
+    const host = store.active().host;
+    const warning = element(sandbox.document, "div", {
+      class: "metabrowser-source-truncation-warning",
+    });
+    warning.textContent = "Partial";
+    host.querySelector('[data-tab-content="source"]').append(warning);
+    return warning;
+  }
+  const first = await partial("a.txt");
+  const second = await partial("b.txt");
+  assert.ok(preview.contains(first) && preview.contains(second));
+  sandbox.fetch = () => new Promise((resolve) => requests.push(resolve));
+  sandbox.console = { ...console, warn() {} };
+  const failed = sandbox.loadMoreCurrentText();
+  requests.shift()(makeResponse(503, {}));
+  await failed;
+  assert.match(second.textContent, /try again/i);
+  assert.equal(first.textContent, "Partial");
+  const retry = sandbox.loadMoreCurrentText();
+  await sandbox.navigateToPath("a.txt");
+  const next = sandbox.loadMoreCurrentText();
+  assert.equal(requests.length, 2, "a previous document cannot block Load more");
+  requests.shift()(makeResponse(503, {}));
+  await retry;
+  assert.equal(first.textContent, "Partial");
+  const before = first.textContent;
+  const duplicate = sandbox.loadMoreCurrentText();
+  assert.equal(requests.length, 1, "late cleanup cannot unlock a newer request");
+  await duplicate;
+  requests.shift()(makeResponse(503, {}));
+  await next;
+  assert.equal(first.getAttribute("role"), "alert");
+  return {
+    firstDuringRetry: before,
+    secondError: second.textContent,
+    activeError: first.textContent,
   };
 }
 
@@ -1020,6 +1137,8 @@ async function runAllScenarios() {
     renderCounts,
     mathRefreshCalls: mathRefreshCalls.length,
     liveLog: await liveLog(),
+    partialDocuments: await partialDocuments(),
+    addressedDocuments: await addressedDocuments(),
   };
 }
 

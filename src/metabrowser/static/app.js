@@ -6427,7 +6427,8 @@ function cachePut(cache, key, value, maxSize, onEvict) {
   }
 }
 
-var textChunkLoadInFlight = false;
+/** @type {number | null} */
+var textChunkLoadClaim = null;
 /** @type {number | null} */
 var filePreviewClaim = null;
 
@@ -6475,15 +6476,17 @@ function commitTextChunkCache(path, previewClaim, cached, nextCached, requested)
   return true;
 }
 
-function showTextChunkLoadError() {
-  window.MetabrowserViewComposition?.showTextChunkLoadError?.(
-    "<strong>Could not load more content.</strong> Select Load more to try again.",
-  );
-}
-
 // The partial-content notice's Load more, registered by name with the SDK below.
 async function loadMoreCurrentText() {
-  if (textChunkLoadInFlight || !currentPath) {
+  const previewClaim = filePreviewClaim;
+  const previewRoot = activePreviewRoot(document.getElementById("preview-pane"));
+  if (
+    !currentPath ||
+    previewClaim === null ||
+    textChunkLoadClaim === previewClaim ||
+    !previewRoot ||
+    previewRoot.dataset.renderedPath !== currentPath
+  ) {
     return;
   }
   var cached = fileCache.get(currentPath);
@@ -6491,9 +6494,11 @@ async function loadMoreCurrentText() {
     return;
   }
 
-  textChunkLoadInFlight = true;
+  textChunkLoadClaim = previewClaim;
   var path = currentPath;
-  var previewClaim = filePreviewClaim;
+  const ownsPreview = () =>
+    textChunkRequestOwnsPreview(path, previewClaim, cached) &&
+    Boolean(window.MetabrowserViewComposition?.isActivePreviewHost(previewRoot));
   var offset = cached.bytes_read || 0;
   var requested = textChunkNextBytes;
   try {
@@ -6524,7 +6529,7 @@ async function loadMoreCurrentText() {
     if (!sourceAppend) {
       throw new Error("Metabrowser source append runtime is unavailable");
     }
-    if (!textChunkRequestOwnsPreview(path, previewClaim, cached)) {
+    if (!ownsPreview()) {
       return;
     }
     if (chunk.mtime_hash && cached.mtime_hash && chunk.mtime_hash !== cached.mtime_hash) {
@@ -6534,7 +6539,6 @@ async function loadMoreCurrentText() {
       return;
     }
     const nextCached = sourceAppend.nextCacheValue(cached, chunk);
-    const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
     if (sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")) {
       // Sync the truncation banner/footer in place since the plugin render was skipped.
       sourceAppend.syncTruncationWarning(
@@ -6552,7 +6556,7 @@ async function loadMoreCurrentText() {
       // Fallback full render keeps the active tab (e.g., Markdown Source).
       var activeView = document.getElementById("preview-pane")?.dataset.activeView;
       await renderFile(nextCached, activeView || undefined, previewClaim, {
-        isCurrent: () => textChunkRequestOwnsPreview(path, previewClaim, cached),
+        isCurrent: ownsPreview,
         onCommit: () => {
           commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
           window.MetabrowserSourceLineAnchors?.refresh(
@@ -6564,11 +6568,13 @@ async function loadMoreCurrentText() {
     }
   } catch (e) {
     console.warn("Failed to load text chunk", e);
-    if (textChunkRequestOwnsPreview(path, previewClaim, cached)) {
-      showTextChunkLoadError();
+    if (ownsPreview()) {
+      window.MetabrowserViewComposition?.showTextChunkLoadError(previewRoot);
     }
   } finally {
-    textChunkLoadInFlight = false;
+    if (textChunkLoadClaim === previewClaim) {
+      textChunkLoadClaim = null;
+    }
   }
 }
 
@@ -6702,9 +6708,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 cached: cachedData,
                 etag: fileETags.get(path) ?? null,
                 preferredViewId,
-                hasFragment: Boolean(
-                  navigationController.current()?.fragment || window.location.hash,
-                ),
+                target: navigationController.current(),
                 isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
                 onClearLoadingTimer: () => {
                   if (loadingIndicatorTimer) {
@@ -6714,7 +6718,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 },
                 onCanonicalizePath: (p, isFolder) =>
                   navigationController.canonicalizePath(p, isFolder),
-                showTab: (tabId) => showPreviewTab(path, tabId),
                 onAfterResume: () => cachedData && maybeOpenLiveStream(path, cachedData),
               }),
           );
@@ -7367,10 +7370,11 @@ function takeAwaitedPreviewView(path) {
  *
  * @param {string} path
  * @param {string | null} tabId
+ * @param {{path: string, query?: string, fragment?: string}} [target]
  */
-function showPreviewTab(path, tabId) {
+function showPreviewTab(path, tabId, target) {
   var preview = document.getElementById("preview-pane");
-  if (!tabId || !preview) {
+  if (!preview || (!tabId && !target)) {
     return;
   }
   var activeRoot = activePreviewRoot(preview);
@@ -7379,6 +7383,12 @@ function showPreviewTab(path, tabId) {
       ? activeRoot
       : null;
   var staged = window.MetabrowserViewComposition?.stagedFile(preview, path) ?? null;
+  if (!tabId && target) {
+    tabId = window.MetabrowserViewComposition?.destinationView?.(staged ?? shown, target) ?? null;
+  }
+  if (!tabId) {
+    return;
+  }
   if (!shown && !staged) {
     var held = previewPane.snapshot();
     if (held.phase === "loading" && held.path === path) {
@@ -9458,12 +9468,11 @@ window.addEventListener("popstate", applyPullHistoryLanding);
  *
  * @param {{path: string, query?: string, fragment?: string}} target
  * @param {ReturnType<typeof beginViewCompositionLoad>} loading
- * @param {ReadonlyArray<string | {id?: string}> | null} [offeredViews]
  * @returns {Promise<"source" | "table" | null>}
  */
-async function addressedView(target, loading, offeredViews) {
+async function addressedView(target, loading) {
   return (await loading).status === "ready"
-    ? (window.MetabrowserSourceLineAnchors?.preferredView(target, offeredViews) ?? null)
+    ? (window.MetabrowserSourceLineAnchors?.preferredView(target) ?? null)
     : null;
 }
 
@@ -9556,40 +9565,11 @@ async function applyNavigationTarget(target, context) {
     if (context.source === "user" && !target.fragment && !target.query) {
       await revealAddressedItem(route, { isCurrent: context.isCurrent, again: true });
     }
-    // A line anchor opens its Source tab; a folder fragment opens an offered folder view;
-    // a caller's `viewId` wins, as below.
-    /** @type {string[] | null} */
-    var offeredFolderViews = null;
-    if (anchorModule) {
-      var paneEl = document.getElementById("preview-pane");
-      var activeEl =
-        paneEl && typeof activePreviewRoot === "function" ? activePreviewRoot(paneEl) : null;
-      var shownFolder =
-        activeEl && (activeEl.dataset?.renderedPath ?? paneEl?.dataset?.renderedPath) === path
-          ? activeEl
-          : null;
-      if (shownFolder?.querySelector?.(".folder-header")) {
-        var tabButtons =
-          shownFolder.querySelectorAll?.(":scope > .tab-bar > .tab-btn[data-tab]") ?? [];
-        var ids = [];
-        for (const button of tabButtons) {
-          var tabId = button.getAttribute?.("data-tab");
-          if (tabId) {
-            ids.push(tabId);
-          }
-        }
-        if (ids.length) {
-          offeredFolderViews = ids;
-        }
-      }
-    }
-    var shownView = anchorModule
-      ? await addressedView(target, anchorModule, offeredFolderViews)
-      : null;
+    var shownView = anchorModule ? await addressedView(target, anchorModule) : null;
     if (!context.isCurrent()) {
       return { status: "cancelled" };
     }
-    showPreviewTab(path, context.viewId || shownView);
+    showPreviewTab(path, context.viewId || shownView, target);
     deliverNavigationFragment(target);
     return {
       focusTarget: document.getElementById("preview-pane") || undefined,

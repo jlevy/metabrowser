@@ -545,7 +545,7 @@ function createShell(pathname, network, options = {}) {
   const sourceTab = fakeElement({ parentElement: tabBar });
   // Nothing is staged in the pane in these scenarios, which is all the compositor's
   // stagedFile asks of it (tests/dom/view-tab-hold-session.js stages a file).
-  const preview = fakeElement({ querySelector: () => null });
+  const preview = fakeElement({ querySelector: () => null, querySelectorAll: () => [] });
   const elements = new Map([
     ["preview-pane", preview],
     ["nav-filter-bar", fakeElement()],

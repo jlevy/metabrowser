@@ -115,6 +115,52 @@ const ROWS = `(() => {
   };
 })()`;
 
+// Back and Forward cross files in the shell's own document. A Markdown line
+// opens Source, a heading opens Document, and the table's filter belongs only
+// to the history entry carrying it. Scope every read to the committed host.
+async function checkDestinations(browser) {
+  const { evaluate, waitFor } = browser;
+  const visit = (target) =>
+    evaluate(`window.metabrowser.navigation.open(${JSON.stringify(target)}).then(() => true)`);
+  const active = `document.querySelector('#preview-pane > [data-surface-state="active"]')`;
+  const grid = async (query, count) => {
+    await waitFor(`location.pathname === "/view/short.csv" &&
+      location.search === "${query ? `?q=${query}` : ""}" &&
+      ${active}?.querySelector(".table-search")?.value === "${query}" &&
+      ${active}?.querySelectorAll("tbody tr:not(.table-spacer)").length === ${count}`);
+  };
+  const line = () =>
+    waitFor(`location.hash === "#L2" &&
+      ${active}?.dataset.activeView === "source" &&
+      ${active}?.querySelector('.source-line-numbers[aria-valuenow="2"]') !== null`);
+  const heading = () =>
+    waitFor(`location.hash === "#install" &&
+      ${active}?.dataset.activeView === "rendered" &&
+      ${active}?.querySelector("h2#install")?.getBoundingClientRect().height > 0`);
+  const source = { path: "guide.md", fragment: "L2" };
+  const destination = { path: "guide.md", fragment: "install" };
+  await visit({ path: "short.csv", query: "q=Ada" });
+  await grid("Ada", 1);
+  await visit(source);
+  await line();
+  await visit({ path: "short.csv" });
+  await grid("", 3);
+  await evaluate("history.back()");
+  await line();
+  await evaluate("history.back()");
+  await grid("Ada", 1);
+  await evaluate("history.forward()");
+  await line();
+  await evaluate("history.forward()");
+  await grid("", 3);
+  await visit(destination);
+  await heading();
+  await visit(source);
+  await line();
+  await visit(destination);
+  await heading();
+}
+
 async function main() {
   const profiles = process.env.CHROME_PROFILES;
   if (!process.env.CHROME_BIN || !profiles) {
@@ -221,6 +267,8 @@ async function main() {
     })()`);
     await shot("1-short");
     phase("short");
+    await checkDestinations(chrome);
+    phase("destinations");
 
     // Two lines a row: a value with more than the column holds wraps to a second line and
     // is cut there.

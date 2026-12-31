@@ -172,6 +172,13 @@ Non-default view tabs mount lazily on first selection and stay mounted behind
 rebuilding on tab switches, while `releaseShortcutsWithin` clears plugin keyboard
 bindings when a surface is disposed.
 
+The destination determines which view can resume.
+When a Markdown line link and a heading need different views, the compositor stages the
+destination from the cached file before delivering its fragment.
+An unchanged view can reuse the same host, including after a `304`. A table reconciles
+its search, sort, filters and record with the address before restoring its scroll
+position.
+
 Every retained renderer follows a two-phase lifecycle contract:
 
 - **`suspend()`** pauses active listeners, `IntersectionObserver`s, `ResizeObserver`s,
