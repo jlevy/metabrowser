@@ -5,7 +5,7 @@ title: Resolve the CLI and native macOS release readiness review
 kind: task
 status: in_progress
 priority: 1
-version: 16
+version: 18
 spec_path: TODO.md
 definition:
   text: |
@@ -65,10 +65,12 @@ child_order_hints:
   - is-01mb568cmrp5kxb300j9pambgw
   - is-01mb568dvdccky91h964me6eq0
   - is-01mb568ewt84d2n51a5z36has7
+  - is-01mb5d9n5zxzrdnhmfd3740388
+  - is-01mb5eftp100j1z269h17d0ka1
 hold: null
 hold_until: null
 created_at: 2026-12-31T04:37:17.045Z
-updated_at: 2026-12-31T05:24:11.468Z
+updated_at: 2026-12-31T07:02:06.271Z
 started_at: 2026-12-31T04:38:23.482Z
 ---
 Implement Review A of Metabrowser 2575a82ce. Preserve edited data and offline intent, correct history and navigation, harden native behavior and release evidence, and check the downstream SDK. Track individual work in child issues. Qualify the code in one PR before separate release decisions.
