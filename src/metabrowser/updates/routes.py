@@ -32,7 +32,7 @@ from metabrowser.git.process import GitError, GitLocation, failure_detail
 from metabrowser.git.pulse import short_ref_name
 from metabrowser.git.ref_state import owned_ref_state, ref_state
 from metabrowser.git.repo import RepoContext, repo_info, repo_info_for_refs
-from metabrowser.git.route_memo import keep_answer, kept_answer
+from metabrowser.git.route_memo import GIT_ANSWERS, keep_answer, kept_answer
 from metabrowser.git.routes import session_git_location
 from metabrowser.git.wire import GitRepoInfo
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
@@ -50,6 +50,7 @@ from metabrowser.updates.clump import (
 )
 from metabrowser.updates.composer import (
     InvalidUpdatesParamError,
+    UpdatesComposeOutcome,
     compose_updates,
     resolve_update_item,
     window_bounds,
@@ -396,6 +397,25 @@ def _etag_json_response(
     return Response(body, media_type="application/json", headers=headers)
 
 
+def _encode_following_pages(outcome: UpdatesComposeOutcome, limit: int) -> list[tuple[str, bytes]]:
+    """Keep one bounded batch of continuations in the existing Git answer memo.
+
+    Leave room for other routes even at limit=1 and charge the whole batch to
+    one entry's byte budget. A default commit span fits in this many pages.
+    """
+    pages: list[tuple[str, bytes]] = []
+    remaining_bytes = GIT_ANSWERS.max_entry_bytes
+    for after, response in outcome.following_pages(limit):
+        body = bytes(JSONResponse(response.to_wire()).body)
+        if len(body) > remaining_bytes:
+            break
+        pages.append((after, body))
+        remaining_bytes -= len(body)
+        if len(pages) >= GIT_ANSWERS.max_entries // 2:
+            break
+    return pages
+
+
 async def api_updates(request: Request) -> Response:
     """``GET /api/updates`` — unified repository activity feed with deterministic clumping."""
     window = _parse_window(request, default=UpdatesWindow.d30)
@@ -526,8 +546,9 @@ async def api_updates(request: Request) -> Response:
         else None
     )
     memo_key: tuple[str, ...] | None = None
+    memo_scope: tuple[str, ...] = ()
     if state is not None and extra_tokens is not None:
-        memo_key = (
+        memo_scope = (
             "updates",
             location.identity,
             scope.value,
@@ -535,15 +556,15 @@ async def api_updates(request: Request) -> Response:
             bucket_key,
             (actor or "").lower(),
             ",".join(sorted(kinds or ())),
-            ",".join(sorted(requested_sources or ())),
+            ",".join(requested_sources or ()),
             "1" if grouped else "0",
-            after or "",
+            "1" if sync else "0",
             str(limit),
             served_ref or "",
-            clock_key,
             state,
             *(f"{src_id}={tok}" for src_id, tok in extra_tokens),
         )
+        memo_key = (*memo_scope, clock_key, after or "")
         kept = kept_answer(request, memo_key)
         if kept is not None:
             return kept
@@ -591,15 +612,20 @@ async def api_updates(request: Request) -> Response:
     # extra-source state moved mid-compose. Stamped provider failures (such as an offline
     # GitHub refresh stamp whose cache_token hashes repo_ops and unwritten stamps) stay
     # memoizable, while transient source exceptions and interrupted queries opt out.
-    memoizable = (
-        memo_key is not None
-        and all(result.memoizable for result in outcome.source_results)
-        and await ref_state(location) == state
+    can_keep = memo_key is not None and all(result.memoizable for result in outcome.source_results)
+    following = (
+        await asyncio.to_thread(_encode_following_pages, outcome, limit)
+        if can_keep and outcome.remaining_rows
+        else ()
     )
+    memoizable = can_keep and await ref_state(location) == state
     if memoizable and probed_extra_sources:
         after_tokens = await _collect_extra_tokens(probed_extra_sources, token_query)
         memoizable = after_tokens == extra_tokens
     if memoizable:
+        # The browser pins the initial response's clock explicitly on every continuation.
+        for cursor, body in following:
+            GIT_ANSWERS.put((*memo_scope, f"now:{now_s}", cursor), body)
         return keep_answer(request, memo_key, payload)
 
     return _etag_json_response(request, f"updates\0{location.identity}", payload)

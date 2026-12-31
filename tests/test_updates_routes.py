@@ -1421,6 +1421,61 @@ def test_cacheable_update_source_enables_route_memo_and_uncacheable_source_skips
     assert compose_calls == 4
 
 
+def test_activity_continuations_reuse_only_stable_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(updates_routes.time, "time", lambda: float(NOW_S))
+    reads = 0
+    revision = "1"
+
+    class Releases:
+        id = "releases"
+        kinds = frozenset({"release"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str:
+            return revision
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            nonlocal reads
+            reads += 1
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                token=revision,
+                changes=tuple(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="release", id=str(n)),
+                        at=NOW_S - n,
+                        kind="release",
+                        title=str(n),
+                        href="/view/",
+                    )
+                    for n in range(8)
+                ),
+            )
+
+    register_update_source(Releases())
+    client = TestClient(app)
+    query = {"limit": "2", "sources": "releases"}
+    page = client.get("/api/updates", params=query).json()
+    query["now"] = str(page["anchored_now"])
+    while page["next_after"]:
+        query["after"] = page["next_after"]
+        cached = client.get("/api/updates", params=query)
+        assert cached.status_code == 200
+        page = cached.json()
+    assert reads == 1
+    assert [r["title"] for r in page["rows"]] == ["6", "7"]
+    GIT_ANSWERS.clear()
+    assert client.get("/api/updates", params=query).json() == page
+    assert reads == 2
+    revision = "2"
+    assert client.get("/api/updates", params=query).status_code == 409
+
+
 def test_requested_sources_skips_excluded_extra_source_cache_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

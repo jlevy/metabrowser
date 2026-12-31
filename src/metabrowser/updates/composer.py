@@ -14,7 +14,7 @@ import asyncio
 import hashlib
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -85,6 +85,25 @@ class UpdatesComposeOutcome:
     response: UpdatesResponse
     source_tokens: tuple[str, ...]
     source_results: tuple[UpdateSourceResult, ...] = ()
+    remaining_rows: tuple[EventRow | UpdateRow, ...] = ()
+    current_span_before_s: int | None = None
+    next_span_before_s: int | None = None
+
+    def following_pages(self, limit: int) -> Iterator[tuple[str, UpdatesResponse]]:
+        """Slice already composed rows without reading any more history."""
+        after = self.response.next_after
+        for start in range(0, len(self.remaining_rows), limit):
+            assert after is not None
+            # One lookahead row distinguishes an intra-span cursor from a boundary.
+            rows, next_after = slice_updates_page(
+                self.remaining_rows[start : start + limit + 1],
+                self.response.generation,
+                limit=limit,
+                current_span_before_s=self.current_span_before_s,
+                next_span_before_s=self.next_span_before_s,
+            )
+            yield after, self.response.model_copy(update={"rows": rows, "next_after": next_after})
+            after = next_after
 
 
 def window_bounds(
@@ -208,7 +227,7 @@ async def _run_single_source(
     query: UpdateSourceRequest,
 ) -> UpdateSourceResult:
     try:
-        result = _validate_source_result(await source.read(query))
+        result = await asyncio.to_thread(_validate_source_result, await source.read(query))
     except asyncio.CancelledError:
         raise
     except GitError as exc:
@@ -539,7 +558,10 @@ async def _collect_composed(
                 continue
             all_changes.append(_enrich_change(change, actor_map))
 
-    composed = compose_rows(
+    # Validation and the pure matching passes can visit thousands of cached events.
+    # Keep the server loop available to unrelated requests during composition.
+    composed = await asyncio.to_thread(
+        compose_rows,
         all_changes,
         now_s=query.now_s,
         span_s=span_s,
@@ -577,6 +599,8 @@ async def compose_updates(
 
     results: tuple[UpdateSourceResult, ...] = ()
     page_rows: tuple[EventRow | UpdateRow, ...] = ()
+    filtered_rows: list[EventRow | UpdateRow] = []
+    next_span_before_s: int | None = None
     next_after: str | None = None
     generation = ""
     counts_by_kind: dict[str, int] = {}
@@ -769,6 +793,13 @@ async def compose_updates(
         response=response,
         source_tokens=source_tokens,
         source_results=results,
+        remaining_rows=(
+            tuple(filtered_rows[filtered_rows.index(page_rows[-1]) + 1 :])
+            if page_rows and next_after
+            else ()
+        ),
+        current_span_before_s=active_span_before_s,
+        next_span_before_s=next_span_before_s,
     )
 
 
