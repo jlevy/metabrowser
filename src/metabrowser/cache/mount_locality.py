@@ -10,14 +10,15 @@ This module provides pure-stdlib, read-only (< 1 ms) mount-locality inspection:
 - **macOS:** ``statfs(2)`` via ``ctypes`` (selecting ``statfs$INODE64`` on Intel and
   ``statfs`` on Apple Silicon for ``__DARWIN_STRUCT_STATFS64``), inspecting
   ``f_flags & MNT_LOCAL`` and ``f_fstypename``.
-- **Linux:** ``/proc/self/mountinfo`` parsed after ``os.path.realpath()``, unescaping
-  octal sequences (``\\040``, ``\\011``, ``\\012``, ``\\134``), matching on
-  path-component boundaries, and selecting the last longest match (``>=``) so
-  over-mounts shadow underlying roots.
+- **Linux:** ``/proc/self/mountinfo`` parsed after fail-closed component-by-component
+  symlink resolution, splitting strictly on literal ``\\n``, unescaping octal sequences
+  (``\\040``, ``\\011``, ``\\012``, ``\\134``), walking the mount hierarchy
+  (``mount_id`` / ``parent_id``) on path-component boundaries so parent over-mounts
+  shadow hidden submounts, and cross-checking ``st_dev`` (``major:minor``).
 
 It also implements central default-cache auto-relocation when ``METABROWSER_CACHE_DIR``
-is unset and the default cache directory sits on a non-local or unverified FUSE mount,
-verifying owner-only (``0700``, ``O_NOFOLLOW``, ``st_uid == os.getuid()``, local
+is unset and the configured cache directory sits on a detected non-WAL-safe mount,
+verifying owner-only (``0700``, ``O_NOFOLLOW``, ``st_uid == os.geteuid()``, local
 ``sqlite_wal_safe``) relocation candidates without creating directories during read-only
 diagnostics.
 """
@@ -47,6 +48,7 @@ from metabrowser.home import (
     _storage_directory,
     configuration_directory,
     private_directory_is_writable,
+    state_directory,
     storage_paths_overlap,
     validate_private_home,
 )
@@ -70,7 +72,7 @@ SQLITE_WAL_LOCALITY_WHY: Final = (
 CACHE_FILESYSTEM_REMEDY: Final = (
     f"{SQLITE_WAL_LOCALITY_WHY} "
     "Set METABROWSER_CACHE_DIR to a local filesystem directory "
-    "(for example, `export METABROWSER_CACHE_DIR=/tmp/metabrowser-cache-$USER` or "
+    "(for example, `export METABROWSER_CACHE_DIR=/tmp/metabrowser-cache-$(id -u)` or "
     "`$XDG_RUNTIME_DIR/metabrowser-cache`), set XDG_CACHE_HOME to a local filesystem "
     "path, or run Metabrowser in an environment with local disk storage for the cache "
     "directory."
@@ -79,7 +81,7 @@ CACHE_FILESYSTEM_REMEDY: Final = (
 RELOCATED_CACHE_REMEDY: Final = (
     f"{SQLITE_WAL_LOCALITY_WHY} "
     "To configure a persistent local cache path explicitly, set METABROWSER_CACHE_DIR "
-    "(for example, `export METABROWSER_CACHE_DIR=/tmp/metabrowser-cache-$USER` or "
+    "(for example, `export METABROWSER_CACHE_DIR=/tmp/metabrowser-cache-$(id -u)` or "
     "`$XDG_RUNTIME_DIR/metabrowser-cache`), set XDG_CACHE_HOME to a local filesystem "
     "path, or run Metabrowser in an environment with local disk storage for the cache "
     "directory."
@@ -91,10 +93,9 @@ DARWIN_MNT_LOCAL: Final = 0x00001000
 _DARWIN_LIBSYSTEM: Final = "/usr/lib/libSystem.B.dylib"
 _DARWIN_MFSTYPENAMELEN: Final = 16
 _DARWIN_MAXPATHLEN: Final = 1024
+_MAX_SYMLINK_HOPS: Final = 40
 
-DARWIN_LOCAL_SQLITE_SAFE_TYPES: Final[frozenset[str]] = frozenset(
-    {"apfs", "hfs", "ufs", "tmpfs", "devfs"}
-)
+DARWIN_LOCAL_SQLITE_SAFE_TYPES: Final[frozenset[str]] = frozenset({"apfs", "hfs", "ufs", "tmpfs"})
 DARWIN_NETWORK_FS_TYPES: Final[frozenset[str]] = frozenset(
     {"nfs", "nfs4", "smbfs", "afpfs", "webdav", "cifs", "9p", "autofs"}
 )
@@ -152,6 +153,7 @@ LINUX_NETWORK_FS_TYPES: Final[frozenset[str]] = frozenset(
 
 _PROC_MOUNTINFO: Final = Path("/proc/self/mountinfo")
 _MOUNTINFO_OCTAL_RE: Final = re.compile(r"\\([0-7]{3})")
+_LINUX_ANON_DEV_FS_TYPES: Final[frozenset[str]] = frozenset({"btrfs", "overlay"})
 
 # Emit at most one relocation warning per (original_path, active_path) per process.
 _RELOCATION_WARN_LOCK = threading.Lock()
@@ -206,15 +208,100 @@ class ResolvedCacheFilesystem:
         return self.active.relocated_from is not None
 
 
-# ── Nearest existing ancestor (completely read-only) ────────────────────────────
+# ── Fail-closed path resolution & nearest existing ancestor (read-only) ─────────
 
 
-def _nearest_existing_ancestor(resolved_path: Path) -> Path:
-    """Walk up from *resolved_path* to the nearest existing directory without writing anything."""
-    current = resolved_path
-    while not os.path.exists(current) and current != current.parent:
-        current = current.parent
-    return current
+class _PathInspectionError(Exception):
+    """Raised when a path cannot be resolved safely (caller must fail closed)."""
+
+
+def _resolve_for_mount_inspection(path: Path) -> tuple[Path, Path]:
+    """Resolve *path* component-by-component without writing, failing closed on non-ENOENT errors.
+
+    Returns ``(resolved_path, nearest_existing_ancestor)``. Only ``ENOENT`` stops symlink
+    traversal and leaves remaining components lexical; ``EACCES``, ``ESTALE``, ``EIO``,
+    ``ELOOP``, ``ENOTDIR``, ``ENAMETOOLONG``, and symlink loops raise
+    :class:`_PathInspectionError` so mount locality never fails open by climbing to ``/``.
+    """
+    try:
+        absolute = path if path.is_absolute() else Path(os.getcwd()) / path
+    except OSError as exc:
+        log.debug("Could not resolve working directory for %s: %s", path, exc)
+        raise _PathInspectionError("could not resolve working directory for cache path") from exc
+
+    parts = list(absolute.parts)
+    if not parts:
+        raise _PathInspectionError("cache path is empty")
+
+    current = Path(parts[0])
+    try:
+        os.lstat(current)
+    except OSError as exc:
+        log.debug("Could not inspect filesystem root for %s: %s", path, exc)
+        raise _PathInspectionError("could not inspect filesystem root") from exc
+
+    pending = list(reversed(parts[1:]))
+    hops = 0
+    missing_tail: list[str] = []
+
+    while pending:
+        component = pending.pop()
+        if not component or component == ".":
+            continue
+        if component == "..":
+            if missing_tail:
+                raise _PathInspectionError(
+                    "cache path traverses '..' through a non-existent directory"
+                )
+            current = current.parent
+            continue
+        if missing_tail:
+            missing_tail.append(component)
+            continue
+
+        candidate = current / component
+        try:
+            st = os.lstat(candidate)
+        except FileNotFoundError:
+            missing_tail.append(component)
+            continue
+        except OSError as exc:
+            log.debug("Could not inspect cache path component %s: %s", candidate, exc)
+            raise _PathInspectionError("could not inspect cache path component") from exc
+
+        if stat.S_ISLNK(st.st_mode):
+            hops += 1
+            if hops > _MAX_SYMLINK_HOPS:
+                raise _PathInspectionError(
+                    "cache path contains a symbolic link loop or too many symbolic links"
+                )
+            try:
+                target_raw = os.readlink(candidate)
+            except OSError as exc:
+                log.debug("Could not read symbolic link %s: %s", candidate, exc)
+                raise _PathInspectionError("could not read symbolic link on cache path") from exc
+            target = Path(target_raw)
+            if target.is_absolute():
+                current = Path(target.anchor)
+                pending.extend(reversed(target.parts[1:]))
+            else:
+                pending.extend(reversed(target.parts))
+            continue
+
+        if pending and not stat.S_ISDIR(st.st_mode):
+            raise _PathInspectionError("a non-directory component lies along the cache path")
+        current = candidate
+
+    try:
+        os.stat(current)
+    except OSError as exc:
+        log.debug("Could not stat cache filesystem ancestor %s: %s", current, exc)
+        raise _PathInspectionError("could not stat cache filesystem ancestor") from exc
+
+    resolved = current
+    for tail in missing_tail:
+        resolved = resolved / tail
+    return resolved, current
 
 
 # ── macOS statfs(2) ─────────────────────────────────────────────────────────────
@@ -340,21 +427,45 @@ def classify_darwin_statfs(
 # ── Linux /proc/self/mountinfo ──────────────────────────────────────────────────
 
 
+@dataclass(frozen=True, slots=True)
+class _LinuxMountEntry:
+    mount_id: int
+    parent_id: int
+    dev_major_minor: tuple[int, int] | None
+    mount_point: str
+    fs_type: str
+    order: int
+
+
 def unescape_mountinfo_field(raw: str) -> str:
     """Decode Linux ``show_mountinfo`` octal escapes (``\\040``, ``\\011``, ``\\012``, ``\\134``) in one pass."""
     return _MOUNTINFO_OCTAL_RE.sub(lambda match: chr(int(match.group(1), 8)), raw)
 
 
-def parse_linux_mountinfo(text: str) -> list[tuple[str, str]]:
-    """Parse ``/proc/self/mountinfo`` text into ``(mount_point, fs_type)`` pairs in table order."""
-    entries: list[tuple[str, str]] = []
-    for line in text.splitlines():
+def _parse_dev_major_minor(raw: str) -> tuple[int, int] | None:
+    major_s, sep, minor_s = raw.partition(":")
+    if not sep:
+        return None
+    try:
+        return int(major_s), int(minor_s)
+    except ValueError:
+        return None
+
+
+def _parse_linux_mountinfo_entries(text: str) -> list[_LinuxMountEntry]:
+    """Parse ``/proc/self/mountinfo`` strictly on literal ``\\n`` records."""
+    entries: list[_LinuxMountEntry] = []
+    # Linux show_mountinfo escapes only space, tab, \n, and \; paths/options containing
+    # \r or Unicode line separators appear verbatim on a single \n-terminated record.
+    for order, line in enumerate(text.split("\n")):
         if not line:
             continue
         parts = line.split(" ")
         if len(parts) < 9:
             continue
         try:
+            mount_id = int(parts[0])
+            parent_id = int(parts[1])
             sep = parts.index("-", 6)
         except ValueError:
             continue
@@ -367,8 +478,22 @@ def parse_linux_mountinfo(text: str) -> list[tuple[str, str]]:
         normalized_mount = "/" if mount_point == "/" else mount_point.rstrip("/")
         if not normalized_mount:
             normalized_mount = "/"
-        entries.append((normalized_mount, fs_type))
+        entries.append(
+            _LinuxMountEntry(
+                mount_id=mount_id,
+                parent_id=parent_id,
+                dev_major_minor=_parse_dev_major_minor(parts[2]),
+                mount_point=normalized_mount,
+                fs_type=fs_type,
+                order=order,
+            )
+        )
     return entries
+
+
+def parse_linux_mountinfo(text: str) -> list[tuple[str, str]]:
+    """Parse ``/proc/self/mountinfo`` text into ``(mount_point, fs_type)`` pairs in table order."""
+    return [(entry.mount_point, entry.fs_type) for entry in _parse_linux_mountinfo_entries(text)]
 
 
 def _mount_prefix_matches(target: str, mount_point: str) -> bool:
@@ -378,28 +503,120 @@ def _mount_prefix_matches(target: str, mount_point: str) -> bool:
     return target == mount_point or target.startswith(mount_point + "/")
 
 
-def match_linux_mount(target_path: str, mountinfo_text: str) -> tuple[str, str] | None:
-    """Select the last longest matching ``(mount_point, fs_type)`` for *target_path*.
+def _walk_linux_mount_tree(
+    normalized_target: str, entries: list[_LinuxMountEntry]
+) -> _LinuxMountEntry | None:
+    """Walk the ``/proc/self/mountinfo`` ``mount_id``/``parent_id`` tree like the Linux VFS.
 
-    Uses ``len(mount) >= len(best)`` so later over-mounts at the same path shadow
-    underlying roots (for example, an NFS mount or container overlay over ``/``).
+    From the active root mount, advances through same-path over-mounts first, then steps
+    into the *shortest* matching child mount (the first mount point crossed when walking
+    *normalized_target* component by component). Deeper submounts attached to a shadowed
+    parent mount are therefore never selected over an ancestor over-mount.
+    """
+    if not entries:
+        return None
+    by_id: dict[int, _LinuxMountEntry] = {entry.mount_id: entry for entry in entries}
+    children: dict[int, list[_LinuxMountEntry]] = {}
+    for entry in entries:
+        children.setdefault(entry.parent_id, []).append(entry)
+
+    # Identify top-level root mount(s) whose parent lies outside this namespace's table.
+    top_roots = [e for e in entries if e.mount_point == "/" and e.parent_id not in by_id]
+    current: _LinuxMountEntry | None
+    if top_roots:
+        current = max(top_roots, key=lambda e: e.order)
+    else:
+        top_matching = [
+            e
+            for e in entries
+            if e.parent_id not in by_id and _mount_prefix_matches(normalized_target, e.mount_point)
+        ]
+        if not top_matching:
+            return None
+        current = min(top_matching, key=lambda e: (len(e.mount_point), -e.order))
+
+    visited: set[int] = {current.mount_id}
+    while True:
+        # Advance through any over-mount(s) stacked directly at current.mount_point.
+        while True:
+            over_mounts = [
+                child
+                for child in children.get(current.mount_id, ())
+                if child.mount_point == current.mount_point and child.mount_id not in visited
+            ]
+            if not over_mounts:
+                break
+            current = max(over_mounts, key=lambda e: e.order)
+            visited.add(current.mount_id)
+
+        # Transition into the first (shortest) strictly deeper child mount along the path.
+        deeper = [
+            child
+            for child in children.get(current.mount_id, ())
+            if child.mount_point != current.mount_point
+            and child.mount_id not in visited
+            and _mount_prefix_matches(normalized_target, child.mount_point)
+        ]
+        if not deeper:
+            break
+        current = min(deeper, key=lambda e: (len(e.mount_point), -e.order))
+        visited.add(current.mount_id)
+
+    return current
+
+
+def match_linux_mount(
+    target_path: str,
+    mountinfo_text: str,
+    *,
+    probe_dev: tuple[int, int] | None = None,
+) -> tuple[str, str] | None:
+    """Select the active VFS ``(mount_point, fs_type)`` for *target_path*.
+
+    Walks the ``mount_id``/``parent_id`` mount hierarchy so over-mounts on an ancestor
+    shadow hidden child mounts beneath the previous mount, and cross-checks
+    ``probe_dev`` (``(major, minor)`` from ``os.stat``) when provided.
     """
     if not target_path.startswith("/"):
         return None
     normalized_target = "/" if target_path == "/" else target_path.rstrip("/")
     if not normalized_target:
         normalized_target = "/"
-    best_mount: str | None = None
-    best_fs: str | None = None
-    for mount_point, fs_type in parse_linux_mountinfo(mountinfo_text):
-        if _mount_prefix_matches(normalized_target, mount_point) and (
-            best_mount is None or len(mount_point) >= len(best_mount)
-        ):
-            best_mount = mount_point
-            best_fs = fs_type
-    if best_mount is None or best_fs is None:
+    entries = _parse_linux_mountinfo_entries(mountinfo_text)
+    if not entries:
         return None
-    return best_mount, best_fs
+
+    tree_match = _walk_linux_mount_tree(normalized_target, entries)
+
+    if probe_dev is not None:
+        if tree_match is not None and tree_match.dev_major_minor == probe_dev:
+            return tree_match.mount_point, tree_match.fs_type
+        dev_matches = [
+            entry
+            for entry in entries
+            if entry.dev_major_minor == probe_dev
+            and _mount_prefix_matches(normalized_target, entry.mount_point)
+        ]
+        if dev_matches:
+            if tree_match is None or (
+                tree_match.fs_type.strip().lower() not in _LINUX_ANON_DEV_FS_TYPES
+            ):
+                chosen = max(dev_matches, key=lambda e: (len(e.mount_point), e.order))
+                return chosen.mount_point, chosen.fs_type
+            # Even on btrfs/overlay (where st_dev can differ from mountinfo), fail closed
+            # if a matching probe_dev mount is non-WAL-safe.
+            unsafe_matches = [
+                entry
+                for entry in dev_matches
+                if entry.fs_type.strip().lower() not in LINUX_LOCAL_SQLITE_SAFE_TYPES
+            ]
+            if unsafe_matches:
+                chosen = max(unsafe_matches, key=lambda e: (len(e.mount_point), e.order))
+                return chosen.mount_point, chosen.fs_type
+
+    if tree_match is None:
+        return None
+    return tree_match.mount_point, tree_match.fs_type
 
 
 def classify_linux_fs_type(
@@ -433,7 +650,12 @@ def classify_linux_fs_type(
             reason=f"filesystem type {fs_type!r} is a network or remote mount",
             remedy=CACHE_FILESYSTEM_REMEDY,
         )
-    if normalized == "fuse" or normalized == "fuseblk" or normalized.startswith("fuse."):
+    if (
+        normalized == "fuse"
+        or normalized == "fuseblk"
+        or normalized.startswith("fuse.")
+        or normalized.startswith("fuseblk.")
+    ):
         return CacheFilesystemReport(
             path=path,
             resolved_path=resolved_path,
@@ -468,8 +690,19 @@ def _read_linux_mountinfo() -> str | None:
 
 def inspect_cache_filesystem(path: Path) -> CacheFilesystemReport:
     """Classify the backing filesystem of *path* without creating or modifying anything."""
-    resolved_path = Path(os.path.realpath(path))
-    probe_path = _nearest_existing_ancestor(resolved_path)
+    try:
+        resolved_path, probe_path = _resolve_for_mount_inspection(path)
+    except _PathInspectionError as exc:
+        return CacheFilesystemReport(
+            path=path,
+            resolved_path=path,
+            mount_point=None,
+            fs_type=None,
+            sqlite_wal_safe=False,
+            classification="unknown",
+            reason=str(exc),
+            remedy=CACHE_FILESYSTEM_REMEDY,
+        )
 
     if sys.platform == "darwin":
         queried = _query_darwin_statfs(probe_path)
@@ -506,7 +739,24 @@ def inspect_cache_filesystem(path: Path) -> CacheFilesystemReport:
                 reason="could not read /proc/self/mountinfo to verify mount locality",
                 remedy=CACHE_FILESYSTEM_REMEDY,
             )
-        matched = match_linux_mount(str(resolved_path), mountinfo)
+        probe_dev: tuple[int, int] | None = None
+        try:
+            probe_stat = os.stat(probe_path)
+        except OSError as exc:
+            log.debug("Could not stat cache filesystem ancestor %s: %s", probe_path, exc)
+            return CacheFilesystemReport(
+                path=path,
+                resolved_path=resolved_path,
+                mount_point=None,
+                fs_type=None,
+                sqlite_wal_safe=False,
+                classification="unknown",
+                reason="could not stat cache filesystem ancestor",
+                remedy=CACHE_FILESYSTEM_REMEDY,
+            )
+        if hasattr(os, "major") and hasattr(os, "minor"):
+            probe_dev = (os.major(probe_stat.st_dev), os.minor(probe_stat.st_dev))
+        matched = match_linux_mount(str(resolved_path), mountinfo, probe_dev=probe_dev)
         if matched is None:
             return CacheFilesystemReport(
                 path=path,
@@ -541,16 +791,73 @@ def inspect_cache_filesystem(path: Path) -> CacheFilesystemReport:
 # ── Relocation candidate verification & default-cache auto-relocation ───────────
 
 
+def _is_verified_private_parent(directory: Path, *, label: str) -> bool:
+    """Verify *directory* (``$XDG_RUNTIME_DIR`` or ``$TMPDIR``) is an existing ``0700`` user dir."""
+    if not directory.is_absolute() or ".." in directory.parts:
+        log.debug("Rejected %s relocation parent: not a clean absolute path", label)
+        return False
+    if not hasattr(os, "geteuid"):
+        return False
+    expected_uid = os.geteuid()
+    try:
+        validate_private_home(directory)
+    except (FileNotFoundError, PrivateStorageError, OSError) as exc:
+        log.debug("Rejected %s relocation parent: %s", label, exc)
+        return False
+    try:
+        fd = os.open(
+            directory,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
+    except OSError as exc:
+        log.debug("Rejected %s relocation parent: cannot open (%s)", label, exc)
+        return False
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != expected_uid
+            or stat.S_IMODE(info.st_mode) != PRIVATE_DIRECTORY_MODE
+        ):
+            log.debug("Rejected %s relocation parent: not an owner-only 0700 directory", label)
+            return False
+    finally:
+        os.close(fd)
+    try:
+        if not private_directory_is_writable(directory, ""):
+            log.debug("Rejected %s relocation parent: directory is not writable", label)
+            return False
+    except (PrivateStorageError, OSError) as exc:
+        log.debug("Rejected %s relocation parent: %s", label, exc)
+        return False
+    return True
+
+
 def _relocation_candidates(environ: Mapping[str, str]) -> list[Path]:
-    """Ordered local fallback candidates when default ``~/.cache/metabrowser`` is non-local."""
+    """Ordered local fallback candidates when a non-explicit cache sits on a non-local mount.
+
+    Prefers verified user-private ``0700`` directories (``$XDG_RUNTIME_DIR``, then
+    ``$TMPDIR`` such as macOS's ``/var/folders/.../T/``) before falling back to shared
+    sticky ``/tmp/metabrowser-cache-<euid>``.
+    """
     candidates: list[Path] = []
-    xdg_runtime = environ.get("XDG_RUNTIME_DIR", "")
-    if xdg_runtime:
-        runtime_path = Path(xdg_runtime)
-        if runtime_path.is_absolute() and ".." not in runtime_path.parts:
-            candidates.append(runtime_path / "metabrowser-cache")
-    if hasattr(os, "getuid"):
-        candidates.append(Path("/tmp") / f"metabrowser-cache-{os.getuid()}")
+    seen: set[Path] = set()
+
+    def _add(candidate: Path) -> None:
+        if candidate not in seen:
+            seen.add(candidate)
+            candidates.append(candidate)
+
+    for env_name in ("XDG_RUNTIME_DIR", "TMPDIR"):
+        raw = environ.get(env_name, "")
+        if not raw:
+            continue
+        parent = Path(raw)
+        if _is_verified_private_parent(parent, label=env_name):
+            _add(parent / "metabrowser-cache")
+
+    if hasattr(os, "geteuid"):
+        _add(Path("/tmp") / f"metabrowser-cache-{os.geteuid()}")
     return candidates
 
 
@@ -566,17 +873,43 @@ def verify_relocation_candidate(
     """
     report = inspect_cache_filesystem(candidate)
     if not report.sqlite_wal_safe:
-        return None
-    try:
-        config_dir = configuration_directory(environ)
-    except (StorageDirectoryError, RuntimeError):
-        config_dir = None
-    if config_dir is not None and storage_paths_overlap(candidate.resolve(), config_dir.resolve()):
+        log.debug(
+            "Rejected relocation candidate %s: filesystem not SQLite-WAL-safe (%s)",
+            candidate,
+            report.classification,
+        )
         return None
 
-    if not hasattr(os, "getuid"):
+    for label, resolver in (
+        ("configuration", configuration_directory),
+        ("state", state_directory),
+    ):
+        try:
+            other_dir = resolver(environ)
+        except (StorageDirectoryError, RuntimeError):
+            other_dir = None
+        if other_dir is not None:
+            try:
+                overlaps = storage_paths_overlap(candidate.resolve(), other_dir.resolve())
+            except (OSError, RuntimeError) as exc:
+                log.debug(
+                    "Rejected relocation candidate %s: failed to resolve overlap with %s (%s)",
+                    candidate,
+                    label,
+                    exc,
+                )
+                return None
+            if overlaps:
+                log.debug(
+                    "Rejected relocation candidate %s: overlaps %s directory",
+                    candidate,
+                    label,
+                )
+                return None
+
+    if not hasattr(os, "geteuid"):
         return None
-    expected_uid = os.getuid()
+    expected_uid = os.geteuid()
 
     try:
         validate_private_home(candidate)
@@ -584,9 +917,14 @@ def verify_relocation_candidate(
         # validate_private_home already verified every ancestor above candidate.
         parent = candidate.parent
         if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            log.debug(
+                "Rejected relocation candidate %s: parent directory is not writable",
+                candidate,
+            )
             return None
         return report
-    except (PrivateStorageError, OSError):
+    except (PrivateStorageError, OSError) as exc:
+        log.debug("Rejected relocation candidate %s: %s", candidate, exc)
         return None
 
     # Candidate exists: confirm O_NOFOLLOW directory, exact 0700 mode, matching UID, writable.
@@ -595,22 +933,32 @@ def verify_relocation_candidate(
             candidate,
             os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
         )
-    except OSError:
+    except OSError as exc:
+        log.debug("Rejected relocation candidate %s: cannot open (%s)", candidate, exc)
         return None
     try:
         info = os.fstat(fd)
         if not stat.S_ISDIR(info.st_mode):
+            log.debug("Rejected relocation candidate %s: not a directory", candidate)
             return None
         if info.st_uid != expected_uid:
+            log.debug("Rejected relocation candidate %s: foreign owner", candidate)
             return None
         if stat.S_IMODE(info.st_mode) != PRIVATE_DIRECTORY_MODE:
+            log.debug(
+                "Rejected relocation candidate %s: mode %04o is not 0700",
+                candidate,
+                stat.S_IMODE(info.st_mode),
+            )
             return None
     finally:
         os.close(fd)
     try:
         if not private_directory_is_writable(candidate, ""):
+            log.debug("Rejected relocation candidate %s: not writable", candidate)
             return None
-    except (PrivateStorageError, OSError):
+    except (PrivateStorageError, OSError) as exc:
+        log.debug("Rejected relocation candidate %s: %s", candidate, exc)
         return None
     return report
 
@@ -618,6 +966,8 @@ def verify_relocation_candidate(
 def _log_relocation_once(
     original: CacheFilesystemReport,
     relocated: CacheFilesystemReport,
+    *,
+    origin_label: str,
 ) -> None:
     key = (original.path, relocated.path)
     with _RELOCATION_WARN_LOCK:
@@ -625,9 +975,11 @@ def _log_relocation_once(
             return
         _LOGGED_RELOCATIONS.add(key)
     fs_label = original.fs_type or original.classification
+    heading = origin_label[:1].upper() + origin_label[1:]
     log.warning(
-        "Default cache directory %s is on %s (%s), which is not safe for SQLite WAL; "
+        "%s directory %s is on %s (%s), which is not safe for SQLite WAL; "
         "relocating cache to local %s directory %s. %s",
+        heading,
         original.path,
         fs_label,
         original.mount_point or "non-local mount",
@@ -643,15 +995,14 @@ def resolve_application_cache(
     environ: Mapping[str, str] | None = None,
     emit_warning: bool = True,
 ) -> ResolvedCacheFilesystem:
-    """Inspect *configured_path* and auto-relocate non-local default caches when safe."""
+    """Inspect *configured_path* and auto-relocate non-explicit non-WAL-safe caches when safe."""
     variables = os.environ if environ is None else environ
     explicit = METABROWSER_CACHE_DIR_ENV in variables
     configured = inspect_cache_filesystem(configured_path)
-    if configured.sqlite_wal_safe or explicit:
-        return ResolvedCacheFilesystem(configured=configured, active=configured, explicit=explicit)
-    if configured.classification not in ("network_or_remote", "unverified_fuse"):
+    if configured.sqlite_wal_safe or explicit or configured.fs_type is None:
         return ResolvedCacheFilesystem(configured=configured, active=configured, explicit=explicit)
 
+    origin_label = "XDG_CACHE_HOME cache" if "XDG_CACHE_HOME" in variables else "default cache"
     for candidate in _relocation_candidates(variables):
         cand_report = verify_relocation_candidate(candidate, environ=variables)
         if cand_report is None:
@@ -665,14 +1016,14 @@ def resolve_application_cache(
             sqlite_wal_safe=True,
             classification=cand_report.classification,
             reason=(
-                f"default cache on {orig_fs} auto-relocated to local "
+                f"{origin_label} on {orig_fs} auto-relocated to local "
                 f"{cand_report.fs_type or 'disk'} storage"
             ),
             remedy=RELOCATED_CACHE_REMEDY,
             relocated_from=configured_path,
         )
         if emit_warning:
-            _log_relocation_once(configured, active)
+            _log_relocation_once(configured, active, origin_label=origin_label)
         return ResolvedCacheFilesystem(configured=configured, active=active, explicit=False)
 
     return ResolvedCacheFilesystem(configured=configured, active=configured, explicit=False)
@@ -706,7 +1057,7 @@ def require_sqlite_wal_safe(home: Path) -> CacheFilesystemReport:
     report = inspect_cache_filesystem(home)
     if report.sqlite_wal_safe:
         return report
-    remedy = report.remedy or CACHE_FILESYSTEM_REMEDY
+    remedy = (report.remedy or CACHE_FILESYSTEM_REMEDY).rstrip(".")
     raise PrivateStorageError(
         PrivateStorageViolation.UNVERIFIABLE,
         PrivateStorageLocation.HOME,

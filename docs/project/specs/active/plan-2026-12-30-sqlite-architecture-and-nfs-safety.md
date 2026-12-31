@@ -34,7 +34,7 @@ with `mb-jv7n`).
   default `~/.cache/metabrowser`) as SQLite-WAL-safe vs.
   unsupported (NFS, SMB, 9p, unverified FUSE) using fast, read-only OS mount detection,
   and expose that verdict as a first-class **`metab doctor`** check (plus
-  `metab cache status`) with concrete reconfiguration advice (`METABROWSER_CACHE_DIR`,
+  `metab cache list`) with concrete reconfiguration advice (`METABROWSER_CACHE_DIR`,
   `XDG_CACHE_HOME`, or running in an environment with local cache storage) whenever the
   cache directory is not on a SQLite-safe drive.
 - Prevent SQLite WAL from ever opening live on NFS, SMB, 9p, or unverified FUSE mounts
@@ -191,9 +191,8 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   mount-locality classifier returning a structured `CacheFilesystemReport` (`path`,
   `mount_point`, `fs_type`, `sqlite_wal_safe`, `classification`, `reason`, `remedy`):
   - **macOS:** `statfs(2)` checking `f_flags & MNT_LOCAL` and classifying `f_fstypename`
-    against known local filesystems (`apfs`, `hfs`, `ufs`, `tmpfs`, `devfs`) while
-    rejecting network and FUSE types (`nfs`, `smbfs`, `afpfs`, `webdav`, `osxfuse`,
-    `macfuse`).
+    against known local filesystems (`apfs`, `hfs`, `ufs`, `tmpfs`) while rejecting
+    network and FUSE types (`nfs`, `smbfs`, `afpfs`, `webdav`, `osxfuse`, `macfuse`).
   - **Linux:** `/proc/self/mountinfo` after resolving symlinks (`os.path.realpath`),
     unescaping octal mountinfo sequences (`\040`, `\011`, `\012`, `\134`) in mount
     points, and matching mount prefixes on **path-component boundaries** (so `/mnt/nfs`
@@ -225,9 +224,9 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   - Whenever the configured cache directory is not on a SQLite-safe local drive, prints
     explicit reconfiguration instructions: setting `METABROWSER_CACHE_DIR` (or
     `XDG_CACHE_HOME`) to a local filesystem path such as
-    `$XDG_RUNTIME_DIR/metabrowser-cache` or `/tmp/metabrowser-cache-$USER`, or running
-    in an environment with local cache storage, alongside a one-line explanation of why
-    SQLite WAL requires local `-shm` shared memory and POSIX locking.
+    `$XDG_RUNTIME_DIR/metabrowser-cache` or `/tmp/metabrowser-cache-$(id -u)`, or
+    running in an environment with local cache storage, alongside a one-line explanation
+    of why SQLite WAL requires local `-shm` shared memory and POSIX locking.
 - **`src/metabrowser/home.py`, `src/metabrowser/cache/local_sqlite.py`,
   `src/metabrowser/cache/probe.py`, `src/metabrowser/plugin_api.py`:** Wire mount
   locality into `application_cache()`, `plugin_cache_directory()`, and
@@ -272,7 +271,7 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   WAL safety verdict, and reconfiguration guidance (`METABROWSER_CACHE_DIR`,
   `XDG_CACHE_HOME`, or local-disk environment advice) whenever the cache directory sits
   on an unsupported filesystem.
-  `metab cache status` surfaces the same locality summary.
+  `metab cache list` surfaces the same locality summary.
 
 ## Implementation Plan
 

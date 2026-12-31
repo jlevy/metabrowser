@@ -880,6 +880,63 @@ def _enter_verified_directory(
     )
 
 
+@contextlib.contextmanager
+def verified_private_parent(parent: Path) -> Generator[int]:
+    """Verify *parent* as an owner-only directory and yield its pinned descriptor.
+
+    Enforces the full T11 ancestor, ownership, mode, symlink, and ACL checks without
+    mutating *parent*. Intended for :class:`~metabrowser.dir_lock.DirLock` so every lock
+    operation runs through a verified ``dir_fd`` rather than raw paths.
+    """
+
+    _require_home_argument(parent)
+    with contextlib.ExitStack() as stack:
+        fd, _path = _enter_verified_directory(stack, parent, "", "refuse")
+        yield fd
+
+
+@_without_file_names
+def open_verified_child_directory(parent_fd: int, name: str, path: Path) -> int:
+    """Open and verify existing owner-only child directory *name* inside *parent_fd*.
+
+    Refuses symlinks, non-directories, foreign owners, permissive modes, and foreign
+    ACLs immediately with :class:`PrivateStorageError` without modifying the entry.
+    """
+
+    return _open_directory_entry(parent_fd, name, path, create=False, shared="refuse")
+
+
+@_without_file_names
+def finish_created_child_directory(parent_fd: int, name: str, path: Path) -> int:
+    """Open, verify, clear inherited ACLs, and set exact ``0700`` on newly created *name*."""
+
+    location = PrivateStorageLocation.ENTRY
+    status = _stat_no_follow(parent_fd, name, location, path)
+    try:
+        _require_directory(status, location, path)
+        fd = _open_no_follow(
+            parent_fd,
+            name,
+            os.O_RDONLY | os.O_DIRECTORY,
+            location,
+            path,
+            restore_mode=PRIVATE_DIRECTORY_MODE,
+            denied=_OWNER_DENIED,
+        )
+        try:
+            opened = _require_same_object(fd, status, location, path)
+            _require_directory(opened, location, path)
+            _clear_acl(fd, location, path)
+            _set_exact_mode(fd, PRIVATE_DIRECTORY_MODE, location, path)
+        except BaseException:
+            os.close(fd)
+            raise
+    except BaseException:
+        _remove_created_directory(parent_fd, name, status)
+        raise
+    return fd
+
+
 def _require_file_flags(flags: int) -> None:
     if flags & os.O_DIRECTORY:
         raise ValueError("open_private_file opens files; use ensure_private_directory")
@@ -941,10 +998,11 @@ def _storage_directory(
 def application_cache(environ: Mapping[str, str] | None = None) -> Path:
     """Resolve METABROWSER_CACHE_DIR, XDG_CACHE_HOME/metabrowser, or ~/.cache/metabrowser.
 
-    When ``METABROWSER_CACHE_DIR`` is unset and the default cache directory sits on a
-    non-local or unverified FUSE mount, automatically relocates to a verified owner-only
-    local directory under ``$XDG_RUNTIME_DIR/metabrowser-cache`` or
-    ``/tmp/metabrowser-cache-<uid>`` and logs one diagnostic warning per process.
+    When ``METABROWSER_CACHE_DIR`` is unset and the configured cache directory sits on a
+    detected non-local or non-WAL-safe mount, automatically relocates to a verified
+    owner-only local directory under ``$XDG_RUNTIME_DIR/metabrowser-cache``,
+    ``$TMPDIR/metabrowser-cache``, or ``/tmp/metabrowser-cache-<euid>`` and logs one
+    diagnostic warning per process.
     """
     raw = _storage_directory("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME", ".cache", environ)
     variables = os.environ if environ is None else environ
@@ -1259,10 +1317,21 @@ def _hold_new_temporary(
     return fd
 
 
+# Unlocked temporary files (published under an owning DirLock) are swept only once older
+# than this grace window, safely above DIR_LOCK_STALE_S so no transient overlap or NFS
+# clock skew can unlink an active writer's temporary file.
+_UNLOCKED_TEMPORARY_GRACE_S: Final = 60.0
+
+
 def _remove_stale_temporaries_unlocked(
-    parent_fd: int, directory_fd: int, name: str, own: str
+    parent_fd: int,
+    directory_fd: int,
+    name: str,
+    own: str,
+    *,
+    grace_s: float = _UNLOCKED_TEMPORARY_GRACE_S,
 ) -> None:
-    """Remove leftover temporaries of *name* when an owning ``DirLock`` serializes writers."""
+    """Remove leftover temporaries of *name* older than *grace_s* under an owning ``DirLock``."""
 
     pattern = re.compile(rf"\.{re.escape(name)}{_TEMPORARY_SUFFIX_RE}")
     others = [
@@ -1270,6 +1339,8 @@ def _remove_stale_temporaries_unlocked(
         for entry in os.listdir(directory_fd)
         if entry != own and pattern.fullmatch(entry) is not None
     ]
+    cutoff = time.time() - grace_s
+    uid = os.geteuid()
     removed = 0
     for entry in others:
         try:
@@ -1278,10 +1349,14 @@ def _remove_stale_temporaries_unlocked(
             continue
         if not stat.S_ISREG(status.st_mode):
             continue
+        if status.st_uid != uid or status.st_nlink != 1:
+            continue
+        if status.st_mtime > cutoff:
+            continue
         try:
             os.unlink(entry, dir_fd=parent_fd)
             removed += 1
-        except FileNotFoundError:
+        except OSError:
             pass
     for _ in range(removed):
         log.info("Removed a temporary file left by an interrupted write")

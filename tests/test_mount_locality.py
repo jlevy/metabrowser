@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import sqlite3
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from metabrowser import plugin_api
+from metabrowser.cache import layout as layout_module
 from metabrowser.cache import local_sqlite, mount_locality, probe
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 from metabrowser.cache.mount_locality import (
@@ -19,6 +23,7 @@ from metabrowser.cache.mount_locality import (
     DARWIN_LOCAL_SQLITE_SAFE_TYPES,
     DARWIN_MNT_LOCAL,
     LINUX_LOCAL_SQLITE_SAFE_TYPES,
+    RELOCATED_CACHE_REMEDY,
     CacheFilesystemReport,
     classify_darwin_statfs,
     classify_linux_fs_type,
@@ -31,13 +36,15 @@ from metabrowser.cache.mount_locality import (
     unescape_mountinfo_field,
 )
 from metabrowser.cli.cache_maintenance import cache_inventory
-from metabrowser.cli.doctor import cache_filesystem_check
+from metabrowser.cli.doctor import cache_check, cache_filesystem_check
+from metabrowser.dir_lock import DirLock
 from metabrowser.home import (
     METABROWSER_CACHE_DIR_ENV,
     PrivateStorageError,
     PrivateStorageViolation,
     application_cache,
 )
+from metabrowser.storage_lease import cache_use_retained
 
 # ── Linux /proc/self/mountinfo parsing and matching ─────────────────────────────
 
@@ -130,6 +137,8 @@ def test_linux_local_filesystems_are_sqlite_wal_safe(fs_type: str) -> None:
         ("fuse.s3fs", "network_or_remote"),
         ("fuse", "unverified_fuse"),
         ("fuseblk", "unverified_fuse"),
+        ("fuseblk.ntfs", "unverified_fuse"),
+        ("fuseblk.exfat", "unverified_fuse"),
         ("fuse.encfs", "unverified_fuse"),
         ("vfat", "unknown"),
         ("exfat", "unknown"),
@@ -182,7 +191,8 @@ def test_darwin_local_filesystems_with_mnt_local_are_safe(fs_type: str) -> None:
         ("fusefs", DARWIN_MNT_LOCAL, "unverified_fuse"),
         ("fuse-t", DARWIN_MNT_LOCAL, "unverified_fuse"),
         ("fuse.sshfs", DARWIN_MNT_LOCAL, "unverified_fuse"),
-        # Local non-allowlisted filesystem fails closed.
+        # Local non-allowlisted filesystem fails closed (including devfs).
+        ("devfs", DARWIN_MNT_LOCAL, "unknown"),
         ("exfat", DARWIN_MNT_LOCAL, "unknown"),
         ("msdos", DARWIN_MNT_LOCAL, "unknown"),
     ],
@@ -322,7 +332,7 @@ def test_relocation_rejects_symlinked_or_permissive_candidates_and_falls_back(
 
     resolved = resolve_cache_location(env, emit_warning=False)
     assert resolved.relocated is True
-    assert resolved.active.path == Path("/tmp") / f"metabrowser-cache-{os.getuid()}"
+    assert resolved.active.path == Path("/tmp") / f"metabrowser-cache-{os.geteuid()}"
     assert resolved.active.relocated_from == nfs_home / ".cache" / "metabrowser"
 
     # 2. Permissive 0755 directory at candidate must also be rejected without repairing it.
@@ -398,10 +408,11 @@ def test_explicit_non_local_cache_dir_is_not_relocated_and_refuses_all_wal_entry
     assert not (nfs_cache / "existing.sqlite3-wal").exists()
     assert not (nfs_cache / "existing.sqlite3-shm").exists()
 
-    # 4. require_sqlite_wal_safe raises path-free PrivateStorageError.
+    # 4. require_sqlite_wal_safe raises path-free PrivateStorageError without double trailing period.
     with pytest.raises(PrivateStorageError) as direct_err:
         require_sqlite_wal_safe(nfs_cache)
     assert str(tmp_path) not in str(direct_err.value)
+    assert not str(direct_err.value).endswith("..")
 
 
 # ── Doctor Cache filesystem check & cache list summary ──────────────────────────
@@ -515,3 +526,370 @@ def test_softschema_collection_runs_in_ram_when_explicit_cache_is_non_local(
         assert not (nfs_cache / "plugins").exists()
     finally:
         index.stop()
+
+
+# ── Regression tests for mount-tree fidelity, fail-closed paths, WAL read/export, and Doctor ──
+
+
+def test_mountinfo_splits_strictly_on_newline_and_preserves_cr_and_unicode_separators() -> None:
+    mountinfo = (
+        "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
+        "31 20 0:55 / /mnt/weird\rdir rw - nfs4 filer:/export rw\n"
+        "32 20 0:56 / /mnt/uni\u2028dir rw - nfs4 filer:/uni rw\n"
+    )
+    assert match_linux_mount("/mnt/weird\rdir/cache", mountinfo) == ("/mnt/weird\rdir", "nfs4")
+    assert match_linux_mount("/mnt/uni\u2028dir/cache", mountinfo) == ("/mnt/uni\u2028dir", "nfs4")
+
+
+def test_mountinfo_tree_walk_shadows_hidden_submounts_under_ancestor_overmount() -> None:
+    # Mount 30 (tmpfs at /srv/data/local) hangs off 20; mount 31 (nfs4 at /srv/data)
+    # over-mounts /srv/data on 20, hiding mount 30 from the Linux VFS.
+    parent_overmount = "\n".join(
+        [
+            "20 1 8:1 / / rw - ext4 /dev/sda1 rw",
+            "30 20 0:60 / /srv/data/local rw - tmpfs tmpfs rw",
+            "31 20 0:55 / /srv/data rw - nfs4 filer:/export rw",
+        ]
+    )
+    assert match_linux_mount("/srv/data/local/metabrowser", parent_overmount) == (
+        "/srv/data",
+        "nfs4",
+    )
+    # Cross-check with st_dev (0:55) also selects /srv/data nfs4.
+    assert match_linux_mount(
+        "/srv/data/local/metabrowser", parent_overmount, probe_dev=(0, 55)
+    ) == ("/srv/data", "nfs4")
+
+    # Root over-mount 25 (nfs4 at /) hides mount 21 (tmpfs at /var/cache) attached to old root 20.
+    root_overmount = "\n".join(
+        [
+            "20 1 8:1 / / rw - ext4 /dev/sda1 rw",
+            "21 20 0:60 / /var/cache rw - tmpfs tmpfs rw",
+            "25 20 0:55 / / rw - nfs4 filer:/root rw",
+        ]
+    )
+    assert match_linux_mount("/var/cache/metabrowser", root_overmount) == ("/", "nfs4")
+
+
+def test_inspect_fails_closed_on_symlink_loop_eacces_enotdir_and_estale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Symlink loop -> unknown / sqlite_wal_safe=False.
+    loop_a = tmp_path / "loop_a"
+    loop_b = tmp_path / "loop_b"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    loop_report = inspect_cache_filesystem(loop_a / "cache")
+    assert loop_report.sqlite_wal_safe is False
+    assert loop_report.classification == "unknown"
+
+    # 2. Non-directory component along path -> fail closed.
+    regular = tmp_path / "not-a-dir"
+    regular.write_text("x", encoding="utf-8")
+    enotdir_report = inspect_cache_filesystem(regular / "cache")
+    assert enotdir_report.sqlite_wal_safe is False
+    assert enotdir_report.classification == "unknown"
+
+    # 3. Unsearchable ancestor (EACCES) -> fail closed (never climb to /).
+    if os.geteuid() != 0:
+        locked = tmp_path / "locked"
+        locked.mkdir(mode=0o700)
+        locked.chmod(0o000)
+        try:
+            eacces_report = inspect_cache_filesystem(locked / "sub" / "cache")
+            assert eacces_report.sqlite_wal_safe is False
+            assert eacces_report.classification == "unknown"
+        finally:
+            locked.chmod(0o700)
+
+    # 4. Simulated ESTALE / EIO on mount directory -> fail closed.
+    stale_dir = tmp_path / "stale-mount"
+    stale_dir.mkdir()
+    resolved_stale_dir = stale_dir.resolve()
+    real_lstat = os.lstat
+
+    def estale_lstat(path: os.PathLike[str] | str, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(path) in (stale_dir, resolved_stale_dir):
+            raise OSError(errno.ESTALE, os.strerror(errno.ESTALE))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", estale_lstat)
+    estale_report = inspect_cache_filesystem(stale_dir / "cache")
+    assert estale_report.sqlite_wal_safe is False
+    assert estale_report.classification == "unknown"
+
+
+def test_relocation_rejects_shared_xdg_runtime_prefers_private_tmpdir_and_handles_looping_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    clear_relocation_warnings()
+    assert "$(id -u)" in CACHE_FILESYSTEM_REMEDY and "$USER" not in CACHE_FILESYSTEM_REMEDY
+    assert "$(id -u)" in RELOCATED_CACHE_REMEDY and "$USER" not in RELOCATED_CACHE_REMEDY
+    assert "devfs" not in DARWIN_LOCAL_SQLITE_SAFE_TYPES
+
+    nfs_home = tmp_path / "nfs-home"
+    nfs_home.mkdir()
+    private_tmp = tmp_path / "private-tmpdir"
+    private_tmp.mkdir(mode=0o700)
+    private_tmp.chmod(0o700)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(mode=0o700)
+
+    monkeypatch.setattr(mount_locality, "inspect_cache_filesystem", _fake_inspector((nfs_home,)))
+    monkeypatch.setenv("HOME", str(nfs_home))
+
+    # 1. Shared sticky XDG_RUNTIME_DIR=/tmp MUST be rejected; verified 0700 TMPDIR is chosen.
+    env = {
+        "HOME": str(nfs_home),
+        "XDG_RUNTIME_DIR": "/tmp",
+        "TMPDIR": str(private_tmp),
+        "METABROWSER_CONFIG_DIR": str(tmp_path / "cfg"),
+        "METABROWSER_STATE_DIR": str(state_dir),
+    }
+    resolved = resolve_cache_location(env, emit_warning=False)
+    assert resolved.relocated is True
+    assert resolved.active.path == private_tmp / "metabrowser-cache"
+
+    # 2. Candidate overlapping state_directory is rejected and logged at DEBUG.
+    overlap_candidate = state_dir / "sub"
+    with caplog.at_level(logging.DEBUG, logger="metabrowser.cache.mount_locality"):
+        assert mount_locality.verify_relocation_candidate(overlap_candidate, environ=env) is None
+    assert any("state" in rec.message for rec in caplog.records)
+
+    # 3. Symlink loop in XDG_RUNTIME_DIR does not crash resolve_cache_location or Doctor.
+    loop_a = tmp_path / "rt_loop_a"
+    loop_b = tmp_path / "rt_loop_b"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    monkeypatch.delenv(METABROWSER_CACHE_DIR_ENV, raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(loop_a))
+    monkeypatch.setenv("TMPDIR", str(private_tmp))
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state_dir))
+    check = cache_filesystem_check()
+    assert check.state == "warning"
+    assert dict(check.details)["active directory"] == str(
+        (private_tmp / "metabrowser-cache").resolve()
+    )
+
+    # 4. Detected non-allowlisted filesystem ("exfat" -> classification="unknown", fs_type="exfat")
+    #    still auto-relocates when METABROWSER_CACHE_DIR is unset.
+    exfat_home = tmp_path / "exfat-home"
+    exfat_home.mkdir()
+    monkeypatch.setattr(
+        mount_locality,
+        "inspect_cache_filesystem",
+        _fake_inspector((exfat_home,), fs_type="exfat", classification="unknown"),
+    )
+    monkeypatch.setenv("HOME", str(exfat_home))
+    reloc_exfat = resolve_cache_location(
+        {
+            "HOME": str(exfat_home),
+            "TMPDIR": str(private_tmp),
+            "METABROWSER_CONFIG_DIR": str(tmp_path / "cfg"),
+        },
+        emit_warning=False,
+    )
+    assert reloc_exfat.relocated is True
+    assert reloc_exfat.active.path == private_tmp / "metabrowser-cache"
+
+
+def test_doctor_unknown_fs_is_problem_sanitizes_fs_type_and_labels_relocated_xdg_cache_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_relocation_warnings()
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(mode=0o700)
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(cfg))
+    nfs_xdg = tmp_path / "nfs-xdg"
+    nfs_xdg.mkdir()
+    fake_nfs = _fake_inspector((nfs_xdg,))
+
+    # 1. Unavailable mount metadata (classification="unknown", fs_type=None) -> state == "problem".
+    unknown_cache = tmp_path / "unknown-cache"
+    monkeypatch.setenv(METABROWSER_CACHE_DIR_ENV, str(unknown_cache))
+    monkeypatch.setattr(
+        mount_locality,
+        "inspect_cache_filesystem",
+        lambda p: CacheFilesystemReport(
+            path=p,
+            resolved_path=p,
+            mount_point=None,
+            fs_type=None,
+            sqlite_wal_safe=False,
+            classification="unknown",
+            reason="mount metadata unavailable",
+            remedy=CACHE_FILESYSTEM_REMEDY,
+        ),
+    )
+    unknown_check = cache_filesystem_check()
+    assert unknown_check.state == "problem"
+
+    # 2. ANSI escapes in fs_type are sanitized in summary and details.
+    monkeypatch.setattr(
+        mount_locality,
+        "inspect_cache_filesystem",
+        lambda p: CacheFilesystemReport(
+            path=p,
+            resolved_path=p,
+            mount_point="/mnt/hostile",
+            fs_type="fuse.\x1b[31mPWN\x1b[0m",
+            sqlite_wal_safe=False,
+            classification="unverified_fuse",
+            reason="filesystem type 'fuse.\x1b[31mPWN\x1b[0m' is an unverified FUSE mount",
+            remedy=CACHE_FILESYSTEM_REMEDY,
+        ),
+    )
+    ansi_check = cache_filesystem_check()
+    assert ansi_check.state == "problem"
+    assert "\x1b" not in ansi_check.summary
+    assert all("\x1b" not in value for _, value in ansi_check.details)
+
+    # 3. Auto-relocated XDG_CACHE_HOME reports accurate source and avoids false app-override warning.
+    runtime = tmp_path / "rt"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setattr(mount_locality, "inspect_cache_filesystem", fake_nfs)
+    monkeypatch.delenv(METABROWSER_CACHE_DIR_ENV, raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(nfs_xdg))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+
+    c_check = cache_check(app_path="/Applications/Metabrowser.app")
+    assert c_check.state == "ok", c_check.summary
+    assert dict(c_check.details)["source"] == "auto-relocated (XDG_CACHE_HOME)"
+    assert "app's servers" not in dict(c_check.details)
+    fs_check = cache_filesystem_check()
+    assert fs_check.state == "warning"
+    assert fs_check.summary.startswith("XDG_CACHE_HOME cache on nfs4 auto-relocated")
+
+
+def test_open_cache_refuses_nfs_before_flock_or_lease_leak_and_config_lock_timeout_is_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    nfs_cache = tmp_path / "nfs-cache"
+    nfs_cache.mkdir(mode=0o700)
+    (nfs_cache / "locks").mkdir(mode=0o700)
+    (nfs_cache / "locks" / "use.lock").write_bytes(b"")
+    (nfs_cache / "locks" / "use.lock").chmod(0o600)
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(mode=0o700)
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(mount_locality, "inspect_cache_filesystem", _fake_inspector((nfs_cache,)))
+
+    def fail_flock(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("flock must not be called before require_sqlite_wal_safe")
+
+    monkeypatch.setattr(fcntl, "flock", fail_flock)
+
+    with pytest.raises(PrivateStorageError) as exc_info:
+        layout_module.open_cache(nfs_cache)
+    assert exc_info.value.violation is PrivateStorageViolation.UNVERIFIABLE
+    assert not cache_use_retained(nfs_cache)
+
+    with pytest.raises(PrivateStorageError):
+        layout_module.migrate_layout(nfs_cache)
+    assert not cache_use_retained(nfs_cache)
+
+    # C8: DirLock timeout during ensure_configuration preserves actionable lock message.
+    with DirLock(cfg, ".config.lock", heartbeat_s=0):
+        # Patch default DirLock timeout inside ensure_configuration cleanly.
+        orig_init = DirLock.__init__
+
+        def short_init(
+            self: DirLock, parent: Path, name: str = ".maintenance.lock", **kw: Any
+        ) -> None:
+            kw.setdefault("timeout_s", 0.05)
+            orig_init(self, parent, name, **kw)
+
+        monkeypatch.setattr(DirLock, "__init__", short_init)
+        with pytest.raises(layout_module.ConfigurationIOError) as cfg_err:
+            layout_module.ensure_configuration(version="0.0.0-test")
+        assert "configuration lock" in str(cfg_err.value)
+
+
+def test_export_snapshot_and_in_place_read_never_open_live_dirty_wal_on_non_local_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nfs_home = tmp_path / "nfs-wal"
+    nfs_home.mkdir(mode=0o700)
+    db_path = nfs_home / "catalog.sqlite3"
+
+    # Spawn a subprocess writer that holds an active WAL transaction / SHM_DMS_BYTE lock.
+    writer = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import sqlite3, sys
+                conn = sqlite3.connect(sys.argv[1], isolation_level=None)
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA wal_autocheckpoint=0")
+                conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)")
+                conn.execute("INSERT INTO items VALUES (1, 'from-live-wal')")
+                print("ready", flush=True)
+                sys.stdin.readline()
+                conn.close()
+                """
+            ),
+            str(db_path),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert writer.stdout is not None and writer.stdout.readline().strip() == "ready"
+        db_path.chmod(0o600)
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{db_path}{suffix}")
+            if sidecar.exists():
+                sidecar.chmod(0o600)
+
+        monkeypatch.setattr(
+            mount_locality, "inspect_cache_filesystem", _fake_inspector((nfs_home,))
+        )
+        monkeypatch.setattr(local_sqlite, "inspect_cache_filesystem", _fake_inspector((nfs_home,)))
+
+        real_connect = sqlite3.connect
+        remote_uri_prefix = db_path.as_uri()
+        opened_targets: list[str] = []
+
+        def guarded_connect(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+            target = str(database)
+            opened_targets.append(target)
+            if target.startswith(remote_uri_prefix):
+                raise AssertionError(
+                    f"must not open live dirty WAL directly on non-local mount: {target}"
+                )
+            return real_connect(database, *args, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", guarded_connect)
+
+        # 1. Cold read with in_place=True must fall through to local private copy (Case 4).
+        rows = LOCAL_SQLITE_POOL.read(
+            nfs_home,
+            "catalog.sqlite3",
+            lambda conn: conn.execute("SELECT id, label FROM items").fetchall(),
+            in_place=True,
+        )
+        assert rows == [(1, "from-live-wal")]
+
+        # 2. export_snapshot() must also use local private copy instead of remote ?mode=ro.
+        dest = tmp_path / "exported.sqlite3"
+        LOCAL_SQLITE_POOL.export_snapshot(nfs_home, "catalog.sqlite3", dest)
+        assert dest.is_file()
+        with real_connect(dest) as exported:
+            assert exported.execute("SELECT id, label FROM items").fetchall() == [
+                (1, "from-live-wal")
+            ]
+        assert opened_targets, "expected guarded_connect to observe local private copy opens"
+    finally:
+        if writer.stdin is not None:
+            writer.stdin.write("done\n")
+            writer.stdin.flush()
+        writer.wait(timeout=5)

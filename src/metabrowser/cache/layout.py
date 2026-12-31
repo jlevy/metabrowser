@@ -156,7 +156,10 @@ class ConfigurationIOError(LayoutError):
     """Reading or creating configuration failed at the filesystem boundary."""
 
     def __init__(self, error: OSError, path: Path, *, operation: Literal["read", "create"]) -> None:
-        reason = os.strerror(error.errno) if error.errno is not None else "filesystem error"
+        if isinstance(error, DirLockTimeoutError):
+            reason = "another Metabrowser process held the configuration lock"
+        else:
+            reason = os.strerror(error.errno) if error.errno is not None else "filesystem error"
         super().__init__(reason, path)
         self.operation: Literal["read", "create"] = operation
 
@@ -534,6 +537,8 @@ def migrate_layout(
 
     version = metabrowser.__version__ if version is None else version
     current = history[-1]
+    validate_storage_separation(home)
+    require_sqlite_wal_safe(home)
     previous_layout = preflight_layout(home, history=history)
     _retain_for_open(home, previous_layout)
     config = ensure_configuration(version=version)
@@ -579,8 +584,9 @@ def open_cache(home: Path | None = None, *, version: str | None = None) -> Cache
     """
 
     home = application_cache() if home is None else home
-    layout = preflight_layout(home)
+    validate_storage_separation(home)
     require_sqlite_wal_safe(home)
+    layout = preflight_layout(home)
     _retain_for_open(home, layout)
     ensure_home(home)
     probe = probe_application_cache(home)

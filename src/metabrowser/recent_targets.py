@@ -179,6 +179,7 @@ MAX_STORE_BYTES: Final = 512 * 1024
 # recorded once at the same moment held the lock a median 11 ms (p95 152 ms, slowest
 # 503 ms), and the longest any of them waited, over 10 such bursts, was 1.3 s.
 LOCK_WAIT_S: Final = 2.0
+LOCK_ORPHAN_GRACE_S: Final = 0.5
 
 type TargetMode = Literal["folder", "mirror"]
 MODES: Final[tuple[TargetMode, ...]] = ("folder", "mirror")
@@ -574,7 +575,12 @@ def _writing(home: Path) -> Generator[None]:
     """
 
     try:
-        with DirLock(home, LOCK_DIR, timeout_s=LOCK_WAIT_S):
+        with DirLock(
+            home,
+            LOCK_DIR,
+            timeout_s=LOCK_WAIT_S,
+            orphan_grace_s=LOCK_ORPHAN_GRACE_S,
+        ):
             yield
     except DirLockTimeoutError as error:
         raise RecentTargetsError(

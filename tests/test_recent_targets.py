@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 from typing import Any, TextIO, cast
 
@@ -1043,11 +1044,31 @@ def test_recent_targets_writes_succeed_when_flock_is_unavailable(
     stale_tmp = home / f".{STORE_FILE}.0123456789abcdef.tmp"
     stale_tmp.write_bytes(b"stale")
     stale_tmp.chmod(0o600)
+    old_ts = time.time() - 120.0
+    os.utime(stale_tmp, (old_ts, old_ts))
+    fresh_tmp = home / f".{STORE_FILE}.fedcba9876543210.tmp"
+    fresh_tmp.write_bytes(b"active")
+    fresh_tmp.chmod(0o600)
 
     record("folder", "/work/nfs-project", directory=home)
     assert _roots(home) == ["/work/nfs-project"]
     assert not stale_tmp.exists()
-    assert sorted(entry.name for entry in home.iterdir()) == [STORE_FILE]
+    assert fresh_tmp.exists()
+    assert sorted(entry.name for entry in home.iterdir()) == [fresh_tmp.name, STORE_FILE]
+
+
+def test_recent_targets_reclaims_clock_leading_orphan_lock_before_timeout(home: Path) -> None:
+    """An orphan ``.recent-targets.lock`` whose mtime leads client clock still reclaims."""
+    home.mkdir(parents=True, mode=0o700, exist_ok=True)
+    home.chmod(0o700)
+    orphan = home / LOCK_DIR
+    orphan.mkdir(mode=0o700)
+    future_ts = time.time() + 60.0
+    os.utime(orphan, (future_ts, future_ts))
+
+    record("folder", "/work/recovered", directory=home)
+    assert _roots(home) == ["/work/recovered"]
+    assert not orphan.exists()
 
 
 def test_a_root_a_server_cannot_record_does_not_stop_it(

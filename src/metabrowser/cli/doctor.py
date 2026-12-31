@@ -916,7 +916,8 @@ def cache_check(*, app_path: str | None = None) -> Check:
     heading = "Cache"
     source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
     try:
-        directory = resolve_cache_location(emit_warning=False).active.path
+        resolved = resolve_cache_location(emit_warning=False)
+        directory = resolved.active.path
         validate_storage_separation(directory)
     except StorageDirectoryError as exc:
         return Check(
@@ -927,7 +928,11 @@ def cache_check(*, app_path: str | None = None) -> Check:
             (("source", source),),
             _directory_remedy("METABROWSER_CACHE_DIR", source),
         )
-    details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
+    reported_source = f"auto-relocated ({source})" if resolved.relocated else source
+    details: list[tuple[str, str]] = [
+        ("directory", _shown(directory)),
+        ("source", reported_source),
+    ]
     free = volume_free_bytes(directory)
     if free is not None:
         details.append(("free space", size_text(free)))
@@ -945,7 +950,9 @@ def cache_check(*, app_path: str | None = None) -> Check:
         return _cache_space(
             _overridden(
                 Check("cache", heading, "ok", summary, tuple(details)),
-                _servers_directory(directory, source, app_path, cache=True),
+                None
+                if resolved.relocated
+                else _servers_directory(directory, source, app_path, cache=True),
             ),
             free,
         )
@@ -1043,7 +1050,9 @@ def cache_check(*, app_path: str | None = None) -> Check:
     return _cache_space(
         _overridden(
             Check("cache", heading, "ok", summary, tuple(details)),
-            _servers_directory(directory, source, app_path, cache=True),
+            None
+            if resolved.relocated
+            else _servers_directory(directory, source, app_path, cache=True),
         ),
         free,
     )
@@ -1053,11 +1062,10 @@ def cache_filesystem_check() -> Check:
     """Backing mount, filesystem type, and SQLite WAL safety of the cache directory.
 
     Completely read-only: never creates or modifies cache directories. Reports ``ok`` on
-    a local SQLite-WAL-safe filesystem, ``warning`` when a non-local default cache was
-    auto-relocated to local storage (naming both original and active directories with
-    reconfiguration advice), and ``problem`` (or ``warning`` when mount metadata is
-    unavailable) when an explicit ``METABROWSER_CACHE_DIR`` or un-relocatable cache sits
-    on an unsupported filesystem.
+    a local SQLite-WAL-safe filesystem, ``warning`` when a non-local default or
+    ``XDG_CACHE_HOME`` cache was auto-relocated to local storage (naming both original
+    and active directories with reconfiguration advice), and ``problem`` whenever the
+    active cache filesystem is unsupported or cannot be verified for SQLite WAL.
     """
 
     from metabrowser.cache.mount_locality import (
@@ -1068,6 +1076,7 @@ def cache_filesystem_check() -> Check:
     from metabrowser.home import StorageDirectoryError
 
     heading = "Cache filesystem"
+    source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
     try:
         resolved = resolve_cache_location(emit_warning=False)
     except StorageDirectoryError as exc:
@@ -1081,7 +1090,7 @@ def cache_filesystem_check() -> Check:
     active = resolved.active
     configured = resolved.configured
     mount_text = _shown(active.mount_point) if active.mount_point is not None else "unknown"
-    fs_text = active.fs_type or "unknown"
+    fs_text = _shown(active.fs_type) if active.fs_type is not None else "unknown"
 
     if active.sqlite_wal_safe and active.relocated_from is None:
         return Check(
@@ -1098,15 +1107,20 @@ def cache_filesystem_check() -> Check:
         )
 
     if active.sqlite_wal_safe and active.relocated_from is not None:
-        orig_fs = configured.fs_type or configured.classification
+        orig_fs = (
+            _shown(configured.fs_type)
+            if configured.fs_type is not None
+            else configured.classification
+        )
         orig_mount = (
             _shown(configured.mount_point) if configured.mount_point is not None else "unknown"
         )
+        origin_label = "XDG_CACHE_HOME cache" if source == "XDG_CACHE_HOME" else "default cache"
         return Check(
             "cache_filesystem",
             heading,
             "warning",
-            f"default cache on {orig_fs} auto-relocated to local storage",
+            f"{origin_label} on {orig_fs} auto-relocated to local storage",
             (
                 ("original directory", _shown(active.relocated_from)),
                 ("original filesystem", f"{orig_fs} on {orig_mount}"),
@@ -1118,25 +1132,23 @@ def cache_filesystem_check() -> Check:
             Remedy(active.remedy or RELOCATED_CACHE_REMEDY),
         )
 
-    # Unsupported or unverifiable filesystem (explicit override or no safe local relocation).
-    state: CheckState = (
-        "warning" if active.classification == "unknown" and active.fs_type is None else "problem"
-    )
+    # Unsupported or unverifiable filesystem: always fail closed as problem so Doctor's
+    # exit status matches require_sqlite_wal_safe().
     if active.fs_type is not None:
-        summary = f"cache filesystem ({active.fs_type}) does not support SQLite WAL"
+        summary = f"cache filesystem ({fs_text}) does not support SQLite WAL"
     else:
         summary = "could not verify that the cache filesystem supports SQLite WAL"
     return Check(
         "cache_filesystem",
         heading,
-        state,
+        "problem",
         summary,
         (
             ("directory", _shown(active.resolved_path)),
             ("mount point", mount_text),
             ("filesystem", fs_text),
             ("sqlite wal", f"unsupported ({active.classification})"),
-            ("reason", active.reason),
+            ("reason", _shown(active.reason)),
         ),
         Remedy(active.remedy or CACHE_FILESYSTEM_REMEDY),
     )

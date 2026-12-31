@@ -80,15 +80,6 @@ from metabrowser.dir_lock import (
     DirLock,
     DirLockTimeoutError,
 )
-from metabrowser.dir_lock import (
-    _boot_id as _boot_id,  # pyright: ignore[reportPrivateUsage]
-)
-from metabrowser.dir_lock import (
-    _pid_alive as _pid_alive,  # pyright: ignore[reportPrivateUsage]
-)
-from metabrowser.dir_lock import (
-    _pid_start_time as _pid_start_time,  # pyright: ignore[reportPrivateUsage]
-)
 from metabrowser.home import (
     PRIVATE_DIRECTORY_MODE,
     PRIVATE_FILE_MODE,
@@ -1875,7 +1866,13 @@ class LocalSqlitePool:
                     # no file to look at, and the look says what is missing.
                     _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
                     _validate_header(obs.header, write=False, inspect_header=None)
-                    if obs.journal_kind == "wal" and obs.wal_has_frames and not obs.shm_in_use:
+                    if (
+                        obs.journal_kind == "wal"
+                        and obs.wal_has_frames
+                        and (
+                            not obs.shm_in_use or not inspect_cache_filesystem(home).sqlite_wal_safe
+                        )
+                    ):
                         with tempfile.TemporaryDirectory(prefix="metab-wal-snap-") as tmp:
                             scratch = Path(tmp)
                             os.chmod(scratch, PRIVATE_DIRECTORY_MODE)
@@ -2209,12 +2206,10 @@ class LocalSqlitePool:
                 return
 
             # Case 3: Live dirty WAL (-wal has frames AND -shm exists with live SHM_DMS_BYTE holder).
-            # Never mmap -shm directly on a non-local mount; fall through to Case 4 local copy.
-            if (
-                obs.shm is not None
-                and obs.shm_in_use
-                and inspect_cache_filesystem(home).sqlite_wal_safe
-            ):
+            # Never mmap -shm or read an actively written WAL in place on a non-local mount;
+            # fall through to Case 4 local copy.
+            wal_safe = inspect_cache_filesystem(home).sqlite_wal_safe
+            if obs.shm is not None and obs.shm_in_use and wal_safe:
                 case3_conn: sqlite3.Connection | None = None
                 try:
                     case3_conn = sqlite3.connect(
@@ -2270,6 +2265,7 @@ class LocalSqlitePool:
             # goes on to the copy below.
             if (
                 in_place
+                and wal_safe
                 and obs.shm is not None
                 and sqlite_access.library_version() >= UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
             ):

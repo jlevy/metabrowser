@@ -437,6 +437,7 @@ def test_dirlock_owner_schema_dead_pid_reclaim_pid_reuse_and_token_guard(
         owner = json.loads((lock.path / "owner.json").read_text(encoding="utf-8"))
         assert set(owner) == {
             "host",
+            "host_id",
             "boot_id",
             "pid",
             "pid_start",
@@ -473,13 +474,18 @@ time.sleep(60)
     assert elapsed < 1.0, f"expected instant ESRCH reclaim, took {elapsed:.2f}s"
 
     # 3. Same-host PID reuse detection via mismatched pid_start.
+    from metabrowser.dir_lock import (
+        _boot_id,  # pyright: ignore[reportPrivateUsage]
+        _pid_start_time,  # pyright: ignore[reportPrivateUsage]
+    )
+
     lock_dir = parent / local_sqlite.MAINTENANCE_LOCK_NAME
     lock_dir.mkdir(mode=0o700)
     (lock_dir / "owner.json").write_text(
         json.dumps(
             {
                 "host": os.uname().nodename if hasattr(os, "uname") else "",
-                "boot_id": local_sqlite._boot_id(),  # pyright: ignore[reportPrivateUsage]
+                "boot_id": _boot_id(),
                 "pid": os.getpid(),
                 "pid_start": "0.0",
                 "token": "stale-reuse",
@@ -489,7 +495,7 @@ time.sleep(60)
         ),
         encoding="utf-8",
     )
-    if local_sqlite._pid_start_time(os.getpid()) is not None:  # pyright: ignore[reportPrivateUsage]
+    if _pid_start_time(os.getpid()) is not None:
         with DirLock(parent, stale_s=3600.0) as reclaimed:
             assert reclaimed.token != "stale-reuse"
 

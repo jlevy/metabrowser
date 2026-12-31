@@ -444,18 +444,21 @@ Metabrowser defends against network-mounted cache and home directories at three 
 - **OS mount-locality detector (`src/metabrowser/cache/mount_locality.py`):** Fast,
   read-only filesystem classification via macOS `statfs(2)` (`DARWIN_MNT_LOCAL` and
   `DARWIN_LOCAL_SQLITE_SAFE_TYPES` / `DARWIN_NETWORK_FS_TYPES` / `DARWIN_FUSE_FS_TYPES`)
-  and Linux `/proc/self/mountinfo` (`os.path.realpath`, single-pass octal unescaping,
-  path-component boundary prefix matching, and last longest match using `>=` so
-  over-mounts shadow underlying roots, classified against
+  and Linux `/proc/self/mountinfo` (fail-closed component-by-component symlink
+  resolution, literal-newline record splitting, single-pass octal unescaping, VFS
+  `mount_id`/`parent_id` mount-tree traversal on path-component boundaries so parent
+  over-mounts shadow hidden submounts, and `st_dev` cross-checking, classified against
   `LINUX_LOCAL_SQLITE_SAFE_TYPES` and `LINUX_NETWORK_FS_TYPES`), returning a frozen
   `CacheFilesystemReport`.
 - **Auto-relocation and fail-closed enforcement:**
-  - When `METABROWSER_CACHE_DIR` is unset and default `~/.cache/metabrowser` sits on a
-    `network_or_remote` or `unverified_fuse` mount, `application_cache()`
+  - When `METABROWSER_CACHE_DIR` is unset and the configured cache directory sits on a
+    detected non-WAL-safe mount (`network_or_remote`, `unverified_fuse`, or another
+    detected non-allowlisted filesystem), `application_cache()`
     (`src/metabrowser/home.py`) automatically relocates to a verified owner-only
-    (`PRIVATE_DIRECTORY_MODE`, `O_NOFOLLOW`, matching `os.getuid()`, verified
-    `sqlite_wal_safe == True`) directory under `$XDG_RUNTIME_DIR/metabrowser-cache` or
-    `/tmp/metabrowser-cache-<uid>` and logs one warning per process.
+    (`PRIVATE_DIRECTORY_MODE`, `O_NOFOLLOW`, matching `os.geteuid()`, verified
+    `sqlite_wal_safe == True`) directory under verified `0700`
+    `$XDG_RUNTIME_DIR/metabrowser-cache`, verified `0700` `$TMPDIR/metabrowser-cache`,
+    or `/tmp/metabrowser-cache-<euid>` and logs one warning per process.
   - When an explicit `METABROWSER_CACHE_DIR` targets an unsupported mount (or no
     verified local relocation candidate exists), `require_sqlite_wal_safe` refuses live
     SQLite WAL opens centrally across `open_cache()` and `open_plugin_cache()`

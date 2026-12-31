@@ -29,7 +29,7 @@ patterns:
   FREE: '(?:[0-9]+\.[0-9] GB|[0-9]+ MB|under 1 MB)'
   TMP_DIR: '(?:/private)?/tmp'
   MOUNT_POINT: '/[^\n"]*'
-  FS_TYPE: '(?:apfs|hfs|ufs|ext[234]|xfs|btrfs|zfs|tmpfs|f2fs|bcachefs|overlay|devfs)'
+  FS_TYPE: '(?:apfs|hfs|ufs|ext[234]|xfs|btrfs|zfs|tmpfs|f2fs|bcachefs|overlay)'
   FORMAT: 'github-c[0-9]+-[0-9a-f]{12}'
 before: >-
   mkdir -m 700 config cache badconfig &&

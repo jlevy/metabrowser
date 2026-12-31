@@ -320,7 +320,7 @@ struct DoctorCheckRow: View {
 
     /// The doctor's named path fields, excluding its unavailable-value explanations.
     static func isPath(_ detail: DoctorReport.Detail) -> Bool {
-        ["executable", "directory"].contains(detail.name)
+        ["executable", "directory", "original directory", "active directory"].contains(detail.name)
             && (detail.value.hasPrefix("/") || detail.value.hasPrefix("~/"))
     }
 }
