@@ -5,8 +5,12 @@ title: "Spec: macOS first-run CLI setup, five-tab Settings redesign, and bidirec
 kind: epic
 status: in_progress
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-30-macos-first-run-and-settings-redesign.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1359
+    at: 2026-12-31T05:51:45.644Z
 delegate: antigravity-cd325596@spud10.local
 labels: []
 dependencies: []
@@ -21,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-31T03:29:44.190Z
-updated_at: 2026-12-31T03:30:43.885Z
+updated_at: 2026-12-31T05:51:45.645Z
 started_at: 2026-12-31T03:30:43.882Z
 ---
 Streamline macOS first-run CLI setup with a non-modal startup onboarding prompt, redesign Settings into five focused tabs (CLI Setup, General, Folders, Plugins, Check Setup) with copyable uv/metab/agent instructions, add symmetric CLI-to-app MINIMUM_MACOS_APP_VERSION compatibility checks, and align README and user docs.
