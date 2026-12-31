@@ -52,8 +52,10 @@ def _init_repo(tmp_path: Path) -> tuple[Path, str]:
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
     (repo / "pyproject.toml").write_text('[project]\nname = "metabrowser"\n', encoding="utf-8")
-    (repo / "changelog.d").mkdir()
-    (repo / "changelog.d" / "README.md").write_text("# Queue\n", encoding="utf-8")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\n## 0.19.0\n\n- Ready.\n", encoding="utf-8")
+    (repo / "apps/macos/release-notes").mkdir(parents=True)
+    (repo / "apps/macos/VERSION").write_text("0.2.0\n", encoding="utf-8")
+    (repo / "apps/macos/release-notes/0.2.0.md").write_text("# macOS 0.2.0\n", encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "release candidate")
     return repo, _git(repo, "rev-parse", "HEAD")
@@ -263,11 +265,11 @@ def test_app_readiness_reads_pending_minimum_from_the_candidate(tmp_path: Path) 
     assert minimum.status == "FAIL" and "0.20.0 marked pending" in minimum.detail
 
 
-def test_release_check_flags_leftover_fragments_and_failed_ci(tmp_path: Path) -> None:
+def test_release_check_flags_missing_changelog_and_failed_ci(tmp_path: Path) -> None:
     repo, _ = _init_repo(tmp_path)
-    (repo / "changelog.d" / "mb-1111.md").write_text("- unreleased\n", encoding="utf-8")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "add pending fragment")
+    (repo / "CHANGELOG.md").unlink()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "remove changelog")
     sha = _git(repo, "rev-parse", "HEAD")
 
     def fake_ask(endpoint: str) -> dict[str, object]:
@@ -284,7 +286,7 @@ def test_release_check_flags_leftover_fragments_and_failed_ci(tmp_path: Path) ->
         ask=fake_ask,
     )
     by_name = {item.name: item.status for item in items}
-    assert by_name["Changelog queue"] == "FAIL"
+    assert by_name["Changelog"] == "FAIL"
     assert by_name["CI (ci.yml)"] == "FAIL"
     assert by_name["Rehearsal (release-rehearsal.yml)"] == "FAIL"
 
@@ -305,3 +307,132 @@ def test_readiness_checks_remote_main_even_with_a_matching_tag_name(tmp_path: Pa
     assert [(item.name, item.status) for item in items if item.status != "PASS"] == [
         ("Main ancestry", "FAIL")
     ]
+
+
+def test_release_check_macos_verifies_release_notes_file(tmp_path: Path) -> None:
+    repo, _ = _init_repo(tmp_path)
+    requirement = repo / "apps/macos/Sources/ShellCore/Setup/MetabVersion.swift"
+    requirement.parent.mkdir(parents=True)
+    requirement.write_text(
+        "public static let minimumRelease = [0, 19, 0]\npublic static let isReleased = true\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "released cli minimum")
+    sha = _git(repo, "rev-parse", "HEAD")
+
+    build = repo / "apps/macos/build"
+    build.mkdir(parents=True)
+    image = build / "Metabrowser-0.2.0-arm64.dmg"
+    image.write_bytes(b"rehearsal")
+    checksum = image.with_suffix(".dmg.sha256")
+    checksum.write_text(f"{sha256_file(image)}  {image.name}\n", encoding="utf-8")
+    record = macos_evidence(repo, sha, 1001, 2)
+    payload = _archive(record)
+
+    _, items = evaluate_readiness(
+        root=repo,
+        product="macos",
+        commit=sha,
+        main_ref="main",
+        require_rehearsal=True,
+        ask=_actions("macos", sha, record),
+        download=lambda _id: payload,
+    )
+    by_name = {item.name: item.status for item in items}
+    assert by_name["Release notes"] == "PASS"
+    assert by_name["App CLI minimum"] == "PASS"
+    assert by_name["Rehearsal (macos-release-rehearsal.yml)"] == "PASS"
+
+    (repo / "apps/macos/release-notes/0.2.0.md").unlink()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "drop macos notes")
+    sha2 = _git(repo, "rev-parse", "HEAD")
+    record2 = macos_evidence(repo, sha2, 1001, 2)
+    payload2 = _archive(record2)
+    _, items2 = evaluate_readiness(
+        root=repo,
+        product="macos",
+        commit=sha2,
+        main_ref="main",
+        require_rehearsal=True,
+        ask=_actions("macos", sha2, record2),
+        download=lambda _id: payload2,
+    )
+    by_name2 = {item.name: item.status for item in items2}
+    assert by_name2["Release notes"] == "FAIL"
+
+
+def test_release_check_python_validates_version_changelog_and_app_contract(tmp_path: Path) -> None:
+    repo, _ = _init_repo(tmp_path)
+    real_root = Path(__file__).resolve().parents[1]
+    declaration = (real_root / "apps/macos/metab-contract.toml").read_text(encoding="utf-8")
+    (repo / "apps/macos").mkdir(parents=True, exist_ok=True)
+    (repo / "tests/golden").mkdir(parents=True, exist_ok=True)
+    (repo / "apps/macos/metab-contract.toml").write_text(declaration, encoding="utf-8")
+    (repo / "tests/golden/app-contract.txt").write_text("# golden\n", encoding="utf-8")
+    (repo / "tests/golden/app-contract-copies.txt").write_text(
+        "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n", encoding="utf-8"
+    )
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\n## 0.18.0\n\n- Old.\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "v0.18.0")
+    _git(repo, "tag", "v0.18.0")
+
+    # Mutate copied constant without drafting a new CHANGELOG section yet.
+    (repo / "tests/golden/app-contract-copies.txt").write_text(
+        "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 16\n", encoding="utf-8"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "change contract")
+    sha = _git(repo, "rev-parse", "HEAD")
+    record = _python_record(sha)
+    ok_ask = _actions("python", sha, record)
+    ok_download = lambda _id: _archive(record)
+
+    # Without --version and with no newer CHANGELOG heading, both Changelog and App contract WARN.
+    _, items_pre = evaluate_readiness(
+        root=repo,
+        product="python",
+        commit=sha,
+        main_ref="main",
+        ask=ok_ask,
+        download=ok_download,
+    )
+    by_name_pre = {item.name: item.status for item in items_pre}
+    assert by_name_pre["Changelog"] == "WARN"
+    assert by_name_pre["App contract"] == "WARN"
+
+    # Explicit patch --version fails both missing Changelog section and App contract surface change.
+    _, items_patch = evaluate_readiness(
+        root=repo,
+        product="python",
+        commit=sha,
+        main_ref="main",
+        version="0.18.1",
+        ask=ok_ask,
+        download=ok_download,
+    )
+    by_name_patch = {item.name: item.status for item in items_patch}
+    assert by_name_patch["Changelog"] == "FAIL"
+    assert by_name_patch["App contract"] == "FAIL"
+
+    # Drafting ## 0.19.0 makes both Changelog and App contract PASS.
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.19.0\n\n- Updated contract.\n\n## 0.18.0\n\n- Old.\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "CHANGELOG.md")
+    _git(repo, "commit", "-qm", "draft 0.19.0")
+    sha2 = _git(repo, "rev-parse", "HEAD")
+    record2 = _python_record(sha2)
+    _, items_minor = evaluate_readiness(
+        root=repo,
+        product="python",
+        commit=sha2,
+        main_ref="main",
+        version="0.19.0",
+        ask=_actions("python", sha2, record2),
+        download=lambda _id: _archive(record2),
+    )
+    assert all(item.status == "PASS" for item in items_minor)

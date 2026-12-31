@@ -19,10 +19,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools import app_contract
 from devtools.app_contract import ContractError
 from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
 from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_evidence
-from devtools.release_plan import DEFAULT_MAIN_REF, ReleaseError
+from devtools.release_plan import (
+    DEFAULT_MAIN_REF,
+    ReleaseError,
+    changelog_section_problem,
+    latest_changelog_version,
+)
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S: Final = 30
@@ -130,6 +136,8 @@ def evaluate_readiness(
     product: Product = "python",
     commit: str = "HEAD",
     main_ref: str = DEFAULT_MAIN_REF,
+    version: str | None = None,
+    allow_contract_fix: bool = False,
     require_rehearsal: bool = False,
     ask: Callable[[str], Json] = _gh_api,
     download: Callable[[int], bytes] = _download,
@@ -158,30 +166,141 @@ def evaluate_readiness(
     else:
         items.append(ReadinessItem("Main ancestry", "FAIL", f"{sha[:7]} is not on {main_ref}"))
 
-    # 3. Changelog queue empty for the target product.
-    queue_rel = "changelog.d" if product == "python" else "apps/macos/changelog.d"
-    rc_tree, tree_out, _ = _run_cmd(
-        ["git", "-C", str(root), "ls-tree", "--name-only", sha, f"{queue_rel}/"]
-    )
-    if rc_tree == 0:
-        entries = [Path(line).name for line in tree_out.splitlines() if line]
-        leftover = [name for name in entries if name != "README.md"]
-        if not leftover:
-            items.append(
-                ReadinessItem("Changelog queue", "PASS", f"{queue_rel}/ has no pending fragments")
+    # 3. Release notes and app-contract delta for the target product.
+    if product == "python":
+        try:
+            prev_tag = app_contract.previous_release_tag(root, version)
+            prev_tag_err: str | None = None
+        except app_contract.ContractError as exc:
+            prev_tag = None
+            prev_tag_err = str(exc)
+
+        rc_cl, cl_text, _ = _run_cmd(["git", "-C", str(root), "show", f"{sha}:CHANGELOG.md"])
+        candidate_version: str | None = version
+        if rc_cl != 0 or not cl_text.strip():
+            items.append(ReadinessItem("Changelog", "FAIL", f"CHANGELOG.md missing at {sha[:7]}"))
+        else:
+            if candidate_version is None:
+                topmost = latest_changelog_version(cl_text)
+                if topmost is not None and (
+                    prev_tag is None
+                    or app_contract.parse_semver(topmost) > app_contract.parse_semver(prev_tag)
+                ):
+                    candidate_version = topmost
+            if candidate_version is not None:
+                problem = changelog_section_problem(cl_text, candidate_version)
+                if problem is None:
+                    items.append(
+                        ReadinessItem(
+                            "Changelog",
+                            "PASS",
+                            f"CHANGELOG.md has `## {candidate_version}` section",
+                        )
+                    )
+                else:
+                    items.append(ReadinessItem("Changelog", "FAIL", problem))
+            else:
+                latest_label = latest_changelog_version(cl_text) or "none"
+                items.append(
+                    ReadinessItem(
+                        "Changelog",
+                        "WARN",
+                        f"latest CHANGELOG.md section is {latest_label} (prev tag {prev_tag or 'none'}); "
+                        "draft `## X.Y.Z` or pass `--version` before tagging",
+                    )
+                )
+
+        if prev_tag_err is not None:
+            items.append(ReadinessItem("App contract", "FAIL", prev_tag_err))
+        elif candidate_version is not None:
+            try:
+                delta, problems = app_contract.evaluate_release(
+                    root,
+                    candidate_version,
+                    since=prev_tag,
+                    head=sha,
+                    allow_contract_fix=allow_contract_fix,
+                )
+            except app_contract.ContractError as exc:
+                items.append(ReadinessItem("App contract", "FAIL", str(exc)))
+            else:
+                if problems:
+                    items.append(ReadinessItem("App contract", "FAIL", "; ".join(problems)))
+                elif delta is None:
+                    items.append(
+                        ReadinessItem(
+                            "App contract", "PASS", f"no prior v* tag below {candidate_version}"
+                        )
+                    )
+                elif delta.surface_changed:
+                    items.append(
+                        ReadinessItem(
+                            "App contract",
+                            "PASS",
+                            f"declared surface changed since {delta.since_tag} (allowed for {candidate_version})",
+                        )
+                    )
+                elif delta.golden_changed:
+                    items.append(
+                        ReadinessItem(
+                            "App contract",
+                            "PASS",
+                            f"app-contract.txt changed since {delta.since_tag} (accepted for {candidate_version})",
+                        )
+                    )
+                else:
+                    items.append(
+                        ReadinessItem("App contract", "PASS", f"unchanged since {delta.since_tag}")
+                    )
+        else:
+            try:
+                if prev_tag is None:
+                    items.append(ReadinessItem("App contract", "PASS", "no prior v* tag"))
+                else:
+                    delta = app_contract.contract_delta(root, since=prev_tag, head=sha)
+                    if delta.surface_changed:
+                        items.append(
+                            ReadinessItem(
+                                "App contract",
+                                "WARN",
+                                f"declared surface changed since {prev_tag}; minor/major --version required",
+                            )
+                        )
+                    elif delta.golden_changed:
+                        items.append(
+                            ReadinessItem(
+                                "App contract",
+                                "WARN",
+                                f"app-contract.txt changed since {prev_tag}; pass --version "
+                                "(and --allow-contract-fix for a patch bug fix)",
+                            )
+                        )
+                    else:
+                        items.append(
+                            ReadinessItem("App contract", "PASS", f"unchanged since {prev_tag}")
+                        )
+            except app_contract.ContractError as exc:
+                items.append(ReadinessItem("App contract", "FAIL", str(exc)))
+    else:
+        rc_ver, ver_text, _ = _run_cmd(
+            ["git", "-C", str(root), "show", f"{sha}:apps/macos/VERSION"]
+        )
+        app_version = ver_text.strip()
+        if rc_ver == 0 and app_version:
+            notes_rel = f"apps/macos/release-notes/{app_version}.md"
+            rc_notes, notes_text, _ = _run_cmd(
+                ["git", "-C", str(root), "show", f"{sha}:{notes_rel}"]
             )
+            if rc_notes == 0 and notes_text.strip():
+                items.append(ReadinessItem("Release notes", "PASS", f"{notes_rel} present"))
+            else:
+                items.append(
+                    ReadinessItem("Release notes", "FAIL", f"{notes_rel} missing or empty")
+                )
         else:
             items.append(
-                ReadinessItem(
-                    "Changelog queue",
-                    "FAIL",
-                    f"{queue_rel}/ has unreleased fragments: {', '.join(leftover)}",
-                )
+                ReadinessItem("Release notes", "FAIL", f"apps/macos/VERSION missing at {sha[:7]}")
             )
-    else:
-        items.append(
-            ReadinessItem("Changelog queue", "WARN", f"could not inspect {queue_rel}/ at {sha[:7]}")
-        )
 
     # 4. Python [tool.uv.sources] empty.
     if product == "python":
@@ -313,6 +432,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--product", choices=("python", "macos"), default="python")
     parser.add_argument("--commit", default="HEAD")
     parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
+    parser.add_argument(
+        "--version",
+        help="candidate semantic version X.Y.Z (defaults to topmost newer CHANGELOG.md heading)",
+    )
+    parser.add_argument(
+        "--allow-contract-fix",
+        action="store_true",
+        help="confirm a golden-only app-contract.txt change on a patch release is a bug fix",
+    )
     parser.add_argument("--require-rehearsal", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
@@ -322,6 +450,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         product=cast("Product", args.product),
         commit=args.commit,
         main_ref=args.main_ref,
+        version=args.version,
+        allow_contract_fix=args.allow_contract_fix,
         require_rehearsal=args.require_rehearsal,
     )
     print(render_report(cast("Product", args.product), sha, items))

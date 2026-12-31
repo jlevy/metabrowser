@@ -4,9 +4,8 @@
 #   1. RELEASE_TAG is macos-v<VERSION> matching apps/macos/VERSION;
 #   2. HEAD is on origin/main (or RELEASE_MAIN_REF);
 #   3. apps/macos/release-notes/<VERSION>.md exists and is non-empty;
-#   4. apps/macos/changelog.d/ contains no leftover fragments (only README.md);
-#   5. MetabRequirement.isReleased is true;
-#   6. no existing GitHub release for RELEASE_TAG already has assets attached.
+#   4. MetabRequirement.isReleased is true;
+#   5. no existing GitHub release for RELEASE_TAG already has assets attached.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=common.sh
@@ -35,17 +34,6 @@ fi
 notes="release-notes/$file_version.md"
 [[ -s "$notes" ]] || die "$notes is missing or empty"
 echo "ok: release notes present at apps/macos/$notes"
-
-leftover=()
-for entry in changelog.d/*; do
-  [[ -e "$entry" ]] || continue
-  base="$(basename "$entry")"
-  [[ "$base" == "README.md" ]] || leftover+=("$base")
-done
-if ((${#leftover[@]})); then
-  die "apps/macos/changelog.d/ still has unreleased fragments: ${leftover[*]}"
-fi
-echo "ok: apps/macos/changelog.d/ has no leftover fragments"
 
 metab_floor_released ||
   die "MetabRequirement.isReleased is false; publish the required metab CLI first"

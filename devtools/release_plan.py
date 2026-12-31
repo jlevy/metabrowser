@@ -6,8 +6,9 @@ control steps run fast and without installing third-party packages.
 
 Subcommands:
 - ``validate-tag``: validate a ``vX.Y.Z`` release tag against package version, commit
-  ancestry on ``origin/main``, empty ``changelog.d/``, empty ``[tool.uv.sources]``, and
-  clean documentation version pins.
+  ancestry on ``origin/main``, a non-empty ``CHANGELOG.md`` section for ``X.Y.Z``,
+  macOS app-contract version rules against the previous ``v*`` tag, empty
+  ``[tool.uv.sources]``, and clean documentation version pins.
 - ``validate-rehearsal``: validate an explicit 40-hex ``commit_sha`` for credential-free
   release rehearsal.
 - ``write-manifest``: hash built wheel and sdist in ``dist/`` and write
@@ -41,10 +42,17 @@ from email.parser import BytesHeaderParser
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools import app_contract
+
 ROOT: Final = Path(__file__).resolve().parents[1]
 SEMVER_TAG: Final = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$")
 HEX_SHA: Final = re.compile(r"^[0-9a-f]{40}$")
 VERSION_PIN_RE: Final = re.compile(r"metabrowser[@=]=?([0-9]+\.[0-9]+\.[0-9]+)")
+_FENCE_RE: Final = re.compile(r"^\s*(`{3,}|~{3,})")
+_SEMVER_H2_RE: Final = re.compile(r"^## ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)")
+_TOP_HEADING_RE: Final = re.compile(r"^#{1,2} ")
+_ANY_HEADING_RE: Final = re.compile(r"^#{1,6}\s")
+_HTML_COMMENT_RE: Final = re.compile(r"<!--.*?-->", re.DOTALL)
 DOC_PIN_FILES: Final[tuple[str, ...]] = (
     "skills/metabrowser/SKILL.md",
     "README.md",
@@ -97,14 +105,116 @@ def _check_uv_sources(root: Path, revision: str) -> None:
         raise ReleaseError(f"refusing to release with [tool.uv.sources] set: {sorted(sources)}")
 
 
-def _check_changelog_queue_empty(root: Path) -> None:
-    queue = root / "changelog.d"
-    if not queue.is_dir():
-        return
-    leftover = sorted(entry.name for entry in queue.iterdir() if entry.name != "README.md")
-    if leftover:
-        raise ReleaseError(
-            f"changelog.d/ still contains unreleased fragments: {', '.join(leftover)}"
+def _iter_unfenced_lines(text: str) -> Sequence[tuple[int, str]]:
+    """Return ``(index, line)`` pairs outside Markdown fenced code blocks."""
+    lines = text.splitlines()
+    out: list[tuple[int, str]] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for index, line in enumerate(lines):
+        match = _FENCE_RE.match(line)
+        if match is not None:
+            marker = match.group(1)
+            if fence_char is None:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+            if (
+                marker[0] == fence_char
+                and len(marker) >= fence_len
+                and not line[match.end() :].strip()
+            ):
+                fence_char = None
+                fence_len = 0
+                continue
+        if fence_char is None:
+            out.append((index, line))
+    return out
+
+
+def latest_changelog_version(text: str) -> str | None:
+    """Return the topmost ``## X.Y.Z`` semantic version heading in *text*, ignoring fences."""
+    for _, line in _iter_unfenced_lines(text):
+        match = _SEMVER_H2_RE.match(line)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def changelog_section_problem(text: str, expected_version: str) -> str | None:
+    """Return a problem string if ``CHANGELOG.md`` lacks a real ``## X.Y.Z`` section."""
+    lines = text.splitlines()
+    unfenced = _iter_unfenced_lines(text)
+    heading_re = re.compile(rf"^## {re.escape(expected_version)}(?:\s|$)")
+    start_pos: int | None = None
+    start_line = 0
+    for pos, (line_index, line) in enumerate(unfenced):
+        if heading_re.match(line) is not None:
+            start_pos = pos
+            start_line = line_index + 1
+            break
+    if start_pos is None:
+        return f"CHANGELOG.md has no `## {expected_version}` section for release {expected_version}"
+
+    end_line = len(lines)
+    for line_index, line in unfenced[start_pos + 1 :]:
+        if _TOP_HEADING_RE.match(line) is not None:
+            end_line = line_index
+            break
+
+    body = "\n".join(lines[start_line:end_line])
+    without_comments = _HTML_COMMENT_RE.sub("", body)
+    substantive = [
+        line.strip()
+        for line in without_comments.splitlines()
+        if line.strip() and _ANY_HEADING_RE.match(line.strip()) is None
+    ]
+    if not substantive:
+        return f"CHANGELOG.md section `## {expected_version}` has no release-note entries"
+    return None
+
+
+def _check_changelog_has_version(root: Path, revision: str, expected_version: str) -> None:
+    try:
+        text = _file_at(root, revision, "CHANGELOG.md")
+    except ReleaseError as error:
+        raise ReleaseError("CHANGELOG.md is missing") from error
+    problem = changelog_section_problem(text, expected_version)
+    if problem is not None:
+        raise ReleaseError(problem)
+
+
+def _check_app_contract_version(root: Path, revision: str, expected_version: str) -> None:
+    try:
+        _, _, patch = app_contract.parse_semver(expected_version)
+        if patch == 0:
+            # Minor/major releases may change the declared surface, but still verify the
+            # candidate declaration parses cleanly if present.
+            app_contract.declared_surface(
+                app_contract._read_at(root, revision, app_contract.DECLARATION_REL),  # pyright: ignore[reportPrivateUsage]
+                app_contract._read_at(root, revision, app_contract.COPIES_REL),  # pyright: ignore[reportPrivateUsage]
+                strict=True,
+            )
+            return
+        # Surface changes on a patch release always fail closed; golden-only changes on a
+        # patch release emit a GitHub Actions workflow warning here on stdout (while
+        # pre-tag `check-release` and `release_check.py --version` require explicit
+        # `--allow-contract-fix` confirmation).
+        delta, problems = app_contract.evaluate_release(
+            root,
+            expected_version,
+            head=revision,
+            allow_contract_fix=True,
+        )
+    except app_contract.ContractError as error:
+        raise ReleaseError(f"app-contract release check failed: {error}") from error
+    if problems:
+        raise ReleaseError("\n".join(problems))
+    if delta is not None and delta.golden_changed:
+        print(
+            f"::warning::app-contract.txt changed since {delta.since_tag} while the declared "
+            "surface is unchanged; proceeding as a contract-preserving patch fix.",
+            file=sys.stdout,
         )
 
 
@@ -199,7 +309,8 @@ def validate_tag(
     if not skip_main_ancestor_check:
         _check_main_ancestor(root, commit_sha, main_ref)
     _check_uv_sources(root, commit_sha)
-    _check_changelog_queue_empty(root)
+    _check_changelog_has_version(root, commit_sha, expected_version)
+    _check_app_contract_version(root, commit_sha, expected_version)
     _check_doc_version_pins(root, commit_sha, expected_version)
 
     resolved_version = _package_version(root) if actual_version is None else actual_version

@@ -108,9 +108,9 @@ ordered under parallel jobs.
 Run `make install` to force a fresh install unconditionally.
 `make lint` applies the ordinary auto-fixes and then runs the repository’s own checks
 (public hygiene, file-type colors, tooltips, supply chain, CI workflow coverage,
-artifact contracts, parity, the macOS app’s contract, goldens, and changelog fragments);
-`make lint-check` runs the same checks without changing files, plus the startup-script
-budget and a Flowmark check.
+artifact contracts, parity, the macOS app’s contract, and goldens); `make lint-check`
+runs the same checks without changing files, plus the startup-script budget and a
+Flowmark check.
 
 ### Keeping an Active Preview Current
 
@@ -964,8 +964,8 @@ The Lefthook pre-push gate (`devtools/pre_push.py`) inspects the union of pushed
 changes and uncommitted working-tree changes, so another session’s dirty file can
 escalate or block a push, and a tree that verifies green can still push a commit that
 fails CI. For non-`main` branches, documentation-only changes run a fast docs gate
-(Flowmark, codespell, public hygiene, changelog checks, conditional architecture, demo,
-and supply-chain checks, and the documentation pytest modules), while code changes run
+(Flowmark, codespell, public hygiene, conditional architecture, demo, and supply-chain
+checks, and the documentation pytest modules), while code changes run
 `make lint-check test-parallel test-serial test-goldens` (leaving the serial Chrome tier
 to CI’s sharded Chrome jobs and explicit `make verify` or `make test-chrome`). Pushes to
 `main`, non-branch refs, and ambiguous diffs fail closed to `make lint-check test`.
@@ -1007,14 +1007,10 @@ own has a failing check, a cancelled run, or a conflict against `main`:
   `gh stack sync` or `gh stack rebase --upstack` so every upper layer picks up the fix,
   push, and watch `ci-ok` to green across every layer.
 
-**Changelog entries are fragments.** Put user-visible changes in the
-[CLI queue](../changelog.d/README.md) or
-[native app queue](../apps/macos/changelog.d/README.md) according to the build that
-ships them. Separate files avoid merge conflicts between pull requests.
-Each release assembles its own entries.
-`make lint-check` validates both queues and checks the CLI Unreleased section against
-`origin/main`. [Release Notes](dev-publishing.md#release-notes) describes both
-histories.
+**Release notes are written at release time.** Do not edit `CHANGELOG.md` on feature or
+fix pull requests. Release notes for both build products are drafted once during release
+preparation from Git history, shipped diffs, and referenced beads; see
+[Release Notes](dev-publishing.md#release-notes).
 
 **A reference pull request can read as merged.** GitHub marks a pull request merged, and
 deletes its branch, as soon as its head commit is reachable from `main`. A reference

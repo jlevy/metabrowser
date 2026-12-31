@@ -94,7 +94,7 @@ class _CommandResult:
     elapsed_s: float
 
 
-def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]]:
+def _check_commands(*, repo_checks: bool) -> list[list[str]]:
     """Read-only lint commands ordered heaviest-first so long poles start immediately."""
     python = sys.executable
     commands: list[list[str]] = [
@@ -124,9 +124,8 @@ def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]
                 [python, "-m", "devtools.check_tooltips"],
                 [python, "-m", "devtools.check_artifact_contracts"],
                 [python, "-m", "devtools.render_icon_catalog", "--check"],
-                [python, "-m", "devtools.check_app_contract", "check", "--against", changelog_base],
+                [python, "-m", "devtools.check_app_contract", "check"],
                 [python, "-m", "devtools.check_file_type_colors", "--quiet"],
-                [python, "-m", "devtools.changelog", "check", "--against", changelog_base],
                 [python, "-m", "devtools.check_ci"],
                 [python, "-m", "devtools.check_supply_chain"],
             ]
@@ -210,11 +209,6 @@ def main() -> int:
         action="store_true",
         help="Also run the repository invariant checks concurrently (check mode only).",
     )
-    parser.add_argument(
-        "--changelog-base",
-        default="origin/main",
-        help="Base ref passed to changelog and app-contract checks under --repo-checks.",
-    )
     args = parser.parse_args()
 
     rprint()
@@ -226,10 +220,7 @@ def main() -> int:
             rprint(f"[bold red]Error: {finding}[/bold red]")
         errcount += 1
     if args.check:
-        commands = _check_commands(
-            repo_checks=args.repo_checks,
-            changelog_base=args.changelog_base,
-        )
+        commands = _check_commands(repo_checks=args.repo_checks)
         errcount += _run_checks_parallel(commands)
     else:
         errcount += run(["codespell", "--write-changes", *SRC_PATHS, *DOC_PATHS])

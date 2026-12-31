@@ -33,8 +33,9 @@ The Python release pipeline runs on `v*` tags.
 App tags use `macos-v*`.
 
 1. `plan` (`devtools/release_plan.py validate-tag`) validates strict semver `vX.Y.Z`,
-   exact match with `metabrowser.__version__`, ancestry on `origin/main`, empty
-   `changelog.d/`, empty `[tool.uv.sources]`, and clean documentation pins.
+   exact match with `metabrowser.__version__`, ancestry on `origin/main`, a non-empty
+   `## X.Y.Z` section in `CHANGELOG.md`, macOS app-contract version rules against the
+   previous `v*` tag, empty `[tool.uv.sources]`, and clean documentation pins.
 2. `gate` calls `.github/workflows/_release-gate.yml` (`contents: read`,
    `cache-mode: none`): parallel full Tier 4 verification (lint + audit, demo, 4-Python
    `unit`/`goldens`/`serial`/`chrome`, all three pinned `admitted-git` releases,
@@ -95,7 +96,7 @@ Run the matching check from a clean checkout with an up-to-date `origin/main` an
 access to Actions artifacts.
 
 ```shell
-make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"
+make release-check RELEASE_CHECK_FLAGS="--product python --version X.Y.Z --commit $RELEASE_COMMIT --require-rehearsal"
 make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT --require-rehearsal"
 ```
 
@@ -122,7 +123,7 @@ On a retry, rerun the failed jobs to reuse the verified build.
 
 | Product | Before tagging |
 | --- | --- |
-| [CLI](#before-tagging-the-cli) | Use `--product python`. Require the cache-free [release gate](../.github/workflows/_release-gate.yml), inspect the rehearsed wheel, compare performance and check upgrades. |
+| [CLI](#before-tagging-the-cli) | Use `--product python --version X.Y.Z`. Require the cache-free [release gate](../.github/workflows/_release-gate.yml), `CHANGELOG.md` and macOS app-contract readiness, inspect the rehearsed wheel, compare performance and check upgrades. |
 | [macOS app](#app-release-checklist) | Use `--product macos`. Require native CI and the [app rehearsal](../.github/workflows/macos-release-rehearsal.yml), then check the app with its published CLI minimum. |
 
 For either product, review Nightly’s `live-github` job.
@@ -186,23 +187,28 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    differing tallies confined to what the changelog describes is the explicit acceptance
    this step allows.
 
-4. Review changes since the previous release, choose a semantic version
-   ([Choosing a Version](#choosing-a-version)), and assemble the changelog in the
-   release-preparation pull request:
+4. Review changes since the previous `v*` tag
+   (`git log --first-parent <prev-tag>..HEAD`, path-scoped diffs across `src/`,
+   `skills/`, and `docs/`, and referenced `tbd` beads), choose a semantic version
+   ([Choosing a Version](#choosing-a-version)), verify the macOS app-contract version
+   rule directly against the previous tag, and draft the `## X.Y.Z` section in
+   `CHANGELOG.md` in the release-preparation pull request:
 
    ```shell
-   uv --config-file uv.toml run --frozen python -m devtools.changelog assemble
+   uv --config-file uv.toml run --frozen python -m devtools.check_app_contract \
+     check-release --version X.Y.Z
    ```
 
-   It writes every fragment in `changelog.d/` at the top of `CHANGELOG.md`’s Unreleased
-   section, the most recently landed first, and deletes the fragments.
-   Then add a `## X.Y.Z` heading right below the Unreleased section’s note, so the
-   entries fall under the version and Unreleased keeps only its note.
-   The changelog check in `make lint-check` lets this pull request through, because the
-   entries it adds come from the fragments it deletes.
+   Exercise editorial judgment following `tbd guidelines release-notes-guidelines` and
+   [Release Notes](#release-notes): consolidate multi-PR work into concise, scannable,
+   human- and agent-friendly bullets grouped under `### Features`, `### Fixes`,
+   `### Performance`, `### Guidelines and Content`, and `### Documentation` (omitting
+   empty sections), excluding unreleased regressions and internal-only churn.
 
 5. Once that lands, record the full SHA as `RELEASE_COMMIT` and complete the
-   [rehearsal, readiness and live checks](#what-must-be-checked-before-every-release).
+   [rehearsal, readiness and live checks](#what-must-be-checked-before-every-release)
+   (passing `--version X.Y.Z` to `make release-check` so `CHANGELOG.md` and the macOS
+   app-contract version rules are checked against the previous `v*` tag).
    Download `release-dist` from the successful Python rehearsal.
    Match the wheel’s checksum to the rehearsal evidence and install it in a clean
    environment. The rehearsed wheel may carry a development version.
@@ -337,7 +343,9 @@ Versions are semantic, `X.Y.Z`. The CLI and desktop app advance on their own sch
 - **A change the app depends on ships in a CLI minor or major release.** Change both
   sides together. The [app contract](project/architecture/arch-app-contract.md) covers
   flags, routes, JSON fields, output lines, and exit statuses.
-  Its checks require a changelog entry and guard the CLI release version.
+  `devtools/check_app_contract.py check-release` and `devtools/release_plan.py` compare
+  the declared surface against the previous `v*` tag and refuse a patch release when it
+  changed.
 - **A bug fix that keeps the app contract may ship as a CLI patch.**
 
 For each desktop alpha, use the latest published `metab` as the app’s minimum.
@@ -432,10 +440,21 @@ Compare its candidate with the last published tag in the same series.
 For a first release, describe the capabilities it ships and link to the source at its
 tag.
 
-| Build product | Published history | Where changes are recorded |
+| Build product | Published history | How release notes are drafted |
 | --- | --- | --- |
-| CLI and server package | `v*` tags, PyPI, and [CHANGELOG.md](../CHANGELOG.md) | [CLI fragments](../changelog.d/README.md) record effects of installing the new runtime, including the web UI, plugin framework, and built-in plugins. |
-| Native macOS app | `macos-v*` tags and signed disk images | [Native fragments](../apps/macos/changelog.d/README.md) record effects of installing the new app. The release prep folds them into the [app notes](../apps/macos/README.md#release-notes). |
+| CLI and server package | `v*` tags, PyPI, and [CHANGELOG.md](../CHANGELOG.md) | Drafted once in the release-preparation PR from `git log --first-parent <prev-tag>..HEAD`, diffs of `src/`, `skills/`, and `docs/`, and referenced `tbd` beads. Covers effects of installing the new runtime, including the web UI, plugin framework, and built-in plugins. |
+| Native macOS app | `macos-v*` tags and signed disk images | Drafted once in the app release-preparation PR from `git log --first-parent <prev-macos-tag>..HEAD -- apps/macos` and referenced beads into `apps/macos/release-notes/<VERSION>.md` ([app notes](../apps/macos/README.md#release-notes)). |
+
+Feature and fix pull requests do not edit `CHANGELOG.md`. When a change carries a
+non-obvious breaking behavior, migration note, SDK bump, or security advisory, record it
+in the pull request description or the bead’s `close_reason` so the release author picks
+it up naturally when synthesizing the release.
+
+At release time, follow `tbd guidelines release-notes-guidelines` and exercise editorial
+judgment to produce concise, helpful notes for both humans and agents: describe the
+aggregate user-visible delta from the previous published tag, consolidate multi-PR work,
+name affected CLI commands or SDK APIs in backticks, and omit unreleased regressions and
+internal-only churn.
 
 A CLI-only release leaves the app version alone.
 When preparing an app release, use the latest published CLI, which may be a release

@@ -13,10 +13,8 @@ The app on `main` needs the pending CLI 0.20.0 for background font downloads.
 Publish and verify the CLI before qualifying the planned signed and notarized 0.3.0
 image. Follow the
 [publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
-(epic `mb-i2tn`). See [CHANGELOG.md](CHANGELOG.md),
-[the CLI release queue](changelog.d/README.md), and
-[the native release queue](apps/macos/changelog.d/README.md) for merged changes that
-have yet to ship.
+(epic `mb-i2tn`). See [CHANGELOG.md](CHANGELOG.md) for published releases and Git
+history on `main` for merged changes that have yet to ship.
 
 ## Active Work
 

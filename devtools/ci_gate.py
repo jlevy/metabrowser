@@ -76,8 +76,6 @@ DOCS_ONLY_EXACT: Final[frozenset[str]] = frozenset(
 )
 DOCS_ONLY_PREFIXES: Final[tuple[str, ...]] = (
     "docs/",
-    "changelog.d/",
-    "apps/macos/changelog.d/",
     ".tbd/",
 )
 DOCS_ONLY_EXCLUDED_EXACT: Final[frozenset[str]] = frozenset({"pyproject.toml"})

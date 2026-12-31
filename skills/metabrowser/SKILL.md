@@ -62,10 +62,9 @@ report that and use its own help if the environment resolves one.
 This skill is tested against the `metab` built from the same commit of its repository,
 so a skill installed from a release tag matches that release.
 The skill on `main` can name a command, flag, or route that no release has yet.
-`metab --version` identifies your build.
-Check the [release queue](https://github.com/jlevy/metabrowser/tree/main/changelog.d)
-for changes since the
-[latest release](https://github.com/jlevy/metabrowser/releases/latest).
+`metab --version` identifies your build, and the
+[changelog](https://github.com/jlevy/metabrowser/blob/main/CHANGELOG.md) documents
+published releases (check `git log` on `main` for unreleased changes).
 If you need an unreleased feature, follow
 [Install metab](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#install-metab)
 for the code on `main` and use the checkout’s `.venv/bin/metab`. When a command here

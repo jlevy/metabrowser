@@ -1987,6 +1987,41 @@ if ((status != 0)) && said "names version 99.99.99, but apps/macos/VERSION is"; 
 else
   fail "ci-release-check.sh with mismatched tag: status $status: $(cat "$work/out")"
 fi
+ci_check_copy="$work/ci-check-copy"
+mkdir -p "$ci_check_copy/apps/macos"
+cp -R scripts VERSION release-notes Sources "$ci_check_copy/apps/macos/"
+sed 's/isReleased = false/isReleased = true/' \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift" \
+  >"$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp"
+mv "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp" \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift"
+ci_check_ver="$(tr -d '[:space:]' <"$ci_check_copy/apps/macos/VERSION")"
+git -C "$ci_check_copy" init -q -b main
+git -C "$ci_check_copy" config user.name Fixture
+git -C "$ci_check_copy" config user.email fixture@example.invalid
+git -C "$ci_check_copy" add .
+git -C "$ci_check_copy" commit -qm "release candidate"
+git -C "$ci_check_copy" tag "macos-v$ci_check_ver"
+ci_check_sha="$(git -C "$ci_check_copy" rev-parse HEAD)"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status == 0)) && said "ok: release notes present at apps/macos/release-notes/$ci_check_ver.md" && said "ok: MetabRequirement.isReleased is true"; then
+  pass "ci-release-check.sh passes past version, release-notes, and metab floor checks without changelog.d"
+else
+  fail "ci-release-check.sh happy path: status $status: $(cat "$work/out")"
+fi
+rm -f "$ci_check_copy/apps/macos/release-notes/$ci_check_ver.md"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status != 0)) && said "release-notes/$ci_check_ver.md is missing or empty"; then
+  pass "ci-release-check.sh refuses a missing macOS release-notes file"
+else
+  fail "ci-release-check.sh missing release notes: status $status: $(cat "$work/out")"
+fi
 if (
   gh() {
     case "$*" in

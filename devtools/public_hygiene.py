@@ -10,8 +10,6 @@ from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
-from devtools.changelog import FRAGMENT_QUEUES, is_fragment
-
 ROOT = Path(__file__).resolve().parents[1]
 GIT_CHECK_IGNORE_TIMEOUT_SECONDS = 30
 SKIP_PARTS = {".git", ".venv", "dist", "node_modules", "__pycache__"}
@@ -377,9 +375,6 @@ def find_documentation_findings(path: Path, text: str) -> list[str]:
     if any(path.is_relative_to(root) for root in COMMON_DOC_EXEMPT_ROOTS):
         return []
     relative = path.relative_to(ROOT).as_posix()
-    # Fragments supply bullets for the release document, which carries the footer.
-    if any(is_fragment(relative, queue) for queue in FRAGMENT_QUEUES):
-        return []
     if COMMON_DOC_FOOTER not in text:
         return [f"{relative}: missing common-doc-guidelines footer"]
     return []

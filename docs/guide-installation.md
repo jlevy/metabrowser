@@ -11,8 +11,8 @@ and open the same files and reviews for you.
 
 The CLI is published on [PyPI](https://pypi.org/project/metabrowser/). Run
 `metab --version` to see which release you have.
-These guides follow `main`. For changes since the latest release, see the
-[changelog](../CHANGELOG.md) and its [unreleased entries](../changelog.d/).
+These guides follow `main`. See the [changelog](../CHANGELOG.md) for published releases
+and the repository commit history for changes since the latest release.
 
 The
 [0.2.0 alpha for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)

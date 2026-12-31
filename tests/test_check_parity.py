@@ -234,7 +234,7 @@ def test_lint_check_runs_real_parity_check() -> None:
 
     from devtools import lint as devtools_lint
 
-    commands = devtools_lint._check_commands(repo_checks=True, changelog_base="HEAD")
+    commands = devtools_lint._check_commands(repo_checks=True)
     assert any(cmd[-2:] == ["-m", "devtools.check_parity"] for cmd in commands)
 
 

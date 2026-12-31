@@ -13,8 +13,8 @@
 #   app's Swift sources and with the golden, in both directions.
 #
 # A change to what this file declares, to the golden, or to a value the app copies is a
-# change to the contract, which ships in a minor or major release of `metab` and is named
-# in the changelog (the architecture document's "Versioning").
+# change to the contract, which ships in a minor or major release of `metab` (verified
+# against the previous release tag; see the architecture document's "Versioning").
 # `python -m devtools.check_app_contract report` prints the inventory.
 
 # ── Commands ────────────────────────────────────────────────────────────────────────────

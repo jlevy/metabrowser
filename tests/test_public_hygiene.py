@@ -2,9 +2,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
-from devtools.changelog import FRAGMENTS, NATIVE_FRAGMENTS
 from devtools.public_hygiene import (
     COMMON_DOC_FOOTER,
     ROOT,
@@ -163,18 +160,6 @@ def test_generated_skills_and_rendering_fixtures_are_footer_exempt() -> None:
 
     assert find_documentation_findings(generated_skill, "") == []
     assert find_documentation_findings(rendering_fixture, "") == []
-
-
-@pytest.mark.parametrize("queue", [FRAGMENTS, NATIVE_FRAGMENTS])
-def test_changelog_fragments_are_footer_exempt_but_their_readme_is_not(queue: str) -> None:
-    """The release document carries the footer for a fragment's bullets."""
-
-    fragments = ROOT / queue
-
-    assert find_documentation_findings(fragments / "mb-abcd.md", "- A change.\n") == []
-    assert find_documentation_findings(fragments / "README.md", "# Fragments\n") == [
-        f"{queue}/README.md: missing common-doc-guidelines footer"
-    ]
 
 
 @needs_git

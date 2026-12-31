@@ -144,10 +144,10 @@ Record a view worth building as a follow-up in the plan.
 
 - `make test` runs the contracts above: the conformance fixture generated from the
   registry, the syntax shim, the vendored-asset manifest, and the goldens.
-- Serve a folder holding a sample file (`metab <folder> --no-open`) and open it in a
-  browser: the file’s icon takes the family color, its Source view and a diff of it are
-  highlighted, and `metab <folder> --api '/api/rollup?path=.&depth=0'` names the family.
-- Write a changelog fragment ([changelog.d](../changelog.d/README.md)).
+- Serve a folder holding a sample file (`metab serve <folder> --no-open`) and open it in
+  a browser: the file’s icon takes the family color, its Source view and a diff of it
+  are highlighted, and `metab api '/api/rollup?path=.&depth=0' -C <folder>` names the
+  family.
 - `make verify`.
 
 <!-- This document follows common-doc-guidelines.md.

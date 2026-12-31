@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -22,8 +23,8 @@ import pytest
 
 from devtools import app_contract, check_app_contract, swift_text
 from devtools.app_contract import ContractError
-from devtools.check_app_contract import CHANGE_MARK, COPIES, DECLARATION, FIX_MARK, GOLDEN
-from tests.test_changelog import _git, _write
+from devtools.check_app_contract import COPIES, DECLARATION, GOLDEN
+from tests.required_tools import require_git
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = "apps/macos/Sources"
@@ -541,32 +542,36 @@ def test_accepts_rejects_flat_cli_printing_root_usage_for_subcommands(tmp_path: 
     assert subcommand_ids <= refused_ids
 
 
-# ── The changelog ───────────────────────────────────────────────────
-
-CHANGELOG = """\
-# Changelog
-
-## Unreleased
-
-New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
-
-## 0.13.1
-
-- An ordinary fix.
-{patch}
-## 0.13.0
-
-- **App contract:** `metab --recent --json` lists the recent targets.
-"""
+# ── Release-time tag comparison ─────────────────────────────────────
 
 
-def test_a_patch_release_holds_no_change_to_the_contract() -> None:
-    change = f"{CHANGE_MARK} `--recent --json` renames `opened_at`.\n"
-    fix = f"{FIX_MARK} `--recent --json` prints `opened_at` in UTC again.\n"
-    assert check_app_contract.release_problems(CHANGELOG.format(patch=fix)) == []
-    problems = check_app_contract.release_problems(CHANGELOG.format(patch=change))
-    assert len(problems) == 1
-    assert "0.13.1 is a patch release" in problems[0] and "release this as 0.14.0" in problems[0]
+def _git(repo: Path, *args: str) -> str:
+    require_git()
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout.strip()
+
+
+def _write(repo: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
 
 def _repository(tmp_path: Path) -> Path:
@@ -577,36 +582,39 @@ def _repository(tmp_path: Path) -> Path:
             DECLARATION: (ROOT / DECLARATION).read_text(encoding="utf-8"),
             GOLDEN: "# the golden\n",
             COPIES: "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n",
-            "CHANGELOG.md": CHANGELOG.format(patch=""),
-            "changelog.d/README.md": "# Changelog Fragments\n",
-            "changelog.d/mb-old1.md": "- An entry already on main.\n",
         },
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", ".")
-    _git(root, "commit", "-qm", "base")
-    _git(root, "checkout", "-qb", "topic")
+    _git(root, "commit", "-qm", "release v0.18.0")
+    _git(root, "tag", "v0.18.0")
+    _git(root, "tag", "macos-v0.1.0")
     return root
 
 
-def test_a_branch_that_changes_the_contract_names_the_change(tmp_path: Path) -> None:
+def test_previous_release_tag_selects_highest_semver_below_target(tmp_path: Path) -> None:
     root = _repository(tmp_path)
-    assert check_app_contract.change_problems(root, "main") == []
+    _git(root, "tag", "v0.17.0")
+    _git(root, "tag", "v0.19.0")
+    assert check_app_contract.previous_release_tag(root, "0.18.1") == "v0.18.0"
+    assert check_app_contract.previous_release_tag(root, "0.19.0") == "v0.18.0"
+    assert check_app_contract.previous_release_tag(root, "0.17.0") is None
+    assert check_app_contract.previous_release_tag(root) == "v0.19.0"
 
-    # The same surface, answered differently: a change, or a fix.
+
+def test_patch_release_allows_unchanged_and_guards_golden_only_delta(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    assert check_app_contract.version_problems(root, "0.18.1") == []
+
+    # Same surface answered differently: refused on patch unless confirmed as a fix.
     _write(root, {GOLDEN: "# the golden, changed\n"})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and GOLDEN in problems[0]
-    assert CHANGE_MARK in problems[0] and FIX_MARK in problems[0]
-    _write(root, {"changelog.d/mb-new1.md": "- The list shows a new field.\n"})
-    assert check_app_contract.change_problems(root, "main")
-    _write(root, {"changelog.d/mb-new1.md": f"{FIX_MARK} `--recent --json` is UTC again.\n"})
-    assert check_app_contract.change_problems(root, "main") == []
-    _write(root, {"changelog.d/mb-new1.md": f"{CHANGE_MARK} `--recent --json` gains `pinned`.\n"})
-    assert check_app_contract.change_problems(root, "main") == []
+    problems = check_app_contract.version_problems(root, "0.18.1")
+    assert len(problems) == 1 and GOLDEN in problems[0] and "--allow-contract-fix" in problems[0]
+    assert check_app_contract.version_problems(root, "0.18.1", allow_contract_fix=True) == []
+    assert check_app_contract.version_problems(root, "0.19.0") == []
 
 
-def test_a_change_to_the_declared_surface_is_not_a_fix(tmp_path: Path) -> None:
+def test_a_change_to_the_declared_surface_cannot_ship_as_a_patch(tmp_path: Path) -> None:
     root = _repository(tmp_path)
     declaration = (ROOT / DECLARATION).read_text(encoding="utf-8")
 
@@ -614,21 +622,18 @@ def test_a_change_to_the_declared_surface_is_not_a_fix(tmp_path: Path) -> None:
     reworded = declaration.replace('note = "File > Open Recent and the Dock menu."', 'note = "x"')
     assert reworded != declaration
     _write(root, {DECLARATION: reworded + "\n# A comment.\n"})
-    assert check_app_contract.change_problems(root, "main") == []
+    assert check_app_contract.version_problems(root, "0.18.1") == []
 
-    # A key the app begins to read is, and a fix does not name it.
+    # A key the app begins to read is, and even allow_contract_fix does not permit a patch.
     wider = declaration.replace(
         '"targets[].git", "problem"]', '"targets[].git", "limit", "problem"]'
     )
     assert wider != declaration
     _write(root, {DECLARATION: wider})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and "declares a different surface" in problems[0]
-    _write(root, {"changelog.d/mb-new1.md": f"{FIX_MARK} `--recent --json` is UTC again.\n"})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and "a fix keeps what the app reads" in problems[0]
-    _write(root, {"changelog.d/mb-new1.md": f"{CHANGE_MARK} The app reads `limit`.\n"})
-    assert check_app_contract.change_problems(root, "main") == []
+    problems = check_app_contract.version_problems(root, "0.18.1", allow_contract_fix=True)
+    assert len(problems) == 1 and "App contract changed since v0.18.0" in problems[0]
+    assert "0.19.0" in problems[0]
+    assert check_app_contract.version_problems(root, "0.19.0") == []
 
 
 def test_a_copied_value_and_a_behavior_are_part_of_the_contract(tmp_path: Path) -> None:
@@ -637,34 +642,29 @@ def test_a_copied_value_and_a_behavior_are_part_of_the_contract(tmp_path: Path) 
 
     root = _repository(tmp_path)
     _write(root, {COPIES: "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 16\n"})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and "a different value for one the app copies" in problems[0]
-    # An app already installed keeps the old number, so it is no fix either.
-    _write(root, {"changelog.d/mb-new1.md": f"{FIX_MARK} The port walk tries 16 ports.\n"})
-    assert check_app_contract.change_problems(root, "main")
-    _write(root, {"changelog.d/mb-new1.md": f"{CHANGE_MARK} The port walk tries 16 ports.\n"})
-    assert check_app_contract.change_problems(root, "main") == []
+    problems = check_app_contract.version_problems(root, "0.18.1", allow_contract_fix=True)
+    assert len(problems) == 1 and "App contract changed since v0.18.0" in problems[0]
+    assert check_app_contract.version_problems(root, "0.19.0") == []
 
     # A behavior the app begins to rely on is a different surface, whatever the goldens say.
-    (root / "changelog.d/mb-new1.md").unlink()
     _write(root, {COPIES: "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n"})
     declaration = (ROOT / DECLARATION).read_text(encoding="utf-8")
     _write(root, {DECLARATION: declaration + PINNED_BY_A_FILE.format(holds="x")})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and "declares a different surface" in problems[0]
+    problems = check_app_contract.version_problems(root, "0.18.1")
+    assert len(problems) == 1 and "App contract changed since v0.18.0" in problems[0]
 
     # So is the text a pin file must hold: it is the page's marker that the app looks for.
     marker = 'holds = \'"data-web-view": "open"\''
     assert marker in declaration
     renamed = declaration.replace(marker, marker.replace('"open"', '"main"'))
     _write(root, {DECLARATION: renamed})
-    problems = check_app_contract.change_problems(root, "main")
-    assert len(problems) == 1 and "declares a different surface" in problems[0]
+    problems = check_app_contract.version_problems(root, "0.18.1")
+    assert len(problems) == 1 and "App contract changed since v0.18.0" in problems[0]
 
 
 def test_a_name_or_an_order_is_no_part_of_the_contract(tmp_path: Path) -> None:
     """A refactor that moves a constant, and tidying the declaration, change nothing the
-    app reads, so neither is asked for a changelog entry."""
+    app reads, so a patch release still passes."""
 
     root = _repository(tmp_path)
     declaration = (ROOT / DECLARATION).read_text(encoding="utf-8")
@@ -674,7 +674,7 @@ def test_a_name_or_an_order_is_no_part_of_the_contract(tmp_path: Path) -> None:
         _write(root, {DECLARATION: text})
         if copies is not None:
             _write(root, {COPIES: copies})
-        assert check_app_contract.change_problems(root, "main") == []
+        assert check_app_contract.version_problems(root, "0.18.1") == []
 
     # A copied definition moves to another module, with its value.
     here = "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT"
@@ -708,16 +708,66 @@ def test_a_name_or_an_order_is_no_part_of_the_contract(tmp_path: Path) -> None:
     )
 
 
-def test_a_change_main_made_is_not_this_branchs(tmp_path: Path) -> None:
-    """In the middle of merging main in, ``HEAD`` is still the commit before the merge."""
-
+def test_check_release_cli_reports_status_and_exit_codes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     root = _repository(tmp_path)
-    _git(root, "checkout", "-q", "main")
-    _write(root, {GOLDEN: "# the golden, changed on main\n"})
-    _git(root, "commit", "-qam", "main changes the contract")
-    _git(root, "checkout", "-q", "topic")
-    _write(root, {GOLDEN: "# the golden, changed on main\n"})
-    assert check_app_contract.change_problems(root, "main") == []
+    assert check_app_contract.main(["check-release", "--version", "0.18.1"], root=root) == 0
+    assert "no contract changes since v0.18.0" in capsys.readouterr().out
+
+    # Empty --since is refused rather than silently falling back to previous_release_tag.
+    assert (
+        check_app_contract.main(["check-release", "--version", "0.18.1", "--since", ""], root=root)
+        == 1
+    )
+    assert "non-empty" in capsys.readouterr().err
+
+    _write(root, {COPIES: "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 16\n"})
+    assert check_app_contract.main(["check-release", "--version", "0.18.1"], root=root) == 1
+    assert "App contract changed since v0.18.0" in capsys.readouterr().out
+    assert check_app_contract.main(["check-release", "--version", "0.19.0"], root=root) == 0
+    assert "declared surface changed since v0.18.0" in capsys.readouterr().out
+
+
+def test_version_problems_fails_closed_on_missing_tags_corrupt_toml_and_git_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A patch release above 0.0.Z with no prior v* tag fails closed (shallow/tagless clone).
+    tagless = tmp_path / "tagless"
+    _write(
+        tagless,
+        {
+            DECLARATION: (ROOT / DECLARATION).read_text(encoding="utf-8"),
+            GOLDEN: "# golden\n",
+            COPIES: "metabrowser.server_utils:DEFAULT_PORT_SEARCH_COUNT = 32\n",
+        },
+    )
+    _git(tagless, "init", "-q", "-b", "main")
+    _git(tagless, "add", ".")
+    _git(tagless, "commit", "-qm", "no tags")
+    problems = check_app_contract.version_problems(tagless, "0.18.1")
+    assert len(problems) == 1 and "no prior v* release tag" in problems[0]
+    assert check_app_contract.version_problems(tagless, "0.19.0") == []
+
+    # Corrupt TOML at head raises ContractError rather than collapsing to None == None.
+    _write(tagless, {DECLARATION: "not valid = [toml\n"})
+    with pytest.raises(app_contract.ContractError):
+        check_app_contract.version_problems(tagless, "0.18.1")
+    with pytest.raises(app_contract.ContractError):
+        check_app_contract.version_problems(tagless, "0.19.0")
+
+    # Git I/O failure propagates as ContractError instead of returning absent files.
+    root = _repository(tmp_path)
+    original_run_git = app_contract._run_git  # pyright: ignore[reportPrivateUsage]
+
+    def fail_show(repo: Path, *args: str) -> str:
+        if args and args[0] == "show":
+            raise app_contract.ContractError("simulated git show I/O error")
+        return original_run_git(repo, *args)
+
+    monkeypatch.setattr(app_contract, "_run_git", fail_show)
+    with pytest.raises(app_contract.ContractError, match="simulated git show I/O error"):
+        app_contract.contract_delta(root, since="v0.18.0", head="HEAD")
 
 
 # ── Asking a metab ──────────────────────────────────────────────────

@@ -2,8 +2,9 @@ name: Publish to PyPI
 
 # Tag-triggered Python release pipeline (D4 Option A2 in
 # docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md):
-#   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main, empty
-#      changelog.d/, empty [tool.uv.sources], and clean doc pins (contents: read).
+#   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main,
+#      CHANGELOG.md section for X.Y.Z, macOS app-contract version rules, empty
+#      [tool.uv.sources], and clean doc pins (contents: read).
 #   2. `gate` runs `.github/workflows/_release-gate.yml` (read-only, cache-free,
 #      parallel Tier 4 matrix + build-once wheel/sdist + immutable artifact-manifest.json).
 #   3. `publish-pypi` is the ONLY job holding `environment: pypi` and `id-token: write`

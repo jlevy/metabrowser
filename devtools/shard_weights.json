@@ -267,7 +267,6 @@
   "tests/test_category_icons.py": 0.04,
   "tests/test_change_size_line_js.py": 0.08,
   "tests/test_changed_files_display.py": 0.3,
-  "tests/test_changelog.py": 0.72,
   "tests/test_chart_theme_behavior_js.py": 0.07,
   "tests/test_charts.py": 0.04,
   "tests/test_check_app_contract.py": 8.13,

@@ -999,3 +999,17 @@ def test_macos_app_workflow_triggers_every_webkit_layout_stylesheet(tmp_path: Pa
         "on.push.paths is missing 'src/metabrowser/builtin_plugins/diff/styles.css'" in e
         for e in errors
     )
+
+
+def test_publish_plan_job_must_fetch_full_history() -> None:
+    import yaml
+
+    from devtools.check_ci import PUBLISH, check_publish
+
+    publish_text = (ROOT / PUBLISH).read_text(encoding="utf-8")
+    assert check_publish(yaml.safe_load(publish_text)) == []
+    shallow = publish_text.replace("fetch-depth: 0", "fetch-depth: 1", 1)
+    assert shallow != publish_text
+    assert check_publish(yaml.safe_load(shallow)) == [
+        "publish.yml plan job must check out with fetch-depth: 0"
+    ]
