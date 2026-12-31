@@ -3,14 +3,18 @@ type: is
 id: is-01mb6bwz42sgyb4xhpnp13eppg
 title: Audit and fix Complexity Contours glyph shapes and file role visibility
 kind: bug
-status: open
+status: in_progress
 priority: 2
-version: 2
+version: 3
+delegate: antigravity-c7a72ff5@spud10
 labels: []
 dependencies: []
 parent_id: is-01mb5nec4ej3fzd10vf15dgbnk
+hold: null
+hold_until: null
 created_at: 2026-12-31T15:36:05.505Z
-updated_at: 2026-12-31T15:39:41.934Z
+updated_at: 2026-12-31T16:43:54.692Z
+started_at: 2026-12-31T16:43:54.691Z
 ---
 In Complexity Contours on real repos, nodes appear almost exclusively as circles despite test files, wrappers, monoliths, and docs. Audit role classification, graph truncation/inclusion, glyph size/contrast, and legend honesty.
 
