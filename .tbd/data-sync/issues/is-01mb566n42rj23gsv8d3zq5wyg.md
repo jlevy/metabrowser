@@ -5,8 +5,45 @@ title: Resolve the CLI and native macOS release readiness review
 kind: task
 status: in_progress
 priority: 1
-version: 14
+version: 15
 spec_path: TODO.md
+definition:
+  text: |
+    # CLI and native app release fixes
+
+    The branch starts at Metabrowser `2575a82ce`. Integrate changes into a single reviewable
+    pull request. The Metaproc adapter has its own package, dependency lock and review.
+    Qualify the CLI before qualifying the Mac app against the published wheel.
+
+    | Review | Bead | Acceptance |
+    | --- | --- | --- |
+    | A1, A2 (runtime), A18–A20 | mb-e33v | Keep existing custom definitions safe through both cleanup selectors, handle an edit during download and prevent offline fetching. Reject invalid blobs, preserve fallback and keep storage work off the event loop. |
+    | A4, A5, A17 | mb-px9x | Restore the target view, filters and anchors. Preserve an active log when writes stop and scope failures to the requesting document. |
+    | A2 (native), A13–A15, A24 | mb-xrzg | Honor the explicit offline flag. Update trusted tools, minimize stored paths, deliver readiness and labels for the right page and address actor warnings. |
+    | A9 (header), A16 (narrow layout) | mb-4lya | Test the pending header with and without metadata and the data visible at small dimensions. |
+    | A3, A21 | mb-7ksh | Match Git across equal and skewed timestamps and avoid repeated pairwise scans. |
+    | A6, A16 (keyboard), A22 | mb-ba3e | Keep results tied to the active filters, give keyboard users an equivalent path, and test cancellation, clear and distinct roots. |
+    | A23 | mb-obz0 | Exercise repeated navigation through large discussions with retained payload accounting. |
+    | A10 and A11 | mb-g9hi | Prove the exact product, checkout and digests at each promotion step. Reject unrelated rehearsal results. |
+    | A7, A8, A9 (native release CI) | mb-ul67 | Test the declared runtime and the development CLI. Guard the signing path and coordinate the existing owner setup in mb-i2tn. |
+    | A9 | mb-13d3 | Diagnose hosted GitHub, Chrome and local timing failures and add focused regressions for confirmed causes. |
+    | A12 | mb-s4kh | Explain the SDK break and qualify the downstream adapter. Preserve the published pin until a compatible CLI ships. |
+    | A25 | mb-bqq3 | Reconcile the current released milestones, cache format, skill, upgrade and rollback guidance. |
+
+    Each writer has a separate worktree and owns regression coverage.
+    The coordinator integrates commits and verifies the coupled CLI and app changes.
+    A separate Astra reviewer examines the pinned pull request for correctness and technical
+    design. Address findings and verify the final commit before handoff.
+
+    The release owner controls signing credentials, protected deployment approval, settings,
+    version selection, tags and publication.
+    Release qualification requires a quiet performance comparison, setup and upgrade
+    exercises, candidate-specific CI and rehearsal, and a signed download check.
+
+    <!-- This document follows common-doc-guidelines.md.
+    See github.com/jlevy/practical-prose and review guidelines before editing.
+    -->
+  source: inline
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -27,7 +64,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-31T04:37:17.045Z
-updated_at: 2026-12-31T04:38:23.484Z
+updated_at: 2026-12-31T04:47:45.265Z
 started_at: 2026-12-31T04:38:23.482Z
 ---
 Implement Review A of Metabrowser 2575a82ce. Preserve edited data and offline intent, correct history and navigation, harden native behavior and release evidence, and check the downstream SDK. Track individual work in child issues. Qualify the code in one PR before separate release decisions.
