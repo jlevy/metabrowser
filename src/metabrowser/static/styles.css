@@ -1683,11 +1683,13 @@
      scales from `12 px` (`<= 800 px`) to `32 px` (`>= 1800 px`).
      `--view-header-padding-top` is re-bound on `.preview-frame > *` so view
      headers track the pane's block pad rather than `:root`'s 16 px fallback.
-   - Navigation column (`.tree-pane > *`): continuous piecewise-linear ramp
-     `clamp(8px, 4cqi, 20px)` for `--pane-header-padding-x`
-     (8 px <= 200 px, staying >= `--tab-compact-padding-x` 6 px; 12 px at the
-     default 300 px column; 20 px cap >= 500 px). `:root` keeps 12 px so main-pane
-     readers (`.page-reading-column`, `.diff-toolbar`, HTML/PDF bars) are unaffected.
+   - Navigation column (`.tree-pane > *`): integer-snapped continuous ramp
+     `clamp(8px, round(nearest, 4cqi, 1px), 20px)` for `--pane-header-padding-x`
+     (8 px <= 200 px, staying >= `--tab-compact-padding-x` 6 px; exact 12 px at
+     the default 300 px column despite its 1 px border; 20 px cap >= 500 px).
+     Integer snapping eliminates subpixel LayoutUnit drift on tree/stack rows
+     and cuts resize churn. `:root` keeps 12 px so main-pane readers
+     (`.page-reading-column`, `.diff-toolbar`, HTML/PDF bars) are unaffected.
    - `--content-padding-x-shown` (`inherits: false`): evaluated solely on
      `#preview-pane` while `[data-nav-collapsed]` is active so `nav-collapse.js`
      knows the exact shown gutter to glide toward on Show without duplicating
@@ -1738,7 +1740,7 @@
 }
 
 .tree-pane > * {
-  --pane-header-padding-x: clamp(8px, 4cqi, 20px);
+  --pane-header-padding-x: clamp(8px, round(nearest, 4cqi, 1px), 20px);
 }
 
 /* Leaf-subtree style firewall: stop registered-length custom property invalidation
