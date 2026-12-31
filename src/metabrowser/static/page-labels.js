@@ -803,6 +803,12 @@
 
   window.MetabrowserPageLabels = Object.freeze({
     addressChanged,
+    // The native cover can reject an early message. Recompute from this entry
+    // when the host confirms its URL, even if the heading has not changed.
+    replay() {
+      published = "";
+      publish();
+    },
     prepareHistoryTransition,
     surfaceActivated,
   });

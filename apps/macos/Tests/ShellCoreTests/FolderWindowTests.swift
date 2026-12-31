@@ -481,6 +481,50 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func committedLabelsArriveAfterRevealAndRemainOnTheBackItem() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("""
+            <div id="preview-pane"></div>
+            <script>
+            window.MetabrowserPageLabels = {
+                replay() {
+                    window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                        kind: "label", url: location.href, title: "Fix navigation"
+                    });
+                }
+            };
+            window.MetabrowserPageLabels.replay();
+            </script>
+            """.utf8)
+        let server = try LocalHTTPServer(body: html, contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("history-cover"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        let url = origin.appending(path: "commit/abc123")
+        page.attach(ServerEndpoint(origin: origin, entryURL: url), authorization: .none)
+        let view = page.webView
+        try #require(await eventually(within: .seconds(5)) {
+            view.backForwardList.currentItem != nil && !view.isLoading
+        })
+        let item = try #require(view.backForwardList.currentItem)
+        #expect(page.historyLabel(for: item) == nil)
+        #expect(page.navigationState.url == nil)
+        _ = try await view.evaluateJavaScript("dispatchEvent(new Event('metabrowser:first-view-settled'))")
+        try #require(await eventually { page.historyLabel(for: item)?.title == "Fix navigation" })
+        #expect(page.navigationState.url == url)
+        _ = try await view.evaluateJavaScript("history.pushState(null, '', '/view/notes.md'); true")
+        try #require(await eventually { page.historyItems(.back).first === item })
+        #expect(page.historyLabel(for: item)?.title == "Fix navigation")
+        await harness.closeAll()
+    }
+
     @Test func nativeHistoryKeepsDuplicateAddressesSeparateAndResetsOnNewOrigin() async throws {
         await runAppKitEventLoop()
         ignoreSIGPIPELikeTheApp()

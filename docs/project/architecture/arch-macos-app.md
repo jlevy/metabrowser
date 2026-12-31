@@ -1071,6 +1071,9 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   behind the opaque `statusView` so WebKit keeps
   `document.visibilityState === "visible"` and runs `requestAnimationFrame`, layout, and
   paint before the cover lifts.
+  A commit link waits for Git discovery and the addressed commit or its error.
+  After reveal the app asks the committed page for its current label again because the
+  bridge ignores history messages from covered documents.
   At launch, `WebViewPrewarmer` stages one blank `DropAwareWebView` so WebKit’s XPC
   helper processes warm while `metab` starts, and `WebConfiguration` sets
   `preferences.inactiveSchedulingPolicy = .throttle` so detached background folder pages

@@ -400,7 +400,7 @@ const SHELL_FUNCTIONS = [
   "_createInventoryEventSource",
   "showNavigationLanding",
   "settleUnclaimedPreview",
-  "settleCommitRoutePreview",
+  "settleFirstView",
   "retryUnreachablePreview",
   "deliverNavigationFragment",
   "showPreviewTab",
@@ -2024,26 +2024,51 @@ async function reconnectRetry() {
 }
 
 async function startupSettle() {
-  // The startup settle runs once the shell tools, and with them the Git panel,
-  // have settled. Only a /commit/ route waits on that panel to select something.
+  function start(shell) {
+    const ready = [];
+    const tools = deferred();
+    const page = shell.sandbox;
+    page.Event = Event;
+    page.scheduleTopRootFilesWarmup = () => {};
+    page.dispatchEvent = (event) => {
+      if (event.type === "metabrowser:first-view-settled") {
+        ready.push(shell.pane());
+      }
+      return true;
+    };
+    page.settleFirstView(page.navigationController.start(), tools.promise);
+    return { ready, tools };
+  }
+
   const noOwner = createShell("/commit/abc123", refusedFetch);
-  await noOwner.sandbox.navigationController.start();
-  noOwner.sandbox.settleCommitRoutePreview();
+  const failed = start(noOwner);
+  await settle();
+  assert.equal(failed.ready.length, 0, "the cancelled Files route cannot reveal a commit");
+  failed.tools.resolve();
+  await settle();
+  assert.match(failed.ready[0].shows, /commit.*reload/i);
 
   const gitOwner = createShell("/commit/abc123", refusedFetch);
-  await gitOwner.sandbox.navigationController.start();
+  const loading = start(gitOwner);
+  await settle();
+  assert.equal(loading.ready.length, 0);
   gitOwner.claimGit("abc123");
-  gitOwner.sandbox.settleCommitRoutePreview();
+  loading.tools.resolve();
+  await settle();
+  assert.deepEqual(loading.ready.map((pane) => pane.owner), ["git"]);
 
   // A /view/ route whose selection has not claimed the pane yet keeps the
   // shipped loading state, then its own selection settles it.
   const viewRoute = createShell("/view/docs/guide.md", (requested) =>
     Promise.resolve(jsonResponse({ kind: "text", path: requested })),
   );
-  viewRoute.sandbox.settleCommitRoutePreview();
   const viewBeforeSelection = viewRoute.pane();
-  await viewRoute.sandbox.navigationController.start();
+  const file = start(viewRoute);
   await settle();
+  assert.equal(file.ready[0].phase, "content", "a Files landing never waits for Git");
+  file.tools.resolve();
+  await settle();
+  assert.equal(file.ready.length, 1);
 
   // A location that selects nothing lands on the prompt.
   const nowhere = createShell("/elsewhere", refusedFetch);

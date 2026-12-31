@@ -9124,12 +9124,9 @@ function showNavigationLanding(prompt) {
   }
 }
 
-// The shell ships a loading preview because every route it serves selects
-// something. When startup ends with no producer having claimed the pane — a
-// /commit/ route whose Git panel could not restore it, or navigation that
-// failed to start — nothing is selected or loading, so show the prompt.
-function settleUnclaimedPreview() {
-  var html = previewPlaceholderHtml(previewPane.settleUnclaimed());
+/** @param {string} [message] */
+function settleUnclaimedPreview(message) {
+  var html = previewPlaceholderHtml(previewPane.settleUnclaimed(message));
   var preview = document.getElementById("preview-pane");
   if (html !== null && preview) {
     mountUnmanagedPreviewHost(preview, html, "landing");
@@ -9137,14 +9134,20 @@ function settleUnclaimedPreview() {
   }
 }
 
-// Only a /commit/ route and the neutral Commits entry wait on the Git panel to
-// select something; any other /view/ route is claimed by its own file
-// selection. Startup calls this once the shell tools, and with them the Git
-// panel, have settled.
-function settleCommitRoutePreview() {
-  if (window.MetabrowserNavigationRoute.parseCommit(location.pathname) || isGitHistoryLanding()) {
-    settleUnclaimedPreview();
-  }
+// A commit cancels Files navigation. Its first view belongs to Git discovery.
+function settleFirstView(navigation, tools) {
+  const commit = () => window.MetabrowserNavigationRoute.parseCommit(location.pathname);
+  const git = tools.finally(() => {
+    if (commit() || isGitHistoryLanding()) {
+      settleUnclaimedPreview("Could not load the commit. Reload the page to try again.");
+    }
+  });
+  const ready = commit() || isGitHistoryLanding() ? git : navigation;
+  ready.finally(() => {
+    firstViewSettled = true;
+    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
+    scheduleTopRootFilesWarmup();
+  });
 }
 
 // The inventory stream reopening means the server answers again. A selection
@@ -10469,29 +10472,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   // aggregates before any later recency selection repaints the panel
   // from /api/recent.
   await loadTree();
-  // The selected preview and its on-demand plugin assets share the local
-  // HTTP/1.1 connection pool with the tree. Start them after the first tree
-  // request so a folder renderer cannot delay the navigation's usable rows.
+  // Give the tree first use of the local HTTP/1.1 connection pool.
   const started = navigationController.start().catch((error) => {
     console.error("Could not initialize browser navigation", error);
     settleUnclaimedPreview();
   });
-  // For metabrowser.whenIdle and tiered T2 root-file warmup.
-  started.finally(() => {
-    firstViewSettled = true;
-    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
-    scheduleTopRootFilesWarmup();
+  const tools = initDeferredShellTools().catch((error) => {
+    console.error("metabrowser shell tools: init failed", { url: location.pathname }, error);
   });
-  // These application-lifetime controls are not prerequisites for a usable
-  // tree. Start their ordered on-demand bundle only after the first tree
-  // request settles, so eleven unrelated scripts cannot delay the inline row,
-  // DOMContentLoaded, that request, inventory, or navigation. The catalog feed
-  // repairs the ordering when its stream opened before the bundle arrived.
-  initDeferredShellTools()
-    .catch((error) => {
-      console.error("metabrowser shell tools: init failed", { url: location.pathname }, error);
-    })
-    .finally(settleCommitRoutePreview);
+  settleFirstView(started, tools);
   sourceFreshness().catch((error) => {
     console.error("metabrowser source freshness: init failed", error);
   });

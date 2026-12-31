@@ -769,7 +769,7 @@ type MetabrowserPreviewPaneLifecycle = Readonly<{
   placeholder(claim: number): MetabrowserPreviewPlaceholder;
   reconnected(): MetabrowserPreviewSelection | null;
   settle(claim: number, outcome: "content" | "error" | "unreachable"): boolean;
-  settleUnclaimed(): MetabrowserPreviewPlaceholder;
+  settleUnclaimed(message?: string): MetabrowserPreviewPlaceholder;
   snapshot(): Readonly<{
     claim: number;
     owner: string;
@@ -7191,6 +7191,7 @@ declare global {
   interface Window {
     MetabrowserPageLabels?: Readonly<{
       addressChanged(): void;
+      replay(): void;
       prepareHistoryTransition?(direction: "back" | "forward"): void;
       surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;

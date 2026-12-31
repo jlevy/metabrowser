@@ -1228,6 +1228,7 @@ extension FolderPage {
                 view.evaluateJavaScript("""
                     if (window.origin !== 'null' && location.href === \(address)) {
                         window.MetabrowserNativeNavigation?.setState({back: \(state.back), forward: \(state.forward)});
+                        window.MetabrowserPageLabels?.replay();
                     }
                     """, completionHandler: nil)
             }
