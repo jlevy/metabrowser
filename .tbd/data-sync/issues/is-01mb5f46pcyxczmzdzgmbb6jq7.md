@@ -3,9 +3,9 @@ type: is
 id: is-01mb5f46pcyxczmzdzgmbb6jq7
 title: Draft the metabrowser.dev design and delivery plan
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
@@ -19,10 +19,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-31T07:13:13.930Z
-updated_at: 2026-12-31T08:40:44.550Z
+updated_at: 2026-12-31T08:47:21.507Z
 started_at: 2026-12-31T07:13:34.440Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-31T08:47:21.507Z
+close_reason: "PR #1365 foregrounds work by dozens or hundreds of agents on local or remote filesystems. The plan specifies a demo of active sessions and Recent over SSH, with a concurrent workload check before launch. All 689 documentation tests and ci-ok passed. Local make verify remains blocked by volume permissions. Build and cutover remain open in mb-qqoi and mb-j5id."
 resolution: null
 duplicate_of: null
 ---
