@@ -107,7 +107,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         }
         for line in [GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFoundWithoutGh] {
             let failure = try #require(diagnosed(line))
-            #expect(failure.explanation.contains("Settings > CLI Setup"))
+            #expect(failure.explanation.contains("CLI Setup…"))
             #expect(!failure.explanation.contains("Settings > Setup"))
         }
     }

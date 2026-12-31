@@ -122,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// time it comes on screen.
     private lazy var openURLWindow = OpenURLWindowController(
         onOpen: { [weak self] in self?.checkEnteredLink($0) },
-        onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) })
+        onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) },
+        onRecovery: { [weak self] in self?.performSetupRecovery($0) })
     /// The panel's one request, waiting for its own dry run / cache lookup or for a runtime to check it.
     private let enteredLinkCheck = OpenURLSubmissionRunner()
     private var waitingEnteredLink: OpenURLPanel.Request?
@@ -645,17 +646,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if openURLWindow.setWaitingForRuntime(true, for: request) { waitingEnteredLink = request }
         } else {
             waitingEnteredLink = nil
-            openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+            openURLWindow.failed(Self.openURLRuntimeUnavailable, recovery: .openCLISetup, for: request)
         }
     }
 
     private static let openURLRuntimeUnavailable =
-        "Metabrowser needs a server runtime to open this URL. Find or choose metab in Settings > CLI Setup, then try again."
+        "Metabrowser needs the metab CLI to open this URL. Click Open CLI Setup… to configure it, then try again."
 
     private func failEnteredRuntimeWait() {
         guard let request = waitingEnteredLink else { return }
         waitingEnteredLink = nil
-        openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+        openURLWindow.failed(Self.openURLRuntimeUnavailable, recovery: .openCLISetup, for: request)
     }
 
     /// The panel no longer awaits this submission, so it cannot open when a runtime is
@@ -823,7 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard let alert = linkProblems.take() else { return }
             isShowingLinkModal = true
-            refuse(alert.message, alert.detail)
+            refuse(alert.message, alert.detail, recovery: alert.recovery)
             isShowingLinkModal = false
         }
         showNextLinkModal()
@@ -1058,11 +1059,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
     }
 
-    private func refuse(_ message: String, _ detail: String) {
+    private func refuse(_ message: String, _ detail: String, recovery: SetupRecoveryAction? = nil) {
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = detail
-        alert.runModal()
+        if let recovery {
+            alert.addButton(withTitle: recovery.buttonTitle)
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn {
+                performSetupRecovery(recovery)
+            }
+        } else {
+            alert.runModal()
+        }
+    }
+
+    private func performSetupRecovery(_ recovery: SetupRecoveryAction) {
+        switch recovery {
+        case .openCLISetup: showRuntimeSettings()
+        case .openCheckSetup: showCheckSetup(nil)
+        }
     }
 
     /// Runs `body` from the run loop rather than inside a main-actor job. A modal loop
@@ -1614,7 +1630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let alert = NSAlert()
         alert.messageText = "Metabrowser needs metab to open this location"
-        alert.informativeText = "Choose a working metab in Settings > CLI Setup to browse \(url.lastPathComponent). "
+        alert.informativeText = "Click Open CLI Setup… to configure metab and browse \(url.lastPathComponent). "
             + "You can also reveal it in Finder while repairing the runtime.\n\n\(path)"
         alert.addButton(withTitle: "Open CLI Setup…")
         alert.addButton(withTitle: "Reveal in Finder")
@@ -1647,11 +1663,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch EventLogLocation.action(for: answer) {
                 case .open(let segment):
                     self?.request(segment, inOwnFolder: true, as: .openedForTheApp)
-                case .tell(let title, let message):
+                case .tell(let title, let message, let recovery):
                     if case .unavailable(let reason) = answer {
                         AppLog.app.error("could not ask metab where the event log is: \(reason, privacy: .public)")
                     }
-                    self?.refuse(title, message)
+                    self?.refuse(title, message, recovery: recovery)
                 }
             }
         }

@@ -370,8 +370,11 @@ release, planned as 0.3.0, publish the CLI first.
 Its new app contract includes `metab font pull --all --builtins-only`. Until CLI 0.20.0
 reaches PyPI and passes [qualification](#choosing-a-version), keep
 `MetabRequirement.isReleased` false.
-The app’s `VERSION` and the published download instructions still describe 0.2.0. The
-tag workflow requires Developer ID signing and notarization.
+The app’s `VERSION` is already 0.3.0. Its
+[prepared notes](../apps/macos/release-notes/0.3.0.md) describe the earlier CLI pairing.
+Update them with the qualified CLI and the new background font behavior before tagging a
+build from this checkout.
+The tag workflow requires Developer ID signing and notarization.
 The [release runbook](../apps/macos/README.md#owner-setup) records the CI signing setup
 and GitHub protections under O4 and O5.
 

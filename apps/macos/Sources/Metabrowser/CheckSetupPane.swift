@@ -225,9 +225,13 @@ struct CheckSetupView: View {
             case .none:
                 Text("Run Doctor to check the selected CLI.").foregroundStyle(.secondary)
             case .unreadable(let reason, _):
-                Label("Doctor could not produce a readable report: \(reason).", systemImage: "xmark.octagon.fill")
-                    .foregroundStyle(.red).font(SettingsTypography.heading)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label {
+                    Text("Doctor could not produce a readable report: \(reason).")
+                } icon: {
+                    Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+                }
+                .font(SettingsTypography.heading)
+                .fixedSize(horizontal: false, vertical: true)
             case .report(let report):
                 let state: DoctorReport.State = report.ok ? .ok : .problem
                 VStack(alignment: .leading, spacing: 4) {
@@ -241,7 +245,12 @@ struct CheckSetupView: View {
                         Text(attention).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if !report.hasChecks {
-                        Text(DoctorRun.noChecks).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Label {
+                            Text(DoctorRun.noChecks).foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -271,11 +280,10 @@ struct DoctorCheckRow: View {
                 Text(row.title).bold()
                 Spacer()
                 Label {
-                    Text(row.state.label)
+                    Text(row.state.label).foregroundStyle(.secondary)
                 } icon: {
-                    row.state.image
+                    row.state.image.foregroundStyle(row.state.color)
                 }
-                .foregroundStyle(row.state.color)
             }
             Text(row.summary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -548,7 +548,11 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version: [0.2.0](release-notes/0.2.0.md), [0.1.0](release-notes/0.1.0.md).
+app version. The [0.3.0 notes](release-notes/0.3.0.md) describe the candidate prepared
+with CLI 0.19.0. A release from the current checkout needs the new CLI minimum qualified
+and the notes updated before tagging.
+Previous releases include [0.2.0](release-notes/0.2.0.md) and
+[0.1.0](release-notes/0.1.0.md).
 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
