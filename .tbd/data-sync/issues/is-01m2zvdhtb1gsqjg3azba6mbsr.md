@@ -3,9 +3,9 @@ type: is
 id: is-01m2zvdhtb1gsqjg3azba6mbsr
 title: Optional cleanup of local PR-sizing shortcut copies
 kind: task
-status: in_progress
+status: closed
 priority: 4
-version: 9
+version: 10
 spec_path: null
 refs:
   - kind: pr
@@ -17,9 +17,14 @@ dependencies: []
 parent_id: is-01m03tqjzm7j6qkxjeath5qe0d
 hold: null
 hold_until: null
+review: null
 created_at: 2026-09-20T16:47:01.961Z
-updated_at: 2026-12-26T13:39:19.049Z
+updated_at: 2026-12-31T09:58:10.528Z
 started_at: 2026-09-23T00:38:14.508Z
+closed_at: 2026-12-31T09:58:10.528Z
+close_reason: "Merged to main in stack #1249 (PR #1247 + PR #1248, e5e3153) with 25/25 CI and macOS checks green."
+resolution: null
+duplicate_of: null
 ---
 Optional maintenance. PR #219 (merged 2026-10-26) added local PR-sizing shortcut guidance as doc forks under .tbd/doc-forks/base/shortcut/ and docs/tbd/shortcuts/. tbd v0.10.0 (2026-10-02) and v0.11.0 (2026-11-09) were released after upstream tbd PR #316 merged (2026-09-20): compare the shipped shortcuts with the local copies and remove duplicates where the text is equivalent. Not a prerequisite for any feature work, testing, landing, or release.
 
