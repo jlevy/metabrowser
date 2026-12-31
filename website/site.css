@@ -272,13 +272,12 @@ body.mb-home-body .kpress-prose > h1:first-child {
   letter-spacing: -0.028em;
   line-height: 1.13;
   color: var(--text);
-  max-width: 24ch;
+  max-width: 28ch;
   text-wrap: balance;
   margin: 0 0 12px;
 }
 
-/* Subtle Gelasio italic editorial highlight inside Public Sans hero and callouts. */
-body.mb-home-body .kpress-prose > h1:first-child em,
+/* Subtle Gelasio italic editorial accent for callout notes. */
 .mb-serif-accent {
   font-family: var(--kpress-host-font-serif);
   font-style: italic;

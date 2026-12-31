@@ -52,13 +52,13 @@ backend server, user accounts, or hosted Metabrowser session.
 
 - **Fontset:** Self-hosted `Public` fontset compiled via
   `metabrowser.fonts.compile_fontset_css("public", ...)` with verified `.woff2` blobs in
-  `website/fonts/`. KPress renders with `font_mode="host"` so KPress never loads unused
-  bundled monospace sheets.
+  `website/fonts/`. KPress renders with `mono_font="system"` so KPress never loads
+  unused bundled monospace sheets.
 - **Homepage typography (`/`):** Dominant **Public Sans** (`--font-sans`) across the
   header, display headline, lede, action strip, showcase controls, feature grid, and
   footer. Subtle **Gelasio italic** (`.mb-serif-accent` reading
-  `--kpress-host-font-serif`) highlights a single deliberate accent phrase in the hero
-  and editorial callouts without turning the landing page into a serif essay.
+  `--kpress-host-font-serif`) highlights editorial callouts without turning the landing
+  page into a serif essay.
 - **Manuals typography (`/docs/`):** Reads in Metabrowser’s KPress document engine with
   a persisted **Sans | Serif** toggle (`kpress.proseFont`, defaulting to `sans` or the
   reader’s stored preference) and upright `h2`s in sans mode
@@ -82,8 +82,8 @@ backend server, user accounts, or hosted Metabrowser session.
      Dark / System theme toggle button.
 2. **Compact Above-the-Fold Hero:**
    - Crisp Public Sans headline
-     (`The fastest way to browse millions of files and thousands of PRs.` with subtle
-     Gelasio italic accent) and a concise two-line subtitle.
+     (`Browse millions of files and thousands of PRs effortlessly.`) and a concise
+     two-line subtitle.
    - One compact, unified **Get Started** band (`.mb-start-grid`) placing both start
      paths side by side on desktop (stacked on narrow screens) so the showcase begins
      above the fold:

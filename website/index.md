@@ -54,7 +54,7 @@ manuals_highlights:
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]
   - [Plugin Quickstart, "../docs/plugin-quickstart.md", "Turn any format or dataset into a native view"]
 ---
-# The fastest way to browse *millions of files* and *thousands of PRs.*
+# Browse millions of files and thousands of PRs effortlessly.
 
 See what dozens or hundreds of agents are changing on local or remote filesystems.
 Works offline, extends in two files, and runs in a native macOS app or any web browser.

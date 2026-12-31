@@ -156,7 +156,7 @@ try {
       [main, ".tabs", ".examples"],
       [
         [".kpress-prose > h1", "Public Sans"],
-        [".kpress-prose > h1 em", "Gelasio"],
+        [".mb-serif-accent", "Gelasio"],
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
     );
