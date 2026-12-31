@@ -238,9 +238,9 @@ make macos-release NOTARIZE=0  # the rehearsal, which checks its image too
 ## Building a Release
 
 The [0.2.0 alpha](release-notes/0.2.0.md) is ad hoc signed.
-The next target is a Developer ID signed and notarized 0.3.0 image built by
-[the tag workflow](#ci-releases-githubworkflowsmacos-releaseyml).
-The CLI minimum on `main` is pending on PyPI. Follow
+The next target is a Developer ID signed and notarized 0.3.1 image built by
+[the tag workflow](#ci-releases-githubworkflowsmacos-releaseyml), qualified against
+published CLI 0.20.0. Follow
 [Choosing a Version](../../docs/dev-publishing.md#choosing-a-version) before preparing
 the app. See the
 [publishing plan](../../docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
@@ -548,9 +548,9 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version. The [0.3.0 notes](release-notes/0.3.0.md) describe the candidate prepared
-with CLI 0.19.0. A release from the current checkout needs the new CLI minimum qualified
-and the notes updated before tagging.
+app version. The [0.3.1 notes](release-notes/0.3.1.md) describe the Developer ID signed
+and notarized release qualified against CLI 0.20.0 (superseding the unpublished
+[0.3.0](release-notes/0.3.0.md) tag).
 Previous releases include [0.2.0](release-notes/0.2.0.md) and
 [0.1.0](release-notes/0.1.0.md).
 
