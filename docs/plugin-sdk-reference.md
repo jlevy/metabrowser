@@ -1738,6 +1738,12 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   Wrap a background thread’s cache work with `bound_cache_worker(work, cancel=...)`. It
   keeps the lease through the worker’s last access and calls the optional cancellation
   function when its runtime closes.
+- **Live file follow:** `open_follow_file(path)` is a context manager that opens a local
+  uncompressed regular file under the served root with non-following (`O_NOFOLLOW`)
+  descriptor safety and yields its raw POSIX `int` file descriptor; `FOLLOW_PAGE_BYTES`
+  and `FOLLOW_ANCHOR_BYTES` give the standard byte-window and anchor-digest bounds, and
+  `stat_result_generation(stat_result)` builds the stable file-generation token paired
+  with `/api/events/watch`.
 - **Live events and HTTP caching:** `publish_plugin_event(plugin, topic, payload)`
   publishes a bounded (`PLUGIN_EVENT_MAX_BYTES`) finite-JSON `plugin.event` frame onto
   the active `/api/events` stream from any worker thread or request handler, returning

@@ -748,6 +748,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/agents/conversation",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/agents/live",
       "methods": [
         "GET",
@@ -1581,7 +1589,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 149
+  "count": 150
 }
 ? 0
 ```

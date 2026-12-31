@@ -356,7 +356,11 @@ def _make_data_hook_handler(
             )
             return _plugin_error_response(f"{type(exc).__name__}: {exc}")
         if isinstance(result, Response):
-            if result.status_code >= 500:
+            # Preserve intentional retryable 503 responses (carrying RFC 9110 Retry-After,
+            # such as `catalog_incomplete` warmup payloads) while degrading unexpected 5xx.
+            if result.status_code >= 500 and not (
+                result.status_code == 503 and bool(result.headers.get("retry-after", "").strip())
+            ):
                 LOG.warning(
                     "metabrowser data-hook %s/%s returned HTTP %s; degrading",
                     plugin.name,

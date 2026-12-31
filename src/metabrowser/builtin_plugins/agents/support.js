@@ -102,6 +102,33 @@ export function ensureLogStyles(doc = document) {
 }
 
 /**
+ * The Conversation view's rules (`conversation.css`), loaded on demand with Session.
+ *
+ * @param {Document} [doc]
+ * @returns {Promise<void>}
+ */
+export function ensureConversationStyles(doc = document) {
+  return ensureSheet("conversation.css", doc);
+}
+
+/**
+ * Fetch one bounded page from `/api/plugin/agents/conversation`.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Record<string, string>} query
+ * @param {AbortSignal} signal
+ */
+export async function readConversation(mb, query, signal) {
+  return /** @type {import("./conversation-state.js").ConversationPage} */ (
+    /** @type {unknown} */ (
+      await mb.perf.measureAsync("agents:conversationRead", () =>
+        mb.fetchPluginData("agents", "conversation", query, { signal }),
+      )
+    )
+  );
+}
+
+/**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).
  *

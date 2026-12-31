@@ -18,7 +18,18 @@
   gap: var(--content-padding-y);
 }
 
+.agents-session-mode {
+  padding-inline-start: 0;
+}
+
+.agents-session-conversation {
+  --reading-region-measure: var(--doc-measure);
+  container: agents-transcript / inline-size;
+}
+
 .agents-sections[hidden],
+.agents-session-mode[hidden],
+.agents-session-reading-conversation :is(.agents-stats, .agents-relatives),
 .agents-table-wrap[hidden],
 .agents-pager[hidden],
 .agents-more[hidden],

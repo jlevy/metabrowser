@@ -55,7 +55,7 @@ const STATUS_BADGES = Object.freeze({
 });
 
 /** @param {string} status */
-function statusBadge(status) {
+export function statusBadge(status) {
   return Object.hasOwn(STATUS_BADGES, status)
     ? /** @type {Record<string, string>} */ (STATUS_BADGES)[status]
     : "badge-pending";

@@ -157,8 +157,12 @@ try {
     plainAssets,
   );
   check(
-    "nor are the home's, the list's, or the session page's modules",
-    !plainAssets.some(([name]) => /^(home|session|session-list|session-rows)\.js/.test(name)),
+    "nor are the home's, the list's, the session page's, or the conversation's modules",
+    !plainAssets.some(([name]) =>
+      /^(home|session|session-list|session-rows|conversation|conversation-state)\.(js|css)/.test(
+        name,
+      ),
+    ),
     plainAssets,
   );
   check(
@@ -459,6 +463,15 @@ try {
     claudeTabs,
   );
   check(
+    "Session opens on Conversation by default and paints messages",
+    await until(
+      chrome,
+      `${SHOWN}?.view.querySelector('[data-agents-mode="conversation"][aria-selected="true"]') !== null && ` +
+        `${SHOWN}?.view.querySelectorAll(".agents-conversation-event").length >= 2`,
+    ),
+  );
+  await chrome.evaluate(`${SHOWN}.view.querySelector('[data-agents-mode="events"]').click()`);
+  check(
     "its events paint",
     await until(chrome, `${SHOWN}?.view.querySelectorAll(".agents-event").length >= 10`),
   );
@@ -562,6 +575,15 @@ try {
     rolloutTabs,
   );
   check("and opens on Session", rolloutTabs?.active === "session", rolloutTabs);
+  check(
+    "a compressed rollout opens Conversation from indexed history",
+    await until(
+      chrome,
+      `${SHOWN}?.view.querySelector('[data-agents-mode="conversation"][aria-selected="true"]') !== null && ` +
+        `${SHOWN}?.view.querySelectorAll(".agents-conversation-event").length >= 2`,
+    ),
+  );
+  await chrome.evaluate(`${SHOWN}.view.querySelector('[data-agents-mode="events"]').click()`);
   check(
     "its events paint",
     await until(chrome, `${SHOWN}?.view.querySelectorAll(".agents-event").length >= 5`),

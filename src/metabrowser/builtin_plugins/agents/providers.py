@@ -51,6 +51,7 @@ class Provider:
     extract_usage_line: Callable[[bytes], UsageDelta | None] | None = None
     extract_usage_document: Callable[[Path], UsageDelta | None] | None = None
     is_transcript_path: Callable[[Home, Path], bool] | None = None
+    direct_file_summary: Callable[[Home, Path], SessionSummary | None] | None = None
 
 
 def provider_for(name: str | None) -> Provider | None:
@@ -129,6 +130,7 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         extra_key_files=_claude_extra_key_files,
         extract_usage_line=claude.extract_usage_line,
         is_transcript_path=claude.is_transcript_path,
+        direct_file_summary=claude.file_summary,
     ),
     "codex": Provider(
         agent="codex",
@@ -145,6 +147,7 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         ),
         extract_usage_line=codex.extract_usage_line,
         is_transcript_path=codex.is_transcript_path,
+        direct_file_summary=codex.file_summary,
     ),
     "antigravity": Provider(
         agent="antigravity",
@@ -158,6 +161,7 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         discover_limit=lambda: antigravity.DISCOVER_LIMIT,
         extract_usage_line=antigravity.extract_usage_line,
         is_transcript_path=antigravity.is_transcript_path,
+        direct_file_summary=antigravity.file_summary,
     ),
     "gemini": Provider(
         agent="gemini",
@@ -171,6 +175,7 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         discover_limit=lambda: gemini.DISCOVER_LIMIT,
         extract_usage_document=gemini.extract_usage_document,
         is_transcript_path=gemini.is_transcript_path,
+        direct_file_summary=gemini.file_summary,
     ),
 }
 

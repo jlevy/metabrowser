@@ -70,7 +70,7 @@ _SQLITE_ALLOWED_FUNCTIONS: Final = frozenset(
         "count",
     }
 )
-_SQLITE_ALLOWED_PRAGMAS: Final = frozenset({"table_info", "table_list"})
+_SQLITE_ALLOWED_PRAGMAS: Final = frozenset({"table_info", "table_list", "index_list", "index_info"})
 _SQLITE_SIDECARS: Final = ("-wal", "-shm", "-journal")
 
 

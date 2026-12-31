@@ -555,3 +555,39 @@ def locate_by_path(
         if entry.summary.session_id == stem:
             return entry
     return None
+
+
+def file_summary(home: Home, file: Path) -> SessionSummary | None:
+    """Read one addressed Gemini CLI chat's stat metadata without scanning all chats."""
+
+    if not _is_chat_path(file, home):
+        return None
+    try:
+        info = os.lstat(file)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    slug = file.parent.parent.name
+    slug_to_cwd = _project_slug_map(home)
+    return SessionSummary(
+        agent=AGENT,
+        session_id=file.stem,
+        title=None,
+        origin="human",
+        cwd=slug_to_cwd.get(slug),
+        started_at=None,
+        ended_at=None,
+        last_activity=info.st_mtime,
+        size_bytes=info.st_size,
+        models=(),
+        status="unknown",
+        source_paths=(str(file),),
+        family_versions={},
+    )
+
+
+def read_chat_json(path: Path) -> dict[str, object] | None:
+    """Read one regular ``session-*.json`` chat within :data:`MAX_CHAT_BYTES`."""
+
+    return _read_chat_json(path)

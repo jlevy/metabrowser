@@ -23,9 +23,16 @@ from metabrowser.directory_content import (
 )
 from metabrowser.events import PLUGIN_EVENT_MAX_BYTES
 from metabrowser.follow_file import (
+    ANCHOR_BYTES as FOLLOW_ANCHOR_BYTES,
+)
+from metabrowser.follow_file import (
+    PAGE_BYTES as FOLLOW_PAGE_BYTES,
+)
+from metabrowser.follow_file import (
     FollowChangedError,
     FollowLine,
     FollowPage,
+    open_follow_file,
     read_live_file,
 )
 from metabrowser.gz_io import (
@@ -140,6 +147,7 @@ from metabrowser.table_source import (
     positional_cursor,
     real_cell,
     stat_generation,
+    stat_result_generation,
     stored_cell,
     text_cell,
 )
@@ -341,6 +349,8 @@ __all__ = [
     "FilterOp",
     "FolderTableHandle",
     "FolderTableSourceAdapter",
+    "FOLLOW_ANCHOR_BYTES",
+    "FOLLOW_PAGE_BYTES",
     "FollowChangedError",
     "FollowLine",
     "FollowPage",
@@ -403,6 +413,7 @@ __all__ = [
     "integer_cell",
     "matches_if_none_match",
     "open_content",
+    "open_follow_file",
     "open_plugin_sqlite",
     "scan_plugin_sqlite_versions",
     "page_columns",
@@ -435,6 +446,7 @@ __all__ = [
     "source_capabilities",
     "stat_content",
     "stat_generation",
+    "stat_result_generation",
     "stored_cell",
     "stream_bounded_tool_lines",
     "text_cell",

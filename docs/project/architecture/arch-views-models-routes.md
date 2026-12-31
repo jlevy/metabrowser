@@ -71,8 +71,8 @@ route-backed selections of `cli/show_cli.py` register them.
 | `diff` | `.patch`, `.diff` | Diff | [File Diff Format](file-diff-format/file-diff-format.md) |
 | `sqlite` | Any file that would otherwise be binary and starts with SQLite’s magic number, whatever its name (`magic`); `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` give the tree its chevron | Table `V`, Schema `S`, Info `D` | A container: the `sqlite/children` hook lists its tables, each at `<database>/<segment>`. Table is the overview at the database’s address, from `table/tables`, and the table plugin’s view at a table’s, through the `table/*` hooks ([Table Sources](arch-plugin-system.md#table-sources)); Schema reads `sqlite/schema` and Info `sqlite/info`, each read in a reader process |
 | `sqlite-store` | An `fsqlite.json` whose `format` is `fsqlite`: an [fsqlite](https://github.com/jlevy/fsqlite) store’s marker, whose folder the tree badges (`folder_marker`) | Table `V`, Schema `S`, Info `D` | A container whose tables are the tables of the snapshot its `current` pointer names, each at `<marker>/<segment>` as a database’s are, listed by the `fsqlite/children` hook and read through the `table/*` hooks by the SQLite source over that snapshot (`builtin_plugins/fsqlite/source.py`). Table and Schema are the `sqlite` kind’s, Schema reading `fsqlite/schema`; Info reads `fsqlite/info`: the store’s marker, its version, its pending transaction envelopes, and that snapshot as the `sqlite/info` hook models a database. Every read is a guest’s (`builtin_plugins/fsqlite/store.py`) |
-| `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S`, Tail `L` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records`. Tail reads `log-tail/records`. |
-| `agent-thread` | A compressed Codex rollout (`sessions/**/rollout-*.jsonl.zst`, binary) or a Gemini CLI single-document JSON chat (`tmp/*/chats/session-*.json`), claimed by its path | Session `E`, Log `V` | `agents/session` and `agents/records`, by the file’s path |
+| `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S`, Tail `L` | File envelope and the `agents/charts` hook; Session reads `agents/session`, `agents/conversation`, and `agents/records`. Tail reads `log-tail/records`. |
+| `agent-thread` | A compressed Codex rollout (`sessions/**/rollout-*.jsonl.zst`, binary) or a Gemini CLI single-document JSON chat (`tmp/*/chats/session-*.json`), claimed by its path | Session `E`, Log `V` | `agents/session`, `agents/conversation`, and `agents/records`, by the file’s path |
 | `unknown-jsonl` | Other `.jsonl`, `.ndjson` | Log `V`, Table `A`, Raw JSON `S`, Tail `L` | File envelope; Table reads the `table/*` hooks through `builtin_plugins/unknown_jsonl/source.py` ([Table Sources](arch-plugin-system.md#table-sources)). Tail reads `log-tail/records`. |
 | `event-log` | A `.jsonl` file named `events-*.jsonl`, in a served folder (`path_glob`; a Git blob of that name is generic JSONL) | Timeline `V`, Latency `L`, By kind `B`, Errors `E`, Raw JSON `S` | File envelope and the `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors` hooks over one segment of [the event log](../../dev-realtime-debugging.md#event-log) |
 | `image` | Browser image extensions | Image | File envelope; raw asset |
@@ -276,17 +276,17 @@ Plugin hooks currently registered: `code-analysis/status`, `code-analysis/report
 `agents/charts` ([Plugin System](arch-plugin-system.md)); `event-log/timeline`,
 `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
-`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, `agents/live`,
-and `agents/watch`, the catalog and session-monitor hooks for Claude Code, Codex, and
-Gemini (Antigravity and Gemini CLI) sessions under a served folder
-([Agent Catalog](#agent-catalog)); `log-tail/records`, bounded recent, forward, and
-backward reads of complete lines from a live uncompressed local file; `table/tables`,
-`table/schema`, `table/rows`, `table/record`, and `table/card`
-([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection` and
-`softschema/describe`, which report a served folder’s index state, contract tables,
-collection overview, and single-file SoftSchema record and schema metadata;
-`sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and
-Schema views and its tables as container children
+`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`,
+`agents/conversation`, `agents/live`, and `agents/watch`, the catalog, conversation, and
+session-monitor hooks for Claude Code, Codex, and Gemini (Antigravity and Gemini CLI)
+sessions under a served folder ([Agent Catalog](#agent-catalog)); `log-tail/records`,
+bounded recent, forward, and backward reads of complete lines from a live uncompressed
+local file; `table/tables`, `table/schema`, `table/rows`, `table/record`, and
+`table/card` ([Table Sources](arch-plugin-system.md#table-sources));
+`softschema/collection` and `softschema/describe`, which report a served folder’s index
+state, contract tables, collection overview, and single-file SoftSchema record and
+schema metadata; `sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite
+database’s Info and Schema views and its tables as container children
 ([Navigation Containers](arch-plugin-system.md#navigation-containers)); `pdf/preview`
 and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
@@ -312,7 +312,7 @@ the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code, Codex, Antigravity, and Gemini
-CLI sessions under a served folder and answers six data hooks from it.
+CLI sessions under a served folder and answers seven data hooks from it.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
 and the
@@ -332,6 +332,7 @@ ETags (`304 Not Modified`).
 | `sessions` | `folder`; filters `agent`, `origin`, `status`, `project`, `model`, `since`, `until`; `sort`, `order`, `limit`, `offset` | Matching rows, `total`, `next_offset`, and facets over the whole folder |
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
+| `conversation` | `path`, or `agent`+`id`+`home`; optional `before` or `after` cursor, `limit`, `include_prompt=0` | Bounded live-tailed conversation page (`rows`, `before`/`after` cursors, `more`, `reset`, `lookback_pages`, `source` watch metadata, and `family` parent/children) across rollout files, Codex indexed history, and Gemini CLI JSON chats |
 | `live` | `folder` | Sessions a pid file, an active turn, a recent update, or an Antigravity presence lock vouches for |
 | `watch` | `POST` JSON: `action` (`watch`/`unwatch`), `scope` (`home`/`session`), `folder` or `path` / `agent`+`id`, optional `ttl` | Deduplicated lease acceptance, applied TTL, and active watch count for `SessionMonitor` |
 
@@ -367,7 +368,7 @@ of its own).
 | --- | --- | --- | --- |
 | Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code, Codex, Antigravity, or Gemini CLI home, or a folder holding `.claude`, `.codex`, `.gemini`, or `antigravity` | `catalog`, `sessions` for the recent rows, `live` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
-| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by the file’s `path`; a file in no agent home falls back to the Log |
+| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session`, `conversation`, and `records` by the file’s `path`; a file in no agent home falls back to the Log |
 | Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |
 
 The views’ code and stylesheet (`agents-views.css`) are on demand: `index.js` registers
