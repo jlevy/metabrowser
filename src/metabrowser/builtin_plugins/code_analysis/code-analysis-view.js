@@ -347,12 +347,33 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     },
   });
 
-  const riverPanel = options.mountRiverPanel ? options.mountRiverPanel(riverSlot, vizApi) : null;
+  /** @type {{ update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
+  let riverPanel =
+    typeof options.mountRiverPanel === "function"
+      ? options.mountRiverPanel(riverSlot, vizApi)
+      : null;
   /** @type {{ update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
   let contoursPanel =
     typeof options.mountContoursPanel === "function"
       ? options.mountContoursPanel(contoursSlot, vizApi)
       : null;
+
+  if (options.mountRiverPanel === undefined) {
+    void import("./code-river-panel.js")
+      .then((mod) => {
+        if (disposed) {
+          return;
+        }
+        riverPanel = mod.mountCodeRiverPanel(riverSlot, vizApi);
+        if (suspended) {
+          riverPanel.suspend?.();
+        }
+        syncVizPanels();
+      })
+      .catch(() => {
+        // Keep the rest of Code Analysis usable if the optional river bundle fails to load.
+      });
+  }
 
   if (options.mountContoursPanel === undefined) {
     void import("./complexity-contours-panel.js")

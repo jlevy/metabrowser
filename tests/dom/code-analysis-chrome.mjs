@@ -1,6 +1,6 @@
 // Browser checks for the Code Analysis tab: lazy loading, keyboard focus,
-// theme contrast, official family swatch parity, layout, ignored scope, hotspots,
-// Cycle Inspector, and retained tab state.
+// real Canvas2D painting for Code River & Complexity Contours in both Light and Dark themes,
+// official family swatch parity, layout at 1280px and 720px, Cycle Inspector, and retention.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -64,13 +64,45 @@ const IGNORED = `document.querySelector('${ACTIVE} [data-active-view="true"] inp
 const DIAGNOSTICS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-diagnostics .section-disclosure-trigger')`;
 const RETRY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-retry-btn')`;
 const HOTSPOTS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-hotspots')`;
+const RIVER_CANVAS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-river-stage canvas')`;
+const CONTOURS_CANVAS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-contours-stage canvas')`;
 const CYCLE_BADGE = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-cycle-badge')`;
 const CYCLE_INSPECTOR = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-cycle-inspector')`;
+
+const inspectCanvasSample = `((canvas) => {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) {
+    return { width: 0, height: 0, distinctColors: 0, checksum: 0 };
+  }
+  const ctx = canvas.getContext('2d');
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const colors = new Set();
+  let checksum = 0;
+  const stride = Math.max(4, Math.floor(data.length / 4000) * 4);
+  for (let i = 0; i < data.length; i += stride) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    if (a > 0) {
+      colors.add((r << 16) | (g << 8) | b);
+      checksum = (checksum * 31 + r * 3 + g * 5 + b * 7) % 1000000007;
+    }
+  }
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    distinctColors: colors.size,
+    checksum,
+  };
+})`;
 
 const inspectLayout = `(() => {
   const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
   const bounds = root.getBoundingClientRect();
   const cells = [...root.querySelectorAll('.ca-language-table th, .ca-language-table td, .ca-folder-row')];
+  const river = root.querySelector('.ca-river-stage canvas');
+  const contours = root.querySelector('.ca-contours-stage canvas');
+  const sample = ${inspectCanvasSample};
   return {
     width: Math.round(bounds.width),
     viewportWidth: innerWidth,
@@ -84,6 +116,10 @@ const inspectLayout = `(() => {
     coverage: root.querySelector('.ca-coverage')?.textContent.trim(),
     summary: root.querySelector('.ca-summary-totals')?.textContent.trim(),
     hotspotRows: root.querySelectorAll('.ca-hotspot-table tbody tr').length,
+    reviewNotes: root.querySelectorAll('.ca-margin-note').length,
+    playheadVisible: Boolean(root.querySelector('.ca-river-playhead') && !root.querySelector('.ca-river-playhead').hidden),
+    riverCanvas: sample(river),
+    contoursCanvas: sample(contours),
     diagnosticsExpanded: root.querySelector('.ca-diagnostics .section-disclosure-trigger')?.getAttribute('aria-expanded'),
     diagnosticsHidden: root.querySelector('.ca-diagnostics-body')?.hidden,
     fontSize: getComputedStyle(root.querySelector('.ca-summary-totals')).fontSize,
@@ -102,12 +138,15 @@ const inspectTheme = `(() => {
   document.body.append(probe);
   const expectedSwatchColor = getComputedStyle(probe).backgroundColor;
   probe.remove();
+  const sample = ${inspectCanvasSample};
   return {
     color: getComputedStyle(summary).color,
     background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
     swatchColor: swatch ? getComputedStyle(swatch).backgroundColor : null,
     expectedSwatchColor,
     visible: summary.getBoundingClientRect().height > 0,
+    riverCanvas: sample(root.querySelector('.ca-river-stage canvas')),
+    contoursCanvas: sample(root.querySelector('.ca-contours-stage canvas')),
   };
 })()`;
 
@@ -141,6 +180,10 @@ try {
     "viz-canvas.js",
     "canvas-motion.js",
     "cycle-inspector.js",
+    "complexity-contours-engine.js",
+    "complexity-contours-panel.js",
+    "code-river-engine.js",
+    "code-river-panel.js",
   ];
   const eagerLoaded = await chrome.evaluate(`performance.getEntriesByType('resource')
     .map((entry) => new URL(entry.name).pathname)
@@ -149,10 +192,17 @@ try {
   const requestsBeforeOpen = requests.length;
 
   await chrome.evaluate(`${CODE_TAB}.click()`);
-  await chrome.waitFor(`${SUMMARY} !== null && ${IGNORED} !== null && ${HOTSPOTS} !== null`, 30000);
+  await chrome.waitFor(
+    `${SUMMARY} !== null && ${IGNORED} !== null && ${HOTSPOTS} !== null && (${RIVER_CANVAS}?.width ?? 0) > 0 && (${CONTOURS_CANVAS}?.width ?? 0) > 0`,
+    30000,
+  );
   await chrome.waitFor(
     `Boolean(document.querySelector('link[href*="/plugin-static/code-analysis/"][href$="/code-analysis.css"]')?.sheet)`,
     10000,
+  );
+  // Allow one animation frame so dual-buffer cross-dissolve settles before sampling pixels.
+  await chrome.evaluate(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
   );
   const initial = await chrome.evaluate(inspectLayout);
   const initiallyChecked = await chrome.evaluate(`${IGNORED}.checked`);
@@ -194,19 +244,27 @@ try {
   );
 
   await chrome.evaluate(`document.documentElement.setAttribute('data-theme', 'light')`);
+  await chrome.evaluate(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+  );
   const light = await chrome.evaluate(inspectTheme);
   await chrome.evaluate(`document.documentElement.setAttribute('data-theme', 'dark')`);
+  await chrome.evaluate(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+  );
   const dark = await chrome.evaluate(inspectTheme);
 
   const beforeRevisit = requests.length;
   await chrome.evaluate(`${OVERVIEW_TAB}.click()`);
   await chrome.waitFor(`${OVERVIEW_TAB}.classList.contains('active')`, 10000);
   await chrome.evaluate(`${CODE_TAB}.click()`);
-  await chrome.waitFor(`${SUMMARY} !== null`, 10000);
+  await chrome.waitFor(`${SUMMARY} !== null && (${RIVER_CANVAS}?.width ?? 0) > 0`, 10000);
   const retained = await chrome.evaluate(`({
     checked: ${IGNORED}.checked,
     summary: ${SUMMARY}.textContent.trim(),
     diagnosticsExpanded: ${DIAGNOSTICS}.getAttribute('aria-expanded'),
+    riverRestored: (${RIVER_CANVAS}?.width ?? 0) > 0,
+    contoursRestored: (${CONTOURS_CANVAS}?.width ?? 0) > 0,
   })`);
   const requestsAfterRevisit = requests.length;
 
@@ -216,6 +274,9 @@ try {
     deviceScaleFactor: 2,
     mobile: false,
   });
+  await chrome.evaluate(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+  );
   const narrow = await chrome.evaluate(inspectLayout);
   // A failed keyboard retry should be immediately repeatable. Once it succeeds,
   // focus should remain in the report, even though the Retry button is gone.

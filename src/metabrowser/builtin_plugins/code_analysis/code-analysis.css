@@ -375,6 +375,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ca-root .ca-toolbar-slot > .chip-group {
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .ca-root .ca-zoom-group {
@@ -671,6 +678,141 @@
   gap: 12px;
 }
 
+.ca-tip-row.is-active {
+  font-weight: var(--weight-bold);
+}
+
+.ca-tip-swatch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ca-tip-swatch,
+.ca-root .ca-river-file-swatch {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--swatch-radius);
+}
+
+/* Code River storyline, Playhead bar, Pinned PR Lineage bar, and Readout footer */
+.ca-root .ca-river-frame {
+  display: flex;
+  flex-direction: column;
+}
+
+.ca-root .ca-river-stage {
+  position: relative;
+  width: 100%;
+  height: 276px;
+  min-width: 0;
+  background: var(--viz-surface);
+  overflow: hidden;
+}
+
+.ca-root .ca-river-pinned-pr[hidden],
+.ca-root .ca-river-playhead[hidden] {
+  display: none;
+}
+
+.ca-root .ca-river-pinned-pr {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--viz-border);
+  background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-river-pinned-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.ca-root .ca-river-pinned-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ca-root .ca-river-pr-badge {
+  font-weight: var(--weight-bold);
+  color: var(--link);
+  white-space: nowrap;
+}
+
+.ca-root .ca-river-pr-title {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.ca-root .ca-river-pr-stats,
+.ca-root .ca-river-file-prev,
+.ca-root .ca-river-readout-hint,
+.ca-root .ca-playhead-date {
+  color: var(--muted);
+}
+
+.ca-root .ca-river-pr-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ca-root .ca-river-file-chip {
+  max-width: 18rem;
+}
+
+.ca-root .ca-river-file-chip.is-active {
+  background: var(--highlight-bg);
+}
+
+.ca-root .ca-river-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-root .ca-river-playhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--viz-border);
+  background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-playhead-slider {
+  flex: 1 1 12rem;
+  min-width: 8rem;
+  accent-color: var(--link);
+}
+
+.ca-root .ca-river-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--viz-border);
+  background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-river-readout-main {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
 .ca-root .ca-cycle-header,
 .ca-root .ca-cycle-focus-bar {
   display: flex;
@@ -758,7 +900,9 @@
 @media (forced-colors: active) {
   .ca-root .ca-swatch,
   .ca-root .ca-folder-bar,
-  .ca-root .ca-barcode-cell {
+  .ca-root .ca-barcode-cell,
+  .ca-tip-swatch,
+  .ca-root .ca-river-file-swatch {
     border: 1px solid CanvasText;
   }
 }
