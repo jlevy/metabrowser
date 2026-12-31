@@ -366,11 +366,11 @@ validates release invariants, runs `make macos-test` and `tests/test_present.py`
 `macos-26`, builds the DMG, attests build provenance, and creates the draft release.
 Before tagging, rehearse safely without signing credentials via
 `gh workflow run macos-release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"`.
-For the initial `0.1.0` and `0.2.0` alpha releases, `MACOS_RELEASE_SIGNING_MODE` is set
-to `unsigned-alpha` (`NOTARIZE=0`); once O4’s six Apple secrets are configured in
-`macos-release` (O5 and O4’s environment rules are already enabled), flip
-`MACOS_RELEASE_SIGNING_MODE` to `notarized` for `0.3.0`+ so every CI release signs,
-notarizes, and staples automatically.
+For `0.3.0` and later releases, `MACOS_RELEASE_SIGNING_MODE` is set to `notarized`
+(`NOTARIZE=1`) using the six Apple secrets in `macos-release` (O4) and the repository’s
+immutable release protections (O5), so every CI release signs, notarizes, and staples
+automatically. `unsigned-alpha` (`NOTARIZE=0`) was used for `0.1.0` and `0.2.0` and
+remains the mode of `.github/workflows/macos-release-rehearsal.yml`.
 
 1. For notarized releases (`MACOS_RELEASE_SIGNING_MODE=notarized`), the owner’s setup is
    done: O4 (`macos-release` environment secrets) or local `make macos-signing-check`,

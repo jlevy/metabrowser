@@ -541,18 +541,17 @@ Pushing or creating a `macos-v*` tag on GitHub triggers
    `--draft --verify-tag --latest=false` (plus `--prerelease` for `0.x` or
    `unsigned-alpha`).
 
-To verify an unnotarized alpha draft or release from CI, run
-`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1` (which
-checks assets, SHA-256, GitHub digests, `gh attestation verify` build provenance, and
-DMG integrity while noting that Developer ID signing and notarization are skipped;
-strict `NOTARIZE=1` with `EXPECTED_TEAM_ID` remains the default for notarized releases).
+To verify a notarized CI draft or published release, run
+`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci EXPECTED_TEAM_ID=TEAMID`. For
+historical unnotarized alpha releases (`0.1.0` and `0.2.0`), pass
+`ALLOW_UNNOTARIZED_ALPHA=1` (which checks assets, SHA-256, GitHub digests,
+`gh attestation verify` build provenance, and DMG integrity while noting that Developer
+ID signing and notarization were skipped).
 
-To enable notarization in the next minor release:
-1. Complete Owner Setup O4’s six Apple secrets in the `macos-release` environment (its
-   reviewer, bypass, and `macos-v*` tag rules, plus O5’s immutable releases and tag
-   ruleset, are already enabled).
-2. Flip `MACOS_RELEASE_SIGNING_MODE` from `unsigned-alpha` to `notarized` in
-   `.github/workflows/macos-release.yml` and bump `apps/macos/VERSION` (e.g. `0.3.0`).
+`MACOS_RELEASE_SIGNING_MODE` is set to `notarized` in
+`.github/workflows/macos-release.yml` for `0.3.0` and later releases; credential-free
+rehearsals continue to run with `unsigned-alpha` in
+`.github/workflows/macos-release-rehearsal.yml`.
 
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
 privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
@@ -596,7 +595,8 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version: [0.2.0](release-notes/0.2.0.md), [0.1.0](release-notes/0.1.0.md).
+app version: [0.3.0](release-notes/0.3.0.md), [0.2.0](release-notes/0.2.0.md),
+[0.1.0](release-notes/0.1.0.md).
 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
