@@ -7,6 +7,7 @@ struct FoldersSettingsView: View {
     let runtime: RuntimeModel
     let plugins: PluginListModel
     let folders: SettingsFolders
+    var openSetup: () -> Void = {}
 
     var body: some View {
         ScrollView(.vertical) {
@@ -19,7 +20,7 @@ struct FoldersSettingsView: View {
                         case .directory(let directory):
                             PathText(path: PathText.displayPath(directory), font: SettingsTypography.bodyNSFont)
                         case .noRuntime:
-                            Text("Select metab to locate built-in plugins")
+                            Text("No metab is selected yet")
                                 .font(SettingsTypography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         case .locating:
@@ -31,9 +32,13 @@ struct FoldersSettingsView: View {
                                 .font(SettingsTypography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Button("Open", action: openBuiltinPlugins)
-                            .disabled(builtinPluginsDirectory == nil)
-                            .accessibilityLabel("Open Built-in Plugins Folder")
+                        if builtinPluginsStatus == .noRuntime {
+                            NativePushButton(title: "Open CLI Setup", action: openSetup)
+                        } else {
+                            Button("Open", action: openBuiltinPlugins)
+                                .disabled(builtinPluginsDirectory == nil)
+                                .accessibilityLabel("Open Built-in Plugins Folder")
+                        }
                     }
                     GridRow {
                         Text("Cache").font(SettingsTypography.body).foregroundStyle(.secondary)

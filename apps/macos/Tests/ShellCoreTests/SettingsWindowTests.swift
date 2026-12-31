@@ -784,9 +784,22 @@ import Testing
         try? await Task.sleep(for: .milliseconds(300))
         #expect(fixture.runs.all.isEmpty)
         #expect(fixture.plugins.answer == nil)
-        #expect(views(NSTextField.self, in: window.contentView).contains {
-            $0.stringValue.contains("Settings > CLI Setup")
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == "Open CLI Setup" }
         })
+        let pluginsSetupButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Open CLI Setup" })
+        pluginsSetupButton.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .cliSetup })
+
+        fixture.controller.show(.folders)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == "Open CLI Setup" }
+        })
+        let foldersSetupButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Open CLI Setup" })
+        foldersSetupButton.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .cliSetup })
         fixture.runtime.tried = [
             CandidateOutcome(path: "/opt/older/bin/metab", source: .chosen, result: .tooOld(version: "0.11.0"))
         ]
@@ -1364,6 +1377,66 @@ import Testing
         #expect(abs(compactWithProgress.spinner.midY - compactBaseline.spinner.midY) <= 0.5)
         #expect(abs(compactWithProgress.headline.midY - compactBaseline.headline.midY) <= 0.5)
         #expect(abs(compactWithProgress.path.midY - compactBaseline.path.midY) <= 0.5)
+    }
+
+    @Test func openURLPanelUsesIconNotRedProseAndOffersSetupButtonOnlyWhenNeeded() async throws {
+        await runAppKitEventLoop()
+        let opened = Recorder<OpenURLPanel.Request>()
+        let recoveries = Recorder<SetupRecoveryAction>()
+        let controller = OpenURLWindowController(
+            onOpen: { opened.append($0) },
+            onDrop: { _ in },
+            onRecovery: { recoveries.append($0) })
+        let window = try #require(controller.window)
+        window.animationBehavior = .none
+        controller.show()
+        defer { window.close() }
+
+        let field = try #require(views(NSTextField.self, in: window.contentView).first { $0.isEditable })
+        let openButton = try #require(views(NSButton.self, in: window.contentView).first { $0.title == "Open" })
+        let recoveryButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == SetupRecoveryAction.openCLISetup.buttonTitle })
+
+        // Ordinary URL validation error: shows red icon + primary label ink, no CLI Setup button.
+        field.stringValue = "gitlab.com/jlevy/metabrowser"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        openButton.performClick(nil)
+        let validationMessage = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue == OpenURLEntry.Problem.notAFullURL.message
+            })
+        #expect(validationMessage.textColor == .labelColor)
+        #expect(validationMessage.font?.pointSize == NSFont.systemFontSize)
+        let errorIcon = try #require(views(NSImageView.self, in: window.contentView).first)
+        #expect(errorIcon.contentTintColor == .systemRed)
+        #expect(!errorIcon.isHidden)
+        #expect(recoveryButton.isHidden)
+
+        // Runtime unavailable error: offers direct Open CLI Setup… button wired to onRecovery.
+        field.stringValue = "jlevy/metabrowser"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        openButton.performClick(nil)
+        let request = try #require(opened.all.last)
+        controller.failed("Metabrowser needs the metab CLI.", recovery: .openCLISetup, for: request)
+        #expect(!recoveryButton.isHidden)
+        recoveryButton.performClick(nil)
+        #expect(recoveries.all == [.openCLISetup])
+    }
+
+    /// Design-system invariant: native errors and warnings put semantic color on their
+    /// SF Symbol icon and keep body prose in primary or secondary label ink, never bright
+    /// `.systemRed` / `.systemOrange` text.
+    @Test func nativeErrorProseNeverUsesSystemRedOrOrangeTextColor() throws {
+        let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSources = packageRoot.appending(path: "Sources/Metabrowser")
+        let files = FileManager.default.enumerator(at: appSources, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        let forbidden = try Regex(#"\.textColor\s*=\s*\.(?:systemRed|systemOrange)\b"#)
+        let offenders = files.filter { file in
+            (try? String(contentsOf: file, encoding: .utf8))?.contains(forbidden) == true
+        }
+        #expect(offenders.isEmpty, "use a tinted error/warning SF Symbol with .labelColor text in \(offenders.map(\.lastPathComponent))")
     }
 
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.

@@ -82,10 +82,16 @@ final class SettingsWindowController: NSWindowController {
                 case .general:
                     Self.pane(GeneralSettingsView())
                 case .folders:
-                    Self.pane(FoldersSettingsView(runtime: runtime, plugins: plugins, folders: folders))
+                    Self.pane(FoldersSettingsView(
+                        runtime: runtime, plugins: plugins, folders: folders, openSetup: { [weak tabs] in
+                            tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
+                        }))
                 case .plugins:
                     Self.pane(PluginsView(
-                        runtime: runtime, model: plugins, openBuiltinPlugins: folders.openBuiltinPlugins))
+                        runtime: runtime, model: plugins, openBuiltinPlugins: folders.openBuiltinPlugins,
+                        openSetup: { [weak tabs] in
+                            tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
+                        }))
                 case .checkSetup:
                     Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
                         tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue

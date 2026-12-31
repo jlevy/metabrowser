@@ -53,8 +53,12 @@ struct CLISetupView: View {
                         isPreparingGuide: model.isPreparingGuide))
                 }
                 if let notice = model.notice {
-                    Text(notice).font(SettingsTypography.body).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Label {
+                        Text(notice).font(SettingsTypography.body)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 actionRow
                 if let setup = model.setup {

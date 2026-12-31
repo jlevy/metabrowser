@@ -63,6 +63,7 @@ struct PluginsView: View {
     let runtime: RuntimeModel
     let model: PluginListModel
     let openBuiltinPlugins: (URL) -> Void
+    var openSetup: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -92,9 +93,10 @@ struct PluginsView: View {
                     }
                 }
             } else {
-                Text("No metab is selected, so no plugins are listed. Settings > CLI Setup finds or chooses one.")
+                Text("No metab is selected, so no plugins are listed.")
                     .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                NativePushButton(title: "Open CLI Setup", action: openSetup)
             }
         }
         .textSelection(.enabled)
@@ -130,9 +132,14 @@ struct PluginsView: View {
                     }
                     if !inventory.errors.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Discovery problems").bold()
+                            Label {
+                                Text("Discovery problems").bold()
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            }
                             ForEach(Array(inventory.errors.enumerated()), id: \.offset) { _, error in
-                                Text(error).foregroundStyle(.orange)
+                                Text(error)
+                                    .font(SettingsTypography.body)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
