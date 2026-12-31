@@ -441,6 +441,7 @@ def write_evidence(
     run_attempt: int,
     pypi_state: str,
     probes: Sequence[str],
+    initial_pypi_state: str | None = None,
 ) -> Json:
     """Write a separate release-evidence JSON file referencing the verified manifest."""
     manifest = verify_manifest(dist_dir, build, manifest_sha256)
@@ -454,6 +455,12 @@ def write_evidence(
         "smoke_probes": list(probes),
         "verified_at_utc": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if build.mode == "release":
+        if initial_pypi_state not in ("absent", "matches") or pypi_state != "matches":
+            raise ReleaseError("release evidence requires a successful PyPI digest match")
+        evidence["initial_pypi_state"] = initial_pypi_state
+    elif initial_pypi_state is not None or pypi_state != "not-applicable":
+        raise ReleaseError("rehearsal evidence cannot claim PyPI publication")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return evidence
@@ -493,6 +500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_pypi.add_argument("--require-match", action="store_true")
     p_ev = sub.add_parser("write-evidence")
     p_ev.add_argument("--output", type=Path, default=Path("release-evidence.json"))
+    p_ev.add_argument("--initial-pypi-state", choices=("absent", "matches"))
     p_ev.add_argument("--pypi-state", required=True)
     p_ev.add_argument("--probe", action="append", default=[])
     for command in (p_write, p_verify, p_pypi, p_ev):
@@ -564,6 +572,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 manifest_sha256=args.manifest_sha256,
                 output_path=args.output,
                 run_attempt=args.run_attempt,
+                initial_pypi_state=args.initial_pypi_state,
                 pypi_state=args.pypi_state,
                 probes=args.probe,
             )

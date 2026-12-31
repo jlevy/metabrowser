@@ -78,7 +78,7 @@ jobs:
       id-token: write
       contents: read
     outputs:
-      pypi_state: ${{ steps.pypi-state.outputs.state }}
+      initial_pypi_state: ${{ steps.pypi-state.outputs.state }}
     env:
       RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
@@ -151,6 +151,7 @@ jobs:
           cache-mode: "none"
 
       - name: Smoke-test the published release from PyPI
+        id: smoke
         run: |
           # The just-published release is newer than the 14-day cool-off, so exempt this
           # one first-party package (dependencies keep the cool-off). Refreshing the
@@ -166,6 +167,7 @@ jobs:
                 --refresh-package metabrowser \
                 --exclude-newer-package "metabrowser=$bound" \
                 "metabrowser@$RELEASE_VERSION" doctor; then
+              printf 'bound=%s\n' "$bound" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             printf 'Pinned invocation not ready (attempt %s); retrying...\n' "$attempt" >&2
@@ -174,17 +176,23 @@ jobs:
           printf 'Pinned metabrowser@%s failed --help/doctor after publish\n' "$RELEASE_VERSION" >&2
           exit 1
 
+      - name: Verify the published files against the manifest
+        id: verified
+        run: python3 -m devtools.release_plan pypi-state --mode release --require-match
+
       - name: Emit separate release evidence record
         env:
-          PYPI_STATE: ${{ needs.publish-pypi.outputs.pypi_state }}
+          INITIAL_PYPI_STATE: ${{ needs.publish-pypi.outputs.initial_pypi_state }}
+          VERIFIED_PYPI_STATE: ${{ steps.verified.outputs.state }}
+          SMOKE_BOUND: ${{ steps.smoke.outputs.bound }}
         run: |
-          python3 -m devtools.release_plan pypi-state --mode release --require-match
           python3 -m devtools.release_plan write-evidence \
             --output release-evidence.json \
             --mode release \
-            --pypi-state "$PYPI_STATE" \
-            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --help" \
-            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION doctor"
+            --initial-pypi-state "$INITIAL_PYPI_STATE" \
+            --pypi-state "$VERIFIED_PYPI_STATE" \
+            --probe "uv --config-file uv.toml tool run --refresh-package metabrowser --exclude-newer-package metabrowser=$SMOKE_BOUND metabrowser@$RELEASE_VERSION --help" \
+            --probe "uv --config-file uv.toml tool run --refresh-package metabrowser --exclude-newer-package metabrowser=$SMOKE_BOUND metabrowser@$RELEASE_VERSION doctor"
 
       - name: Upload release evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

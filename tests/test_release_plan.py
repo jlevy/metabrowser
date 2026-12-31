@@ -217,9 +217,11 @@ def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:
         manifest_sha256=digest,
         output_path=evidence_path,
         run_attempt=3,
-        pypi_state="absent",
+        initial_pypi_state="absent",
+        pypi_state="matches",
         probes=["metab --help"],
     )
+    assert evidence["initial_pypi_state"] == "absent" and evidence["pypi_state"] == "matches"
     assert evidence["run_attempt"] == 3 and evidence["build_attempt"] == 2
     assert evidence["checkout_sha"] == evidence["commit_sha"] == build.commit_sha
     assert json.loads(evidence_path.read_text())["manifest_sha256"] == digest
@@ -233,6 +235,33 @@ def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:
     wheel.write_bytes(b"tampered!!!")
     with pytest.raises(ReleaseError, match="SHA-256 mismatch"):
         verify_manifest(dist, build, digest)
+
+
+def test_release_evidence_requires_verified_digests_even_on_retry(tmp_path: Path) -> None:
+    build = _distributions(tmp_path)
+    dist = tmp_path / "dist"
+    write_manifest(dist, build)
+    output = tmp_path / "release-evidence.json"
+
+    def record(state: str) -> None:
+        write_evidence(
+            dist_dir=dist,
+            build=build,
+            manifest_sha256=sha256_file(dist / MANIFEST_NAME),
+            output_path=output,
+            run_attempt=3,
+            initial_pypi_state="matches",
+            pypi_state=state,
+            probes=["metab --help"],
+        )
+
+    for state in ("absent", "conflict", ""):
+        with pytest.raises(ReleaseError, match="digest match"):
+            record(state)
+        assert not output.exists()
+    record("matches")
+    evidence = json.loads(output.read_text())
+    assert evidence["initial_pypi_state"] == evidence["pypi_state"] == "matches"
 
 
 @pytest.mark.parametrize("kind", ["wheel", "sdist"])
@@ -406,3 +435,40 @@ def test_release_workflow_smoke_probes_parse_against_current_cli() -> None:
     # Confirm the parser check catches removed pre-redesign root flags such as `--doctor`.
     bad = runner.invoke(cli, ["--doctor", "--help"])
     assert bad.exit_code != 0 and "--doctor" in bad.output
+
+
+def test_pypi_evidence_records_the_actual_smoke_commands(tmp_path: Path) -> None:
+    """Compare the workflow's smoke and evidence arguments offline, including the cutoff."""
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/publish.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    steps = cast("list[dict[str, Any]]", jobs["verify-pypi"]["steps"])
+    smoke = next(step for step in steps if step.get("id") == "smoke")
+    evidence = next(step for step in steps if "write-evidence" in step.get("run", ""))
+    outputs = tmp_path / "outputs"
+
+    def run(script: str, **env: str) -> list[str]:
+        return subprocess.run(
+            ["bash", "-eu", "-c", script],
+            cwd=tmp_path,
+            env={"PATH": os.environ["PATH"], "RELEASE_VERSION": "0.19.0", **env},
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout.splitlines()
+
+    commands = run(
+        'date() { echo 2027-01-01T01:00:00Z; }\nuv() { echo "uv $*"; }\n' + smoke["run"],
+        GITHUB_OUTPUT=str(outputs),
+    )
+    results = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+    args = run(
+        'python3() { printf "%s\\n" "$@"; }\n' + evidence["run"],
+        SMOKE_BOUND=results["bound"],
+        INITIAL_PYPI_STATE="absent",
+        VERIFIED_PYPI_STATE="matches",
+    )
+    assert args[args.index("--initial-pypi-state") + 1] == "absent"
+    assert args[args.index("--pypi-state") + 1] == "matches"
+    assert [args[i + 1] for i, arg in enumerate(args) if arg == "--probe"] == commands
+    assert commands and all("--exclude-newer-package metabrowser=2027-" in cmd for cmd in commands)
