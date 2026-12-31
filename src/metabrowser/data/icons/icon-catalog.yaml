@@ -1652,6 +1652,42 @@ icon_catalog:
     usages:
     - status-failure-screen
     render_mode: symbol
+  - id: xmark.octagon.fill
+    table: status-failure-screen
+    source: SF Symbol
+    loading_tier: native
+    meaning: An error in File > Open URL… beside primary-ink error prose
+    defined_in:
+    - apps/macos/Sources/Metabrowser/OpenURLWindow.swift
+    ink: AppKit’s `.systemRed`
+    size: 14 pt beside body-sized error text
+    usages:
+    - status-failure-screen
+    render_mode: symbol
+  - id: exclamationmark.triangle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A runtime selection notice in Settings > CLI Setup beside primary-ink prose
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CLISetupPane.swift
+    ink: SwiftUI’s `.orange`
+    size: The pane’s body font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: exclamationmark.triangle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: Plugin discovery problems heading in Settings > Plugins beside primary-ink prose
+    defined_in:
+    - apps/macos/Sources/Metabrowser/PluginsPane.swift
+    ink: SwiftUI’s `.orange`
+    size: The pane’s body font
+    usages:
+    - status-check-setup
+    render_mode: symbol
   - id: checkmark.circle.fill
     table: status-check-setup
     source: SF Symbol

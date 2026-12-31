@@ -7021,12 +7021,27 @@ adds rules specific to macOS chrome and native views:
   About’s connected CLI line and credit lines match AppKit’s standard About version-line
   font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
   lines share one type size and color.
-  Settings panes use one legible proportional size (`SettingsTypography.body` /
-  `NSFont.systemFontSize`, distinguishing hierarchy with bold headings and primary vs.
+  Settings panes and native input panels (`OpenURLWindowController`,
+  `CLISetupPromptWindowController`) use one legible proportional size
+  (`SettingsTypography.body` / `NSFont.systemFontSize`, distinguishing hierarchy with
+  bold headings and primary vs.
   secondary ink rather than smaller proportional prose) paired with a smaller monospaced
   size (`SettingsTypography.monospaced` / `NSFont.smallSystemFontSize`) for copyable
-  commands, agent instructions, paths, and raw diagnostic reports, keep one vertical
-  scroller per pane, and leave window sizing to AppKit.
+  commands, agent instructions, URL examples, paths, and raw diagnostic reports.
+  Settings panes keep one vertical scroller per pane and leave window sizing to AppKit.
+- **Error and warning presentation:** Keep native error and warning chrome minimal and
+  calm. Put the semantic color on a compact SF Symbol icon (`xmark.octagon.fill` tinted
+  red for errors; `exclamationmark.triangle.fill` tinted amber for warnings) and render
+  all error and warning prose in primary or secondary label ink (`NSColor.labelColor` /
+  `.primary`, `.secondary`). Never paint whole error or warning paragraphs in bright red
+  or orange.
+- **Direct recovery actions over manual instructions:** Never tell a user in prose how
+  to open a menu or find Settings when the app can act automatically or place a direct
+  action button beside the message (`SetupRecoveryAction`: **Open CLI Setup…**, **CLI
+  Setup…**, **Open Check Setup…**). Every error, alert, or empty state that requires
+  configuring or checking `metab` (`OpenURLWindowController`, `PluginsView`,
+  `FoldersSettingsView`, `CheckSetupView`, `StatusView`, and runtime/cache/event-log
+  alerts) provides a direct button that opens the exact Settings tab needed.
 
 ## Review Checklist
 

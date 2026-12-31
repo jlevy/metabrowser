@@ -277,6 +277,8 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
     public private(set) var phase = Phase.editing
     /// Why the text was not opened, said under the field until the next edit.
     public private(set) var message: String?
+    /// Direct Settings recovery button offered beside the error when CLI setup is needed.
+    public private(set) var recovery: SetupRecoveryAction?
 
     public init() {}
 
@@ -313,6 +315,7 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
         let dropped = awaited
         text = newText
         message = nil
+        recovery = nil
         phase = .editing
         return dropped
     }
@@ -327,9 +330,11 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
             let request = Request(link: link)
             phase = .checking(request)
             message = nil
+            recovery = nil
             return request
         case .failure(let problem):
             message = problem.message
+            recovery = nil
             return nil
         }
     }
@@ -356,21 +361,24 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
             // The output stays in the app's log: it can hold a traceback.
             failed(
                 "Metabrowser could not check this URL: \(metab) \(GitHubLink.shortened(reason, to: PresentAnswer.shownLineLength)).",
+                recovery: .openCLISetup,
                 for: request)
         }
         return nil
     }
 
     /// The app could not check the submission or present its window. The field can be edited again.
-    public mutating func failed(_ reason: String, for request: Request) {
+    public mutating func failed(_ reason: String, recovery: SetupRecoveryAction? = nil, for request: Request) {
         guard awaited == request else { return }
         message = reason
+        self.recovery = recovery
         phase = .editing
     }
 
     /// The destination window is on screen and will show the rest of the work.
     public mutating func presented(for request: Request) -> Bool {
         guard phase == .opening(request) else { return false }
+        recovery = nil
         phase = .closed
         return true
     }
@@ -379,6 +387,7 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
     @discardableResult
     public mutating func cancel() -> Request? {
         let dropped = awaited
+        recovery = nil
         phase = .closed
         return dropped
     }
