@@ -342,6 +342,64 @@ def test_registry_reuses_verification_and_invalidates_on_cache_changes(
     assert registry.read_blob(digest) == raw
 
 
+@pytest.mark.parametrize("damage", ["missing", "invalid", "transient"])
+def test_registry_keeps_healthy_verification_when_another_set_needs_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from unittest.mock import Mock
+
+    from metabrowser.fonts import registry as module
+    from metabrowser.fonts.cache import FontCacheStorage
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    healthy = WOFF2_MAGIC + b"healthy"
+    recovering = WOFF2_MAGIC + b"recovering"
+    digest = _seed_fontset(root, "public", healthy)
+    other = _seed_fontset(root, "noto", recovering)
+    if damage == "missing":
+        blob_path(root, other).unlink()
+    elif damage == "invalid":
+        installed_fontset_path(root, "noto").write_bytes(b"broken: [")
+
+    verified: list[str] = []
+    original = module.manifest_blobs_present
+    failing = damage == "transient"
+
+    def verify(base: Path, manifest: FontsetManifest, *, storage: FontCacheStorage) -> bool:
+        verified.append(manifest.fontset_id)
+        if failing and manifest.fontset_id == "noto":
+            return False
+        return original(base, manifest, storage=storage)
+
+    read = Mock(wraps=module.read_verified_blob)
+    monkeypatch.setattr(module, "manifest_blobs_present", verify)
+    monkeypatch.setattr(module, "read_verified_blob", read)
+    registry = FontsetRegistry(cache_root=root)
+    entry = registry.get("noto")
+    assert entry is not None and entry.status == (
+        "invalid" if damage == "invalid" else "not_cached"
+    )
+    for _ in range(3):
+        assert registry.read_blob(digest) == healthy
+    assert read.call_count == 3
+    assert verified.count("public") == 1
+
+    # A refused read can succeed on retry without any change to file identity.
+    failing = False
+    if damage == "missing":
+        write_font_cache_file(root, f"fonts/blobs/{other}.woff2", recovering)
+    elif damage == "invalid":
+        installed_fontset_path(root, "noto").write_text(load_builtin_fontset_text("noto"))
+    restored = registry.get("noto")
+    assert restored is not None and restored.status == "cached"
+    assert registry.read_blob(other) == recovering
+    assert verified.count("public") == 1
+    # A changed face invalidates its own verification, even at the same size.
+    blob_path(root, digest).write_bytes(healthy[:-1] + b"!")
+    assert registry.read_blob(digest) is None
+    assert digest not in registry.known_blob_digests()
+
+
 def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

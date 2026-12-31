@@ -314,12 +314,29 @@ class _Inputs:
     manifests: _FileVersions
     blobs: _FileVersions
 
+    def same_manifest(self, previous: _Inputs, entry: FontsetEntry) -> bool:
+        """Reuse only successful verification of these exact manifest and face versions."""
+
+        name = f"{entry.id}.yml"
+        if self.root != previous.root or self.manifests.get(name) != previous.manifests.get(name):
+            return False
+        if entry.manifest is None:
+            # A present manifest without verified faces needs another attempt,
+            # even if a transient read failure left no metadata change.
+            return name not in self.manifests
+        for face in entry.manifest.faces:
+            blob = f"{face.sha256}.woff2"
+            if blob not in self.blobs or self.blobs[blob] != previous.blobs.get(blob):
+                return False
+        return True
+
 
 @dataclass(frozen=True, slots=True)
 class _Snapshot:
     inputs: _Inputs | None
     entries: tuple[FontsetEntry, ...]
     references: dict[str, tuple[str, int]]
+    complete: bool
 
 
 class FontsetRegistry:
@@ -416,6 +433,7 @@ class FontsetRegistry:
         builtin_model: Fontset | None,
         builtin_bytes: bytes | None,
         inst_path: Path | None,
+        verified: FontsetManifest | None,
     ) -> FontsetEntry | None:
         parsed_inst = (
             self._read_installed_file(inputs.root, inst_path)
@@ -436,8 +454,9 @@ class FontsetRegistry:
                 log.warning("Cannot read font manifest for %s. %s", fontset_id, error)
             else:
                 raw_manifest = parse_manifest_bytes(data, fontset_id)
-                if raw_manifest is not None and manifest_blobs_present(
-                    inputs.root, raw_manifest, storage=self._storage
+                if raw_manifest is not None and (
+                    raw_manifest == verified
+                    or manifest_blobs_present(inputs.root, raw_manifest, storage=self._storage)
                 ):
                     manifest, manifest_bytes = raw_manifest, data
 
@@ -578,49 +597,72 @@ class FontsetRegistry:
             errors=errors,
         )
 
-    def _build_snapshot(self, inputs: _Inputs | None) -> _Snapshot:
+    def _build_snapshot(self, inputs: _Inputs | None, previous: _Snapshot | None) -> _Snapshot:
         installed = self._discover_installed(inputs) if inputs else {}
         entries: list[FontsetEntry] = []
         references: dict[str, tuple[str, int]] = {}
+        prior = previous.inputs if previous is not None else None
+        reusable = (
+            {item.id: item for item in previous.entries if inputs.same_manifest(prior, item)}
+            if previous is not None and prior is not None and inputs is not None
+            else {}
+        )
+        complete = inputs is not None
         for name in (*BUILTIN_FONTSET_IDS, *sorted(set(installed).difference(BUILTIN_FONTSET_IDS))):
             builtin = name in BUILTIN_FONTSET_IDS
-            entry = self._build_entry(
-                name,
-                inputs,
-                builtin_model=load_builtin_fontset(name) if builtin else None,
-                builtin_bytes=load_builtin_fontset_text(name).encode() if builtin else None,
-                inst_path=installed.get(name),
-            )
+            path = installed.get(name)
+            cached = reusable.get(name)
+            if (
+                cached is not None
+                and not cached.errors
+                and inputs is not None
+                and prior is not None
+                and cached.installed_path == path
+                and (path is None or inputs.installed[path.name] == prior.installed.get(path.name))
+            ):
+                entry = cached
+            else:
+                entry = self._build_entry(
+                    name,
+                    inputs,
+                    builtin_model=load_builtin_fontset(name) if builtin else None,
+                    builtin_bytes=load_builtin_fontset_text(name).encode() if builtin else None,
+                    inst_path=path,
+                    verified=cached.manifest if cached is not None else None,
+                )
             if entry is not None:
                 entries.append(entry)
+                if entry.errors or (
+                    inputs is not None
+                    and entry.manifest is None
+                    and f"{name}.yml" in inputs.manifests
+                ):
+                    complete = False
                 if entry.manifest is not None:
                     for face in entry.manifest.faces:
                         references[face.sha256] = (name, face.size_bytes)
-        return _Snapshot(inputs, tuple(entries), references)
+            else:
+                complete = False
+        return _Snapshot(inputs, tuple(entries), references, complete)
 
     def _current(self) -> _Snapshot:
         with self._lock:
             cached = self._snapshot
-        if cached is not None and cached.inputs == self._inputs():
+        if cached is not None and cached.complete and cached.inputs == self._inputs():
             return cached
 
         # Serialize cold builds across request workers. Compare both sides of
         # the reads so a pull or edit racing the build cannot poison the memo.
         with self._lock:
             inputs = self._inputs()
-            if self._snapshot is not None and self._snapshot.inputs == inputs:
-                return self._snapshot
+            previous = self._snapshot
+            if previous is not None and previous.complete and previous.inputs == inputs:
+                return previous
             self._snapshot = None
-            current = self._build_snapshot(inputs)
-            if (
-                inputs is not None
-                and all(
-                    not item.errors
-                    and (item.manifest is not None or f"{item.id}.yml" not in inputs.manifests)
-                    for item in current.entries
-                )
-                and self._inputs() == inputs
-            ):
+            current = self._build_snapshot(inputs, previous)
+            # Partial snapshots still authorize healthy faces. Only a complete
+            # snapshot can satisfy a whole-registry lookup without retries.
+            if inputs is not None and self._inputs() == inputs:
                 self._snapshot = current
             return current
 
