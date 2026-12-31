@@ -726,6 +726,27 @@ class PrivateDirectory:
         return names
 
     @_without_file_names
+    def list_regular_stats(self, *, max_entries: int) -> dict[str, os.stat_result]:
+        """Return no-follow regular file identities, refusing an incomplete snapshot."""
+
+        # Opening the directory anew gives this scan its own offset even when
+        # other workers hold the same verified descriptor.
+        held = self._require_dir_fd("lists")
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=held)
+        try:
+            files: dict[str, os.stat_result] = {}
+            with os.scandir(fd) as entries:
+                for index, entry in enumerate(entries):
+                    if index >= max_entries:
+                        raise ValueError(f"directory exceeds the limit of {max_entries} entries")
+                    status = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(status.st_mode):
+                        files[entry.name] = status
+            return files
+        finally:
+            os.close(fd)
+
+    @_without_file_names
     def unlink_regular(self, name: str) -> bool:
         """Unlink *name* inside this verified directory only when it is a regular file."""
 

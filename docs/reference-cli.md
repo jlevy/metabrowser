@@ -1228,6 +1228,11 @@ If you edit a file while its new fonts download, the pull keeps your edit.
 Keep a separate copy of custom definitions if you clear the cache directory by hand.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
+If the font cache is unavailable, pages still open with bundled fonts.
+Metabrowser verifies the size and digest of each cached font before serving it.
+Run `metab font pull <id>` while online to replace missing or damaged downloads.
+Offline mode also blocks a download if the cache changes during a pull.
+
 ### Content Trust
 
 Three switches set how far served content is trusted:

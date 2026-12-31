@@ -251,6 +251,97 @@ def test_pull_route_handles_system_invalid_and_unknown_fontsets(
     assert offline_resp.json()["code"] == "offline"
 
 
+@pytest.mark.parametrize("state", ["missing", "relative", "file", "link"])
+def test_shell_falls_back_without_writing_to_unusable_font_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    import asyncio
+
+    from tests.test_browser_recent_ui import shell_request
+
+    root = tmp_path / "unavailable"
+    if state == "relative":
+        monkeypatch.chdir(tmp_path)
+    if state == "file":
+        root.write_bytes(b"keep")
+    elif state == "link":
+        target = tmp_path / "target"
+        target.mkdir(mode=0o700)
+        root.symlink_to(target)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", root.name if state == "relative" else str(root))
+    response = asyncio.run(server.index(shell_request()))
+    assert response.status_code == 200
+    assert 'id="app-fontset-css"' in bytes(response.body).decode()
+    client = TestClient(server.app)
+    assert client.get("/api/fonts/fontsets/public.css").status_code == 200
+    assert client.post("/api/fonts/fontsets/system/pull", json={}).status_code == 200
+    if state != "missing":
+        assert "font" in caplog.text.lower() and "storage" in caplog.text.lower()
+    if state == "file":
+        assert root.read_bytes() == b"keep"
+    elif state == "link":
+        assert list(root.iterdir()) == []
+    else:
+        assert not root.exists()
+
+
+def test_font_reads_run_outside_the_request_loop_and_recover_from_a_listing_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import asyncio
+    import os
+
+    from metabrowser.fonts import registry as module
+    from metabrowser.home import PrivateDirectory
+    from tests.test_browser_recent_ui import shell_request
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    digest = _seed_fontset(root, "public", WOFF2_MAGIC + b"payload")
+    raw = load_builtin_fontset_text("system").replace("id: system", "id: studio").encode()
+    installed = write_font_cache_file(root, "fonts/installed/studio.fontset.yml", raw)
+    original = PrivateDirectory.list_regular_stats
+
+    def scan(directory: PrivateDirectory, *, max_entries: int) -> dict[str, os.stat_result]:
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return original(directory, max_entries=max_entries)
+
+    monkeypatch.setattr(PrivateDirectory, "list_regular_stats", scan)
+    client = TestClient(server.app)
+    with monkeypatch.context() as bounded:
+        bounded.setattr(module, "_MAX_DEFINITIONS", 1)
+        assert asyncio.run(server.index(shell_request())).status_code == 200
+        assert "limit" in caplog.text
+        assert installed.read_bytes() == raw
+    assert "studio" in client.get("/api/fonts/fontsets").text
+    assert client.get("/api/fonts/fontsets/studio.css").status_code == 200
+    assert client.get(f"/api/fonts/blobs/{digest}.woff2").status_code == 200
+
+
+def test_registry_reuses_verification_and_invalidates_on_cache_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from metabrowser.fonts import registry as module
+
+    root = _setup_cache(tmp_path, monkeypatch)
+    raw = WOFF2_MAGIC + b"fixture"
+    digest = _seed_fontset(root, "public", raw)
+    registry = FontsetRegistry(cache_root=root)
+    verify = Mock(wraps=module.manifest_blobs_present)
+    monkeypatch.setattr(module, "manifest_blobs_present", verify)
+    assert registry.known_blob_digests() == {digest}
+    assert registry.read_blob(digest) == raw
+    assert registry.known_blob_digests() == {digest}
+    assert verify.call_count == 1
+    (root / "fonts/manifests/public.yml").unlink()
+    assert registry.read_blob(digest) is None
+    assert not registry.known_blob_digests()
+    _seed_fontset(root, "public", raw)
+    assert registry.read_blob(digest) == raw
+
+
 def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

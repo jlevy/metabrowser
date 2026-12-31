@@ -946,11 +946,16 @@ def read_manifest(
         raw_bytes = backend.read_file_bounded(
             base, rel, max_bytes=MANIFEST_MAX_BYTES, shared="keep"
         )
-        raw = raw_bytes.decode("utf-8")
-    except (*STORAGE_REFUSAL_ERRORS, UnicodeDecodeError):
+    except STORAGE_REFUSAL_ERRORS:
         return None
+    return parse_manifest_bytes(raw_bytes, fontset_id)
+
+
+def parse_manifest_bytes(data: bytes, fontset_id: str) -> FontsetManifest | None:
+    """Validate the exact bounded bytes used to compute a fontset's ETag."""
+
     try:
-        parsed = parse_yaml_text(raw)
+        parsed = parse_yaml_text(data.decode("utf-8"))
         if not isinstance(parsed, dict):
             return None
         manifest = FontsetManifest.model_validate(parsed)

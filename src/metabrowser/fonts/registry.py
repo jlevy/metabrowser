@@ -7,11 +7,9 @@ Lookup precedence:
    precedence over `.fontset.yaml` and `.fontset.json`)
 2. Packaged built-in `src/metabrowser/data/fontsets/builtin/<id>.fontset.yml`
 
-Every read checks `(mtime_ns, size, ino, ctime_ns)` on `fonts/installed/` and reads
-through the configured :class:`~metabrowser.fonts.cache.FontCacheStorage` bounded
-no-follow helpers so editing a weight, size, heading, OpenType feature, or URL in a
-cached `.fontset.yml` takes effect on the very next browser reload without restarting
-the server.
+A snapshot is reused only while the root and file identities of installed definitions,
+manifests, and downloaded faces still match. Private, bounded, no-follow reads make
+edits visible on the next reload without restarting the server.
 """
 
 from __future__ import annotations
@@ -40,9 +38,10 @@ from metabrowser.fonts.cache import (
     manifest_blobs_present,
     open_regular_retry,
     packaged_yaml_digest,
-    read_manifest,
+    parse_manifest_bytes,
     read_verified_blob,
 )
+from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, MAX_PARSED_FACES_PER_ROLE
 from metabrowser.fonts.schema import (
     BUILTIN_FONTSETS_DIR,
     FONTSET_CONTRACT_ID,
@@ -55,6 +54,7 @@ from metabrowser.fonts.schema import (
     parse_fontset_text,
     validate_fontset_text,
 )
+from metabrowser.home import PrivateDirectory
 
 log = logging.getLogger(__name__)
 
@@ -80,15 +80,16 @@ _SUFFIX_RANK: Final[dict[str, int]] = {
     suffix: index for index, suffix in enumerate(INSTALLED_SUFFIXES)
 }
 
+# A full installed directory can cost at most one maximum-size font in YAML.
+# Bound binary metadata independently, allowing a full stylesheet per built-in.
+_MAX_DEFINITIONS: Final = MAX_FONT_FILE_BYTES // FONTSET_MAX_BYTES
+_MAX_BLOBS: Final = MAX_PARSED_FACES_PER_ROLE * len(BUILTIN_FONTSET_IDS)
+
 type FontsetStatus = Literal["system", "cached", "stale", "not_cached", "invalid"]
 
 
 @dataclass(frozen=True, slots=True)
 class _ParsedCacheEntry:
-    mtime_ns: int
-    size: int
-    ino: int
-    ctime_ns: int
     raw_bytes: bytes
     fontset: Fontset | None
     errors: tuple[str, ...]
@@ -311,6 +312,29 @@ def _compute_etag(definition_bytes: bytes, manifest_bytes: bytes, status: Fontse
     return digest.hexdigest()[:16]
 
 
+type _FileVersion = tuple[int, int, int, int, int]
+type _FileVersions = dict[str, _FileVersion]
+
+
+def _version(st: os.stat_result) -> _FileVersion:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    root: Path
+    installed: _FileVersions
+    manifests: _FileVersions
+    blobs: _FileVersions
+
+
+@dataclass(frozen=True, slots=True)
+class _Snapshot:
+    inputs: _Inputs | None
+    entries: tuple[FontsetEntry, ...]
+    references: dict[str, tuple[str, int]]
+
+
 class FontsetRegistry:
     """Live-reloading fontset registry backed by packaged built-ins and `fonts/installed/`."""
 
@@ -327,7 +351,7 @@ class FontsetRegistry:
             storage if storage is not None else DEFAULT_FONT_CACHE_STORAGE
         )
         self._lock = threading.Lock()
-        self._file_cache: dict[Path, _ParsedCacheEntry] = {}
+        self._snapshot: _Snapshot | None = None
 
     @property
     def storage(self) -> FontCacheStorage:
@@ -339,147 +363,103 @@ class FontsetRegistry:
             self._cache_root if self._cache_root is not None else self._storage.default_cache_root()
         )
 
-    def _read_manifest_bytes(self, fontset_id: str) -> bytes:
-        rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}/{fontset_id}.yml"
-        try:
-            return self._storage.read_file_bounded(
-                self.cache_root, rel, max_bytes=MANIFEST_MAX_BYTES, shared="keep"
-            )
-        except STORAGE_REFUSAL_ERRORS:
-            return b""
-
-    def _read_installed_file(self, path: Path) -> _ParsedCacheEntry | None:
-        installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
+    def _versions(self, root: Path, area: str, limit: int) -> _FileVersions:
         try:
             with self._storage.open_directory(
-                self.cache_root, installed_rel, shared="keep"
+                root, f"{FONTS_DIRNAME}/{area}", shared="keep"
             ) as directory:
-                st = directory.stat_entry(path.name)
-                if not stat.S_ISREG(st.st_mode):
-                    with self._lock:
-                        self._file_cache.pop(path, None)
-                    return None
-                with self._lock:
-                    cached = self._file_cache.get(path)
-                    if (
-                        cached is not None
-                        and cached.mtime_ns == st.st_mtime_ns
-                        and cached.size == st.st_size
-                        and cached.ino == st.st_ino
-                        and cached.ctime_ns == st.st_ctime_ns
-                    ):
-                        return cached
-                if st.st_size > FONTSET_MAX_BYTES:
-                    entry = _ParsedCacheEntry(
-                        mtime_ns=st.st_mtime_ns,
-                        size=st.st_size,
-                        ino=st.st_ino,
-                        ctime_ns=st.st_ctime_ns,
-                        raw_bytes=b"",
-                        fontset=None,
-                        errors=(f"fontset file exceeds maximum size ({FONTSET_MAX_BYTES} bytes)",),
-                    )
+                if isinstance(directory, PrivateDirectory):
+                    files = directory.list_regular_stats(max_entries=limit)
                 else:
-                    read_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
-                    if hasattr(os, "O_NONBLOCK"):
-                        read_flags |= os.O_NONBLOCK
-                    fd = open_regular_retry(directory, path.name, read_flags)
-                    try:
-                        fd_st = os.fstat(fd)
-                        if fd_st.st_size > FONTSET_MAX_BYTES:
-                            raw_bytes = b""
-                            oversized = True
-                        else:
-                            chunks: list[bytes] = []
-                            remaining = FONTSET_MAX_BYTES + 1
-                            while remaining > 0:
-                                chunk = os.read(fd, remaining)
-                                if not chunk:
-                                    break
-                                chunks.append(chunk)
-                                remaining -= len(chunk)
-                            raw_bytes = b"".join(chunks)
-                            oversized = len(raw_bytes) > FONTSET_MAX_BYTES
-                    finally:
-                        os.close(fd)
-                    if oversized:
-                        entry = _ParsedCacheEntry(
-                            mtime_ns=fd_st.st_mtime_ns,
-                            size=fd_st.st_size,
-                            ino=fd_st.st_ino,
-                            ctime_ns=fd_st.st_ctime_ns,
-                            raw_bytes=b"",
-                            fontset=None,
-                            errors=(
-                                f"fontset file exceeds maximum size ({FONTSET_MAX_BYTES} bytes)",
-                            ),
-                        )
-                    else:
-                        text = raw_bytes.decode("utf-8-sig")
-                        fontset, errors = validate_fontset_text(
-                            text, allow_loopback=self._allow_loopback
-                        )
-                        entry = _ParsedCacheEntry(
-                            mtime_ns=fd_st.st_mtime_ns,
-                            size=fd_st.st_size,
-                            ino=fd_st.st_ino,
-                            ctime_ns=fd_st.st_ctime_ns,
-                            raw_bytes=raw_bytes if fontset is not None else b"",
-                            fontset=fontset,
-                            errors=tuple(errors),
-                        )
+                    # Injected stores implement the narrower FontCacheDirectory protocol.
+                    names = directory.list_regular_names()
+                    if len(names) > limit:
+                        raise ValueError(f"font directory exceeds the limit of {limit} entries")
+                    files = {name: directory.stat_entry(name) for name in names}
         except FileNotFoundError:
-            with self._lock:
-                self._file_cache.pop(path, None)
-            return None
-        except (*STORAGE_REFUSAL_ERRORS, UnicodeDecodeError) as error:
-            entry = _ParsedCacheEntry(
-                mtime_ns=0,
-                size=0,
-                ino=0,
-                ctime_ns=0,
-                raw_bytes=b"",
-                fontset=None,
-                errors=(f"cannot read fontset file: {error}",),
-            )
-            with self._lock:
-                self._file_cache.pop(path, None)
-            return entry
-        with self._lock:
-            self._file_cache[path] = entry
-        return entry
-
-    def _discover_installed(self) -> dict[str, Path]:
-        base = self.cache_root
-        rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
-        root = installed_dir(base, storage=self._storage)
-        found: dict[str, tuple[int, Path]] = {}
-        try:
-            with self._storage.open_directory(base, rel, shared="keep") as directory:
-                for name in directory.list_regular_names():
-                    parsed = _strip_installed_suffix(name)
-                    if parsed is None:
-                        continue
-                    stem, suffix = parsed
-                    rank = _SUFFIX_RANK[suffix]
-                    prev = found.get(stem)
-                    if prev is None or rank < prev[0]:
-                        found[stem] = (rank, root / name)
-        except STORAGE_REFUSAL_ERRORS:
             return {}
+        return {name: _version(st) for name, st in files.items() if stat.S_ISREG(st.st_mode)}
+
+    def _inputs(self) -> _Inputs | None:
+        try:
+            root = self.cache_root
+            return _Inputs(
+                root,
+                self._versions(root, INSTALLED_DIRNAME, _MAX_DEFINITIONS),
+                self._versions(root, MANIFESTS_DIRNAME, _MAX_DEFINITIONS),
+                self._versions(root, BLOBS_DIRNAME, _MAX_BLOBS),
+            )
+        except STORAGE_REFUSAL_ERRORS as error:
+            log.warning("Font storage unavailable. Using packaged fontsets. %s", error)
+            return None
+
+    def _read_installed_file(self, base: Path, path: Path) -> _ParsedCacheEntry | None:
+        installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            with self._storage.open_directory(base, installed_rel, shared="keep") as directory:
+                fd = open_regular_retry(directory, path.name, flags)
+                with os.fdopen(fd, "rb") as stream:
+                    raw = stream.read(FONTSET_MAX_BYTES + 1)
+            if len(raw) > FONTSET_MAX_BYTES:
+                return _ParsedCacheEntry(
+                    b"", None, (f"fontset file exceeds maximum size ({FONTSET_MAX_BYTES} bytes)",)
+                )
+            fontset, errors = validate_fontset_text(
+                raw.decode("utf-8-sig"), allow_loopback=self._allow_loopback
+            )
+            return _ParsedCacheEntry(raw if fontset else b"", fontset, tuple(errors))
+        except FileNotFoundError:
+            return None
+        except STORAGE_REFUSAL_ERRORS as error:
+            return _ParsedCacheEntry(b"", None, (f"cannot read fontset file: {error}",))
+
+    def _discover_installed(self, inputs: _Inputs) -> dict[str, Path]:
+        root = installed_dir(inputs.root, storage=self._storage)
+        found: dict[str, tuple[int, Path]] = {}
+        for name in inputs.installed:
+            parsed = _strip_installed_suffix(name)
+            if parsed is None:
+                continue
+            stem, suffix = parsed
+            rank = _SUFFIX_RANK[suffix]
+            prev = found.get(stem)
+            if prev is None or rank < prev[0]:
+                found[stem] = (rank, root / name)
         return {stem: path for stem, (_rank, path) in found.items()}
 
     def _build_entry(
         self,
         fontset_id: str,
+        inputs: _Inputs | None,
         *,
         builtin_model: Fontset | None,
         builtin_bytes: bytes | None,
         inst_path: Path | None,
     ) -> FontsetEntry | None:
-        parsed_inst = self._read_installed_file(inst_path) if inst_path is not None else None
+        parsed_inst = (
+            self._read_installed_file(inputs.root, inst_path)
+            if inputs is not None and inst_path is not None
+            else None
+        )
         is_builtin = builtin_model is not None
-        raw_manifest = read_manifest(self.cache_root, fontset_id, storage=self._storage)
+        raw_manifest: FontsetManifest | None = None
+        manifest: FontsetManifest | None = None
+        manifest_bytes = b""
+        if inputs is not None and f"{fontset_id}.yml" in inputs.manifests:
+            rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}/{fontset_id}.yml"
+            try:
+                data = self._storage.read_file_bounded(
+                    inputs.root, rel, max_bytes=MANIFEST_MAX_BYTES, shared="keep"
+                )
+            except STORAGE_REFUSAL_ERRORS as error:
+                log.warning("Cannot read font manifest for %s. %s", fontset_id, error)
+            else:
+                raw_manifest = parse_manifest_bytes(data, fontset_id)
+                if raw_manifest is not None and manifest_blobs_present(
+                    inputs.root, raw_manifest, storage=self._storage
+                ):
+                    manifest, manifest_bytes = raw_manifest, data
 
         if parsed_inst is not None and parsed_inst.fontset is not None:
             fontset = parsed_inst.fontset
@@ -493,6 +473,8 @@ class FontsetRegistry:
                     builtin_bytes=builtin_bytes,
                     inst_path=inst_path,
                     errors=errors,
+                    manifest=manifest,
+                    manifest_bytes=manifest_bytes,
                 )
             def_bytes = parsed_inst.raw_bytes
             # When an installed copy of a built-in still matches the previous release's
@@ -530,6 +512,8 @@ class FontsetRegistry:
                 builtin_bytes=builtin_bytes,
                 inst_path=inst_path,
                 errors=parsed_inst.errors,
+                manifest=manifest,
+                manifest_bytes=manifest_bytes,
             )
         else:
             if builtin_model is None or builtin_bytes is None:
@@ -556,13 +540,6 @@ class FontsetRegistry:
                 etag=_compute_etag(def_bytes, b"", "system"),
                 errors=errors,
             )
-
-        manifest = raw_manifest
-        if manifest is not None and not manifest_blobs_present(
-            self.cache_root, manifest, storage=self._storage
-        ):
-            manifest = None
-        manifest_bytes = self._read_manifest_bytes(fontset.id) if manifest is not None else b""
 
         status: FontsetStatus
         cached_bytes = 0
@@ -599,13 +576,9 @@ class FontsetRegistry:
         builtin_bytes: bytes | None,
         inst_path: Path | None,
         errors: tuple[str, ...],
+        manifest: FontsetManifest | None,
+        manifest_bytes: bytes,
     ) -> FontsetEntry:
-        manifest = read_manifest(self.cache_root, fontset_id, storage=self._storage)
-        if manifest is not None and not manifest_blobs_present(
-            self.cache_root, manifest, storage=self._storage
-        ):
-            manifest = None
-        m_bytes = self._read_manifest_bytes(fontset_id) if manifest is not None else b""
         label = builtin_model.label if builtin_model is not None else fontset_id
         desc = builtin_model.description if builtin_model is not None else ""
         def_bytes = builtin_bytes if builtin_bytes is not None else fontset_id.encode("utf-8")
@@ -621,80 +594,128 @@ class FontsetRegistry:
             manifest=manifest,
             installed_path=inst_path,
             cached_bytes=sum(f.size_bytes for f in manifest.faces) if manifest is not None else 0,
-            etag=_compute_etag(def_bytes, m_bytes, "invalid"),
+            etag=_compute_etag(def_bytes, manifest_bytes, "invalid"),
             errors=errors,
         )
 
-    def list_entries(self) -> tuple[FontsetEntry, ...]:
-        """Return curated built-ins (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`, `system`) followed by custom sets."""
-
-        installed = self._discover_installed()
+    def _build_snapshot(self, inputs: _Inputs | None) -> _Snapshot:
+        installed = self._discover_installed(inputs) if inputs else {}
         entries: list[FontsetEntry] = []
-        seen: set[str] = set()
-
-        for builtin_id in BUILTIN_FONTSET_IDS:
-            raw_text = load_builtin_fontset_text(builtin_id)
-            model = load_builtin_fontset(builtin_id)
+        references: dict[str, tuple[str, int]] = {}
+        for name in (*BUILTIN_FONTSET_IDS, *sorted(set(installed).difference(BUILTIN_FONTSET_IDS))):
+            builtin = name in BUILTIN_FONTSET_IDS
             entry = self._build_entry(
-                builtin_id,
-                builtin_model=model,
-                builtin_bytes=raw_text.encode("utf-8"),
-                inst_path=installed.get(builtin_id),
+                name,
+                inputs,
+                builtin_model=load_builtin_fontset(name) if builtin else None,
+                builtin_bytes=load_builtin_fontset_text(name).encode() if builtin else None,
+                inst_path=installed.get(name),
             )
             if entry is not None:
                 entries.append(entry)
-            seen.add(builtin_id)
+                if entry.manifest is not None:
+                    for face in entry.manifest.faces:
+                        references[face.sha256] = (name, face.size_bytes)
+        return _Snapshot(inputs, tuple(entries), references)
 
-        for custom_id in sorted(installed):
-            if custom_id in seen:
-                continue
-            entry = self._build_entry(
-                custom_id,
-                builtin_model=None,
-                builtin_bytes=None,
-                inst_path=installed[custom_id],
-            )
-            if entry is not None:
-                entries.append(entry)
-        return tuple(entries)
+    def _current(self) -> _Snapshot:
+        with self._lock:
+            cached = self._snapshot
+        if cached is not None and cached.inputs == self._inputs():
+            return cached
+
+        # Serialize cold builds across request workers. Compare both sides of
+        # the reads so a pull or edit racing the build cannot poison the memo.
+        with self._lock:
+            inputs = self._inputs()
+            if self._snapshot is not None and self._snapshot.inputs == inputs:
+                return self._snapshot
+            self._snapshot = None
+            current = self._build_snapshot(inputs)
+            if (
+                inputs is not None
+                and all(
+                    not item.errors
+                    and (item.manifest is not None or f"{item.id}.yml" not in inputs.manifests)
+                    for item in current.entries
+                )
+                and self._inputs() == inputs
+            ):
+                self._snapshot = current
+            return current
+
+    def list_entries(self) -> tuple[FontsetEntry, ...]:
+        """Return curated built-ins followed by custom sets."""
+
+        return self._current().entries
 
     def get(self, fontset_id: str) -> FontsetEntry | None:
         """Return the resolved :class:`FontsetEntry` for *fontset_id*, or `None`."""
 
         if FONTSET_ID_RE.fullmatch(fontset_id) is None:
             return None
-        for entry in self.list_entries():
-            if entry.id == fontset_id:
-                return entry
-        return None
+        return next((entry for entry in self._current().entries if entry.id == fontset_id), None)
 
     def known_blob_digests(self) -> set[str]:
-        """Return every SHA-256 digest referenced by a manifest in this registry's cache."""
+        """Return the digests referenced by verified manifests for this cache."""
 
-        digests: set[str] = set()
-        for entry in self.list_entries():
-            if entry.manifest is not None:
-                for face in entry.manifest.faces:
-                    digests.add(face.sha256)
-        return digests
+        return set(self._current().references)
+
+    def _reference_current(self, inputs: _Inputs, fontset_id: str) -> bool:
+        """Check the one authorizing manifest and possible overrides without a directory walk."""
+
+        if inputs.root != self.cache_root:
+            return False
+        manifest = f"{fontset_id}.yml"
+        with self._storage.open_directory(
+            inputs.root, f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}", shared="keep"
+        ) as directory:
+            if _version(directory.stat_entry(manifest)) != inputs.manifests.get(manifest):
+                return False
+        names = [f"{fontset_id}{suffix}" for suffix in INSTALLED_SUFFIXES]
+        try:
+            with self._storage.open_directory(
+                inputs.root, f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}", shared="keep"
+            ) as directory:
+                for name in names:
+                    try:
+                        current = _version(directory.stat_entry(name))
+                    except FileNotFoundError:
+                        current = None
+                    if current != inputs.installed.get(name):
+                        return False
+        except FileNotFoundError:
+            return all(name not in inputs.installed for name in names)
+        return True
+
+    def _blob_snapshot(self, digest: str) -> _Snapshot:
+        # The response body is always verified separately, so unrelated blob
+        # changes cannot require a full rescan for every parallel face request.
+        with self._lock:
+            cached = self._snapshot
+        if cached is not None and cached.inputs is not None:
+            ref = cached.references.get(digest)
+            try:
+                if ref is not None and self._reference_current(cached.inputs, ref[0]):
+                    return cached
+            except STORAGE_REFUSAL_ERRORS:
+                pass
+        return self._current()
 
     def read_blob(self, digest: str) -> bytes | None:
         """Authorize via the registry and recheck the exact response bytes on every read."""
 
-        for entry in self.list_entries():
-            if entry.manifest is None:
-                continue
-            for face in entry.manifest.faces:
-                if face.sha256 != digest:
-                    continue
-                try:
-                    with self._storage.open_directory(
-                        self.cache_root, f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}", shared="keep"
-                    ) as directory:
-                        return read_verified_blob(directory, digest, face.size_bytes)
-                except STORAGE_REFUSAL_ERRORS:
-                    return None
-        return None
+        snapshot = self._blob_snapshot(digest)
+        ref = snapshot.references.get(digest)
+        if ref is None or snapshot.inputs is None:
+            return None
+        try:
+            with self._storage.open_directory(
+                snapshot.inputs.root, f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}", shared="keep"
+            ) as directory:
+                return read_verified_blob(directory, digest, ref[1])
+        except STORAGE_REFUSAL_ERRORS:
+            return None
 
 
 _default_registry: FontsetRegistry | None = None

@@ -2058,7 +2058,8 @@ async def index(
     sans_url = kpress_adapter.kpress_static_url(
         "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
     )
-    font_bootstrap = shell_font_bootstrap(
+    font_bootstrap = await asyncio.to_thread(
+        shell_font_bootstrap,
         request.cookies.get("metabrowser.interfaceFont"),
         kpress_default_sans_url=sans_url,
     )

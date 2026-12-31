@@ -135,7 +135,7 @@ async def api_fontsets(_request: Request) -> JSONResponse:
     """GET /api/fonts/fontsets — list all curated built-in and custom installed fontsets."""
 
     registry = fontset_registry()
-    entries = registry.list_entries()
+    entries = await asyncio.to_thread(registry.list_entries)
     return JSONResponse(
         {
             "default": DEFAULT_FONTSET_ID,
@@ -153,7 +153,7 @@ async def api_fontset_css(request: Request) -> Response:
         return JSONResponse({"error": "invalid fontset id"}, status_code=404)
 
     registry = fontset_registry()
-    entry = registry.get(fontset_id)
+    entry = await asyncio.to_thread(registry.get, fontset_id)
     if entry is None or entry.effective_fontset is None:
         return JSONResponse({"error": f"unknown fontset {fontset_id!r}"}, status_code=404)
 
@@ -199,7 +199,7 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
         force = raw_force
 
     registry = fontset_registry()
-    entry = registry.get(fontset_id)
+    entry = await asyncio.to_thread(registry.get, fontset_id)
     if entry is None:
         return JSONResponse({"error": f"unknown fontset {fontset_id!r}"}, status_code=404)
     if entry.status == "invalid" or entry.fontset is None:
@@ -235,7 +235,7 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
         result = await asyncio.to_thread(
             pull_fontset,
             entry.fontset,
-            cache_root=registry.cache_root,
+            cache_root=None if entry.fontset.delivery == "system" else registry.cache_root,
             source_yaml_text=source_text,
             packaged_sha256=pkg_sha,
             materialize_installed=True,
@@ -266,7 +266,7 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             status_code=502,
         )
 
-    refreshed = registry.get(fontset_id) or entry
+    refreshed = await asyncio.to_thread(registry.get, fontset_id) or entry
     return JSONResponse(
         {
             "pulled": {
