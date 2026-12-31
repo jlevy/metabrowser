@@ -28,7 +28,7 @@ from metabrowser.fonts import (
     remove_fontset,
     validate_fontset_text,
 )
-from metabrowser.fonts.cache import PullResult
+from metabrowser.fonts.cache import INSTALLED_SUFFIXES, PullResult, installed_dir
 from metabrowser.fonts.schema import FONTSET_ID_RE
 from metabrowser.home import (
     PrivateFileTooLargeError,
@@ -335,12 +335,19 @@ def pull_fontsets(
         if fontset.delivery != "system" and is_manual_offline():
             raise CLIError("cannot download fonts while offline (METABROWSER_OFFLINE is set)")
         try:
+            # Passing the editable file itself is a pull of that definition.
+            # Importing a separate file explicitly replaces the installed copy.
+            source = path.resolve()
+            importing = not (
+                source.parent == installed_dir(registry.cache_root).resolve()
+                and any(source.name == f"{fontset.id}{suffix}" for suffix in INSTALLED_SUFFIXES)
+            )
             pulled = pull_fontset(
                 fontset,
                 cache_root=registry.cache_root,
                 source_yaml_text=raw_text,
-                materialize_installed=True,
-                overwrite_installed=True,
+                materialize_installed=importing,
+                overwrite_installed=importing,
                 force=force,
                 allow_loopback=allow_loopback,
             )

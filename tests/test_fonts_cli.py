@@ -221,6 +221,21 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert "noto" in warned.summary
 
 
+def test_pulling_an_installed_path_keeps_the_editable_file(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "public")
+    raw = (load_builtin_fontset_text("public") + "# edit\n").encode()
+    installed = write_font_cache_file(root, "fonts/installed/public.fontset.yaml", raw)
+    original = installed.stat()
+    result = _run_metab(["font", "pull", str(installed), "--json"], env=env)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["results"][0]["installed_path"] == str(installed)
+    assert os.path.samestat(original, installed.stat())
+    assert installed.read_bytes() == raw
+    assert not installed_fontset_path(root, "public").exists()
+
+
 def test_font_warmup_selects_only_unedited_builtins(tmp_path: Path) -> None:
     env = {**_storage_env(tmp_path), "METABROWSER_OFFLINE": "1"}
     root = Path(env["METABROWSER_CACHE_DIR"])

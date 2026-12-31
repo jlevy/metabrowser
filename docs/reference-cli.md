@@ -1236,13 +1236,15 @@ Editable copies of pulled fontsets live under
 heading layers, or OpenType features takes effect on browser reload without restarting
 the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
 while sweeping unreferenced `.woff2` files.
-Each manifest (`fonts/manifests/<id>.yml`) records the `packaged_sha256` of the built-in
-YAML it was materialized from: when `metab` upgrades, untouched built-in fontsets serve
-the new packaged defaults immediately and refresh their cached copy on the next
-`metab font pull` (including the macOS app’s background `FontWarmup`), while any
-user-edited `.fontset.yml` is preserved untouched.
-If you edit a file while its new fonts download, the pull keeps your edit.
-Keep a separate copy of custom definitions if you clear the cache directory by hand.
+Each built-in manifest records the `packaged_sha256` of the original editable copy.
+While that copy matches its digest, Metabrowser uses the latest packaged defaults.
+Normal pulls and macOS background downloads leave the editable file in place across
+upgrades.
+If you edit it during a pull, the pull keeps your edit and the previous offline
+fonts. Retry the pull to download fonts for the new definition.
+Importing a separate file with `metab font pull <path>` replaces the installed
+definition with the same ID. Keep a separate copy of custom definitions if you clear the
+cache directory by hand.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
 If the font cache is unavailable, pages still open with bundled fonts.

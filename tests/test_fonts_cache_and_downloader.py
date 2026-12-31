@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import http.server
+import os
 import socketserver
 import threading
 import time
@@ -851,7 +852,10 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
     assert entry.fontset is not None
     assert entry.fontset.weights.mono_regular == 400
 
-    # 2. Regular pull (like macOS FontWarmup) refreshes the untouched file & updates packaged_sha256 offline.
+    # A warmup uses the current package offline, leaving the editable file and
+    # its origin alone. A later process must still recognize that file as stock.
+    inst = installed_fontset_path(cache_root, "public")
+    original = inst.stat()
     pulled = pull_fontset(
         current_fs,
         cache_root=cache_root,
@@ -861,11 +865,13 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
         overwrite_installed=False,
     )
     assert pulled.downloaded_bytes == 0
-    inst = installed_fontset_path(cache_root, "public")
-    assert packaged_yaml_digest(inst.read_bytes()) == current_sha
+    assert os.path.samestat(inst.stat(), original)
+    assert inst.read_text() == old_text
     updated_manifest = read_manifest(cache_root, "public")
     assert updated_manifest is not None
-    assert updated_manifest.packaged_sha256 == current_sha
+    assert updated_manifest.packaged_sha256 == old_sha
+    fresh = FontsetRegistry(cache_root=cache_root).get("public")
+    assert fresh is not None and not fresh.edited and fresh.fontset == current_fs
 
     # 3. Genuine user edit is honored by the registry and preserved by regular pull.
     user_edited = current_text.replace("sans_medium: 550", "sans_medium: 605")
@@ -902,7 +908,10 @@ def test_untouched_builtin_auto_upgrades_while_user_edits_are_preserved(tmp_path
 
 
 @pytest.mark.parametrize("replace", [False, True])
-def test_builtin_upgrade_preserves_edits_during_download(tmp_path: Path, replace: bool) -> None:
+@pytest.mark.parametrize("during", ["download", "commit"])
+def test_builtin_upgrade_preserves_edits_and_offline_fonts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool, during: str
+) -> None:
     root = tmp_path / "cache"
     stock = load_builtin_fontset_text("public")
     old = stock.replace("mono_regular: 400", "mono_regular: 450")
@@ -910,37 +919,150 @@ def test_builtin_upgrade_preserves_edits_during_download(tmp_path: Path, replace
     current = load_builtin_fontset("public")
     installed = write_font_cache_file(root, "fonts/installed/public.fontset.yml", old.encode())
     sibling = write_font_cache_file(root, "fonts/installed/public.fontset.json", b"{}")
-    prior = FontsetManifest(
-        fontset_id="public",
-        sources_digest=current.sources_digest(),
-        packaged_sha256=packaged_yaml_digest(old),
-        pulled_at="2026-12-28T00:00:00Z",
-    )
-    write_font_cache_file(root, "fonts/manifests/public.yml", _dump_manifest_yaml(prior).encode())
+    blob = _fake_woff2(b"offline")
 
     def fetch(url: str, _limit: int) -> bytes:
-        if installed.read_bytes() != edited:
-            if replace:
-                write_font_cache_file(root, "fonts/installed/public.fontset.yml", edited)
-            else:
-                installed.write_bytes(edited)
         if "fonts.googleapis.com" in url:
             return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
-        return _fake_woff2(b"upgrade")
+        return blob
 
     pull_fontset(
-        current,
+        parse_fontset_text(old),
         cache_root=root,
-        source_yaml_text=stock,
-        packaged_sha256=packaged_yaml_digest(stock),
-        force=True,
+        source_yaml_text=old,
+        packaged_sha256=packaged_yaml_digest(old),
         fetch_bytes=fetch,
     )
+    manifest = manifest_path(root, "public")
+    prior = manifest.read_bytes()
+    offline = blob_path(root, hashlib.sha256(blob).hexdigest())
+    assert offline.read_bytes() == blob
+    blob = _fake_woff2(b"upgrade")
+    real_replace = os.replace
+
+    def save() -> None:
+        if replace:
+            editor = installed.with_suffix(".save")
+            editor.write_bytes(edited)
+            real_replace(editor, installed)
+        else:
+            installed.write_bytes(edited)
+
+    def save_before_rename(src: Path, dst: Path) -> None:
+        if dst in (installed, manifest) and installed.read_bytes() != edited:
+            save()
+        real_replace(src, dst)
+
+    def download(url: str, limit: int) -> bytes:
+        if during == "download" and installed.read_bytes() != edited:
+            save()
+        return fetch(url, limit)
+
+    monkeypatch.setattr(os, "replace", save_before_rename)
+    with pytest.raises(OSError, match="changed"):
+        pull_fontset(
+            current,
+            cache_root=root,
+            source_yaml_text=stock,
+            packaged_sha256=packaged_yaml_digest(stock),
+            force=True,
+            fetch_bytes=download,
+        )
     assert installed.read_bytes() == edited
     assert sibling.read_bytes() == b"{}"
+    assert manifest.read_bytes() == prior
+    assert offline.read_bytes() == _fake_woff2(b"offline")
     entry = FontsetRegistry(cache_root=root).get("public")
     assert entry is not None and entry.edited and entry.fontset is not None
+    assert entry.status == "cached"
     assert entry.fontset.weights.sans_medium == 605
+
+
+@pytest.mark.parametrize("backend", [MetaBrowserFontCacheStorage(), StdlibFontCacheStorage()])
+@pytest.mark.parametrize("cache_hit", [False, True])
+def test_first_pull_does_not_replace_an_editor_save_after_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: FontCacheStorage, cache_hit: bool
+) -> None:
+    root = tmp_path / "cache"
+    stock = load_builtin_fontset_text("public")
+    edited = (stock + "# saved by an editor\n").encode()
+    installed = installed_fontset_path(root, "public")
+    manifest = manifest_path(root, "public")
+
+    def fetch(url: str, _limit: int) -> bytes:
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return _fake_woff2(b"first")
+
+    def pull() -> None:
+        pull_fontset(
+            load_builtin_fontset("public"),
+            cache_root=root,
+            source_yaml_text=stock,
+            packaged_sha256=packaged_yaml_digest(stock),
+            fetch_bytes=fetch,
+            storage=backend,
+        )
+
+    if cache_hit:
+        pull()
+        installed.unlink()
+    prior = manifest.read_bytes() if cache_hit else None
+    real_sync = os.fsync
+
+    def save_after_sync(fd: int) -> None:
+        real_sync(fd)
+        for temporary in installed.parent.glob("*.tmp"):
+            if os.path.samestat(os.fstat(fd), temporary.stat()):
+                installed.write_bytes(edited)
+
+    monkeypatch.setattr(os, "fsync", save_after_sync)
+    with pytest.raises(OSError, match="changed"):
+        pull()
+    assert installed.read_bytes() == edited
+    assert (manifest.read_bytes() if manifest.exists() else None) == prior
+    assert not list(installed.parent.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("event", ["during_download", "after_commit", "failed_sync"])
+def test_obsolete_or_failed_pull_does_not_sweep_another_manifests_faces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    root = tmp_path / "cache"
+    current = load_builtin_fontset("public")
+    blob = _fake_woff2(b"previous")
+
+    def fetch(url: str, _limit: int) -> bytes:
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return blob
+
+    pull_fontset(current, cache_root=root, fetch_bytes=fetch)
+    path = manifest_path(root, "public")
+    prior = path.read_bytes()
+    other = prior + b"# new manifest\n"
+    offline = blob_path(root, hashlib.sha256(blob).hexdigest())
+    blob = _fake_woff2(b"next")
+    real_replace = os.replace
+
+    def intercept_commit(src: Path, dst: Path) -> None:
+        real_replace(src, dst)
+        if dst == path and path.read_bytes() != prior:
+            if event == "failed_sync":
+                raise OSError("simulated failure after rename")
+            if event == "after_commit":
+                path.write_bytes(other)
+
+    def download(url: str, limit: int) -> bytes:
+        if event == "during_download":
+            path.write_bytes(other)
+        return fetch(url, limit)
+
+    monkeypatch.setattr(os, "replace", intercept_commit)
+    with pytest.raises(OSError):
+        pull_fontset(current, cache_root=root, fetch_bytes=download, force=True)
+    assert path.read_bytes() == (prior if event == "failed_sync" else other)
+    assert offline.read_bytes() == _fake_woff2(b"previous")
 
 
 def test_font_cache_storage_protocol_supports_stdlib_and_custom_injection(
@@ -992,9 +1114,11 @@ def test_font_cache_storage_protocol_supports_stdlib_and_custom_injection(
             with super().open_directory(base, relative_path, shared=shared) as handle:
                 yield RecordingDirectory(relative_path, handle)
 
-        def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
+        def write_file_atomic(
+            self, base: Path, relative_path: str, data: bytes, *, replace: bool = True
+        ) -> None:
             calls.append(f"write_file_atomic:{relative_path}")
-            super().write_file_atomic(base, relative_path, data)
+            super().write_file_atomic(base, relative_path, data, replace=replace)
 
         def read_file_bounded(
             self, base: Path, relative_path: str, *, max_bytes: int, shared: Any = "repair"
