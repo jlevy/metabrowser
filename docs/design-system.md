@@ -462,13 +462,32 @@ stock KPress values unchanged as the reference default, aside from optically bal
    tracks the scaled serif face.
    For inline `<code>` (where `styles.css` locks `font-size-adjust: 0.5` onto the
    parent’s `1ex`, canceling `@font-face` `size-adjust`), choose
-   `sizes.inline_code_scale` so inline monospace’s geometric-mean `(A, s)` height lands
-   uniformly around `0.935×` of the sans anchor — quiet enough for wider fixed-pitch
-   glyphs inside a pill border yet visually identical whether enclosed in Serif or Sans
-   prose:
+   `sizes.inline_code_scale` so boxed prose monospace’s geometric-mean `(A, s)` height
+   lands uniformly around `0.935×` of the sans anchor — quiet enough for wider
+   fixed-pitch glyphs inside a pill border yet visually consistent across curated
+   fontsets (`Public` `0.935`, `Hanken` `0.94`, `Hyperlegible` `0.92`, `Noto` `0.915`,
+   and `Plex` `0.935`, reproduced by `devtools/design_playground/assets/tuner.js`):
 
    $$\text{inline\_code\_scale} = 0.935 \cdot s_{\text{mono}}^* \cdot
    \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+
+   Inside headings (`h1`–`h6`) and tables (`table`), inline `<code>` drops its pill
+   background, border, and padding (preventing wrapped tight-leading heading collisions
+   and alternating-row table noise) and multiplies `--inline-code-scale` by
+   `--inline-code-unboxed-lift` (`src/metabrowser/static/styles.css`), raising flush
+   unboxed monospace to `0.970×` geometric-mean `(A, s)` height across every calibrated
+   fontset.
+
+   **Boxed versus unboxed sizing trade-off:** Fixed-pitch glyphs are roughly 25% wider
+   than proportional sans (`~0.60em` advance versus `~0.45–0.48em`), so matching `1.00×`
+   x-height inside a shaded pill makes inline code look oversized, whereas leaving
+   unboxed inline code at `0.92–0.935×` flush beside proportional text exposes a visible
+   x-height step-down on lowercase letters (`c`, `x`, `s`) and a deeper cap dip in serif
+   faces with shorter `x/cap` ratios such as `Gelasio`. Splitting boxed pills
+   (`--inline-code-scale`) from unboxed heading/table runs
+   (`--inline-code-scale * --inline-code-unboxed-lift`) balances both contexts through
+   one token knob so future optical tuning can adjust the gap without re-calibrating
+   individual fontsets.
 
 3. **Match regular optical weight after scaling.** Scaling a role by $s$ also scales its
    rendered stroke thickness by $s$:
@@ -578,6 +597,19 @@ stock KPress values unchanged as the reference default, aside from optically bal
      letter-to-punctuation GPOS kerning pairs (`T.`, `V.`, `W.`, `Y.`, `F.`, `P.`, `r,`)
      per font and disrupting dot-shape harmony (square dots in `Public Sans` versus
      round dots in `Atkinson Hyperlegible Next`).
+   - **Keep the primary family first with subtracted `unicode-range`:** Never prepend an
+     override family ahead of the primary face in `font-family`. Blink skips a prepended
+     `U+0030-0039` override when resolving `1ex` (since `x` is outside its range), but
+     WebKit (`WKWebView` and Safari) resolves `1ex`, `1cap`, and line-box metrics from
+     the **first** `@font-face` in the stack regardless of `unicode-range`. When `Arimo`
+     (`size_adjust: 105.1%`, scaled `x = 0.5553em`) sat ahead of `Public Sans`
+     (`0.517em`), every `--font-sans` monospace surface in WebKit inflated by `+7.4%`.
+     Both `src/metabrowser/fonts/css.py` and
+     `devtools/design_playground/assets/tuner.js` therefore subtract the union of
+     emitted override codepoints from each primary `@font-face`’s `unicode-range` and
+     list the primary family first, followed by its overrides, keeping `1ex`, `1cap`,
+     and line metrics identical across WebKit and Blink while routing `0`–`9` cleanly to
+     the override face.
 
 **Design System Playground parity:** Whenever a new primary or numeral-override typeface
 is added to a built-in fontset (`src/metabrowser/data/fontsets/builtin/*.fontset.yml`),
@@ -693,7 +725,7 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (unboxed in chrome, tinted box in prose) |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (tinted box in body prose, unboxed in chrome, and unboxed with `--inline-code-unboxed-lift` in headings and tables) |
 | Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull requests, issues, rendered diffs, KPress tooltips, and fallback `.md-body`, at `--code-block-scale` of enclosing `1ex`, with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
 | Monospace blocks | `--mono-block-font-size` | Standalone chrome monospace blocks — Source, Diff code lines (`.diff-line`, `.diff-split-side`), review hunks, Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables, Agent Log headers/raw payloads, and Binary bytes — at nominal `--ui-small-font-size` with `--mono-block-font-size-adjust` (`--mono-block-scale` of `--body-font-size` sans `1ex`). Diff hunk headers (`.diff-hunk-header`) and gap fold detail (`.diff-fold-detail`) take `--mono-block-font-size` in unadjusted chrome sans |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
@@ -723,13 +755,18 @@ Metabrowser owns optical monospace scaling across four explicit roles using
 `font-size-adjust` so perceived glyph height stays face-independent across font sets,
 reading fonts, and rendering engines:
 
-- **Inline monospace (`--inline-code-scale`):** One universal rule sizes inline `<code>`
-  (and Markdown `<kbd>`/`<samp>` inside `.kpress` and `.kpress-tooltip`) to
-  `--inline-code-scale` of the enclosing text’s x-height (`1ex`), normalized via
-  `--inline-code-x-height-ratio`. The same rule covers headings, links, paragraphs,
-  lists, table cells, footnotes, KPress tooltips, fallback `.md-body`, chrome notices,
-  Event Log Details, and dialogs.
-  Prose inline code keeps its tinted box; chrome inline code stays unboxed.
+- **Inline monospace (`--inline-code-scale` and `--inline-code-unboxed-lift`):** One
+  universal rule sizes inline `<code>` (and Markdown `<kbd>`/`<samp>` inside `.kpress`
+  and `.kpress-tooltip`) to `--inline-code-scale` of the enclosing text’s x-height
+  (`1ex`), normalized via `--inline-code-x-height-ratio`. The same rule covers headings,
+  links, paragraphs, lists, table cells, footnotes, KPress tooltips, fallback
+  `.md-body`, chrome notices, Event Log Details, and dialogs.
+  Body-prose inline `<code>` (paragraphs, lists, blockquotes) keeps its tinted pill box;
+  chrome inline `<code>` stays unboxed; and inline `<code>` inside headings (`h1`–`h6`)
+  and tables (`table`) drops its background, border, and padding while scaling by
+  `--inline-code-unboxed-lift` so tight-leading wrapped headings never collide,
+  alternating-row tables stay calm, and flush lowercase glyphs align closer to
+  surrounding prose. Markdown `<kbd>` keycaps inside tables retain their keycap framing.
 - **Prose-embedded monospace blocks (`--code-block-scale`):** `<pre>` blocks in KPress
   prose, fallback `.md-body`, and KPress tooltips scale to `--code-block-scale` of their
   enclosing prose’s `1ex`, sitting one quiet step below inline code.
@@ -1419,6 +1456,62 @@ inset; see
 It keeps the table of contents the same file has opened on its own: in the wide band the
 rail sits to the right of the card’s edge, and below it the overlay’s toggle keeps its
 trailing gutter; see [Embedded Document Navigation](#embedded-document-navigation).
+
+### Table Text Wrapping
+
+Rendered Markdown tables (trusted KPress documents, Folder Overview READMEs, GitHub PR
+and issue prose, fallback `.md-body` tables, and rendered Markdown diffs) follow a
+five-part wrapping hierarchy so narrow and multi-column technical tables preserve
+readable whole words while wrapping structured identifiers cleanly:
+
+1. **Honest whole-word `min-content` sizing:** `src/metabrowser/static/styles.css` sets
+   `word-break: normal; overflow-wrap: break-word; hyphens: none` on rendered Markdown
+   tables and their `th`/`td` cells, overriding KPress’s `word-break: break-word`,
+   KPress’s `th { hyphens: auto }`, and `.diff-markdown`’s inherited
+   `overflow-wrap: anywhere`. Both `word-break: break-word` and
+   `overflow-wrap: anywhere` collapse CSS `table-layout: auto` column `min-content`
+   widths to a single character, causing column allocation to chop ordinary English
+   words mid-word even when sibling columns have room to give; `hyphens: auto` on `th`
+   similarly collapses header `min-content` to one syllable and hyphenates ALL-CAPS
+   labels. Under `word-break: normal; overflow-wrap: break-word`, plain words negotiate
+   honest whole-word column widths, while genuinely unbreakable tokens (such as
+   40-character commit SHAs) still wrap inside the cell instead of overflowing into
+   neighboring columns.
+2. **Drop the artificial cell floor (`min-width: 0`):** Overrides KPress’s `6rem` cell
+   minimum on `th` and `td` so narrow status, version, scale, or count columns take only
+   the space they need instead of starving wider prose columns.
+3. **Keep numeric cells unbroken (`white-space: nowrap`):** Pure numeric columns marked
+   by KPress (`td[data-kpress-numeric="true"]`) never split across lines, keeping signed
+   values, percentages, and currency figures intact.
+4. **Server-side `<wbr>` opportunities on technical delimiters
+   (`src/metabrowser/table_breaks.py`):** Under `word-break: normal`, neither Blink nor
+   WebKit treats `/`, `_`, `.`, `:`, `?`, `&`, `=`, or long `camelCase` transitions as
+   natural wrap points (only ASCII `-` wraps natively).
+   `insert_table_cell_breaks` (wired through `kpress_adapter.render_kpress_view` and
+   `diff/markdown_projection` block emission, with `"wbr"` admitted as a void tag in
+   `src/metabrowser/inert_html.py` and `src/metabrowser/static/inert-html.js`) inserts
+   zero-width `<wbr>` elements strictly inside `<th>`/`<td>` text nodes on structured
+   technical delimiters while leaving plain words, tokens shorter than
+   `MIN_BREAKABLE_TOKEN_LEN`, `camelCase` segments shorter than `MIN_CAMEL_SEGMENT_LEN`,
+   decimal numbers, short trailing file extensions (`MAX_PRESERVED_EXTENSION_LEN`),
+   short URL TLDs before `/`, tiny fragments (`MIN_SIDE_CHARS` and
+   `MIN_SLASH_SIDE_CHARS`), `<pre>` blocks, math/diagram subtrees, and raw
+   `<style>`/`<script>` elements untouched.
+   Because `<wbr>` is an empty void element, `textContent`, clipboard copy,
+   find-in-page, and screen readers observe the exact original text.
+5. **Horizontal scroll for genuinely wide tables:** Tables whose honest whole-word
+   columns still exceed the available reading width scroll cleanly inside
+   `.kpress-table-wrap` rather than crushing prose columns into unreadable slivers.
+   App chrome tables (`.data-grid`, `.structured-node-grid`, `.file-type-summary`,
+   `.event-log-table`) use `table-layout: fixed` and are unaffected.
+
+`tests/test_table_breaks.py` verifies every delimiter rule, skip subtree, entity
+round-trip, and inert-HTML/rendered-diff integration, and
+`tests/test_prose_faces_chrome.py` verifies the live CSS wrapping properties and `<wbr>`
+delivery in headless Chrome.
+See
+[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#table-text-wrapping)
+for the Blink and macOS `WKWebView` measurements behind these rules.
 
 ### Boxed Prose
 

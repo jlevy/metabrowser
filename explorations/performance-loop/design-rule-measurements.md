@@ -819,6 +819,76 @@ On `/commit/<sha>`, a `15 px` commit-body code block (`6.267 px` ex in Clean, `6
 in System) matches the `12 px` diff lines directly beneath it (`6.256 px` Clean,
 `6.770 px` System) within `0.011–0.017 px`.
 
+### WebKit `unicode-range` Override `1ex` Parity and Boxed vs. Unboxed Inline Code (2026-12-31)
+
+Measured on macOS `WKWebView` and HeadlessChrome against cached curated fontsets
+(`public`, `hanken`, `hyperlegible`, `noto`, `plex`, `kpress`) after fixing
+`src/metabrowser/fonts/css.py` to subtract emitted override codepoints (`U+0030-0039`)
+from primary `@font-face` rules and list the primary family first:
+
+- **WebKit `1ex` override inflation eliminated:** Before the fix, prepending
+  `"Arimo (mb cache, sans override)"` (`size-adjust: 105.1%`, scaled
+  `sxHeight = 0.5553em`) ahead of `"Public Sans (mb cache)"` (`0.517em`) caused WebKit
+  to resolve `1ex` from `Arimo`, inflating every `--font-sans` monospace surface in
+  `Public` by **`+7.4%`** (`15 px` sans prose `<code>`: `15.32 px` / `ex = 7.66 px` vs.
+  Chrome `14.27 px` / `7.13 px`; `14.25 px` table `<td> <code>`: `14.56 px` /
+  `ex = 7.28 px` — `5.2%` larger than `15 px` Serif paragraph `<code>` at `13.85 px` /
+  `6.92 px`; `<pre><code>`: `14.33 px` / `ex = 7.16 px`, breaking commit-to-diff parity
+  against `12 px` diff lines at `6.66 px`). `Hyperlegible` (`Radio Canada` at `96.8%`,
+  `0.4985em` vs. Atkinson `0.496em`) drifted by `+0.5%`; `Hanken` and `Noto` had no
+  overrides (`0.0%`). After primary-first ordering with subtracted `unicode-range`,
+  WebKit and Chrome agree within `0.01 px` across every surface while keeping `Arimo`’s
+  compact unslashed tabular digits (`ch = 0.5845em`).
+- **Heading box collisions and alternating-row table noise:** At KPress’s `1.2` heading
+  leading (`1.12` on doc headers), wrapped inline `<code>` pills exceeded line-height by
+  `1.1–2.4 px` on `Public` (`h1` `31.3 px` vs.
+  `30.2 px`, `h2` `26.9 px` vs.
+  `24.8 px`, `h3` `23.7 px` vs.
+  `21.2 px`). Inside `.kpress-table`, KPress’s alternating row fill and inline `<code>`
+  fill both mapped to `--kpress-doc-code-bg`, alternating shaded pills on odd rows with
+  hollow outlines on even rows and headers.
+  Dropping background, border, and padding on heading and table `code:not(pre *)`
+  eliminates both defects.
+- **Boxed (`0.935×`) versus unboxed (`0.970×`) calibration:** Restoring `Public`
+  (`0.920 → 0.935`) and `Hanken` (`0.920 → 0.940`) plus `tuner.js` (`0.92 → 0.935`)
+  brings all five calibrated fontsets (`Public`, `Hanken`, `Hyperlegible`, `Noto`,
+  `Plex`) onto Step 2’s `0.935×` geometric-mean `(A, s)` target for boxed prose pills.
+  Measured directly on rendered `c`, `x`, `s`, and `A` ink bounds, leaving unboxed
+  heading/table inline code at `0.920` dropped `Public` lowercase `c` top by `7.1%`
+  (`0.94 px` CSS / `1.9` Retina pixels at `25.2 px` `h1`) and uppercase `A` by `10.0%`
+  in Sans and `13.2%` in Serif (`Gelasio 103.4%`). Multiplying unboxed heading/table
+  inline code by `--inline-code-unboxed-lift: calc(0.97 / 0.935)` lifts every calibrated
+  fontset to `0.970×` geometric mean (`Public Sans` `c` top `0.980×`, `Public Serif` `c`
+  top `0.979×`). This boxed-versus-unboxed split is a deliberate trade-off between
+  fixed-pitch width (~25% wider than proportional sans) and flush x-height alignment,
+  captured in one CSS token so it can be revisited cleanly if needed.
+
+## Table Text Wrapping
+
+For [Table Text Wrapping](../../docs/design-system.md#table-text-wrapping), recorded on
+2026-12-31 across 813 Markdown tables in `docs/`, `README.md`, and `AGENTS.md` and
+probed directly in HeadlessChrome and macOS `WKWebView`:
+
+- **Repo table inventory:** Out of 8,413 tokens `≥ 18` characters in repository tables,
+  `99.5%` contain structured technical delimiters (`51.4%` `/`, `25.9%` `-`, `14.2%`
+  `_`, `4.5%` `camelCase`, `3.4%` `.`, `0.2%` `:`), and only 46 (`0.5%`, mostly
+  40-character Git SHAs) have no delimiters.
+- **Measured `td`/`th` `min-content` widths (`14.25 px` Public Sans / Google Sans Code)
+  in both HeadlessChrome and macOS `WKWebView`:**
+  - Under KPress’s `word-break: break-word` or `.diff-markdown`’s
+    `overflow-wrap: anywhere`, every word collapses `min-content` to one character
+    (`8–12 px`), and `th { hyphens: auto }` shrinks WebKit header `min-content` to one
+    syllable (`32 px`) while hyphenating ALL-CAPS headers (`SELECTOR OR TO- / KEN`).
+  - Under `word-break: normal; overflow-wrap: break-word; hyphens: none` **without**
+    `<wbr>`, plain English `"Configuration"` holds its honest `88 px` `min-content` and
+    `"SELECTOR OR TOKEN"` holds `70 px`, but neither Blink nor WebKit breaks at `/`,
+    `_`, `.`, `:`, `?`, `&`, or `=`: a 52-character path stays `354 px`, `snake_case`
+    stays `172 px`, dotted keys stay `230 px`, and query URLs stay `239 px`.
+  - Adding server-side `<wbr>` via `src/metabrowser/table_breaks.py` drops those same
+    technical tokens’ `min-content` to `98 px` (path), `59 px` (`snake_case`), `64 px`
+    (dotted), and `77 px` (URL) in both engines while keeping `"Configuration"`
+    (`88 px`) and `"SELECTOR OR TOKEN"` (`70 px`) completely unbroken.
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->

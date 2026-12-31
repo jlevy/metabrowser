@@ -80,6 +80,7 @@ from metabrowser.markdown_limits import (
 from metabrowser.markdown_limits import (
     MARKDOWN_DIFF_MAX_BYTES as MARKDOWN_DIFF_MAX_BYTES,
 )
+from metabrowser.table_breaks import insert_table_cell_breaks
 
 MARKDOWN_DIFF_VERSION = "markdown-diff-v1"
 # A side's `[` count: nested openers parsed in 15 ms at 256, 31 ms at 512, 62 ms at 1,024.
@@ -114,7 +115,7 @@ _MAX_INLINE_WORK = 4 * _MAX_INLINE_WORDS * _MAX_INLINE_WORDS
 # does not load.
 _FRONTMATTER_MAX_NODES = 2_000
 
-_VOID = frozenset({"br", "hr", "img", "input"})
+_VOID = frozenset({"br", "hr", "img", "input", "wbr"})
 # The token KPress draws a task list item's box from (`_TASK_CHECKBOX_TOKEN` in
 # kpress/format/markdown.py), with the box's state in `meta["checked"]`: one `input`,
 # which the allowlist keeps as a disabled checkbox, ticked as the token is
@@ -1941,12 +1942,14 @@ class _Projector:
             {
                 "kind": kind,
                 "side": "old" if old else "new",
-                "html": _html(
-                    node,
-                    self.old_ids if old else self.new_ids,
-                    removed=old,
-                    changed=kind != "context",
-                    references=self.references,
+                "html": insert_table_cell_breaks(
+                    _html(
+                        node,
+                        self.old_ids if old else self.new_ids,
+                        removed=old,
+                        changed=kind != "context",
+                        references=self.references,
+                    )
                 ),
                 "source_only": source_only,
                 "lines": [block.start, block.end],

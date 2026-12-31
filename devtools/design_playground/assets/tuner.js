@@ -1311,24 +1311,131 @@
     return 100;
   }
 
-  function scaledRoleFamilyName(role, opt, pct) {
-    return `PG Scaled ${role} ${opt.id} ${formatPercentStr(pct)}`;
+  function parseUnicodeRanges(rangeStr) {
+    if (!rangeStr || !String(rangeStr).trim()) {
+      return [[0x0, 0x10ffff]];
+    }
+    const raw = [];
+    for (const part of String(rangeStr).split(",")) {
+      const tok = part.trim().toUpperCase();
+      if (!tok.startsWith("U+")) {
+        continue;
+      }
+      const body = tok.slice(2);
+      if (body.includes("?")) {
+        const lo = Number.parseInt(body.replaceAll("?", "0"), 16);
+        const hi = Number.parseInt(body.replaceAll("?", "F"), 16);
+        if (Number.isFinite(lo) && Number.isFinite(hi)) {
+          raw.push([lo, hi]);
+        }
+      } else if (body.includes("-")) {
+        const [a, b] = body.split("-", 2);
+        const lo = Number.parseInt(a, 16);
+        const hi = Number.parseInt(b, 16);
+        if (Number.isFinite(lo) && Number.isFinite(hi)) {
+          raw.push([Math.min(lo, hi), Math.max(lo, hi)]);
+        }
+      } else {
+        const cp = Number.parseInt(body, 16);
+        if (Number.isFinite(cp)) {
+          raw.push([cp, cp]);
+        }
+      }
+    }
+    if (raw.length === 0) {
+      return [[0x0, 0x10ffff]];
+    }
+    raw.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = [raw[0].slice()];
+    for (let i = 1; i < raw.length; i++) {
+      const [lo, hi] = raw[i];
+      const prev = merged[merged.length - 1];
+      if (lo <= prev[1] + 1) {
+        prev[1] = Math.max(prev[1], hi);
+      } else {
+        merged.push([lo, hi]);
+      }
+    }
+    return merged;
+  }
+
+  function subtractUnicodeRanges(base, excluded) {
+    if (!excluded || excluded.length === 0) {
+      return base;
+    }
+    const out = [];
+    for (const [bLo, bHi] of base) {
+      let cur = bLo;
+      for (const [eLo, eHi] of excluded) {
+        if (eHi < cur) {
+          continue;
+        }
+        if (eLo > bHi) {
+          break;
+        }
+        if (eLo > cur) {
+          out.push([cur, eLo - 1]);
+        }
+        cur = Math.max(cur, eHi + 1);
+        if (cur > bHi) {
+          break;
+        }
+      }
+      if (cur <= bHi) {
+        out.push([cur, bHi]);
+      }
+    }
+    return out;
+  }
+
+  function formatUnicodeRanges(intervals) {
+    return intervals
+      .map(([lo, hi]) => {
+        const a = lo.toString(16).toUpperCase().padStart(4, "0");
+        const b = hi.toString(16).toUpperCase().padStart(4, "0");
+        return lo === hi ? `U+${a}` : `U+${a}-${b}`;
+      })
+      .join(", ");
+  }
+
+  function overrideExcludeKey(overrides) {
+    const joined = overrides
+      .map((ov) => String(ov.unicode_range || "").trim())
+      .filter(Boolean)
+      .join(", ");
+    return joined ? formatUnicodeRanges(parseUnicodeRanges(joined)) : "";
+  }
+
+  function scaledRoleFamilyName(role, opt, pct, excludeKey = "") {
+    const suffix = excludeKey ? ` ex ${excludeKey}` : "";
+    return `PG Scaled ${role} ${opt.id} ${formatPercentStr(pct)}${suffix}`;
+  }
+
+  function canLoadPrimaryAlias(opt) {
+    return Boolean(
+      opt.google_css || opt.export_google_css || (Array.isArray(opt.faces) && opt.faces.length > 0),
+    );
   }
 
   function roleStackWithOverrides(role, opt) {
     const overrides = activeRoleOverrides(role, opt);
-    const parts = overrides.map((ov, idx) => `"${cssStr(overrideFamilyName(role, idx, ov))}"`);
+    const overrideParts = overrides.map((ov, idx) => `"${cssStr(overrideFamilyName(role, idx, ov))}"`);
     const pct = roleScalePct(role);
-    const canScale =
-      Math.abs(pct - 100) >= 0.05 &&
-      Boolean(opt.google_css || opt.export_google_css || (Array.isArray(opt.faces) && opt.faces.length > 0));
-    if (canScale) {
-      parts.push(`"${cssStr(scaledRoleFamilyName(role, opt, pct))}"`);
+    const needsScale = Math.abs(pct - 100) >= 0.05;
+    const excludeKey = overrideExcludeKey(overrides);
+    const canAlias = canLoadPrimaryAlias(opt);
+    // Put the primary face FIRST (with override codepoints subtracted from its unicode-range)
+    // so WebKit resolves 1ex/1cap/line-box metrics from the primary face rather than an
+    // override (mirrors src/metabrowser/fonts/css.py).
+    if (canAlias && (needsScale || excludeKey)) {
+      const primaryFam = `"${cssStr(scaledRoleFamilyName(role, opt, pct, excludeKey))}"`;
+      const parts = [primaryFam, ...overrideParts];
+      return `${parts.join(", ")}, ${opt.stack}`;
     }
-    if (parts.length === 0) {
+    if (overrideParts.length === 0) {
       return opt.stack;
     }
-    return `${parts.join(", ")}, ${opt.stack}`;
+    return `${overrideParts.join(", ")}, ${opt.stack}`;
   }
 
   function fetchGoogleCssText(url) {
@@ -1344,27 +1451,40 @@
   }
 
   async function ensureRoleSizeAdjustLoaded(role, opt, pct) {
-    if (Math.abs(pct - 100) < 0.05) {
+    const overrides = activeRoleOverrides(role, opt);
+    const excludeKey = overrideExcludeKey(overrides);
+    const needsScale = Math.abs(pct - 100) >= 0.05;
+    if (!needsScale && !excludeKey) {
       return;
     }
-    const fam = scaledRoleFamilyName(role, opt, pct);
+    const fam = scaledRoleFamilyName(role, opt, pct, excludeKey);
     if (scaledFaceKeys.has(fam)) {
       return;
     }
+    const excluded = excludeKey ? parseUnicodeRanges(excludeKey) : [];
     const pctStr = formatPercentStr(pct);
+    const sizeAdjustDecl = needsScale ? `  size-adjust: ${pctStr};\n` : "";
     const rules = [];
     const cssUrl = opt.google_css || opt.export_google_css || null;
     if (Array.isArray(opt.faces) && opt.faces.length > 0) {
       for (const face of opt.faces) {
+        let ur = face.unicode_range || "";
+        if (excluded.length > 0) {
+          const remaining = subtractUnicodeRanges(parseUnicodeRanges(ur), excluded);
+          if (remaining.length === 0) {
+            continue;
+          }
+          ur = formatUnicodeRanges(remaining);
+        }
         rules.push(
           `@font-face {\n` +
             `  font-family: "${cssStr(fam)}";\n` +
             `  font-style: ${face.style || "normal"};\n` +
             `  font-display: swap;\n` +
             `  font-weight: ${face.weight || "400"};\n` +
-            `  size-adjust: ${pctStr};\n` +
+            sizeAdjustDecl +
             `  src: url("${cssStr(face.url)}") format("${cssStr(face.format || "woff2")}");\n` +
-            (face.unicode_range ? `  unicode-range: ${face.unicode_range};\n` : "") +
+            (ur ? `  unicode-range: ${ur};\n` : "") +
             `}`,
         );
       }
@@ -1380,16 +1500,29 @@
         if (subset && subset !== "latin") {
           continue;
         }
-        const body = match[2]
+        const urMatch = match[2].match(/unicode-range\s*:\s*([^;]+);?/i);
+        let urDecl = "";
+        let body = match[2]
           .replace(/font-family\s*:[^;]+;?/gi, "")
-          .replace(/size-adjust\s*:[^;]+;?/gi, "")
-          .trim();
+          .replace(/size-adjust\s*:[^;]+;?/gi, "");
+        if (excluded.length > 0) {
+          const remaining = subtractUnicodeRanges(
+            parseUnicodeRanges(urMatch ? urMatch[1] : ""),
+            excluded,
+          );
+          if (remaining.length === 0) {
+            continue;
+          }
+          body = body.replace(/unicode-range\s*:[^;]+;?/gi, "");
+          urDecl = `\n  unicode-range: ${formatUnicodeRanges(remaining)};`;
+        }
+        body = body.trim();
         const normalizedBody = body.endsWith(";") ? body : `${body};`;
         rules.push(
           `@font-face {\n` +
             `  font-family: "${cssStr(fam)}";\n` +
-            `  size-adjust: ${pctStr};\n` +
-            `  ${normalizedBody}\n` +
+            sizeAdjustDecl +
+            `  ${normalizedBody}${urDecl}\n` +
             `}`,
         );
       }
@@ -1649,6 +1782,7 @@
     void ensureRoleOverridesLoaded("sans", sans);
     void ensureRoleOverridesLoaded("serif", serif);
     void ensureRoleOverridesLoaded("mono", mono);
+    void ensureRoleSizeAdjustLoaded("sans", sans, 100);
     void ensureRoleSizeAdjustLoaded("serif", serif, Number(state.serifSizeAdjust ?? 100));
     void ensureRoleSizeAdjustLoaded("mono", mono, Number(state.monoSizeAdjust ?? 100));
     writeHashState(state);
@@ -1779,8 +1913,8 @@
     }
     monoSa = Math.min(112, Math.max(88, Math.round(monoSa * 10) / 10));
 
-    // 2. Uniform 0.92x inline monospace height & KPress-normalized all-caps label scale.
-    const inlineScaleRaw = 0.92 * (monoSa / 100) * (xH(pMono) / sansX);
+    // 2. Uniform 0.935x boxed inline monospace height & KPress-normalized all-caps label scale.
+    const inlineScaleRaw = 0.935 * (monoSa / 100) * (xH(pMono) / sansX);
     const inlineScale = Math.min(1.15, Math.max(0.75, Math.round(inlineScaleRaw * 200) / 200));
     const labelCapsRaw = 0.66 / Number(pSans.capHeight || sansA);
     const labelCaps = Math.min(1.1, Math.max(0.85, Math.round(labelCapsRaw * 100) / 100));

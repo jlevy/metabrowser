@@ -7595,6 +7595,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
    within 0.02px on commit pages (Chrome 159, 2026-12-28). */
 :root {
   --inline-code-scale: 0.92;
+  /* Unboxed inline code in headings and tables sits flush beside proportional
+     letters with no pill border framing it; lifting the Step 2 0.935x boxed
+     baseline to 0.970x geometric-mean (A, s) keeps flush lowercase letters
+     visually level across every curated fontset without inflating wide glyphs. */
+  --inline-code-unboxed-lift: calc(0.97 / 0.935);
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
   --code-block-scale: 0.86;
   --code-block-font-size: calc(1em * var(--code-block-scale));
@@ -7635,6 +7640,69 @@ code:not(pre *):not(.git-commit-sha) {
      between wrapped inline-code borders on tall-em-box webfont monos (measured
      in headless Chrome at 15px prose across all 7 curated fontsets). */
   padding-block: 0.08em 0.02em;
+}
+
+/* Inline code inside headings and tables drops its background, border, and box
+   padding so wrapped tight-leading headings never collide and alternating-row
+   tables stay calm and scannable, and lifts its optical scale by
+   --inline-code-unboxed-lift (0.935x -> 0.970x geometric mean) so unboxed
+   lowercase glyphs sit visually level beside adjacent proportional letters.
+   Specificity (0,2,3) beats late-loaded KPress `.kpress code:not(pre code)`
+   (0,1,3) and the prose padding rule (0,2,2). */
+:is(.kpress, .md-body:not(.metabrowser-kpress-host))
+  :is(h1, h2, h3, h4, h5, h6, table)
+  code:not(pre *) {
+  --inline-code-font-size: calc(1em * var(--inline-code-scale) * var(--inline-code-unboxed-lift));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+@supports (font-size-adjust: 0.5) {
+  :is(.kpress, .md-body:not(.metabrowser-kpress-host))
+    :is(h1, h2, h3, h4, h5, h6, table)
+    code:not(pre *) {
+    --inline-code-font-size: calc(
+      1ex *
+      var(--inline-code-scale) *
+      var(--inline-code-unboxed-lift) /
+      var(--inline-code-x-height-ratio)
+    );
+  }
+}
+
+/* Systematic table text wrapping (docs/design-system.md, "Table Text Wrapping"):
+   Restore honest whole-word min-content sizing by overriding KPress's
+   `word-break: break-word` and diff-markdown's inherited
+   `overflow-wrap: anywhere`, disable ALL-CAPS header hyphenation (`hyphens: auto`),
+   and drop the artificial 6rem cell floor so short numeric/status columns stop
+   starving sibling prose columns. Structured technical tokens (paths, snake_case,
+   dotted keys, URLs, long camelCase) wrap cleanly at server-inserted <wbr>
+   delimiters (src/metabrowser/table_breaks.py) rather than mid-word. */
+:root
+  :is(
+    .kpress .kpress-prose table,
+    .kpress .kpress-table,
+    .md-body:not(.metabrowser-kpress-host) table
+  ) {
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: none;
+}
+:root
+  :is(
+    .kpress .kpress-prose table,
+    .kpress .kpress-table,
+    .md-body:not(.metabrowser-kpress-host) table
+  )
+  :is(th, td) {
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: none;
+}
+:root .kpress .kpress-table td[data-kpress-numeric="true"] {
+  white-space: nowrap;
 }
 
 /* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex
