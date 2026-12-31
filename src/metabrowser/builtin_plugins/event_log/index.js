@@ -33,13 +33,15 @@ for (const view of VIEWS) {
 
 /** @type {WeakMap<HTMLElement, object>} */
 const rawMounts = new WeakMap();
+/** @type {any} */
+let rawAgentLog = null;
 
-// Raw JSON holds nothing to release, so its dispose only forgets a mount still loading.
 mb.registerView("event-log", "raw", {
   async render(container, ctx) {
     const mount = {};
     rawMounts.set(container, mount);
     const agentLog = await (await mb.plugins.load("agents")).loadLogRenderers();
+    rawAgentLog = agentLog;
     if (rawMounts.get(container) !== mount) {
       return;
     }
@@ -47,6 +49,7 @@ mb.registerView("event-log", "raw", {
   },
   dispose(container) {
     rawMounts.delete(container);
+    rawAgentLog?.disposeRaw?.(container);
   },
 });
 

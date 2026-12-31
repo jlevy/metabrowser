@@ -371,6 +371,7 @@ class InertRender:
     include_toc: Literal["auto", "on", "off"] = "auto"
     link_base: str | None = None
     mark_path_relative: bool = False
+    allow_images: bool = True
     # What the log names the document by, where *source_path* is a route's token rather
     # than a name a reader knows (a pin's wire path); *source_path* otherwise.
     display_path: str | None = None
@@ -383,6 +384,7 @@ class InertRender:
             self.kind,
             self.ext,
             "document" if self.link_base is None else "text",
+            "images" if self.allow_images else "no-images",
         )
 
     @property
@@ -412,6 +414,7 @@ class InertRender:
             self.include_toc,
             self.link_base,
             self.mark_path_relative,
+            self.allow_images,
             self.fence_origin,
         )
 
@@ -473,6 +476,7 @@ def _encode_render(request: InertRender, asset_url_prefix: str) -> dict[str, Any
         "asset_url_prefix": asset_url_prefix,
         "link_base": request.link_base,
         "mark_path_relative": request.mark_path_relative,
+        "allow_images": request.allow_images,
         "fence_origin": _blob(request.fence_origin),
     }
 
@@ -557,12 +561,16 @@ def _render(request: dict[str, Any]) -> dict[str, Any]:
     except kpress_adapter.KPressRenderError as exc:
         return {"error": "render", "message": str(exc)}
     link_base = request["link_base"]
+    allow_images = bool(request.get("allow_images", True))
     if isinstance(link_base, str):
         html = harden(
-            str(rendered["html"]), link_base, mark_path_relative=bool(request["mark_path_relative"])
+            str(rendered["html"]),
+            link_base,
+            mark_path_relative=bool(request["mark_path_relative"]),
+            allow_images=allow_images,
         )
         return {"rendered": {"html": html}}
-    inert = kpress_adapter.inert_render(rendered)
+    inert = kpress_adapter.inert_render(rendered, allow_images=allow_images)
     # What KPress's sanitizer removed is for `--api` and debugging of a trusted render
     # (kpress_adapter._separate_sanitizer_diagnostics); no page reads it, and for raw HTML
     # it was most of the answer (see _MAX_ANSWER_FRAME), so it does not cross.

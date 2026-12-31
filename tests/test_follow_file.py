@@ -137,6 +137,44 @@ def test_before_cursor_resets_when_file_is_replaced(monkeypatch: pytest.MonkeyPa
     assert [line.text for line in after_replace.lines] == ["fresh1", "fresh2"]
 
 
+def test_before_cursor_crosses_oversized_lines_without_wedging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(follow_file, "PAGE_LINES", 4)
+    monkeypatch.setattr(follow_file, "PAGE_BYTES", 32)
+    monkeypatch.setattr(follow_file, "LINE_BYTES", 16)
+    # One oversized line spanning > 3 * PAGE_BYTES between "head" and "tail".
+    file = memory_file(monkeypatch, b"head\n" + b"x" * 100 + b"\ntail\n")
+    recent = file.read()
+    assert [line.text for line in recent.lines] == ["tail"]
+    assert recent.earlier is True
+    assert recent.earlier_cursor is not None
+
+    collected: list[str | None] = []
+    cursor: str | None = recent.earlier_cursor
+    steps = 0
+    while cursor is not None:
+        steps += 1
+        assert steps <= 10, "backward paging wedged on oversized line"
+        page = file.read(before=cursor)
+        assert page.reset is False
+        collected = [line.text for line in page.lines] + collected
+        cursor = page.earlier_cursor
+    # Exactly one omitted gap marker for the 100-byte line, preceded by "head".
+    assert collected == ["head", None]
+
+
+def test_blank_line_burst_retains_only_page_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    file = memory_file(monkeypatch, b"\n" * (64 * 1024))
+    page = file.read()
+    assert len(page.lines) == follow_file.PAGE_LINES
+    assert page.earlier is True
+    assert page.earlier_cursor is not None
+    prev = file.read(before=page.earlier_cursor)
+    assert len(prev.lines) == follow_file.PAGE_LINES
+    assert prev.lines[-1].end == page.lines[0].start
+
+
 def test_rejects_both_after_and_before_or_cross_file_cursor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

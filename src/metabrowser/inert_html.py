@@ -712,11 +712,13 @@ class _Hardener(HTMLParser):
         base: str | None,
         rewrite_local: RewriteLocal | None,
         mark_path_relative: bool,
+        allow_images: bool = True,
     ) -> None:
         super().__init__(convert_charrefs=True)
         self.base = base
         self.rewrite_local = rewrite_local
         self.mark_path_relative = mark_path_relative
+        self.allow_images = allow_images
         self.out: list[str] = []
         # Depth inside a dropped element; nothing is written while it is above zero.
         self.dropped = 0
@@ -771,7 +773,7 @@ class _Hardener(HTMLParser):
         """Write an image: kept, or the fallback for one the page does not load."""
 
         src = values.get("src")
-        if keeps_image(src, self.base):
+        if self.allow_images and keeps_image(src, self.base):
             kept = allowed_attributes("img", values, self.base)
             if remote_image(src, self.base) is not None or self.rewrite_local is None:
                 # An address on the web is not a reference into the tree, so the rewrite
@@ -848,14 +850,28 @@ class _Hardener(HTMLParser):
         return replaced
 
 
-def harden(html: str, link_base: str | None = None, *, mark_path_relative: bool = False) -> str:
+def harden(
+    html: str,
+    link_base: str | None = None,
+    *,
+    mark_path_relative: bool = False,
+    allow_images: bool = True,
+) -> str:
     """Reduce *html* to the inert allowlist and optionally identify authored PR file links."""
 
-    return _harden(html, link_base, mark_path_relative=mark_path_relative)[0]
+    return _harden(
+        html,
+        link_base,
+        mark_path_relative=mark_path_relative,
+        allow_images=allow_images,
+    )[0]
 
 
 def harden_document(
-    html: str, *, rewrite_local: RewriteLocal | None = None
+    html: str,
+    *,
+    rewrite_local: RewriteLocal | None = None,
+    allow_images: bool = True,
 ) -> tuple[str, dict[str, str]]:
     """:func:`harden` for a document inside the served tree, and its heading anchors:
     each ``id`` a heading had in *html*, mapped to the anchor that replaces it.
@@ -869,7 +885,7 @@ def harden_document(
     Markdown, uses it to keep every reference in that tree.
     """
 
-    return _harden(html, None, rewrite_local)
+    return _harden(html, None, rewrite_local, allow_images=allow_images)
 
 
 def _harden(
@@ -878,8 +894,14 @@ def _harden(
     rewrite_local: RewriteLocal | None = None,
     *,
     mark_path_relative: bool = False,
+    allow_images: bool = True,
 ) -> tuple[str, dict[str, str]]:
-    hardener = _Hardener(link_base, rewrite_local, mark_path_relative and link_base is not None)
+    hardener = _Hardener(
+        link_base,
+        rewrite_local,
+        mark_path_relative and link_base is not None,
+        allow_images=allow_images,
+    )
     hardener.feed(html)
     hardener.close()
     replaced = hardener.anchor_headings()

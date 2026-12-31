@@ -582,15 +582,35 @@
    *   document inside the served tree.
    * @param {boolean} [keepPathRelative] Copy the server-issued PR file-link marker.
    * @param {boolean} [allowImages] Whether image addresses can load content.
+   * @param {boolean} [allowHeadingIds] Whether headings receive page-global anchor IDs.
    * @returns {Node[]}
    */
-  function sanitizeNodes(nodes, doc, base, keepPathRelative = false, allowImages = true) {
+  function sanitizeNodes(
+    nodes,
+    doc,
+    base,
+    keepPathRelative = false,
+    allowImages = true,
+    allowHeadingIds = true,
+  ) {
     /** @type {Heading[]} */
     const headings = [];
-    const out = rebuild(nodes, doc, base, headings, [], false, keepPathRelative, allowImages);
-    const anchor = createAnchors();
-    for (const heading of headings) {
-      heading.element.setAttribute("id", anchor(heading.text.join(""), heading.arrived));
+    const out = rebuild(
+      nodes,
+      doc,
+      base,
+      headings,
+      [],
+      false,
+      keepPathRelative,
+      allowImages,
+      allowHeadingIds,
+    );
+    if (allowHeadingIds) {
+      const anchor = createAnchors();
+      for (const heading of headings) {
+        heading.element.setAttribute("id", anchor(heading.text.join(""), heading.arrived));
+      }
     }
     return out;
   }
@@ -606,9 +626,20 @@
    * @param {boolean} inLink Whether the nodes are the content of a link.
    * @param {boolean} keepPathRelative
    * @param {boolean} allowImages
+   * @param {boolean} allowHeadingIds
    * @returns {Node[]}
    */
-  function rebuild(nodes, doc, base, headings, open, inLink, keepPathRelative, allowImages) {
+  function rebuild(
+    nodes,
+    doc,
+    base,
+    headings,
+    open,
+    inLink,
+    keepPathRelative,
+    allowImages,
+    allowHeadingIds,
+  ) {
     /** @type {Node[]} */
     const out = [];
     /** @param {string} text */
@@ -695,6 +726,7 @@
             inLink,
             keepPathRelative,
             allowImages,
+            allowHeadingIds,
           ),
         );
         continue;
@@ -709,7 +741,7 @@
         clean.setAttribute("data-metabrowser-path-relative", "");
       }
       let inside = open;
-      if (base === null && HEADINGS.includes(tag)) {
+      if (base === null && allowHeadingIds && HEADINGS.includes(tag)) {
         /** @type {Heading} */
         const heading = { element: clean, arrived: read("id"), text: [] };
         headings.push(heading);
@@ -725,6 +757,7 @@
           inLink || tag === "a",
           keepPathRelative,
           allowImages,
+          allowHeadingIds,
         ),
       );
       out.push(clean);
@@ -739,7 +772,7 @@
    * @param {string} html
    * @param {string | null} base
    * @param {boolean} [keepPathRelative]
-   * @param {{allowImages?: boolean}} [options]
+   * @param {{allowImages?: boolean, allowHeadingIds?: boolean} | null} [options]
    * @returns {Node[]}
    */
   function sanitizeHtml(html, base, keepPathRelative = false, options = {}) {
@@ -753,7 +786,8 @@
       scratch,
       base,
       keepPathRelative,
-      options.allowImages,
+      options?.allowImages,
+      options?.allowHeadingIds,
     );
   }
 

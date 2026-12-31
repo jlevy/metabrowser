@@ -70,14 +70,16 @@ class FilesystemDirectoryReader:
     @contextmanager
     def open_regular(self, parts: PathParts) -> Generator[int]:
         """Open a regular file by descriptor under the captured root."""
+        if not parts:
+            raise FileNotFoundError("empty path")
         with self.directory(parts[:-1]) as directory:
             fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=directory)
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise OSError("the selected path is not a regular file")
-                yield fd
-            finally:
-                os.close(fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("the selected path is not a regular file")
+            yield fd
+        finally:
+            os.close(fd)
 
     async def lookup(self, parts: PathParts) -> _DirectoryRecord | None:
         return await asyncio.to_thread(self._lookup, parts)

@@ -7468,6 +7468,15 @@ function maybeOpenLiveStream(path, data) {
   openLiveStream(path, data.bytes_read || 0);
 }
 
+window.addEventListener("metabrowser:jsonl-upgraded", (event) => {
+  const { path, data } =
+    /** @type {CustomEvent<{path?: string, data?: any}>} */ (event).detail || {};
+  if (path && data && path === currentPath) {
+    cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
+    maybeOpenLiveStream(path, data);
+  }
+});
+
 function scopedEventSource(url) {
   return new EventSource(window.MetabrowserSourceRoutes?.rawHref(url) ?? url);
 }

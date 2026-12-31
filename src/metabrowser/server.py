@@ -4599,15 +4599,19 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         ),
     )
     mtime_hash = file_mtime_hash(target)
+    projection = request.query_params.get("projection", "full")
+    if projection not in ("full", "metadata"):
+        projection = "full"
+    etag_suffix = "" if projection == "full" else f"-{projection}"
 
     # Pre-scan 304 short-circuit for compressed artifacts: when the client
-    # already holds the validator for this file's stat fingerprint and window,
-    # return 304 before performing a full gzip/zlib decompression validation scan.
+    # already holds the validator for this file's stat fingerprint, window,
+    # and projection, return 304 before performing a full decompression scan.
     if (
         artifact.is_compressed
         and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
     ):
-        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
+        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}{etag_suffix}")
         if matches_if_none_match(request, pre_etag, wildcard=False):
             return Response(
                 status_code=304,
@@ -4679,16 +4683,11 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         requested_text_offset if logical_size is None else min(requested_text_offset, logical_size)
     )
 
-    projection = request.query_params.get("projection", "full")
-    if projection not in ("full", "metadata"):
-        projection = "full"
-
     # The window is part of what the body is, so it is part of the validator,
     # and the tag can only be built once the window is known. Keyed on the file
     # alone, one tag covered every chunk, and the 304 path had to be fenced off
     # to `text_offset == 0` to stay correct — the knowledge lived in a guard at
     # one call site instead of in the tag.
-    etag_suffix = "" if projection == "full" else f"-{projection}"
     etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}{etag_suffix}")
     etag_headers = {"etag": etag, "cache-control": "no-cache"}
 
@@ -4749,8 +4748,6 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     try:
                         parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
                     except JsonlParseLimitError:
-                        if local_ext is None:
-                            raise
                         adapter = await asyncio.to_thread(sniff_jsonl_file_adapter, target)
                         kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
                         views = _views_for_kind(kind, local_ext=local_ext, metadata_only=True)
@@ -5187,12 +5184,21 @@ def _kpress_render_headers(etag: str) -> dict[str, str]:
 
 
 _KPRESS_FRAGMENT_BATCH_MAX = 64
+# Aggregate byte and wall-clock ceilings for one batched fragment render so a single
+# POST cannot monopolize the shared Markdown projection child across 64 distinct turns.
+_KPRESS_FRAGMENT_BATCH_MAX_BYTES = 2 * 1024 * 1024
+_KPRESS_FRAGMENT_BATCH_DEADLINE_S = 10.0
 
 
 async def _render_inert_fragment(
-    request: Request, subpath: str, content: str, size: int
+    request: Request,
+    subpath: str,
+    content: str,
+    size: int,
+    *,
+    identity: str | None = None,
 ) -> dict[str, Any] | Response:
-    key = await asyncio.to_thread(text_identity, content)
+    key = identity if identity is not None else await asyncio.to_thread(text_identity, content)
     try:
         with server_timing.phase("render"):
             rendered = await unless_disconnected(
@@ -5208,6 +5214,7 @@ async def _render_inert_fragment(
                         mtime_hash=key,
                         size=size,
                         include_toc="off",
+                        allow_images=False,
                     )
                 ),
             )
@@ -5246,21 +5253,61 @@ async def _kpress_fragment(request: Request, subpath: str, content: str, size: i
     return JSONResponse(rendered, headers={"cache-control": "no-cache"})
 
 
-async def _kpress_fragments_batch(request: Request, subpath: str, fragments: list[str]) -> Response:
+def _measure_fragment_batch(fragments: list[str]) -> tuple[list[tuple[str, int]], int]:
+    """Compute each fragment's content identity and UTF-8 byte length off the event loop."""
+    entries: list[tuple[str, int]] = []
+    total = 0
+    for item in fragments:
+        encoded = item.encode("utf-8")
+        size = len(encoded)
+        total += size
+        entries.append((text_identity(item), size))
+    return entries, total
+
+
+async def _kpress_fragments_batch(
+    request: Request,
+    subpath: str,
+    fragments: list[str],
+    entries: list[tuple[str, int]],
+) -> Response:
     try:
         source = await resolve_content(subpath)
     except (ContentReadError, SourceChangedError) as exc:
         return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
     if source is None:
         return JSONResponse({"error": "Not found"}, status_code=404)
+    seen: dict[str, dict[str, Any]] = {}
     out: list[dict[str, Any]] = []
-    for item in fragments:
-        item_size = len(item.encode())
-        rendered = await _render_inert_fragment(request, subpath, item, item_size)
-        if isinstance(rendered, Response):
-            return rendered
-        out.append(rendered)
-    return JSONResponse({"fragments": out}, headers={"cache-control": "no-cache"})
+    shared_assets: dict[str, Any] = {}
+    try:
+        async with asyncio.timeout(_KPRESS_FRAGMENT_BATCH_DEADLINE_S):
+            for item, (key, item_size) in zip(fragments, entries, strict=True):
+                cached = seen.get(key)
+                if cached is None:
+                    rendered = await _render_inert_fragment(
+                        request, subpath, item, item_size, identity=key
+                    )
+                    if isinstance(rendered, Response):
+                        return rendered
+                    if not shared_assets and isinstance(rendered.get("assets"), dict):
+                        shared_assets = rendered["assets"]
+                    cached = {"html": rendered.get("html", "")}
+                    seen[key] = cached
+                out.append(cached)
+    except TimeoutError:
+        return JSONResponse(
+            {
+                "type": "kpress_render_error",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+                "detail": "Fragment batch exceeded render deadline",
+            },
+            status_code=504,
+            headers={"cache-control": "no-cache"},
+        )
+    return JSONResponse(
+        {"fragments": out, "assets": shared_assets}, headers={"cache-control": "no-cache"}
+    )
 
 
 @log_async_calls(if_slower_than=0.1)
@@ -5303,20 +5350,22 @@ async def api_kpress_render(request: Request) -> Response:
             ):
                 return _kpress_render_refusal("Invalid fragment batch request")
             try:
-                total_size = sum(len(item.encode()) for item in fragments_value)
+                entries, total_size = await asyncio.to_thread(
+                    _measure_fragment_batch, fragments_value
+                )
             except UnicodeEncodeError as exc:
                 return _kpress_render_refusal(f"Invalid fragment encoding: {exc}")
-            if total_size > _TEXT_PREVIEW_MAX_CHUNK_BYTES:
+            if total_size > _KPRESS_FRAGMENT_BATCH_MAX_BYTES:
                 return JSONResponse(
                     {
                         "type": "kpress_render_error",
                         "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
                         "detail": "Fragment batch exceeds safety limits",
-                        "max_size": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
+                        "max_size": _KPRESS_FRAGMENT_BATCH_MAX_BYTES,
                     },
                     status_code=413,
                 )
-            return await _kpress_fragments_batch(request, subpath, fragments_value)
+            return await _kpress_fragments_batch(request, subpath, fragments_value, entries)
         source_override = body.get("source_text")
         # Same JSON-type contract as export: an absent or null profile means
         # the default, and a present one must be a string. `false` or `0` is a

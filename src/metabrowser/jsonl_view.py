@@ -54,22 +54,37 @@ class JsonlParseLimitError(ValueError):
 
 def sniff_jsonl_file_adapter(filepath: Path) -> str:
     """Classify a live JSONL file from complete lines in one bounded prefix."""
+    from metabrowser.gz_io import (
+        ArtifactCompressionError,
+        ArtifactDecompressionLimitError,
+        ArtifactDecompressionTimeoutError,
+    )
+
     artifact = ArtifactPath(filepath)
     if artifact.is_compressed:
-        with artifact.open_text(errors="replace", max_output_bytes=_MAX_LINE_LEN) as stream:
-            lines: list[str] = []
-            for raw_line in stream:
-                stripped = raw_line.strip()
-                if stripped:
-                    lines.append(stripped)
-                    if len(lines) >= 20:
+        chunks: list[bytes] = []
+        remaining = _MAX_LINE_LEN
+        try:
+            with artifact.open_binary(max_output_bytes=_MAX_LINE_LEN) as stream:
+                while remaining > 0:
+                    chunk = stream.read(min(remaining, 64 * 1024))
+                    if not chunk:
                         break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+        except (
+            ArtifactDecompressionLimitError,
+            ArtifactCompressionError,
+            ArtifactDecompressionTimeoutError,
+        ):
+            pass
+        prefix = b"".join(chunks)
     else:
         with filepath.open("rb") as stream:
             prefix = stream.read(_MAX_LINE_LEN)
-        complete = prefix.rpartition(b"\n")[0] if b"\n" in prefix else prefix
-        decoded = (line.decode(errors="replace").strip() for line in io.BytesIO(complete))
-        lines = list(islice((line for line in decoded if line), 20))
+    complete = prefix.rpartition(b"\n")[0] if b"\n" in prefix else prefix
+    decoded = (line.decode(errors="replace").strip() for line in io.BytesIO(complete))
+    lines = list(islice((line for line in decoded if line), 20))
     try:
         return detect_adapter(lines)
     except RecursionError:

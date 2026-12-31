@@ -106,14 +106,16 @@ def _detect_parser_and_replay(lines: list[str]) -> tuple[str, Any, list[LogEvent
     return adapter, parser, events
 
 
-def _read_complete_lines(filepath: Path, framer: LineFramer, end: int) -> list[str]:
+def _read_complete_lines(filepath: Path, framer: LineFramer, end: int) -> tuple[list[str], bool]:
     """Read and frame one bounded batch on the stream's worker thread."""
-    block = _read_slice(filepath, framer.offset, end)
+    start = framer.offset
+    block = _read_slice(filepath, start, end)
+    short_read = len(block) < end - start
     lines = []
     for frame in framer.push(block):
         if frame.data and (line := frame.data.decode(errors="replace").strip()):
             lines.append(line)
-    return lines
+    return lines, short_read
 
 
 async def _tail_jsonl(
@@ -175,7 +177,12 @@ async def _tail_jsonl(
             # arrive over multiple cycles, which is fine — the next
             # tick picks up the rest.
             chunk_end = min(st.st_size, framer.offset + _MAX_BATCH_BYTES)
-            lines = await asyncio.to_thread(_read_complete_lines, filepath, framer, chunk_end)
+            lines, short_read = await asyncio.to_thread(
+                _read_complete_lines, filepath, framer, chunk_end
+            )
+            if short_read:
+                yield _sse_frame("closed", {"reason": "rotated"})
+                return
 
             if lines:
                 # First batch: detect adapter from whatever we've got.

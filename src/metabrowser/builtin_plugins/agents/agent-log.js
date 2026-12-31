@@ -31,11 +31,18 @@ const fc = filterControls;
 // ── Per-view filter and raw-payload state ───────────────────────
 const logViewStates = new WeakMap();
 const logLoadGenerations = new WeakMap();
+const logAbortControllers = new WeakMap();
 const rawLoadGenerations = new WeakMap();
+const rawAbortControllers = new WeakMap();
 const chartsRenderGenerations = new WeakMap();
 const chartsAbortControllers = new WeakMap();
 
-function nextGeneration(map, container) {
+function nextGeneration(map, abortMap, container) {
+  const prev = abortMap.get(container);
+  if (prev) {
+    prev.abort();
+    abortMap.delete(container);
+  }
   const generation = (map.get(container) || 0) + 1;
   map.set(container, generation);
   return generation;
@@ -45,8 +52,8 @@ function renderMetadataNotice(container, message) {
   container.innerHTML = `<div class="notice" role="status">${mb.escapeHtml(message)}</div>`;
 }
 
-function loadFullJsonl(container, ctx, generationMap, renderWithData) {
-  const generation = nextGeneration(generationMap, container);
+async function loadFullJsonl(container, ctx, generationMap, abortMap, renderWithData) {
+  const generation = nextGeneration(generationMap, abortMap, container);
   if (ctx.raw?.projection_limited) {
     renderMetadataNotice(
       container,
@@ -54,24 +61,41 @@ function loadFullJsonl(container, ctx, generationMap, renderWithData) {
     );
     return;
   }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  if (controller) {
+    abortMap.set(container, controller);
+  }
   container.innerHTML =
     '<div class="preview-empty mb-delayed-loading"><span class="sr-only">Loading log…</span></div>';
-  mb.fetchJsonl(ctx.path, { projection: "full" })
-    .then((fullData) => {
-      if (generation !== generationMap.get(container)) {
-        return;
-      }
-      renderWithData(fullData);
-    })
-    .catch((err) => {
-      if (generation !== generationMap.get(container)) {
-        return;
-      }
-      renderMetadataNotice(
-        container,
-        `Could not load full log: ${err instanceof Error ? err.message : String(err)}`,
-      );
+  try {
+    const fullData = await mb.fetchJsonl(ctx.path, {
+      projection: "full",
+      signal: controller ? controller.signal : undefined,
     });
+    if (generation !== generationMap.get(container) || controller?.signal.aborted) {
+      return;
+    }
+    if (typeof window.CustomEvent === "function") {
+      window.dispatchEvent(
+        new window.CustomEvent("metabrowser:jsonl-upgraded", {
+          detail: { path: ctx.path, data: fullData },
+        }),
+      );
+    }
+    renderWithData(fullData);
+  } catch (err) {
+    if (generation !== generationMap.get(container) || controller?.signal.aborted) {
+      return;
+    }
+    renderMetadataNotice(
+      container,
+      `Could not load full log: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    if (controller && abortMap.get(container) === controller) {
+      abortMap.delete(container);
+    }
+  }
 }
 
 function nextChartsRenderGeneration(container) {
@@ -510,19 +534,19 @@ function mountLogData(container, data) {
 function renderLog(container, ctx) {
   disposeLog(container);
   if (ctx.raw?.metadata_only) {
-    loadFullJsonl(container, ctx, logLoadGenerations, (fullData) => {
+    return loadFullJsonl(container, ctx, logLoadGenerations, logAbortControllers, (fullData) => {
       mountLogData(container, fullData);
     });
-    return;
   }
   mountLogData(container, ctx.raw);
+  return undefined;
 }
 
 function disposeLog(container) {
   if (!container) {
     return;
   }
-  nextGeneration(logLoadGenerations, container);
+  nextGeneration(logLoadGenerations, logAbortControllers, container);
   const state = logViewStates.get(container);
   if (!state) {
     return;
@@ -540,23 +564,23 @@ function renderLogEvent(container, event, index) {
 }
 
 function renderRaw(container, ctx) {
-  nextGeneration(rawLoadGenerations, container);
+  nextGeneration(rawLoadGenerations, rawAbortControllers, container);
   if (ctx.raw?.metadata_only) {
-    loadFullJsonl(container, ctx, rawLoadGenerations, (fullData) => {
+    return loadFullJsonl(container, ctx, rawLoadGenerations, rawAbortControllers, (fullData) => {
       mb.perf.measure("renderAgentLog:raw", () => {
         container.innerHTML = renderRawHtml(fullData);
       });
     });
-    return;
   }
   mb.perf.measure("renderAgentLog:raw", () => {
     container.innerHTML = renderRawHtml(ctx.raw);
   });
+  return undefined;
 }
 
 function disposeRaw(container) {
   if (container) {
-    nextGeneration(rawLoadGenerations, container);
+    nextGeneration(rawLoadGenerations, rawAbortControllers, container);
   }
 }
 
@@ -609,7 +633,15 @@ function disposeCharts(container) {
 // What index.js's `loadLogRenderers` answers. renderLogEvent is for the shell's live
 // stream handler, which appends one batch of new events to an already-rendered log
 // pane without re-rendering the whole thing.
-export { disposeCharts, disposeLog, renderCharts, renderLog, renderLogEvent, renderRaw };
+export {
+  disposeCharts,
+  disposeLog,
+  disposeRaw,
+  renderCharts,
+  renderLog,
+  renderLogEvent,
+  renderRaw,
+};
 
 mb.registerView("agent-log", "log", { render: renderLog, dispose: disposeLog });
 mb.registerView("agent-log", "charts", {

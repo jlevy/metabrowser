@@ -591,7 +591,10 @@ def _document_stylesheets(asset_url_prefix: str) -> dict[str, Any]:
 
 
 def inert_render(
-    rendered: dict[str, Any], *, rewrite_local: Callable[[str, bool], str | None] | None = None
+    rendered: dict[str, Any],
+    *,
+    rewrite_local: Callable[[str, bool], str | None] | None = None,
+    allow_images: bool = True,
 ) -> dict[str, Any]:
     """*rendered* for a page that must not trust it: allowlisted HTML and no scripts.
 
@@ -621,7 +624,9 @@ def inert_render(
     prose = html.find(_KPRESS_PROSE)
     if prose >= 0 and _KPRESS_FRONTMATTER_DISCLOSURE.search(html, 0, prose):
         inert["frontmatter_disclosure"] = True
-    inert["html"], anchors = harden_document(html, rewrite_local=rewrite_local)
+    inert["html"], anchors = harden_document(
+        html, rewrite_local=rewrite_local, allow_images=allow_images
+    )
     assets = rendered.get("assets")
     if isinstance(assets, dict):
         inert["assets"] = _assets_loading(

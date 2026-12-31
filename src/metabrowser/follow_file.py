@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from metabrowser.gz_io import ArtifactPath
-from metabrowser.line_framing import LineFramer
+from metabrowser.line_framing import LineFrame, LineFramer
 from metabrowser.source import UnsupportedSourceCapabilityError, get_source_session
 from metabrowser.table_source import stat_result_generation
 
@@ -165,6 +166,15 @@ def _recent_start(block: bytes, previous_byte: bytes | None) -> tuple[int, bool]
     return newline + 1, False
 
 
+def _decode_frames(frames: deque[LineFrame]) -> list[FollowLine]:
+    out: list[FollowLine] = []
+    for frame in frames:
+        data = frame.data
+        text = None if data is None else data.removesuffix(b"\r").decode("utf-8", errors="replace")
+        out.append(FollowLine(start=frame.start, end=frame.end, text=text))
+    return out
+
+
 def _read_before_page(
     fd: int,
     scope: str,
@@ -176,7 +186,8 @@ def _read_before_page(
     size = sample.st_size
     if (
         cursor.incarnation != incarnation
-        or size < cursor.offset
+        or size < cursor.size
+        or cursor.offset > size
         or _anchor(fd, cursor.offset) != cursor.anchor
     ):
         return _read_page(fd, scope, None, forced_reset=True)
@@ -200,28 +211,50 @@ def _read_before_page(
     requested = cursor.offset - read_start
     previous_byte = os.pread(fd, 1, read_start - 1) if read_start > 0 else None
     read_block = _read_exact(fd, read_start, requested)
-    first, cut = _recent_start(read_block, previous_byte)
-    aligned_start = read_start + first
-    block = read_block[first:]
 
     lines: list[FollowLine] = []
     omitted = False
-    if cut:
-        # Entire preceding PAGE_BYTES window sat inside one oversized line with no newline.
-        omitted = True
-        lines.append(FollowLine(start=read_start, end=cursor.offset, text=None))
-        earliest = read_start
+    next_skipping: int | None = None
+
+    if cursor.skipping_start == UNKNOWN_LINE_START:
+        # Continuing backward across a single line larger than PAGE_BYTES. Find the
+        # newline that ended the preceding line; anything after it belongs to the
+        # oversized line already reported once.
+        last_nl = read_block.rfind(b"\n")
+        if last_nl == -1:
+            earliest = read_start
+            next_skipping = UNKNOWN_LINE_START if earliest > 0 else None
+        else:
+            prefix = read_block[: last_nl + 1]
+            first, cut = _recent_start(prefix, previous_byte)
+            aligned_start = read_start + first
+            block = prefix[first:]
+            if cut or not block:
+                # Immediately preceded by another oversized line (> PAGE_BYTES).
+                earliest = read_start
+                lines.append(FollowLine(start=read_start, end=read_start + last_nl + 1, text=None))
+                next_skipping = UNKNOWN_LINE_START if earliest > 0 else None
+            else:
+                framer = LineFramer(offset=aligned_start, max_line_bytes=LINE_BYTES)
+                retained = deque(framer.push(block), maxlen=PAGE_LINES)
+                lines = _decode_frames(retained)
+                earliest = lines[0].start if lines else aligned_start
     else:
-        framer = LineFramer(offset=aligned_start, max_line_bytes=LINE_BYTES)
-        all_lines: list[FollowLine] = []
-        for frame in framer.push(block):
-            data = frame.data
-            text = (
-                None if data is None else data.removesuffix(b"\r").decode("utf-8", errors="replace")
-            )
-            all_lines.append(FollowLine(start=frame.start, end=frame.end, text=text))
-        lines = all_lines[-PAGE_LINES:] if len(all_lines) > PAGE_LINES else all_lines
-        earliest = lines[0].start if lines else aligned_start
+        first, cut = _recent_start(read_block, previous_byte)
+        aligned_start = read_start + first
+        block = read_block[first:]
+        if cut or not block:
+            # The entire preceding PAGE_BYTES window sat inside one oversized line
+            # (ending at cursor.offset's trailing newline). Emit one gap marker and
+            # advance earliest to read_start so backward paging never wedges.
+            lines.append(FollowLine(start=read_start, end=cursor.offset, text=None))
+            earliest = read_start
+            next_skipping = UNKNOWN_LINE_START if earliest > 0 else None
+        else:
+            framer = LineFramer(offset=aligned_start, max_line_bytes=LINE_BYTES)
+            retained = deque(framer.push(block), maxlen=PAGE_LINES)
+            lines = _decode_frames(retained)
+            earliest = lines[0].start if lines else aligned_start
 
     earliest_key = _anchor(fd, earliest)
     end_offset = lines[-1].end if lines else cursor.offset
@@ -234,13 +267,16 @@ def _read_before_page(
         verified.st_size <= size
         or os.pread(fd, len(read_block), read_start) != read_block
         or _anchor(fd, cursor.offset) != cursor.anchor
+        or _anchor(fd, earliest) != earliest_key
         or (previous_byte is not None and os.pread(fd, 1, read_start - 1) != previous_byte)
     ):
         raise FollowChangedError
 
     earlier = earliest > 0
     earlier_cursor = (
-        _Cursor(scope, incarnation, size, sample.st_mtime_ns, earliest, earliest_key, None).encode()
+        _Cursor(
+            scope, incarnation, size, sample.st_mtime_ns, earliest, earliest_key, next_skipping
+        ).encode()
         if earlier
         else None
     )
@@ -317,19 +353,15 @@ def _read_page(
     end = offset + len(block)
     framer = LineFramer(offset=offset, max_line_bytes=LINE_BYTES)
     if recent:
-        all_lines: list[FollowLine] = []
+        retained: deque[LineFrame] = deque(maxlen=PAGE_LINES)
+        total_frames = 0
         for frame in framer.push(block):
-            data = frame.data
-            text = (
-                None if data is None else data.removesuffix(b"\r").decode("utf-8", errors="replace")
-            )
-            all_lines.append(FollowLine(start=frame.start, end=frame.end, text=text))
+            total_frames += 1
+            retained.append(frame)
             offset = frame.end
-        if len(all_lines) > PAGE_LINES:
-            lines = all_lines[-PAGE_LINES:]
+        lines = _decode_frames(retained)
+        if total_frames > PAGE_LINES:
             earlier = True
-        else:
-            lines = all_lines
     else:
         for frame in framer.push(block):
             if len(lines) == PAGE_LINES:
@@ -403,13 +435,16 @@ def _read_fd_page(
     *,
     after: str | None = None,
     before: str | None = None,
+    decoded_cursor: _Cursor | None = None,
 ) -> FollowPage:
     if after is not None and before is not None:
         raise ValueError("Cannot pass both 'after' and 'before' follow cursors.")
-    token = before if before is not None else after
-    cursor = _Cursor.decode(token) if token is not None else None
-    if cursor is not None and cursor.scope != scope:
-        raise ValueError("The follow cursor belongs to a different file.")
+    cursor = decoded_cursor
+    if cursor is None:
+        token = before if before is not None else after
+        cursor = _Cursor.decode(token) if token is not None else None
+        if cursor is not None and cursor.scope != scope:
+            raise ValueError("The follow cursor belongs to a different file.")
     if before is not None:
         assert cursor is not None
         sample = os.fstat(fd)
@@ -438,7 +473,7 @@ def _read_live_file(
     if cursor is not None and cursor.scope != scope:
         raise ValueError("The follow cursor belongs to a different file.")
     with _descriptor(directory, identity) as fd:
-        return _read_fd_page(fd, scope, after=after, before=before)
+        return _read_fd_page(fd, scope, after=after, before=before, decoded_cursor=cursor)
 
 
 def _directory_reader() -> FilesystemDirectoryReader:

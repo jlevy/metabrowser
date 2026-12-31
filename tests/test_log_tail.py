@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import subprocess
 from pathlib import Path
@@ -12,6 +13,8 @@ import pytest
 
 from metabrowser import jsonl_view, server
 from metabrowser.cli.asgi_client import InProcessClient
+from metabrowser.content_errors import SourceChangedError
+from metabrowser.source import UnsupportedSourceCapabilityError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -121,11 +124,79 @@ def test_metadata_and_full_projections_have_distinct_etags(served_root: Path) ->
     asyncio.run(exercise())
 
 
+def test_compressed_jsonl_metadata_and_full_etags_do_not_collide_and_sniff_bounded(
+    served_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A2 + A3 + A11: compressed .jsonl.gz > _MAX_LINE_LEN still sniffs cleanly via bounded read,
+    # separates metadata vs full ETags before compressed 304 short-circuit, and falls back to
+    # metadata views when exceeding the full parse limit.
+    gz_path = served_root / "session.jsonl.gz"
+    lines = [
+        json.dumps({"type": "system", "subtype": "init", "session_id": "gz1", "model": "claude-3"}),
+    ]
+    filler = "x" * 4096
+    for idx in range(90):
+        lines.append(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": f"turn {idx} {filler}"}],
+                    },
+                }
+            )
+        )
+    raw = ("\n".join(lines) + "\n").encode("utf-8")
+    assert len(raw) > jsonl_view._MAX_LINE_LEN
+    gz_path.write_bytes(gzip.compress(raw))
+
+    assert jsonl_view.sniff_jsonl_file_adapter(gz_path) == "claude"
+
+    async def exercise() -> None:
+        async with InProcessClient(server.app) as client:
+            meta = await client.get(
+                "/api/file", params={"path": "session.jsonl.gz", "projection": "metadata"}
+            )
+            assert meta.status_code == 200
+            meta_body = meta.json()
+            assert meta_body["kind"] == "agent-log"
+            assert meta_body["metadata_only"] is True
+            meta_etag = meta.headers["etag"]
+
+            # Sending the metadata ETag on a full request must NOT 304 at the compressed pre-scan.
+            req = Mock(spec=["query_params", "headers"])
+            req.query_params = {"path": "session.jsonl.gz"}
+            req.headers = {"if-none-match": meta_etag}
+            upgraded = await server.api_file(req)
+            assert upgraded.status_code == 200
+            full_body = json.loads(bytes(upgraded.body))
+            assert "metadata_only" not in full_body
+            assert len(full_body["events"]) > 0
+            assert upgraded.headers["etag"] != meta_etag
+
+            # Metadata projection on an oversized compressed agent-log returns projection_limited
+            # with only metadata-capable views (Session, no local-file Tail).
+            monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 10)
+            limited = await client.get(
+                "/api/file", params={"path": "session.jsonl.gz", "projection": "metadata"}
+            )
+            assert limited.status_code == 200
+            limited_body = limited.json()
+            assert limited_body["kind"] == "agent-log"
+            assert limited_body["projection_limited"] is True
+            assert [v["id"] for v in limited_body["views"]] == ["session"]
+
+    asyncio.run(exercise())
+
+
 def test_oversize_jsonl_falls_back_to_metadata_views_on_both_projections(
     served_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     log = served_root / "huge.jsonl"
     _make_agent_jsonl(log, count=5)
+    link = served_root / "alias.jsonl"
+    link.symlink_to(log)
     monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 10)
 
     async def exercise() -> None:
@@ -140,6 +211,19 @@ def test_oversize_jsonl_falls_back_to_metadata_views_on_both_projections(
                 assert body["kind"] == "agent-log"
                 assert body["projection_limited"] is True
                 assert [v["id"] for v in body["views"]] == ["session", "tail"]
+
+            # A11: symlinked oversize agent-log (local_ext is None) falls back consistently on
+            # both full and metadata projections, offering Session without Tail.
+            for params in (
+                {"path": "alias.jsonl"},
+                {"path": "alias.jsonl", "projection": "metadata"},
+            ):
+                resp = await client.get("/api/file", params=params)
+                assert resp.status_code == 200
+                body = resp.json()
+                assert body["kind"] == "agent-log"
+                assert body["projection_limited"] is True
+                assert [v["id"] for v in body["views"]] == ["session"]
 
     asyncio.run(exercise())
 
@@ -177,6 +261,31 @@ def test_log_tail_route_supports_recent_after_before_and_errors(served_root: Pat
     asyncio.run(exercise())
 
 
+def test_log_tail_route_maps_source_errors_to_409(
+    served_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = served_root / "run.log"
+    log.write_text("one\n", encoding="utf-8")
+
+    from metabrowser.builtin_plugins.log_tail import routes as log_tail_routes
+
+    async def exercise() -> None:
+        async with InProcessClient(server.app) as client:
+            for exc in (
+                UnsupportedSourceCapabilityError("no local filesystem"),
+                SourceChangedError("changed"),
+            ):
+
+                def raise_exc(*_args: object, _exc: Exception = exc, **_kwargs: object) -> object:
+                    raise _exc
+
+                monkeypatch.setattr(log_tail_routes, "read_live_file", raise_exc)
+                resp = await client.get("/api/plugin/log-tail/records", params={"path": "run.log"})
+                assert resp.status_code == 409
+
+    asyncio.run(exercise())
+
+
 def test_kpress_render_single_and_batched_inert_fragments(served_root: Path) -> None:
     doc = served_root / "session.jsonl"
     doc.write_text("{}\n", encoding="utf-8")
@@ -197,6 +306,7 @@ def test_kpress_render_single_and_batched_inert_fragments(served_root: Path) -> 
             single_body = single.json()
             assert "<strong>Hello</strong>" in single_body["html"]
             assert "<script" not in single_body["html"]
+            assert "<img" not in single_body["html"]
             assert "assets" in single_body
 
             batch = await client.post(
@@ -207,16 +317,21 @@ def test_kpress_render_single_and_batched_inert_fragments(served_root: Path) -> 
                         "fragments": [
                             "# First\n\n`code`",
                             "Second *italic* <img src=x onerror=alert(1)>",
+                            "# First\n\n`code`",
                         ],
                     }
                 ).encode(),
             )
             assert batch.status_code == 200
             batch_body = batch.json()
-            assert len(batch_body["fragments"]) == 2
+            assert "assets" in batch_body
+            assert len(batch_body["fragments"]) == 3
             assert "<code>code</code>" in batch_body["fragments"][0]["html"]
+            assert batch_body["fragments"][2]["html"] == batch_body["fragments"][0]["html"]
             assert "<em>italic</em>" in batch_body["fragments"][1]["html"]
             assert "onerror" not in batch_body["fragments"][1]["html"]
+            assert "<img" not in batch_body["fragments"][1]["html"]
+            assert all("assets" not in item for item in batch_body["fragments"])
 
             too_many = await client.post(
                 "/api/kpress/render",
@@ -228,6 +343,19 @@ def test_kpress_render_single_and_batched_inert_fragments(served_root: Path) -> 
                 ).encode(),
             )
             assert too_many.status_code == 400
+
+            # Total batch bytes exceeding _KPRESS_FRAGMENT_BATCH_MAX_BYTES returns 413.
+            chunk = "a" * (server._KPRESS_FRAGMENT_BATCH_MAX_BYTES // 3 + 1024)
+            oversize = await client.post(
+                "/api/kpress/render",
+                body=json.dumps(
+                    {
+                        "path": "session.jsonl",
+                        "fragments": [chunk, chunk, chunk],
+                    }
+                ).encode(),
+            )
+            assert oversize.status_code == 413
 
     asyncio.run(exercise())
 
@@ -245,7 +373,7 @@ def test_tail_sniff_falls_back_when_detector_raises_recursion_error(
     assert jsonl_view.sniff_jsonl_file_adapter(path) == "unknown"
 
 
-def test_inert_html_allow_images_false_replaces_images_with_fallback() -> None:
+def test_inert_html_allow_images_and_heading_ids_options() -> None:
     script = """
     const fs = require("node:fs");
     const vm = require("node:vm");
@@ -268,6 +396,15 @@ def test_inert_html_allow_images_false_replaces_images_with_fallback() -> None:
     const stripped = inert.sanitizeNodes([img], doc, null, false, false);
     assert.equal(stripped[0].tagName, "A");
     assert.equal(stripped[0].textContent, "diagram");
+
+    const heading = doc.createElement("h2");
+    heading.nodeType = 1;
+    heading.setAttribute("id", "user-content-intro");
+    heading.textContent = "Intro";
+    const keptId = inert.sanitizeNodes([heading], doc, null, false, true, true);
+    assert.equal(keptId[0].getAttribute("id"), "user-content-intro");
+    const strippedId = inert.sanitizeNodes([heading], doc, null, false, false, false);
+    assert.equal(strippedId[0].getAttribute("id"), null);
     """
     result = subprocess.run(
         ["node", "-e", script],

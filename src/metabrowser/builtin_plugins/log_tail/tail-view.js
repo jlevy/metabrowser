@@ -18,7 +18,14 @@ function loadStyles() {
     link.rel = "stylesheet";
     link.href = new URL("./tail.css", import.meta.url).href;
     link.addEventListener("load", () => resolve(), { once: true });
-    link.addEventListener("error", () => resolve(), { once: true });
+    link.addEventListener(
+      "error",
+      () => {
+        styles = undefined;
+        resolve();
+      },
+      { once: true },
+    );
     document.head.append(link);
   });
   return styles;
@@ -76,6 +83,7 @@ export async function mount(mb, container, context, signal) {
   let active = true;
   let wanted = false;
   let clipped = false;
+  let tailTruncated = false;
   let reset = false;
   let loadingEarlier = false;
   /** @type {string | null} */
@@ -84,8 +92,9 @@ export async function mount(mb, container, context, signal) {
   let connection = "waiting";
   /** @type {(() => void) | null} */
   let unwatch = null;
+  // Single mutually-exclusive in-flight controller shared by read() and loadEarlier().
   /** @type {AbortController | null} */
-  let pending = null;
+  let inFlight = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let retry;
   let retryDelay = FIRST_RETRY_MS;
@@ -98,7 +107,8 @@ export async function mount(mb, container, context, signal) {
       return false;
     }
     const anchor = sel.anchorNode;
-    return Boolean(anchor && scroller.contains(anchor));
+    const focus = sel.focusNode;
+    return Boolean((anchor && scroller.contains(anchor)) || (focus && scroller.contains(focus)));
   }
 
   function atBottom() {
@@ -112,7 +122,7 @@ export async function mount(mb, container, context, signal) {
   }
 
   function canRead() {
-    return !signal.aborted && visible() && !paused && !readingOlder();
+    return !signal.aborted && visible() && !paused && !readingOlder() && !loadingEarlier;
   }
 
   function drawStatus() {
@@ -126,13 +136,9 @@ export async function mount(mb, container, context, signal) {
           : connection === "refused"
             ? "Watch unavailable"
             : "Live";
-    const message = [
-      paused || older ? state : (error ?? state),
-      reset ? "File replaced or rewritten" : "",
-      clipped ? "Showing recent records" : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    const parts = paused || older ? [state, error ?? ""] : [error ?? state];
+    parts.push(reset ? "File replaced or rewritten" : "", clipped ? "Showing recent records" : "");
+    const message = parts.filter(Boolean).join(" · ");
     if (status.textContent !== message) {
       status.textContent = message;
     }
@@ -149,6 +155,7 @@ export async function mount(mb, container, context, signal) {
       rows = [];
       chars = 0;
       earlierCursor = null;
+      tailTruncated = false;
     }
     if (isInitial || page.reset) {
       earlierCursor = page.earlier_cursor ?? null;
@@ -163,9 +170,16 @@ export async function mount(mb, container, context, signal) {
       rows.push(text);
       chars += text.length;
     }
+    let shifted = false;
     while (rows.length > RETAINED_LINES || chars > RETAINED_CHARS) {
       chars -= rows.shift()?.length ?? 0;
       clipped = true;
+      shifted = true;
+    }
+    // Keep rows contiguous: if front lines were evicted past earlierCursor, do not allow
+    // "Load earlier" to stitch across the evicted gap.
+    if (shifted) {
+      earlierCursor = null;
     }
     if (page.reset || page.omitted || page.lines.length) {
       output.textContent = rows.length ? rows.join("\n") : "Waiting for a complete record.";
@@ -176,7 +190,12 @@ export async function mount(mb, container, context, signal) {
   /** @param {FollowPage} page */
   function prepend(page) {
     if (page.reset) {
-      append(page);
+      cursor = page.resume;
+      generation = page.generation;
+      append(page, true);
+      unwatch?.();
+      unwatch = null;
+      watch();
       return;
     }
     earlierCursor = page.earlier_cursor ?? null;
@@ -189,6 +208,7 @@ export async function mount(mb, container, context, signal) {
     chars = rows.reduce((sum, item) => sum + item.length, 0);
     while (rows.length > RETAINED_LINES * 2 || chars > RETAINED_CHARS * 2) {
       chars -= rows.pop()?.length ?? 0;
+      tailTruncated = true;
     }
     output.textContent = rows.join("\n");
     scroller.scrollTop += Math.max(0, scroller.scrollHeight - prevHeight);
@@ -196,7 +216,7 @@ export async function mount(mb, container, context, signal) {
 
   function requestPage() {
     wanted = true;
-    if (canRead() && !pending && retry === undefined) {
+    if (canRead() && !inFlight && retry === undefined) {
       void read();
     }
   }
@@ -230,7 +250,7 @@ export async function mount(mb, container, context, signal) {
 
   async function read() {
     const controller = new AbortController();
-    pending = controller;
+    inFlight = controller;
     wanted = false;
     try {
       const answer = await mb.fetchPluginData(
@@ -269,7 +289,9 @@ export async function mount(mb, container, context, signal) {
         scheduleRetry();
       }
     } finally {
-      pending = null;
+      if (inFlight === controller) {
+        inFlight = null;
+      }
       if (!signal.aborted) {
         drawStatus();
         if (wanted) {
@@ -285,30 +307,38 @@ export async function mount(mb, container, context, signal) {
     }
     loadingEarlier = true;
     paused = true;
+    error = null;
     clearRetry();
-    pending?.abort();
+    inFlight?.abort();
+    const controller = new AbortController();
+    inFlight = controller;
     drawStatus();
     try {
       const answer = await mb.fetchPluginData(
         "log-tail",
         "records",
         { path, before: earlierCursor },
-        { signal },
+        { signal: controller.signal },
       );
-      if (signal.aborted) {
+      if (controller.signal.aborted || signal.aborted) {
         return;
       }
-      if (answer && typeof answer === "object" && answer.type === "follow_page") {
-        const page = /** @type {FollowPage} */ (/** @type {unknown} */ (answer));
-        error = null;
-        prepend(page);
+      if (!answer || typeof answer !== "object" || answer.type !== "follow_page") {
+        error = "Could not read earlier lines.";
+        return;
       }
+      const page = /** @type {FollowPage} */ (/** @type {unknown} */ (answer));
+      error = null;
+      prepend(page);
     } catch (_err) {
-      if (!signal.aborted) {
+      if (!controller.signal.aborted && !signal.aborted) {
         error = "Could not read earlier lines.";
       }
     } finally {
       loadingEarlier = false;
+      if (inFlight === controller) {
+        inFlight = null;
+      }
       if (!signal.aborted) {
         drawStatus();
       }
@@ -317,7 +347,8 @@ export async function mount(mb, container, context, signal) {
 
   function detachWatch() {
     clearRetry();
-    pending?.abort();
+    inFlight?.abort();
+    inFlight = null;
     unwatch?.();
     unwatch = null;
     connection = "waiting";
@@ -340,10 +371,20 @@ export async function mount(mb, container, context, signal) {
 
   toggle.addEventListener("click", () => {
     paused = !paused;
-    if (paused) {
-      clearRetry();
-      pending?.abort();
-    } else {
+    error = null;
+    clearRetry();
+    inFlight?.abort();
+    inFlight = null;
+    loadingEarlier = false;
+    if (!paused) {
+      if (tailTruncated) {
+        // Tail lines were dropped during deep backward paging; reload a contiguous recent window.
+        rows = [];
+        chars = 0;
+        cursor = null;
+        earlierCursor = null;
+        tailTruncated = false;
+      }
       scroller.scrollTop = scroller.scrollHeight;
       requestPage();
     }

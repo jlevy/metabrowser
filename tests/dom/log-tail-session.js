@@ -29,14 +29,24 @@ async function main() {
     { resume: "visible", lines: [{ text: "after hidden" }], omitted: true },
     { resume: "selected", lines: [{ text: "after selection" }] },
     { resume: "scrolled", lines: [{ text: "after scrollback" }] },
-    { resume: "reset", lines: [{ text: "new file" }], reset: true },
+    { resume: "reset", lines: [{ text: "new file" }], reset: true, earlier_cursor: "prev-reset" },
+    { resume: "after-before-reset", lines: [{ text: "after before reset" }] },
   ];
   const earlierFrames = [
+    new Error("Transient earlier read failure"),
     {
       resume: "first",
       earlier: false,
       earlier_cursor: null,
       lines: [{ text: "older-1" }, { text: "older-2" }],
+    },
+    {
+      resume: "reset-via-before",
+      generation: "generation-2",
+      earlier: false,
+      earlier_cursor: null,
+      reset: true,
+      lines: [{ text: "replaced-on-before" }],
     },
   ];
   const mb = {
@@ -63,7 +73,7 @@ async function main() {
     },
     watchFile(path, listener) {
       assert.equal(path, "test.log");
-      assert.equal(listener.generation, "generation");
+      assert.ok(listener.generation === "generation" || listener.generation === "generation-2");
       watcher = listener;
       listener.onState("live");
       return () => {
@@ -76,6 +86,9 @@ async function main() {
       if (params.before) {
         requests.push({ before: params.before });
         const prev = earlierFrames.shift();
+        if (prev instanceof Error) {
+          throw prev;
+        }
         return { type: "follow_page", generation: "generation", reset: false, ...prev };
       }
       requests.push({ after: params.after ?? null });
@@ -116,15 +129,26 @@ async function main() {
   assert.equal(output.textContent, "initial");
   assert.equal(earlierBtn.hidden, false);
 
-  // Load earlier pauses live follow and prepends older lines.
+  // Failed load earlier surfaces error even while paused; retry succeeds and prepends older lines.
+  earlierBtn.click();
+  await new Promise(setImmediate);
+  assert.match(status.textContent, /^Paused · Could not read earlier lines\./);
+  assert.equal(earlierBtn.hidden, false);
+
   earlierBtn.click();
   await new Promise(setImmediate);
   assert.equal(output.textContent, "older-1\nolder-2\ninitial");
   assert.equal(earlierBtn.hidden, true);
   assert.equal(toggle.getAttribute("aria-pressed"), "false");
   assert.match(status.textContent, /^Paused/);
+  assert.doesNotMatch(status.textContent, /Could not read earlier lines/);
   watcher.onChange({ generation: "next" });
-  assert.deepEqual(requests, [{ after: null }, { after: null }, { before: "prev-1" }]);
+  assert.deepEqual(requests, [
+    { after: null },
+    { after: null },
+    { before: "prev-1" },
+    { before: "prev-1" },
+  ]);
 
   // Resume live follow from the last forward cursor.
   toggle.click();
@@ -135,15 +159,16 @@ async function main() {
   setActive(false);
   assert.equal(releases, 1);
   watcher.onChange({ generation: "offscreen" });
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
   setActive(true);
   await new Promise(setImmediate);
   assert.deepEqual(requests.at(-1), { after: "more" });
   assert.match(output.textContent, /oversize record omitted …\nafter hidden$/);
 
-  selection = { isCollapsed: false, anchorNode: output, focusNode: output };
+  // Selection starting outside scroller but ending (focusNode) inside scroller still pauses follow.
+  selection = { isCollapsed: false, anchorNode: document.body, focusNode: output };
   watcher.onChange({ generation: "while-selected" });
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
   assert.match(output.textContent, /after hidden$/);
   selection = null;
   document.dispatchEvent({ type: "selectionchange" });
@@ -154,7 +179,7 @@ async function main() {
   scroller.clientHeight = 100;
   scroller.scrollTop = 10;
   watcher.onChange({ generation: "while-scrolled" });
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 7);
   scroller.scrollTop = 100;
   scroller.dispatchEvent({ type: "scroll" });
   await new Promise(setImmediate);
@@ -165,12 +190,22 @@ async function main() {
   assert.equal(output.textContent, "new file");
   assert.match(status.textContent, /File replaced/);
 
+  // Replacement detected during loadEarlier updates cursor/generation and re-watches.
+  earlierBtn.click();
+  await new Promise(setImmediate);
+  assert.equal(output.textContent, "replaced-on-before");
+  assert.equal(releases, 2);
+  toggle.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests.at(-1), { after: "reset-via-before" });
+  assert.equal(output.textContent, "replaced-on-before\nafter before reset");
+
   watcher.onChange({ generation: "late" });
   controller.abort();
   releaseRead();
   await new Promise(setImmediate);
-  assert.equal(output.textContent, "new file");
-  assert.equal(releases, 2);
+  assert.equal(output.textContent, "replaced-on-before\nafter before reset");
+  assert.equal(releases, 3);
   assert.equal(setActive, undefined);
   console.log(
     "Tail retried, loaded earlier lines, held its cursor while reading, resumed, and released its watch.",

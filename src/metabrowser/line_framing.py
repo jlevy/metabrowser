@@ -31,6 +31,7 @@ class LineFramer:
 
     def push(self, block: bytes) -> Iterator[LineFrame]:
         """Yield completed lines in byte order. Drain each block before the next."""
+        base_offset = self.offset
         cursor = 0
         while cursor < len(block):
             newline = block.find(b"\n", cursor)
@@ -42,13 +43,15 @@ class LineFramer:
                 else:
                     self._pending.extend(block[cursor:end])
             if newline == -1:
-                break
+                self.offset = base_offset + len(block)
+                return
             cursor = newline + 1
-            boundary = self.offset + cursor
+            boundary = base_offset + cursor
+            self.offset = boundary
             data = None if self._oversized else bytes(self._pending)
             start = self.committed
             self.committed = boundary
             self._pending.clear()
             self._oversized = False
             yield LineFrame(start=start, end=boundary, data=data)
-        self.offset += len(block)
+        self.offset = base_offset + len(block)

@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING
 
 from starlette.responses import JSONResponse
 
-from metabrowser.plugin_api import FollowChangedError, read_live_file
+from metabrowser.content_errors import SourceChangedError, content_error_wire
+from metabrowser.plugin_api import (
+    FollowChangedError,
+    UnsupportedSourceCapabilityError,
+    read_live_file,
+)
+from metabrowser.source import unsupported_source_payload
 
 if TYPE_CHECKING:
     from starlette.requests import Request
@@ -24,6 +30,10 @@ async def records(request: Request) -> JSONResponse:
         )
     except FollowChangedError:
         return JSONResponse({"error": "The file changed during the read."}, status_code=409)
+    except UnsupportedSourceCapabilityError as exc:
+        return JSONResponse(unsupported_source_payload(exc), status_code=409)
+    except SourceChangedError as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
     except OSError:
         return JSONResponse({"error": "This file is unavailable for following."}, status_code=404)
     return JSONResponse(

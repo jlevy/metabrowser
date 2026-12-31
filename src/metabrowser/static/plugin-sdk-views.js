@@ -14332,6 +14332,13 @@
     if (includeToc) {
       url.searchParams.set("toc", includeToc);
     }
+    const externalSignal = /** @type {AbortSignal | undefined} */ (options?.signal);
+    externalSignal?.throwIfAborted();
+    const sourceText = options?.sourceText;
+    if (sourceText !== undefined && typeof sourceText !== "string") {
+      throw new Error("fetchKpressRender: options.sourceText must be a string");
+    }
+
     const dedupKey =
       options?.dedupKey !== undefined && options?.dedupKey !== null && options?.dedupKey !== ""
         ? options.dedupKey
@@ -14341,21 +14348,12 @@
       previous.abort();
     }
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const externalSignal = /** @type {AbortSignal | undefined} */ (options?.signal);
     const abortFromExternal = () => controller?.abort();
-    if (externalSignal?.aborted) {
-      controller?.abort();
-    } else {
-      externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
-    }
+    externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
     if (controller) {
       _kpressInflight.set(dedupKey, controller);
     }
 
-    const sourceText = options?.sourceText;
-    if (sourceText !== undefined && typeof sourceText !== "string") {
-      throw new Error("fetchKpressRender: options.sourceText must be a string");
-    }
     let resp;
     try {
       const fetchOptions =
@@ -14381,6 +14379,7 @@
       }
     }
 
+    controller?.signal.throwIfAborted();
     /** @type {unknown} */
     let payload = null;
     try {
@@ -14388,6 +14387,7 @@
     } catch (_e) {
       payload = { error: KPRESS_RENDER_FAILED };
     }
+    controller?.signal.throwIfAborted();
     if (!resp.ok) {
       /** @type {Error & {status?: number, payload?: unknown}} */
       const err = new Error(formatKpressError(payload));
@@ -14408,6 +14408,7 @@
         );
       }
     }
+    controller?.signal.throwIfAborted();
     return renderPayload;
   }
 
@@ -14497,8 +14498,17 @@
     return "latency-slow";
   }
 
+  /** @type {WeakMap<HTMLElement, number>} */
+  const _fragmentMountGenerations = new WeakMap();
+
   /** @type {Window["metabrowser"]["mountMarkdownFragment"]} */
   const mountMarkdownFragment = async (host, { path, sourceText, signal }) => {
+    if (typeof sourceText !== "string") {
+      throw new Error("mountMarkdownFragment: sourceText must be a string");
+    }
+    signal?.throwIfAborted();
+    const generation = (_fragmentMountGenerations.get(host) ?? 0) + 1;
+    _fragmentMountGenerations.set(host, generation);
     const [rendered] = await Promise.all([
       mb.fetchKpressRender({ path }, "document", {
         sourceText,
@@ -14509,6 +14519,9 @@
       mb.ensureAsset("inert-html"),
     ]);
     signal?.throwIfAborted();
+    if (_fragmentMountGenerations.get(host) !== generation) {
+      return { dispose: () => {} };
+    }
     const inert = global.MetabrowserInertHtml;
     if (!inert) {
       throw new Error("The inert Markdown renderer is unavailable");
@@ -14520,13 +14533,23 @@
     article.className = "kpress kpress-inert";
     article.append(
       inert.kpressProse(
-        inert.sanitizeHtml(rendered.html, null, false, { allowImages: false }),
+        inert.sanitizeHtml(rendered.html, null, false, {
+          allowImages: false,
+          allowHeadingIds: false,
+        }),
         doc,
       ),
     );
     wrapper.append(article);
     host.replaceChildren(wrapper);
-    return { dispose: () => wrapper.remove() };
+    return {
+      dispose: () => {
+        if (_fragmentMountGenerations.get(host) === generation) {
+          _fragmentMountGenerations.set(host, generation + 1);
+        }
+        wrapper.remove();
+      },
+    };
   };
 
   const zap = // Lucide `zap`
@@ -14555,14 +14578,20 @@
   async function fetchJsonl(path, opts) {
     const url = new URL("/api/file", global.location.origin);
     url.searchParams.set("path", path);
+    /** @type {AbortSignal | undefined} */
+    let signal;
     if (opts && typeof opts === "object") {
       for (const [k, v] of Object.entries(opts)) {
+        if (k === "signal") {
+          signal = /** @type {AbortSignal | undefined} */ (v);
+          continue;
+        }
         if (v !== undefined && v !== null) {
           url.searchParams.set(k, String(v));
         }
       }
     }
-    const resp = await fetch(url.toString());
+    const resp = await fetch(url.toString(), signal ? { signal } : undefined);
     if (!resp.ok) {
       throw new Error(`fetchJsonl ${path}: ${resp.status}`);
     }

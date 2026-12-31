@@ -2012,6 +2012,7 @@ type StructuredExports = {
 type AgentLogRenderers = {
   disposeCharts: (container?: HTMLElement) => void;
   disposeLog: (container?: HTMLElement) => void;
+  disposeRaw: (container?: HTMLElement) => void;
   renderCharts: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderLog: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderLogEvent: (container: HTMLElement, event: unknown, index: number) => string;
@@ -5568,7 +5569,7 @@ declare global {
       html: string,
       base: string | null,
       keepPathRelative?: boolean,
-      options?: { allowImages?: boolean },
+      options?: { allowImages?: boolean; allowHeadingIds?: boolean } | null,
     ): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
@@ -5576,6 +5577,7 @@ declare global {
       base: string | null,
       keepPathRelative?: boolean,
       allowImages?: boolean,
+      allowHeadingIds?: boolean,
     ): Node[];
   }>;
 

@@ -10,7 +10,7 @@
 
   /** @type {WeakMap<HTMLElement, object>} */
   const mounts = new WeakMap();
-  /** @type {{disposeLog: (container?: HTMLElement) => void} | null} */
+  /** @type {{disposeLog: (container?: HTMLElement) => void, disposeRaw?: (container?: HTMLElement) => void} | null} */
   let agentLog = null;
 
   /** @type {WeakMap<HTMLElement, object>} */
@@ -80,9 +80,10 @@
       },
       dispose(container) {
         mounts.delete(container);
-        // Raw JSON holds nothing to release; the log view's filters and listeners do.
         if (renderer === "renderLog") {
           agentLog?.disposeLog(container);
+        } else {
+          agentLog?.disposeRaw?.(container);
         }
       },
     };
