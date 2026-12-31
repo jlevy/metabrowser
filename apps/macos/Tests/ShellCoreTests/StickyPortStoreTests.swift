@@ -25,8 +25,19 @@ import Testing
         let repoRange = try #require(StickyPortStore.stickyRange(for: .repositories))
         #expect(folderRange.contains(folderPort))
         #expect(repoRange.contains(repoPort))
-        #expect(folderRange.upperBound <= 8443)
-        #expect(!folderRange.overlaps(repoRange))
+
+        // Every full 32-port `metab serve` walk from any sticky slot stays strictly disjoint
+        // from 8443, every default LaunchLane range, and every other lane's sticky walk.
+        let walk = CLIServeLaunch.portSearchCount
+        let folderMaxWalk = folderRange.lowerBound..<(folderRange.upperBound - 1 + walk)
+        let repoMaxWalk = repoRange.lowerBound..<(repoRange.upperBound - 1 + walk)
+        #expect(!folderMaxWalk.contains(8443))
+        #expect(!repoMaxWalk.contains(8443))
+        #expect(!folderMaxWalk.overlaps(repoMaxWalk))
+        for lane in LaunchLane.allCases {
+            #expect(!folderMaxWalk.overlaps(lane.ports))
+            #expect(!repoMaxWalk.overlaps(lane.ports))
+        }
 
         // Reloading from disk returns the exact same sticky ports even if requested in reverse order.
         let store2 = StickyPortStore(directory: dir)
@@ -89,5 +100,27 @@ import Testing
         #expect(entries.count == StickyPortStore.maxEntries)
         #expect(entries["/tmp/lru-folder-0"] == nil)
         #expect(entries["/tmp/lru-folder-\(StickyPortStore.maxEntries + 9)"] != nil)
+    }
+
+    @Test func recoversCleanlyFromCorruptedOrUnknownVersionStoreFiles() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("sticky-ports.json")
+        let root = SessionRoot.folder(URL(filePath: "/tmp/corrupt-recovery", directoryHint: .isDirectory))
+        let folderRange = try #require(StickyPortStore.stickyRange(for: .folders))
+
+        // Malformed JSON falls back cleanly without throwing or crashing.
+        try Data("{not valid json".utf8).write(to: file)
+        let store1 = StickyPortStore(directory: dir)
+        let port1 = store1.preferredBasePort(for: root, lane: .folders)
+        #expect(folderRange.contains(port1))
+
+        // Unknown future schema version is ignored rather than trusting incompatible entries.
+        try Data(#"{"version":999,"entries":{"/tmp/corrupt-recovery":{"port":8411,"lane":"folders","lastUsed":1}}}"#.utf8)
+            .write(to: file)
+        let store2 = StickyPortStore(directory: dir)
+        let port2 = store2.preferredBasePort(for: root, lane: .folders)
+        #expect(folderRange.contains(port2))
     }
 }

@@ -1072,10 +1072,12 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   `preferences.inactiveSchedulingPolicy = .throttle` so detached background folder pages
   stay responsive at low CPU priority instead of suspending JS and layout.
 - **Sticky loopback ports per root.** `StickyPortStore` persists a deterministic FNV-1a
-  preferred port per `SessionRoot.key` inside the lower half of each `.folders` and
-  `.repositories` `LaunchLane` (`StickyPortStore.stickySlotCount` slots, staying clear
-  of `8443` and adjacent lanes) so reopening folders in any order preserves WebKit’s
-  origin-keyed `localStorage` and HTTP disk cache across launches.
+  preferred port per `SessionRoot.key` inside dedicated per-lane sticky blocks above
+  `LaunchLane.cloningRepositories.ports` (`StickyPortStore.stickyRange(for:)`), spaced
+  by `StickyPortStore.stickySlotCount + CLIServeLaunch.portSearchCount` so even a full
+  port walk from any sticky slot stays disjoint from `8443`, every default lane, and
+  every other sticky block while preserving WebKit’s origin-keyed `localStorage` and
+  HTTP disk cache across relaunches.
 - **Printing** runs modally for the window, which `FolderPage.printPage` explains.
 
 ### Measured in WebKit

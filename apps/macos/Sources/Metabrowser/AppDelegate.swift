@@ -856,7 +856,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let open = sessions[key] as? FolderSession { return open }
         guard let setup = selection.setup, CLIServeLaunch.unservableReason(root.url) == nil else { return nil }
         let lane = root.lane(cloning: cloning)
-        let inUsePorts = Set(folderSessions.map(\.activePort))
+        let inUsePorts = Set(sessions.allServers.compactMap { ($0 as? FolderSession)?.activePort })
         let basePort = stickyPorts.preferredBasePort(for: root, lane: lane, excluding: inUsePorts)
         let session = FolderSession(
             root: root, lane: lane, basePort: basePort, restoredCached: restoredCached, link: link, setup: setup,

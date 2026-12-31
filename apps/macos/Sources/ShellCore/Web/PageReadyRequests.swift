@@ -22,7 +22,7 @@ public final class PageReadyRequests: NSObject, WKScriptMessageHandler {
             const notify = () => {
                 if (sent) return;
                 sent = true;
-                window.webkit.messageHandlers.\(handlerName).postMessage({ url: location.href });
+                window.webkit.messageHandlers.\(handlerName).postMessage(null);
             };
             window.addEventListener("metabrowser:first-view-settled", notify, { once: true });
             const checkNonSPA = () => {

@@ -139,4 +139,15 @@ import Testing
                 == ["submitted", "awaitReady", "reloaded", "ignored", "awaitReady", "revealed"])
         #expect(run([.reloaded(reload), .commit(reload), .ready]) == ["reloaded", "ignored", "ignored"])
     }
+
+    /// Fallback reveal requires exact navigation identity: `nil` never matches a non-nil
+    /// committed navigation, and a non-nil navigation never matches a `nil` commit.
+    @Test func fallbackRevealRejectsNilAndMismatchedNavigationIdentity() {
+        #expect(
+            run([.submitted(load), .commit(load), .fallback(nil), .fallback(replacement), .fallback(load)])
+                == ["submitted", "awaitReady", "ignored", "ignored", "revealed"])
+        #expect(
+            run([.submitted(nil), .commit(nil), .fallback(load), .fallback(nil)])
+                == ["submitted", "awaitReady", "ignored", "revealed"])
+    }
 }

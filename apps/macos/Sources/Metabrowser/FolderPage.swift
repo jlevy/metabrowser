@@ -938,7 +938,8 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         guard self.webView === webView else { return }
         // Sandboxed `/raw` documents have an opaque origin that `PageReadyRequests.allows`
         // refuses by design, so lift the cover as soon as their document finishes loading.
-        if reveal.isAwaitingReady, webView.url?.path.hasPrefix("/raw") == true,
+        let path = webView.url?.path ?? ""
+        if reveal.isAwaitingReady, path == "/raw" || path.hasPrefix("/raw/"),
            reveal.revealsOnFallback(for: navigation)
         {
             completePageReveal()
@@ -959,6 +960,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
 
     /// WebContent crashed or was killed under memory pressure; never leave a blank page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard self.webView === webView else { return }
         hasCommittedDocument = false
         navigationChanged(in: webView)
         guard contentRecoveries.allow() else {
@@ -971,6 +973,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
             navigationChanged(in: webView)
             return
         }
+        cancelRevealFallback()
         reveal.reloaded(webView.reload())
     }
 

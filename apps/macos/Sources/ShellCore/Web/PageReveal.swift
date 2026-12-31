@@ -93,8 +93,7 @@ public struct PageReveal<Navigation: AnyObject> {
     /// Whether the safety fallback timeout (or `didFinish` on a sandboxed `/raw` document
     /// that cannot message `PageReadyRequests`) lifts the status cover for `navigation`.
     public mutating func revealsOnFallback(for navigation: Navigation?) -> Bool {
-        guard case .ready(let committed) = awaiting else { return false }
-        if let committed, let navigation, committed !== navigation { return false }
+        guard case .ready(let committed) = awaiting, committed === navigation else { return false }
         awaiting = .nothing
         return true
     }
