@@ -231,8 +231,17 @@ def test_inspect_follows_symlinked_home_to_underlying_mount(
     real_nfs = str(nfs_root.resolve())
 
     monkeypatch.setattr(sys, "platform", "linux")
+    st_dev = os.stat(nfs_root).st_dev
+    if hasattr(os, "major") and hasattr(os, "minor"):
+        nfs_major, nfs_minor = os.major(st_dev), os.minor(st_dev)
+        nfs_dev = f"{nfs_major}:{nfs_minor}"
+        root_dev = f"{nfs_major + 1}:{nfs_minor + 1}"
+    else:
+        nfs_dev = "0:55"
+        root_dev = "8:1"
     mountinfo = (
-        f"20 1 8:1 / / rw - ext4 /dev/sda1 rw\n31 20 0:55 / {real_nfs} rw - nfs4 filer:/export rw\n"
+        f"20 1 {root_dev} / / rw - ext4 /dev/sda1 rw\n"
+        f"31 20 {nfs_dev} / {real_nfs} rw - nfs4 filer:/export rw\n"
     )
     monkeypatch.setattr(mount_locality, "_read_linux_mountinfo", lambda: mountinfo)
 
