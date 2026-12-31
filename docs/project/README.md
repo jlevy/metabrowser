@@ -51,6 +51,10 @@ status.
   end-to-end map of the configuration, state, and cache roots, file formats, SQLite
   schemas, entity relationships, async refresh flows, locking layers, and rebuildability
   contracts
+- [SQLite architecture](architecture/arch-sqlite.md): taxonomy of external read-only
+  SQLite readers and internal `LOCAL_SQLITE_POOL` WAL caches, separate-database rules,
+  hardened WAL and schema admission contracts, `DirLock` recovery, large-payload
+  separation, and network-filesystem safety
 - [Repository stores and cache layout](architecture/arch-repository-stores.md): layout,
   identity, record contracts, locks, and the sweep
 - [Mirror acquisition and refresh](architecture/arch-mirror-acquisition-and-refresh.md):
@@ -101,6 +105,12 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Unified SQLite architecture, NFS safety, and cache parity](specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
+  three-phase plan establishing `docs/project/architecture/arch-sqlite.md` and a
+  `LOCAL_SQLITE_POOL` structural boundary gate (Phase 0), OS mount-locality detection,
+  NFS cache relocation, and `~/.config` `DirLock` (`mb-9jfz`, Phase 1), and full
+  `LOCAL_SQLITE_POOL` parity for SoftSchema’s normalized SQLite cache (`mb-jv7n`, Phase
+  2\)
 - [Standalone table platform and SoftSchema layering overhaul](specs/active/plan-2026-12-30-table-and-softschema-overhaul.md):
   bottom-to-top audit and four-phase plan separating Metabrowser’s standalone tabular
   platform (`table`, `delimited`, `structured`, new `jsonl`, `sqlite`, `fsqlite`) from

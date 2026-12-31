@@ -67,6 +67,7 @@ Each subsystem document owns the detailed format, schema, or protocol for its la
 | --- | --- |
 | [Performance Engineering and Testing Architecture](arch-performance.md) | End-to-end performance principles, measurement harnesses, `click-audit.mjs` (`MISSED_PREFETCH`), and structural CI gates |
 | [Storage, Caching, Schemas, and Data Flow](project/architecture/arch-storage-and-data-flow.md) | XDG root separation, SQLite WAL schemas, provider format isolation, Model 3 `ProviderBlobStore`, and rebuildability |
+| [SQLite Architecture](project/architecture/arch-sqlite.md) | External read-only SQLite readers vs. `LOCAL_SQLITE_POOL` WAL caches, separate-database rules, schema admission, `DirLock` recovery, and network-filesystem safety |
 | [Repository Stores and Cache Layout](project/architecture/arch-repository-stores.md) | `f04` cache layout, store keys and slugs, SoftSchema records, BSD `flock` hierarchy, `DirLock`, atomic writes, and sweeps |
 | [Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md) | Bare full and overlay store acquisition, `objects/info/alternates`, `StoreTurn`, and background mirror refresh |
 | [Server and Content](project/architecture/arch-server-and-content.md) | Request middleware, `http_caching.py` validators, `ENCODED_ASSETS`, loopback compression bypass, and dual-profile `/raw` rules |
@@ -192,7 +193,10 @@ Tier 4 holds disposable, rebuildable state under `METABROWSER_CACHE_DIR`
 (`~/.cache/metabrowser`, separated from user configuration by
 `validate_storage_separation` in `home.py`). See
 [Storage, Caching, Schemas, and Data Flow](project/architecture/arch-storage-and-data-flow.md#storage-taxonomy-and-non-overlap)
-for the complete directory tree, DDL tables, and schema evolution rules:
+for the complete directory tree, DDL tables, and schema evolution rules, and
+[SQLite Architecture](project/architecture/arch-sqlite.md#mandatory-local_sqlite_pool-contract)
+for the `LOCAL_SQLITE_POOL` WAL contract, schema admission, `DirLock` recovery, and
+network-filesystem rules:
 
 - **Format-isolated SQLite WAL catalogs
   (`sources/<slug>/provider/<format-id>/catalog.sqlite3`):** Every build opens only the

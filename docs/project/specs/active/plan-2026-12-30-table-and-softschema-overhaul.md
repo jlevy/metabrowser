@@ -828,15 +828,23 @@ Closes large-collection scaling, test coverage, and documentation drift.
 
 - [ ] **Durable staged SQLite collection index, clean invalidation, and bounded client
   paging:** replace the single-cell snapshot cache (fixing silent cache loss past
-  `_SNAPSHOT_VALUE_MAX_BYTES`) with normalized per-table SQLite storage supporting
-  single-file incremental updates, reverse-schema-digest revalidation, atomic generation
-  publication, and `VersionedStore` / `metab cache clean` / `Reset saved data`
-  integration (`mb-h7t1`, `mb-wst8`, `mb-phci`, `mb-oxds`); add cold parse/validation
-  progress on local and pinned scans (`mb-odgs`, `mb-9qud`); fix `indexer.py` `_LOCK`
-  contention (`mb-33l2`) and `pinned_index.py` teardown (`mb-sysg`); isolate large
-  collection builds in a worker subprocess if concurrent `/api/file` profiling shows GIL
-  interference; and add bounded page eviction and scroll-segment rebasing to
-  `table-model.js` (`mb-gvew`).
+  `_SNAPSHOT_VALUE_MAX_BYTES`) with normalized per-table SQLite storage under
+  `LOCAL_SQLITE_POOL` following [SQLite Architecture](../../architecture/arch-sqlite.md)
+  and
+  [Unified SQLite Architecture, NFS Safety, and Cache Parity](plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)
+  (plugin-private format-hashed isolation under `plugins/softschema/<hash>.sqlite`
+  rather than core `VERSIONED_STORES` in `src/metabrowser/cache/compatibility.py`,
+  `PRAGMA user_version`, 100-byte header, and exact `sqlite_schema` admission with zero
+  triggers, `LOCAL_SQLITE_POOL.replace_database(...)` corruption recovery under
+  `DirLock`, `passive_checkpoint` and bounded `VACUUM`, bounded per-cell payloads
+  keeping large Markdown bodies on disk, single-file incremental updates,
+  reverse-schema-digest revalidation, atomic generation publication, and
+  `metab cache clean` / `Reset saved data` integration: `mb-h7t1`, `mb-wst8`, `mb-phci`,
+  `mb-oxds`, `mb-2xxh`, `mb-jv7n`); add cold parse/validation progress on local and
+  pinned scans (`mb-odgs`, `mb-9qud`); fix `indexer.py` `_LOCK` contention (`mb-33l2`)
+  and `pinned_index.py` teardown (`mb-sysg`); isolate large collection builds in a
+  worker subprocess if concurrent `/api/file` profiling shows GIL interference; and add
+  bounded page eviction and scroll-segment rebasing to `table-model.js` (`mb-gvew`).
 - [ ] **Close test, golden, and documentation gaps:** add committed diagnostic fixture
   `tests/fixtures/softschema-collection/` (`mb-vz0s`), comprehensive backend unit tests
   (all record states, Markdown/YAML/JSON, ignore-mode edge cases, sharded subdirs,
@@ -944,6 +952,8 @@ Closes large-collection scaling, test coverage, and documentation drift.
 
 ## References
 
+- [SQLite Architecture](../../architecture/arch-sqlite.md)
+- [Unified SQLite Architecture, NFS Safety, and Cache Parity](plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)
 - [SoftSchema Collection Tables (original plan)](plan-2026-11-26-softschema-collection-tables.md)
   (`mb-zuiq`, `mb-ibo7`)
 - [Shared Values, Tree, and Source Views](plan-2026-11-26-structured-data-views.md)
