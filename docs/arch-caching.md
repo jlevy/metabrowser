@@ -13,7 +13,7 @@ generalized `SharedFlight`, server and client revision-scoped caching on
 `/api/counterpart`, tiered concurrent GitHub prefetch with points-based caps, and
 `/api/events` push notifications replacing polling—and active Phase 5 work (`WKWebView`
 sticky ports per root) are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 Metabrowser serves plain local folders, local Git checkouts, and remote GitHub mirrors
 from one Python server to both a browser tab and the native macOS `WKWebView` shell.

@@ -4,13 +4,11 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Complete — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 shipped in Stack
-#1314 (`b976ef698`) and Stack #1321 (`5dd939056`); caching consolidation shipped in
-#1331 (`7a7a5abc6`); Phase 3 shipped in Stack #1337 (`abcaf283b`); Phase 4 shipped in
-Stack #1346 (`73be26693`); Phase 5 macOS `WKWebView` polish (`mb-6qnx`),
-`click-audit.mjs` fixes, macOS memory profiling (`mb-h95i`), and upstream
-[`vidtk` transition-performance proposals](../../research/research-2026-12-30-vidtk-transition-performance-proposals.md)
-ship in the Phase 5 stack.
+**Status:** Done — all five phases shipped to `main` (`mb-5j51` closed): Phase 1 in
+#1302 (`079fcfdf1`), Phase 2 in Stack #1314 (`b976ef698`) and Stack #1321 (`5dd939056`),
+caching consolidation in #1331 (`7a7a5abc6`), Phase 3 in Stack #1337 (`abcaf283b`),
+Phase 4 in Stack #1346 (`73be26693`), and Phase 5 in Stack #1350 (`c2cffca12`);
+quiet-desktop macOS paired captures stay tracked in `mb-fs7m`.
 
 ## Overview
 
@@ -23,10 +21,11 @@ duplicate uploads, or frame drops.
 
 This plan consolidates the newly audited front-end, back-end, and scrolling defects with
 the unbuilt structural work from
-[instant transitions and stable layout](plan-2026-11-11-ui-apparent-performance.md),
-[performance campaigns](plan-2026-11-14-performance-campaigns.md),
-[post-load navigation and fetch performance](plan-2026-11-26-post-load-performance.md),
-and [prefetch what each view shows first](plan-2026-11-30-prefetch-visible-first.md)
+[instant transitions and stable layout](../active/plan-2026-11-11-ui-apparent-performance.md),
+[performance campaigns](../active/plan-2026-11-14-performance-campaigns.md),
+[post-load navigation and fetch performance](../active/plan-2026-11-26-post-load-performance.md),
+and
+[prefetch what each view shows first](../active/plan-2026-11-30-prefetch-visible-first.md)
 into five high-level phases.
 Each phase runs as its own measured performance loop.
 
@@ -55,7 +54,7 @@ Each phase runs as its own measured performance loop.
 - Weakening content-trust boundaries, staleness revalidation, or `delivery.py`’s
   remote-tunnel gzip safety (`metab --remote` and SSH port forwards).
 - Re-running cold `project-10` inventory-walk campaigns, which are tracked separately in
-  [the load-time performance plan](plan-2026-08-21-load-time-performance.md).
+  [the load-time performance plan](../active/plan-2026-08-21-load-time-performance.md).
 
 ## Background
 
@@ -351,15 +350,16 @@ Update Linear and close corresponding beads as each phase merges.
   WebKit scroll anchoring) and `contain: layout style` on `.tree-node` rows while
   skipping risky `content-visibility: auto` on variable-height diff cards.
 - **Quiet-desktop `wkprobe.mjs` and `--backend macos` paired runs:** Deferred as a
-  standalone measurement follow-up when run interactively on an unlocked idle desktop.
+  standalone measurement follow-up (`mb-fs7m`) when run interactively on an unlocked
+  idle desktop.
 
 ## References
 
-- [Instant transitions and stable layout](plan-2026-11-11-ui-apparent-performance.md)
-- [Performance campaigns](plan-2026-11-14-performance-campaigns.md)
-- [Post-load navigation and fetch performance](plan-2026-11-26-post-load-performance.md)
-- [Prefetch what each view shows first](plan-2026-11-30-prefetch-visible-first.md)
-- [End-to-end load time, from the CLI to first paint](plan-2026-08-21-load-time-performance.md)
+- [Instant transitions and stable layout](../active/plan-2026-11-11-ui-apparent-performance.md)
+- [Performance campaigns](../active/plan-2026-11-14-performance-campaigns.md)
+- [Post-load navigation and fetch performance](../active/plan-2026-11-26-post-load-performance.md)
+- [Prefetch what each view shows first](../active/plan-2026-11-30-prefetch-visible-first.md)
+- [End-to-end load time, from the CLI to first paint](../active/plan-2026-08-21-load-time-performance.md)
 - [Architecture review of the performance design](../../research/research-2026-11-14-performance-architecture-review.md)
 - [Apparent UI performance for the native app](../../research/research-2026-11-11-ui-apparent-performance.md)
 - [Rendering large content](../../../arch-large-content-rendering.md)

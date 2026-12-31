@@ -13,9 +13,9 @@ prefetch with `/api/counterpart` caching, parallel `asset-loader.js` bundles, an
 `/api/events` push notifications, wider batched diff hydration and off-main-thread
 highlighting, and macOS `WKWebView` ready-reveal, prewarming, and sticky ports—is
 tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
 and
-[Phase 2 Unified Surface Retention Architecture](project/specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md).
+[Phase 2 Unified Surface Retention Architecture](project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md).
 
 Metabrowser serves arbitrary local directories, Git revisions, and GitHub repositories
 over loopback HTTP to both a web browser and the native macOS `WKWebView` shell.
@@ -153,7 +153,7 @@ independent `docs` and `files` diff handles), Stack (sibling sub-tab slots), Iss
 Pulls/Issues list surfaces all participate in `MetabrowserSurfaceStore` with reversible
 `suspend()`/`resume()` lifecycles, and composite Pull Request and Stack surfaces also
 implement bounded `trim()`
-([Phase 2 Unified Surface Retention Architecture](project/specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md)).
+([Phase 2 Unified Surface Retention Architecture](project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md)).
 
 ### View-Tab Retention and Plugin Lifecycle
 
@@ -207,7 +207,7 @@ Active Phase 3 work—consolidating repo-open and page-local warm-up behind
 `warmup-scheduler.js` (`T0`–`T5`), adding `/api/counterpart` server and client caching,
 upgrading `pull_prefetch.py` to points-based tiered concurrency, and pushing GitHub
 refresh updates over `/api/events`—is tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 ### Large-Page Rendering and Smooth Scrolling
 
@@ -245,7 +245,7 @@ intraline double DOM builds and trapped sticky file bars, measuring `content-vis
 across `.diff-file` and PR cards in both Chrome and WebKit, off-main-thread syntax
 highlighting for large Source and Diff views, and table row recycling plus large Files
 tree windowing are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
 
 ### Native macOS `WKWebView` Performance
 
