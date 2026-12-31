@@ -338,6 +338,7 @@
     if (!host) {
       return;
     }
+    cancelHighlightsWithin(host);
     for (const content of /** @type {NodeListOf<HTMLElement>} */ (
       host.querySelectorAll(":scope > [data-tab-content]")
     )) {
@@ -384,6 +385,7 @@
       }
       mountedHandles.get(container)?.resume?.();
     }
+    scheduleHighlightCode(host);
   }
 
   /**
@@ -1198,6 +1200,7 @@
         return;
       }
       record.disposed = true;
+      cancelHighlightsWithin(container);
       refreshers.delete(container);
       mountedHandles.delete(container);
       // The net runs before the view's own dispose, which may take its DOM, and the keys
@@ -1654,15 +1657,168 @@
 
   /** @type {WeakSet<Document | Element>} */
   const scheduledHighlightRoots = new WeakSet();
+  /** @type {Map<Element, { controller: AbortController, source: string, generation: number }>} */
+  const inFlightHighlights = new Map();
+  /** @type {WeakMap<Element, number>} */
+  const highlightElementGenerations = new WeakMap();
+  /** @type {WeakMap<Element, string>} */
+  const skippedHighlightSources = new WeakMap();
+  const VALID_HIGHLIGHT_LANGUAGE_RE = /^[A-Za-z0-9_+-]+$/;
 
   /**
-   * Highlight unhighlighted code blocks under `root` when highlight.js is present.
+   * Abort any off-main-thread syntax highlights targeting elements inside a
+   * disposed container (or elements already disconnected from the document).
+   *
+   * @param {ParentNode | null | undefined} container
+   */
+  function cancelHighlightsWithin(container) {
+    for (const [el, entry] of inFlightHighlights) {
+      if (!el.isConnected || container?.contains(el)) {
+        inFlightHighlights.delete(el);
+        entry.controller.abort();
+      }
+    }
+  }
+
+  /**
+   * Notify the surface store after an element's DOM weight changes from highlighting.
+   *
+   * @param {Element} el
+   */
+  function notifySurfaceHostHighlighted(el) {
+    const surfaceHost = el.closest?.(".preview-surface-host");
+    if (surfaceHost instanceof HTMLElement) {
+      window.MetabrowserSurfaceStore?.shell?.()?.updateEntryMeta?.(surfaceHost, {});
+    }
+  }
+
+  /**
+   * Highlight a single large code element off the main thread via the shared
+   * classic syntax worker, guarding against stale navigation, disposal, or
+   * concurrent Load more appends before writing back to the DOM.
+   *
+   * @param {Element} el
+   * @param {Document | Element} root
+   * @param {string} source
+   * @param {NonNullable<Window["MetabrowserSyntaxWorker"]>} syntaxWorker
+   */
+  function highlightElementInWorker(el, root, source, syntaxWorker) {
+    const existing = inFlightHighlights.get(el);
+    if (existing) {
+      if (existing.source === source) {
+        return;
+      }
+      inFlightHighlights.delete(el);
+      existing.controller.abort();
+    }
+    const generation = (highlightElementGenerations.get(el) ?? 0) + 1;
+    highlightElementGenerations.set(el, generation);
+    const controller = new AbortController();
+    const entry = { controller, source, generation };
+    inFlightHighlights.set(el, entry);
+    const classNames = `${el.className || ""} ${el.parentElement?.className || ""}`;
+
+    /** @returns {boolean} */
+    function isStillEligible() {
+      const htmlEl = /** @type {HTMLElement} */ (el);
+      return (
+        !controller.signal.aborted &&
+        el.isConnected &&
+        (root === document || root.isConnected) &&
+        !el.classList.contains("hljs") &&
+        htmlEl.dataset?.highlighted !== "yes" &&
+        highlightElementGenerations.get(el) === generation
+      );
+    }
+
+    void syntaxWorker.highlightHtml(source, classNames, { signal: controller.signal }).then(
+      (outcome) => {
+        if (inFlightHighlights.get(el) === entry) {
+          inFlightHighlights.delete(el);
+        }
+        if (!isStillEligible()) {
+          return;
+        }
+        const currentText = el.textContent ?? "";
+        if (currentText !== source) {
+          // Concurrent Load more appended text while the worker was in-flight:
+          // re-highlight the updated content instead of leaving it permanently plain.
+          if (syntaxWorker.shouldUseWorker(currentText)) {
+            highlightElementInWorker(el, root, currentText, syntaxWorker);
+          }
+          return;
+        }
+        if (outcome && outcome.ok === true && typeof outcome.html === "string") {
+          const htmlEl = /** @type {HTMLElement} */ (el);
+          htmlEl.innerHTML = outcome.html;
+          if (htmlEl.dataset) {
+            htmlEl.dataset.highlighted = "yes";
+          }
+          el.classList.add("hljs");
+          if (
+            typeof outcome.language === "string" &&
+            VALID_HIGHLIGHT_LANGUAGE_RE.test(outcome.language)
+          ) {
+            el.classList.add(`language-${outcome.language}`);
+          }
+          notifySurfaceHostHighlighted(el);
+          return;
+        }
+        if (outcome && outcome.ok === false) {
+          // Never bypass worker markup validation or re-run rejected/throwing/no-grammar
+          // inputs synchronously on the main thread; memoize per source so resume() or
+          // optional-asset-loaded does not repeatedly re-submit the same rejected block.
+          if (
+            outcome.reason !== "no_grammar" ||
+            window.METABROWSER_OPTIONAL_ASSETS_SETTLED === true
+          ) {
+            skippedHighlightSources.set(el, source);
+          }
+          return;
+        }
+        if (typeof hljs !== "undefined") {
+          hljs.highlightElement(el);
+          notifySurfaceHostHighlighted(el);
+        }
+      },
+      (error) => {
+        if (inFlightHighlights.get(el) === entry) {
+          inFlightHighlights.delete(el);
+        }
+        if (
+          error &&
+          typeof error === "object" &&
+          "name" in error &&
+          error.name === "TimeoutError"
+        ) {
+          skippedHighlightSources.set(el, source);
+          return;
+        }
+        if (
+          controller.signal.aborted ||
+          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
+        ) {
+          return;
+        }
+        if (isStillEligible() && (el.textContent ?? "") === source && typeof hljs !== "undefined") {
+          hljs.highlightElement(el);
+          notifySurfaceHostHighlighted(el);
+        }
+      },
+    );
+  }
+
+  /**
+   * Highlight unhighlighted code blocks under `root` when highlight.js or the
+   * shared off-main-thread syntax worker is present.
    *
    * @param {Document | Element} [root]
    * @param {{ measure<T>(name: string, fn: () => T, meta?: Record<string, unknown>): T } | null} [perf]
    */
   function highlightCode(root = document, perf = null) {
-    if (typeof hljs === "undefined") {
+    const syntaxWorker = window.MetabrowserSyntaxWorker;
+    const workerAvailable = Boolean(syntaxWorker?.isAvailable?.());
+    if (typeof hljs === "undefined" && !workerAvailable) {
       return;
     }
     const nodes = root.querySelectorAll("pre code:not(.hljs)");
@@ -1681,8 +1837,39 @@
           meta.skipped_kpress_blocks = (meta.skipped_kpress_blocks || 0) + 1;
           continue;
         }
+        if (el.closest(".source-excerpt")) {
+          meta.skipped_source_excerpts = (meta.skipped_source_excerpts || 0) + 1;
+          continue;
+        }
         if (el.classList.contains("no-highlight")) {
           meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
+          continue;
+        }
+        if (/** @type {HTMLElement} */ (el).dataset?.highlighted === "yes") {
+          continue;
+        }
+        const source = el.textContent ?? "";
+        if (skippedHighlightSources.get(el) === source) {
+          meta.skipped_no_highlight = (meta.skipped_no_highlight || 0) + 1;
+          continue;
+        }
+        const overLimit =
+          typeof syntaxWorker?.isOverLimit === "function"
+            ? syntaxWorker.isOverLimit(source)
+            : source.length >
+              (typeof syntaxWorker?.MAX_BYTES === "function"
+                ? syntaxWorker.MAX_BYTES()
+                : Number.POSITIVE_INFINITY);
+        if (overLimit) {
+          meta.skipped_over_limit = (meta.skipped_over_limit || 0) + 1;
+          continue;
+        }
+        if (workerAvailable && syntaxWorker?.shouldUseWorker(source)) {
+          meta.worker_blocks = (meta.worker_blocks || 0) + 1;
+          highlightElementInWorker(el, root, source, syntaxWorker);
+          continue;
+        }
+        if (typeof hljs === "undefined") {
           continue;
         }
         hljs.highlightElement(el);

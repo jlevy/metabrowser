@@ -130,7 +130,7 @@ def test_the_untrusted_shell_runs_only_this_servers_scripts(untrusted: None) -> 
         " http://testserver/kpress-static/ http://testserver/api/fonts/fontsets/",
         "img-src 'self' data: https:",
         "connect-src 'self'",
-        "worker-src http://testserver/plugin-static/",
+        "worker-src http://testserver/static/ http://testserver/plugin-static/",
         "frame-src http://testserver/raw;",
         "frame-ancestors 'none'",
         # Frames and objects only from `/raw` itself, by exact path: never a prefix

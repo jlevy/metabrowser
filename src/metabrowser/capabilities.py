@@ -193,8 +193,8 @@ def untrusted_shell_csp(
     Mermaid diagrams as images (``builtin_plugins/markdown/diagrams.js``). They are the
     installed KPress package's own code, served as ``/static/`` is, and admitted by full
     path, so no other KPress script runs over an untrusted document. Stylesheets come from those
-    paths, ``/kpress-static/``, and ``/api/fonts/fontsets/`` (compiled fontset CSS); the Markdown
-    worker from ``/plugin-static/``. Fonts
+    paths, ``/kpress-static/``, and ``/api/fonts/fontsets/`` (compiled fontset CSS); the syntax
+    worker from ``/static/`` and the Markdown worker from ``/plugin-static/``. Fonts
     and requests stay on this origin. Images admit ``data:`` ones the stylesheet draws
     and, with *remote_images*, any ``https:`` one, as github.com shows a README's: a
     document's images are still reduced by the markup allowlist
@@ -248,7 +248,7 @@ def untrusted_shell_csp(
             else "img-src 'self' data: https://avatars.githubusercontent.com",
             "font-src 'self'",
             "connect-src 'self'",
-            f"worker-src {plugins}",
+            f"worker-src {static} {plugins}",
             # A frame and an object only from `/raw` itself (an exact path, so never the
             # HTML preview's `/raw/<path>`), whose every answer carries its own sandbox:
             # the PDF view's `<embed>` of a file's bytes. Chrome draws an `<embed>`'s PDF

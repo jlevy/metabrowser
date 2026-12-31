@@ -190,6 +190,9 @@ def test_gutter_and_highlight_use_the_code_line_box() -> None:
         assert declaration in code
         assert declaration in gutter
     assert "user-select: none;" in gutter
+    # Truncated files reserve their max digit width via --mb-gutter-digits so Load more
+    # crossing 99,999 lines never widens the gutter and triggers a full-file WebKit reflow.
+    assert "min-width: calc(var(--mb-gutter-digits, 0) * 1ch + 2ch);" in gutter
     highlight = _rule(
         css,
         ".content-copy-wrap > pre.code-block.has-line-anchor > code,\n"
