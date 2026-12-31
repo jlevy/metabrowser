@@ -470,3 +470,120 @@ def test_mcp_tool_family_single_underscore_is_scoped_to_gemini_family() -> None:
     assert kinds.tool_family("antigravity", "mcp_status") == ("other", "mcp_status")
     assert kinds.tool_family("antigravity", "mcp_docs_search") == ("mcp", "mcp:docs.search")
     assert kinds.tool_family("gemini", "mcp_git_status") == ("mcp", "mcp:git.status")
+
+
+def test_antigravity_subagent_titles_and_parser_scoping(tmp_path: Path) -> None:
+    from metabrowser.builtin_plugins.agents import adapters, antigravity
+    from metabrowser.builtin_plugins.agents.model import Home
+
+    ag_root = tmp_path / ".gemini" / "antigravity"
+    ag_root.mkdir(parents=True)
+    parent_id = "11111111-1111-4111-8111-111111111111"
+    child_id = "22222222-2222-4222-8222-222222222222"
+    with closing(sqlite3.connect(ag_root / "conversation_summaries.db")) as conn:
+        conn.execute(
+            """
+            CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                agent_name TEXT,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, '', '', ?, '[]', '', 0)",
+            (parent_id, "Parent task", "2027-01-14 09:00:00+00:00"),
+        )
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?, '', '', 'research', ?, '[]', ?, 1)",
+            (child_id, "2027-01-14 09:01:00+00:00", parent_id),
+        )
+        conn.commit()
+
+    child_logs = ag_root / "brain" / child_id / ".system_generated" / "logs"
+    child_logs.mkdir(parents=True)
+    child_transcript = child_logs / "transcript_full.jsonl"
+    envelope = (
+        "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n"
+        "<SYSTEM_MESSAGE>\n"
+        "[Message] timestamp=2027-01-14T09:01:00Z sender=parent priority=HIGH "
+        "content=# Audit the agents plugin\nCheck boundary guards.\n"
+        "</SYSTEM_MESSAGE>"
+    )
+    child_transcript.write_text(
+        json.dumps(
+            {
+                "step_index": 0,
+                "source": "SYSTEM_SDK",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2027-01-14T09:01:00Z",
+                "content": "sdk instructions",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2027-01-14T09:01:01Z",
+                "content": envelope,
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "step_index": 2,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2027-01-14T09:01:05Z",
+                "model": "gemini-3-pro",
+                "content": "Done",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    home = Home("antigravity", ag_root)
+    discovered = {s.session_id: s for s in antigravity.discover(home)}
+    assert discovered[child_id].title == "research subagent"
+    assert discovered[parent_id].title == "Parent task"
+
+    summarized_child, _ = antigravity.summarize(home, discovered[child_id])
+    assert summarized_child.title == "research: Audit the agents plugin"
+
+    # AntigravityLogParser clips huge previews and scopes PLANNER_RESPONSE raw per sub-event.
+    parser = adapters.AntigravityLogParser()
+    big = "x" * 2000
+    parsed = parser.parse_line(
+        json.dumps(
+            {
+                "step_index": 3,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2027-01-14T09:02:00Z",
+                "model": "gemini-3-pro",
+                "thinking": big,
+                "content": big,
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": big}}],
+                "input_tokens": 100,
+                "output_tokens": 50,
+            }
+        )
+    )
+    by_kind = {ev.kind: ev for ev in parsed}
+    assert len(by_kind["thinking"].summary) <= 320
+    assert len(by_kind["text"].summary) <= 320
+    assert "thinking" not in by_kind["tool_call"].raw  # type: ignore[operator]
+    assert "thinking" not in by_kind["usage"].raw  # type: ignore[operator]
+    assert "tool_calls" not in by_kind["thinking"].raw  # type: ignore[operator]

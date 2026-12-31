@@ -467,6 +467,9 @@ class HomeCatalog:
                 spent += fast.size_bytes
                 if store is not None:
                     store.save(key, summary, drift)
+                # Yield the GIL between disk reads so request handlers stay responsive
+                # while a large cold home is summarized in the background.
+                time.sleep(0)
             self._record(session_id, key, _bounded(summary), drift, from_cache)
         with self._lock:
             if self._cancelled:

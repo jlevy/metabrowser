@@ -1638,6 +1638,17 @@ _ANTIGRAVITY_RECORD_TYPES = frozenset(
 )
 
 
+_ANTIGRAVITY_PREVIEW_CHARS = 300
+
+
+def _antigravity_preview(value: Any, limit: int = _ANTIGRAVITY_PREVIEW_CHARS) -> str:
+    """Compact single-line preview for Antigravity Log view rows."""
+    text = _tool_result_preview(value)
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+
+
 class AntigravityLogParser:
     """Parser for Antigravity JSONL transcripts (``transcript.jsonl`` / ``transcript_full.jsonl``)."""
 
@@ -1649,7 +1660,7 @@ class AntigravityLogParser:
             return [
                 LogEvent(
                     kind="raw",
-                    summary=f"[raw] {line.strip()}",
+                    summary=f"[raw] {line.strip()[:_ANTIGRAVITY_PREVIEW_CHARS]}",
                     adapter=self.adapter_name,
                     raw=line,
                 )
@@ -1661,22 +1672,28 @@ class AntigravityLogParser:
         ts = raw_ts if isinstance(raw_ts, str) else None
         raw_status = event.get("status")
         status = raw_status if isinstance(raw_status, str) else ""
+        step_index = event.get("step_index")
 
         if etype == "USER_INPUT":
             content = event.get("content")
-            text = content if isinstance(content, str) else ""
+            preview = _antigravity_preview(content) if isinstance(content, str) else ""
             return [
                 LogEvent(
                     kind="text",
                     adapter=self.adapter_name,
                     timestamp=ts,
-                    summary=f"[user] {text}",
+                    summary=f"[user] {preview}".rstrip(),
                     raw=event,
                 )
             ]
 
         if etype == "PLANNER_RESPONSE":
             events: list[LogEvent] = []
+            base_raw: dict[str, Any] = {
+                "step_index": step_index,
+                "type": etype,
+                **({"created_at": ts} if ts is not None else {}),
+            }
             thinking = event.get("thinking")
             if isinstance(thinking, str) and thinking.strip():
                 events.append(
@@ -1684,8 +1701,8 @@ class AntigravityLogParser:
                         kind="thinking",
                         adapter=self.adapter_name,
                         timestamp=ts,
-                        summary=f"[thinking] {thinking}",
-                        raw=event,
+                        summary=f"[thinking] {_antigravity_preview(thinking)}",
+                        raw={**base_raw, "thinking": thinking},
                     )
                 )
             content = event.get("content")
@@ -1695,8 +1712,8 @@ class AntigravityLogParser:
                         kind="text",
                         adapter=self.adapter_name,
                         timestamp=ts,
-                        summary=f"[text] {content}",
-                        raw=event,
+                        summary=f"[text] {_antigravity_preview(content)}",
+                        raw={**base_raw, "content": content},
                     )
                 )
             raw_calls = event.get("tool_calls")
@@ -1709,8 +1726,11 @@ class AntigravityLogParser:
                     tool_name = raw_name if isinstance(raw_name, str) and raw_name else "?"
                     raw_args = tc.get("args")
                     args_dict = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
-                    param_str = _format_tool_params(args_dict)
+                    param_str = _antigravity_preview(_format_tool_params(args_dict))
                     parts = _tool_call_summary_parts(tool_name, args_dict)
+                    for part in parts:
+                        if part.get("type") == "value" and isinstance(part.get("text"), str):
+                            part["text"] = _antigravity_preview(part["text"])
                     events.append(
                         LogEvent(
                             kind="tool_call",
@@ -1718,7 +1738,7 @@ class AntigravityLogParser:
                             timestamp=ts,
                             summary=f"[call:{tool_name}] {param_str}".rstrip(),
                             summary_parts=parts,
-                            raw=event,
+                            raw={**base_raw, "tool_call": tc},
                         )
                     )
             inp = _number_from_mapping(event, "input_tokens")
@@ -1734,7 +1754,13 @@ class AntigravityLogParser:
                         provider="google",
                         timestamp=ts,
                         summary=f"[usage] {model_prefix}in={inp} out={out} cache={cache_read}",
-                        raw=event,
+                        raw={
+                            **base_raw,
+                            **({"model": model} if isinstance(model, str) and model else {}),
+                            "input_tokens": inp,
+                            "output_tokens": out,
+                            "cache_read_tokens": cache_read,
+                        },
                     )
                 )
             if not events:
@@ -1754,7 +1780,7 @@ class AntigravityLogParser:
             content = event.get("content")
             exit_code = event.get("exit_code")
             is_error = status == "ERROR" or (isinstance(err, str) and bool(err))
-            preview = _tool_result_preview(err if isinstance(err, str) and err else (content or ""))
+            preview = _antigravity_preview(err if isinstance(err, str) and err else (content or ""))
             suffix = (
                 f" exit={exit_code}"
                 if isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0
@@ -1785,7 +1811,7 @@ class AntigravityLogParser:
                     kind="result",
                     adapter=self.adapter_name,
                     timestamp=ts,
-                    summary=f"[ERROR] {err!s}",
+                    summary=f"[ERROR] {_antigravity_preview(err)}".rstrip(),
                     is_error=True,
                     raw=event,
                 )
@@ -1793,7 +1819,7 @@ class AntigravityLogParser:
 
         if etype in ("SYSTEM_MESSAGE", "CHECKPOINT"):
             content = event.get("content")
-            preview = _tool_result_preview(content) if isinstance(content, str) else ""
+            preview = _antigravity_preview(content) if isinstance(content, str) else ""
             label = f"[{etype.lower()}]"
             return [
                 LogEvent(

@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 AGENT: Final = "antigravity"
 
 # The measure families an Antigravity summary holds, each with its schema version.
-FAMILY_VERSIONS: Final = {"session": 1, "drift": 1}
+FAMILY_VERSIONS: Final = {"session": 2, "drift": 1}
 
 # The most conversations one discovery reads, newest first. Matches Codex's catalog cap.
 DISCOVER_LIMIT: Final = 30_000
@@ -121,12 +121,14 @@ _SUMMARY_COLUMNS: Final = (
     "conversation_id",
     "title",
     "preview",
+    "agent_name",
     "last_modified_time",
     "workspace_uris",
     "parent_conversation_id",
     "nesting_depth",
 )
-_FREE_TEXT_COLUMNS: Final = frozenset({"title", "preview", "workspace_uris"})
+_FREE_TEXT_COLUMNS: Final = frozenset({"title", "preview", "agent_name", "workspace_uris"})
+_SUBAGENT_PLACEHOLDER_SUFFIX: Final = " subagent"
 
 
 def _is_safe_id(value: str) -> bool:
@@ -291,7 +293,11 @@ def _sessions_from_rows(
         transcript, size_bytes, mtime = _transcript_path(home, cid)
         parent = as_str(record.get("parent_conversation_id"))
         depth = as_int(record.get("nesting_depth")) or 0
+        is_subagent = bool(parent or depth > 0)
+        agent_name = as_str(record.get("agent_name"))
         title = as_str(record.get("title")) or as_str(record.get("preview"))
+        if title is None and is_subagent and agent_name:
+            title = f"{agent_name}{_SUBAGENT_PLACEHOLDER_SUFFIX}"
         modified = parse_timestamp(record.get("last_modified_time"))
         sessions.append(
             SessionSummary(
@@ -300,7 +306,7 @@ def _sessions_from_rows(
                 title=title,
                 parent_id=parent,
                 child_ids=tuple(sorted(children.get(cid, ()))),
-                origin="subagent" if (parent or depth > 0) else "human",
+                origin="subagent" if is_subagent else "human",
                 cwd=_workspace_cwd(record.get("workspace_uris")),
                 started_at=None,
                 ended_at=None,
@@ -389,12 +395,32 @@ def _tool_summary(name: str, args: dict[str, object] | None) -> str:
     return name
 
 
+def _extract_system_message_prompt(content: str) -> str | None:
+    """First substantive line of an Antigravity subagent task envelope, if present."""
+
+    marker = content.find("[Message]")
+    if marker < 0:
+        return None
+    content_pos = content.find("content=", marker)
+    if content_pos < 0:
+        return None
+    body = content[content_pos + len("content=") :].strip()
+    if body.endswith("</SYSTEM_MESSAGE>"):
+        body = body[: -len("</SYSTEM_MESSAGE>")].strip()
+    for line in body.splitlines():
+        cleaned = line.strip().lstrip("#").strip()
+        if cleaned and not cleaned.startswith("<"):
+            return clip(cleaned)
+    return None
+
+
 def _record_events(
     record: dict[str, object],
     *,
     session_id: str,
     ordinal: int,
     drift: DriftCollector | None,
+    include_summaries: bool = True,
 ) -> tuple[list[Event], str | None, str | None, str | None]:
     """Normalize one Antigravity step record into ``(events, model, prompt_title, step_status)``."""
 
@@ -436,27 +462,36 @@ def _record_events(
         content = as_str(record.get("content")) or ""
         summary = clip(content) if content else ""
         prompt_title = summary or None
-        emit(str(ordinal), None, summary, subtype=as_str(record.get("source")))
+        emit(
+            str(ordinal),
+            None,
+            summary if include_summaries else "",
+            subtype=as_str(record.get("source")),
+        )
         return events, model, prompt_title, step_status
 
     if raw_type == "PLANNER_RESPONSE":
         thinking = as_str(record.get("thinking"))
         if thinking:
-            emit(f"{ordinal}:thinking", "thinking", clip(thinking))
+            emit(
+                f"{ordinal}:thinking",
+                "thinking",
+                clip(thinking) if include_summaries else "",
+            )
         content = as_str(record.get("content"))
         if content:
-            emit(f"{ordinal}:text", "text", clip(content))
+            emit(f"{ordinal}:text", "text", clip(content) if include_summaries else "")
         for idx, raw_tc in enumerate(as_list(record.get("tool_calls"))):
             tc = as_dict(raw_tc)
             if tc is None:
                 continue
             name = as_str(tc.get("name")) or "?"
             family, label = tool_family(AGENT, name)
-            args = as_dict(tc.get("args"))
+            args = as_dict(tc.get("args")) if include_summaries else None
             emit(
                 f"{ordinal}:tool:{idx}",
                 "tool_call",
-                _tool_summary(label, args),
+                _tool_summary(label, args) if include_summaries else "",
                 tool=(family, label),
             )
         has_tokens = any(
@@ -464,10 +499,13 @@ def _record_events(
             for k in ("input_tokens", "output_tokens", "cache_read_tokens")
         )
         if has_tokens:
-            inp = as_int(record.get("input_tokens")) or 0
-            out = as_int(record.get("output_tokens")) or 0
-            cached = as_int(record.get("cache_read_tokens")) or 0
-            emit(f"{ordinal}:usage", "usage", f"in={inp} out={out} cache={cached}")
+            usage_summary = ""
+            if include_summaries:
+                inp = as_int(record.get("input_tokens")) or 0
+                out = as_int(record.get("output_tokens")) or 0
+                cached = as_int(record.get("cache_read_tokens")) or 0
+                usage_summary = f"in={inp} out={out} cache={cached}"
+            emit(f"{ordinal}:usage", "usage", usage_summary)
         if not events:
             emit(str(ordinal), "text", "")
         return events, model, None, step_status
@@ -475,48 +513,58 @@ def _record_events(
     if raw_type == "GENERIC":
         err = as_str(record.get("error"))
         exit_code = as_int(record.get("exit_code"))
-        content = as_str(record.get("content")) or ""
         is_error = step_status == "ERROR" or bool(err)
         subtype = "ERROR" if is_error else step_status
-        if err:
-            summary = clip(err)
-        elif exit_code is not None and exit_code != 0:
-            summary = clip(f"exit={exit_code} {content}".strip())
-        else:
-            summary = clip(content) if content else ""
+        summary = ""
+        if include_summaries:
+            content = as_str(record.get("content")) or ""
+            if err:
+                summary = clip(err)
+            elif exit_code is not None and exit_code != 0:
+                summary = clip(f"exit={exit_code} {content}".strip())
+            else:
+                summary = clip(content) if content else ""
         emit(str(ordinal), None, summary, subtype=subtype)
         return events, model, None, step_status
 
     if raw_type == "CHECKPOINT":
-        content = as_str(record.get("content")) or ""
-        emit(str(ordinal), None, clip(content) if content else "")
+        summary = ""
+        if include_summaries:
+            content = as_str(record.get("content")) or ""
+            summary = clip(content) if content else ""
+        emit(str(ordinal), None, summary)
         has_tokens = any(
             as_int(record.get(k)) is not None
             for k in ("input_tokens", "output_tokens", "cache_read_tokens")
         )
         if has_tokens:
-            inp = as_int(record.get("input_tokens")) or 0
-            out = as_int(record.get("output_tokens")) or 0
-            cached = as_int(record.get("cache_read_tokens")) or 0
-            emit(f"{ordinal}:usage", "usage", f"in={inp} out={out} cache={cached}")
+            usage_summary = ""
+            if include_summaries:
+                inp = as_int(record.get("input_tokens")) or 0
+                out = as_int(record.get("output_tokens")) or 0
+                cached = as_int(record.get("cache_read_tokens")) or 0
+                usage_summary = f"in={inp} out={out} cache={cached}"
+            emit(f"{ordinal}:usage", "usage", usage_summary)
         return events, model, None, step_status
 
     if raw_type == "ERROR_MESSAGE":
-        err = as_str(record.get("error")) or as_str(record.get("content")) or ""
-        code = as_int(record.get("error_code"))
-        prefix = f"code={code} " if code is not None else ""
-        emit(str(ordinal), None, clip(f"{prefix}{err}".strip()))
+        summary = ""
+        if include_summaries:
+            err = as_str(record.get("error")) or as_str(record.get("content")) or ""
+            code = as_int(record.get("error_code"))
+            prefix = f"code={code} " if code is not None else ""
+            summary = clip(f"{prefix}{err}".strip())
+        emit(str(ordinal), None, summary)
         return events, model, None, "ERROR"
 
     if raw_type == "SYSTEM_MESSAGE":
+        source = as_str(record.get("source"))
         content = as_str(record.get("content")) or ""
-        emit(
-            str(ordinal),
-            None,
-            clip(content) if content else "",
-            subtype=as_str(record.get("source")),
-        )
-        return events, model, None, step_status
+        if source == "SYSTEM" and content:
+            prompt_title = _extract_system_message_prompt(content)
+        summary = clip(content) if include_summaries and content else ""
+        emit(str(ordinal), None, summary, subtype=source)
+        return events, model, prompt_title, step_status
 
     emit(str(ordinal), None, "", subtype=step_status)
     return events, model, None, step_status
@@ -588,6 +636,14 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     first_ts = session.started_at
     last_ts = session.ended_at
     title = session.title
+    subagent_prefix: str | None = None
+    if (
+        session.origin == "subagent"
+        and title is not None
+        and title.endswith(_SUBAGENT_PLACEHOLDER_SUFFIX)
+    ):
+        subagent_prefix = title[: -len(_SUBAGENT_PLACEHOLDER_SUFFIX)].strip() or None
+    needs_title = title is None or subagent_prefix is not None
     last_substantive_failed = False
     for line_no, record in reader:
         if record is None:
@@ -598,12 +654,17 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         if raw_type == "USER_INPUT":
             turns += 1
         events, model, prompt_title, step_status = _record_events(
-            record, session_id=session.session_id, ordinal=line_no, drift=drift
+            record,
+            session_id=session.session_id,
+            ordinal=line_no,
+            drift=drift,
+            include_summaries=False,
         )
         if model and model not in models:
             models.append(model)
-        if title is None and prompt_title:
-            title = prompt_title
+        if needs_title and prompt_title:
+            title = clip(f"{subagent_prefix}: {prompt_title}") if subagent_prefix else prompt_title
+            needs_title = False
         for event in events:
             if event.timestamp is not None:
                 first_ts = event.timestamp if first_ts is None else min(first_ts, event.timestamp)

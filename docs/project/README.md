@@ -111,6 +111,13 @@ Implementation, review, and measurement work currently tracked.
   NFS cache relocation, and `~/.config` `DirLock` (`mb-9jfz`, Phase 1), and full
   `LOCAL_SQLITE_POOL` parity for SoftSchema’s normalized SQLite cache (`mb-jv7n`, Phase
   2\)
+- [Real-time agent conversations, subagent mirroring, and telemetry](specs/active/plan-2026-12-30-realtime-agent-conversations-and-telemetry.md):
+  first-principles plan for Phases 3–5 of the `agents` plugin across Claude Code, Codex,
+  Antigravity, and Gemini CLI—non-blocking `/api/file` metadata fast path, bidirectional
+  FD-safe file following and standalone `log-tail`, unified `LOCAL_SQLITE_POOL` WAL
+  ledger, soft real-time (1–2 s) conversation and nested-subagent mirroring over
+  `/api/events`, live token speedometer and historical stats rollups, and optional
+  background `urollup` acceleration (with preserved December 2026 code in draft #1347)
 - [Standalone table platform and SoftSchema layering overhaul](specs/active/plan-2026-12-30-table-and-softschema-overhaul.md):
   bottom-to-top audit and four-phase plan separating Metabrowser’s standalone tabular
   platform (`table`, `delimited`, `structured`, new `jsonl`, `sqlite`, `fsqlite`) from

@@ -117,7 +117,9 @@ _REDACTIONS: Final = (
         "[redacted]",
     ),
     (
-        re.compile(r"(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[A-Za-z])[A-Za-z0-9+/]{40,}={0,2}"),
+        re.compile(
+            r"(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[A-Za-z])[A-Za-z0-9+/]{40,}={0,2}"
+        ),
         "[redacted]",
     ),
 )
@@ -134,7 +136,8 @@ def redact(text: str) -> str:
 def clip(text: str, limit: int = 120) -> str:
     """The first line of *text*, redacted, cut to *limit* characters."""
 
-    line = redact(text.strip()).split("\n", 1)[0]
+    first = text.strip().split("\n", 1)[0]
+    line = redact(first)
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 

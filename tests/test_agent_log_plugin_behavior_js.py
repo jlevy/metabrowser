@@ -570,6 +570,76 @@ if (afterZeroMatch.join(",") !== "all,antigravity") {
   throw new Error(`selected agent must remain visible at count 0: ${afterZeroMatch.join(",")}`);
 }
 h5.dispose();
+
+// 5. support.js titleOf() compacts opaque UUIDs while preserving titles and short IDs,
+//    and session.js renders Children inside a closed-by-default <details> disclosure.
+const supportMod = await load("support.js");
+if (supportMod.titleOf({ title: "Real title", session_id: "073a3fbc-49c1-4bc4-8d77-8f29cca56e1c" }) !== "Real title") {
+  throw new Error("titleOf should prefer explicit title");
+}
+if (supportMod.titleOf({ title: null, session_id: "073a3fbc-49c1-4bc4-8d77-8f29cca56e1c" }) !== "073a3fbc") {
+  throw new Error("titleOf should shorten untitled UUIDs to 8 chars");
+}
+if (supportMod.titleOf({ title: null, session_id: "short-id" }) !== "short-id") {
+  throw new Error("titleOf should keep non-UUID short ids intact");
+}
+const c6 = makeNode("div");
+const mb6 = baseMb(async (_plugin, route) => {
+  if (route === "session") {
+    return {
+      now: 1000,
+      session: {
+        agent: "antigravity",
+        session_id: "11111111-1111-4111-8111-111111111111",
+        title: "Parent",
+        status: "finished",
+        origin: "human",
+        project: null,
+        git_branch: null,
+        models: ["gemini-3-pro"],
+        started_at: 900,
+        ended_at: 950,
+        last_activity: 950,
+        duration_seconds: 50,
+        turns: 2,
+        records: 10,
+        replayed_records: 0,
+        size_bytes: 1024,
+        source_paths: ["brain/parent/transcript_full.jsonl"],
+      },
+      parent: null,
+      children: [
+        {
+          agent: "antigravity",
+          session_id: "073a3fbc-49c1-4bc4-8d77-8f29cca56e1c",
+          title: null,
+          status: "finished",
+          duration_seconds: 30,
+          size_bytes: 512,
+          source_paths: ["brain/child/transcript_full.jsonl"],
+        },
+      ],
+      children_total: 12,
+    };
+  }
+  return { events: [], next_cursor: null, truncated: false };
+});
+mb6.ageLabelHtml = () => "1m ago";
+mb6.countPartsNodes = (parts) =>
+  parts.map((p) => p.separator ?? String(p.value ?? p.text ?? ""));
+const h6 = sessionMod.mountSession(c6, { path: "brain/parent/transcript_full.jsonl" }, mb6, true);
+await h6.ready;
+const headerHtmlStr = c6.children[0]._slots.get("agents-session-header").innerHTML;
+h6.dispose();
+if (!headerHtmlStr.includes('<details class="agents-relatives agents-children-disclosure">')) {
+  throw new Error(`Children should render in a closed-by-default <details>: ${headerHtmlStr}`);
+}
+if (headerHtmlStr.includes("<details open")) {
+  throw new Error(`Children disclosure must start collapsed: ${headerHtmlStr}`);
+}
+if (!headerHtmlStr.includes(">12</span>") || !headerHtmlStr.includes(">073a3fbc</a>")) {
+  throw new Error(`Children disclosure should show count tally and compact fallback id: ${headerHtmlStr}`);
+}
 """
     result = subprocess.run(
         ["node", "--input-type=module", "-e", script, str(REPO_ROOT)],

@@ -156,12 +156,18 @@ export function sessionLinkHtml(mb, title, path, className = "agents-session-lin
   return `<a class="${className}" href="${href}" data-agents-open="${mb.escapeHtml(path)}">${text}</a>`;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * @param {{title?: string | null, session_id: string}} row
- * @returns {string} A session's title, or its id when it has none.
+ * @returns {string} A session's title, or a compact id when it has none.
  */
 export function titleOf(row) {
-  return row.title?.trim() || row.session_id;
+  const title = row.title?.trim();
+  if (title) {
+    return title;
+  }
+  return UUID_RE.test(row.session_id) ? row.session_id.slice(0, 8) : row.session_id;
 }
 
 /**

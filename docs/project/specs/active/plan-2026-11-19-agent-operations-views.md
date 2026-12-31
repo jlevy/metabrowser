@@ -95,7 +95,11 @@ The work ships in phases:
   added first-class Gemini support (Antigravity `~/.gemini/antigravity` and Gemini CLI
   `~/.gemini`).
 - **Phases 3A and 3B:** Resumable follow reads (`log-tail`), paged live Conversation
-  with nested subagents, cross-session Timeline, and live events tail.
+  with nested subagents, cross-session Timeline, and live events tail (detailed
+  first-principles architecture in
+  [Real-Time Agent Conversations, Subagent Mirroring, and Telemetry](plan-2026-12-30-realtime-agent-conversations-and-telemetry.md);
+  preserved December 2026 reference implementation in draft
+  [#1347](https://github.com/jlevy/metabrowser/pull/1347)).
 - **Phase 4:** Compressed `.zst` reading, usage and ownership ledger on
   `LOCAL_SQLITE_POOL`, Usage page and live meter, and optional `urollup` acceleration.
 - **Phase 5:** Event tallies, tool rollups, latency histograms, Errors view, and
