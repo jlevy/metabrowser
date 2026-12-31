@@ -36,6 +36,7 @@ const MAX_ZOOM = 4;
 /** @type {ReadonlyArray<{ shape: ContourGlyphShape, label: string }>} */
 const LEGEND_GLYPHS = Object.freeze([
   { shape: "circle", label: "Source" },
+  { shape: "hexagon", label: "Monolith" },
   { shape: "square", label: "Test" },
   { shape: "diamond", label: "Wrapper" },
   { shape: "triangle", label: "Config" },
@@ -60,6 +61,7 @@ const LEGEND_GLYPHS = Object.freeze([
  *   graphError: string | null,
  *   activeLanguage: string | null,
  *   playheadCutoffTs: number | null,
+ *   activeCyclePaths?: ReadonlyArray<string> | null,
  * }} ContoursPayload
  */
 
@@ -145,7 +147,7 @@ export function mountComplexityContoursPanel(host, api) {
   /** @type {{ yAxis: "mass" | "churn" | "depth", roleScope: "authored" | "all", colorAxis: string, colorMenuOpen: boolean, showReviewLens: boolean, postureFilter: string, selectedAnnotationId: string | null }} */
   const state = {
     yAxis: "mass",
-    roleScope: "authored",
+    roleScope: "all",
     colorAxis: "filetype",
     colorMenuOpen: false,
     showReviewLens: true,
@@ -298,8 +300,8 @@ export function mountComplexityContoursPanel(host, api) {
         layout: "joined",
         label: "Complexity Contours file roles",
         options: [
-          { value: "authored", label: "Authored" },
           { value: "all", label: "All Roles" },
+          { value: "authored", label: "Authored" },
         ],
         value: state.roleScope,
       });
@@ -343,9 +345,10 @@ export function mountComplexityContoursPanel(host, api) {
               renderLegend();
             }
           } else if (key === "ca-contours-roles") {
-            state.roleScope = value === "all" ? "all" : "authored";
+            state.roleScope = value === "authored" ? "authored" : "all";
             renderToolbar();
             paint("layout");
+            renderLegend();
             renderMarginalia();
           }
         },
@@ -460,7 +463,23 @@ export function mountComplexityContoursPanel(host, api) {
     glyphKicker.textContent = "Glyphs";
     glyphGroup.append(glyphKicker);
 
-    for (const item of LEGEND_GLYPHS) {
+    /** @type {Set<ContourGlyphShape>} */
+    const presentShapes = new Set();
+    let hasCycleNodes = false;
+    if (cachedLayout && cachedLayout.pts.length > 0) {
+      for (const pt of cachedLayout.pts) {
+        presentShapes.add(pt.shape);
+        if (pt.f.scc_id !== null) {
+          hasCycleNodes = true;
+        }
+      }
+    }
+    const visibleGlyphs =
+      presentShapes.size > 0
+        ? LEGEND_GLYPHS.filter((item) => presentShapes.has(item.shape))
+        : LEGEND_GLYPHS.slice(0, 1);
+
+    for (const item of visibleGlyphs) {
       const entry = doc.createElement("span");
       entry.className = "ca-legend-item";
       const iconCanvas = doc.createElement("canvas");
@@ -473,6 +492,25 @@ export function mountComplexityContoursPanel(host, api) {
         drawContourGlyph(ictx, 7, 7, 4.4, item.shape, theme.accent, theme, {});
       }
       entry.append(iconCanvas, item.label);
+      glyphGroup.append(entry);
+    }
+
+    if (hasCycleNodes) {
+      const entry = doc.createElement("span");
+      entry.className = "ca-legend-item";
+      const iconCanvas = doc.createElement("canvas");
+      iconCanvas.className = "ca-legend-glyph-canvas";
+      iconCanvas.width = 16;
+      iconCanvas.height = 16;
+      iconCanvas.setAttribute("aria-hidden", "true");
+      const ictx = typeof iconCanvas.getContext === "function" ? iconCanvas.getContext("2d") : null;
+      if (ictx) {
+        drawContourGlyph(ictx, 8, 8, 3.2, "circle", theme.accent, theme, {
+          ring: true,
+          ringColor: theme.statusError,
+        });
+      }
+      entry.append(iconCanvas, "In cycle");
       glyphGroup.append(entry);
     }
 
@@ -858,12 +896,17 @@ export function mountComplexityContoursPanel(host, api) {
       }
     }
 
+    const activeCyclePaths =
+      Array.isArray(payload.activeCyclePaths) && payload.activeCyclePaths.length > 0
+        ? payload.activeCyclePaths
+        : null;
     const activeHover =
-      pointerHit || hoveredNoteId
+      pointerHit || hoveredNoteId || activeCyclePaths
         ? {
             ...(pointerHit ?? {}),
             hoveredAnnotationId: hoveredNoteId,
             noteY: hoveredNoteY,
+            activeCyclePaths,
           }
         : null;
 
@@ -1114,6 +1157,7 @@ export function mountComplexityContoursPanel(host, api) {
       baseCacheKey = "";
       renderMarginalia();
       paint("layout");
+      renderLegend();
     },
     suspend() {
       if (disposed || suspended) {

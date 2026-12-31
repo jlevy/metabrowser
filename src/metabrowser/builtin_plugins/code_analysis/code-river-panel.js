@@ -341,6 +341,7 @@ export function mountCodeRiverPanel(host, api) {
         out.push(ax);
       } else if (
         ax.id === "depth" &&
+        !(payload.historyPending && !payload.history) &&
         Array.isArray(dp?.series) &&
         dp.series.length &&
         Array.isArray(dp?.labels) &&
