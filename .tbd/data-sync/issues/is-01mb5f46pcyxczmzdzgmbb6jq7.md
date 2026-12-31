@@ -3,15 +3,15 @@ type: is
 id: is-01mb5f46pcyxczmzdzgmbb6jq7
 title: Draft the metabrowser.dev design and delivery plan
 kind: task
-status: closed
+status: in_progress
 priority: 2
-version: 6
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1365
     at: 2026-12-31T07:57:44.379Z
-delegate: codex@spud10.local
+delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01mb5f3zghtpbhrdvdz94vtpkc
@@ -19,10 +19,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-31T07:13:13.930Z
-updated_at: 2026-12-31T08:19:52.172Z
+updated_at: 2026-12-31T08:25:44.892Z
 started_at: 2026-12-31T07:13:34.440Z
-closed_at: 2026-12-31T08:19:52.172Z
-close_reason: "Draft and index entries published in PR #1365. All 689 documentation tests and ci-ok passed. The full local suite hit private-storage checks on the required scratch volume. Site build and domain cutover remain in mb-qqoi and mb-j5id."
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
