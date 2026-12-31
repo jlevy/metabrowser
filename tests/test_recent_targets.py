@@ -9,7 +9,7 @@ temporary directory for every test.
 
 from __future__ import annotations
 
-import fcntl
+import errno
 import json
 import logging
 import os
@@ -32,10 +32,11 @@ from metabrowser.cli.common import LocalOpen, resolve_local_open
 from metabrowser.errors import CLIError
 
 _cli: Any = create_cli()
+from metabrowser.dir_lock import DirLock
 from metabrowser.recent_targets import (
     FORMAT,
     FORMAT_HISTORY,
-    LOCK_FILE,
+    LOCK_DIR,
     MAX_RECENT_TARGETS,
     MAX_ROOT_BYTES,
     MIGRATIONS,
@@ -344,9 +345,8 @@ def test_the_file_is_private_yaml_with_its_format_first(home: Path) -> None:
         ],
     }
     assert stat.S_IMODE(home.stat().st_mode) == 0o700
-    for name in (STORE_FILE, LOCK_FILE):
-        assert stat.S_IMODE((home / name).stat().st_mode) == 0o600
-    assert sorted(entry.name for entry in home.iterdir()) == [LOCK_FILE, STORE_FILE]
+    assert stat.S_IMODE((home / STORE_FILE).stat().st_mode) == 0o600
+    assert sorted(entry.name for entry in home.iterdir()) == [STORE_FILE]
 
 
 def test_the_format_is_the_last_of_its_history_with_a_step_from_each_older_one() -> None:
@@ -1002,7 +1002,7 @@ def test_writers_at_once_lose_no_entry(home: Path) -> None:
         # Each writer's own entries are newest first, whatever the others did between.
         own = [root for root in roots if root.startswith(f"/work/writer-{writer}/")]
         assert own == [f"/work/writer-{writer}/root-{index}" for index in reversed(range(each))]
-    assert sorted(entry.name for entry in home.iterdir()) == [LOCK_FILE, STORE_FILE]
+    assert sorted(entry.name for entry in home.iterdir()) == [STORE_FILE]
 
 
 def test_a_writer_gives_up_on_a_lock_held_too_long_and_a_server_starts_anyway(
@@ -1010,9 +1010,7 @@ def test_a_writer_gives_up_on_a_lock_held_too_long_and_a_server_starts_anyway(
 ) -> None:
     record("folder", "/work/a", directory=home)
     monkeypatch.setattr(recent_targets, "LOCK_WAIT_S", 0.2)
-    holder = os.open(home / LOCK_FILE, os.O_RDONLY)
-    try:
-        fcntl.flock(holder, fcntl.LOCK_EX)
+    with DirLock(home, LOCK_DIR):
         with pytest.raises(RecentTargetsError, match="has held the recent targets list"):
             record("folder", "/work/b", directory=home)
         monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(home))
@@ -1024,11 +1022,32 @@ def test_a_writer_gives_up_on_a_lock_held_too_long_and_a_server_starts_anyway(
         assert "/work/b" not in "".join(caplog.messages), "a log line names no root"
         # A reader takes no lock.
         assert _roots(home) == ["/work/a"]
-    finally:
-        os.close(holder)
 
     record("folder", "/work/b", directory=home)
     assert _roots(home) == ["/work/b", "/work/a"]
+
+
+@pytest.mark.parametrize("err_no", [errno.ENOSYS, errno.ENOLCK, errno.EOPNOTSUPP])
+def test_recent_targets_writes_succeed_when_flock_is_unavailable(
+    home: Path, monkeypatch: pytest.MonkeyPatch, err_no: int
+) -> None:
+    """``recent_targets`` issues zero ``flock`` syscalls so NFS ``$HOME`` writes succeed."""
+    from metabrowser import home as home_module
+
+    def refuse_flock(*_args: object, **_kwargs: object) -> None:
+        raise OSError(err_no, os.strerror(err_no))
+
+    monkeypatch.setattr(home_module.fcntl, "flock", refuse_flock)
+    home.mkdir(parents=True, mode=0o700, exist_ok=True)
+    home.chmod(0o700)
+    stale_tmp = home / f".{STORE_FILE}.0123456789abcdef.tmp"
+    stale_tmp.write_bytes(b"stale")
+    stale_tmp.chmod(0o600)
+
+    record("folder", "/work/nfs-project", directory=home)
+    assert _roots(home) == ["/work/nfs-project"]
+    assert not stale_tmp.exists()
+    assert sorted(entry.name for entry in home.iterdir()) == [STORE_FILE]
 
 
 def test_a_root_a_server_cannot_record_does_not_stop_it(

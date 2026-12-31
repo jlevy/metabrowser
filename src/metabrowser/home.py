@@ -939,8 +939,20 @@ def _storage_directory(
 
 
 def application_cache(environ: Mapping[str, str] | None = None) -> Path:
-    """Resolve METABROWSER_CACHE_DIR, XDG_CACHE_HOME/metabrowser, or ~/.cache/metabrowser."""
-    return _storage_directory("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME", ".cache", environ)
+    """Resolve METABROWSER_CACHE_DIR, XDG_CACHE_HOME/metabrowser, or ~/.cache/metabrowser.
+
+    When ``METABROWSER_CACHE_DIR`` is unset and the default cache directory sits on a
+    non-local or unverified FUSE mount, automatically relocates to a verified owner-only
+    local directory under ``$XDG_RUNTIME_DIR/metabrowser-cache`` or
+    ``/tmp/metabrowser-cache-<uid>`` and logs one diagnostic warning per process.
+    """
+    raw = _storage_directory("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME", ".cache", environ)
+    variables = os.environ if environ is None else environ
+    if METABROWSER_CACHE_DIR_ENV in variables:
+        return raw
+    from metabrowser.cache.mount_locality import resolve_application_cache
+
+    return resolve_application_cache(raw, environ=variables, emit_warning=True).active.path
 
 
 def configuration_directory(environ: Mapping[str, str] | None = None) -> Path:
@@ -1045,19 +1057,29 @@ def ensure_home(home: Path) -> Path:
 
 @_without_file_names
 def write_private_file_atomic(
-    home: Path, relative_path: str, data: bytes, *, replace: bool = True
+    home: Path,
+    relative_path: str,
+    data: bytes,
+    *,
+    replace: bool = True,
+    lock_temporaries: bool = True,
 ) -> None:
     """Publish *data* at *relative_path* below *home* by atomic rename.
 
-    The bytes go to an exclusive ``0600`` temporary file beside the target, which holds
-    an exclusive ``flock`` while it lives, and are flushed with ``fsync``; the file is
-    renamed into place and the directory is synced. A reader sees the old content or
-    the new, never a partial write. With *replace* false an existing target raises
-    :class:`FileExistsError`, through the platform's no-replace rename where it has one.
-    Before writing, leftovers of this target from a writer that crashed are removed:
-    their locks are free, while a live writer's is held, or is being taken under the
-    directory's shared lock. A write that fails once its temporary is held removes it
-    while still holding it. The parent directory must already exist.
+    The bytes go to an exclusive ``0600`` temporary file beside the target and are
+    flushed with ``fsync``; the file is renamed into place and the directory is synced.
+    A reader sees the old content or the new, never a partial write. With *replace*
+    false an existing target raises :class:`FileExistsError`, through the platform's
+    no-replace rename where it has one.
+
+    With *lock_temporaries* true (the default), the temporary file holds an exclusive
+    ``flock`` while it lives and stale leftovers are swept under the directory's
+    temporaries ``flock``. Callers that already serialize mutations to *relative_path*
+    under an owning :class:`~metabrowser.dir_lock.DirLock` (such as
+    ``~/.config/metabrowser/`` on potentially NFS-backed ``$HOME``) pass
+    ``lock_temporaries=False`` to publish and sweep stale leftovers with zero ``flock``
+    system calls. A write that fails once its temporary is created removes it. The
+    parent directory must already exist.
     """
 
     require_canonical_inventory_path(relative_path, "application-home path", allow_root=False)
@@ -1065,7 +1087,9 @@ def write_private_file_atomic(
     directory, _, name = relative_path.rpartition("/")
     for _ in range(_TEMPORARY_ATTEMPTS):
         temporary = f".{name}.{secrets.token_hex(8)}.tmp"
-        fd = _hold_new_temporary(home, directory, name, temporary)
+        fd = _hold_new_temporary(
+            home, directory, name, temporary, lock_temporaries=lock_temporaries
+        )
         if fd is None:
             continue
         path = home / (f"{directory}/{temporary}" if directory else temporary)
@@ -1172,16 +1196,26 @@ def _same_inode(fd: int, path: Path) -> bool:
     return (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino)
 
 
-def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -> int | None:
-    """Create and lock *temporary* for the target *name* in *directory*, then sweep.
+def _hold_new_temporary(
+    home: Path,
+    directory: str,
+    name: str,
+    temporary: str,
+    *,
+    lock_temporaries: bool = True,
+) -> int | None:
+    """Create *temporary* for the target *name* in *directory*, then sweep leftovers.
 
     The file is created as :func:`open_private_file` creates one, through the verified
-    directory, and its lock is taken before the directory's shared lock is released, so
-    no sweep judges it unlocked. Leftovers of *name* are then removed through the same
-    directory by :func:`_remove_stale_temporaries`. Returns the held descriptor, or
-    ``None`` if the name was taken or the file was locked or replaced by something else
-    before it was held. If anything fails once the file is held, it is removed while
-    still held, and its descriptor is closed whatever fails.
+    directory. When *lock_temporaries* is true, its ``flock`` is taken before the
+    directory's shared lock is released so no sweep judges it unlocked, and leftovers
+    are removed by :func:`_remove_stale_temporaries`. When *lock_temporaries* is false
+    (caller already holds a :class:`~metabrowser.dir_lock.DirLock` serializing writers
+    of *name*), no ``flock`` is taken and any leftover temporaries of *name* are removed
+    directly by :func:`_remove_stale_temporaries_unlocked`. Returns the held descriptor,
+    or ``None`` if the name was taken or the file was locked or replaced by something
+    else before it was held. If anything fails once the file is held, it is removed
+    while still held, and its descriptor is closed whatever fails.
     """
 
     require_canonical_inventory_path(temporary, "application-home path", allow_root=False)
@@ -1193,16 +1227,26 @@ def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -
     ):
         path = parent / temporary
         try:
-            with _temporaries_lock(directory_fd, parent, exclusive=False):
+            if lock_temporaries:
+                with _temporaries_lock(directory_fd, parent, exclusive=False):
+                    try:
+                        fd = _open_file_entry(
+                            parent_fd, temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, path
+                        )
+                    except FileExistsError:
+                        return None
+                    held = _hold_temporary(fd, path)
+                if held:
+                    _remove_stale_temporaries(parent_fd, directory_fd, parent, name, temporary)
+            else:
                 try:
                     fd = _open_file_entry(
                         parent_fd, temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, path
                     )
                 except FileExistsError:
                     return None
-                held = _hold_temporary(fd, path)
-            if held:
-                _remove_stale_temporaries(parent_fd, directory_fd, parent, name, temporary)
+                held = True
+                _remove_stale_temporaries_unlocked(parent_fd, directory_fd, name, temporary)
         except BaseException:
             if fd is not None:
                 if held:
@@ -1213,6 +1257,34 @@ def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -
         os.close(fd)
         return None
     return fd
+
+
+def _remove_stale_temporaries_unlocked(
+    parent_fd: int, directory_fd: int, name: str, own: str
+) -> None:
+    """Remove leftover temporaries of *name* when an owning ``DirLock`` serializes writers."""
+
+    pattern = re.compile(rf"\.{re.escape(name)}{_TEMPORARY_SUFFIX_RE}")
+    others = [
+        entry
+        for entry in os.listdir(directory_fd)
+        if entry != own and pattern.fullmatch(entry) is not None
+    ]
+    removed = 0
+    for entry in others:
+        try:
+            status = os.stat(entry, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISREG(status.st_mode):
+            continue
+        try:
+            os.unlink(entry, dir_fd=parent_fd)
+            removed += 1
+        except FileNotFoundError:
+            pass
+    for _ in range(removed):
+        log.info("Removed a temporary file left by an interrupted write")
 
 
 def _hold_temporary(fd: int, path: Path) -> bool:

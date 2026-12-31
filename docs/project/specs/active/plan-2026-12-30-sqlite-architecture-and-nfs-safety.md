@@ -4,7 +4,7 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with Antigravity
 
-**Status:** In Progress (Phase 0 complete)
+**Status:** In Progress (Phases 0 and 1 complete)
 
 ## Overview
 
@@ -295,7 +295,7 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 
 ### Phase 1: OS Mount-Locality Detection, NFS Cache Relocation, and `~/.config` `DirLock` (`mb-9jfz`)
 
-- [ ] Implement read-only OS filesystem and mount-locality detection in
+- [x] Implement read-only OS filesystem and mount-locality detection in
   `src/metabrowser/cache/mount_locality.py` (macOS `statfs` `MNT_LOCAL` and
   `f_fstypename` allow/deny classification; Linux `/proc/self/mountinfo` with
   `os.path.realpath`, octal unescaping, path-component boundary prefix matching, and
@@ -303,25 +303,25 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   full unit coverage for over-mounts, octal-escaped mount paths, prefix-boundary
   collisions, symlinks, and local vs.
   network/FUSE filesystem classifications.
-- [ ] Add a first-class **`Cache filesystem`** check to `metab doctor` (text, `--json`,
-  `--yaml`) and `metab cache status` using `mount_locality.py`, reporting mount point,
+- [x] Add a first-class **`Cache filesystem`** check to `metab doctor` (text, `--json`,
+  `--yaml`) and `metab cache list` using `mount_locality.py`, reporting mount point,
   filesystem type, and SQLite-WAL safety, and printing concrete reconfiguration advice
   (`METABROWSER_CACHE_DIR`, `XDG_CACHE_HOME`, or running in an environment with local
   cache storage) whenever the cache directory is not on a SQLite-safe drive.
-- [ ] Wire mount-locality protection centrally at `application_cache()`,
+- [x] Wire mount-locality protection centrally at `application_cache()`,
   `plugin_cache_directory()`, `LOCAL_SQLITE_POOL`, and `cache/probe.py`: auto-relocate
   non-local default `~/.cache/metabrowser` to verified `0700` local storage with one
   diagnostic note; refuse live SQLite WAL on explicitly configured non-local
   `METABROWSER_CACHE_DIR` with clean RAM-only / degraded behavior and the same
   actionable reconfiguration advice.
-- [ ] Replace the outer `flock` locks in `src/metabrowser/recent_targets.py` and
+- [x] Replace the outer `flock` locks in `src/metabrowser/recent_targets.py` and
   `src/metabrowser/user_settings.py` (`cache/locks.py::application_cache_lock`) with
-  `DirLock` (reusing `local_sqlite.py`’s `DirLock` with `owner.json`, same-host dead-PID
-  reclaim, heartbeat expiry, and token-checked release), remove the inner temporary-file
-  `flock` dependency in `src/metabrowser/home.py::write_private_file_atomic` for
-  `DirLock`-serialized config roots (via a `DirLock`-owned atomic writer or lock-free
-  temporary-file mode that cleans stale temporaries under the held `DirLock`), and add
-  concurrency, reclaim, and `flock`-free config-write tests.
+  `DirLock` (extracted to `src/metabrowser/dir_lock.py` with `owner.json`, same-host
+  dead-PID reclaim, heartbeat expiry, and token-checked release), remove the inner
+  temporary-file `flock` dependency in
+  `src/metabrowser/home.py::write_private_file_atomic` for `DirLock`-serialized config
+  roots (`lock_temporaries=False` sweeping stale temporaries under the held `DirLock`),
+  and add concurrency, reclaim, and `flock`-free config-write tests.
 
 ### Phase 2: SoftSchema SQLite Cache Parity with `LOCAL_SQLITE_POOL` (`mb-2xxh`, `mb-jv7n`)
 

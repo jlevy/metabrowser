@@ -243,7 +243,7 @@ _RECENT_TARGET_ENTRY = re.compile(
         (
             "",
             re.escape(recent_targets.STORE_FILE),
-            re.escape(recent_targets.LOCK_FILE),
+            re.escape(recent_targets.LOCK_DIR),
             rf"\.{re.escape(recent_targets.STORE_FILE)}\.[0-9a-f]{{16}}\.tmp",
         )
     )
@@ -339,9 +339,8 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
         ("folder", recent_targets.recorded_path(root))
     ]
     assert recent_targets.read(config).targets == recorded
-    # And it wrote nothing else there: no `config.yml`, and no temporary file left behind.
+    # And it wrote nothing else there: no `config.yml`, no lingering lock dir, and no temporary file.
     assert sorted(entry.name for entry in config.iterdir()) == [
-        recent_targets.LOCK_FILE,
         recent_targets.STORE_FILE,
     ]
 

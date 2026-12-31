@@ -43,6 +43,7 @@ from metabrowser.cache.locks import (
     application_cache_lock,
     require_same_cache_root,
 )
+from metabrowser.cache.mount_locality import require_sqlite_wal_safe
 from metabrowser.cache.paths import (
     CONFIG_MAX_BYTES,
     CONFIG_RECORD,
@@ -65,6 +66,7 @@ from metabrowser.cache.store_rename import (
     rename_legacy_names,
 )
 from metabrowser.config_file import CONFIG_FORMAT, CONFIG_METADATA, configuration_values
+from metabrowser.dir_lock import DirLock, DirLockTimeoutError
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
@@ -382,9 +384,12 @@ def serialize_config_setting(
 def ensure_configuration(*, version: str) -> ApplicationConfig:
     """Create missing configuration once, independently of the cache layout.
 
-    Atomic create-only publication preserves user edits and handles concurrent cache
-    initializations without a shared lock or rewriting an existing configuration.
+    Uses :class:`~metabrowser.dir_lock.DirLock` and lock-free atomic create-only
+    publication so ``~/.config/metabrowser/config.yml`` initializes cleanly with zero
+    ``flock`` system calls even when ``$HOME`` lives on NFS.
     """
+    from metabrowser.user_settings import CONFIG_LOCK_DIR
+
     directory = configuration_directory()
     config = read_config(directory)
     if config is not None:
@@ -394,18 +399,26 @@ def ensure_configuration(*, version: str) -> ApplicationConfig:
         ensure_storage_root(directory)
     except OSError as error:
         raise ConfigurationIOError(error, path, operation="create") from error
-    config = ApplicationConfig(format=CONFIG_FORMAT, written_by=version, upgrades=[])
-    payload = serialize_config(config)
     try:
-        write_private_file_atomic(directory, CONFIG_RECORD, payload, replace=False)
-    except FileExistsError as error:
-        existing = read_config(directory)
-        if existing is None:
-            raise LayoutError(
-                "configuration disappeared during initialization", directory / CONFIG_RECORD
-            ) from error
-        return existing
-    except OSError as error:
+        with DirLock(directory, CONFIG_LOCK_DIR):
+            existing = read_config(directory)
+            if existing is not None:
+                return existing
+            config = ApplicationConfig(format=CONFIG_FORMAT, written_by=version, upgrades=[])
+            payload = serialize_config(config)
+            try:
+                write_private_file_atomic(
+                    directory, CONFIG_RECORD, payload, replace=False, lock_temporaries=False
+                )
+            except FileExistsError as error:
+                existing = read_config(directory)
+                if existing is None:
+                    raise LayoutError(
+                        "configuration disappeared during initialization",
+                        directory / CONFIG_RECORD,
+                    ) from error
+                return existing
+    except (DirLockTimeoutError, OSError) as error:
         raise ConfigurationIOError(error, path, operation="create") from error
     return config
 
@@ -567,6 +580,7 @@ def open_cache(home: Path | None = None, *, version: str | None = None) -> Cache
 
     home = application_cache() if home is None else home
     layout = preflight_layout(home)
+    require_sqlite_wal_safe(home)
     _retain_for_open(home, layout)
     ensure_home(home)
     probe = probe_application_cache(home)
@@ -642,6 +656,7 @@ def open_plugin_cache(home: Path) -> None:
     """Make the plugin cache usable without a Git probe, startup sweep, or configuration."""
 
     validate_storage_separation(home)
+    require_sqlite_wal_safe(home)
     layout = read_layout(home, shared="keep")
     retained = retain_cache_for_read(home, layout=layout)
     # A plugin can work with released cache layouts while a later repository open

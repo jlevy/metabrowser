@@ -27,6 +27,9 @@ patterns:
   INSTALL_LOCATION: '(?:from the source checkout|in the Python environment) [^\s"]+'
   SANDBOX: '[^\s"]+/tryscript-[A-Za-z0-9]+'
   FREE: '(?:[0-9]+\.[0-9] GB|[0-9]+ MB|under 1 MB)'
+  TMP_DIR: '(?:/private)?/tmp'
+  MOUNT_POINT: '/[^\n"]*'
+  FS_TYPE: '(?:apfs|hfs|ufs|ext[234]|xfs|btrfs|zfs|tmpfs|f2fs|bcachefs|overlay|devfs)'
   FORMAT: 'github-c[0-9]+-[0-9a-f]{12}'
 before: >-
   mkdir -m 700 config cache badconfig &&
@@ -114,6 +117,11 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
+cache_filesystem: ok: local filesystem supports SQLite WAL
+  directory: [SANDBOX]/cache
+  mount point: [MOUNT_POINT]
+  filesystem: [FS_TYPE]
+  sqlite wal: safe (local_sqlite_safe)
 fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fontsets locally
   directory: [SANDBOX]/cache/fonts
   kpress: not cached
@@ -349,6 +357,31 @@ $ metab doctor --json
         {
           "name": "free space",
           "value": "[FREE]"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "Cache filesystem",
+      "state": "ok",
+      "summary": "local filesystem supports SQLite WAL",
+      "details": [
+        {
+          "name": "directory",
+          "value": "[TMP_DIR]/metabrowser-doctor-golden-never-created/cache"
+        },
+        {
+          "name": "mount point",
+          "value": "[MOUNT_POINT]"
+        },
+        {
+          "name": "filesystem",
+          "value": "[FS_TYPE]"
+        },
+        {
+          "name": "sqlite wal",
+          "value": "safe (local_sqlite_safe)"
         }
       ],
       "remedy": null
@@ -806,6 +839,14 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
         "command": null,
         "url": null
       }
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "Cache filesystem",
+      "state": "warning",
+      "summary": "the cache directory does not resolve: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components.",
+      "details": [],
+      "remedy": null
     },
     {
       "id": "fonts",
