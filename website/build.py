@@ -176,7 +176,7 @@ def _render_home_sections(
         '<h2 id="examples-heading">Try Metabrowser on a large public repository</h2>'
         '<p class="mb-editorial-note">'
         "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
-        "(requires Git on macOS or Linux). First run mirrors the repo locally; subsequent opens are instant."
+        "(requires Git). First run mirrors the repo locally; subsequent opens are instant."
         "</p>"
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
@@ -214,6 +214,28 @@ def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool)
         "</div>"
         f"{reading_font}"
         "</div>"
+    )
+
+
+def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
+    """Mount the homepage outside .kpress-prose with the exact same top-bar shell as /docs/."""
+    body_tag = '<body class="kpress-frame" data-kpress-frame>'
+    main_tag = '<main class="kpress-page-main kpress-viewport" data-kpress-viewport>'
+    if body_tag not in html or main_tag not in html:
+        raise ValueError("Unexpected KPress standalone homepage structure")
+    html = html.replace(body_tag, '<body class="kpress-frame mb-home-body" data-kpress-frame>', 1)
+    html = html.replace(
+        main_tag,
+        f'{nav}\n  <main class="kpress-page-main kpress-viewport mb-home-pane" data-kpress-viewport>',
+        1,
+    )
+    article = re.search(r'<article class="kpress\b[^>]*>[\s\S]*?</article>', html)
+    if article is None:
+        raise ValueError("Unexpected KPress standalone homepage article")
+    return (
+        html[: article.start()]
+        + f'<div class="mb-home-page">{home_page_html}</div>'
+        + html[article.end() :]
     )
 
 
@@ -366,14 +388,18 @@ def render(output: Path, media: Path | None) -> None:
         if home:
             head += f'\n<meta property="og:image" content="https://metabrowser.dev/{posters["overview"]}">'
 
+        hero_html = ""
+
         def transform(tree: DocumentTree) -> DocumentTree:
+            nonlocal hero_html
             tree = rewrite(tree, source, save_image)
             if not home:
                 return tree
             slot = "<p>METABROWSER_GALLERY</p>"
             if tree.html.count(slot) != 1:
                 raise ValueError("Expected one <!-- demos --> slot")
-            return replace(tree, html=tree.html.replace(slot, gallery + "\n" + home_sections))
+            hero_html = tree.html.replace(slot, "").strip()
+            return replace(tree, html=hero_html)
 
         title = (
             markdown.splitlines()[0]
@@ -402,7 +428,7 @@ def render(output: Path, media: Path | None) -> None:
                 asset_mode="linked",
                 asset_url_prefix=f"{base}{directory}/",
                 head_extra_html=head,
-                header_html=nav if home else "",
+                header_html="",
                 transform_tree=transform,
                 footer_html=f'<a href="{start}">Overview</a>'
                 f'<a href="{base}docs/quick-start.html">Quick Start</a>'
@@ -417,11 +443,7 @@ def render(output: Path, media: Path | None) -> None:
         html = page.html
         menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
         if home:
-            html = html.replace(
-                '<body class="kpress-frame" data-kpress-frame>',
-                '<body class="kpress-frame mb-home-body" data-kpress-frame>',
-                1,
-            )
+            html = _wrap_home_shell(html, nav, f"{hero_html}\n{gallery}\n{home_sections}")
         else:
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)

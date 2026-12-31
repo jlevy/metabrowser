@@ -69,7 +69,7 @@ def icons(package: Path) -> dict[str, str]:
         "ICONS",
         ("copy", "gear", "sun", "moon", "monitor", "serif", "sans", "list"),
     )
-    result.update(_glyphs(sdk, "destinationGlyphs", ("github", "arrowRight")))
+    result.update(_glyphs(sdk, "destinationGlyphs", ("github",)))
     css = (package / "static/styles.css").read_text(encoding="utf-8")
     mask = _one(
         r'^\.mb-image-fallback::before\s*\{[^}]*?url\("data:image/svg\+xml,([^"]+)"\)',

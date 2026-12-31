@@ -142,6 +142,35 @@ async function inspect(theme, bars, fontChecks) {
   await send("Emulation.clearDeviceMetricsOverride");
 }
 
+async function assertLinkCardHoverNoUnderline(theme) {
+  const point = await evaluate(`(async () => {
+    const card = document.querySelector(".mb-link-card");
+    if (!card) throw new Error("Missing .mb-link-card");
+    card.scrollIntoView({block: "center", behavior: "instant"});
+    await new Promise(requestAnimationFrame);
+    const r = card.getBoundingClientRect();
+    return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await waitFor('document.querySelector(".mb-link-card").matches(":hover")', 2000);
+  const styles = await evaluate(`(() => {
+    const card = document.querySelector(".mb-link-card");
+    const title = card.querySelector(".mb-card-title");
+    const body = card.querySelector(".mb-card-body");
+    return {
+      card: getComputedStyle(card).textDecorationLine,
+      title: getComputedStyle(title).textDecorationLine,
+      body: getComputedStyle(body).textDecorationLine,
+    };
+  })()`);
+  assert.deepEqual(
+    styles,
+    { card: "none", title: "none", body: "none" },
+    `${theme} hovered .mb-link-card must never underline`,
+  );
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+}
+
 try {
   await send("DOM.enable");
   await send("CSS.enable");
@@ -155,14 +184,58 @@ try {
       theme,
       [main, ".tabs"],
       [
-        [".kpress-prose > h1", "Gelasio"],
+        [".mb-home-page > h1", "Gelasio"],
         [".mb-card-body", "Public Sans"],
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
     );
+    const homeMetrics = await evaluate(`(() => {
+      const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
+      const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
+      const foot = document.querySelector(".mb-showcase-foot").getBoundingClientRect();
+      const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
+      const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      return {
+        siteHeaders,
+        kpressSiteHeaders,
+        captionGap: foot.top - frame.bottom,
+        wordmarkX: wordmark.x,
+        navRight: nav.right,
+      };
+    })()`);
+    assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
+    assert.equal(
+      homeMetrics.kpressSiteHeaders,
+      0,
+      `${theme} homepage must not nest .kpress-site-header`,
+    );
+    assert.ok(
+      homeMetrics.captionGap >= 10,
+      `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+    );
+    await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);
     await waitFor(
       `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
+    );
+    const docsMetrics = await evaluate(`(() => {
+      const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
+      const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
+      const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      return { siteHeaders, kpressSiteHeaders, wordmarkX: wordmark.x, navRight: nav.right };
+    })()`);
+    assert.equal(docsMetrics.siteHeaders, 1, `${theme} docs must have one site header`);
+    assert.equal(
+      docsMetrics.kpressSiteHeaders,
+      0,
+      `${theme} docs must not nest .kpress-site-header`,
+    );
+    assert.ok(
+      Math.abs(docsMetrics.wordmarkX - homeMetrics.wordmarkX) < 0.5 &&
+        Math.abs(docsMetrics.navRight - homeMetrics.navRight) < 0.5,
+      `${theme} top nav shifted between home and docs: ${JSON.stringify({ homeMetrics, docsMetrics })}`,
     );
     await inspect(
       theme,

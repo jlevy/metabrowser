@@ -1,8 +1,8 @@
 <section class="mb-start" id="get-started" aria-label="Get started">
-  <div class="mb-start-grid">
-    <div class="mb-start-cell mb-start-mac">
+  <div class="mb-card-grid mb-start-grid">
+    <div class="mb-card mb-start-cell mb-start-mac">
       <div class="mb-start-head">
-        <h2 class="mb-start-title">Native macOS app</h2>
+        <h2 class="mb-start-title">macOS native</h2>
         <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
       </div>
       <div class="mb-start-mac-row">
@@ -18,17 +18,17 @@
         <a href="docs/macos.html#what-the-app-shows-without-a-usable-metab">ask your agent</a> to run them.
       </div>
     </div>
-    <div class="mb-start-cell mb-start-cli">
+    <div class="mb-card mb-start-cell mb-start-cli">
       <div class="mb-start-head">
-        <h2 class="mb-start-title">Browse your current folder</h2>
-        <a class="mb-start-link" href="docs/installation.html#install-uv">Install uv</a>
+        <h2 class="mb-start-title">macOS, Windows, Linux CLI + web</h2>
+        <span class="mb-start-meta">Requires <a href="docs/installation.html#install-uv">uv</a></span>
       </div>
       <div class="mb-command-bar command">
         <code>$command .</code>
         <button type="button" class="btn mb-copy-btn" data-copy-command hidden>$copy <span aria-live="polite">Copy</span></button>
       </div>
       <p class="mb-start-note">
-        Run in any terminal on macOS or Linux to open your folder in a browser, or
+        Browse your current folder in any web browser, or
         <a href="#examples">try a public repository</a>.
       </p>
     </div>
@@ -41,13 +41,13 @@
     <div class="screen" id="screen">
       <a id="still" href="$cover" target="_blank" rel="noopener"><img src="$cover" alt="$caption" fetchpriority="high"></a>
     </div>
-    <div class="mb-showcase-foot">
-      <div class="caption" aria-live="polite">$caption</div>
-      <div class="actions">
-        <button type="button" id="play" class="btn" hidden></button>
-        <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
-        <a id="tour" href="$tour">$tour_title $arrowRight</a>
-      </div>
+  </div>
+  <div class="mb-showcase-foot">
+    <div class="caption" aria-live="polite">$caption</div>
+    <div class="actions">
+      <button type="button" id="play" class="btn" hidden></button>
+      <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
+      <a id="tour" href="$tour">$tour_title</a>
     </div>
   </div>
   <dialog aria-label="Full walkthrough">

@@ -7180,14 +7180,16 @@ a.tab-btn {
   gap: 6px;
   min-width: 0;
 }
-.mb-link-card {
+.mb-link-card,
+:is(.kpress .kpress-prose, :root) a.mb-link-card {
   text-decoration: none;
   color: inherit;
   transition:
     border-color var(--transition-fast),
     background var(--transition-fast);
 }
-.mb-link-card:hover {
+.mb-link-card:hover,
+:is(.kpress .kpress-prose, :root) a.mb-link-card:hover {
   border-color: var(--viz-border-strong);
   background: var(--sidebar-bg);
   text-decoration: none;
@@ -7940,6 +7942,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
    tooltips keep <pre> blocks at --chrome-code-block-scale (0.86x of 15px =
    12.90), matching 12px Diff/Source blocks (0.92x of 14px = 12.88) within
    0.02px on commit pages (Chrome 159, 2026-12-28). */
+/* standalone:start */
 :root {
   --inline-code-scale: 0.95;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
@@ -7951,7 +7954,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* In font-size, ex reads the parent's x-height. The normalization ratio converts
    each optical target to a font size and adjusts the monospace face to the same
    ratio, so the ratio cancels out: used_ex = 1ex * scale. */
-/* standalone:start */
 @supports (font-size-adjust: 0.5) {
   :root {
     --inline-code-x-height-ratio: 0.5;

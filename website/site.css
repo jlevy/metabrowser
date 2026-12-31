@@ -5,6 +5,10 @@ body.kpress-frame {
   font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .mb-site-header {
@@ -13,21 +17,8 @@ body.kpress-frame {
   border-bottom: 1px solid var(--border);
   font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
   color: var(--text);
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 20;
-}
-
-.kpress-page-main .kpress-site-header,
-.kpress-page-main:has(.kpress-toc) .kpress-site-header {
-  margin: 0;
-  padding: 0;
-  max-width: none;
-  border: 0;
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: var(--bg);
 }
 
 .mb-site-bar {
@@ -116,14 +107,15 @@ body.kpress-frame {
   display: none;
 }
 
-/* Upright h2s whenever the docs reading font is Sans (matching design-system.md). */
-html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
-  font-style: normal;
-}
-
 /* ── Shared page main & footer ──────────────────────────────── */
 .kpress-page-main {
   --kpress-measure: var(--doc-measure);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  overflow-y: auto;
+  position: relative;
   background: var(--bg);
   color: var(--text);
   padding: 0;
@@ -158,19 +150,6 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
 }
 
 /* ── Two-pane /docs/ document browser ───────────────────────── */
-body.mb-docs-body {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
-}
-
-body.mb-docs-body .mb-doc-pane {
-  height: auto;
-  overflow-y: auto;
-  position: relative;
-}
-
 body.mb-docs-body .mb-doc-pane > .kpress-doc {
   padding-inline: 28px;
   padding-top: 24px;
@@ -210,31 +189,15 @@ body.mb-docs-body .kpress-site-footer {
   }
 }
 
-/* ── Homepage (Public Sans dominant, Gelasio italic highlights) ─ */
-body.mb-home-body .kpress-page-main,
-body.mb-home-body .kpress-page-main .kpress {
-  --kpress-measure: 1040px;
-}
-
-body.mb-home-body .kpress-page-main > .kpress-doc {
+/* ── Homepage (outside .kpress-prose; Public Sans + Gelasio display headings) ─ */
+.mb-home-page {
   max-width: 1088px;
   margin: 0 auto;
   padding: 28px 24px 0;
-}
-
-body.mb-home-body .kpress-doc-layout,
-body.mb-home-body .kpress-long-text {
-  max-width: none;
-  width: 100%;
-}
-
-body.mb-home-body .kpress-prose {
   font-family: var(--font-sans);
-  --kpress-host-font-prose: var(--font-sans);
-  max-width: none;
 }
 
-body.mb-home-body .kpress-prose > h1:first-child {
+.mb-home-page > h1 {
   font-family: var(--kpress-host-font-serif);
   font-size: clamp(2.1rem, 3.5vw, 2.9rem);
   font-weight: var(--mb-prose-body-weight, 400);
@@ -246,6 +209,14 @@ body.mb-home-body .kpress-prose > h1:first-child {
   margin: 0 0 12px;
 }
 
+.mb-home-page > h1 + p {
+  font-size: var(--document-body-font-size);
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 66ch;
+  margin: 0 0 22px;
+}
+
 /* Subtle Gelasio italic editorial accent for callout notes. */
 .mb-serif-accent {
   font-family: var(--kpress-host-font-serif);
@@ -254,42 +225,20 @@ body.mb-home-body .kpress-prose > h1:first-child {
   letter-spacing: -0.01em;
 }
 
-body.mb-home-body .kpress-prose > h1:first-child + p {
-  font-family: var(--font-sans);
-  font-size: 1rem;
-  line-height: 1.55;
-  color: var(--muted);
-  max-width: 66ch;
-  margin: 0 0 22px;
-}
-
 body.mb-home-body .kpress-site-footer {
-  max-width: 1072px;
+  max-width: 1040px;
   width: calc(100% - 48px);
 }
 
 /* ── Compact unified Get Started strip ──────────────────────── */
 .mb-start {
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
 }
 
-.mb-start-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: 16px;
-}
-
 .mb-start-cell {
-  background: var(--bg);
-  border: var(--kpress-card-border, var(--panel-border));
-  border-radius: var(--radius-document);
-  box-shadow: var(--kpress-card-shadow, var(--shadow-sm));
   padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
   gap: 10px;
-  min-width: 0;
 }
 
 .mb-start-head {
@@ -300,10 +249,8 @@ body.mb-home-body .kpress-site-footer {
   gap: 6px 12px;
 }
 
-body.mb-home-body .kpress-prose h2.mb-start-title {
+.mb-start-title {
   margin: 0;
-  font-family: var(--font-sans);
-  font-style: normal;
   font-size: var(--body-font-size);
   font-weight: var(--weight-bold);
   line-height: 1.35;
@@ -347,26 +294,25 @@ body.mb-home-body .kpress-prose h2.mb-start-title {
   line-height: 1.45;
 }
 
+.mb-start-meta a,
+.mb-start-note a,
+.mac-guide a {
+  text-decoration: none;
+}
+
+.mb-start-meta a:hover,
+.mb-start-note a:hover,
+.mac-guide a:hover {
+  text-decoration: underline;
+}
+
 .mac-guide {
   padding-top: 6px;
   border-top: 1px solid var(--border);
   color: var(--text);
 }
 
-.mb-start-link {
-  font-size: var(--nav-font-size);
-  white-space: nowrap;
-  text-decoration: none;
-}
-
-.mb-start-link:hover {
-  text-decoration: underline;
-}
-
 :root .mb-command-bar code {
-  border: 0;
-  background: transparent;
-  padding: 0;
   white-space: nowrap;
   overflow-x: auto;
 }
@@ -386,15 +332,6 @@ body.mb-home-body .kpress-prose h2.mb-start-title {
 .mb-example-card {
   justify-content: space-between;
   gap: 10px;
-}
-
-body.mb-home-body .kpress-prose h3.mb-card-title {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--body-font-size);
-  font-weight: var(--weight-bold);
-  line-height: 1.35;
-  color: var(--text);
 }
 
 .mb-example-card .mb-command-bar {
@@ -462,19 +399,20 @@ body.mb-home-body .kpress-prose h3.mb-card-title {
   margin: 0;
 }
 
+/* Caption and actions sit cleanly below the framed screenshot on --bg with a gap. */
 .mb-showcase-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 10px 16px;
-  background: var(--sidebar-bg);
-  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding: 0 2px;
 }
 
 .mb-showcase-foot .caption {
-  color: var(--text);
+  color: var(--muted);
+  font-size: var(--body-font-size);
   margin: 0;
 }
 
@@ -521,10 +459,9 @@ body.mb-home-body .kpress-prose h3.mb-card-title {
 .mb-section {
   margin: 0 0 40px;
   scroll-margin-top: 60px;
-  font-family: var(--font-sans);
 }
 
-body.mb-home-body .kpress-prose .mb-section h2 {
+.mb-section h2 {
   font-family: var(--kpress-host-font-serif);
   font-style: normal;
   font-size: 1.55rem;
@@ -533,6 +470,11 @@ body.mb-home-body .kpress-prose .mb-section h2 {
   line-height: 1.25;
   margin: 0 0 14px;
   color: var(--text);
+}
+
+/* Upright h2s whenever the docs reading font is Sans (matching design-system.md). */
+html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
+  font-style: normal;
 }
 
 .mb-manual-grid {
@@ -552,7 +494,6 @@ body.mb-home-body .kpress-prose .mb-section h2 {
 
 /* ── Responsive breakpoints ─────────────────────────────────── */
 @media (width < 840px) {
-  .mb-start-grid,
   .mb-card-grid,
   .mb-manual-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -574,7 +515,7 @@ body.mb-home-body .kpress-prose .mb-section h2 {
   :root .mb-site-header .settings-toggle {
     padding-left: 4px;
   }
-  body.mb-home-body .kpress-page-main > .kpress-doc {
+  .mb-home-page {
     padding: 20px 14px 0;
   }
   :root .mb-site-header .tab-bar {
