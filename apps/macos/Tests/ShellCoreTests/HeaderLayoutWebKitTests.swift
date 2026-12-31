@@ -391,8 +391,8 @@ import WebKit
     /// In WebKit, `overflow-y: auto; scrollbar-gutter: stable;` falls back to macOS OS scroller
     /// metrics (17 px classic / 0 px overlay) whenever a scroller does not overflow, ignoring
     /// `*::-webkit-scrollbar` until overflow starts. Verifies that `.tree-content`, `.preview-pane`,
-    /// and `.network-status-body` hold their exact custom scrollbar gutter (`--scrollbar-width` /
-    /// `--scrollbar-width-main`) across non-overflowing -> overflowing -> non-overflowing
+    /// and `.network-status-body` hold their exact unified custom scrollbar gutter
+    /// (`--scrollbar-width`) across non-overflowing -> overflowing -> non-overflowing
     /// transitions, and that Files nav tracked/ignored byte totals align flush with folder and file
     /// row sizes below at narrow, default, and wide widths in flat and grouped layouts (mb-o81f).
     @Test func filesNavTotalsAlignWithTreeRowsAcrossOverflowAndPrimaryPanesKeepStableGutterInWebKit()
@@ -429,8 +429,7 @@ import WebKit
         let raw = try await webView.evaluateJavaScript("""
         (() => {
           const rootStyle = getComputedStyle(document.documentElement);
-          const expectedSlim = parseFloat(rootStyle.getPropertyValue('--scrollbar-width'));
-          const expectedMain = parseFloat(rootStyle.getPropertyValue('--scrollbar-width-main'));
+          const expectedWidth = parseFloat(rootStyle.getPropertyValue('--scrollbar-width'));
           const gutterOf = (el) => {
             const cs = getComputedStyle(el);
             return Math.round(
@@ -484,8 +483,8 @@ import WebKit
 
           const paneChecks = [];
           for (const [name, el, inner, expected] of [
-            ['preview', preview, previewInner, expectedMain],
-            ['network-status', net, netInner, expectedSlim],
+            ['preview', preview, previewInner, expectedWidth],
+            ['network-status', net, netInner, expectedWidth],
           ]) {
             for (const [state, height, expectOverflow] of [
               ['idle', 40, false],
@@ -504,7 +503,7 @@ import WebKit
             }
           }
 
-          return JSON.stringify({ expectedSlim, expectedMain, treeChecks, paneChecks });
+          return JSON.stringify({ expectedWidth, treeChecks, paneChecks });
         })()
         """) as? String
         struct Report: Decodable {
@@ -524,17 +523,15 @@ import WebKit
                 let gutter: Double
                 let expected: Double
             }
-            let expectedSlim: Double
-            let expectedMain: Double
+            let expectedWidth: Double
             let treeChecks: [TreeCheck]
             let paneChecks: [PaneCheck]
         }
         let report = try JSONDecoder().decode(Report.self, from: #require(raw?.data(using: .utf8)))
-        #expect(report.expectedSlim > 0 && report.expectedSlim <= 8.0)
-        #expect(report.expectedMain > report.expectedSlim && report.expectedMain <= 11.0)
+        #expect(report.expectedWidth > 0 && report.expectedWidth <= 11.0)
         for check in report.treeChecks {
             #expect(check.overflows == check.expectOverflow, "\(check.label)")
-            #expect(abs(check.gutter - report.expectedSlim) <= 0.5, "\(check.label) gutter=\(check.gutter)")
+            #expect(abs(check.gutter - report.expectedWidth) <= 0.5, "\(check.label) gutter=\(check.gutter)")
             #expect(check.trackedVsFolder <= 0.5, "\(check.label) trackedVsFolder=\(check.trackedVsFolder)")
             #expect(check.trackedVsFile <= 0.5, "\(check.label) trackedVsFile=\(check.trackedVsFile)")
             #expect(check.ignoredVsFile <= 0.5, "\(check.label) ignoredVsFile=\(check.ignoredVsFile)")

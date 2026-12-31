@@ -1034,19 +1034,20 @@
   --filter-active-border: oklch(73.7% 0.1 154.1);
 
   /* Scrollbar — shared geometry consumed by every scroll container in the
-     app via the global rules below. The transparent border with
-     `background-clip: content-box` creates visual inset inside the track so
-     the visible pill thumb reads narrower than the clickable track footprint
-     (7 px track − 2 × 2 px border = 3 px pill thumb by default; 10 px track
-     − 2 × 2 px border = 6 px pill thumb on the main `.preview-pane` scroller
-     via `--scrollbar-width-main`, `mb-dcbb`) and blends into any surface
-     without per-container background overrides. */
+     app via the global rules below. Every scrollable surface reserves one
+     10 px transparent native track (--scrollbar-width) whose resting pill
+     thumb (--scrollbar-thumb-rest-width, 3 px) hugs the outer edge with a
+     2 px outer border and 5 px transparent inner border. Hovering anywhere
+     within the 10 px track smoothly animates --sb-v-open / --sb-h-open from
+     0 to 1 (via static/scrollbar-hover.js), expanding the pill inward to
+     6 px (2 px borders all around) and collapsing smoothly back to 3 px on
+     mouse-away with zero layout shift (ΔclientWidth = 0). */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
-  --scrollbar-width: 7px;
-  --scrollbar-width-main: 10px;
+  --scrollbar-width: 10px;
   --scrollbar-thumb-border-width: 2px;
+  --scrollbar-thumb-rest-width: 3px;
   --scrollbar-thumb-radius: var(--radius-pill);
 
   /* Skeleton cells — rendered when the inventory provider
@@ -1975,13 +1976,29 @@ body.standalone-page {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Global scrollbars — every scroll container in the app inherits the same
-   slim geometry. Chromium 121+ (Blink) and WebKit ignore `::-webkit-scrollbar`
-   whenever `scrollbar-width` is non-`auto` (reverting to an 11 px bar in
-   Chrome and 13 px in macOS WKWebView), so the standard properties are gated
-   to engines without `::-webkit-scrollbar` (Firefox). Transparent tracks and
-   a `content-box`-clipped transparent border let every scroll surface blend
-   into its own background by construction. */
+/* Global scrollbars — every scroll container in the app inherits one unified
+   10 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
+   and WebKit ignore `::-webkit-scrollbar` whenever `scrollbar-width` is
+   non-`auto` (reverting to an 11 px bar in Chrome and 13 px in macOS
+   WKWebView), so the standard properties are gated to engines without
+   `::-webkit-scrollbar` (Firefox).
+   At rest the visible pill reads as a very narrow 3 px strip hugging the
+   outer edge; hovering anywhere in the 10 px track animates the registered
+   @property --sb-v-open / --sb-h-open (0 -> 1) on the scroll container via
+   WAAPI (static/scrollbar-hover.js), smoothly expanding the pill inward to
+   6 px without changing scrollbar track width or triggering layout. The
+   direct-child firewall stops inheritance at depth 1 so nested scrollers stay
+   isolated and style recalc stays sub-millisecond on large Diff DOMs. */
+@property --sb-v-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --sb-h-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
@@ -1993,12 +2010,11 @@ body.standalone-page {
   height: var(--scrollbar-width);
   background: transparent;
 }
-/* Main content pane keeps the previous comfortable narrow scrollbar (`--scrollbar-width-main`)
-   without overriding `--scrollbar-width`, so nested inserts inside `.preview-pane` inherit
-   the slim default (`mb-dcbb`). */
-.preview-pane::-webkit-scrollbar {
-  width: var(--scrollbar-width-main);
-  height: var(--scrollbar-width-main);
+[data-sb-v] > * {
+  --sb-v-open: 0;
+}
+[data-sb-h] > * {
+  --sb-h-open: 0;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -2006,13 +2022,42 @@ body.standalone-page {
   box-shadow: none;
 }
 *::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
+  --sb-t: 0;
+  --sb-w-max: max(1px, calc(var(--scrollbar-width) - 2 * var(--scrollbar-thumb-border-width)));
+  --sb-w-rest: min(var(--scrollbar-thumb-rest-width), var(--sb-w-max));
+  --sb-w: calc(var(--sb-w-rest) + (var(--sb-w-max) - var(--sb-w-rest)) * var(--sb-t));
+  --sb-r: calc(var(--sb-w) / 2);
+  --sb-inset: calc(var(--scrollbar-width) - var(--scrollbar-thumb-border-width) - var(--sb-w));
+  --sb-radius-in: calc(var(--scrollbar-width) - var(--scrollbar-thumb-border-width) - var(--sb-r));
+  --sb-radius-out: calc(var(--scrollbar-thumb-border-width) + var(--sb-r));
+  background-color: color-mix(
+    in oklab,
+    var(--scrollbar-thumb),
+    var(--scrollbar-thumb-hover) calc(var(--sb-t) * 100%)
+  );
   background-clip: content-box;
-  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-thumb-border);
-  border-radius: var(--scrollbar-thumb-radius);
+  border-style: solid;
+  border-color: var(--scrollbar-thumb-border);
 }
-*::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
+*::-webkit-scrollbar-thumb:vertical {
+  --sb-t: var(--sb-v-open, 0);
+  border-width: var(--scrollbar-thumb-border-width) var(--scrollbar-thumb-border-width)
+    var(--scrollbar-thumb-border-width) var(--sb-inset);
+  border-radius:
+    var(--sb-radius-in) var(--sb-radius-out) var(--sb-radius-out) var(--sb-radius-in) /
+    var(--sb-radius-out);
+}
+*::-webkit-scrollbar-thumb:horizontal {
+  --sb-t: var(--sb-h-open, 0);
+  border-width: var(--sb-inset) var(--scrollbar-thumb-border-width)
+    var(--scrollbar-thumb-border-width) var(--scrollbar-thumb-border-width);
+  border-radius:
+    var(--sb-radius-out) / var(--sb-radius-in) var(--sb-radius-in) var(--sb-radius-out)
+    var(--sb-radius-out);
+}
+/* Pre-load fallback before deferred static/scrollbar-hover.js attaches. */
+:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover {
+  --sb-t: 1;
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
@@ -2022,6 +2067,16 @@ body.standalone-page {
     --scrollbar-thumb: ButtonText;
     --scrollbar-thumb-hover: Highlight;
     --scrollbar-thumb-border: Canvas;
+  }
+  /* Explicit background-color override: Chromium rejects color-mix() over
+     system color keywords (ButtonText / Highlight) and paints 0 pixels. */
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+  }
+  *::-webkit-scrollbar-thumb:hover,
+  [data-sb-v="open"]::-webkit-scrollbar-thumb:vertical,
+  [data-sb-h="open"]::-webkit-scrollbar-thumb:horizontal {
+    background-color: var(--scrollbar-thumb-hover);
   }
 }
 
@@ -4290,7 +4345,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar: a file that overflows would otherwise be narrowed by
-     --scrollbar-width-main compared with one that does not, and every line would
+     --scrollbar-width compared with one that does not, and every line would
      rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;

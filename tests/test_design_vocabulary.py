@@ -5528,7 +5528,16 @@ def test_the_diff_row_tints_are_shell_tokens() -> None:
 _RADIUS_VALUE = r"(?:var\(--[\w-]*radius[\w-]*\)|0|inherit)"
 _BORDER_RADIUS = re.compile(rf"{_RADIUS_VALUE}(?:\s+{_RADIUS_VALUE})*")
 # A radius that is not a token, and why: a shape the token set cannot say.
-_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {}
+_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:vertical",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:horizontal",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+}
 
 
 def test_every_border_radius_is_a_radius_token() -> None:

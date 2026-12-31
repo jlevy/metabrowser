@@ -33,6 +33,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/src/metabrowser/builtin_plugins/event_log/styles.css">
   <link rel="stylesheet" href="/src/metabrowser/builtin_plugins/github/styles.css">
   <link rel="stylesheet" href="/src/metabrowser/builtin_plugins/markdown/markdown.css">
+  <script src="/src/metabrowser/static/scrollbar-hover.js" defer></script>
   <style>
     body { display: block; overflow: auto; padding: 16px; }
     .fixture-box { margin-bottom: 12px; }
@@ -161,7 +162,14 @@ const server = http.createServer((req, res) => {
     return;
   }
   try {
-    res.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/plain");
+    res.setHeader(
+      "Content-Type",
+      file.endsWith(".css")
+        ? "text/css; charset=utf-8"
+        : file.endsWith(".js")
+          ? "application/javascript; charset=utf-8"
+          : "text/plain",
+    );
     res.end(fs.readFileSync(file));
   } catch {
     missingAssets.push(`404 ${urlPath}`);
@@ -249,8 +257,8 @@ try {
         forcedColors: matchMedia("(forced-colors: active)").matches,
         tokens: {
           width: token("--scrollbar-width"),
-          mainWidth: token("--scrollbar-width-main"),
           borderWidth: token("--scrollbar-thumb-border-width"),
+          restWidth: token("--scrollbar-thumb-rest-width"),
           thumb: token("--scrollbar-thumb"),
           thumbHover: token("--scrollbar-thumb-hover"),
           thumbBorder: token("--scrollbar-thumb-border"),
@@ -305,33 +313,28 @@ try {
       `${label}Chrome supports ::-webkit-scrollbar selector`,
     );
     const expectedWidth = parseFloat(res.tokens.width);
-    const expectedMainWidth = parseFloat(res.tokens.mainWidth);
     const borderWidth = parseFloat(res.tokens.borderWidth);
-    const visibleThumb = expectedWidth - 2 * borderWidth;
-    const visibleMainThumb = expectedMainWidth - 2 * borderWidth;
+    const restWidth = parseFloat(res.tokens.restWidth);
+    const expandedThumb = expectedWidth - 2 * borderWidth;
     assert(
-      expectedWidth > 0 && expectedWidth <= 8,
-      `${label}--scrollbar-width must be slim (<= 8px), got ${res.tokens.width}`,
+      expectedWidth > 0 && expectedWidth <= 11,
+      `${label}--scrollbar-width must stay narrower than classic OS bars (<= 11px), got ${res.tokens.width}`,
     );
     assert(
-      expectedMainWidth > expectedWidth && expectedMainWidth <= 11,
-      `${label}--scrollbar-width-main must be narrower than classic OS bars yet wider than --scrollbar-width, got ${res.tokens.mainWidth}`,
+      restWidth >= 2 && restWidth <= 4,
+      `${label}--scrollbar-thumb-rest-width must be very narrow (2..4px), got ${res.tokens.restWidth}`,
     );
     assert(
-      visibleThumb >= 3 && visibleThumb <= 4,
-      `${label}visible pill thumb (width - 2*border) must be 3..4px, got ${visibleThumb}px`,
-    );
-    assert(
-      visibleMainThumb >= 5 && visibleMainThumb <= 7,
-      `${label}visible main pill thumb (mainWidth - 2*border) must be 5..7px, got ${visibleMainThumb}px`,
+      expandedThumb > restWidth && expandedThumb <= 7,
+      `${label}expanded pill thumb (width - 2*border) must grow above rest (${restWidth}px) to 5..7px, got ${expandedThumb}px`,
     );
 
-    // Primary panes & nav column (main pane uses --scrollbar-width-main; nested inserts stay slim;
-    // idle non-overflowing panes keep the exact same gutter via overflow-y: scroll, mb-o81f).
+    // Primary panes & nav column share one unified --scrollbar-width track; idle
+    // non-overflowing panes keep the exact same gutter via overflow-y: scroll (mb-o81f).
     expectAxis(res.surfaces, "tree-content", "x", expectedWidth, "auto", label);
     expectIdleVertical(res.surfaces, "tree-content-idle", expectedWidth, label);
-    expectAxis(res.surfaces, "preview-pane", "x", expectedMainWidth, "auto", label);
-    expectIdleVertical(res.surfaces, "preview-pane-idle", expectedMainWidth, label);
+    expectAxis(res.surfaces, "preview-pane", "x", expectedWidth, "auto", label);
+    expectIdleVertical(res.surfaces, "preview-pane-idle", expectedWidth, label);
     expectAxis(res.surfaces, "network-status-body", "x", expectedWidth, "auto", label);
     expectIdleVertical(res.surfaces, "network-status-body-idle", expectedWidth, label);
 
@@ -377,6 +380,94 @@ try {
     expectAxis(res.surfaces, "network-tab-bar", "y", 0, "none", label);
   }
 
+  // Verify hover-expansion & collapse animation with zero layout shift and nested isolation.
+  const hoverBox = await chrome.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    pane.scrollIntoView({ block: "center" });
+    const r = pane.getBoundingClientRect();
+    const cs = getComputedStyle(pane);
+    const gutter = pane.offsetWidth - pane.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    return {
+      x: r.right - parseFloat(cs.borderRightWidth) - gutter / 2,
+      y: r.top + r.height / 2,
+      clientWidth: pane.clientWidth,
+      jsMounted: document.documentElement.hasAttribute("data-sb-js"),
+    };
+  })()`);
+  assert.equal(hoverBox.jsMounted, true, "scrollbar-hover.js marks root with data-sb-js");
+  await chrome.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: hoverBox.x,
+    y: hoverBox.y,
+  });
+  await new Promise((r) => setTimeout(r, 260));
+  const hoveredState = await chrome.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    const nested = document.getElementById("kpress-code");
+    return {
+      paneAttr: pane.getAttribute("data-sb-v"),
+      paneOpen: parseFloat(getComputedStyle(pane).getPropertyValue("--sb-v-open")),
+      paneClientWidth: pane.clientWidth,
+      nestedOpen: parseFloat(getComputedStyle(nested).getPropertyValue("--sb-v-open")),
+    };
+  })()`);
+  assert.equal(
+    hoveredState.paneAttr,
+    "open",
+    "hovering preview-pane track opens vertical scrollbar",
+  );
+  assert.equal(hoveredState.paneOpen, 1, "hovering track animates --sb-v-open to 1");
+  assert.equal(
+    hoveredState.paneClientWidth,
+    hoverBox.clientWidth,
+    "hover expansion keeps zero layout shift (Delta clientWidth === 0)",
+  );
+  assert.equal(
+    hoveredState.nestedOpen,
+    0,
+    "direct-child firewall isolates nested scrollers from outer --sb-v-open",
+  );
+  await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
+  await new Promise((r) => setTimeout(r, 260));
+  const closedState = await chrome.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    return {
+      paneAttr: pane.getAttribute("data-sb-v"),
+      paneOpen: parseFloat(getComputedStyle(pane).getPropertyValue("--sb-v-open")),
+      paneClientWidth: pane.clientWidth,
+    };
+  })()`);
+  assert.equal(closedState.paneAttr, null, "mouse-away clears data-sb-v after closing animation");
+  assert.equal(closedState.paneOpen, 0, "mouse-away animates --sb-v-open back to 0");
+  assert.equal(
+    closedState.paneClientWidth,
+    hoverBox.clientWidth,
+    "collapse keeps zero layout shift",
+  );
+
+  // Reduced-motion mode snaps immediately without waiting for animation duration.
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  try {
+    await chrome.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: hoverBox.x,
+      y: hoverBox.y,
+    });
+    const reducedOpen = await chrome.evaluate(
+      `parseFloat(getComputedStyle(document.getElementById("preview-pane")).getPropertyValue("--sb-v-open"))`,
+    );
+    assert.equal(reducedOpen, 1, "prefers-reduced-motion snaps open immediately");
+    await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
+    const reducedClosed = await chrome.evaluate(
+      `parseFloat(getComputedStyle(document.getElementById("preview-pane")).getPropertyValue("--sb-v-open"))`,
+    );
+    assert.equal(reducedClosed, 0, "prefers-reduced-motion snaps closed immediately");
+  } finally {
+    await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  }
+
   // Forced-colors mode maps thumb and border tokens to system colors while preserving slim gutters.
   let forced;
   await chrome.send("Emulation.setEmulatedMedia", {
@@ -392,18 +483,17 @@ try {
   assert.equal(forced.tokens.thumbHover.toLowerCase(), "highlight");
   assert.equal(forced.tokens.thumbBorder.toLowerCase(), "canvas");
   const expectedForcedWidth = parseFloat(forced.tokens.width);
-  const expectedForcedMainWidth = parseFloat(forced.tokens.mainWidth);
   expectAxis(forced.surfaces, "tree-content", "x", expectedForcedWidth, "auto", "[forced] ");
   expectIdleVertical(forced.surfaces, "tree-content-idle", expectedForcedWidth, "[forced] ");
-  expectAxis(forced.surfaces, "preview-pane", "x", expectedForcedMainWidth, "auto", "[forced] ");
-  expectIdleVertical(forced.surfaces, "preview-pane-idle", expectedForcedMainWidth, "[forced] ");
+  expectAxis(forced.surfaces, "preview-pane", "x", expectedForcedWidth, "auto", "[forced] ");
+  expectIdleVertical(forced.surfaces, "preview-pane-idle", expectedForcedWidth, "[forced] ");
   expectAxis(forced.surfaces, "network-status-body", "x", expectedForcedWidth, "auto", "[forced] ");
   expectIdleVertical(forced.surfaces, "network-status-body-idle", expectedForcedWidth, "[forced] ");
   expectAxis(forced.surfaces, "kpress-code", "y", expectedForcedWidth, "auto", "[forced] ");
   expectAxis(forced.surfaces, "kpress-toc-docked", "x", 0, "none", "[forced] ");
 
   process.stdout.write(
-    `scrollbars in Chrome: ok (width=${forced.tokens.width}, mainWidth=${forced.tokens.mainWidth}, border=${forced.tokens.borderWidth}, surfaces=${Object.keys(forced.surfaces).length})\n`,
+    `scrollbars in Chrome: ok (width=${forced.tokens.width}, rest=${forced.tokens.restWidth}, border=${forced.tokens.borderWidth}, surfaces=${Object.keys(forced.surfaces).length})\n`,
   );
 } finally {
   if (chrome) {

@@ -2602,6 +2602,7 @@ async def index(
             # Hiding the navigation pane: app.js draws its chevron at first paint, and a
             # click before this bundle arrives loads it and then hides the pane.
             {"src": nav_collapse_url},
+            {"src": _static_asset_url("scrollbar-hover.js")},
             {"src": fontset_switch_url},
             {"src": shell_keymap_url},
             {"src": plugin_shortcuts_url},
