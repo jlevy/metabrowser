@@ -5,6 +5,12 @@ name: macOS app
 # here signs with a Developer ID, notarizes, or publishes, so it uses no secrets.
 
 on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full preparation commit SHA on main, including pushes skipped by path filters.
+        required: true
+        type: string
   # As in ci.yml: pushes to main, and every pull request whatever its base, so a stacked
   # pull request is built too. A path filter names whole files, so any change to the root
   # Makefile runs this, for the macos-* targets there.
@@ -111,6 +117,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Validate the requested commit before executing any candidate code
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$CANDIDATE_SHA" origin/main
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
       - name: Select Xcode
         env:
           XCODE: ${{ matrix.xcode }}
@@ -210,6 +226,22 @@ jobs:
           ditto -c -k --keepParent "$app" "$zip"
           echo "app=apps/macos/$zip" >>"$GITHUB_OUTPUT"
           echo "dmg=apps/macos/$dmg" >>"$GITHUB_OUTPUT"
+
+      - name: Record the native CI checkout after both image checks
+        if: github.event_name == 'workflow_dispatch' && matrix.package
+        env:
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: uv --config-file uv.toml run --frozen python -m devtools.rehearsal --mode native-ci --commit-sha "$CANDIDATE_SHA"
+
+      - name: Upload native CI evidence
+        if: github.event_name == 'workflow_dispatch' && matrix.package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-ci-macos-${{ inputs.commit_sha }}
+          path: release-evidence.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
       # Short-lived: long enough to try a pull request's build during its review. Each
       # file is uploaded as itself, so the download is the zip or the image.

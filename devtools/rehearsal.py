@@ -24,6 +24,7 @@ from devtools.release_plan import (
 )
 
 Product = Literal["python", "macos"]
+Mode = Literal["rehearsal", "native-ci"]
 EVIDENCE_FILE: Final = "release-evidence.json"
 SHA256: Final = re.compile("[0-9a-f]{64}")
 REPOSITORY: Final = "repos/{owner}/{repo}/actions"
@@ -43,7 +44,9 @@ def _filenames(product: Product, version: str) -> dict[str, str]:
     }
 
 
-def macos_evidence(root: Path, commit_sha: str, run_id: int, attempt: int) -> Json:
+def macos_evidence(
+    root: Path, commit_sha: str, run_id: int, attempt: int, *, mode: Mode = "rehearsal"
+) -> Json:
     checkout = check_checkout(root, commit_sha)
     app = root / "apps/macos"
     version = (app / "VERSION").read_text().strip()
@@ -59,7 +62,7 @@ def macos_evidence(root: Path, commit_sha: str, run_id: int, attempt: int) -> Js
     return {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "product": "macos",
-        "mode": "rehearsal",
+        "mode": mode,
         "signing_mode": "ad-hoc",
         "tag": "",
         "version": version,
@@ -111,10 +114,12 @@ def _read_archive(info: Json, download: Callable[[int], bytes]) -> Json:
     return cast("Json", raw)
 
 
-def _verify_record(record: Json, product: Product, sha: str, run_id: int, attempt: int) -> None:
+def _verify_record(
+    record: Json, product: Product, sha: str, run_id: int, attempt: int, mode: Mode
+) -> None:
     expected: Json = {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
-        "mode": "rehearsal",
+        "mode": mode,
         "product": product,
         "tag": "",
         "commit_sha": sha,
@@ -155,16 +160,19 @@ def _verify_record(record: Json, product: Product, sha: str, run_id: int, attemp
         raise ReleaseError(f"missing artifacts: {', '.join(remaining)}")
 
 
-def matching_rehearsal(
+def matching_evidence(
     product: Product,
     sha: str,
     ask: Callable[[str], Json],
     download: Callable[[int], bytes],
+    *,
+    mode: Mode = "rehearsal",
 ) -> str:
     """Find successful evidence for this input. The dispatch head may be another commit."""
-    name = f"rehearsal-{product}-{sha}"
+    workflow = "macos-app.yml" if mode == "native-ci" else WORKFLOWS[product]
+    name = f"{mode}-{product}-{sha}"
     data = ask(f"{REPOSITORY}/artifacts?name={name}&per_page=100")
-    reason = f"no rehearsal evidence for {sha}"
+    reason = f"no {mode} evidence for {sha}"
     for info in _records(data.get("artifacts")):
         if info.get("name") != name:
             continue
@@ -176,15 +184,15 @@ def matching_rehearsal(
             run = ask(f"{REPOSITORY}/runs/{run_id}")
             if (
                 run.get("id") != run_id
-                or run.get("path") != f".github/workflows/{WORKFLOWS[product]}"
+                or run.get("path") != f".github/workflows/{workflow}"
                 or run.get("event") != "workflow_dispatch"
                 or run.get("head_branch") != "main"
                 or run.get("status") != "completed"
                 or run.get("conclusion") != "success"
             ):
-                raise ReleaseError(f"run {run_id} is not a successful main rehearsal")
+                raise ReleaseError(f"run {run_id} is not a successful main dispatch of {workflow}")
             attempt = _positive(run.get("run_attempt"))
-            _verify_record(_read_archive(info, download), product, sha, run_id, attempt)
+            _verify_record(_read_archive(info, download), product, sha, run_id, attempt, mode)
             return f"verified run {run_id} attempt {attempt} at {sha}"
         except (ReleaseError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             reason = str(exc)
@@ -194,12 +202,14 @@ def matching_rehearsal(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Record the checked macOS rehearsal image.")
     parser.add_argument("--commit-sha", required=True)
+    parser.add_argument("--mode", choices=("rehearsal", "native-ci"), default="rehearsal")
     args = parser.parse_args()
     record = macos_evidence(
         ROOT,
         args.commit_sha,
         int(os.environ["GITHUB_RUN_ID"]),
         int(os.environ["GITHUB_RUN_ATTEMPT"]),
+        mode=args.mode,
     )
     Path(EVIDENCE_FILE).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
 

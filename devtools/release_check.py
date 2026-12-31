@@ -21,7 +21,7 @@ from typing import Final, Literal, cast
 
 from devtools.app_contract import ContractError
 from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
-from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_rehearsal
+from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_evidence
 from devtools.release_plan import ReleaseError
 
 ROOT: Final = Path(__file__).resolve().parents[1]
@@ -90,16 +90,34 @@ def _latest_workflow_status(
     if branch:
         query += f"&branch={branch}"
     if head_sha:
-        query += f"&head_sha={head_sha}"
+        query += f"&event=push&head_sha={head_sha}"
     data = ask(f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs?{query}")
     runs = cast("list[object]", data.get("workflow_runs") or [])
     for raw in runs:
         if not isinstance(raw, dict):
             continue
         run = cast("Json", raw)
+        if head_sha and (
+            run.get("event") != "push"
+            or run.get("head_sha") != head_sha
+            or run.get("head_branch") != "main"
+        ):
+            continue
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "none")
         run_id = str(run.get("id") or "")
+        if status == "completed" and conclusion == "success" and workflow == "ci.yml":
+            attempt = run.get("run_attempt")
+            if not run_id.isdecimal() or type(attempt) is not int or attempt < 1:
+                return "failure", "CI run identity is missing"
+            jobs = ask(f"{REPOSITORY}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            verdicts = [
+                cast("Json", job).get("conclusion")
+                for job in cast("list[object]", jobs.get("jobs") or [])
+                if isinstance(job, dict) and cast("Json", job).get("name") == "ci-ok"
+            ]
+            if verdicts != ["success"]:
+                return "failure", f"run {run_id} attempt {attempt} lacks a green ci-ok verdict"
         if status == "completed":
             return conclusion, f"run {run_id} ({conclusion})"
         return status, f"run {run_id} ({status})"
@@ -207,19 +225,24 @@ def evaluate_readiness(
             items.append(ReadinessItem("App CLI minimum", "FAIL", str(exc)))
 
     # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
-    ci_workflow = "ci.yml" if product == "python" else "macos-app.yml"
     rehearsal_workflow = WORKFLOWS[product]
-    try:
-        ci_state, ci_note = _latest_workflow_status(ci_workflow, ask=ask, head_sha=sha)
-        items.append(
-            ReadinessItem(
-                f"CI ({ci_workflow})",
-                "PASS" if ci_state == "success" else "FAIL",
-                ci_note,
+    for ci_workflow in ("ci.yml",) if product == "python" else ("ci.yml", "macos-app.yml"):
+        try:
+            ci_state, ci_note = _latest_workflow_status(
+                ci_workflow, ask=ask, branch="main", head_sha=sha
             )
-        )
-    except RuntimeError as exc:
-        items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
+            if ci_state == "missing" and ci_workflow == "macos-app.yml":
+                ci_note = matching_evidence("macos", sha, ask, download, mode="native-ci")
+                ci_state = "success"
+            items.append(
+                ReadinessItem(
+                    f"CI ({ci_workflow})",
+                    "PASS" if ci_state == "success" else "FAIL",
+                    ci_note,
+                )
+            )
+        except (ReleaseError, RuntimeError, ValueError) as exc:
+            items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
 
     try:
         nightly_state, nightly_note = _latest_workflow_status("nightly.yml", ask=ask, branch="main")
@@ -234,7 +257,7 @@ def evaluate_readiness(
         items.append(ReadinessItem("Nightly (nightly.yml)", "WARN", str(exc)))
 
     try:
-        reh_note = matching_rehearsal(product, sha, ask, download)
+        reh_note = matching_evidence(product, sha, ask, download)
         items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", "PASS", reh_note))
     except (ReleaseError, RuntimeError, ValueError) as exc:
         items.append(
@@ -261,7 +284,7 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     if product == "python":
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run release-rehearsal.yml -f commit_sha={sha}",
+                f"1. Rehearse safely: gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha}",
                 "2. Confirm performance-loop comparison and manual browser QA checklist.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
                 "4. Watch publish.yml succeed on PyPI, then create public GitHub Release with --verify-tag.",
@@ -271,7 +294,8 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     else:
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run macos-release-rehearsal.yml -f commit_sha={sha}",
+                f"1. If native CI skipped this commit, run gh workflow run macos-app.yml --ref main -f commit_sha={sha}",
+                f"   Rehearse safely: gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha}",
                 "2. Confirm PyPI qualification of the app CLI minimum and the app release notes.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
                 "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
