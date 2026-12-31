@@ -22,12 +22,14 @@ import Testing
         /// A reload after the content process died.
         case reloaded(Navigation)
         case commit(Navigation?)
+        case ready
+        case fallback(Navigation?)
         case failure(Navigation?, cancelled: Bool)
     }
 
     /// Runs `steps` against a fresh `PageReveal` and says what each did: a supersede
-    /// "stopped" a load or found "none", a commit "revealed" the page, a failure
-    /// "reported" itself, and a callback that changes nothing is "ignored".
+    /// "stopped" a load or found "none", a commit "awaitReady", ready/fallback "revealed"
+    /// the page, a failure "reported" itself, and a callback that changes nothing is "ignored".
     private func run(_ steps: [Step]) -> [String] {
         var reveal = PageReveal<Navigation>()
         return steps.map { step in
@@ -41,7 +43,11 @@ import Testing
                 reveal.reloaded(navigation)
                 return "reloaded"
             case .commit(let navigation):
-                return reveal.reveals(onCommit: navigation) ? "revealed" : "ignored"
+                return reveal.commit(navigation) == .awaitReady ? "awaitReady" : "ignored"
+            case .ready:
+                return reveal.revealsOnReady() ? "revealed" : "ignored"
+            case .fallback(let navigation):
+                return reveal.revealsOnFallback(for: navigation) ? "revealed" : "ignored"
             case .failure(let navigation, let cancelled):
                 return reveal.reports(failureOf: navigation, cancelled: cancelled) ? "reported" : "ignored"
             }
@@ -51,35 +57,37 @@ import Testing
     private let load = Navigation()
     private let replacement = Navigation()
 
-    @Test func theSubmittedNavigationsCommitRevealsThePageOnce() {
+    @Test func theSubmittedNavigationsCommitAndReadyRevealThePageOnce() {
         #expect(
-            run([.submitted(load), .commit(load), .commit(load), .supersede])
-                == ["submitted", "revealed", "ignored", "none"])
+            run([.submitted(load), .ready, .commit(load), .commit(load), .ready, .ready, .fallback(load), .supersede])
+                == ["submitted", "ignored", "awaitReady", "ignored", "revealed", "ignored", "ignored", "none"])
     }
 
     /// The review's ordering: `load` submits, the server answers and exits, the window
-    /// shows the failure, and then the load's commit, or its provisional failure, arrives.
+    /// shows the failure, and then the load's commit, ready signal, or provisional failure arrives.
     @Test func aLoadsCallbacksAfterTheServerFailedChangeNothing() {
-        #expect(run([.submitted(load), .supersede, .commit(load)]) == ["submitted", "stopped", "ignored"])
+        #expect(run([.submitted(load), .supersede, .commit(load), .ready]) == ["submitted", "stopped", "ignored", "ignored"])
+        #expect(
+            run([.submitted(load), .commit(load), .supersede, .ready, .fallback(load)])
+                == ["submitted", "awaitReady", "stopped", "ignored", "ignored"])
         #expect(
             run([.submitted(load), .supersede, .failure(load, cancelled: false)])
                 == ["submitted", "stopped", "ignored"])
     }
 
-    /// After a replacement load starts, the old load's commit and failure change nothing,
-    /// whether the server restarted between them or not, and the replacement's commit
-    /// reveals the page.
+    /// After a replacement load starts, the old load's commit, fallback, and failure change nothing,
+    /// whether the server restarted between them or not, and only the replacement reveals the page.
     @Test func anOldLoadsCallbacksAfterAReplacementLoadChangeNothing() {
         #expect(
             run([
                 .submitted(load), .supersede, .submitted(replacement), .commit(load),
-                .failure(load, cancelled: false), .commit(replacement),
-            ]) == ["submitted", "stopped", "submitted", "ignored", "ignored", "revealed"])
+                .failure(load, cancelled: false), .commit(replacement), .fallback(load), .ready,
+            ]) == ["submitted", "stopped", "submitted", "ignored", "ignored", "awaitReady", "ignored", "revealed"])
         #expect(
             run([
                 .submitted(load), .submitted(replacement), .commit(load), .failure(load, cancelled: false),
-                .failure(load, cancelled: true), .commit(replacement),
-            ]) == ["submitted", "submitted", "ignored", "ignored", "ignored", "revealed"])
+                .failure(load, cancelled: true), .commit(replacement), .fallback(replacement),
+            ]) == ["submitted", "submitted", "ignored", "ignored", "ignored", "awaitReady", "revealed"])
     }
 
     /// The replacement load's own provisional failure is the window's to report, once.
@@ -87,8 +95,8 @@ import Testing
         #expect(
             run([
                 .submitted(load), .supersede, .submitted(replacement), .failure(replacement, cancelled: false),
-                .commit(replacement),
-            ]) == ["submitted", "stopped", "submitted", "reported", "ignored"])
+                .commit(replacement), .ready,
+            ]) == ["submitted", "stopped", "submitted", "reported", "ignored", "ignored"])
     }
 
     /// A navigation the window did not submit, such as the page's own, changes nothing
@@ -97,16 +105,16 @@ import Testing
         let pages = Navigation()
         #expect(
             run([
-                .submitted(load), .commit(pages), .failure(pages, cancelled: false), .commit(nil), .commit(load),
-            ]) == ["submitted", "ignored", "ignored", "ignored", "revealed"])
+                .submitted(load), .commit(pages), .failure(pages, cancelled: false), .commit(nil), .commit(load), .ready,
+            ]) == ["submitted", "ignored", "ignored", "ignored", "awaitReady", "revealed"])
     }
 
     /// The window's load cancelled by a navigation it did not start: the next commit
-    /// reveals the page, as the Boolean let it, until server state supersedes that.
+    /// advances to ready-wait, until server state supersedes that.
     @Test func aLoadCancelledByAnotherNavigationPassesTheRevealOn() {
         #expect(
-            run([.submitted(load), .failure(load, cancelled: true), .commit(Navigation())])
-                == ["submitted", "ignored", "revealed"])
+            run([.submitted(load), .failure(load, cancelled: true), .commit(Navigation()), .ready])
+                == ["submitted", "ignored", "awaitReady", "revealed"])
         #expect(
             run([
                 .submitted(load), .failure(load, cancelled: true), .supersede, .commit(Navigation()),
@@ -114,18 +122,21 @@ import Testing
             ]) == ["submitted", "ignored", "stopped", "ignored", "ignored"])
     }
 
-    /// WebKit may return no navigation from `load`; the next commit then reveals the page.
-    @Test func aLoadWebKitDidNotNameRevealsOnTheNextCommit() {
-        #expect(run([.submitted(nil), .commit(Navigation())]) == ["submitted", "revealed"])
+    /// WebKit may return no navigation from `load`; the next commit then advances to ready-wait.
+    @Test func aLoadWebKitDidNotNameRevealsOnTheNextCommitAndReady() {
+        #expect(run([.submitted(nil), .commit(Navigation()), .ready]) == ["submitted", "awaitReady", "revealed"])
     }
 
-    /// A reload after the content process died stands in for a load still on its way;
-    /// a reload of a page already shown reveals nothing, since nothing covers it.
+    /// A reload after the content process died stands in for a load still on its way (including
+    /// one awaiting ready); a reload of a page already shown reveals nothing, since nothing covers it.
     @Test func aRecoveryReloadRevealsInPlaceOfTheLoad() {
         let reload = Navigation()
         #expect(
-            run([.submitted(load), .reloaded(reload), .commit(load), .commit(reload)])
-                == ["submitted", "reloaded", "ignored", "revealed"])
-        #expect(run([.reloaded(reload), .commit(reload)]) == ["reloaded", "ignored"])
+            run([.submitted(load), .reloaded(reload), .commit(load), .commit(reload), .ready])
+                == ["submitted", "reloaded", "ignored", "awaitReady", "revealed"])
+        #expect(
+            run([.submitted(load), .commit(load), .reloaded(reload), .ready, .commit(reload), .ready])
+                == ["submitted", "awaitReady", "reloaded", "ignored", "awaitReady", "revealed"])
+        #expect(run([.reloaded(reload), .commit(reload), .ready]) == ["reloaded", "ignored", "ignored"])
     }
 }

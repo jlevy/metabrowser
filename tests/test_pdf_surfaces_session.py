@@ -443,7 +443,7 @@ def test_a_preview_is_drawn_only_where_threat_model_t7_admits_it() -> None:
                 backdrop = seen["firstPage"]["behindViewer"]
                 assert backdrop["src"] == answer["image"], name
                 assert backdrop["aria-hidden"] == "true", name
-                assert backdrop["loading"] == "lazy", name
+                assert backdrop["loading"] == "eager", name
             else:
                 assert seen["firstPage"] == {"none": answer["reason"]}, name
     by_label = observed["pinComparison"]["cards"]
@@ -452,7 +452,7 @@ def test_a_preview_is_drawn_only_where_threat_model_t7_admits_it() -> None:
     [card] = by_label["sandbox"]["cards"]
     assert card["state"] == "ready"
     assert card["image"]["src"] == drawn[0]["image"]
-    assert card["image"]["loading"] == "lazy"
+    assert card["image"]["loading"] == "eager"
     assert card["caption"] == ["report.pdf", "1 page", "View on branch"]
     # The way to the PDF's page is its file bar's own control, a press nearer.
     assert [control["label"] for control in card["controls"]] == ["View on branch"]

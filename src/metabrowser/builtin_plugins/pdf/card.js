@@ -10,8 +10,10 @@
 // holds no `<embed>`, `<object>`, or `<iframe>`, so a diff that shows one starts nothing.
 //
 // The card asks for its preview when it nears the viewport (an IntersectionObserver),
-// and its image loads lazily, so a long diff of PDFs costs one request per card the
-// reader scrolls to. Where the platform has no observer it asks at once.
+// so a long diff of PDFs costs one request per card the reader scrolls to. Where the
+// platform has no observer it asks at once. Once a preview is ready (or drawn as a PDF
+// viewer's immediate backdrop), the image uses `loading="eager"` so WebKit never blanks
+// it after surface retention (`content-visibility: hidden`) or reveal.
 
 /** Answers of the preview route a card can draw. */
 const PREVIEW_ROUTE = "/api/plugin/pdf/preview";
@@ -81,8 +83,10 @@ function element(doc, tag, className, text) {
 }
 
 /**
- * The image of a ready preview: lazily loaded, sized by the answer so the card holds its
- * place before the PNG arrives, and described for a screen reader.
+ * The image of a ready preview: eagerly loaded once its IntersectionObserver or viewer
+ * mount requests it (avoiding WebKit's `loading="lazy"` blank-image trap on revealed or
+ * retained surfaces), sized by the answer so the card holds its place before the PNG
+ * arrives, and described for a screen reader.
  *
  * @param {Document} doc
  * @param {ReadyPreview} preview
@@ -94,7 +98,7 @@ export function previewImage(doc, preview, className, alt) {
   image.setAttribute("src", preview.image);
   image.setAttribute("width", String(preview.width));
   image.setAttribute("height", String(preview.height));
-  image.setAttribute("loading", "lazy");
+  image.setAttribute("loading", "eager");
   image.setAttribute("decoding", "async");
   image.setAttribute("alt", alt);
   return image;

@@ -44,9 +44,14 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private lazy var findBar = makeFindBar()
     /// The newest find's number, so an older one's answer, arriving late, is dropped.
     private var findGeneration = 0
-    /// The navigation `load` submitted, whose commit reveals the page in place of the
-    /// status view, until server state supersedes it (`PageReveal`).
+    /// The navigation `load` submitted, whose commit + `metabrowser:first-view-settled`
+    /// reveals the page in place of the status view, until server state supersedes it (`PageReveal`).
     private var reveal = PageReveal<WKNavigation>()
+    /// Safety ceiling after `didCommit` so a broken page never wedges behind `statusView`.
+    private var revealFallbackTask: Task<Void, Never>?
+    /// Weak mapping from a page's `WKWebView` back to its `FolderPage`, allowing ready-time
+    /// reveal messages to reach even unattached or background pages without retain cycles.
+    private static let pageLookup = NSMapTable<WKWebView, FolderPage>.weakToWeakObjects()
     /// The page to load next: one asked for (a file opened here, a restored window's page),
     /// else the one shown before the server restarted or the page gave up its web view;
     /// and the loads waiting to load it, of which only the newest may (`PageLoads`).
@@ -74,7 +79,14 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         discarded: Bool = false, finderRecovery: URL? = nil, revealInFinder: @escaping (URL) -> Void
     ) {
         self.session = session
-        webView = Self.makeWebView(configuration ?? Self.pageConfiguration())
+        if let configuration {
+            webView = Self.makeWebView(configuration)
+        } else if !discarded, let prewarmed = WebViewPrewarmer.shared.take() {
+            prewarmed.pageZoom = PageZoom.restored(UserDefaults.standard.double(forKey: Self.zoomKey))
+            webView = prewarmed
+        } else {
+            webView = Self.makeWebView(Self.pageConfiguration())
+        }
         loads = PageLoads(requested: address)
         isDiscarded = discarded
         self.revealInFinder = revealInFinder
@@ -111,6 +123,12 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         #endif
     }
 
+    /// Builds a fresh `DropAwareWebView` with the standard folder-page configuration, used
+    /// both for new pages and for `WebViewPrewarmer` at app launch.
+    static func makePrewarmedWebView() -> DropAwareWebView {
+        makeWebView(pageConfiguration())
+    }
+
     private static func makeWebView(_ configuration: WKWebViewConfiguration) -> DropAwareWebView {
         let webView = DropAwareWebView(frame: .zero, configuration: configuration)
         webView.isInspectable = isInspectable
@@ -124,15 +142,18 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     }
 
     /// A page's configuration: the folder's own, with the page's Print button, its links
-    /// marked to open in a web pane, and its links marked to open a file in its default app
-    /// answered by the page that asked.
+    /// marked to open in a web pane, its links marked to open a file in its default app,
+    /// its navigation history bridge, its Cloud Status log bridge, and its ready-time
+    /// reveal bridge answered by the page that asked.
     private static func pageConfiguration() -> WKWebViewConfiguration {
         WebConfiguration.make(
             pagePrints: pagePrints, webViews: webViews, openFiles: openFiles,
-            navigationHistory: navigationRequests, openEventLog: eventLogs)
+            navigationHistory: navigationRequests, openEventLog: eventLogs,
+            pageReady: pageReady)
     }
 
     private func wire(_ webView: DropAwareWebView) {
+        Self.pageLookup.setObject(self, forKey: webView)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         navigationObservations = [
@@ -233,9 +254,35 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// page to show next and stopped, and none of its callbacks, even one WebKit has
     /// already sent, can change the status (`PageReveal`).
     private func supersedeLoad() {
+        cancelRevealFallback()
         guard reveal.supersede() else { return }
         rememberPage()
         webView.stopLoading()
+    }
+
+    private func cancelRevealFallback() {
+        revealFallbackTask?.cancel()
+        revealFallbackTask = nil
+    }
+
+    private func scheduleRevealFallback(for navigation: WKNavigation?) {
+        cancelRevealFallback()
+        revealFallbackTask = Task { [weak self] in
+            try? await Task.sleep(for: PageReadyRequests.fallbackTimeout)
+            guard !Task.isCancelled, let self else { return }
+            self.revealFallbackTask = nil
+            if self.reveal.revealsOnFallback(for: navigation) {
+                self.completePageReveal()
+            }
+        }
+    }
+
+    private func completePageReveal() {
+        cancelRevealFallback()
+        status.diagnosticRecovery = nil
+        container.showsStatus = false
+        window?.makeFirstResponder(webView)
+        navigationChanged(in: webView, publish: true)
     }
 
     /// Loads the page this page is to show, on the new origin, or the server's entry
@@ -318,6 +365,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         loads.cancelAll()
         rememberPage()
         isDiscarded = true
+        cancelRevealFallback()
         reveal.supersede()  // the discarded view is stopped below
         replaceWebView()
         if endpoint != nil { status.phase = .reloading }
@@ -372,6 +420,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     }
 
     func load(_ url: URL) {
+        cancelRevealFallback()
         reveal.submitted(webView.load(URLRequest(url: url)))
     }
 
@@ -409,6 +458,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// The page is gone for good: its window closed, or its folder did (Close Folder).
     /// Nothing it started may load or call back after this.
     func close() {
+        cancelRevealFallback()
+        reveal.supersede()
         loads.cancelAll()
         webPopover?.discard()
         webPopover = nil
@@ -526,6 +577,20 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
               page.webView === webView
         else { return }
         page.pageAskedToPrint(frame)
+    }
+
+    /// Every page's ready-time reveal signal (`PageReadyRequests`): lifts `statusView`
+    /// once `metabrowser:first-view-settled` (or non-SPA `DOMContentLoaded`) fires from
+    /// the server's own main frame.
+    static let pageReady = PageReadyRequests { webView, frame in
+        guard let page = FolderPage.pageLookup.object(forKey: webView), page.webView === webView else { return }
+        page.pageDidSettleReady(frame)
+    }
+
+    private func pageDidSettleReady(_ frame: WKFrameInfo) {
+        guard PageReadyRequests.allows(frame, under: policy) else { return }
+        guard reveal.revealsOnReady() else { return }
+        completePageReveal()
     }
 
     /// Every page's Cloud Status popover "Open full logs" button (`EventLogRequests`):
@@ -859,15 +924,26 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         guard self.webView === webView else { return }
         hasCommittedDocument = true
         session?.pageChanged()
-        if reveal.reveals(onCommit: navigation) {
-            status.diagnosticRecovery = nil
-            container.showsStatus = false
-            window?.makeFirstResponder(webView)
+        if reveal.commit(navigation) == .awaitReady {
+            // Keep `webView.isHidden = false` behind the opaque `statusView` so WebKit
+            // keeps `document.visibilityState === "visible"` and runs rAF + layout until
+            // `metabrowser:first-view-settled` lifts the cover.
+            container.prepareWebViewForReveal()
+            scheduleRevealFallback(for: navigation)
         }
         navigationChanged(in: webView, publish: true)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard self.webView === webView else { return }
+        // Sandboxed `/raw` documents have an opaque origin that `PageReadyRequests.allows`
+        // refuses by design, so lift the cover as soon as their document finishes loading.
+        if reveal.isAwaitingReady, webView.url?.path.hasPrefix("/raw") == true,
+           reveal.revealsOnFallback(for: navigation)
+        {
+            completePageReveal()
+            return
+        }
         navigationChanged(in: webView, publish: true)
     }
 
