@@ -370,10 +370,10 @@ def publish_plugin_event(
     with contextlib.suppress(RuntimeError):
         running_loop = asyncio.get_running_loop()
     if running_loop is target_loop:
-        target_bus.publish(frame)
+        target_bus.publish_plugin_frame(frame)
         return True
     try:
-        target_loop.call_soon_threadsafe(target_bus.publish, frame)
+        target_loop.call_soon_threadsafe(target_bus.publish_plugin_frame, frame)
     except RuntimeError:
         return False
     return True
@@ -554,6 +554,13 @@ class _EventBus:
         """Publish a host-owned non-inventory event in the same SSE ordering."""
 
         self._forward_event(event)
+
+    def publish_plugin_frame(self, frame: PluginEvent) -> None:
+        """Deliver a plugin event only while the bus is open and has active browsers."""
+
+        if self._closed or not self._connections:
+            return
+        self._forward_event(frame)
 
     def connection_is_open(self, connection: str) -> bool:
         """Whether *connection* names an attached connection still receiving events."""
@@ -784,8 +791,6 @@ class _EventBus:
         *,
         change: HostChange | None = None,
     ) -> None:
-        if self._closed:
-            return
         envelope = self._ring.append(event)
         event_type = getattr(event, "type", type(event).__name__)
         eligible = self._eligible_connections(change)

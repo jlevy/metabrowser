@@ -258,8 +258,11 @@ export function createPoller(options) {
  */
 export function browserClock() {
   return {
-    isVisible: () => document.visibilityState !== "hidden",
+    isVisible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
     subscribeVisibility(listener) {
+      if (typeof document === "undefined" || typeof document.addEventListener !== "function") {
+        return () => {};
+      }
       document.addEventListener("visibilitychange", listener);
       return () => document.removeEventListener("visibilitychange", listener);
     },
