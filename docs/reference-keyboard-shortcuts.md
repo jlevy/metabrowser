@@ -27,7 +27,7 @@ work.
 | `Control-N` or `Control-P` | Next or previous item one level up: the pull requests of a stack | A pull request in a stack is open, outside text fields, on macOS and iOS |
 | `U` | Up: the parent folder, or the Pull requests or Issues list | A file, a folder below the root, or a pull request, stack, or issue page is shown |
 | `W` | Open the branch or tag chooser below Files and Commits | A repository opened by its URL, or a folder that is a repository’s root, is shown |
-| `V` | The rendered view: Document, Diagram, Preview, Table, Tree, Timeline, or Log | A file’s tab bar is shown |
+| `V` | The rendered view: Document, Diagram, Preview, Table, Tree, Timeline, or Log | A file’s tab bar is shown, or a folder holding SoftSchema records |
 | `A` | Values: structured JSON or YAML values; or Table for generic JSONL or NDJSON files | A JSON, YAML, JSONL, or NDJSON file is shown |
 | `S` | The source: Source, or Raw JSON; a SQLite database’s Schema; or the Sessions list of an agent home | A file’s tab bar is shown, or a folder that is or holds a Claude Code or Codex home |
 | `E` | Session, the session’s header and events | An agent log or a compressed Codex rollout is shown |

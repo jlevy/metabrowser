@@ -152,7 +152,7 @@ def test_a_pinned_text_blob_of_a_kind_without_offers_stays_on_the_loop(
         raise AssertionError("a kind with no offers took a thread")
 
     monkeypatch.setattr(content_routes.asyncio, "to_thread", no_thread)
-    views = asyncio.run(content_routes._text_views_off_loop("markdown", ".md", b"# Hi\n"))
+    views = asyncio.run(content_routes._text_views_off_loop("text", ".txt", b"hello\n"))
     assert "source" in _ids(views)
 
 

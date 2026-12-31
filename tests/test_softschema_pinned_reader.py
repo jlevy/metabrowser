@@ -289,7 +289,11 @@ def test_released_pin_cannot_publish_a_collection(
     from metabrowser.source import get_source_session
     from tests.git_pin_harness import pinned_client
 
-    store, commit = fast_import_store(tmp_path, {b"schemas/item.json": b"{}"})
+    record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\nname: one\n"
+    schema = b'{"type":"object","x-softschema":{"contract":"example:Item/v1"}}'
+    store, commit = fast_import_store(
+        tmp_path, {b"items/item.yaml": record, b"schemas/item.schema.json": schema}
+    )
 
     async def run() -> None:
         async with pinned_client(store, commit) as (client, _subject):
@@ -347,8 +351,9 @@ def test_index_capacity_preserves_waiting_scans(
     from metabrowser.builtin_plugins.softschema import pinned_index
     from tests.git_pin_harness import pinned_client
 
+    record = b"softschema:\n  contract: example:Item/v1\nname: one\n"
     store, commit = fast_import_store(
-        tmp_path, {b"a/schemas/i.json": b"{}", b"b/schemas/i.json": b"{}"}
+        tmp_path, {b"a/items/i.yaml": record, b"b/items/i.yaml": record}
     )
     monkeypatch.setattr(pinned_index, "INDEX_LIMIT", 1)
 
@@ -388,7 +393,11 @@ def test_file_returns_source_changed_during_pinned_folder_offer(
     from metabrowser.source import get_source_session
     from tests.git_pin_harness import pinned_client
 
-    store, commit = fast_import_store(tmp_path, {b"schemas/item.json": b"{}"})
+    record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\nname: one\n"
+    schema = b'{"type":"object","x-softschema":{"contract":"example:Item/v1"}}'
+    store, commit = fast_import_store(
+        tmp_path, {b"items/item.yaml": record, b"schemas/item.schema.json": schema}
+    )
 
     async def run() -> None:
         async with pinned_client(store, commit) as (client, subject):
@@ -434,5 +443,98 @@ def test_file_discards_old_folder_after_source_swap_during_listing(
             assert response.status_code == 409, response.text
             assert response.json()["code"] == "source_changed"
             assert "views" not in response.json()
+
+    asyncio.run(run())
+
+
+def test_pinned_offer_rejects_bare_schema_folder_and_schema_files(tmp_path: Path) -> None:
+    from tests.git_pin_harness import pinned_client
+
+    schema = b'{"$schema":"https://json-schema.org/draft/2020-12/schema","x-softschema":{"contract":"example:Item/v1"}}'
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b"schemas/item.schema.json": schema,
+            b"plain.json": b'{"dependencies":{"softschema":"1.0"}}',
+        },
+    )
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            page = await client.get("/api/file", params={"path": ""})
+            assert page.status_code == 200, page.text
+            assert "table" not in {view["id"] for view in page.json()["views"]}
+            coll = await client.get("/api/plugin/softschema/collection", params={"path": ""})
+            assert coll.status_code == 404
+
+    asyncio.run(run())
+
+
+def test_pinned_offer_discovers_sharded_directories_past_direct_cap(tmp_path: Path) -> None:
+    from tests.git_pin_harness import pinned_client
+
+    record = b"softschema:\n  contract: example:Month/v1\n  schema: ../../_schemas/month.schema.json\nentity_id: E1\n"
+    schema = b'{"type":"object","properties":{"entity_id":{"type":"string"}},"x-softschema":{"contract":"example:Month/v1"}}'
+    files: dict[bytes, bytes] = {b"_schemas/month.schema.json": schema}
+    for idx in range(90):
+        files[f"months/E{idx:03d}/2026-01.yaml".encode()] = record
+    store, commit = fast_import_store(tmp_path, files)
+    folder = wire_path("months")
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            page = await client.get("/api/file", params={"path": folder})
+            assert page.status_code == 200, page.text
+            assert "table" in {view["id"] for view in page.json()["views"]}
+            coll = await client.get(
+                "/api/plugin/softschema/collection", params={"path": folder, "wait": "1"}
+            )
+            assert coll.status_code == 200, coll.text
+            assert coll.json()["tables"][0]["count"] == 90
+
+    asyncio.run(run())
+
+
+def test_pinned_collection_resolves_explicit_hidden_schema_pointer(tmp_path: Path) -> None:
+    schema = (
+        b'{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},'
+        b'"required":["id","name"],"x-softschema":{"contract":"example:Item/v1"}}'
+    )
+    record = (
+        b"softschema:\n"
+        b"  contract: example:Item/v1\n"
+        b"  schema: ../.state/schemas/item.schema.json\n"
+        b"id: item-1\n"
+        b"name: Hidden Bound\n"
+    )
+    hidden_record = b"softschema:\n  contract: example:Item/v1\nid: secret\nname: Secret\n"
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            b".state/schemas/item.schema.json": schema,
+            b"records/item.yaml": record,
+            b".hidden/secret.yaml": hidden_record,
+        },
+    )
+
+    async def run() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+            root = await directory(session)
+            result = await scan_pinned_collection(root, max_entries=50)
+            assert result.complete
+            assert len(result.records) == 1
+            rec = result.records[0]
+            assert rec.path == "records/item.yaml"
+            assert rec.state == "valid"
+            assert rec.schema == ".state/schemas/item.schema.json"
+        finally:
+            session.close()
+            await subject.aclose()
 
     asyncio.run(run())

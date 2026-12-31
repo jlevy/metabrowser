@@ -118,10 +118,22 @@ def eager(root: Path, database: Path, table: str, prefix: str) -> Stats:
     with patch.object(api, "_read", reads.full_bytes):
         scan = api.scan_collection(root)
     assert scan.complete
-    groups = tables._group(scan)
-    locations = tables._locations(groups)
+    groups, schemas_by_table, state_columns = tables._group(scan)
+    key_fields = {
+        name: tables._detect_key_field(name, group, schemas_by_table.get(name, ()))
+        for name, group in groups.items()
+    }
+    _, global_keys = tables._build_key_maps(groups, key_fields)
     for name, group in groups.items():
-        tables._schema(scan, name, group, locations)
+        tables._build_schema(
+            name,
+            group,
+            schemas_by_table.get(name, ()),
+            key_field=key_fields.get(name),
+            state_column=state_columns.get(name, "$state"),
+            global_keys=global_keys,
+            key_fields=key_fields,
+        )
     rows = sorted(
         row_for(row.record)
         for name, group in groups.items()

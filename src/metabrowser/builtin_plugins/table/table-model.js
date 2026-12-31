@@ -495,7 +495,15 @@ export function reconcileState(state, fields) {
  * - `filter`: the filter a click on the value adds, for an enum or boolean value;
  * - `href`: a safe external `http:` / `https:` link for `url` / `uri` formatted fields;
  * - `items`: individual scalar labels for `list` cells, rendered as inline chips;
+ * - `refItems`: per-element reference metadata for `list` cells carrying `{ref}` items;
  * - `ref`: the record a reference names.
+ *
+ * @typedef {{
+ *   text: string,
+ *   ref: {table: string, key: string, label: string} | null,
+ *   missing: boolean,
+ *   tip: string | null,
+ * }} ListRefItem
  *
  * @typedef {{
  *   kind: "absent" | "null" | "empty" | "text" | "number" | "boolean" | "list" | "json" | "blob" | "ref" | "unpreviewed" | "error",
@@ -510,6 +518,7 @@ export function reconcileState(state, fields) {
  *   filter: TableFilter | null,
  *   href: string | null,
  *   items: ReadonlyArray<string> | null,
+ *   refItems: ReadonlyArray<ListRefItem> | null,
  *   ref: {table: string, key: string, label: string} | null,
  * }} CellView
  */
@@ -579,6 +588,7 @@ export function presentCell(cell, field) {
     filter: null,
     href: null,
     items: null,
+    refItems: null,
     ref: null,
   };
   if (isEnvelope(cell) && "stored" in cell && "value" in cell) {
@@ -619,9 +629,19 @@ export function presentCell(cell, field) {
     };
   }
   if (Array.isArray(cell)) {
-    const items = cell.map((item) => presentCell(item, undefined).text);
+    const presented = cell.map((item) => presentCell(item, undefined));
+    const items = presented.map((item) => item.text);
+    const hasRefs = presented.some((item) => item.ref !== null || item.missing);
+    const refItems = hasRefs
+      ? presented.map((item) => ({
+          text: item.text,
+          ref: item.ref,
+          missing: item.missing,
+          tip: item.tip,
+        }))
+      : null;
     const text = items.join(", ");
-    return { ...view, kind: "list", text, tip: text || null, items };
+    return { ...view, kind: "list", text, tip: text || null, items, refItems };
   }
   if (!isEnvelope(cell)) {
     return { ...view, text: String(cell) };
@@ -1078,6 +1098,13 @@ export function columnWidths(columns, rows, fields, known = Object.create(null),
       }
       if (view.kind === "list" && view.items && view.items.length > 0) {
         extra += view.items.length * 2;
+        if (view.refItems) {
+          for (const item of view.refItems) {
+            if (item.missing) {
+              extra += 9;
+            }
+          }
+        }
       }
       const longestLine = Math.max(...view.text.split("\n").map((line) => line.length)) + extra;
       longest = Math.max(longest, longestLine);

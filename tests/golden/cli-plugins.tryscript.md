@@ -29,27 +29,27 @@ The setup checks that end the report depend on the host, so they are elided here
 
 ```console
 $ metab plugins list
-NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEWS HOOKS
-------------- ------- ------ ---------------------- ----------------------- ----- -----
-agents        builtin active agent-log,agent-thread structured                  8     6
-binary        builtin active -                      -                           1     1
-code-analysis builtin active -                      -                           1     3
-delimited     builtin active delimited              table                       2     -
-diff          builtin active diff                   structured,pdf,markdown     1     3
-event-log     builtin active event-log              agents                      5     4
-folder        builtin active -                      markdown                    5     -
-fsqlite       builtin active sqlite-store           sqlite,table                3     3
-github        builtin active -                      markdown,diff               5    47
-html          builtin active html                   -                           2     -
-image         builtin active -                      -                           1     -
-markdown      builtin active markdown,mermaid       pdf                         4     -
-pdf           builtin active pdf                    -                           1     2
-softschema    builtin active -                      structured,table            1     1
-sqlite        builtin active sqlite                 table                       3     3
-structured    builtin active structured             table                       3     1
-table         builtin active -                      -                           0     5
-text          builtin active -                      -                           1     -
-unknown-jsonl builtin active -                      agents,table                3     -
+NAME          SOURCE  STATUS KINDS                  REQUIRES                  VIEWS HOOKS
+------------- ------- ------ ---------------------- ------------------------- ----- -----
+agents        builtin active agent-log,agent-thread structured                    8     6
+binary        builtin active -                      -                             1     1
+code-analysis builtin active -                      -                             1     3
+delimited     builtin active delimited              table                         2     -
+diff          builtin active diff                   structured,pdf,markdown       1     3
+event-log     builtin active event-log              agents                        5     4
+folder        builtin active -                      markdown                      5     -
+fsqlite       builtin active sqlite-store           sqlite,table                  3     3
+github        builtin active -                      markdown,diff                 5    47
+html          builtin active html                   -                             2     -
+image         builtin active -                      -                             1     -
+markdown      builtin active markdown,mermaid       pdf                           4     -
+pdf           builtin active pdf                    -                             1     2
+softschema    builtin active -                      markdown,structured,table     4     2
+sqlite        builtin active sqlite                 table                         3     3
+structured    builtin active structured             table                         3     1
+table         builtin active -                      -                             0     5
+text          builtin active -                      -                             1     -
+unknown-jsonl builtin active -                      agents,table                  3     -
 ? 0
 ```
 
@@ -480,19 +480,25 @@ $ metab plugins list --json
       "static_root": "[BUILTIN]/softschema",
       "kinds": [],
       "requires": [
+        "markdown",
         "structured",
         "table"
       ],
       "python_requires": [
+        "pyyaml",
         "softschema",
         "starlette"
       ],
       "views": [
-        "table"
+        "table",
+        "record",
+        "record",
+        "schema"
       ],
-      "view_count": 1,
+      "view_count": 4,
       "data_hooks": [
-        "collection"
+        "collection",
+        "describe"
       ],
       "disabled_data_hooks": []
     },
@@ -844,7 +850,7 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents, table

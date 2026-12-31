@@ -451,6 +451,10 @@ a.table-list-chip:hover {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+.table-cell-list .table-ref,
+.table-record-value .table-ref {
+  margin-inline-end: 4px;
+}
 /* The first column stays in place while columns the reader chose scroll sideways. */
 .table-pinned thead tr > :first-child,
 .table-pinned tbody tr:not(.table-spacer) > :first-child {
