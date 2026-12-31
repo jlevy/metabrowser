@@ -5,7 +5,7 @@ title: Port and adapt vizz Complexity Contours and Spatial Review Lens to Code t
 kind: feature
 status: in_progress
 priority: 1
-version: 3
+version: 4
 delegate: antigravity-c7a72ff5@spud10
 labels: []
 dependencies:
@@ -15,6 +15,10 @@ parent_id: is-01mb5nec4ej3fzd10vf15dgbnk
 hold: null
 hold_until: null
 created_at: 2026-12-31T09:03:42.321Z
-updated_at: 2026-12-31T09:27:44.259Z
+updated_at: 2026-12-31T10:37:12.121Z
 started_at: 2026-12-31T09:27:44.258Z
 ---
+
+## Notes
+
+Draft PR #1373 (Layer 3 of 4, Stack #1375): https://github.com/jlevy/metabrowser/pull/1373 — CI ci-ok green, guided review verified ready. Awaiting UX review.

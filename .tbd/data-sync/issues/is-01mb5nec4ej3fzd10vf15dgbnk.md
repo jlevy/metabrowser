@@ -5,7 +5,7 @@ title: Enhance Code Analysis tab with vizz Code River and Complexity Contours
 kind: epic
 status: in_progress
 priority: 1
-version: 6
+version: 7
 delegate: antigravity-c7a72ff5@spud10
 labels: []
 dependencies: []
@@ -17,7 +17,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-31T09:03:38.636Z
-updated_at: 2026-12-31T09:03:44.921Z
+updated_at: 2026-12-31T10:37:10.622Z
 started_at: 2026-12-31T09:03:44.919Z
 ---
 Stacked PRs adapting vizz's Code River and Complexity Contours (plus enriched graph topology, optional bounded Git history, Cycle Inspector, and hotspots) into Metabrowser's built-in Code Analysis tab under Metabrowser's design system and honesty invariants. Do not merge until user reviews UX.
+
+## Notes
+
+Formal GitHub Stack #1375 open as 4 draft PRs (#1371, #1372, #1373, #1374) on origin/main (e5e315313); all 4 PRs passed full CI (ci-ok green) with verified guided reviews and stack guide. Held in draft pending user UX review (do not merge).
