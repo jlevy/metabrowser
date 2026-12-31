@@ -5,7 +5,7 @@ title: "Spec: macOS first-run CLI setup, five-tab Settings redesign, and bidirec
 kind: epic
 status: in_progress
 priority: 2
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2026-12-30-macos-first-run-and-settings-redesign.md
 refs:
   - kind: pr
@@ -28,10 +28,11 @@ child_order_hints:
   - is-01mb5axpq7dw4pw8ahet1v18hp
   - is-01mb5btfeftqvvf92mwjk30kyn
   - is-01mb5btkpnsmvafmy5zw4a9zgn
+  - is-01mb5ehp3kw1ahxph5qmwteq8e
 hold: null
 hold_until: null
 created_at: 2026-12-31T03:29:44.190Z
-updated_at: 2026-12-31T06:15:33.844Z
+updated_at: 2026-12-31T07:03:07.120Z
 started_at: 2026-12-31T03:30:43.882Z
 ---
 Streamline macOS first-run CLI setup with a non-modal startup onboarding prompt, redesign Settings into five focused tabs (CLI Setup, General, Folders, Plugins, Check Setup) with copyable uv/metab/agent instructions, add symmetric CLI-to-app MINIMUM_MACOS_APP_VERSION compatibility checks, and align README and user docs.
