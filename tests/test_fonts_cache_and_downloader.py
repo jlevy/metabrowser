@@ -1065,6 +1065,40 @@ def test_obsolete_or_failed_pull_does_not_sweep_another_manifests_faces(
     assert offline.read_bytes() == _fake_woff2(b"previous")
 
 
+@pytest.mark.parametrize("area", ["installed", "manifests", "blobs"])
+def test_font_pull_checks_all_directory_limits_before_publishing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, area: str
+) -> None:
+    from metabrowser.fonts import cache
+
+    root = tmp_path / "cache"
+    current = load_builtin_fontset("public")
+    blob = _fake_woff2(b"first")
+
+    def fetch(url: str, _limit: int) -> bytes:
+        if "fonts.googleapis.com" in url:
+            return b"@font-face {src: url('https://fonts.gstatic.com/face.woff2') format('woff2');}"
+        return blob
+
+    pull_fontset(current, cache_root=root, fetch_bytes=fetch)
+    if area == "blobs":
+        monkeypatch.setattr(cache, "MAX_BLOB_FILES", 1)
+    else:
+        monkeypatch.setattr(cache, "MAX_FONTSET_FILES", 1)
+        if area == "manifests":
+            installed_fontset_path(root, "public").unlink()
+        else:
+            manifest_path(root, "public").unlink()
+    original = blob_path(root, hashlib.sha256(blob).hexdigest())
+    blob = _fake_woff2(b"second")
+    with pytest.raises(OSError, match=f"fonts/{area}"):
+        pull_fontset(load_builtin_fontset("noto"), cache_root=root, fetch_bytes=fetch)
+    assert original.read_bytes() == _fake_woff2(b"first")
+    assert not blob_path(root, hashlib.sha256(blob).hexdigest()).exists()
+    assert not manifest_path(root, "noto").exists()
+    assert not installed_fontset_path(root, "noto").exists()
+
+
 def test_font_cache_storage_protocol_supports_stdlib_and_custom_injection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

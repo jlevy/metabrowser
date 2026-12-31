@@ -221,6 +221,40 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert "noto" in warned.summary
 
 
+def test_install_capacity_keeps_existing_sets_visible_and_remove_recovers_an_overfull_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import cache
+
+    monkeypatch.setattr(cache, "MAX_FONTSET_FILES", 1)
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    paths = [tmp_path / f"{name}.fontset.yml" for name in ("first", "second")]
+    for name, path in zip(("first", "second"), paths, strict=True):
+        path.write_text(load_builtin_fontset_text("system").replace("id: system", f"id: {name}"))
+    first, second = paths
+    for _ in range(2):
+        result = _run_metab(["font", "pull", str(first), "--json"], env=env)
+        assert result.exit_code == 0, result.stderr
+    rejected = _run_metab(["font", "pull", str(second), "--json"], env=env)
+    assert rejected.exit_code == 1
+    failure = json.loads(rejected.stdout)
+    assert not failure["results"]
+    error = failure["errors"][0]["error"]
+    assert "fonts/installed" in error and "metab font remove" in error
+    assert not installed_fontset_path(root, "second").exists()
+    assert installed_fontset_path(root, "first").read_bytes() == first.read_bytes()
+    assert _run_metab(["font", "show", "first"], env=env).exit_code == 0
+
+    # An older writer or a manual copy can already have exceeded the limit.
+    # Removal by exact ID must still work without a full registry listing.
+    write_font_cache_file(root, "fonts/installed/second.fontset.yml", second.read_bytes())
+    removed = _run_metab(["font", "remove", "second", "--json"], env=env)
+    assert removed.exit_code == 0, removed.stderr
+    assert json.loads(removed.stdout)["removed_installed"]
+    assert _run_metab(["font", "show", "first"], env=env).exit_code == 0
+
+
 def test_pulling_an_installed_path_keeps_the_editable_file(tmp_path: Path) -> None:
     env = _storage_env(tmp_path)
     root = Path(env["METABROWSER_CACHE_DIR"])

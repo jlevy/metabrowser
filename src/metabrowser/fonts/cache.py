@@ -40,6 +40,7 @@ from softschema.validate import parse_yaml_text
 from metabrowser.connectivity import is_manual_offline
 from metabrowser.fonts.downloader import (
     MAX_FONT_FILE_BYTES,
+    MAX_PARSED_FACES_PER_ROLE,
     WOFF2_MAGIC,
     FetchBytesFn,
     OfflineCheck,
@@ -47,6 +48,7 @@ from metabrowser.fonts.downloader import (
     require_font_network,
 )
 from metabrowser.fonts.schema import (
+    BUILTIN_FONTSET_IDS,
     FONTSET_ID_RE,
     FONTSET_MAX_BYTES,
     MANIFEST_MAX_BYTES,
@@ -92,6 +94,8 @@ MANIFESTS_DIRNAME: Final = "manifests"
 LOCKS_DIRNAME: Final = "locks"
 # A full installed directory can cost at most one maximum-size font in YAML.
 MAX_FONTSET_FILES: Final = MAX_FONT_FILE_BYTES // FONTSET_MAX_BYTES
+# Bound binary metadata independently, allowing a full stylesheet per built-in.
+MAX_BLOB_FILES: Final = MAX_PARSED_FACES_PER_ROLE * len(BUILTIN_FONTSET_IDS)
 INSTALLED_SUFFIXES: Final[tuple[str, ...]] = (".fontset.yml", ".fontset.yaml", ".fontset.json")
 _STORE_LOCK_NAME: Final = "_store.lock"
 _PRIVATE_DIR_MODE: Final = 0o700
@@ -1034,6 +1038,12 @@ def manifest_blobs_present(
     return True
 
 
+def font_area_limit(area: str) -> int:
+    """Use the same directory budget when publishing a pull and reading the registry."""
+
+    return MAX_BLOB_FILES if area == BLOBS_DIRNAME else MAX_FONTSET_FILES
+
+
 def font_regular_stats(directory: FontCacheDirectory, limit: int) -> dict[str, os.stat_result]:
     """Return a bounded listing, propagating errors instead of skipping unreadable entries."""
 
@@ -1044,6 +1054,35 @@ def font_regular_stats(directory: FontCacheDirectory, limit: int) -> dict[str, o
     if len(names) > limit:
         raise ValueError(f"font directory exceeds the limit of {limit} entries")
     return {name: directory.stat_entry(name) for name in names}
+
+
+def _require_capacity(base: Path, area: str, names: set[str], *, storage: FontCacheStorage) -> None:
+    """Reserve space for new names under the store lock, counting replacements once."""
+
+    relative = f"{FONTS_DIRNAME}/{area}"
+    limit = font_area_limit(area)
+    remaining = limit
+    with storage.open_directory(base, relative, shared="keep") as directory:
+        for name in names:
+            try:
+                directory.stat_entry(name)
+            except FileNotFoundError:
+                remaining -= 1
+        try:
+            if remaining < 0:
+                raise ValueError("the pull alone exceeds the directory limit")
+            # The underlying bound includes nonregular entries too, even though
+            # the registry never opens them. Reserve additions before scanning.
+            font_regular_stats(directory, remaining)
+        except ValueError as error:
+            remedy = (
+                "Run 'metab cache clean --fonts --apply' to clear downloads, then retry."
+                if area == BLOBS_DIRNAME
+                else "Back up edits and run 'metab font remove <id>' for an unused set, then retry."
+            )
+            raise OSError(
+                f"{relative} would exceed its limit of {limit} entries. {remedy}"
+            ) from error
 
 
 def referenced_blob_digests(
@@ -1168,6 +1207,7 @@ def _materialize_installed_unlocked(
 ) -> _InstalledCopy:
     installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
     storage.ensure_directory(base, installed_rel)
+    _require_capacity(base, INSTALLED_DIRNAME, {f"{fontset.id}.fontset.yml"}, storage=storage)
     yaml_body = source_yaml_text if source_yaml_text is not None else _dump_fontset_yaml(fontset)
     rel = f"{installed_rel}/{fontset.id}.fontset.yml"
     data = yaml_body.encode("utf-8")
@@ -1427,6 +1467,19 @@ def pull_fontset(
             backend.ensure_directory(base, installed_rel)
             backend.ensure_directory(base, manifests_rel)
 
+            # Preflight the entire download before publishing even one new
+            # blob. Another set may have claimed the last slot during the fetch.
+            if needs_materialize:
+                _require_capacity(
+                    base, INSTALLED_DIRNAME, {f"{fontset.id}.fontset.yml"}, storage=backend
+                )
+            _require_capacity(base, MANIFESTS_DIRNAME, {f"{fontset.id}.yml"}, storage=backend)
+            _require_capacity(
+                base,
+                BLOBS_DIRNAME,
+                {f"{face.sha256}.woff2" for face in downloaded},
+                storage=backend,
+            )
             published: set[str] = set()
             new_bytes = 0
             resolved: list[ResolvedFontFace] = []

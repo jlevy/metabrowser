@@ -32,6 +32,15 @@ from softschema import CompileResult, compile_model
 from softschema.validate import parse_yaml_text
 
 FONTSET_CONTRACT_ID: Final = "metabrowser.fonts:Fontset/v1"
+BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
+    "kpress",
+    "public",
+    "hanken",
+    "hyperlegible",
+    "noto",
+    "plex",
+    "system",
+)
 FONTSET_MAX_BYTES: Final = 64 * 1024
 MANIFEST_MAX_BYTES: Final = 256 * 1024
 FONTSET_DATA_ROOT: Final = Path(__file__).resolve().parents[1] / "data/fontsets"

@@ -1252,6 +1252,12 @@ Metabrowser verifies the size and digest of each cached font before serving it.
 Run `metab font pull <id>` while online to replace missing or damaged downloads.
 Offline mode also blocks a download if the cache changes during a pull.
 
+If a pull would exceed a directory’s entry limit, it stops before installing files.
+Back up your edits and run `metab font remove <id>` for an unused fontset.
+Removal by ID works even if an overfull directory prevents listing the installed sets.
+To clear downloaded files while keeping your definitions, use
+`metab cache clean --fonts --apply`.
+
 If Metabrowser can’t verify every manifest, it keeps unused font files after a pull or
 removal. Restore access and run `metab font pull <id> --force` online to rebuild the
 affected manifest and retry cleanup.

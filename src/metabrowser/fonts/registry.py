@@ -32,9 +32,9 @@ from metabrowser.fonts.cache import (
     INSTALLED_DIRNAME,
     INSTALLED_SUFFIXES,
     MANIFESTS_DIRNAME,
-    MAX_FONTSET_FILES,
     STORAGE_REFUSAL_ERRORS,
     FontCacheStorage,
+    font_area_limit,
     font_regular_stats,
     installed_dir,
     manifest_blobs_present,
@@ -43,8 +43,8 @@ from metabrowser.fonts.cache import (
     parse_manifest_bytes,
     read_verified_blob,
 )
-from metabrowser.fonts.downloader import MAX_PARSED_FACES_PER_ROLE
 from metabrowser.fonts.schema import (
+    BUILTIN_FONTSET_IDS,
     BUILTIN_FONTSETS_DIR,
     FONTSET_CONTRACT_ID,
     FONTSET_ID_RE,
@@ -61,15 +61,6 @@ log = logging.getLogger(__name__)
 
 # Default active fontset for new sessions without a `metabrowser.interfaceFont` cookie.
 DEFAULT_FONTSET_ID: Final = "public"
-BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
-    "kpress",
-    "public",
-    "hanken",
-    "hyperlegible",
-    "noto",
-    "plex",
-    "system",
-)
 _SYSTEM_GENERIC_LABELS: Final[dict[str, str]] = {
     "-apple-system": "System sans",
     "system-ui": "System sans",
@@ -80,9 +71,6 @@ _OPENTYPE_TAG_PAIR_RE: Final = re.compile(r'"([A-Za-z0-9 ]{4})"\s+([0-9]+)')
 _SUFFIX_RANK: Final[dict[str, int]] = {
     suffix: index for index, suffix in enumerate(INSTALLED_SUFFIXES)
 }
-
-# Bound binary metadata independently, allowing a full stylesheet per built-in.
-_MAX_BLOBS: Final = MAX_PARSED_FACES_PER_ROLE * len(BUILTIN_FONTSET_IDS)
 
 type FontsetStatus = Literal["system", "cached", "stale", "not_cached", "invalid"]
 
@@ -362,12 +350,12 @@ class FontsetRegistry:
             self._cache_root if self._cache_root is not None else self._storage.default_cache_root()
         )
 
-    def _versions(self, root: Path, area: str, limit: int) -> _FileVersions:
+    def _versions(self, root: Path, area: str) -> _FileVersions:
         try:
             with self._storage.open_directory(
                 root, f"{FONTS_DIRNAME}/{area}", shared="keep"
             ) as directory:
-                files = font_regular_stats(directory, limit)
+                files = font_regular_stats(directory, font_area_limit(area))
         except FileNotFoundError:
             return {}
         return {name: _version(st) for name, st in files.items() if stat.S_ISREG(st.st_mode)}
@@ -377,9 +365,9 @@ class FontsetRegistry:
             root = self.cache_root
             return _Inputs(
                 root,
-                self._versions(root, INSTALLED_DIRNAME, MAX_FONTSET_FILES),
-                self._versions(root, MANIFESTS_DIRNAME, MAX_FONTSET_FILES),
-                self._versions(root, BLOBS_DIRNAME, _MAX_BLOBS),
+                self._versions(root, INSTALLED_DIRNAME),
+                self._versions(root, MANIFESTS_DIRNAME),
+                self._versions(root, BLOBS_DIRNAME),
             )
         except STORAGE_REFUSAL_ERRORS as error:
             log.warning("Font storage unavailable. Using packaged fontsets. %s", error)
