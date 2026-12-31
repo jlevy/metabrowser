@@ -3,14 +3,18 @@ type: is
 id: is-01m8cwdyzkmr5se3amyrmb5tc2
 title: "test_nothing_in_the_files_panel_moves_from_document_start_to_settled: a 0.00004 shift once in CI"
 kind: bug
-status: in_progress
+status: open
 priority: 3
-version: 8
+version: 10
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47555474843/job/145784674100
     title: Repeated Files navigation shift with exact rectangles
     at: 2026-12-05T18:57:03.223Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/53004329252/attempts/1
+    title: "Website PR 1365 at 27a9a68be: Refresh x263 to x200 at 716 ms before first tree frame at 1082 ms. The shift matches the 61 px network control plus 2 px gap. Reproduce with a server response split before that control."
+    at: 2026-12-31T17:12:09.005Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -18,7 +22,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-26T21:33:20.755Z
-updated_at: 2026-12-31T17:11:59.951Z
+updated_at: 2026-12-31T17:12:10.757Z
 started_at: 2026-12-05T18:56:33.837Z
 ---
 CI on https://github.com/jlevy/metabrowser/pull/891 at d9463651 (run 45897013864, attempt 1, chrome 1/6): tests/test_files_totals_stable_chrome.py failed one of its 31 cases, 'ignored slow 180px light', with a layout shift of 4.4e-05 at 103 ms whose sources were button#nav-refresh.icon-btn.nav-refresh and div#root-details.root-details. The PR touches no Files panel code; the same test passed 3/3 locally at that head and on the job's one re-run. Find what moves the refresh button and root details by a fraction of a pixel on a slow, narrow pane, rather than loosening the zero-shift bound.
