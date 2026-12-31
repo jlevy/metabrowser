@@ -89,7 +89,7 @@ async function loadFullJsonl(container, ctx, generationMap, abortMap, renderWith
     }
     renderMetadataNotice(
       container,
-      "Could not read the full log. Reload or switch to Session or Tail.",
+      "Could not read the full log. Reload the page to try again, or switch to Session or Tail.",
     );
   } finally {
     if (controller && abortMap.get(container) === controller) {
