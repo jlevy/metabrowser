@@ -17,6 +17,32 @@ weight measurement, claim-bound commits and resumes, single re-entrant disposal,
 two-tier connected and detached budgets with tab pins, dependent-path dirty marking,
 cold-boot adoption, and bfcache `pagehide`/`pageshow` hooks.
 
+The GitHub session alternates issues and pull requests with large comments through the
+same store. It records estimated response sizes, how many pages stay resident, and
+whether a discussion that grows beyond the per-page limit is released on leave.
+
+```console
+$ node tests/dom/github-surface-retention-session.js --discussion-budgets
+{
+  "chargedKiB": [
+    515,
+    523,
+    515,
+    523,
+    515
+  ],
+  "counts": [
+    1,
+    2,
+    2,
+    2,
+    2
+  ],
+  "oversizedDisposed": true
+}
+? 0
+```
+
 ```console
 $ node tests/dom/file-surface-retention-session.js
 {

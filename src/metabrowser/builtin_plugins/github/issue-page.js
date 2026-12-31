@@ -13,6 +13,7 @@ import {
   buildConversationCard,
   parseUnifiedTimelineProjection,
   renderTimelineEventRow,
+  reportResponseBytes,
   scrollToCommentFragment,
   sharedRenderedTextCache,
 } from "./conversation-view.js";
@@ -962,6 +963,7 @@ export function issuePartText(record, part) {
  *   isOnline?(): boolean,
  *   formatHold?(liftMs: number, nowMs: number): string,
  *   render(model: IssueModel): void,
+ *   onRawPayloadBytes?: (bytes: number) => void,
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   renderTimeline?(projection: import("./conversation-view.js").UnifiedTimelineProjection): void,
  *   textUnavailable?(part: string, text: string, note: string | null): void,
@@ -1200,6 +1202,7 @@ export function createIssueController(deps, options) {
   function accept(next) {
     const revised = next.record_revision !== mdRevision;
     envelope = next;
+    reportResponseBytes(deps.onRawPayloadBytes, next);
     unanswered = 0;
     if (next.state === "current" || revised) {
       askedAt = null;
@@ -1572,6 +1575,9 @@ export function createIssueController(deps, options) {
       const cachedTimeline = initialTimeline;
       initialTimeline = null;
       deps.renderTimeline?.(cachedTimeline);
+    }
+    if (envelope) {
+      reportResponseBytes(deps.onRawPayloadBytes, envelope);
     }
     paint();
     if (
@@ -2485,6 +2491,7 @@ export function mountIssuePage(container, ctx, mb) {
   const controller = createIssueController(
     {
       savedData: mb.savedGitHubData,
+      onRawPayloadBytes: ctx.onRawPayloadBytes,
       keep: issueKeep,
       request(method, route, options = {}) {
         if (method === "GET" && route === expectedIssueRoute && !options.etag) {

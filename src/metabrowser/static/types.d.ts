@@ -88,6 +88,8 @@ type MetabrowserRenderContext = {
   /** A pull request's page opened by a reader's selection in the Pulls tab: what the tab read
    *  of its record, and how long the page waits before it fetches one the cache lacks. */
   reader?: MetabrowserPullReader | null;
+  /** Replace this route-backed page's retained response weight after a read or refresh. */
+  onRawPayloadBytes?: (bytes: number) => void;
   /** The Pulls tab's host, when the shell mounts the list in the tab. */
   pullsNav?: MetabrowserPullsNavHost;
   /** The Issues tab's host, when the shell mounts the list in the tab. */
