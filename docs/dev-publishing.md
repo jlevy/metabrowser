@@ -9,7 +9,7 @@ See [Release Notes](#release-notes).
   Keep long-lived PyPI tokens out of the repository.
 - **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
   tag and a signed, notarized disk image.
-  The owner unlocks the signing keychain, checks the download, and approves the image
+  The owner approves the tagged signing job, checks the download and approves the image
   checksum and notes. The agent publishes the approved draft.
 
 ## Agent-Operated Releases
@@ -29,8 +29,8 @@ Before publication, confirm the version tag is absent or resolves to that approv
 commit. Stop if an existing tag resolves elsewhere.
 If any preflight check cannot be completed, do not publish.
 
-The Python release pipeline triggers on `push: tags: ["v*"]` (matching
-`macos-release.yml`):
+The Python release pipeline runs on `v*` tags.
+App tags use `macos-v*`.
 
 1. `plan` (`devtools/release_plan.py validate-tag`) validates strict semver `vX.Y.Z`,
    exact match with `metabrowser.__version__`, ancestry on `origin/main`, empty
@@ -124,7 +124,7 @@ release, verify all four buckets below:
 | **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT --require-rehearsal"` |
 | **Cache-free Tier 4 full matrix & build-once artifacts** (4-Python `unit`/`goldens`/`serial`/`chrome`, all 3 `admitted-git` releases, `macos-26` `test-macos`, wheel/sdist SHA-256 manifest, isolated wheel smoke test) | GitHub Actions (`_release-gate.yml`) | Rehearse via `release-rehearsal.yml` before tagging; re-executed automatically on `v*` tag in `publish.yml` |
 | **Live GitHub read-only smoke tests** (`make test-live-github`) | Nightly (`nightly.yml`) or local | Confirm latest `nightly.yml` `live-github` job is green, or run `make test-live-github` locally |
-| **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3, 9, and 10 of the [Release Checklist](#release-checklist) |
+| **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3 and 9 through 12 of the [Release Checklist](#release-checklist) |
 
 ## First-Time PyPI Setup
 
@@ -289,9 +289,23 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
     Record the installer version, source commit, installed path and comparison result as
     the fresh-install evidence.
 
-For the first release, the intended tag and package version are `v0.1.0` and `0.1.0`.
-The macOS app releases on its own, under its own tags, with the
-[App Release Checklist](#app-release-checklist).
+11. Compare the wheel’s `metab docs installation`, `metab docs cli` and
+    `metab docs plugins` with the approved manuals.
+    The skill comes from the same commit separately.
+    Run the installed skill’s local invocation and check the version a fallback
+    `uvx metabrowser@latest` actually selects under the operator’s cutoff.
+    Confirm `metab open`, `metab doctor` and `metab docs` are available on the new CLI.
+    Check the [walkthrough screenshots](guide-ui-walkthrough.md) against this build on
+    public or synthetic examples before shipping.
+
+12. Alongside a clean install, test an upgrade from the previous published version.
+    Start with a disposable cache populated by that version.
+    Check pull requests, issues and activity offline before the upgrade, after it, after
+    restart and again with the previous CLI. Keep the older plugin environment available
+    and check the [SDK migration](plugin-sdk-reference.md#the-sdk-version) before
+    announcing compatibility.
+    Record the versions tested and the
+    [rollback procedure](guide-installation.md#upgrade-and-roll-back).
 
 ## Choosing a Version
 
@@ -328,85 +342,61 @@ The tag workflow also requires the published wheel before signing.
 
 ## macOS App Releases
 
-The native app is released on its own under `macos-v<version>` tags.
-The [app release runbook](../apps/macos/README.md#each-release) describes how the owner
-approves the draft and the agent publishes it with `--latest=false`. Its tag is created
-on GitHub before the draft, since a draft does not create its tag and
-`gh release create --verify-tag` refuses a missing one.
-One rule covers every app release:
-
-1. Record the approved, gated full commit SHA as `RELEASE_COMMIT`, as in
-   [Agent-Operated Releases](#agent-operated-releases).
-
-2. Check the tag. It must be absent, which this command reports as a 404, or, on a retry
-   after a transient failure, already resolve to `RELEASE_COMMIT`, in which case skip
-   step 3. Stop if it resolves to any other commit.
-
-   ```shell
-   gh api repos/jlevy/metabrowser/git/ref/tags/macos-vX.Y.Z --jq .object.sha
-   ```
-
-3. Create the tag at that SHA, then confirm it resolves to `RELEASE_COMMIT`:
-
-   ```shell
-   gh api repos/jlevy/metabrowser/git/refs \
-     -f ref=refs/tags/macos-vX.Y.Z -f sha="$RELEASE_COMMIT"
-   gh api repos/jlevy/metabrowser/git/ref/tags/macos-vX.Y.Z --jq .object.sha
-   ```
-
-4. Create the draft on that tag with
-   `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false`, the
-   [approved app notes](../apps/macos/README.md#release-notes), and the release assets.
-
-5. After the owner checks the draft’s download and approves the image’s SHA-256 and the
-   notes, publish it without making it the Latest release, so the Python package’s
-   release stays Latest:
-
-   ```shell
-   gh release edit macos-vX.Y.Z --draft=false --latest=false
-   gh api repos/jlevy/metabrowser/releases/latest --jq .tag_name   # not macos-vX.Y.Z
-   ```
-
-   In the web UI, untick “Set as the latest release” before publishing.
-
-Never push a tag from a clone: session git credentials are branch-scoped, and the API
-call takes the approved SHA itself, so nothing local resolves it.
-The agent runs these commands once the owner has approved `RELEASE_COMMIT`, as it
-creates the Python package’s tag; the owner decided that on November 17, 2026 (Q8 of the
-[macOS publishing plan](project/specs/active/plan-2026-11-16-macos-app-publishing.md#open-questions)).
+The 0.2.0 alpha shipped with CLI 0.19.0. For the first Developer ID signed and notarized
+release, planned as 0.3.0, publish the CLI first.
+Its new app contract includes `metab font pull --all --builtins-only`. Until CLI 0.20.0
+reaches PyPI and passes [qualification](#choosing-a-version), keep
+`MetabRequirement.isReleased` false.
+The app’s `VERSION` and the published download instructions still describe 0.2.0.
 
 ### App Release Checklist
 
-The app’s releases follow
-[the release runbook](../apps/macos/README.md#building-a-release), whose steps this
-checklist names in order; the runbook has the commands.
-Creating a `macos-v*` tag on GitHub automatically triggers
-`.github/workflows/macos-release.yml` (`check` → `test` → `sign` → `draft`), which
-validates release invariants, runs `make macos-test` and `tests/test_present.py` on
-`macos-26`, builds the DMG, attests build provenance, and creates the draft release.
-Before tagging,
-[rehearse the approved app commit](#testing-and-rehearsing-the-release-process-safely)
-and run the macOS readiness check with `--require-rehearsal`. The tag workflow requires
-Developer ID signing, notarization and stapling.
+1. Verify the latest published CLI and qualify the app against that exact wheel.
+   In the app preparation pull request set the minimum and `isReleased`, update
+   `apps/macos/VERSION`, assemble the [app notes](../apps/macos/README.md#release-notes)
+   and clear the native fragment queue.
+   Keep the public download link on the alpha until the new image is public.
+   Run `make verify`, `make macos-test` and the
+   [manual setup and upgrade checks](project/qa/qa-macos-app-hand-checks.md).
 
-1. The owner has completed O4 for CI signing or verified local signing with
-   `make macos-signing-check`, and confirmed O5’s repository settings.
-2. The latest published `metab` is verified on PyPI and set as the app’s minimum.
-   `RELEASE_COMMIT` includes that requirement, `MetabRequirement.isReleased` set to
-   true, and the app version and notes (with no leftover `apps/macos/changelog.d/`
-   fragments). The owner approved that commit.
-3. The tag `macos-vX.Y.Z` is created at `RELEASE_COMMIT` via `gh api`, triggering
-   `.github/workflows/macos-release.yml` (or built locally with `make macos-release`).
-4. For CI notarized releases, the owner approves the `macos-release` deployment in the
-   web UI after confirming the run’s commit matches `RELEASE_COMMIT`; for local builds,
-   the owner unlocks the release keychain and locks it again afterward.
-5. The draft holds the image and its checksum, with the notes, not as Latest.
-6. `make macos-check-release` with `BUILT=ci` (or `BUILT=local`) and `EXPECTED_TEAM_ID`
-   passes on the draft and passes with `LAUNCH=1` at the Mac.
-7. The owner tested the draft’s download on a Mac or VM.
-8. The owner approved the image’s SHA-256 and the notes; the draft is published with
-   `--latest=false`, and the check passes again on the published release.
-9. The release’s approval record holds what the runbook lists.
+2. Record the landed commit’s full SHA as `RELEASE_COMMIT`. Confirm O4 and O5 with the
+   owner,
+   [rehearse that exact commit](#testing-and-rehearsing-the-release-process-safely) and
+   require a passing readiness check before tagging.
+
+   ```shell
+   make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT --require-rehearsal"
+   ```
+
+3. Obtain owner approval for that commit and the notes.
+   From the approved checkout look up the tag on GitHub.
+
+   ```shell
+   V="$(cat apps/macos/VERSION)"
+   gh api "repos/jlevy/metabrowser/git/ref/tags/macos-v$V" --jq .object.sha
+   ```
+
+   Create the tag only after confirming its absence.
+   Stop on lookup errors or a different SHA. If the tag already points to
+   `RELEASE_COMMIT`, inspect the existing run and draft before retrying.
+   For a new tag, create it at the approved SHA and verify the result.
+
+   ```shell
+   gh api repos/jlevy/metabrowser/git/refs \
+     -f ref="refs/tags/macos-v$V" -f sha="$RELEASE_COMMIT"
+   gh api "repos/jlevy/metabrowser/git/ref/tags/macos-v$V" --jq .object.sha
+   ```
+
+4. The tag starts [the release workflow](../.github/workflows/macos-release.yml).
+   Only the owner approves the `macos-release` deployment, in the web UI after
+   confirming the run’s commit.
+   CI signs, notarizes, staples, attests and creates the draft.
+   Follow [Each Release](../apps/macos/README.md#each-release) for the download checks
+   with `BUILT=ci`, the owner’s launch and upgrade checks, approval of the digest and
+   notes, and publication with `--latest=false`. Verify the immutable assets again,
+   confirm the CLI remains Latest, then update the
+   [installation guide](guide-installation.md#the-macos-app) to point to the published
+   image.
 
 ## Release Notes
 
@@ -457,8 +447,8 @@ name cannot be reused
 ([Immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)).
 The
 [macOS publishing plan](project/specs/active/plan-2026-11-16-macos-app-publishing.md)
-has the owner turn them on before the app’s first release (its step O5), with a tag
-ruleset that stops `v*` and `macos-v*` tags being moved or deleted.
+records the repository setting and tag protections under O5. Confirm them before
+creating a release tag.
 
 - If publication succeeds with a defective artifact, on PyPI or in an app release, fix
   the defect and publish a new patch version; do not delete and reuse the version.
@@ -468,14 +458,19 @@ ruleset that stops `v*` and `macos-v*` tags being moved or deleted.
 - If it fails for a reason that needs a change to the code or the workflow, fix it on a
   branch, rerun `make verify`, and release the next patch version from the validated
   commit. A run takes its workflow from the tagged commit, so the existing tag cannot
-  pick up the fix. The spent version’s GitHub release stays, with no package on PyPI
-  behind it: edit its notes, which stay editable, to say it was not published and to
-  name the replacement version.
+  pick up the fix. If a GitHub release already exists for a version absent from PyPI,
+  correct its notes and name the replacement version.
 - The macOS app follows the same rule from the moment its `macos-v*` tag exists, which
   is before anything is signed: a transient failure, such as a notary timeout, is
   retried at the same tag, and a failure that needs a change, such as a rejected
   notarization or a draft that fails its check, is fixed in a new commit released under
   the next version.
+
+The release owner keeps the Mac release on hold if the CLI fails verification.
+For an app-only failure, keep the qualified CLI available and pause further app
+promotion. Record a contact for installation and crash reports and monitor them through
+the first day. Point affected users to the
+[previous compatible pair](guide-installation.md#upgrade-and-roll-back).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

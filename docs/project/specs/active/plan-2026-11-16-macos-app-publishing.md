@@ -1,25 +1,25 @@
 # Plan for Publishing the macOS App
 
-**Date:** 2026-11-16 (last updated 2026-12-27)
+**Date:** 2026-11-16 (last updated 2026-12-30)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 tooling, Phase 2 CI release workflow (`mb-3ey5`, `mb-yqrs`,
-`mb-mww5`), CLI 0.17.0 qualification (`#1058`), and the `make macos-test` release gate
-and rehearsal workflow (`#1167`, `macos-release-rehearsal.yml`) are implemented.
-Following the owner’s two-stage alpha rollout decision of 2026-12-08, unsigned alpha
-`macos-v0.1.0` was published through `.github/workflows/macos-release.yml`
-(`MACOS_RELEASE_SIGNING_MODE=unsigned-alpha`, `mb-hijo` closed, `9be96cd39`) to validate
-the tag, build, attestation, draft, and unnotarized install instructions.
-Enabling Developer ID signing and Apple notarization for `macos-v0.2.0` (`mb-r3gg`) by
-completing O4/O5 and switching `MACOS_RELEASE_SIGNING_MODE` to `notarized`, plus CI cask
-lint (`mb-eoez`) and CI dev-app launch testing (`mb-epgm`), remain open.
-Design bead `mb-hl2i` (under `mb-wzsl`) is closed; this plan details the open items of
-`mb-e9fm` (Developer ID signing, notarization, a DMG, and a Homebrew cask) in the
-[native macOS app plan](plan-2026-11-10-native-macos-app.md).
-The owner answered Q1, Q2, Q3, and Q5 on 2026-11-16 and Q6, Q7, and Q8 on 2026-11-17; Q4
-is open ([Open Questions](#open-questions)). No Developer ID build has been made yet, so
-the runbook’s signing-session checks remain to be confirmed with `mb-r3gg`.
+**Status:** The [0.1.0](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.1.0)
+and [0.2.0](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0) alphas
+shipped with ad hoc signatures, without Apple notarization.
+0.2.0 was qualified against CLI 0.19.0. The first Developer ID signed and notarized
+image is planned for `macos-v0.3.0` (`mb-r3gg`). The tag workflow requires notarization.
+The [rollout plan](#rollout-plan) starts with publishing and qualifying the CLI needed
+for background font downloads.
+
+O4 (CI signing setup) and O5 (repository settings) are recorded as complete.
+O1 through O3 remain open for the owner’s local signing setup.
+The first real CI signature, both notarizations, the owner’s approvals and the download
+checks remain unverified.
+The approval record must include them.
+The cask and launch checks (`mb-eoez` and `mb-epgm`) are separate follow-ups.
+See the [native app plan](plan-2026-11-10-native-macos-app.md) and
+[owner-only steps](#owner-only-steps).
 
 ## Overview
 
@@ -42,19 +42,8 @@ It compares the two setups’ practices, checks both against Apple’s and GitHu
 guidance, and lists what to build, what only the owner can do, and how each step is
 verified. It records practices, not that repository’s configuration.
 
-Most of the pipeline already exists: `make macos-release` signs with the hardened
-runtime, notarizes and staples the app and the image, and checks the image
-([Building a Release](../../../../apps/macos/README.md#building-a-release)). What is
-missing is narrower:
-
-- a signing setup that works on the build Mac, keeps the identity locked except during a
-  release the owner started, and has a command that says what is wrong with it;
-- checks that cover what Gatekeeper checks, on the build output and on the copy a user
-  downloads, including quarantine and App Translocation;
-- a release job that signs from a `macos-v*` tag with secrets no other job can reach;
-- provenance a downloader can check: the checksum, GitHub’s asset digest, the immutable
-  release’s attestation, and, for a CI build, a build provenance attestation;
-- one written runbook for the owner’s part.
+The [release runbook](../../../../apps/macos/README.md#building-a-release) gives the
+operator commands. The initial assessment below records why the checks were added.
 
 ## Goals
 
@@ -103,7 +92,7 @@ missing is narrower:
 
 ## Background
 
-### Current State
+### Initial Assessment
 
 Verified on 2026-11-16 on the build Mac (macOS 26.5.2, Xcode 26.6, `notarytool` 1.1.2)
 and in the repository at `main` commit `1dcbe93f1`:
@@ -119,7 +108,7 @@ and in the repository at `main` commit `1dcbe93f1`:
 | CI | `.github/workflows/macos-app.yml` | Tests, builds, rehearses the release ad hoc; no secrets; actions pinned by SHA |
 | First-run checks | `scripts/check-setup-flows.sh` | Manual: no `metab`, an old `metab`, a launch from the image; a translocated launch is listed as not covered |
 
-The build Mac cannot sign or notarize yet:
+At the time of that assessment the build Mac could sign neither the app nor the image.
 
 - `security find-identity -v -p codesigning` reports 0 valid identities.
   Without `-v` it lists one Developer ID Application identity, in the login keychain.
@@ -133,11 +122,11 @@ The build Mac cannot sign or notarize yet:
   `release.sh` checks `find-identity -v`, so it refuses the build.
 - No `notarytool` keychain profile is stored.
 
-On GitHub (read with `gh api`): the repository has no Actions secrets, one environment,
-`pypi`, with no protection rules, no rulesets, immutable releases off, and the
-repository’s “require actions pinned to a full-length commit SHA” policy off
-(`devtools/check_supply_chain.py` enforces the pinning instead).
-No `macos-v*` tag or release exists.
+The GitHub check at that commit found no Actions secrets, one environment, `pypi`, with
+no protection rules, no rulesets, immutable releases off, and the repository’s “require
+actions pinned to a full-length commit SHA” policy off (`devtools/check_supply_chain.py`
+enforces the pinning instead).
+No `macos-v*` tag or release existed at that point.
 
 ### Practices Compared
 
@@ -310,11 +299,10 @@ For each topic compared, this plan follows current practice:
 
 ### Approach
 
-Keep the existing scripts as the one implementation, used locally and in CI, and add
-what the gap table names.
-The job that holds signing secrets runs only Apple’s tools and pinned GitHub actions:
-building and notarizing need Swift and Xcode, not the Python and npm environments, so no
-third-party package code runs where the keys are.
+The same scripts build and verify the image locally and in CI. The job that holds
+signing secrets runs only Apple’s tools and pinned GitHub actions: building and
+notarizing need Swift and Xcode, not the Python and npm environments, so no third-party
+package code runs where the keys are.
 Every check is a script that exits nonzero, so the same script gates a local release,
 CI, and the owner’s acceptance of a download.
 
@@ -360,11 +348,13 @@ more than instructions where they can:
 Signing on the owner’s Mac from the locked keychain is therefore the lower-exposure
 path: the key cannot leave the keychain, each signing needs the owner’s answer at the
 Mac, and the profile works only while the owner has the keychain unlocked.
-That supports Q1’s answer, 0.1.0 signed locally.
-CI signing keeps one residual risk, an injected agent approving a deployment through the
-API, which the owner weighs again before the first CI release.
+The tagged workflow instead uses a dedicated CI certificate.
+The owner must verify the commit in the web UI before approving the deployment.
 
 ### Gap Table
+
+This table records the initial November assessment and proposals.
+See [Rollout Plan](#rollout-plan) for current requirements.
 
 | Item | Metabrowser | Current practice | Proposal |
 | --- | --- | --- | --- |
@@ -386,7 +376,7 @@ API, which the owner weighs again before the first CI release.
 | Workflow guard | SHA pins checked | n/a | An allowlist for the release workflow (`mb-yqrs`) |
 | Checksums and digests | `.sha256` | Digest shown by GitHub | Keep, and compare both (`mb-xd4o`) |
 | Attestation | None | `actions/attest` | Attest a CI-built image (`mb-mww5`) |
-| Immutable release | Off | Generally available | On before 0.1.0 (O5, Q3) |
+| Immutable release | Off | Generally available | Enable for future releases (O5, Q3) |
 | Release notes, Latest | Draft, not Latest | n/a | Keep, and publish with `--latest=false`; notes in the runbook (`mb-63cx`) |
 | Updates | None; cask template | Cask now, Sparkle later | Recommend; owner decides (Q4, `mb-fl72`) |
 | Homebrew cask | Rendered and checked, never linted | `brew style` and `brew audit` | Lint it in CI (`mb-eoez`); the tap and cask after the alpha’s first feedback (O6, Q5) |
@@ -397,81 +387,29 @@ API, which the owner weighs again before the first CI release.
 
 ### Release Flow
 
-Both paths follow one order, so the tag exists before anything is signed and the owner
-accepts a download before anything is published.
-[macOS App Releases](../../../dev-publishing.md#macos-app-releases) holds the tag rule:
+Use the [app release checklist](../../../dev-publishing.md#app-release-checklist) for
+the exact SHA, readiness, tag and retry procedure.
+The tag starts
+[.github/workflows/macos-release.yml](../../../../.github/workflows/macos-release.yml).
+Its jobs run in order.
 
-1. **Approve the commit.** The version change lands on `main`, and the owner approves
-   `RELEASE_COMMIT`, its full SHA.
-2. **Create the tag** on GitHub at that SHA with `gh api …/git/refs`, after checking
-   that it is absent, or, on a retry, already at `RELEASE_COMMIT`. It is never pushed
-   from a clone. A draft does not create its tag, and `gh release create --verify-tag`
-   refuses a missing one.
-3. **Go ahead with notarization:** locally, the owner unlocks the release keychain; from
-   CI, the owner confirms that the waiting run’s commit is `RELEASE_COMMIT` and approves
-   the `macos-release` deployment in the web UI.
-4. **Build, sign, notarize, and draft**, as below.
-5. **Check the draft** with
-   `make macos-check-release TAG=macos-vX.Y.Z BUILT=local EXPECTED_TEAM_ID=TEAMID` or
-   `BUILT=ci`, then O8 on the draft’s download.
-6. **Approve the image’s SHA-256 and the notes, and publish** the draft with
-   `gh release edit macos-vX.Y.Z --draft=false --latest=false`, so the Python package’s
-   release stays Latest; the published run of `make macos-check-release` confirms it.
+1. `check` verifies the tag, commit ancestry, app version, release notes, empty native
+   fragment queue, published runtime flag and absence of existing assets.
+2. `test` qualifies the checkout CLI and the exact published minimum, runs
+   `make macos-test` and tests LaunchServices on the tagged commit.
+3. `sign` waits for the owner to verify the SHA and approve the protected deployment.
+   The job has read access to repository contents.
+   It checks the tag again, signs and notarizes both the app and DMG, staples their
+   tickets, cleans up the temporary keychain and records separate digests for the image
+   and checksum file.
+4. `draft` verifies both files against the signing job’s digests, attests the image and
+   creates the draft with `--verify-tag --latest=false`. Only this job can write the
+   draft. It has no Apple credentials.
 
-Once the tag exists it is permanent: a failure after step 2 that needs a change is
-released under the next version, and a transient failure is retried at the same tag
-([Failure Handling](../../../dev-publishing.md#failure-handling)).
-
-Local, for 0.1.0, once O1 to O3 are done:
-
-- `make macos-signing-check` reports every piece ready and the release keychain
-  unlocked.
-- `make macos-release SIGN_IDENTITY=… SIGN_KEYCHAIN=… APPLE_KEYCHAIN_PROFILE=metabrowser-notary`,
-  run at `RELEASE_COMMIT`, builds, signs, notarizes and staples the app, packages,
-  notarizes and staples the image, reads both notary logs, checks the image, and writes
-  the checksum and cask.
-  It asks twice for the key, once per signing.
-  The app’s notarization wait can outlast the 15-minute lock; if it does, signing and
-  submitting the image first ask to unlock the keychain again.
-  The owner locks the keychain when it finishes.
-- `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false` attaches the
-  image and checksum, as the app README shows.
-- Its provenance is the checksum, GitHub’s digest, and, once published with immutable
-  releases on, the release attestation that `gh release verify-asset` checks.
-  It has no build provenance attestation: only a workflow can make one, and a workflow
-  that attested an image it did not build would claim a build that did not happen.
-
-From CI, for the next release, once O4 is done: creating the tag starts
-`.github/workflows/macos-release.yml`. Its `concurrency` group is the tag’s ref, with
-`cancel-in-progress: false`, so a second run for the same tag, such as a re-run, waits
-instead of cancelling one that is signing.
-
-1. **`check`**, with no environment and `contents: read` only, validates the tag against
-   `macos-v$(cat apps/macos/VERSION)` and that its commit is on `main`, and ends the run
-   when the tag’s release already has assets.
-   It catches mistakes only: it runs from the tagged commit’s own workflow file, which a
-   hostile tag supplies.
-2. **`sign`** needs `check`, waits for the owner’s approval of the `macos-release`
-   environment in the web UI, given only after the owner confirms that the run’s commit
-   is `RELEASE_COMMIT`, then checks out the tag, imports the CI identity and the
-   committed G2 intermediate into a temporary keychain with a random password generated
-   in the job, writes the API key to a mode 0600 file, runs the signing doctor, runs
-   `make macos-release`, deletes the keychain and the key (`always()`), and uploads the
-   image and checksum. Permissions: `contents: read` only.
-3. **`draft`** needs `sign`, holds no Apple secrets, attests the image, and creates the
-   draft release with `--verify-tag --latest=false`. Permissions: `contents: write`,
-   `id-token: write`, `attestations: write`.
-4. The owner runs or watches
-   `make macos-check-release TAG=macos-vX.Y.Z BUILT=ci EXPECTED_TEAM_ID=TEAMID` on the
-   draft, which also verifies the attestation, then does O8 and publishes as in step 6
-   above.
-
-Once the release workflow exists, a release built locally is the exception: its tag
-starts a run that waits at the approval, which the owner rejects, so the job ends
-without secrets. The asset names, today the image and its checksum, come from one
-function in `common.sh` that `release.sh`, the workflow’s upload and attestation, and
-`check-release.sh` all use.
-`publish.yml` still runs its job only for `v` tags, so neither path reaches PyPI.
+Follow [Each Release](../../../../apps/macos/README.md#each-release) for the `BUILT=ci`
+download and launch checks, O8 and the owner’s approval of the digest and notes.
+Preserve both assets through publication and check them again.
+A local rehearsal uses ad hoc signing and cannot supply the tagged draft.
 
 ### Components
 
@@ -514,7 +452,7 @@ and its cask.
 | `mb-yqrs` | An allowlist for the release workflow | 2 | none |
 | `mb-mww5` | The release workflow | 2 | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-3ey5`, `mb-yqrs` |
 | `mb-hijo` | `0.1.0` unnotarized alpha end-to-end CI test and unnotarized install docs | 2 | `mb-mww5` |
-| `mb-r3gg` | `0.2.0` notarized CI release (O4/O5 + flip `MACOS_RELEASE_SIGNING_MODE=notarized`) | 2 | `mb-hijo`, O4, O5 |
+| `mb-r3gg` | First Developer ID signed and notarized CI release, targeting `0.3.0` | 2 | Published CLI, rehearsal, O4, O5, O7, O8 |
 | `mb-eoez` | Lint the generated cask in CI | 2 | none |
 | `mb-epgm` | Launch the development build in CI | 2 | none |
 
@@ -528,7 +466,7 @@ It never approves a deployment and never calls the pending-deployments endpoint
 (`POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`): the owner
 approves `macos-release` deployments only in the web UI ([Who Can Sign](#who-can-sign)).
 
-`mb-qu6j` lands and runs first, and each step below fixes what its report names.
+Run `make macos-signing-check` on the owner’s Mac when completing O1 through O3.
 
 - [ ] **O1. Set up the release keychain** on the build Mac:
   - Install the G2 intermediate, “Developer ID - G2”, into the login keychain from the
@@ -578,7 +516,7 @@ approves `macos-release` deployments only in the web UI ([Who Can Sign](#who-can
     --keychain ~/Library/Keychains/metabrowser-release.keychain-db
   ```
 
-- [ ] **O4. For CI signing, before the next release (Q1):**
+- [x] **O4. CI signing setup (Q1).** Recheck these settings before approval.
   - as the Account Holder, create a second Developer ID Application certificate, for CI
     only, from a signing request made outside the release keychain, and export it as a
     `.p12` with a strong password, so the owner’s key never leaves the release keychain
@@ -593,13 +531,12 @@ approves `macos-release` deployments only in the web UI ([Who Can Sign](#who-can
   - delete the CI identity from the Mac, the exported `.p12`, and the downloaded `.p8`;
     the `.p12` password then lives only in its secret.
 
-- [ ] **O5. Repository settings, before 0.1.0 is published (Q3):** turn on immutable
-  releases, add a tag ruleset that stops `v*` and `macos-v*` tags being moved or
-  deleted, and optionally turn on the “require actions to be pinned to a full-length
-  commit SHA” policy.
+- [x] **O5. Repository settings (Q3).** Check immutable releases and the ruleset
+  protecting `v*` and `macos-v*` tags against moves and deletion before tagging.
+  Verify the new release’s immutability after publication.
 
 - [ ] **O6. Create the tap repository and publish the cask** after the alpha’s first
-  round of feedback, not with 0.1.0 (Q5).
+  round of feedback (Q5).
 
 - [ ] **O7. Approve each release,** in this order:
   1. the exact `RELEASE_COMMIT`, after which its tag is created
@@ -755,14 +692,14 @@ owner’s Mac.
   and the real workflow passes.
 
 - [x] **`mb-mww5` The release workflow.** `.github/workflows/macos-release.yml` as in
-  [Release Flow](#release-flow): `push` of `macos-v*` tags only; the `check`, `sign`,
-  and `draft` jobs with their permissions; `concurrency` per ref with
+  [Release Flow](#release-flow): `push` of `macos-v*` tags only; the `check`, `test`,
+  `sign`, and `draft` jobs with their permissions; `concurrency` per ref with
   `cancel-in-progress: false`; a full clone for the build number;
   `persist-credentials: false`; a timeout above two notarizations; actions pinned by
   full SHA and reviewed in `SUPPLY-CHAIN-SECURITY.md`; the notary logs kept as workflow
-  artifacts, not release assets; and the asset names from `common.sh`. Uses explicit
-  `MACOS_RELEASE_SIGNING_MODE` (`unsigned-alpha` for `0.1.0` end-to-end validation under
-  `mb-hijo`, flipping to `notarized` for `0.2.0` under `mb-r3gg` once O4/O5 are set).
+  artifacts, not release assets; and the asset names from `common.sh`. The tag workflow
+  fixes `MACOS_RELEASE_SIGNING_MODE=notarized`. Ad hoc packaging runs in the
+  credential-free rehearsal.
 
 - [ ] **`mb-eoez` Lint the cask in CI.** `macos-app.yml` runs `brew style` and an
   offline `brew audit --cask` on the rendered rehearsal cask in a scratch tap, with
@@ -787,27 +724,36 @@ owner’s Mac.
 | `mb-qu6j` | Run on the build Mac before O1 to O3, it must report exactly the missing release keychain, the missing G2 intermediate, and the missing profile, and that report is recorded; `test-scripts.sh` feeds it recorded `security` and `openssl` output for valid, missing-intermediate, expiring, mismatched, locked, and unlocked cases |
 | `mb-4hwg` | `test-scripts.sh` checks the new readers on copies of a system binary signed ad hoc with and without `--options runtime`; CI runs the extended `check-dmg.sh` on both images; the Developer ID branch is proven by the first signed build; the zlib measurements are recorded in `make-dmg.sh` |
 | `mb-tfap` | `test-scripts.sh` runs the log reader on fixture logs: accepted with no issues, accepted with a warning, invalid with an error, and, under `NOTARIZE=1`, a missing and an unparsable log; the pre-submission check is proven by the first signed build |
-| `mb-xd4o` | Run with `BUILT=local` on the 0.1.0 draft before it is published and again once published, and with `BUILT=ci` on the first CI draft; `test-scripts.sh` shows a missing attestation failing `BUILT=ci` |
-| `mb-u36j` | Run by the owner on the 0.1.0 draft, on a VM or a second account if possible |
+| `mb-xd4o` | Check the signed draft and immutable published assets with `BUILT=ci` and the publisher’s expected Team ID. A missing attestation fails the check. |
+| `mb-u36j` | The owner exercises `LAUNCH=1` on the signed draft on a fresh Mac, VM or second account. |
 | `mb-63cx` | `make format` and `make lint-check` (public hygiene included) pass; the owner follows the runbook for the first release |
 | `mb-3ey5` | The rehearsal in `macos-app.yml` passes, and a deliberate failure in import still leaves cleanup run |
 | `mb-yqrs` | Unit tests in `tests/` for each refused shape, and the real workflow passes |
-| `mb-mww5` | The first `macos-v*` tag after O4 produces a draft whose image passes `make macos-check-release TAG=… BUILT=ci EXPECTED_TEAM_ID=…`; until then, `check_supply_chain.py` and a review of the workflow |
+| `mb-mww5` | The first notarized `macos-v*` build produces a draft whose image passes `make macos-check-release TAG=… BUILT=ci EXPECTED_TEAM_ID=…`; until then, `check_supply_chain.py` and a review of the workflow |
 | `mb-eoez` | The lint step passes on the rehearsal cask, and fails in a test run on a cask with a malformed `url` stanza, which `brew style` or the offline audit reports |
 | `mb-epgm` | The step passes in CI, and fails in a test run on a deliberately broken launch |
 
 ## Rollout Plan
 
-1. `mb-qu6j` lands alone.
-   The agent runs it on the build Mac and records its report, the owner does O1 to O3 as
-   it directs, and the agent reruns it until every piece is ready.
-2. The rest of Phase 1 lands as one stack, and the owner does O5. The first release,
-   `macos-v0.1.0` as an alpha, follows [Release Flow](#release-flow) on the owner’s Mac:
-   the commit approved, the tag created, the keychain unlocked for the build, the draft
-   checked with `BUILT=local` and `mb-u36j`’s launch, O8, then publication.
-3. Phase 2 lands as a second stack, `mb-yqrs` with or before `mb-mww5`. After O4, the
-   next app release is the first from CI, checked from its draft with `BUILT=ci`.
-4. The tap and the cask follow the alpha’s first round of feedback (O6, Q5).
+1. Publish the CLI first.
+   The 0.3.0 app needs the pending CLI 0.20.0 for
+   `metab font pull --all --builtins-only`. Qualify the published wheel against the
+   [app contract](../../architecture/arch-app-contract.md) before setting
+   `MetabRequirement.isReleased` to true.
+2. Prepare the app version and notes, run native tests and complete the
+   [setup and upgrade checks](../../qa/qa-macos-app-hand-checks.md).
+   Rehearse the exact landed commit without credentials.
+   Require the
+   [strict macOS readiness check](../../../dev-publishing.md#testing-and-rehearsing-the-release-process-safely)
+   with `--require-rehearsal`.
+3. Obtain owner approval, tag that commit and follow [Release Flow](#release-flow).
+   Verify the protected signing run and both notary logs.
+   Check the draft’s checksum, provenance, Team ID, Gatekeeper results, offline launch
+   from a browser download and upgrade over the 0.2.0 alpha.
+4. After O7 and O8, publish with `--latest=false`, check the public assets again and
+   confirm the CLI remains Latest.
+   Update the installation guide.
+   The tap and cask follow separately (O6, Q5).
 
 ## Risks
 
@@ -818,8 +764,7 @@ owner’s Mac.
   rule is an instruction there, not a control, and the `check` job does not stop a
   hostile tag, which brings its own workflow; the owner’s check that the waiting run’s
   commit is `RELEASE_COMMIT` is what does.
-  Signing 0.1.0 on the owner’s Mac avoids that exposure, and the owner weighs it again
-  before the first CI release ([Who Can Sign](#who-can-sign)).
+  [Who Can Sign](#who-can-sign) describes the owner’s approval boundary.
 - **A signing key in CI** can be stolen by a compromised action or workflow change.
   The environment approval, the tag-only trigger, SHA pins, no package installs in the
   signing job, and deleting the keychain at once bound it; CI’s own certificate keeps a
@@ -857,16 +802,14 @@ owner’s Mac.
 
 ## Open Questions
 
-- **Q1. Where to sign.** Decided 2026-11-16: sign and notarize 0.1.0 on the owner’s Mac
-  with the existing scripts; the tag-triggered CI release workflow follows for the next
-  release. [Who Can Sign](#who-can-sign) weighs the agent exposure: local signing from
-  the locked release keychain is the lower-exposure path, which supports the answer, and
-  CI signing’s residual risk is weighed again before the first CI release.
+- **Q1. Where to sign.** Use the protected CI signing job for the first notarized
+  release. O1 through O3 concern local signing.
+  [Who Can Sign](#who-can-sign) compares the risks.
 - **Q2. Notary credential.** Decided 2026-11-16: an App Store Connect team API key with
   the Developer role and its issuer ID, stored as the `metabrowser-notary` profile (O2,
   O3).
-- **Q3. Immutable releases.** Decided 2026-11-16: turn them on before 0.1.0 is published
-  (O5). They cover the Python package’s releases too.
+- **Q3. Immutable releases.** O5 protects future app and CLI releases.
+  The older alphas predate the setting.
   With the tag ruleset, every published version and every `macos-v*` tag is permanent: a
   `publish.yml` failure that needs a code or workflow change spends its version, and so
   does an app release whose notarization or draft check fails after its tag exists
@@ -895,7 +838,7 @@ owner’s Mac.
   recommendation was the agent, as it creates the Python package’s tag; from Phase 2
   that command starts the release workflow, whose deployment only the owner approves, in
   the web UI. The order is Release Flow’s: the agent creates the tag after the owner
-  approves `RELEASE_COMMIT`, at its step 2, before the build and the draft
+  approves `RELEASE_COMMIT`, before the build and the draft
   (`gh release create --verify-tag` refuses a missing tag), and the owner approves the
   image’s SHA-256 and the notes before the draft is published.
 

@@ -521,23 +521,20 @@ Accordingly:
   the earlier store’s catalog and its most recent payloads, so nothing the catalog holds
   is fetched again. The bounds of a carry, and the measurements that set them, are beside
   the constants in `provider_seed.py`.
-- **A new `CATALOG_SCHEMA` needs its `_UPGRADES` step:** A carry brings an earlier
-  catalog forward with the same `_UPGRADES` chain that upgrades one in place, on its
-  private copy. A schema with no step from the one before it carries nothing, and its
-  store begins empty. A changed model needs none: a carry validates every list row and
-  status against this build’s models and passes over a catalog that holds one they
-  refuse.
-- **Upgrades and refusals inside a store:** `_UPGRADES` still brings a catalog of a
-  released `CATALOG_SCHEMA` to the current one in a single transaction, and a newer
-  version still fails closed (`NewerCatalogError`). Both now answer only a version
-  number found in the build’s own store, which no build of its format writes there.
+- **Migrate released catalogs on a copy.** Keep
+  [released schema numbers](../specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md#released-versions)
+  stable. `_UPGRADES` brings an admitted earlier schema forward in one transaction on the
+  private copy. Preserve every step needed from a supported release, including any
+  intermediate transformation.
+  A new model alone can change the format ID. The copy must still pass this build’s
+  schema and row checks.
+  A newer catalog stays in place for its owner.
 - **Avoid superfluous bumps:** Per-repository JSON snapshots that do not require SQL
   indexes or relational joins belong in `repo_ops` (paired with `ProviderBlobStore` when
   oversized) rather than minting a new SQLite table and `CATALOG_SCHEMA` version.
   Reserve `CATALOG_SCHEMA` bumps strictly for genuinely relational or indexed tables and
   columns (such as `pulls_fts`, `commit_attributions`, or `issues` / `issues_fts`
-  tables), and avoid adding intermediate migrations for unreleased schema revisions
-  between releases.
+  tables), and add migration entry points only for supported input formats.
 
 ## First-Principles Choices vs. Historical Boundaries
 
@@ -569,7 +566,7 @@ though they were rules.
 | Area | Current State | Why It Exists | Guidance for Future Work |
 | --- | --- | --- | --- |
 | `sources/<slug>/pulls/` directory | Holds the GitHub provider data of every version before provider stores (`catalog.sqlite3` and `blobs/`), all versions in one directory. This version keeps its data in `provider/<format-id>/` and never writes `pulls/`. | Historical: the GitHub plugin once cached only pull requests there, and one directory for every version let a newer build’s catalog stop an older build (`newer_cache`). | Never write there, and never spell its path outside `legacy_pulls_directory`; it is read only to carry what it holds into a new store, and stays another version’s until the source is removed. |
-| `repo_metadata` table vs. `repo_ops` KV | `repo_metadata` (`CATALOG_SCHEMA = 7`) has its own SQLite table (`reader PK`) even though `repo_ops` (`CATALOG_SCHEMA = 5`) already stores generic per-repo JSON rows. | Evolutionary: added as a dedicated table before adopting `repo_ops` as the default for single-row per-repo snapshots; intermediate unreleased bumps (`v6`–`v8`) accumulated across feature stacks after `v0.18.0` (`CATALOG_SCHEMA = 5`). | Put new non-relational per-repo snapshots in `repo_ops` and `ProviderBlobStore` instead of adding tables; consolidate unreleased intermediate bumps before cutting a release where practical. |
+| `repo_metadata` table vs. `repo_ops` KV | `repo_metadata` (`CATALOG_SCHEMA = 7`) has its own SQLite table (`reader PK`) even though `repo_ops` (`CATALOG_SCHEMA = 5`) already stores generic per-repo JSON rows. | Evolutionary: added as a dedicated table before adopting `repo_ops` as the default for single-row per-repo snapshots; schema 7 was an intermediate step between the released schemas 5 and 9. | Put new non-relational per-repo snapshots in `repo_ops` and `ProviderBlobStore`. |
 | Store-side JSON banks (`github-pull-manifests/`, `change-sizes/`) | Stored as direct atomic JSON files (plus `.epoch` files) under `repos/<store-key>/` rather than in `ProviderBlobStore`. | Partly principled, partly historical: keeping them under `repos/<store-key>/` is principled because diff manifests and commit sizes belong to the Git object database (and intentionally survive `POST /api/plugin/github/cache-clear`); using bespoke JSON files rather than `ProviderBlobStore` predates `ProviderBlobStore`. | Keep as-is unless profiling or cleanup justifies unifying them; document clearly that `cache-clear` empties the build’s provider store while leaving Git-derived store banks intact. |
 | Single-row SoftSchema SQLite database | `plugins/softschema/<sha256>.sqlite` uses a WAL SQLite database for one row (`WHERE id = 1`). | Pragmatic reuse: running SoftSchema through `LOCAL_SQLITE_POOL` reuses the hardened privacy, WAL, and teardown machinery without maintaining a second large-file atomic store. | Keep as-is; format changes remain zero-migration via filename hashing. |
 | Three YAML reading paths (`config_file.py`, `recent_targets.py`, `cache/contracts.py`) | Core cache records use SoftSchema; `recent-targets.yml` uses PyYAML `BaseLoader`; `config.yml` uses a portable-YAML fast path with SoftSchema fallback. | Principled startup optimization: plain-folder opens cannot import SoftSchema or the cache package, and `/api/cache/layout` stays fast within `CONFIG_MAX_BYTES`. | Reuse one of these three readers; do not introduce a fourth YAML parser. |

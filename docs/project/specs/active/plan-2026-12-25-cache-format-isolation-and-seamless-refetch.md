@@ -1,6 +1,6 @@
 # Plan: Cache Format Isolation and Seamless Refetch
 
-**Date:** 2026-12-25 (last updated 2026-12-27)
+**Date:** 2026-12-25 (last updated 2026-12-30)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
@@ -28,14 +28,11 @@ and narrows its decision on the doctor’s exit status to a build’s own store.
 
 Several builds of Metabrowser share one cache directory: development builds in separate
 worktrees, the installed `metab`, and the macOS app.
-The GitHub provider keeps one SQLite catalog for each source at a fixed path, so the
-build with the newest catalog format wins it.
-Every older build then answers `newer_cache` on repository metadata, contributors, the
-pull request list, records, and changed files.
-The only way out is **Reset saved data**, which deletes the newer build’s data, so the
-builds take turns destroying each other’s cache.
+The GitHub provider used to keep one SQLite catalog per source.
+A new version could upgrade the shared file and leave older builds answering
+`newer_cache`. Resetting the saved data cost both versions their cached records.
 
-This plan gives each provider format its own directory inside the source.
+Since CLI 0.19.0 each provider format has its own directory inside the source.
 A build reads and writes only the directory named by its own **format id**, so it never
 meets another format’s file where it works.
 Data another build wrote is not an error: the build fills its own directory, from an
@@ -999,14 +996,35 @@ a newer version, so Phase 7 moves it into the first group.
 
 ### Released Versions
 
-Released versions keep today’s file names, and nothing in this plan asks them to change.
+The GitHub provider’s SQLite schema and the cache directory layout have independent
+versions. Released catalogs keep their schema numbers.
+
+| CLI tags | `PRAGMA user_version` | Store |
+| --- | --- | --- |
+| `v0.12.0` and `v0.13.0` | 1 | Earlier layout |
+| `v0.14.0` through `v0.17.0` | 3 | `pulls/` |
+| `v0.18.0` | 5 | `pulls/` |
+| [`v0.19.0`](https://github.com/jlevy/metabrowser/blob/v0.19.0/src/metabrowser/builtin_plugins/github/pull_catalog.py#L162) | 9 | `provider/<format-id>/` |
+
+A migration from a released schema may use intermediate steps.
+For example, the migration from 5 to 9 can build the indexes and tables introduced in 6
+through 8 without supporting separate input catalogs from those development builds.
+Combine or remove intermediate steps only when every supported released input still
+reaches the same result.
+Keep 9 as the released identity.
+Phase 7 concerns unused paths, including the old in-place upgrade.
+`tests/test_github_provider_seed.py` checks a populated 0.19.0 catalog offline,
+including the earlier store’s contents after the upgrade.
 
 - `v0.16.0` to `v0.18.0` use `sources/<slug>/pulls/` in an `f04` cache.
   A build with this plan never writes there, so no new build can strand a released one.
-- A released catalog is carried into the new build’s store on first use.
+- Starting with `v0.19.0`, builds with the same format share a store.
+  Even with schema 9, a change in a saved model such as an activity event can give the
+  new build a different format ID.
+- A compatible released catalog is carried into the new build’s store on first use.
   Upgrading costs no list refetch, and downgrading finds the released catalog exactly as
   the released version left it.
-- A released version’s reset empties `pulls/` only.
+- Up through `v0.18.0` a reset empties `pulls/` only.
   Its cache commands count a keyed store inside its source and remove it only with the
   source, under the exclusive lease that every running build blocks.
 - A legacy catalog that an unrebased development build already upgraded in place stays
@@ -1363,18 +1381,13 @@ Each test states an invariant, and none restates a path or a constant from the s
 
 ## Rollout Plan
 
-1. Land Phases 1 and 2 as one change.
-   From then on a build with the plan cannot be stranded, cannot strand another, and
-   opens with what the version before it saved.
-2. Rebase the open development builds that share the cache.
-   Until each is rebased it keeps using `pulls/`.
-3. Land Phases 3 to 5, and confirm the retention values against the owner’s cache.
-   Until then every format that ever opened a source keeps its store there.
-4. Cut the first release with keyed stores.
-   Its changelog says what an upgrade carries over and that the legacy data remains
-   until cleaned.
-5. Land Phase 6 if the payloads an upgrade leaves behind prove to matter, and Phase 7
-   after the issues stack has merged.
+1. Phases 1 and 2 shipped in CLI 0.19.0. Each provider format has its own store, seeded
+   on first use from compatible earlier data.
+2. Land Phases 3 to 5 and confirm retention against the owner’s cache.
+   Until then each format keeps its store.
+3. Land Phase 6 if missing payloads warrant it.
+   Phase 7 can now remove dead paths while preserving
+   [released migrations](#released-versions).
 
 ## Tentative Decisions
 

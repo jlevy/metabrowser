@@ -1,22 +1,23 @@
 # Plan for the Native macOS App
 
-**Date:** 2026-11-10 (last updated 2026-12-27)
+**Date:** 2026-11-10 (last updated 2026-12-30)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Active and substantially implemented on `main` under epic `mb-1apq`
 (sub-epics `mb-ycjx` Host Mode and `mb-s0o6` Web Panes).
-The initial spike and v1 stack merged on 2026-11-13, and unsigned alpha `macos-v0.1.0`
+The initial spike and v1 stack merged on 2026-11-13, and the first alpha `macos-v0.1.0`
 shipped (`9be96cd39`, `mb-hijo` closed).
 Subsequent landings delivered desktop handoff, `open_in`, skill instructions, Open
 Folder…, Open URL…, and Open Recent (#539, #540, #546, #560, #562, #582), native folder
 switching (#578), native Setup and Doctor (#1000, #1029, #1036), navigation history,
 title bar, and trackpad swipe polish (#930, #941, #1209), the subcommand CLI contract
 cutover (#1170), and `NWPathMonitor` connectivity plus cached mirror session restore
-(#1244, `e69b738fa`). Remaining work includes signed and notarized `macos-v0.2.0`
-distribution (`mb-e9fm` / `mb-r3gg`), Host Mode and the live-server registry
-(`mb-ycjx`), warm folder retention (`mb-e7im`), clean-account setup verification
-(`mb-5fp7`), WebKit measurement reruns (`mb-76nv`), and measured Phase 6 follow-ups.
+(#1244, `e69b738fa`). The 0.2.0 alpha shipped with a CLI 0.19.0 minimum.
+Remaining work includes signed and notarized `macos-v0.3.0` distribution (`mb-e9fm` /
+`mb-r3gg`), Host Mode and the live-server registry (`mb-ycjx`), warm folder retention
+(`mb-e7im`), clean-account setup verification (`mb-5fp7`), WebKit measurement reruns
+(`mb-76nv`), and measured Phase 6 follow-ups.
 
 ## Overview
 
@@ -389,10 +390,10 @@ Outside the milestone, each for a stated reason:
 - [x] Adopt the sister app’s build, signing, and download pipeline for the Swift app
   (`mb-nnhs`), merged in jlevy/metabrowser#341.
 - [ ] Developer ID signing, notarization, a DMG, and a Homebrew cask (`mb-e9fm`): the
-  pipeline is merged, unsigned alpha `macos-v0.1.0` shipped (`mb-hijo` closed), and the
-  first signed and notarized release (`macos-v0.2.0`, `mb-r3gg`) waits on the owner’s
-  certificate. The [publishing plan](plan-2026-11-16-macos-app-publishing.md) details
-  what remains.
+  The 0.1.0 and 0.2.0 alphas shipped with ad hoc signatures.
+  The first signed and notarized release (`macos-v0.3.0`, `mb-r3gg`) depends on the
+  published CLI and owner checks in the
+  [publishing plan](plan-2026-11-16-macos-app-publishing.md#rollout-plan).
 - [x] Development builds with their own bundle id, scheme, and icon (`mb-9xl0`), merged
   in jlevy/metabrowser#362.
 - [x] A macOS CI job (`mb-x4fy`), approved for the v1 milestone and merged in

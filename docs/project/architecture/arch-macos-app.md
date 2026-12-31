@@ -1,9 +1,10 @@
 # Native macOS App Architecture
 
-**Status:** The AppKit and `WKWebView` shell runs from a source build.
-The native alpha was qualified against CLI 0.16.0 in #1036. The CLI can hand a target to
-the app with `metab --present`. A reply identifying the window that opened it, host
-mode, and updates are [planned](#planned).
+**Status:** The 0.2.0 alpha was qualified with CLI 0.19.0. See
+[Release Status](../../guide-installation.md#release-status) for the current download
+and the minimum CLI for source builds.
+The CLI hands a target to the app with `metab open TARGET`. A reply identifying the
+window that opened it, host mode and updates are [planned](#planned).
 App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
 The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
 ID signing and notarization.
@@ -58,12 +59,12 @@ before one exists, windows, menus, the Dock, and file events.
    repository, keyed by its canonical URL ([GitHub Links](#github-links)); `SessionRoot`
    names both.
 2. **Spawn.** `ServerSupervisor` runs `CLIServeLaunch`’s command,
-   `metab ROOT --no-open --exit-on-eof --host 127.0.0.1 --port N`, from its lane’s
+   `metab serve ROOT --no-open --exit-on-eof --host 127.0.0.1 --port N`, from its lane’s
    `LaunchLane.basePort` (`SessionRoot.lane`). `SpawnedProcess` starts it with
    `posix_spawn` in its own process group, with only the descriptors it names, default
    signal handling, and the folder as its working directory, so `.env` lookup matches
-   `metab .` in Terminal (a repository’s server runs in the home folder, as `metab URL`
-   in a new Terminal window does).
+   `metab serve .` in Terminal (a repository’s server runs in the home folder, as
+   `metab serve URL` in a new Terminal window does).
    Its stderr is the server log itself, so an app that stalls cannot block it on a full
    pipe; its stdout is a pipe the app reads for the announcement and appends to the log;
    and its stdin is a pipe the app holds open.
@@ -112,8 +113,8 @@ leaves nothing running.
 `ServerFleet` holds the open and still-stopping servers, and quitting waits for all of
 them, also on SIGTERM, SIGINT, or SIGHUP (`AppDelegate.installTerminationSignals`).
 
-`metab ROOT --present` reaches the app the way `open -a` does: it asks LaunchServices
-for the bundle and sends the paths or URL with `open -b`
+`metab open ROOT` reaches the app the way `open -a` does: it asks LaunchServices for the
+bundle and sends the paths or URL with `open -b`
 ([Presenting to the App](arch-cli.md#presenting-to-the-app)). A file named alone arrives
 alone, and `AppDelegate.request` places it with `OpenTarget.resolve` as it places any
 file; a file `--path` names arrives after its ROOT, in one `application(_:open:)` call,
@@ -137,13 +138,13 @@ app, or an earlier session still stopping, writes a log of its own.
 
 ### GitHub Links
 
-A link reaches `application(_:open:)` from `open -b`, which is how `metab URL --present`
+A link reaches `application(_:open:)` from `open -b`, which is how `metab open URL`
 sends one; the app does not register for `https`, which browsers own.
 `AppDelegate.requestLink` takes an `https` link on a host of `metab`’s GitHub reducer
 (`GitHubLink`) and reads nothing else of it.
 Links wait in a `LinkQueue` and are resolved one at a time: each runs
-`metab LINK --present --dry-run --format json` (`PresentDryRun`), which clones and
-fetches nothing, and the app acts on the answer (`PresentAnswer`):
+`metab open LINK --dry-run --json` (`PresentDryRun`), which clones and fetches nothing,
+and the app acts on the answer (`PresentAnswer`):
 
 | Answer | What the app does |
 | --- | --- |
@@ -166,17 +167,17 @@ and the server, which resolves the link against its mirror, announces the right 
   (`SessionRoot.repository`), never the pin, which a page can switch while the server
   runs, as [Open Modes](arch-open-modes.md#what-keys-on-the-root) has it.
   One mirror serves a repository, as the owner decided on 2026-11-19: its server is
-  started on the repository itself, `metab ROOT`, never on a link, so a window shows the
-  repository and not the pull request or branch it was first opened for.
+  started on the repository itself, `metab serve ROOT`, never on a link, so a window
+  shows the repository and not the pull request or branch it was first opened for.
   Retry and Restart Server start it on the root again.
 - **Every link opens in that server.** Once the server is ready, the app sends the link
   to `POST /api/source/link` (`SourceLink`), the first link of a new session and every
   later one alike, and the front window goes to the `href` it answers
   (`FolderSession.open(link:)`). The route starts a refresh of the mirror, so a link
-  always brings the repository up to date, and then reads the link as `metab LINK` reads
-  it, against the mirror, which alone knows where a ref that holds a `/` ends: a pull
-  request opens at `/pull/<n>` on the tab it names and a commit at `/commit/<id>`, and
-  neither switches the pin; a branch, a folder, a file, or the repository serves the
+  always brings the repository up to date, and then reads the link as `metab serve LINK`
+  reads it, against the mirror, which alone knows where a ref that holds a `/` ends: a
+  pull request opens at `/pull/<n>` on the tab it names and a commit at `/commit/<id>`,
+  and neither switches the pin; a branch, a folder, a file, or the repository serves the
   revision the link names, under its ref, and opens at its `/view/` address.
   So a second pull request of a repository opens in the window and server already
   showing the first, and a window never shows a link’s page at another revision than the
@@ -210,7 +211,7 @@ and the server, which resolves the link against its mirror, announces the right 
   lookup queries it over loopback HTTP; otherwise it falls back to
   `metab api "/api/cache/sources?url=..." --root FOLDER --json` run in the app’s support
   folder. A published source whose `identity.display_url` is the root, with no problems,
-  is one `metab URL` serves from without cloning.
+  is one `metab serve URL` serves from without cloning.
   An answer it cannot read asks; `tests/test_macos_app_pins.py` holds the keys and the
   value the app reads to what the route prints.
   The confirmation names the repository and says that it clones and reads with the
@@ -309,8 +310,8 @@ and the server, which resolves the link against its mirror, announces the right 
   `PresentPlan.repositoryURL`, bypasses filesystem `RootAdmission` and `RootActivation`,
   and gates them through one batch `RepositoryCache.lookUp` check so evicted or missing
   caches are skipped cleanly and never trigger unasked cold clones.
-- **The version floor.** `RuntimeDiscovery.validate` probes `--present` with
-  `--exit-on-eof`, so a `metab` without it is too old at setup
+- **The version floor.** `RuntimeDiscovery.validate` runs
+  `metab --color never --version` and checks the result against the minimum
   ([The Version Floor](#the-version-floor)).
 
 #### File > Open URL…
@@ -339,7 +340,7 @@ only shows its state and passes on edits, Open, and Cancel.
   escapes: a space and a character outside ASCII that shows, as `metab`’s GitHub reducer
   encodes them (`_browser_encoded`), and an ASCII character a URL cannot hold raw, such
   as `"` or `{`, which `metab` takes raw and encodes in its handoff.
-  So a file named `Design Notes.md` or `café.md` opens as `metab URL` opens it.
+  So a file named `Design Notes.md` or `café.md` opens as `metab serve URL` opens it.
   A control character, a backslash, a `%` that begins no escape, and a character that
   may not show, such as U+3164 HANGUL FILLER, are refused, as `metab` refuses them.
   `LiveMetabTests` gives `metab` both the text as typed and the link the panel sends,
@@ -365,7 +366,7 @@ only shows its state and passes on edits, Open, and Cancel.
   for a way to tell that an open folder is a checkout of the URL’s repository:
   `GET /api/identity` and a folder’s dry run name no repository (`mb-bkk2`). Filling the
   field from the clipboard, which the owner made optional, is not built.
-- **Parity.** What a URL opens is `metab URL --present --dry-run --format json`, the
+- **Parity.** What a URL opens is `metab open URL --dry-run --json`, the
   [parity registry](arch-parity-registry.md)’s `app.present-resolution` row, whose
   golden pins each kind of link and each refusal code; the panel and its menu item are
   platform behavior, as the app’s other menus are.
@@ -663,10 +664,10 @@ Applications.
   Every other background page gives up its web view, which ends its WebContent process,
   and reloads from the running server when a window shows it, keeping only its address.
 - **Files.** A file opens in the most specific open folder that contains it, or else in
-  its own folder, as `metab FILE` does (`OpenTarget`), at the view route `metab` spells
-  (`PageAddress.view`). A page requested while the server is not ready loads once it is
-  (`NextPage`). By design the open folder that takes a file never lies above the file’s
-  repository root, and a file with no such folder opens its open root
+  its own folder, as `metab serve FILE` does (`OpenTarget`), at the view route `metab`
+  spells (`PageAddress.view`). A page requested while the server is not ready loads once
+  it is (`NextPage`). By design the open folder that takes a file never lies above the
+  file’s repository root, and a file with no such folder opens its open root
   ([Open Modes](arch-open-modes.md#what-keys-on-the-root)).
 - **Recents.** File > Open Recent, and the folder chooser’s Recent section, list
   `metab`’s [recent targets](arch-recent-targets.md#the-macos-app).
@@ -748,7 +749,7 @@ in the pane (bead `mb-4wqh`, which replaced the in-window GitHub view first buil
   preview or sends the link to the default browser.
   Explicit browser links and modified clicks use the default browser.
 - **The inverse direction.** A github.com link handed to the app (`open -b`, File > Open
-  URL…, `metab --present`) resolves to the Metabrowser view of its repository
+  URL…, `metab open`) resolves to the Metabrowser view of its repository
   ([GitHub Links](#github-links)), never to the pane, and closes the popover of the page
   it shows in.
 - **The pane and its host.** `WebPane` is a view controller that holds the web view
