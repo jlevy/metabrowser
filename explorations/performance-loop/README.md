@@ -774,6 +774,13 @@ to the end of every body, and a warm serial time for its assets; see
 [Server Time over a Landing](#server-time-over-a-landing).
 Use it to say where a landing’s server time went before choosing the next measurement.
 
+**`click-audit.mjs`** and **`scroll-probe.mjs`** audit systematic multi-step navigation
+transitions (`vidtk`-driven Chrome or macOS walks, separate from marketing demos) and
+continuous large-page wheel scrolling; see
+[Performance Engineering and Testing Architecture](../../docs/arch-performance.md#systematic-click-walk-transition-auditing)
+and
+[Proposals for upstream `vidtk` transition-performance auditing](../../docs/project/research/research-2026-12-30-vidtk-transition-performance-proposals.md).
+
 Most rounds want both.
 exp-003 is the worked example of why: the route got 40% faster server-side and time to
 first row did not move at all, because the first request of a page load misses a cache
