@@ -396,6 +396,7 @@ async def run_fdu_report(
     cache_key: tuple[object, ...] = (
         "report",
         str(target_dir),
+        served_base_path,
         ignored,
         size,
         time_mode,
@@ -741,6 +742,7 @@ async def run_fdu_graph(
     cache_key: tuple[object, ...] = (
         "graph",
         str(target_dir),
+        served_base_path,
         ignored,
         lang_key,
         max_files,
