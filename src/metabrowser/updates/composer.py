@@ -61,7 +61,7 @@ from metabrowser.updates.registry import (
     UpdateSourceRequest,
     UpdateSourceResult,
 )
-from metabrowser.updates.sources import CommitPage
+from metabrowser.updates.sources import CommitIndex, CommitPage, CommitsUpdateSource
 from metabrowser.updates.verbs import kind_tier
 
 log = logging.getLogger(__name__)
@@ -225,9 +225,15 @@ def _validate_source_result(raw_result: object) -> UpdateSourceResult:
 async def _run_single_source(
     source: UpdateSource,
     query: UpdateSourceRequest,
+    commit_index: CommitIndex | None,
 ) -> UpdateSourceResult:
     try:
-        result = await asyncio.to_thread(_validate_source_result, await source.read(query))
+        result = (
+            await asyncio.to_thread(commit_index.page, query.commit_offset)
+            if commit_index is not None and isinstance(source, CommitsUpdateSource)
+            else await source.read(query)
+        )
+        result = await asyncio.to_thread(_validate_source_result, result)
     except asyncio.CancelledError:
         raise
     except GitError as exc:
@@ -437,6 +443,7 @@ async def _collect_composed(
     *,
     sources: Sequence[UpdateSource],
     query: UpdateSourceRequest,
+    commit_index: CommitIndex | None = None,
     requested_sources: Iterable[str] | None,
     requested_kinds: Iterable[str] | None,
     span_s: int,
@@ -481,7 +488,7 @@ async def _collect_composed(
     tasks: list[asyncio.Task[UpdateSourceResult]] = []
     async with asyncio.TaskGroup() as tg:
         for source in selected_sources:
-            tasks.append(tg.create_task(_run_single_source(source, query)))
+            tasks.append(tg.create_task(_run_single_source(source, query, commit_index)))
     results = tuple(task.result() for task in tasks)
 
     suppressed_pairs: set[tuple[str, str]] = set()
@@ -500,7 +507,7 @@ async def _collect_composed(
             all_changes.append(_enrich_change(change, actor_map))
 
     for result in results:
-        if isinstance(result, CommitPage) and result.outside:
+        if isinstance(result, CommitPage) and result.has_outside:
             context = await asyncio.to_thread(result.pairing_context, all_changes)
             all_changes.extend(_enrich_change(c, actor_map) for c in context)
 
@@ -553,6 +560,7 @@ async def compose_updates(
     raw_counts_by_kind: dict[str, int] = {}
     effective_grouped = grouped
 
+    commit_page: CommitPage | None = None
     for _hop in range(_MAX_EMPTY_SPAN_HOPS + 1):
         span_query = replace(query, commit_offset=active_commit_offset or 0)
         (
@@ -565,6 +573,7 @@ async def compose_updates(
         ) = await _collect_composed(
             sources=sources,
             query=span_query,
+            commit_index=commit_page.index if commit_page is not None else None,
             requested_sources=requested_sources,
             requested_kinds=requested_kinds,
             span_s=span_s,

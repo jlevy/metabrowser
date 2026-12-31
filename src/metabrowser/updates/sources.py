@@ -27,9 +27,11 @@ from metabrowser.git.process import (
     GIT_NO_DRIVER_ARGS,
     GitError,
     GitLocation,
+    GitOutputCutError,
     GitOutputTooLargeError,
     RepositoryStoreTarget,
     failure_detail,
+    read_chunk_bytes,
     run_git_at,
 )
 from metabrowser.git.pulse import contributor_id_for, is_bot_author
@@ -56,11 +58,10 @@ _MAX_RECORD_BYTES: Final = 1024 * 1024
 _MAX_UTC_EPOCH: Final[int] = 253_402_300_799
 _DEFAULT_TRUNK_NAMES: Final[tuple[str, ...]] = ("main", "master")
 
-# Single-pass streaming commit format: %H (oid), %P (parents), %at (author unix),
-# %ct (committer unix), %an (author name), %ae (author email), %s (subject last so any
-# literal \x1f inside subjects stays intact). Uses zero signature atoms.
-_UPDATES_LOG_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an", "%ae", "%s"))
-_UPDATES_LOG_FIELD_COUNT: Final = 7
+# Names and subjects can both contain \x1f. Separate each field with NUL and let
+# Git's -z terminate the final field, including an empty subject.
+_UPDATES_LOG_FIELDS: Final = ("%H", "%P", "%at", "%ct", "%an", "%ae", "%s")
+_UPDATES_LOG_FORMAT: Final = "%x00".join(_UPDATES_LOG_FIELDS)
 
 # Single-pass ref snapshot format (works identically on annotated tags, lightweight tags,
 # local heads, and mirror remote-tracking refs; uses zero signature atoms).
@@ -330,6 +331,47 @@ class _Commit:
         return stamp, "event", f"commit/{self.oid}/commit@{stamp}"
 
 
+@dataclass(frozen=True, slots=True)
+class CommitIndex:
+    """One sorted, pinned walk shared only by slices of this composition."""
+
+    commits: tuple[_Commit, ...]
+    default_oids: frozenset[str]
+    cap: int
+    token: str
+    reason: str | None
+    shallow_since: int | None
+
+    def page(self, start: int) -> CommitPage:
+        stop = start + self.cap
+        selected = self.commits[start:stop]
+        more = stop < len(self.commits)
+        limited = self.reason == "history_limit"
+        covers = None if limited else self.shallow_since
+        if more and not limited:
+            # A split second cannot promise coverage for the whole second.
+            oldest = selected[-1].at
+            if self.commits[stop].at == oldest:
+                oldest += 1
+            covers = max(covers or 0, oldest) if oldest <= _MAX_UTC_EPOCH else None
+        return CommitPage(
+            coverage=SourceCoverage(
+                id="commits",
+                state="ready",
+                covers_since=None if covers is None else format_utc_timestamp(covers),
+                reason=self.reason,
+            ),
+            changes=tuple(c.change(self.default_oids) for c in selected),
+            token=self.token,
+            truncated=more or self.reason is not None,
+            upper=self.commits[start - 1].row_key() if 0 < start <= len(self.commits) else None,
+            lower=selected[-1].row_key() if more else None,
+            next_offset=stop if more else None,
+            index=self,
+            start=start,
+        )
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CommitPage(UpdateSourceResult):
     """A disjoint slice of the ordered walk and evidence for cross-slice merges."""
@@ -337,13 +379,17 @@ class CommitPage(UpdateSourceResult):
     upper: tuple[str, str, str] | None
     lower: tuple[str, str, str] | None
     next_offset: int | None
-    outside: tuple[_Commit, ...]
-    default_oids: frozenset[str]
+    index: CommitIndex
+    start: int
+
+    @property
+    def has_outside(self) -> bool:
+        return len(self.changes) < len(self.index.commits)
 
     def pairing_context(self, changes: Sequence[UpdateChange]) -> list[UpdateChange]:
         """Include only commits that could pair with a merge elsewhere in this feed."""
         merges = [c for c in changes if c.kind == "merged"]
-        if not merges or not self.outside:
+        if not merges:
             return []
         explicit = {c.merge_commit_oid for c in merges if c.merge_commit_oid}
         heads = {c.pull_head_oid for c in merges if c.pull_head_oid}
@@ -352,27 +398,35 @@ class CommitPage(UpdateSourceResult):
             for c in merges
             if c.subject.type == "pull-request"
         }
+        stop = self.start + len(self.changes)
         return [
-            c.change(self.default_oids)
-            for c in self.outside
+            c.change(self.index.default_oids)
+            for i, c in enumerate(self.index.commits)
+            if not self.start <= i < stop
             if c.oid in explicit
             or (len(c.parents) >= 2 and c.parents[1] in heads)
-            or (c.oid in self.default_oids and squash_pull_number(c.title) in pulls)
+            or (c.oid in self.index.default_oids and squash_pull_number(c.title) in pulls)
         ]
 
 
-def _commit_index(raw: bytes, query: UpdateSourceRequest) -> list[_Commit]:
-    # The Git traversal order can disagree with clock order arbitrarily. Sort the
-    # bounded snapshot once before applying the display cap or any continuation.
+def _parse_commits(raw: bytes, query: UpdateSourceRequest, byte_limit: int) -> list[_Commit]:
+    """Keep whole records in the budget regardless of where Git's pipe reads split."""
     commits: list[_Commit] = []
-    for record in raw.removesuffix(b"\0").split(b"\0") if raw else ():
-        if len(record) > _MAX_RECORD_BYTES:
+    start = 0
+    end = min(len(raw), byte_limit)
+    while start < end:
+        pos = start
+        for _ in _UPDATES_LOG_FIELDS:
+            nul = raw.find(b"\0", pos, end)
+            if nul == -1:
+                if len(raw) > byte_limit:
+                    return commits
+                raise GitError("incomplete commit record")
+            pos = nul + 1
+        if pos - start - 1 > _MAX_RECORD_BYTES:
             raise GitOutputTooLargeError("git log commit record exceeded safety limit")
-        fields = record.decode("utf-8", errors="replace").split(
-            _FIELD_SEP, _UPDATES_LOG_FIELD_COUNT - 1
-        )
-        if len(fields) != _UPDATES_LOG_FIELD_COUNT:
-            raise GitError("incomplete commit record")
+        fields = raw[start : pos - 1].decode("utf-8", errors="replace").split("\0")
+        start = pos
         oid, parents, authored, committed, name, email, title = fields
         at = _parse_git_timestamp(committed)
         if at is None or not is_full_revision(oid):
@@ -479,23 +533,39 @@ class CommitsUpdateSource:
             if common_dir
             else frozenset()
         )
-        raw = await run_git_at(
-            [
-                *_mailmap_args(location),
-                "log",
-                *GIT_NO_DRIVER_ARGS,
-                "-z",
-                f"-n{self._index_cap + 1}",
-                *_time_range_args(query),
-                f"--format={_UPDATES_LOG_FORMAT}",
-                "--stdin",
-            ],
-            location,
-            stdin_bytes=("\n".join(stdin_revisions) + "\n").encode("ascii"),
-        )
-        commits = await asyncio.to_thread(_commit_index, raw, query)
-        limited = len(commits) > self._index_cap
-        if limited:
+        # The runner checks its hard cap before calling stop_when. Reserve the
+        # crossing read so a long walk returns a usable prefix within that cap.
+        byte_limit = location.read_policy.max_bytes - read_chunk_bytes()
+        seen = 0
+
+        def past_budget(chunk: bytes) -> bool:
+            nonlocal seen
+            seen += len(chunk)
+            return seen > byte_limit
+
+        try:
+            raw = await run_git_at(
+                [
+                    *_mailmap_args(location),
+                    "log",
+                    *GIT_NO_DRIVER_ARGS,
+                    "-z",
+                    f"-n{self._index_cap + 1}",
+                    *_time_range_args(query),
+                    f"--format={_UPDATES_LOG_FORMAT}",
+                    "--stdin",
+                ],
+                location,
+                stdin_bytes=("\n".join(stdin_revisions) + "\n").encode("ascii"),
+                stop_when=past_budget,
+            )
+        except GitOutputCutError as cut:
+            raw = cut.prefix
+        commits = await asyncio.to_thread(_parse_commits, raw, query, byte_limit)
+        limited = len(raw) > byte_limit
+        del raw
+        if len(commits) > self._index_cap:
+            limited = True
             commits.pop()
         is_shallow = boundary is None or bool(boundary)
         shallow_since = await _probe_shallow_since(location, boundary) if boundary else None
@@ -514,7 +584,7 @@ class CommitsUpdateSource:
                 )
             )
         return await asyncio.to_thread(
-            self._page,
+            self._first_page,
             commits,
             query,
             default_oids,
@@ -524,7 +594,7 @@ class CommitsUpdateSource:
             shallow_since,
         )
 
-    def _page(
+    def _first_page(
         self,
         commits: list[_Commit],
         query: UpdateSourceRequest,
@@ -534,44 +604,28 @@ class CommitsUpdateSource:
         is_shallow: bool,
         shallow_since: int | None,
     ) -> CommitPage:
+        # Git traversal and clock order can disagree arbitrarily. Sort before
+        # applying the display cap or any continuation.
         commits.sort(key=lambda c: (c.at, c.oid), reverse=True)
         start = query.commit_offset
         if query.item_commit_oid is not None:
             start = next((i for i, c in enumerate(commits) if c.oid == query.item_commit_oid), 0)
-        stop = start + self._commits_cap
-        selected = commits[start:stop]
-        more = stop < len(commits)
         reason = "history_limit" if limited else "shallow" if is_shallow else None
-        covers = None if limited else shallow_since
-        if more and not limited:
-            # A split second cannot promise coverage for the whole second.
-            oldest = selected[-1].at
-            if commits[stop].at == oldest:
-                oldest += 1
-            covers = max(covers or 0, oldest) if oldest <= _MAX_UTC_EPOCH else None
-        if more or start or reason:
+        if len(commits) > self._commits_cap or start or reason:
             # Bind multi-slice cursors to the actual indexed walk, including grafts
             # and shallow boundaries that can change without moving the tip.
             digest = hashlib.sha256()
             for commit in commits:
                 digest.update(commit.oid.encode("ascii"))
             token = f"{token}:{self._commits_cap}:{reason}:{digest.hexdigest()}"
-        return CommitPage(
-            coverage=SourceCoverage(
-                id=self.id,
-                state="ready",
-                covers_since=None if covers is None else format_utc_timestamp(covers),
-                reason=reason,
-            ),
-            changes=tuple(c.change(default_oids) for c in selected),
-            token=token,
-            truncated=more or reason is not None,
-            upper=commits[start - 1].row_key() if 0 < start <= len(commits) else None,
-            lower=selected[-1].row_key() if more else None,
-            next_offset=stop if more else None,
-            outside=(*commits[:start], *commits[stop:]),
+        return CommitIndex(
+            commits=tuple(commits),
             default_oids=default_oids,
-        )
+            cap=self._commits_cap,
+            token=token,
+            reason=reason,
+            shallow_since=shallow_since,
+        ).page(start)
 
 
 class RefsUpdateSource:

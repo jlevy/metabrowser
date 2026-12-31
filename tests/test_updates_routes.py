@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 from collections.abc import Generator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from starlette.testclient import TestClient
 from metabrowser import home as home_module
 from metabrowser import paths_safe
 from metabrowser.commit_ids import short_commit
+from metabrowser.git import process as git_process
 from metabrowser.git import repo as git_repo
 from metabrowser.git.history import clear_kept_scopes
 from metabrowser.git.process import repository_store_target
@@ -535,6 +537,141 @@ def test_commit_walk_marks_uncertain_history_partial_and_resolves_tied_items(
     item = client.get("/api/updates/item", params={"type": "event", "id": rows[-1]["id"]})
     assert item.status_code == 200
     assert item.json()["item"] == rows[-1]
+
+
+@pytest.mark.parametrize("scope", ["default", "all"])
+def test_activity_keeps_whole_commits_when_git_output_exceeds_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    repo = tmp_path / "history"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--initial-branch=main")
+    # Cut through the oldest subject after Git has emitted all the other fields.
+    _commit(repo, "f", "0", "ø" * 40_000)
+    actor = "Zoë\x1fLee"
+    email = "zoe@example.org"
+    titles: dict[str, str] = {}
+    for n, day in enumerate((22, 22, 20)):
+        title = f"Change {n}\x1fΩ"
+        oid = _commit(
+            repo,
+            "f",
+            str(n + 1),
+            title,
+            author_name=actor,
+            author_email=email,
+            when=f"2024-12-{day}T12:00:00Z",
+        )
+        titles[oid] = title
+    revisions = _git(repo, "rev-list", "--timestamp", "HEAD").splitlines()
+    expected = [line.split()[1] for line in sorted(revisions[:-1], reverse=True)]
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=2),)
+    )
+    monkeypatch.setattr(
+        git_process,
+        "READ_POLICY",
+        replace(git_process.READ_POLICY, max_bytes=git_process.read_chunk_bytes() + 1024),
+    )
+    params = {
+        "sources": "commits",
+        "window": "all",
+        "scope": scope,
+        "limit": "1",
+        "now": str(NOW_S),
+    }
+    for oid in expected:
+        response = client.get("/api/updates", params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["sources"] == [
+            {"id": "commits", "state": "ready", "reason": "history_limit", "covers_since": None}
+        ]
+        assert body["truncated"] and not body["complete"]
+        (row,) = body["rows"]
+        assert row["subject"]["id"] == oid
+        assert row["title"] == titles[oid]
+        assert row["actor"]["name"] == actor
+        assert row["actor"]["contributor_id"] == contributor_id_for(actor, email)
+        params["after"] = body["next_after"]
+    assert params["after"] is None
+
+
+def test_activity_byte_limit_requires_the_final_terminator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S - n, "") for n in range(3)])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    size = len(
+        _git(repo, "log", "-z", f"--format={updates_sources._UPDATES_LOG_FORMAT}", "HEAD").encode()
+    )
+    for budget, count in ((1, 0), (size - 1, 2), (size, 3)):
+        GIT_ANSWERS.clear()
+        monkeypatch.setattr(
+            git_process,
+            "READ_POLICY",
+            replace(git_process.READ_POLICY, max_bytes=git_process.read_chunk_bytes() + budget),
+        )
+        body = client.get("/api/updates", params=params).json()
+        assert body["sources"][0]["state"] == "ready"
+        assert len(body["rows"]) == count
+        assert body["complete"] == (count == 3)
+        assert body["truncated"] == (count < 3)
+        assert body["next_after"] is None
+
+
+def test_activity_does_not_treat_an_oversized_record_as_a_clean_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S, "")])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    with monkeypatch.context() as patch:
+        patch.setattr(updates_sources, "_MAX_RECORD_BYTES", 10)
+        failed = client.get("/api/updates", params=params).json()
+    assert failed["sources"][0]["state"] == "failed"
+    assert failed["truncated"] and not failed["complete"]
+    recovered = client.get("/api/updates", params=params).json()
+    assert recovered["complete"] and len(recovered["rows"]) == 1
+
+
+def test_sparse_actor_reuses_the_walk_only_within_one_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    oids = _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    source = CommitsUpdateSource(commits_cap=1)
+    monkeypatch.setattr(updates_routes, "core_update_sources", lambda: (source,))
+    walks = 0
+    run = updates_sources.run_git_at
+
+    async def counted(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        nonlocal walks
+        if "log" in args:
+            walks += 1
+        return await run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(updates_sources, "run_git_at", counted)
+    params = {
+        "sources": "commits",
+        "window": "all",
+        "actor": contributor_id_for("Alice", "alice@example.com"),
+    }
+    for n in range(2):
+        GIT_ANSWERS.clear()
+        body = client.get("/api/updates", params=params).json()
+        assert [r["subject"]["id"] for r in body["rows"]] == [oids["c1"]]
+        assert body["complete"] and body["next_after"] is None
+        assert walks == n + 1
 
 
 def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> None:
