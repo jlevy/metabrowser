@@ -47,7 +47,6 @@ jobs:
     needs: plan
     uses: ./.github/workflows/_release-gate.yml
     with:
-      ref: ${{ needs.plan.outputs.commit_sha }}
       commit_sha: ${{ needs.plan.outputs.commit_sha }}
       mode: rehearsal
 

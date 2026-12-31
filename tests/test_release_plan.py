@@ -58,48 +58,86 @@ def _init_release_repo(tmp_path: Path) -> tuple[Path, str]:
     (repo / "changelog.d").mkdir()
     (repo / "changelog.d" / "README.md").write_text("# Queue\n", encoding="utf-8")
     (repo / "README.md").write_text("Use `uvx metabrowser@latest`.\n", encoding="utf-8")
+    for name in ("skills/metabrowser/SKILL.md", "docs/guide-installation.md"):
+        (repo / name).parent.mkdir(parents=True)
+        (repo / name).write_text("Install from PyPI.")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "initial release commit")
+    _git(repo, "tag", "v0.19.0")
     sha = _git(repo, "rev-parse", "HEAD")
     return repo, sha
 
 
 def test_validate_tag_accepts_clean_semver_release(tmp_path: Path) -> None:
     repo, sha = _init_release_repo(tmp_path)
-    out = validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+    out = validate_tag(
+        commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+    )
     assert out == {"tag": "v0.19.0", "version": "0.19.0", "commit_sha": sha}
+
+
+def test_release_refuses_a_tag_moved_since_the_event(tmp_path: Path) -> None:
+    repo, sha = _init_release_repo(tmp_path)
+    _git(repo, "commit", "--allow-empty", "-qm", "other commit")
+    with pytest.raises(ReleaseError, match="checkout"):
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
+    _git(repo, "tag", "-f", "v0.19.0")
+    _git(repo, "checkout", "-q", "--detach", sha)
+    with pytest.raises(ReleaseError, match="resolves to"):
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
 
 
 def test_validate_tag_rejects_bad_tag_mismatch_sources_fragments_and_stale_pins(
     tmp_path: Path,
 ) -> None:
-    repo, _ = _init_release_repo(tmp_path)
+    repo, sha = _init_release_repo(tmp_path)
 
     with pytest.raises(ReleaseError, match="non-semver"):
-        validate_tag(tag="macos-v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+        validate_tag(
+            commit_sha=sha, tag="macos-v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
 
     with pytest.raises(ReleaseError, match="version mismatch"):
-        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.18.0")
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.18.0"
+        )
 
     # Leftover changelog fragment fails closed.
     (repo / "changelog.d" / "mb-1234.md").write_text("- pending\n", encoding="utf-8")
     with pytest.raises(ReleaseError, match="unreleased fragments"):
-        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
     (repo / "changelog.d" / "mb-1234.md").unlink()
+
+    def commit_candidate() -> str:
+        _git(repo, "commit", "-qam", "candidate")
+        _git(repo, "tag", "-f", "v0.19.0")
+        return _git(repo, "rev-parse", "HEAD")
 
     # [tool.uv.sources] set fails closed.
     (repo / "pyproject.toml").write_text(
         '[project]\nname = "metabrowser"\n[tool.uv.sources]\nkpress = { path = "../kpress" }\n',
         encoding="utf-8",
     )
+    sha = commit_candidate()
     with pytest.raises(ReleaseError, match=r"\[tool\.uv\.sources\]"):
-        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
     (repo / "pyproject.toml").write_text('[project]\nname = "metabrowser"\n', encoding="utf-8")
 
     # Stale doc pin fails closed.
     (repo / "README.md").write_text("Install metabrowser==0.17.0.\n", encoding="utf-8")
+    sha = commit_candidate()
     with pytest.raises(ReleaseError, match="stale documented version pins"):
-        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+        validate_tag(
+            commit_sha=sha, tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0"
+        )
 
 
 def test_validate_rehearsal_requires_full_sha_on_main(tmp_path: Path) -> None:
@@ -115,6 +153,26 @@ def test_validate_rehearsal_requires_full_sha_on_main(tmp_path: Path) -> None:
     side_sha = _git(repo, "rev-parse", "HEAD")
     with pytest.raises(ReleaseError, match="not an ancestor"):
         validate_rehearsal(commit_sha=side_sha, root=repo, main_ref="main")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "failure"),
+    [
+        ("README.md", "Install metabrowser==0.17.0", "stale documented"),
+        ("pyproject.toml", '[tool.uv.sources]\nexample = { path = "../example" }', "uv.sources"),
+    ],
+)
+def test_rehearsal_checks_the_input_commit_even_when_dispatch_head_differs(
+    tmp_path: Path, name: str, text: str, failure: str
+) -> None:
+    repo, clean = _init_release_repo(tmp_path)
+    (repo / name).write_text(text)
+    _git(repo, "commit", "-qam", "bad candidate")
+    bad = _git(repo, "rev-parse", "HEAD")
+    validate_rehearsal(commit_sha=clean, root=repo, main_ref="main")
+    _git(repo, "checkout", "-q", "--detach", clean)
+    with pytest.raises(ReleaseError, match=failure):
+        validate_rehearsal(commit_sha=bad, root=repo, main_ref="main")
 
 
 def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:

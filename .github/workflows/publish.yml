@@ -40,9 +40,10 @@ jobs:
       version: ${{ steps.validate.outputs.version }}
       commit_sha: ${{ steps.validate.outputs.commit_sha }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -57,13 +58,12 @@ jobs:
         id: validate
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python3 -m devtools.release_plan validate-tag --tag "$RELEASE_TAG"
+        run: python3 -m devtools.release_plan validate-tag --tag "$RELEASE_TAG" --commit-sha "$GITHUB_SHA"
 
   gate:
     needs: plan
     uses: ./.github/workflows/_release-gate.yml
     with:
-      ref: ${{ needs.plan.outputs.tag }}
       commit_sha: ${{ needs.plan.outputs.commit_sha }}
       tag: ${{ needs.plan.outputs.tag }}
       mode: release
@@ -80,10 +80,11 @@ jobs:
     outputs:
       pypi_state: ${{ steps.pypi-state.outputs.state }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.plan.outputs.commit_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download built distributions and immutable manifest
@@ -118,10 +119,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.plan.outputs.commit_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download built distributions and immutable manifest

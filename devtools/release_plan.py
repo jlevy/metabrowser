@@ -77,9 +77,12 @@ def _run(args: Sequence[str], *, cwd: Path = ROOT, timeout: int = GIT_TIMEOUT_S)
     return completed.stdout.strip()
 
 
-def _check_uv_sources(root: Path) -> None:
-    pyproject = root / "pyproject.toml"
-    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+def _file_at(root: Path, revision: str, path: str) -> str:
+    return _run(["git", "show", f"{revision}:{path}"], cwd=root)
+
+
+def _check_uv_sources(root: Path, revision: str) -> None:
+    data = tomllib.loads(_file_at(root, revision, "pyproject.toml"))
     tool = cast("Json", data.get("tool") or {})
     uv = cast("Json", tool.get("uv") or {})
     sources = cast("Json", uv.get("sources") or {})
@@ -98,13 +101,10 @@ def _check_changelog_queue_empty(root: Path) -> None:
         )
 
 
-def _check_doc_version_pins(root: Path, expected_version: str | None) -> None:
+def _check_doc_version_pins(root: Path, revision: str, expected_version: str | None) -> None:
     errors: list[str] = []
     for rel in DOC_PIN_FILES:
-        path = root / rel
-        if not path.is_file():
-            continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for lineno, line in enumerate(_file_at(root, revision, rel).splitlines(), start=1):
             for match in VERSION_PIN_RE.finditer(line):
                 pinned = match.group(1)
                 if expected_version is None or pinned != expected_version:
@@ -161,8 +161,21 @@ def _package_version(root: Path) -> str:
     )
 
 
+def check_checkout(root: Path, commit_sha: str, tag: str = "") -> str:
+    """Cross-check the fresh checkout against the approved commit and any fetched tag."""
+    checkout = _run(["git", "rev-parse", "--verify", "HEAD"], cwd=root)
+    if not HEX_SHA.fullmatch(commit_sha) or checkout != commit_sha:
+        raise ReleaseError(f"checkout {checkout} differs from approved commit {commit_sha}")
+    if tag:
+        target = _run(["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], cwd=root)
+        if target != checkout:
+            raise ReleaseError(f"{tag} resolves to {target}, expected {checkout}")
+    return checkout
+
+
 def validate_tag(
     *,
+    commit_sha: str,
     tag: str,
     root: Path = ROOT,
     main_ref: str = "origin/main",
@@ -174,15 +187,13 @@ def validate_tag(
     if match is None:
         raise ReleaseError(f"refusing non-semver release tag: {tag!r} (expected vX.Y.Z)")
     expected_version = match.group(1)
-    commit_sha = _run(["git", "-C", str(root), "rev-parse", "HEAD"])
-    if not HEX_SHA.fullmatch(commit_sha):
-        raise ReleaseError(f"HEAD did not resolve to a 40-char commit SHA: {commit_sha!r}")
+    check_checkout(root, commit_sha, tag)
 
     if not skip_main_ancestor_check:
         _check_main_ancestor(root, commit_sha, main_ref)
-    _check_uv_sources(root)
+    _check_uv_sources(root, commit_sha)
     _check_changelog_queue_empty(root)
-    _check_doc_version_pins(root, expected_version)
+    _check_doc_version_pins(root, commit_sha, expected_version)
 
     resolved_version = _package_version(root) if actual_version is None else actual_version
     if resolved_version != expected_version:
@@ -210,8 +221,8 @@ def validate_rehearsal(
         raise ReleaseError(f"commit_sha {commit_sha} resolved to {resolved}")
     if not skip_main_ancestor_check:
         _check_main_ancestor(root, commit_sha, main_ref)
-    _check_uv_sources(root)
-    _check_doc_version_pins(root, None)
+    _check_uv_sources(root, commit_sha)
+    _check_doc_version_pins(root, commit_sha, None)
     return {"commit_sha": commit_sha}
 
 
@@ -431,6 +442,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_tag = sub.add_parser("validate-tag")
     p_tag.add_argument("--tag", required=True)
+    p_tag.add_argument("--commit-sha", required=True)
     p_tag.add_argument("--root", type=Path, default=ROOT)
     p_tag.add_argument("--main-ref", default="origin/main")
     p_tag.add_argument("--skip-main-ancestor-check", action="store_true")
@@ -466,6 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "validate-tag":
             outputs = validate_tag(
+                commit_sha=args.commit_sha,
                 tag=args.tag,
                 root=args.root,
                 main_ref=args.main_ref,
