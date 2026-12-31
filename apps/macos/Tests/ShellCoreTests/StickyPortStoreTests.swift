@@ -10,7 +10,7 @@ import Testing
         return url
     }
 
-    @Test func assignsDeterministicPortInsideLowerHalfOfLaneAndPersistsAcrossReload() throws {
+    @Test func boundPortsInSeparateLanesPersistAcrossReload() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -39,6 +39,8 @@ import Testing
             #expect(!repoMaxWalk.overlaps(lane.ports))
         }
 
+        store1.recordBoundPort(folderPort, for: folder, lane: .folders)
+        store1.recordBoundPort(repoPort, for: repo, lane: .repositories)
         // Reloading from disk returns the exact same sticky ports even if requested in reverse order.
         let store2 = StickyPortStore(directory: dir)
         #expect(store2.preferredBasePort(for: repo, lane: .repositories) == repoPort)
@@ -80,26 +82,131 @@ import Testing
         #expect(store.preferredBasePort(for: repo, lane: .cloningRepositories) == LaunchLane.cloningRepositories.basePort)
     }
 
-    @Test func evictsOldestEntriesWhenExceedingMaxEntries() throws {
+    private struct Hints: Decodable {
+        struct Entry: Decodable {
+            let identifier: Data
+            let port: Int
+        }
+        let entries: [Entry]
+
+        init(at url: URL) throws {
+            self = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        }
+    }
+
+    @Test func successfulBindsUsePrivatePerInstallationHintsAndEvictOnReuse() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        let file = dir.appending(path: StickyPortStore.fileName)
         var tick: TimeInterval = 1000
-        let store = StickyPortStore(directory: dir, now: {
+        let store = StickyPortStore(directory: dir, now: { tick })
+        let count = StickyPortStore.stickySlotCount
+        let roots = (0...count).map { SessionRoot.folder(URL(filePath: "/tmp/private-folder-\($0)")) }
+        let repo = SessionRoot.repository(try #require(URL(string: "https://github.com/octo/private-project")))
+        for root in roots { _ = store.preferredBasePort(for: root, lane: .folders) }
+        let repoPort = store.preferredBasePort(for: repo, lane: .repositories)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        store.onBoundPort(for: repo, lane: .repositories)(repoPort)
+        var ports: [Int] = []
+        for root in roots {
             tick += 1
-            return tick
-        })
-        for i in 0..<(StickyPortStore.maxEntries + 10) {
-            let root = SessionRoot.folder(URL(filePath: "/tmp/lru-folder-\(i)", directoryHint: .isDirectory))
-            _ = store.preferredBasePort(for: root, lane: .folders)
+            let port = store.preferredBasePort(for: root, lane: .folders)
+            store.onBoundPort(for: root, lane: .folders)(port)
+            ports.append(port)
         }
-        let file = dir.appendingPathComponent("sticky-ports.json")
-        let data = try Data(contentsOf: file)
-        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let entries = try #require(json["entries"] as? [String: Any])
-        #expect(entries.count == StickyPortStore.maxEntries)
-        #expect(entries["/tmp/lru-folder-0"] == nil)
-        #expect(entries["/tmp/lru-folder-\(StickyPortStore.maxEntries + 9)"] != nil)
+        #expect(Set(ports).count == count)
+        #expect(ports.first == ports.last)
+        let hints = try Hints(at: file)
+        #expect(hints.entries.count == count + 1)
+        #expect(Set(hints.entries.map(\.port)).count == count + 1)
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        #expect(!saved.contains("private-folder"))
+        #expect(!saved.contains("github.com"))
+        #expect(!saved.contains("private-project"))
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+
+        let other = dir.appending(path: "second-install")
+        StickyPortStore(directory: other).recordBoundPort(repoPort, for: repo, lane: .repositories)
+        let otherHints = try Hints(at: other.appending(path: StickyPortStore.fileName))
+        #expect(hints.entries.first?.identifier != otherHints.entries.first?.identifier)
+    }
+
+    @Test func clearsLegacyRecordsAndRejectsLateBindingsAfterClear() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: StickyPortStore.fileName)
+        let legacy = #"{"version":1,"entries":{"/tmp/old":{"port":8411,"lane":"folders","lastUsed":1}}}"#
+        try Data(legacy.utf8).write(to: file)
+        let store = StickyPortStore(directory: dir)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let root = SessionRoot.folder(URL(filePath: "/tmp/old"))
+        let port = store.preferredBasePort(for: root, lane: .folders)
+        let bind = store.onBoundPort(for: root, lane: .folders)
+        bind(port)
+        let before = try Hints(at: file)
+        store.clear()
+        bind(port)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        store.onBoundPort(for: root, lane: .folders)(port)
+        let after = try Hints(at: file)
+        #expect(before.entries.first?.identifier != after.entries.first?.identifier)
+    }
+
+    @Test func recordingOffPurgesOldHintsAndNeverWritesNewOnes() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: StickyPortStore.fileName)
+        let root = SessionRoot.folder(URL(filePath: "/tmp/private"))
+        for value in ["0", " False ", "NO", "off"] {
+            let before = StickyPortStore(directory: dir)
+            let port = before.preferredBasePort(for: root, lane: .folders)
+            before.recordBoundPort(port, for: root, lane: .folders)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+
+            let off = StickyPortStore(directory: dir, inherited: [RecentTargets.recordVariable: value])
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            let preferred = off.preferredBasePort(for: root, lane: .folders)
+            off.onBoundPort(for: root, lane: .folders)(preferred)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    @Test func onlySuccessfulBindsRenewTheThirtyDayExpiry() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: StickyPortStore.fileName)
+        let root = SessionRoot.folder(URL(filePath: "/tmp/expiry"))
+        var tick: TimeInterval = 1000
+        let store = StickyPortStore(directory: dir, now: { tick })
+        let port = store.preferredBasePort(for: root, lane: .folders)
+        store.recordBoundPort(port, for: root, lane: .folders)
+        tick += StickyPortStore.maxAge - 1
+        store.recordBoundPort(port, for: root, lane: .folders)
+        tick += StickyPortStore.maxAge - 1
+        let reopened = StickyPortStore(directory: dir, now: { tick })
+        #expect(reopened.preferredBasePort(for: root, lane: .folders) == port)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        tick += 1
+        _ = StickyPortStore(directory: dir, now: { tick })
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func doesNotFollowLinksOrLoadOversizedHints() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: StickyPortStore.fileName)
+        let other = dir.appending(path: "other")
+        try Data("untouched".utf8).write(to: other)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: other)
+        _ = StickyPortStore(directory: dir)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try String(contentsOf: other, encoding: .utf8) == "untouched")
+
+        try Data(repeating: 32, count: 17 * 1024).write(to: file)
+        _ = StickyPortStore(directory: dir)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func recoversCleanlyFromCorruptedOrUnknownVersionStoreFiles() throws {

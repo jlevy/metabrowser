@@ -1081,13 +1081,19 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   helper processes warm while `metab` starts, and `WebConfiguration` sets
   `preferences.inactiveSchedulingPolicy = .throttle` so detached background folder pages
   stay responsive at low CPU priority instead of suspending JS and layout.
-- **Sticky loopback ports per root.** `StickyPortStore` persists a deterministic FNV-1a
-  preferred port per `SessionRoot.key` inside dedicated per-lane sticky blocks above
-  `LaunchLane.cloningRepositories.ports` (`StickyPortStore.stickyRange(for:)`), spaced
-  by `StickyPortStore.stickySlotCount + CLIServeLaunch.portSearchCount` so even a full
-  port walk from any sticky slot stays disjoint from `8443`, every default lane, and
-  every other sticky block while preserving WebKit’s origin-keyed `localStorage` and
-  HTTP disk cache across relaunches.
+- **Sticky loopback ports per root.** `StickyPortStore` remembers the port a ready
+  server bound, indexed by SHA-256 of an installation salt and `SessionRoot.key`. Each
+  lane has 16 slots above `LaunchLane.cloningRepositories.ports`, spaced so a full port
+  walk stays disjoint from `8443`, every default lane and the other block.
+  When a lane fills, the next successful bind can replace its oldest inactive slot.
+  This gives WebKit an opportunity to reuse the HTTP cache across launches.
+  A port can change owners, so `SavedPage` and `FolderSession` identify a folder by its
+  root and each page has its own WebKit history.
+  The private `sticky-ports.json` holds one identifier per bound slot.
+  Launch drops the old file containing paths and prunes hints older than 30 days.
+  File > Open Recent > Clear Menu removes the file, rotates its salt and invalidates
+  pending bindings. With `METABROWSER_RECORD_RECENT=0` the app removes the file and keeps
+  hints in memory only.
 - **Printing** runs modally for the window, which `FolderPage.printPage` explains.
 
 ### Measured in WebKit

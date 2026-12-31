@@ -30,6 +30,7 @@ final class RecentTargetsMenu: NSObject, NSMenuDelegate {
 
     private let setup: () -> RuntimeSetup?
     private let open: (URL) -> Void
+    private let clearPortHints: () -> Void
     private let opensURLs = RecentTargets.opensURLs(infoDictionary: Bundle.main.infoDictionary ?? [:])
     private var items: [RecentTargets.Item] = []
     /// Why `metab` lists nothing, when it says so: the empty menu's tooltip.
@@ -45,7 +46,8 @@ final class RecentTargetsMenu: NSObject, NSMenuDelegate {
 
     /// `setup` is the `metab` the app may run now, nil while there is none; `open` is
     /// handed what an entry opens, as a folder dropped on the app is.
-    init(setup: @escaping () -> RuntimeSetup?, open: @escaping (URL) -> Void) {
+    init(setup: @escaping () -> RuntimeSetup?, open: @escaping (URL) -> Void, clearPortHints: @escaping () -> Void) {
+        self.clearPortHints = clearPortHints
         self.setup = setup
         self.open = open
         super.init()
@@ -223,6 +225,7 @@ final class RecentTargetsMenu: NSObject, NSMenuDelegate {
     @objc private func clearRecent(_ sender: Any?) {
         items = []
         problem = nil
+        clearPortHints()
         change(RecentTargets.clearArguments)
     }
 }

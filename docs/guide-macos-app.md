@@ -384,6 +384,15 @@ you open, up to the list’s length.
 - **A folder that is gone** stays listed, since the app never looks at a listed folder
   until you choose it; choosing it says the folder is gone, and removes it.
 - **Clear Menu** empties the list, for `metab` too.
+  It also clears this app’s saved port preferences.
+  Running `metab recent clear` in Terminal clears only the shared list.
+  Neither command closes windows or clears the session the app restores at launch.
+- **Port preferences** help the app reuse WebKit’s cache.
+  The app saves a salted identifier for each folder or cached repository after its
+  server starts, with the port and time, for up to 30 days.
+  The file contains no paths or repository addresses.
+  Launching the app with `METABROWSER_RECORD_RECENT=0` clears these preferences and
+  prevents new entries in either record for that launch.
 - **Only an open changes the order:** File > Open Folder…, Open URL…, Open Recent, a
   drop, Open With, a GitHub link, a folder chosen in the folder chooser or Switch
   Folder…, or `metab` in Terminal.
@@ -539,8 +548,8 @@ The app moves nothing itself.
   folder closes, when its window switches to another folder while another window shows
   this one, or when its folder, open in the background, gives up its page to save
   memory.
-- A restarted server comes back on a new port, and local storage is per origin, so what
-  a page kept there starts fresh, as with the CLI.
+- A server may restart on a different port.
+  Another folder can use a previous port once its server stops.
 - Open on a pinned revision or a GitHub repository opens a read-only copy: to change the
   file, open it from a folder on your Mac.
 - The app does not pass the cache’s location variables (`XDG_CACHE_HOME`,

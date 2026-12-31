@@ -525,6 +525,42 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func restoredPagesFollowTheRootAfterAPortIsReusedAndHistoryCleared() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let directory = harness.store.url.deletingLastPathComponent()
+        let hints = StickyPortStore(directory: directory)
+        let count = StickyPortStore.stickySlotCount
+        var saved: [SavedPage] = []
+        var ports: [Int] = []
+        for index in 0...count {
+            let root = SessionRoot.folder(try harness.folder("root-\(index)"))
+            let port = hints.preferredBasePort(for: root, lane: .folders)
+            hints.onBoundPort(for: root, lane: .folders)(port)
+            ports.append(port)
+            saved.append(SavedPage(root: root.key, page: try #require(PageAddress(reference: "/view/file-\(index).md"))))
+        }
+        #expect(Set(ports).count == count)
+        #expect(ports.first == ports.last)
+        try harness.store.save(SavedSession(
+            windows: [SavedWindow(pages: [saved[count]], selected: 0, frame: nil)],
+            background: Array(saved.prefix(count))))
+        hints.clear()
+        let relaunched = StickyPortStore(directory: directory, inherited: [RecentTargets.recordVariable: "0"])
+        harness.windows.restore(using: { (root: SessionRoot) in
+            let port = relaunched.preferredBasePort(for: root, lane: .folders)
+            relaunched.onBoundPort(for: root, lane: .folders)(port)
+            return harness.session(root)
+        })
+        for page in saved {
+            let session = try #require(harness.sessions[page.root])
+            #expect(session.pages.first?.currentPage == page.page)
+            #expect(session.windows.count == (page.root == saved[count].root ? 1 : 0))
+        }
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: StickyPortStore.fileName).path))
+        await harness.closeAll()
+    }
+
     @Test func nativeHistoryKeepsDuplicateAddressesSeparateAndResetsOnNewOrigin() async throws {
         await runAppKitEventLoop()
         ignoreSIGPIPELikeTheApp()

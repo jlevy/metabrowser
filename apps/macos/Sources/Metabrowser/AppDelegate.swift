@@ -17,7 +17,9 @@ nonisolated enum AppLog {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = RuntimeSettings()
     private lazy var recentFolders = RecentTargetsMenu(
-        setup: { [weak self] in self?.operations.launchableSetup() }, open: { [weak self] in self?.requestRecent($0) })
+        setup: { [weak self] in self?.operations.launchableSetup() },
+        open: { [weak self] in self?.requestRecent($0) },
+        clearPortHints: { [weak self] in self?.stickyPorts.clear() })
     /// The folder chooser each window's title opens (`FolderChooser`).
     private lazy var folderChooser = FolderChooserMenu(
         openFolders: { [weak self] in self?.folderWindows.chooserFolders(for: $0) ?? [] },
@@ -77,9 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`SessionRoot.key`: one session, and so one server, per root), plus the sessions of
     /// closed windows whose servers are still stopping.
     private let sessions = ServerFleet()
-    /// Persists a sticky loopback port per `SessionRoot.key` so reopening a folder or cached
-    /// repository keeps its origin-keyed `localStorage` and WebKit HTTP disk cache.
-    private lazy var stickyPorts = StickyPortStore(directory: appIdentity.supportDirectory())
+    /// Open at launch to prune expired and legacy entries even with no windows.
+    private let stickyPorts = StickyPortStore(
+        directory: appIdentity.supportDirectory(), inherited: ProcessInfo.processInfo.environment)
     private lazy var folderWindows = FolderWindows(
         store: SessionStore(directory: appIdentity.supportDirectory()),
         openSessions: { [weak self] in self?.sessions.openServers.compactMap { $0 as? FolderSession } ?? [] },
@@ -859,7 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let session = FolderSession(
             root: root, lane: lane, basePort: basePort, restoredCached: restoredCached, link: link, setup: setup,
             gate: gate(for: lane), accepted: { [weak self] in self?.operations.launchableSetup() },
-            onBoundPort: { [weak self] port in self?.stickyPorts.recordBoundPort(port, for: root, lane: lane) })
+            onBoundPort: stickyPorts.onBoundPort(for: root, lane: lane))
         session.onWaitingForRuntime = { [weak self] in
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
             if self?.selection.isBusy == false { self?.showRuntimeSettings() }
