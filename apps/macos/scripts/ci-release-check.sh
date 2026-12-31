@@ -21,6 +21,7 @@ tag_version="$(version_of_tag "$tag")"
 file_version="$(read_version)"
 [[ "$tag_version" == "$file_version" ]] ||
   die "tag $tag names version $tag_version, but apps/macos/VERSION is $file_version"
+require_release_checkout "$tag"
 echo "ok: tag $tag matches apps/macos/VERSION ($file_version)"
 
 if [[ "${SKIP_MAIN_ANCESTOR_CHECK:-0}" != 1 ]]; then

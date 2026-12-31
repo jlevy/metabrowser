@@ -1821,10 +1821,16 @@ fi
 
 # ── CI release build mode & unnotarized alpha check opt-in ────
 run env -u MACOS_RELEASE_SIGNING_MODE bash scripts/ci-release-build.sh
-if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'unsigned-alpha' or 'notarized'"; then
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
   pass "ci-release-build.sh refuses an unset signing mode rather than guessing"
 else
   fail "ci-release-build.sh with unset mode: status $status: $(cat "$work/out")"
+fi
+run env MACOS_RELEASE_SIGNING_MODE=unsigned-alpha bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
+  pass "the signing job refuses ad hoc packaging"
+else
+  fail "ci-release-build.sh accepted a rehearsal mode: status $status: $(cat "$work/out")"
 fi
 run env -u MACOS_SIGN_IDENTITY -u MACOS_CERT_P12_BASE64 -u MACOS_CERT_P12_PASSWORD -u APPLE_API_KEY_P8 -u APPLE_API_KEY_ID \
   MACOS_RELEASE_SIGNING_MODE=notarized bash scripts/ci-release-build.sh

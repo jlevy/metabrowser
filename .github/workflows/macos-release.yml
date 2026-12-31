@@ -1,19 +1,7 @@
 name: macOS app release
 
-# Validates, tests (`make macos-test` + `tests/test_present.py`), builds, optionally
-# signs and notarizes, attests, and drafts a GitHub release for the native macOS app
-# from a macos-v* tag (apps/macos/README.md, Building a Release).
-#
-# Signing and notarization are controlled explicitly by MACOS_RELEASE_SIGNING_MODE below
-# (never inferred, never silently falling back):
-#   - unsigned-alpha: ad hoc signature (NOTARIZE=0) for end-to-end alpha testing before
-#                     Apple Developer secrets are configured in `macos-release`.
-#   - notarized:      full Developer ID signing + Apple notarization + stapling
-#                     (NOTARIZE=1) via apps/macos/scripts/ci-keychain.sh.
-#
-# To enable notarization in the next minor release (e.g. 0.2.0):
-#   1. Configure the `macos-release` environment secrets (apps/macos/README.md, O4).
-#   2. Change MACOS_RELEASE_SIGNING_MODE below from `unsigned-alpha` to `notarized`.
+# Only a Developer ID build with stapled Apple notarization tickets can reach a draft.
+# The credential-free workflow in macos-release-rehearsal.yml exercises ad hoc packaging.
 
 on:
   push:
@@ -28,7 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MACOS_RELEASE_SIGNING_MODE: unsigned-alpha
+  MACOS_RELEASE_SIGNING_MODE: notarized
+  RELEASE_TAG: ${{ github.ref_name }}
   UV_EXCLUDE_NEWER: "14 days"
 
 defaults:
@@ -43,15 +32,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Validate tag, commit ancestry, notes, and release state
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: apps/macos/scripts/ci-release-check.sh
 
@@ -67,9 +56,10 @@ jobs:
     env:
       METABROWSER_SHELL_TEST_METAB: ${{ github.workspace }}/.venv/bin/metab
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -126,10 +116,13 @@ jobs:
       image_path: ${{ steps.build.outputs.image_path }}
       sums_path: ${{ steps.build.outputs.sums_path }}
       signing_mode: ${{ steps.build.outputs.signing_mode }}
+      image_sha256: ${{ steps.build.outputs.image_sha256 }}
+      sums_sha256: ${{ steps.build.outputs.sums_sha256 }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -179,6 +172,10 @@ jobs:
   draft:
     name: Attest and create draft release
     needs: [check, test, sign]
+    env:
+      SIGNED_MODE: ${{ needs.sign.outputs.signing_mode }}
+      SIGNED_IMAGE_SHA256: ${{ needs.sign.outputs.image_sha256 }}
+      SIGNED_SUMS_SHA256: ${{ needs.sign.outputs.sums_sha256 }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -186,9 +183,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Checkout release tag
+      - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download release assets
@@ -198,8 +197,6 @@ jobs:
           path: apps/macos/build
 
       - name: Verify downloaded checksum and release notes
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: apps/macos/scripts/ci-release-draft.sh verify
 
       - name: Attest disk image build provenance
@@ -209,7 +206,5 @@ jobs:
 
       - name: Create draft GitHub release
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
-          MACOS_RELEASE_SIGNING_MODE: ${{ needs.sign.outputs.signing_mode }}
         run: apps/macos/scripts/ci-release-draft.sh create

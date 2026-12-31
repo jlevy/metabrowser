@@ -207,15 +207,24 @@ def _valid_macos_release_workflow() -> str:
         "  push:\n"
         "    tags:\n"
         '      - "macos-v*"\n'
+        "env:\n"
+        "  MACOS_RELEASE_SIGNING_MODE: notarized\n"
         "permissions:\n"
         "  contents: read\n"
         "jobs:\n"
+        "  test:\n"
+        "    steps:\n"
+        "      - run: make macos-test\n"
         "  sign:\n"
+        "    needs: test\n"
         "    environment: macos-release\n"
         "    permissions:\n"
         "      contents: read\n"
         "    steps:\n"
         f"      - uses: actions/checkout@{sha}\n"
+        "        with:\n"
+        "          ref: ${{ github.sha }}\n"
+        "          fetch-depth: 0\n"
         "      - run: apps/macos/scripts/ci-release-build.sh\n"
         f"      - uses: actions/upload-artifact@{sha}\n"
     )
@@ -233,6 +242,21 @@ def test_macos_release_workflow_allowlist_accepts_valid_shape(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("mutator", "expected_error"),
     [
+        (
+            lambda text: text.replace("notarized", "unsigned-alpha"),
+            "require notarized signing",
+        ),
+        (
+            lambda text: text.replace(
+                "    needs: test",
+                "    env:\n      MACOS_RELEASE_SIGNING_MODE: unsigned-alpha\n    needs: test",
+            ),
+            "must not override the signing mode",
+        ),
+        (
+            lambda text: text.replace("github.sha", "github.ref"),
+            "check out the push SHA",
+        ),
         (
             lambda text: text.replace('tags:\n      - "macos-v*"', 'branches: ["main"]'),
             "trigger must be push with tags",

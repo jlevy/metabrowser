@@ -296,6 +296,59 @@ def test_pypi_state_classifies_absent_matches_and_conflict(tmp_path: Path) -> No
     assert state_conflict == "conflict"
 
 
+def test_macos_draft_only_accepts_signed_assets_and_approved_tag(tmp_path: Path) -> None:
+    repo, sha = _init_release_repo(tmp_path)
+    tag = "macos-v0.3.0"
+    _git(repo, "tag", tag)
+    app = repo / "apps/macos"
+    scripts = app / "scripts"
+    scripts.mkdir(parents=True)
+    for script in ("common.sh", "check-release-lib.sh", "ci-release-draft.sh"):
+        source = Path(__file__).resolve().parents[1] / "apps/macos/scripts" / script
+        (scripts / script).write_bytes(source.read_bytes())
+    (app / "VERSION").write_text("0.3.0\n")
+    (app / "release-notes").mkdir()
+    (app / "release-notes/0.3.0.md").write_text("fixture\n")
+    (app / "build").mkdir()
+    image = app / "build/Metabrowser-0.3.0-arm64.dmg"
+    sums = image.with_suffix(".dmg.sha256")
+    image.write_bytes(b"signed fixture")
+    sums.write_text(f"{sha256_file(image)}  {image.name}\n")
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_REF": f"refs/tags/{tag}",
+        "RELEASE_TAG": tag,
+        "GITHUB_SHA": sha,
+        "MACOS_RELEASE_SIGNING_MODE": "notarized",
+        "SIGNED_MODE": "notarized",
+        "SIGNED_IMAGE_SHA256": sha256_file(image),
+        "SIGNED_SUMS_SHA256": sha256_file(sums),
+    }
+
+    def verify(**changes: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(scripts / "ci-release-draft.sh"), "verify"],
+            env={**env, **changes},
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+
+    good = verify()
+    assert good.returncode == 0, good.stderr
+    assert "notarized" in verify(SIGNED_MODE="unsigned-alpha").stderr
+    assert "push commit" in verify(GITHUB_SHA="c" * 40).stderr
+    image.write_bytes(b"another build")
+    sums.write_text(f"{sha256_file(image)}  {image.name}\n")
+    assert "digest" in verify().stderr
+    assert "digest" in verify(SIGNED_SUMS_SHA256=sha256_file(sums)).stderr
+    _git(repo, "commit", "--allow-empty", "-qm", "move")
+    _git(repo, "tag", "-f", tag)
+    _git(repo, "checkout", "--detach", sha)
+    assert "resolves to" in verify().stderr
+
+
 def _extract_workflow_cli_invocations(workflow_path: Path) -> list[list[str]]:
     """Extract argv lists passed to ``metab`` / ``metabrowser@...`` in release smoke steps."""
 
