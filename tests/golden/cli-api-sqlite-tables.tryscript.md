@@ -913,7 +913,7 @@ $ grep -E '"(email|next_after)"' answer-10.txt
         "email": "7"
         "email": null
         "email": null
-  "next_after": "c.WyJlbWFpbCIsImRlc2MiLCJuIixudWxsLFsyXSw2XQ",
+  "next_after": null,
 ? 0
 ```
 
@@ -976,8 +976,8 @@ $ grep -E '"(key|name|letters)"' answer-13.txt
 
 ## Test: filters, search, and the rows that reference a record
 
-An order filter compares values of its own kind; a search looks in text fields and says
-which; `ref=` keeps the rows that reference one record.
+An order filter compares values of its own kind; a search looks in searchable scalar
+fields and says which; `ref=` keeps the rows that reference one record.
 
 ```console
 $ metab api '/api/plugin/table/rows?path=app.db/users&f.age=gt:35&cols=name' -C dbroot > answer-14.txt
@@ -1026,12 +1026,13 @@ $ grep -E -A4 '"(email|searched)"' answer-15.txt
   "next_after": null,
 --
   "searched": [
+    "id",
     "name",
     "email",
+    "age",
+    "active",
+    "joined",
     "bio"
-  ],
-  "sort_refused": null,
-  "limit": 100
 ? 0
 ```
 

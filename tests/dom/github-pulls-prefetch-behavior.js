@@ -377,7 +377,10 @@ function pageRig(page, envelope) {
   await settle();
   facts.readAhead = ahead.prefetches;
   assert.equal(ahead.prefetches.length, 1, "read ahead, the tab's first rows are asked for once");
-  assert.deepEqual(ahead.prefetches[0].records, []);
+  assert.deepEqual(
+    ahead.prefetches[0].records,
+    Array.from({ length: panel.PREFETCH_TOP_ROWS }, (_, index) => 120 - index),
+  );
   assert.equal(ahead.prefetches[0].changed, false);
   assert.equal(ahead.prefetches[0].local, true, "a hidden tab spends no GitHub request");
   assert.deepEqual(

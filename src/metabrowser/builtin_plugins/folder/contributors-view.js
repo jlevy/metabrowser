@@ -39,116 +39,151 @@ const STYLESHEET_WAIT_CAP_MS = 250;
 const SEARCH_DEBOUNCE_MS = 180;
 let contributorsInstanceSequence = 0;
 
-/** @type {WeakMap<Document, Promise<void>>} */
+/** @type {WeakMap<Document, {promise: Promise<void>, link: Element | null}>} */
 const loadedSheets = new WeakMap();
 /** @type {WeakSet<Document>} */
 const settledSheets = new WeakSet();
 
 /**
+ * Activate a non-blocking `<link rel="stylesheet" media="print">` once loaded or when
+ * an interactive tab render needs the stylesheet immediately.
+ * @param {Element} el
+ */
+function activateStylesheetMedia(el) {
+  if ("media" in el && /** @type {HTMLLinkElement} */ (el).media === "print") {
+    /** @type {HTMLLinkElement} */ (el).media = "all";
+  }
+}
+
+/**
  * Load `contributors.css` once per document without adding any bytes to startup or to folders
  * that never open the Contributors tab. Resolves immediately in browserless fake documents
- * whose `<link>` elements do not implement stylesheet loading (`!("sheet" in link)`).
+ * whose `<link>` elements do not implement stylesheet loading (`!("sheet" in link)`). When
+ * `options.nonBlocking` is true (T2 idle preload), attaches with `media="print"` and flips
+ * to `"all"` on load so Overview paint is never blocked. An interactive call
+ * (`nonBlocking !== true`) eagerly promotes any in-flight `media="print"` link to `"all"`.
  *
  * @param {Document} doc
+ * @param {{nonBlocking?: boolean}} [options]
  * @returns {Promise<void>}
  */
-export function ensureContributorsStyles(doc) {
-  let pending = loadedSheets.get(doc);
-  if (!pending) {
-    const href = new URL("./contributors.css", import.meta.url).href;
-    const existing =
-      typeof doc.querySelector === "function"
-        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
-        : null;
-    let failedSync = false;
-    if (existing) {
-      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
-        settledSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            settledSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedSheets.get(doc) === pending) {
-              loadedSheets.delete(doc);
-            }
-            if (typeof existing.remove === "function") {
-              existing.remove();
-            } else {
-              existing.parentNode?.removeChild(existing);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          existing.addEventListener("load", finish, { once: true });
-          existing.addEventListener("error", onError, { once: true });
-        });
-      }
-    } else if (!doc.head || typeof doc.createElement !== "function") {
+export function ensureContributorsStyles(doc, options = {}) {
+  const nonBlocking = options.nonBlocking === true;
+  const cached = loadedSheets.get(doc);
+  if (cached) {
+    if (!nonBlocking && cached.link) {
+      activateStylesheetMedia(cached.link);
+    }
+    return cached.promise;
+  }
+  const href = new URL("./contributors.css", import.meta.url).href;
+  const existing =
+    typeof doc.querySelector === "function"
+      ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+      : null;
+  let failedSync = false;
+  /** @type {Element | null} */
+  let linkEl = null;
+  /** @type {Promise<void>} */
+  let pending;
+  if (existing) {
+    linkEl = existing;
+    if (!nonBlocking) {
+      activateStylesheetMedia(existing);
+    }
+    if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+      activateStylesheetMedia(existing);
       settledSheets.add(doc);
       pending = Promise.resolve();
     } else {
-      const link = doc.createElement("link");
-      link.rel = "stylesheet";
-      link.href = href;
-      if (!("sheet" in link)) {
-        doc.head.append(link);
-        settledSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            settledSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedSheets.get(doc) === pending) {
-              loadedSheets.delete(doc);
-            }
-            if (typeof link.remove === "function") {
-              link.remove();
-            } else {
-              link.parentNode?.removeChild(link);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          link.addEventListener("load", finish, { once: true });
-          link.addEventListener("error", onError, { once: true });
-          doc.head.append(link);
-        });
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(existing);
+          settledSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedSheets.get(doc)?.promise === pending) {
+            loadedSheets.delete(doc);
+          }
+          if (typeof existing.remove === "function") {
+            existing.remove();
+          } else {
+            existing.parentNode?.removeChild(existing);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        existing.addEventListener("load", finish, { once: true });
+        existing.addEventListener("error", onError, { once: true });
+      });
+    }
+  } else if (!doc.head || typeof doc.createElement !== "function") {
+    settledSheets.add(doc);
+    pending = Promise.resolve();
+  } else {
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    linkEl = link;
+    if (!("sheet" in link)) {
+      doc.head.append(link);
+      settledSheets.add(doc);
+      pending = Promise.resolve();
+    } else {
+      if (nonBlocking) {
+        link.media = "print";
       }
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(link);
+          settledSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedSheets.get(doc)?.promise === pending) {
+            loadedSheets.delete(doc);
+          }
+          if (typeof link.remove === "function") {
+            link.remove();
+          } else {
+            link.parentNode?.removeChild(link);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        link.addEventListener("load", finish, { once: true });
+        link.addEventListener("error", onError, { once: true });
+        doc.head.append(link);
+      });
     }
-    if (!failedSync) {
-      loadedSheets.set(doc, pending);
-    }
+  }
+  if (!failedSync) {
+    loadedSheets.set(doc, { promise: pending, link: linkEl });
   }
   return pending;
 }

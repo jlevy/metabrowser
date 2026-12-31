@@ -249,6 +249,25 @@ async function main() {
     transcript["the SQLite plugin failed to load"] = shown;
   }
 
+  // If the SQLite plugin loads but the inner table plugin fails to load during mount(sqlite),
+  // ready still resolves and the container shows the error notice instead of an unhandled rejection.
+  {
+    const host = page(sqlite, renderTableCatalog);
+    const origLoad = host.sdk.plugins.load;
+    host.sdk.plugins.load = (name) =>
+      name === "table" ? Promise.reject(new Error("no table")) : origLoad(name);
+    const container = new FakeElement("div");
+    const view = mountStoreTable(
+      container,
+      { path: "notes/fsqlite.json/notes", raw: { container_inner: "notes" } },
+      host.sdk,
+    );
+    await view.ready;
+    const shown = shownOverview(container);
+    assert.ok(shown.said, "mount(sqlite) rejection renders .sqlite-error notice");
+    view.dispose();
+  }
+
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
 }
 

@@ -111,6 +111,7 @@ from metabrowser.diff.markdown_projection_worker import (
 from metabrowser.file_extensions import (
     BROWSER_IMAGE_EXTS,
     BROWSER_TEXT_EXTS,
+    JSONL_EXTS,
     syntax_language_for_path,
 )
 from metabrowser.file_kinds import classify_by_ext
@@ -390,14 +391,14 @@ def plugin_magic_kind(prefix: bytes) -> str:
     return classify_magic(_PLUGIN_KIND_RULES, prefix) or "binary"
 
 
-def plugin_kind_for_git_wire(wire: str) -> str | None:
-    """The plugin kind a blob's GitPath wire matches by extension and basename alone."""
+def plugin_kind_for_git_wire(wire: str, *, adapter: str | None = None) -> str | None:
+    """The plugin kind a blob's GitPath wire matches by extension, basename, and optional adapter."""
 
     try:
         path = GitPath.from_wire(wire)
     except GitPathError:
         return None
-    return _plugin_kind_for_git_path(path)
+    return _plugin_kind_for_git_path(path, adapter=adapter)
 
 
 def _git_blob_content_predicates(
@@ -463,13 +464,17 @@ def _views_for_kind(kind: str, *, prefix: tuple[bytes, str] | None = None) -> li
 
 async def _text_views_off_loop(kind: str, ext: str, body: bytes) -> list[dict[str, Any]]:
     """A text blob's views, its kind's offered views decided from its leading bytes on a
-    worker thread, since an offer may parse a bounded prefix; a kind with none is listed
-    on the loop."""
+    worker thread when any offer may parse a bounded prefix; pure <=4 KiB inline-safe
+    predicates and kinds with no offers run directly on the loop without a thread hop."""
 
-    from metabrowser.server import _FILE_OFFER_KINDS
+    from metabrowser.server import _FILE_OFFER_KINDS, _FILE_OFFERS
 
     prefix = (body[:_PREDICATE_PREFIX_BYTES], ext)
-    if kind not in _FILE_OFFER_KINDS:
+    if kind not in _FILE_OFFER_KINDS or all(
+        pred is None or getattr(pred, "_inline_offer", False)
+        for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+        if offer_kind == kind
+    ):
         return _views_for_kind(kind, prefix=prefix)
     return await asyncio.to_thread(_views_for_kind, kind, prefix=prefix)
 
@@ -2181,7 +2186,7 @@ async def _blob_file_payload(entry: GitTreeEntry, body: bytes, request: Request)
         kind = plugin_magic_kind(body[:SNIFF_PREFIX_BYTES])
         payload.update({"type": "binary", "kind": kind, "views": _views_for_kind(kind)})
         return payload
-    if ext == ".jsonl":
+    if ext in JSONL_EXTS:
         from metabrowser.jsonl_view import parse_jsonl_bytes
 
         # Off the loop, as the filesystem envelope does: a blob can be as large as
@@ -2262,7 +2267,7 @@ async def _windowed_blob_file_response(
         return JSONResponse(_with_requested_path(payload, entry, requested, ages), headers=headers)
     offset, limit = _git_text_window(request, entry, ext)
     limit = min(limit, source.max_blob_bytes - offset)
-    if ext != ".jsonl" and limit > 0 and matches_if_none_match(request, etag, wildcard=False):
+    if ext not in JSONL_EXTS and limit > 0 and matches_if_none_match(request, etag, wildcard=False):
         return Response(status_code=304, headers=headers)
     head, _size = await source.read_blob_window(
         entry.oid,
@@ -2278,7 +2283,7 @@ async def _windowed_blob_file_response(
         kind = plugin_magic_kind(head[:SNIFF_PREFIX_BYTES])
         payload.update({"type": "binary", "kind": kind, "views": _views_for_kind(kind)})
         return JSONResponse(_with_requested_path(payload, entry, requested, ages), headers=headers)
-    if ext == ".jsonl":
+    if ext in JSONL_EXTS:
         return await _windowed_jsonl_response(
             request,
             source,
@@ -2360,7 +2365,7 @@ async def _windowed_jsonl_response(
     adapter = parsed.get("summary", {}).get("adapter")
     adapter_name = adapter if isinstance(adapter, str) else None
     kind = _plugin_kind_for_git_path(entry.path, adapter=adapter_name) or classify_by_ext(
-        ".jsonl", adapter_name
+        blob_logical_ext(entry.path), adapter_name
     )
     payload.update({"type": "jsonl", "kind": kind, "views": _views_for_kind(kind), **parsed})
     return JSONResponse(_with_requested_path(payload, entry, requested, ages), headers=headers)

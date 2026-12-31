@@ -1130,9 +1130,440 @@ async function main() {
   assert.ok(host.textContent.includes("Record grid"));
   recordGrid.dispose();
   assert.equal(recordDisposed, true);
+  async function testWrappedSubtables(mountNodeTable) {
+    const previousDocument = global.document;
+    global.document = {
+      createElement: (tag) => new FakeElement(tag),
+      createComment: () => new FakeElement("#comment"),
+    };
+    const scalar = (value, kind = typeof value) => ({ kind, value, child_count: 0 });
+    const itemRows = Array.from({ length: 7 }, (_, idx) => ({
+      segment: idx,
+      node: {
+        kind: "object",
+        child_count: idx % 2 === 0 ? 3 : 2,
+        children: [
+          { segment: "id", node: scalar(String(idx + 1), "number") },
+          { segment: "name", node: scalar(`User ${idx + 1}`) },
+          ...(idx % 2 === 0 ? [{ segment: "role", node: scalar("eng") }] : []),
+        ],
+      },
+    }));
+    const companyShells = [
+      { segment: 0, node: { kind: "object", child_count: 2 } },
+      { segment: 1, node: { kind: "object", child_count: 2 } },
+    ];
+    const companyLoaded = [
+      {
+        segment: 0,
+        node: {
+          kind: "object",
+          child_count: 2,
+          children: [
+            { segment: "company", node: scalar("Acme") },
+            { segment: "seats", node: scalar("10", "number") },
+          ],
+        },
+      },
+      {
+        segment: 1,
+        node: {
+          kind: "object",
+          child_count: 2,
+          children: [
+            { segment: "company", node: scalar("Beta") },
+            { segment: "seats", node: scalar("25", "number") },
+          ],
+        },
+      },
+    ];
+    const opened = [];
+    const reads = [];
+    const host = document.createElement("div");
+    const mounted = mountNodeTable(
+      host,
+      async (pos, _signal, depth) => {
+        reads.push({ path: pos.path, depth });
+        if (!pos.path.length) {
+          return {
+            status: "ready",
+            format: "json",
+            document_count: 1,
+            record_table: false,
+            record_tables: [
+              {
+                pointer: "/items",
+                label: "items",
+                row_count: 7,
+                columns: ["id", "name", "role"],
+              },
+              {
+                pointer: "/roster/companies",
+                label: "roster / companies",
+                row_count: 2,
+                columns: ["company", "seats"],
+              },
+            ],
+            node: { kind: "object", child_count: 2 },
+            children: [
+              {
+                segment: "items",
+                node: {
+                  kind: "array",
+                  child_count: 7,
+                  record_table_pointer: "/items",
+                  record_table_columns: ["id", "name", "role"],
+                  children: itemRows,
+                },
+              },
+              {
+                segment: "roster",
+                node: {
+                  kind: "object",
+                  child_count: 1,
+                  children: [
+                    {
+                      segment: "companies",
+                      node: {
+                        kind: "array",
+                        child_count: 2,
+                        record_table_pointer: "/roster/companies",
+                        record_table_columns: ["company", "seats"],
+                        children: companyShells,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        assert.deepEqual(pos.path, ["roster", "companies"]);
+        assert.equal(depth, 2, "expanding a wrapped table requests depth 2 for cell values");
+        return {
+          status: "ready",
+          format: "json",
+          node: {
+            kind: "array",
+            child_count: 2,
+            record_table_pointer: "/roster/companies",
+            record_table_columns: ["company", "seats"],
+          },
+          children: companyLoaded,
+          next_offset: null,
+        };
+      },
+      {
+        openRecordTable: (pointer) => opened.push(pointer),
+        recordTableHref: (pointer) => `/view/envelope.json?table=${encodeURIComponent(pointer)}`,
+      },
+    );
+    try {
+      await mounted.ready;
+      // Root embedded-tables strip has both table chips with hrefs and click actions.
+      const chips = descendants(host, (item) =>
+        item.classList?.contains("structured-record-table-chip"),
+      );
+      assert.equal(chips.length, 2);
+      assert.equal(chips[0].href, "/view/envelope.json?table=%2Fitems");
+      chips[0].listeners.get("click")();
+      assert.deepEqual(opened, ["/items"]);
+
+      // 1-level wrapped list with depth-3 fields opens directly as a 5-row compact sub-table.
+      const subtables = descendants(host, (item) =>
+        item.classList?.contains("structured-subtable"),
+      );
+      assert.equal(subtables.length, 1);
+      const subHeaders = descendants(subtables[0], (item) => item.localName === "th").map(
+        (th) => th.textContent,
+      );
+      assert.deepEqual(subHeaders, ["id", "name", "role"]);
+      const subBodyRows = subtables[0].lastChild.childNodes;
+      assert.equal(subBodyRows.length, 5, "compact sub-table caps preview rows at 5");
+      assert.ok(host.textContent.includes("Showing 5 of 7 rows"));
+      // Absent field renders em-dash marker.
+      assert.equal(subBodyRows[1].childNodes[2].textContent, "—");
+
+      // Toggle to raw items and back to compact table.
+      const showItems = descendants(
+        host,
+        (item) => item.localName === "button" && item.textContent === "Show items",
+      )[0];
+      assert.ok(showItems);
+      showItems.listeners.get("click")();
+      assert.equal(
+        descendants(host, (item) => item.classList?.contains("structured-subtable")).length,
+        0,
+      );
+      const compactBtn = descendants(
+        host,
+        (item) => item.localName === "button" && item.textContent === "Compact table",
+      )[0];
+      assert.ok(compactBtn);
+      compactBtn.listeners.get("click")();
+      assert.equal(
+        descendants(host, (item) => item.classList?.contains("structured-subtable")).length,
+        1,
+      );
+
+      // 2-level wrapped list did NOT fetch automatically on mount; expanding loads depth=2.
+      assert.equal(reads.length, 1);
+      const companiesRow = descendants(
+        host,
+        (item) => item.localName === "tr" && item.firstChild?.textContent === "companies",
+      )[0];
+      const companiesToggle = branchButton(companiesRow);
+      assert.equal(companiesToggle.getAttribute("aria-expanded"), "false");
+      companiesToggle.listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(reads.length, 2);
+      assert.equal(
+        descendants(host, (item) => item.classList?.contains("structured-subtable")).length,
+        2,
+      );
+      assert.ok(host.textContent.includes("Acme"));
+
+      // Multi-document YAML record table omits row copy helper because positions span documents.
+      const multiHost = document.createElement("div");
+      let sawCopyHelper = "unset";
+      const multiMount = mountNodeTable(
+        multiHost,
+        async () => ({
+          status: "ready",
+          document_count: 2,
+          record_table: true,
+          node: { kind: "object", child_count: 1 },
+        }),
+        {
+          copyRow: async () => "unused",
+          async mountRecords(_container, createRowCopy) {
+            sawCopyHelper = createRowCopy;
+            return { dispose() {} };
+          },
+        },
+      );
+      await multiMount.ready;
+      assert.equal(sawCopyHelper, undefined);
+      multiMount.dispose();
+
+      // Truncated inline preview rows must not render unloaded fields as absent ("—"):
+      // initial rows missing loaded fields defer to a depth-2 fetch on expand, and any row
+      // still trimmed after depth-2 renders "…" rather than "—".
+      const partialReads = [];
+      const partialHost = document.createElement("div");
+      const partialMount = mountNodeTable(partialHost, async (pos, _signal, depth) => {
+        partialReads.push({ path: pos.path, depth });
+        if (!pos.path.length) {
+          return {
+            status: "ready",
+            format: "json",
+            document_count: 1,
+            node: { kind: "object", child_count: 1 },
+            children: [
+              {
+                segment: "wide",
+                node: {
+                  kind: "array",
+                  child_count: 2,
+                  record_table_pointer: "/wide",
+                  record_table_columns: ["a", "b", "c"],
+                  children: [
+                    {
+                      segment: 0,
+                      node: {
+                        kind: "object",
+                        child_count: 3,
+                        children: [{ segment: "a", node: scalar("1", "number") }],
+                      },
+                    },
+                    {
+                      segment: 1,
+                      node: {
+                        kind: "object",
+                        child_count: 3,
+                        children: [{ segment: "a", node: scalar("2", "number") }],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        return {
+          status: "ready",
+          format: "json",
+          node: {
+            kind: "array",
+            child_count: 2,
+            record_table_pointer: "/wide",
+            record_table_columns: ["a", "b", "c"],
+          },
+          children: [
+            {
+              segment: 0,
+              node: {
+                kind: "object",
+                child_count: 3,
+                children: [
+                  { segment: "a", node: scalar("1", "number") },
+                  { segment: "b", node: scalar("ok") },
+                ],
+              },
+            },
+            {
+              segment: 1,
+              node: {
+                kind: "object",
+                child_count: 2,
+                children: [
+                  { segment: "a", node: scalar("2", "number") },
+                  { segment: "b", node: scalar("done") },
+                ],
+              },
+            },
+          ],
+          next_offset: null,
+        };
+      });
+      await partialMount.ready;
+      assert.equal(
+        descendants(partialHost, (item) => item.classList?.contains("structured-subtable")).length,
+        0,
+        "partially loaded initial inline rows must not draw a subtable with fabricated absent cells",
+      );
+      const wideRow = descendants(
+        partialHost,
+        (item) => item.localName === "tr" && item.firstChild?.textContent === "wide",
+      )[0];
+      branchButton(wideRow).listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(partialReads.length, 2);
+      assert.equal(partialReads[1].depth, 2);
+      const wideSub = descendants(partialHost, (item) =>
+        item.classList?.contains("structured-subtable"),
+      )[0];
+      assert.ok(wideSub);
+      const wideBodyRows = wideSub.lastChild.childNodes;
+      assert.equal(
+        wideBodyRows[0].childNodes[2].textContent,
+        "…",
+        "unloaded field on a trimmed wide row renders ellipsis rather than absent dash",
+      );
+      assert.equal(
+        wideBodyRows[1].childNodes[2].textContent,
+        "—",
+        "truly absent field on a completely loaded row still renders absent dash",
+      );
+      partialMount.dispose();
+
+      // Clicking Show items then More… keeps items contiguous (Compact table stays above
+      // items rather than stranded mid-array) and requests depth=1 on continuation.
+      const pagingReads = [];
+      const pagingHost = document.createElement("div");
+      const makeRows = (start, count) =>
+        Array.from({ length: count }, (_, idx) => ({
+          segment: start + idx,
+          node: {
+            kind: "object",
+            child_count: 1,
+            children: [{ segment: "id", node: scalar(String(start + idx), "number") }],
+          },
+        }));
+      const pagingMount = mountNodeTable(pagingHost, async (pos, _signal, depth) => {
+        pagingReads.push({ path: pos.path, offset: pos.offset, depth });
+        if (!pos.path.length) {
+          return {
+            status: "ready",
+            format: "json",
+            document_count: 1,
+            node: { kind: "object", child_count: 1 },
+            children: [
+              {
+                segment: "rows",
+                node: {
+                  kind: "array",
+                  child_count: 20,
+                  record_table_pointer: "/rows",
+                  record_table_columns: ["id"],
+                  children: makeRows(0, 16),
+                },
+              },
+            ],
+          };
+        }
+        return {
+          status: "ready",
+          format: "json",
+          node: {
+            kind: "array",
+            child_count: 20,
+            record_table_pointer: "/rows",
+            record_table_columns: ["id"],
+          },
+          children: makeRows(16, 4),
+          next_offset: null,
+        };
+      });
+      await pagingMount.ready;
+      const showItemsBtn = descendants(
+        pagingHost,
+        (item) => item.localName === "button" && item.textContent === "Show items",
+      )[0];
+      assert.ok(showItemsBtn);
+      showItemsBtn.listeners.get("click")();
+      const moreBtn = descendants(
+        pagingHost,
+        (item) => item.localName === "button" && item.textContent === "More…",
+      )[0];
+      assert.ok(moreBtn);
+      moreBtn.listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(pagingReads.at(-1).depth, 1, "Show items More… continuation uses depth 1");
+      const tbodyRows = descendants(pagingHost, (item) => item.localName === "tbody")[0].childNodes;
+      const itemIndices = [];
+      let compactIdx = -1;
+      tbodyRows.forEach((tr, idx) => {
+        if (tr.localName !== "tr") {
+          return;
+        }
+        const text = tr.textContent;
+        if (text.includes("Compact table")) {
+          compactIdx = idx;
+        } else if (tr.firstChild?.localName === "th") {
+          const key = tr.firstChild.firstChild?.textContent?.replace("Copy index", "").trim();
+          if (/^\d+$/.test(key ?? "")) {
+            itemIndices.push({ idx, key: Number(key) });
+          }
+        }
+      });
+      assert.equal(itemIndices.length, 20);
+      assert.deepEqual(
+        itemIndices.map((item) => item.key),
+        Array.from({ length: 20 }, (_, i) => i),
+      );
+      assert.ok(
+        compactIdx > 0 && compactIdx < itemIndices[0].idx,
+        "Compact table control must appear before item 0, never stranded between items 15 and 16",
+      );
+      for (let idx = itemIndices[15].idx + 1; idx < itemIndices[16].idx; idx += 1) {
+        const node = tbodyRows[idx];
+        assert.ok(
+          !node.textContent?.includes("Compact table"),
+          "Compact table must not be stranded between item 15 and item 16",
+        );
+      }
+      pagingMount.dispose();
+    } finally {
+      mounted.dispose();
+      global.document = previousDocument;
+    }
+  }
+
   const continuation = await testContinuation(mountNodeTable);
   const inlineCopy = await testInlineCopy(mountNodeTable);
   await testDisclosureOwnership(mountNodeTable);
+  await testWrappedSubtables(mountNodeTable);
   console.log(JSON.stringify({ summaries, pagination, continuation, inlineCopy }, null, 2));
 }
 main().catch((error) => {

@@ -81,10 +81,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
   uses-md: requires markdown
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
@@ -129,10 +129,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ...
 ? 1
@@ -157,10 +157,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ...
 ? 1

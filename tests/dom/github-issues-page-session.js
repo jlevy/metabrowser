@@ -701,6 +701,8 @@ async function main() {
 
   // 4. Issues sidebar panel deferred hidden start, keyboard nav, and `has_issues_enabled: false`.
   {
+    const prevPath = sandbox.location.pathname;
+    sandbox.location.pathname = "/view/";
     let requests = 0;
     let disabledCalls = 0;
     const openedFromPanel = [];
@@ -803,6 +805,7 @@ async function main() {
     handle.setFilter("closed");
     await settle();
     handle.dispose();
+    sandbox.location.pathname = prevPath;
 
     steps.push({
       step: "issues sidebar panel deferred start, keyboard nav, and disabled callback",

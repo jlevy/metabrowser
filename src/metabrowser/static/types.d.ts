@@ -2641,6 +2641,8 @@ type MetabrowserSdk = {
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
   prefetchCounterpart(page: string, options?: { view?: string }): Promise<void>;
+  /** Drop cached `/api/counterpart` answers so subsequent headers revalidate. */
+  invalidateCounterpartCache?(): void;
   /** A view-phase destination mark before the label by default.
    * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
@@ -2758,6 +2760,8 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Unified top-down tiered warmup coordinator (`shell-tools`, static/warmup-scheduler.js). */
+  warmup?: MetabrowserWarmup;
   /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
   kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
@@ -7092,6 +7096,73 @@ declare global {
     reconfigure(options: Partial<MetabrowserSurfaceStoreOptions>): void;
   }>;
 
+  type WarmupTier = "T1" | "T2" | "T3";
+
+  type WarmupTaskContext = Readonly<{
+    signal: AbortSignal;
+    generation: number;
+  }>;
+
+  type WarmupTaskFn = (ctx: WarmupTaskContext) => unknown;
+
+  type WarmupRegistrationOptions = {
+    /** Higher runs first within the same tier (default 0). */
+    priority?: number;
+    /** Logical scope for bulk cancellation, e.g. "route:/view/", "pull:123", "panel:git". */
+    scope?: string;
+    /** Optional caller AbortSignal; aborting removes the task and aborts its run signal. */
+    signal?: AbortSignal;
+    /** Optional idle deadline passed to `mb.whenIdle` (default 2000 ms for T1, 3000 ms for T2/T3). */
+    timeoutMs?: number;
+    /** Max retries on non-abort failure (default 0). */
+    retries?: number;
+  };
+
+  type WarmupSnapshot = Readonly<{
+    paused: boolean;
+    generation: number;
+    running: string | null;
+    queued: Readonly<{ T1: string[]; T2: string[]; T3: string[] }>;
+  }>;
+
+  type MetabrowserWarmup = Readonly<{
+    registerWarmup(
+      tier: WarmupTier,
+      id: string,
+      fn: WarmupTaskFn,
+      options?: WarmupRegistrationOptions,
+    ): () => void;
+    pauseForNavigation(reason?: string, options?: { hard?: boolean; settleMs?: number }): number;
+    resumeWhenIdle(): void;
+    cancelScope(scope: string): void;
+    isPaused(): boolean;
+    generation(): number;
+    snapshot(): WarmupSnapshot;
+    reset(): void;
+    dispose(): void;
+  }>;
+
+  type WarmupSchedulerDeps = {
+    whenIdle?: (callback: () => void, options?: { timeout?: number }) => () => void;
+    document?: Pick<
+      Document,
+      "visibilityState" | "addEventListener" | "removeEventListener"
+    > | null;
+    setTimer?: (fn: () => void, ms: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+    pauseSafetyMs?: number;
+    interactiveSelector?: string;
+    installListeners?: boolean;
+  };
+
+  type MetabrowserWarmupRuntime = Readonly<{
+    PAUSE_SAFETY_MS: number;
+    DEFAULT_TIER_TIMEOUT_MS: Readonly<Record<WarmupTier, number>>;
+    INTERACTIVE_NAV_SELECTOR: string;
+    createWarmupScheduler(deps?: WarmupSchedulerDeps): MetabrowserWarmup;
+    shell(): MetabrowserWarmup;
+  }>;
+
   type MetabrowserSurfaceStoreRuntime = Readonly<{
     DEFAULT_BUDGETS: Readonly<SurfaceStoreBudgets>;
     PREFER_DETACHED_KINDS: ReadonlySet<string>;
@@ -7124,6 +7195,7 @@ declare global {
       surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;
     MetabrowserSurfaceStore?: MetabrowserSurfaceStoreRuntime;
+    MetabrowserWarmup?: MetabrowserWarmupRuntime;
     __metabrowserPendingSurface?: PendingSurfaceRecord | null;
     __metabrowserFontEpoch?: number;
     __metabrowserThemeEpoch?: number;
@@ -7132,6 +7204,61 @@ declare global {
 
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
+    /** Stamped optional syntax script URLs published by the shell's prefetch chain. */
+    METABROWSER_OPTIONAL_SCRIPT_ASSETS?: Array<{ src: string; requires?: string }>;
+    /** Explicit stamped Highlight.js runtime and grammar scripts imported by the syntax worker. */
+    METABROWSER_SYNTAX_SCRIPT_ASSETS?: ReadonlyArray<string>;
+    /** Shared off-main-thread Highlight.js worker client (`static/plugin-sdk-views.js`). */
+    MetabrowserSyntaxWorker?: {
+      readonly MIN_BYTES: number;
+      readonly TIMEOUT_MS: number;
+      MAX_BYTES(): number;
+      isAvailable(): boolean;
+      isOverLimit(source: string, inputBytes?: number): boolean;
+      shouldUseWorker(source: string, inputBytes?: number): boolean;
+      highlightTokens(
+        source: string,
+        language: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; lines: MetabrowserSyntaxTokenLines }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      highlightHtml(
+        source: string,
+        classNames: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; html: string; language: string }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      createClient(options?: {
+        workerUrl?: string;
+        scriptUrls?: ReadonlyArray<string>;
+        WorkerConstructor?: typeof Worker;
+        timeoutMs?: number;
+      }): {
+        isAvailable(): boolean;
+        failed(): boolean;
+        dispose(): void;
+        highlightTokens(
+          source: string,
+          language: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; lines: MetabrowserSyntaxTokenLines }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+        highlightHtml(
+          source: string,
+          classNames: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; html: string; language: string }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+      };
+    };
     METABROWSER_ASSET_BUNDLES?: Record<
       string,
       Array<{ src: string; requires?: string; provides?: string }>
@@ -7511,6 +7638,8 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Offer-gated view plugins by kind -> view_id -> plugin name (loaded on demand in view-composition.js). */
+      OFFERED_VIEW_PLUGINS?: Readonly<Record<string, Readonly<Record<string, string>>>>;
       /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */
       FONTSETS?: Readonly<Record<string, MetabrowserFontsetMeta>>;
       /** This build's tag, which a request names to be told its answer cannot change. */

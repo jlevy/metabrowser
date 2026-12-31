@@ -2633,7 +2633,7 @@
    * Record one safe plain-text fallback without making diagnostics part of
    * the syntax service's correctness path. Labels are fixed-cardinality and
    * metadata never includes source text.
-   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw"} reason
+   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw" | "timeout"} reason
    * @param {string} language
    * @param {number} inputBytes
    */
@@ -2772,7 +2772,7 @@
         const classes = match?.[1].split(" ") ?? [];
         if (
           classes.length === 0 ||
-          !classes.some((name) => name.startsWith("hljs-")) ||
+          !classes.some((name) => name.startsWith("hljs-") || name.startsWith("language-")) ||
           !classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
         ) {
           return null;
@@ -2815,7 +2815,493 @@
   }
 
   /**
+   * Minimum UTF-8 byte size for routing syntax highlighting to the shared classic
+   * Web Worker (`static/syntax-worker.js`). Below 4 KiB main-thread Highlight.js
+   * completes in < 2 ms without postMessage overhead; above it (up to the 512 KiB
+   * highlight cutoff, where `static/app.js` measured 233–245 ms synchronously),
+   * highlighting runs completely off the main thread.
+   */
+  const SYNTAX_WORKER_MIN_BYTES = 4 * 1024;
+  /** Safety timeout per active worker highlight so a stalled worker never blocks the queue. */
+  const SYNTAX_WORKER_TIMEOUT_MS = 10_000;
+  const ENCODED_TRAVERSAL_RE = /%2e|%2f|%5c/i;
+  /** Minimum reserved gutter digits for truncated files (covers up to 999,999 lines). */
+  const MIN_TRUNCATED_GUTTER_DIGITS = 6;
+  /** Maximum reserved gutter digits (matches the 9-digit `#L` anchor grammar). */
+  const MAX_GUTTER_DIGITS = 9;
+
+  /**
+   * Create a tagged TimeoutError so callers distinguish worker timeouts from
+   * worker unavailability and never re-run a timed-out grammar on the main thread.
+   * @returns {Error}
+   */
+  function syntaxTimeoutError() {
+    const error = new Error("Syntax worker timed out");
+    error.name = "TimeoutError";
+    return error;
+  }
+
+  /**
+   * Validate a same-origin `/static/*.js` asset URL for the syntax worker,
+   * rejecting opaque origins, protocol-relative URLs, and path traversal.
+   * @param {unknown} rawUrl
+   * @returns {string}
+   */
+  function validatedStaticWorkerUrl(rawUrl) {
+    if (
+      typeof rawUrl !== "string" ||
+      !rawUrl ||
+      rawUrl.startsWith("//") ||
+      ENCODED_TRAVERSAL_RE.test(rawUrl)
+    ) {
+      return "";
+    }
+    const rawOrigin = global.location?.origin;
+    if (rawOrigin === "null") {
+      return "";
+    }
+    const origin = typeof rawOrigin === "string" && rawOrigin ? rawOrigin : "";
+    if (!origin && !rawUrl.startsWith("/static/")) {
+      return "";
+    }
+    const base = origin ? `${origin}/` : "http://localhost/";
+    let parsed;
+    try {
+      parsed = new global.URL(rawUrl, base);
+    } catch {
+      return "";
+    }
+    if (origin && parsed.origin !== origin) {
+      return "";
+    }
+    if (
+      !parsed.pathname.startsWith("/static/") ||
+      !parsed.pathname.endsWith(".js") ||
+      parsed.pathname.includes("..")
+    ) {
+      return "";
+    }
+    return origin ? parsed.href : `${parsed.pathname}${parsed.search}`;
+  }
+
+  /**
+   * Resolve the shell-published stamped Highlight.js runtime and grammar script URLs
+   * for `syntax-worker.js` from `window.METABROWSER_SYNTAX_SCRIPT_ASSETS`,
+   * decoupling worker imports from any future DOM-touching optional scripts.
+   * @returns {string[]}
+   */
+  function defaultSyntaxWorkerScriptUrls() {
+    const sourceEntries = Array.isArray(global.METABROWSER_SYNTAX_SCRIPT_ASSETS)
+      ? global.METABROWSER_SYNTAX_SCRIPT_ASSETS
+      : global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
+    if (!Array.isArray(sourceEntries)) {
+      return [];
+    }
+    /** @type {string[]} */
+    const urls = [];
+    for (const entry of sourceEntries) {
+      const src =
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object" && typeof entry.src === "string"
+            ? entry.src
+            : "";
+      const valid = validatedStaticWorkerUrl(src);
+      if (valid) {
+        urls.push(valid);
+      }
+    }
+    return urls;
+  }
+
+  /**
+   * @typedef {
+   *   | { ok: true, lines: MetabrowserSyntaxTokenLines }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerTokensOutcome
+   * @typedef {
+   *   | { ok: true, html: string, language: string }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerHtmlOutcome
+   * @typedef {{
+   *   abort: () => void,
+   *   id: number,
+   *   op: "highlight-tokens" | "highlight-html",
+   *   payload: unknown,
+   *   reject: (reason: unknown) => void,
+   *   resolve: (value: unknown) => void,
+   *   signal?: AbortSignal,
+   * }} SyntaxWorkerRequest
+   */
+
+  /**
+   * Create a lazy single-in-flight classic Web Worker client for Highlight.js.
+   *
+   * Mirrors `markdown-worker-client.js`: lazy construction on the first request,
+   * FIFO dispatch, generation-checked event handlers, abort-by-termination for an
+   * active synchronous highlight, per-request timeout protection, and fatal
+   * failure latching so callers fall back cleanly to main-thread Highlight.js.
+   *
+   * @param {{
+   *   workerUrl?: string,
+   *   scriptUrls?: ReadonlyArray<string>,
+   *   WorkerConstructor?: typeof Worker,
+   *   timeoutMs?: number,
+   * }=} options
+   */
+  function createSyntaxWorkerClient(options = {}) {
+    const rawWorkerUrl =
+      options.workerUrl ?? global.METABROWSER_ASSET_BUNDLES?.["syntax-worker"]?.[0]?.src ?? "";
+    const workerUrl = validatedStaticWorkerUrl(rawWorkerUrl);
+    const scriptUrls = (options.scriptUrls ?? defaultSyntaxWorkerScriptUrls())
+      .map((entry) => validatedStaticWorkerUrl(entry))
+      .filter(Boolean);
+    const WorkerCtor = options.WorkerConstructor ?? global.Worker;
+    const timeoutMs =
+      typeof options.timeoutMs === "number" &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? options.timeoutMs
+        : SYNTAX_WORKER_TIMEOUT_MS;
+
+    let sequence = 0;
+    let disposed = false;
+    /** @type {Error | null} */
+    let fatalError = null;
+    /** @type {Worker | null} */
+    let worker = null;
+    let workerGeneration = 0;
+    /** @type {SyntaxWorkerRequest | null} */
+    let active = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let activeTimer = null;
+    /** @type {SyntaxWorkerRequest[]} */
+    const queue = [];
+
+    function clearActiveTimer() {
+      if (activeTimer !== null) {
+        global.clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function detachAbort(request) {
+      request.signal?.removeEventListener("abort", request.abort);
+    }
+
+    function drainRequests() {
+      const requests = [...(active ? [active] : []), ...queue];
+      active = null;
+      queue.length = 0;
+      clearActiveTimer();
+      return requests;
+    }
+
+    function terminateWorker() {
+      workerGeneration += 1;
+      const current = worker;
+      worker = null;
+      try {
+        current?.terminate();
+      } catch {
+        // Ignore termination failures on an already-closed worker.
+      }
+    }
+
+    /** @param {Error} error */
+    function fail(error) {
+      if (fatalError || disposed) {
+        return;
+      }
+      fatalError = error;
+      terminateWorker();
+      for (const request of drainRequests()) {
+        detachAbort(request);
+        request.reject(error);
+      }
+    }
+
+    function ensureWorker() {
+      if (worker) {
+        return worker;
+      }
+      if (typeof WorkerCtor !== "function" || !workerUrl || scriptUrls.length === 0) {
+        throw new Error("Syntax worker unavailable");
+      }
+      let created;
+      try {
+        created = new WorkerCtor(workerUrl);
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("Syntax worker init failed");
+        fail(failure);
+        throw failure;
+      }
+      worker = created;
+      workerGeneration += 1;
+      const generation = workerGeneration;
+      created.onmessage = (event) => {
+        if (worker === created && workerGeneration === generation) {
+          handleMessage(event);
+        }
+      };
+      created.onerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker failed"));
+        }
+      };
+      created.onmessageerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker message error"));
+        }
+      };
+      created.postMessage({ id: 0, op: "init", payload: { scripts: scriptUrls } });
+      return created;
+    }
+
+    /** @param {MessageEvent} event */
+    function handleMessage(event) {
+      const message = event?.data;
+      if (!message || typeof message !== "object") {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      if (message.fatal === true) {
+        fail(new Error("Syntax worker fatal error"));
+        return;
+      }
+      if (!active || message.id !== active.id || !("result" in message)) {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      const request = active;
+      active = null;
+      clearActiveTimer();
+      detachAbort(request);
+      request.resolve(message.result);
+      pump();
+    }
+
+    function pump() {
+      while (!disposed && !fatalError && !active && queue.length > 0) {
+        const request = queue.shift();
+        if (!request) {
+          return;
+        }
+        if (request.signal?.aborted) {
+          detachAbort(request);
+          request.reject(syntaxAbortError());
+          continue;
+        }
+        active = request;
+        activeTimer = global.setTimeout(() => {
+          if (active !== request || disposed) {
+            return;
+          }
+          active = null;
+          clearActiveTimer();
+          detachAbort(request);
+          terminateWorker();
+          request.reject(syntaxTimeoutError());
+          pump();
+        }, timeoutMs);
+        try {
+          const currentWorker = ensureWorker();
+          currentWorker.postMessage({ id: request.id, op: request.op, payload: request.payload });
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error("Syntax worker post failed");
+          if (!fatalError) {
+            fail(failure);
+          }
+        }
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function abortRequest(request) {
+      if (active === request) {
+        active = null;
+        clearActiveTimer();
+        detachAbort(request);
+        request.reject(syntaxAbortError());
+        terminateWorker();
+        pump();
+        return;
+      }
+      const index = queue.indexOf(request);
+      if (index === -1) {
+        return;
+      }
+      queue.splice(index, 1);
+      detachAbort(request);
+      request.reject(syntaxAbortError());
+    }
+
+    function isAvailable() {
+      return (
+        !disposed &&
+        fatalError === null &&
+        typeof WorkerCtor === "function" &&
+        workerUrl.length > 0 &&
+        scriptUrls.length > 0
+      );
+    }
+
+    /**
+     * @param {"highlight-tokens" | "highlight-html"} op
+     * @param {unknown} payload
+     * @param {{ signal?: AbortSignal }=} requestOptions
+     * @returns {Promise<unknown>}
+     */
+    function run(op, payload, requestOptions = {}) {
+      if (requestOptions.signal?.aborted) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (disposed) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (fatalError) {
+        return Promise.reject(fatalError);
+      }
+      if (!isAvailable()) {
+        return Promise.reject(new Error("Syntax worker unavailable"));
+      }
+      sequence += 1;
+      return new Promise((resolve, reject) => {
+        /** @type {SyntaxWorkerRequest} */
+        const request = {
+          abort: () => abortRequest(request),
+          id: sequence,
+          op,
+          payload,
+          reject,
+          resolve,
+          signal: requestOptions.signal,
+        };
+        request.signal?.addEventListener("abort", request.abort, { once: true });
+        queue.push(request);
+        pump();
+      });
+    }
+
+    return Object.freeze({
+      isAvailable,
+      failed() {
+        return fatalError !== null;
+      },
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        terminateWorker();
+        const reason = syntaxAbortError();
+        for (const request of drainRequests()) {
+          detachAbort(request);
+          request.reject(reason);
+        }
+      },
+      /**
+       * @param {string} source
+       * @param {string} language
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerTokensOutcome>}
+       */
+      highlightTokens(source, language, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerTokensOutcome>} */ (
+          run("highlight-tokens", { source, language }, requestOptions)
+        );
+      },
+      /**
+       * @param {string} source
+       * @param {string} classNames
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerHtmlOutcome>}
+       */
+      highlightHtml(source, classNames, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerHtmlOutcome>} */ (
+          run("highlight-html", { source, classNames }, requestOptions)
+        );
+      },
+    });
+  }
+
+  /** @type {ReturnType<typeof createSyntaxWorkerClient> | null} */
+  let sharedSyntaxWorkerClient = null;
+
+  function sharedSyntaxWorker() {
+    if (!sharedSyntaxWorkerClient) {
+      sharedSyntaxWorkerClient = createSyntaxWorkerClient();
+    }
+    return sharedSyntaxWorkerClient;
+  }
+
+  /**
+   * Whether *source* exceeds the configured UTF-8 syntax-highlighting byte cutoff.
+   * Uses UTF-16 length bounds to avoid encoding short ASCII strings unnecessarily.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function isSyntaxOverLimit(source, inputBytes) {
+    const maxBytes = syntaxHighlightMaxBytes();
+    if (typeof inputBytes === "number") {
+      return inputBytes > maxBytes;
+    }
+    if (source.length > maxBytes) {
+      return true;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 <= maxBytes) {
+      return false;
+    }
+    return utf8ByteLength(source) > maxBytes;
+  }
+
+  /**
+   * Whether *source* should be routed to the shared syntax worker.
+   * Uses UTF-16 length as an O(1) lower bound before encoding multibyte strings.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function shouldUseSyntaxWorker(source, inputBytes) {
+    if (!sharedSyntaxWorker().isAvailable()) {
+      return false;
+    }
+    const maxBytes = syntaxHighlightMaxBytes();
+    if (typeof inputBytes === "number") {
+      return inputBytes >= SYNTAX_WORKER_MIN_BYTES && inputBytes <= maxBytes;
+    }
+    if (source.length > maxBytes) {
+      return false;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 < SYNTAX_WORKER_MIN_BYTES) {
+      return false;
+    }
+    const bytes = utf8ByteLength(source);
+    return bytes >= SYNTAX_WORKER_MIN_BYTES && bytes <= maxBytes;
+  }
+
+  global.MetabrowserSyntaxWorker = Object.freeze({
+    MIN_BYTES: SYNTAX_WORKER_MIN_BYTES,
+    MAX_BYTES: () => syntaxHighlightMaxBytes(),
+    TIMEOUT_MS: SYNTAX_WORKER_TIMEOUT_MS,
+    createClient: createSyntaxWorkerClient,
+    isAvailable: () => sharedSyntaxWorker().isAvailable(),
+    isOverLimit: isSyntaxOverLimit,
+    shouldUseWorker: shouldUseSyntaxWorker,
+    highlightTokens: (source, language, requestOptions) =>
+      sharedSyntaxWorker().highlightTokens(source, language, requestOptions),
+    highlightHtml: (source, classNames, requestOptions) =>
+      sharedSyntaxWorker().highlightHtml(source, classNames, requestOptions),
+  });
+
+  /**
    * Highlight source through the host grammar registry and return DOM-free token lines.
+   * Large inputs (>= SYNTAX_WORKER_MIN_BYTES) run off the main thread in the shared
+   * classic syntax worker when available, with transparent main-thread fallback.
    * @param {string} source
    * @param {string} language
    * @param {{signal?: AbortSignal}} [options]
@@ -2829,6 +3315,41 @@
     if (inputBytes > syntaxHighlightMaxBytes()) {
       recordSyntaxFallback("over_limit", language, inputBytes);
       return null;
+    }
+    if (shouldUseSyntaxWorker(source, inputBytes)) {
+      try {
+        const outcome = await sharedSyntaxWorker().highlightTokens(source, language, {
+          signal: options.signal,
+        });
+        if (options.signal?.aborted) {
+          throw syntaxAbortError();
+        }
+        if (outcome && outcome.ok === true && Array.isArray(outcome.lines)) {
+          return outcome.lines;
+        }
+        if (outcome && outcome.ok === false && outcome.reason) {
+          recordSyntaxFallback(outcome.reason, language, inputBytes);
+          return null;
+        }
+      } catch (error) {
+        if (
+          options.signal?.aborted ||
+          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
+        ) {
+          throw syntaxAbortError();
+        }
+        if (
+          error &&
+          typeof error === "object" &&
+          "name" in error &&
+          error.name === "TimeoutError"
+        ) {
+          // Never re-run a grammar that hung the worker synchronously on the main thread.
+          recordSyntaxFallback("timeout", language, inputBytes);
+          return null;
+        }
+        // Worker unavailable or fatal init failure: fall through to main-thread hljs.
+      }
     }
     if (!(await waitForSyntaxAssets(language, options.signal))) {
       recordSyntaxFallback("no_grammar", language, inputBytes);
@@ -3126,6 +3647,46 @@
   }
 
   /**
+   * Estimate the maximum line-number digit count for a truncated Source view so
+   * `.source-line-numbers` can reserve its width up front via `--mb-gutter-digits`
+   * and avoid a full-file WebKit reflow when Load more crosses 99,999 lines.
+   *
+   * @param {string} normalizedText
+   * @param {Record<string, unknown>} data
+   * @returns {number | null}
+   */
+  function expectedSourceGutterDigits(normalizedText, data) {
+    const truncated = Boolean(data.content_truncated) || textPreviewProgress(data) !== null;
+    if (!truncated) {
+      return null;
+    }
+    const loadedLines = lineAnchors.countLines(normalizedText);
+    let estimatedTotalLines = Math.max(1, loadedLines);
+    const declaredLines = Number(data.total_lines);
+    if (Number.isFinite(declaredLines) && declaredLines > estimatedTotalLines) {
+      estimatedTotalLines = Math.ceil(declaredLines);
+    }
+    const totalBytes = Number(data.size_uncompressed || data.logical_size || data.size || 0);
+    const bytesRead = Number(data.bytes_read || data.content_bytes || 0);
+    if (
+      Number.isFinite(totalBytes) &&
+      Number.isFinite(bytesRead) &&
+      totalBytes > bytesRead &&
+      bytesRead > 0 &&
+      loadedLines > 0
+    ) {
+      const extrapolated = Math.ceil(loadedLines * (totalBytes / bytesRead));
+      if (Number.isFinite(extrapolated) && extrapolated > estimatedTotalLines) {
+        estimatedTotalLines = extrapolated;
+      }
+    }
+    return Math.min(
+      MAX_GUTTER_DIGITS,
+      Math.max(String(estimatedTotalLines).length, MIN_TRUNCATED_GUTTER_DIGITS),
+    );
+  }
+
+  /**
    * Render the shared bounded Source surface used by generic text-like views.
    *
    * `options.parts` shows the text in consecutive code blocks under one gutter, each
@@ -3207,6 +3768,12 @@
         ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
         : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
+    const gutterDigits = lineStart === undefined ? expectedSourceGutterDigits(text, data) : null;
+    if (gutterDigits !== null) {
+      container.style?.setProperty("--mb-gutter-digits", String(gutterDigits));
+    } else {
+      container.style?.removeProperty("--mb-gutter-digits");
+    }
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
     if (lineStart !== undefined) {
       const exact = container.ownerDocument.createElement("code");
@@ -3894,19 +4461,33 @@
   }
 
   /** The page each slot last asked for, so a repaint of the same page asks once. */
-  /** @type {WeakMap<Element, string>} */
+  /** @type {WeakMap<Element, { pageKey: string, slotKey: string }>} */
   const counterpartAsked = new WeakMap();
   /**
-   * The pages answered or asked for lately, most recent last: the last answer, whether no
-   * drawing has used it yet (`fresh`), and the request in flight. Each answer serves one
-   * drawing as it is: a page drawn again, by a return to it or a repaint with a new header,
-   * draws its last answer with the header and asks again, unless that answer is fresh, as
-   * one `prefetchCounterpart` asked for is. The button had come about 30 ms after the
-   * header on a return to a file's page (median of 7, a mutation observer timing both,
-   * Chrome 152, 2026-11-18).
-   * @type {Map<string, {answer?: MetabrowserCounterpart | null, fresh?: boolean, asking?: Promise<MetabrowserCounterpart | null>}>}
+   * The pages answered or asked for lately, most recent last: the last answer, the
+   * server reason (so mutable negative answers like `untracked` or `not_on_origin`
+   * revalidate on the next mount instead of staying stale), the revision + invalidation
+   * generation it was answered at, and the request in flight.
+   * Within one revision, a cached answer serves subsequent slots with zero fetches; when
+   * the revision changes or `invalidateCounterpartCache()` fires, the stale answer is
+   * drawn synchronously while a fresh request revalidates it.
+   * @type {Map<string, {
+   *   answer?: MetabrowserCounterpart | null,
+   *   reason?: string | null,
+   *   revision?: string,
+   *   generation?: number,
+   *   asking?: Promise<MetabrowserCounterpart | null>,
+   *   askingKey?: string,
+   * }>}
    */
   const counterpartPages = new Map();
+  /**
+   * Negative reasons that remain immutable for the lifetime of a revision/session.
+   * Mutable working-tree / origin-reachability negatives (`uncommitted`, `untracked`,
+   * `ignored`, `missing`, `not_on_origin`) must revalidate rather than being served fresh
+   * from cache so `git add` / `git commit` / `git push` immediately surfaces View on GitHub.
+   */
+  const IMMUTABLE_NEGATIVE_COUNTERPART_REASONS = new Set(["no_repository", "not_a_page"]);
   /**
    * How many pages `counterpartPages` keeps: more than a session goes back to. An entry is
    * the address and the answer's three strings. In Node 24 on 2026-11-18, 64 entries of
@@ -3914,12 +4495,41 @@
    * `MAX_PAGE_CHARS` (16 KiB), 2.1 MB, with every string flat and distinct.
    */
   const COUNTERPART_PAGES_MAX = 64;
+  let counterpartCacheGeneration = 0;
 
-  /** @param {string} page @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
-  function counterpartPage(page) {
-    const kept = counterpartPages.get(page) ?? {};
-    counterpartPages.delete(page);
-    counterpartPages.set(page, kept);
+  /** @returns {string} */
+  function currentCounterpartRevision() {
+    const scopeRev =
+      /** @type {{ scope?: () => { revision?: string } | null } | undefined} */ (objects)?.scope?.()
+        ?.revision ?? "";
+    const ctxRev = global.METABROWSER_REPOSITORY_CONTEXT?.revision ?? "";
+    return `${scopeRev}\0${ctxRev}`;
+  }
+
+  /**
+   * Invalidate all cached counterpart answers while retaining their last known links for
+   * stale-while-revalidate drawing on the next mount.
+   */
+  function invalidateCounterpartCache() {
+    counterpartCacheGeneration += 1;
+    for (const entry of counterpartPages.values()) {
+      delete entry.asking;
+      delete entry.askingKey;
+    }
+  }
+
+  global.addEventListener?.("metabrowser:pin-changed", () => {
+    invalidateCounterpartCache();
+  });
+  global.addEventListener?.("metabrowser:file-cache-cleared", () => {
+    invalidateCounterpartCache();
+  });
+
+  /** @param {string} key @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
+  function counterpartPage(key) {
+    const kept = counterpartPages.get(key) ?? {};
+    counterpartPages.delete(key);
+    counterpartPages.set(key, kept);
     for (const oldest of counterpartPages.keys()) {
       if (counterpartPages.size <= COUNTERPART_PAGES_MAX) {
         break;
@@ -3942,41 +4552,92 @@
   }
 
   /**
-   * Ask for *page*'s counterpart, once while a request is in flight.
+   * Whether *kept* holds a fresh revision-scoped answer at *revision*.
+   *
+   * @param {NonNullable<ReturnType<typeof counterpartPages.get>> | undefined} kept
+   * @param {string} revision
+   * @param {number} generation
+   * @param {{ revalidate?: boolean }} [options]
+   * @returns {boolean}
+   */
+  function isCounterpartCacheFresh(kept, revision, generation, options) {
+    if (!kept || kept.answer === undefined) {
+      return false;
+    }
+    if (
+      kept.answer === null &&
+      (typeof kept.reason !== "string" || !IMMUTABLE_NEGATIVE_COUNTERPART_REASONS.has(kept.reason))
+    ) {
+      return false;
+    }
+    if (kept.revision !== revision || kept.generation !== generation) {
+      return false;
+    }
+    if (options?.revalidate === true) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Ask for *page*'s counterpart, returning a cached revision-scoped answer with zero
+   * fetches when fresh and coalescing concurrent requests for the same revision.
    * @param {string} page
    * @param {string} [view]
+   * @param {{ revalidate?: boolean }} [options]
    * @returns {Promise<MetabrowserCounterpart | null>}
    */
-  function askCounterpart(page, view = "") {
+  function askCounterpart(page, view = "", options) {
     const cleanView = typeof view === "string" ? view.trim() : "";
     const key = counterpartKey(page, cleanView);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
     const kept = counterpartPage(key);
-    if (kept.asking === undefined) {
+    if (isCounterpartCacheFresh(kept, revision, generation, options)) {
+      return Promise.resolve(/** @type {MetabrowserCounterpart | null} */ (kept.answer));
+    }
+    const flightKey = `${revision}\0${generation}`;
+    if (kept.asking === undefined || kept.askingKey !== flightKey) {
       const asking = (async () => {
-        /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
+        /** @type {{counterpart?: MetabrowserCounterpart | null, reason?: string | null} | null} */
         let answer = null;
+        let ok = false;
         try {
           const url = `/api/counterpart?page=${encodeURIComponent(page)}${
             cleanView ? `&view=${encodeURIComponent(cleanView)}` : ""
           }`;
           const response = await global.fetch(url);
+          ok = response.ok;
           answer = response.ok ? await response.json() : null;
         } catch {
           // A server that went away draws no button; the next page asks again.
           answer = null;
         }
         const counterpart = answer?.counterpart ?? null;
-        return counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const resolved =
+          counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const reason = typeof answer?.reason === "string" ? answer.reason : null;
+        return { ok, resolved, reason };
       })();
-      kept.asking = asking;
-      // Registered before any drawing waits for the request, so it runs first.
-      asking.then((counterpart) => {
-        kept.answer = counterpart;
-        kept.fresh = true;
-        if (kept.asking === asking) {
-          delete kept.asking;
+      const resultPromise = asking.then(({ ok, resolved, reason }) => {
+        if (
+          ok &&
+          generation === counterpartCacheGeneration &&
+          revision === currentCounterpartRevision()
+        ) {
+          kept.answer = resolved;
+          kept.reason = reason;
+          kept.revision = revision;
+          kept.generation = generation;
         }
+        if (kept.asking === resultPromise) {
+          delete kept.asking;
+          delete kept.askingKey;
+        }
+        return resolved;
       });
+      kept.asking = resultPromise;
+      kept.askingKey = flightKey;
     }
     return /** @type {Promise<MetabrowserCounterpart | null>} */ (kept.asking);
   }
@@ -3986,11 +4647,11 @@
    * arrive with it: the shell calls this as a file's or a folder's page starts loading.
    * `mountCounterpart` then waits for this request rather than making another.
    * @param {string} page
-   * @param {{view?: string}} [options]
+   * @param {{view?: string, revalidate?: boolean}} [options]
    * @returns {Promise<void>} Resolves when the counterpart request finishes.
    */
   async function prefetchCounterpart(page, options) {
-    await askCounterpart(page, options?.view ?? "");
+    await askCounterpart(page, options?.view ?? "", options);
   }
 
   /**
@@ -4027,10 +4688,11 @@
    * page's title. *page* is the page's address as `location.pathname` spells it. A page
    * with none, or an answer that does not arrive, leaves the slot empty. Asked
    * again for the page a slot already asked for, it asks nothing; a slot asked for
-   * another page before an answer lands drops that answer. A page answered before is
-   * drawn at once, before this returns its promise, and asked again unless its answer is
-   * fresh; the new answer replaces the button only when it differs. A request
-   * `prefetchCounterpart` started is waited for, not repeated.
+   * another page before an answer lands drops that answer. A page answered for the active
+   * revision is drawn synchronously with zero fetches; after a revision change or cache
+   * invalidation, the previous answer is drawn synchronously while revalidating, and the
+   * new answer replaces the button only when it differs. A request `prefetchCounterpart`
+   * started is waited for, not repeated.
    *
    * When a deactivating view passes `releaseView`, the slot is restored to *page*'s
    * default counterpart only if that view is still the current owner of *slot*, so a
@@ -4038,7 +4700,7 @@
    *
    * @param {Element} slot
    * @param {string} page
-   * @param {{view?: string, releaseView?: string}} [options]
+   * @param {{view?: string, releaseView?: string, revalidate?: boolean}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
   async function mountCounterpart(slot, page, options) {
@@ -4058,32 +4720,36 @@
     const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
     if (releaseView) {
       const currentOwner = counterpartAsked.get(slot);
-      if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
+      if (
+        currentOwner !== undefined &&
+        currentOwner.pageKey !== counterpartKey(page, releaseView)
+      ) {
         return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
-    const key = counterpartKey(page, view);
-    if (counterpartAsked.get(slot) === key) {
+    const pageKey = counterpartKey(page, view);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
+    const slotKey = `${revision}\0${generation}\0${pageKey}`;
+    if (options?.revalidate !== true && counterpartAsked.get(slot)?.slotKey === slotKey) {
       return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     }
-    counterpartAsked.set(slot, key);
-    const kept = counterpartPages.get(key);
+    counterpartAsked.set(slot, { pageKey, slotKey });
+    const kept = counterpartPages.get(pageKey);
     if (kept?.answer !== undefined) {
       const drawn = drawCounterpart(slot, kept.answer);
-      if (kept.fresh && kept.asking === undefined) {
-        kept.fresh = false;
-        counterpartPage(key);
+      if (
+        isCounterpartCacheFresh(kept, revision, generation, options) &&
+        kept.asking === undefined
+      ) {
+        counterpartPage(pageKey);
         return drawn;
       }
     }
-    const counterpart = await askCounterpart(page, view);
-    if (counterpartAsked.get(slot) !== key) {
+    const counterpart = await askCounterpart(page, view, options);
+    if (counterpartAsked.get(slot)?.slotKey !== slotKey) {
       return null;
-    }
-    const answered = counterpartPages.get(key);
-    if (answered !== undefined) {
-      answered.fresh = false;
     }
     return drawCounterpart(slot, counterpart);
   }
@@ -13530,6 +14196,11 @@
   async function loadKpressAssets(manifest) {
     _validateKpressAssetManifest(manifest);
     const entryPoints = manifest.assets.filter((asset) => asset?.entry_point === true);
+    // Install the import map before launching any async loads so a synchronous throw
+    // never leaves orphaned stylesheet or script promises with unhandled rejections.
+    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const styleLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "stylesheet") {
         continue;
@@ -13538,9 +14209,10 @@
       if (!url) {
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
-      await _loadStylesheet(url);
+      styleLoads.push(_loadStylesheet(url));
     }
-    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const scriptLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "module" && asset.loading !== "classic") {
         continue;
@@ -13550,7 +14222,7 @@
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
       if (_isTocScript(asset, url)) {
-        await _loadKpressTocModule(url);
+        scriptLoads.push(_loadKpressTocModule(url));
         continue;
       }
       // The Markdown plugin imports KPress's diagram module itself, with the figures and
@@ -13560,8 +14232,9 @@
       if (asset?.id === "js/diagrams.js" || url.endsWith("/diagrams.js")) {
         continue;
       }
-      await _loadScript(url, asset.loading);
+      scriptLoads.push(_loadScript(url, asset.loading));
     }
+    await Promise.all([...styleLoads, ...scriptLoads]);
   }
 
   // Wire KPress's TOC for a freshly mounted document and return its disposer.
@@ -13858,6 +14531,7 @@
     loadChangedFilesTree,
     loadPullStateIcon,
     loadRepositoryLinks,
+    invalidateCounterpartCache,
     mountCounterpart,
     prefetchCounterpart,
     previewLink,

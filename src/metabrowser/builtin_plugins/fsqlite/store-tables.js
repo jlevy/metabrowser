@@ -19,7 +19,7 @@
  *
  * @typedef {import("../sqlite/tables-view.js").TablesSdk} StoreTablesSdk
  * @typedef {import("../sqlite/tables-view.js").TablesContext} StoreTablesContext
- * @typedef {{dispose: () => void, ready: Promise<void>}} Mounted
+ * @typedef {{dispose: () => void, ready: Promise<void>, suspend?: () => void, resume?: () => void}} Mounted
  */
 
 /**
@@ -34,8 +34,9 @@ function withSqlite(container, sdk, mount) {
   /** @type {Mounted | null} */
   let inner = null;
   let disposed = false;
-  const ready = /** @type {Promise<SqliteExports>} */ (sdk.plugins.load("sqlite")).then(
-    async (sqlite) => {
+  let suspended = false;
+  const ready = /** @type {Promise<SqliteExports>} */ (sdk.plugins.load("sqlite"))
+    .then(async (sqlite) => {
       if (disposed) {
         return;
       }
@@ -45,9 +46,12 @@ function withSqlite(container, sdk, mount) {
         return;
       }
       inner = mounted;
+      if (suspended) {
+        mounted.suspend?.();
+      }
       await mounted.ready;
-    },
-    () => {
+    })
+    .catch(() => {
       if (!disposed) {
         const notice = document.createElement("p");
         notice.className = "notice sqlite-error";
@@ -56,12 +60,20 @@ function withSqlite(container, sdk, mount) {
         notice.textContent = "Could not load this view. Reload the page to try again.";
         container.replaceChildren(notice);
       }
-    },
-  );
+    });
   return {
     ready,
+    suspend() {
+      suspended = true;
+      inner?.suspend?.();
+    },
+    resume() {
+      suspended = false;
+      inner?.resume?.();
+    },
     dispose() {
       disposed = true;
+      suspended = false;
       inner?.dispose();
     },
   };

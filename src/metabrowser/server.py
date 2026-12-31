@@ -37,12 +37,14 @@ import asyncio
 import contextlib
 import datetime as _dt
 import hashlib
+import io
 import json as _json
 import logging
 import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
@@ -129,6 +131,7 @@ from metabrowser.event_log_route import EVENT_LOG_ROUTES
 from metabrowser.file_extensions import (
     BROWSER_IMAGE_EXTS,
     BROWSER_TEXT_EXTS,
+    JSONL_EXTS,
     syntax_language_for_path,
 )
 from metabrowser.file_kinds import (
@@ -2069,6 +2072,7 @@ async def index(
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
         "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
+        "OFFERED_VIEW_PLUGINS": _offered_view_plugins(),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -2562,6 +2566,10 @@ async def index(
         "provides": "MetabrowserSurfaceStore",
     }
     main_tabs_asset = {"src": _static_asset_url("main-tabs.js"), "provides": "MetabrowserMainTabs"}
+    warmup_scheduler_asset = {
+        "src": _static_asset_url("warmup-scheduler.js"),
+        "provides": "MetabrowserWarmup",
+    }
     on_demand_script_bundles = {
         # Idle prefetch and plugin demand share this loader. A plugin may call
         # synchronous mb.render() while its module evaluates, before idle runs.
@@ -2580,6 +2588,7 @@ async def index(
         "shell-tools": [
             surface_store_asset,
             main_tabs_asset,
+            warmup_scheduler_asset,
             {"src": menus_url, "provides": "MetabrowserMenus"},
             {"src": known_file_catalog_url},
             {"src": catalog_feed_url},
@@ -2681,6 +2690,14 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
+        # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
+        # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
+        # Its imported Highlight.js runtime and grammar scripts are published
+        # separately in `window.METABROWSER_SYNTAX_SCRIPT_ASSETS` inside the
+        # post-app optional-assets block so core scripts always precede optional
+        # assets and worker imports stay decoupled from future DOM-only scripts.
+        "syntax-worker": [{"src": _static_asset_url("syntax-worker.js")}],
         # The shared object list host (`mb.objects.mountList`, static/object-list.js):
         # variable-height windowing, compact Overview slices, both keyboard contracts, and
         # automatic in-place updates. On-demand ES module, idle-prefetched once a list
@@ -2835,9 +2852,16 @@ async def index(
         f"<script>window.METABROWSER_ASSET_BUNDLES="
         f"{_json.dumps(on_demand_script_bundles)};</script>"
     )
+    syntax_worker_script_assets = [
+        _static_asset_url("vendor/highlight.min.js"),
+        _static_asset_url("vendor/highlight-toml.min.js"),
+        _static_asset_url("syntax/lean.js"),
+    ]
     optional_assets_block = f"""<script>
   (function () {{
     var assets = {_json.dumps(optional_script_assets)};
+    window.METABROWSER_OPTIONAL_SCRIPT_ASSETS = assets;
+    window.METABROWSER_SYNTAX_SCRIPT_ASSETS = {_json.dumps(syntax_worker_script_assets)};
     function notifyLoaded(src) {{
       window.dispatchEvent(new CustomEvent("metabrowser:optional-asset-loaded", {{
         detail: {{ src: src }}
@@ -4654,10 +4678,10 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers=etag_headers)
 
-    # JSONL gets parsed into structured events (single-pass streaming).
-    # ``ext`` is the *logical* extension here, so ``foo.jsonl.gz`` lands
-    # in this branch the same as ``foo.jsonl``.
-    if ext == ".jsonl":
+    # JSONL/NDJSON gets parsed into structured events (single-pass streaming).
+    # ``ext`` is the *logical* extension here, so ``foo.jsonl.gz`` and
+    # ``foo.ndjson.gz`` land in this branch the same as ``foo.jsonl``.
+    if ext in JSONL_EXTS:
         try:
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
@@ -4808,9 +4832,18 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             str, list[dict[str, Any]], dict[str, Any] | None, str | None
         ]:
             classified = _classify_with_plugins(target, ext, file_ctx=ctx)
+            file_prefix: tuple[bytes, str] | None = None
+            if classified in _FILE_OFFER_KINDS:
+                inline_only = all(
+                    pred is None or getattr(pred, "_inline_offer", False)
+                    for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+                    if offer_kind == classified
+                )
+                cap = 4096 if inline_only else CONTENT_PREDICATE_MAX_BYTES + 1
+                file_prefix = (content[:cap].encode("utf-8", errors="replace"), ext)
             return (
                 classified,
-                _views_for_kind(classified, target=target),
+                _views_for_kind(classified, target=target, prefix=file_prefix),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -6170,17 +6203,127 @@ def _magic_kind(disk_prefix: bytes | None) -> str | None:
     return classify_magic(_PLUGIN_KIND_RULES, disk_prefix)
 
 
-def _classify_content_kind(target: Path, ext: str) -> str:
+_JSONL_ADAPTER_SNIFF_BYTES = 256 * 1024
+_JSONL_ADAPTER_SNIFF_LINES = 20
+_JSONL_ADAPTER_CACHE_MAX = 256
+_JSONL_CACHE_MISS = object()
+_JsonlSniffEntry = tuple[str, str | None]
+_JsonlCacheKey = tuple[str, str, str, tuple[str, ...]]
+_JSONL_ADAPTER_CACHE: OrderedDict[_JsonlCacheKey, _JsonlSniffEntry] = OrderedDict()
+_JSONL_ADAPTER_CACHE_LOCK = threading.Lock()
+
+
+def _clear_jsonl_adapter_cache() -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE.clear()
+
+
+_paths_safe.register_root_callback(_clear_jsonl_adapter_cache)
+
+
+def _jsonl_adapter_cache_key(ref: ContentRef) -> _JsonlCacheKey:
+    from metabrowser.logutil.parsing import registered_log_adapters
+
+    try:
+        scope = get_source_session().subject.identity
+    except Exception:
+        scope = ""
+    return (scope, ref.storage_tag, ref.fingerprint, registered_log_adapters())
+
+
+def _jsonl_adapter_cache_get(key: _JsonlCacheKey) -> _JsonlSniffEntry | object:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        entry = _JSONL_ADAPTER_CACHE.get(key)
+        if entry is None:
+            return _JSONL_CACHE_MISS
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        return entry
+
+
+def _jsonl_adapter_cache_put(key: _JsonlCacheKey, entry: _JsonlSniffEntry) -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE[key] = entry
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        while len(_JSONL_ADAPTER_CACHE) > _JSONL_ADAPTER_CACHE_MAX:
+            _JSONL_ADAPTER_CACHE.popitem(last=False)
+
+
+def _sniff_jsonl_adapter_lines(lines: list[str]) -> str | None:
+    if not lines:
+        return None
+    from metabrowser.logutil.parsing import detect_adapter
+
+    return detect_adapter(lines)
+
+
+def _read_jsonl_sniff_prefix(target: Path) -> bytes:
+    """Read at most ``_JSONL_ADAPTER_SNIFF_BYTES`` logical bytes from *target*.
+
+    Uses ``open_binary`` with bounded chunk reads so uncompressed ``.jsonl``/``.ndjson``
+    files with huge or blank leading lines cannot read past the 256 KiB sniff ceiling.
+    """
+    chunks: list[bytes] = []
+    remaining = _JSONL_ADAPTER_SNIFF_BYTES
+    try:
+        with ArtifactPath(target).open_binary(max_output_bytes=_JSONL_ADAPTER_SNIFF_BYTES) as fh:
+            while remaining > 0:
+                chunk = fh.read(min(65_536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+    except (ArtifactCompressionError, OSError):
+        pass
+    return b"".join(chunks)
+
+
+def _sniff_jsonl_adapter_bytes(data: bytes) -> str | None:
+    """Sniff a JSONL/NDJSON prefix's log adapter from its first non-empty lines.
+
+    Iterates through ``io.StringIO(..., newline=None)`` rather than ``str.splitlines()``
+    so literal U+2028/U+2029 inside JSON strings never split a record mid-line.
+    """
+    from metabrowser.jsonl_view import _MAX_LINE_LEN
+
+    lines: list[str] = []
+    for raw in io.StringIO(data.decode("utf-8", errors="replace"), newline=None):
+        stripped = raw.strip()
+        if not stripped or len(stripped) > _MAX_LINE_LEN:
+            continue
+        lines.append(stripped)
+        if len(lines) >= _JSONL_ADAPTER_SNIFF_LINES:
+            break
+    return _sniff_jsonl_adapter_lines(lines)
+
+
+def _sniff_jsonl_adapter(target: Path, *, cache_key: _JsonlCacheKey | None = None) -> str | None:
+    """Sniff a JSONL/NDJSON file's log adapter from a bounded 256 KiB byte prefix."""
+    if cache_key is not None:
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            entry = cast(_JsonlSniffEntry, cached)
+            if entry[0] == "adapter":
+                return entry[1]
+    adapter = _sniff_jsonl_adapter_bytes(_read_jsonl_sniff_prefix(target))
+    if cache_key is not None:
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+    return adapter
+
+
+def _classify_content_kind(
+    target: Path, ext: str, *, jsonl_cache_key: _JsonlCacheKey | None = None
+) -> str:
     """The kind ``/api/file`` gives a file on the served folder, for a caller with no
     envelope of its own: an image extension, then text or JSONL through the plugin
     classifier, then a ``magic`` kind, a ``binary = true`` claim, or ``binary`` for bytes that sniff as binary."""
     if ext in BROWSER_IMAGE_EXTS:
         return "image"
-    if ext != ".jsonl" and ext not in BROWSER_TEXT_EXTS:
+    if ext not in JSONL_EXTS and ext not in BROWSER_TEXT_EXTS:
         text_body, disk_prefix = _sniff_text_body(target)
         if not text_body:
             return _magic_kind(disk_prefix) or _binary_kind(target, ext)
-    return _classify_with_plugins(target, ext)
+    adapter = _sniff_jsonl_adapter(target, cache_key=jsonl_cache_key) if ext in JSONL_EXTS else None
+    return _classify_with_plugins(target, ext, adapter)
 
 
 def _binary_kind(target: Path, ext: str) -> str:
@@ -6331,7 +6474,8 @@ def _classify_served_file(ref: ContentRef) -> str | None:
     target = resolve_session_identity(ref.identity)
     if target is None or not target.is_file():
         return None
-    return _classify_content_kind(target, ref.logical_ext)
+    cache_key = _jsonl_adapter_cache_key(ref) if ref.logical_ext in JSONL_EXTS else None
+    return _classify_content_kind(target, ref.logical_ext, jsonl_cache_key=cache_key)
 
 
 async def _table_content_kind(ref: ContentRef) -> str | None:
@@ -6349,6 +6493,28 @@ async def _table_content_kind(ref: ContentRef) -> str | None:
     kind = plugin_kind_for_git_wire(ref.identity)
     if kind is not None or ref.logical_ext in BROWSER_IMAGE_EXTS:
         return kind or "image"
+    if ref.logical_ext in JSONL_EXTS:
+        cache_key = _jsonl_adapter_cache_key(ref)
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            tag, value = cast(_JsonlSniffEntry, cached)
+            if tag == "binary":
+                return value
+            matched = plugin_kind_for_git_wire(ref.identity, adapter=value)
+            return matched or classify_by_ext(ref.logical_ext, value)
+        prefix = await read_content_window(ref, max_bytes=_JSONL_ADAPTER_SNIFF_BYTES)
+        head_bytes = prefix.data[:SNIFF_PREFIX_BYTES]
+        content_class = classify_prefix(head_bytes)
+        if content_class is ContentClass.BINARY or (
+            ref.logical_ext not in BROWSER_TEXT_EXTS and content_class is not ContentClass.TEXT
+        ):
+            magic = plugin_magic_kind(head_bytes)
+            _jsonl_adapter_cache_put(cache_key, ("binary", magic))
+            return magic
+        adapter = await asyncio.to_thread(_sniff_jsonl_adapter_bytes, prefix.data)
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+        matched = plugin_kind_for_git_wire(ref.identity, adapter=adapter)
+        return matched or classify_by_ext(ref.logical_ext, adapter)
     head = await read_content_window(ref, max_bytes=SNIFF_PREFIX_BYTES)
     content_class = classify_prefix(head.data)
     if content_class is ContentClass.BINARY or (
@@ -6675,15 +6841,41 @@ async def _shell_asset_config() -> tuple[str, str]:
     return config() if settled else await asyncio.to_thread(config)
 
 
+def _offered_view_plugins() -> dict[str, dict[str, str]]:
+    """Map ``kind -> {view_id: plugin_name}`` for views loaded only when offered.
+
+    A plugin that owns a kind or declares at least one unconditional view for that kind
+    is already listed under ``kinds[kind]`` and loaded whenever the kind opens. A plugin
+    that contributes only offer-gated views (``offer`` / ``directory_offer``) to a kind
+    is omitted from ``kinds[kind]`` and loaded on demand by ``view-composition.js`` only
+    when an item's ``views`` list actually contains one of its offered view IDs.
+    """
+    unconditional: dict[str, set[str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for kind in plugin.manifest.kind:
+            unconditional.setdefault(kind.id, set()).add(plugin.name)
+        for view in plugin.manifest.view:
+            if view.offer is None and view.directory_offer is None:
+                unconditional.setdefault(view.kind, set()).add(plugin.name)
+    offered: dict[str, dict[str, str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for view in plugin.manifest.view:
+            if (view.offer is not None or view.directory_offer is not None) and (
+                plugin.name not in unconditional.get(view.kind, ())
+            ):
+                offered.setdefault(view.kind, {})[view.id] = plugin.name
+    return offered
+
+
 def _build_plugin_asset_config_block() -> str:
     """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
 
     No plugin asset is an eager shell dependency. The private plugin host
     loads one plugin at most once, when ``app.js`` selects any kind in its
     manifest or code asks for its exports by name (``metabrowser.plugins.load``),
-    which is how a plugin with no kind of its own is reached. Extra classic
-    scripts retain manifest order before ``index.js``; styles load in parallel
-    and settle before the plugin renderer mounts.
+    which is how a plugin with no kind of its own or with offer-gated views on
+    another kind is reached. Extra classic scripts retain manifest order before
+    ``index.js``; styles load in parallel and settle before the plugin renderer mounts.
 
     The prefix and default stylesheet use the same stamp, which also versions the
     plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
@@ -6713,11 +6905,19 @@ def _build_plugin_asset_config_block() -> str:
             "scripts": [f"{prefix}/{extra}" for extra in plugin.manifest.plugin.extra_scripts],
             "styles": styles,
         }
-        owned = {view.kind for view in plugin.manifest.view}
+        owned = {
+            view.kind
+            for view in plugin.manifest.view
+            if view.offer is None and view.directory_offer is None
+        }
         owned.update(kind.id for kind in plugin.manifest.kind)
         for kind in sorted(owned):
             kinds.setdefault(kind, []).append(plugin.name)
-    encoded = _json.dumps({"plugins": plugins, "kinds": kinds}).replace("<", "\\u003c")
+    payload: dict[str, object] = {"plugins": plugins, "kinds": kinds}
+    offered = _offered_view_plugins()
+    if offered:
+        payload["offeredViews"] = offered
+    encoded = _json.dumps(payload).replace("<", "\\u003c")
     return f"<script>window.MetabrowserPluginHost.configureAssets({encoded});</script>"
 
 

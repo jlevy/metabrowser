@@ -317,9 +317,19 @@ def test_a_typed_filter_refuses_a_value_of_another_type(client: TestClient, tmp_
     assert _keys(_ok(client, "rows", path, **{"f.n": "ge:2"})) == ["@2"]
 
 
-def test_a_search_reads_text_fields_only(client: TestClient, mixed: str) -> None:
+def test_a_search_reads_searchable_scalar_and_unknown_fields_and_skips_json(
+    client: TestClient, mixed: str
+) -> None:
     body = _ok(client, "rows", mixed, q="d")
-    assert (body["searched"], _keys(body)) == (["name"], ["@1", "@4"])
+    assert (body["searched"], _keys(body)) == (["name", "age"], ["@1", "@2", "@4"])
+    assert _keys(_ok(client, "rows", mixed, q="36")) == ["@1"]
+    assert _keys(_ok(client, "rows", mixed, q="true")) == ["@6"]
+    # `tags` is a json column and is excluded from quick search.
+    assert _keys(_ok(client, "rows", mixed, q="z")) == []
+
+
+def test_empty_contains_excludes_null_and_absent_fields(client: TestClient, mixed: str) -> None:
+    assert _keys(_ok(client, "rows", mixed, **{"f.age": "contains:"})) == ["@1", "@2", "@4", "@6"]
 
 
 def test_a_cursor_with_a_key_the_field_cannot_hold_is_refused(
@@ -671,3 +681,369 @@ def test_a_git_pin_reads_a_record_list(tmp_path: Path) -> None:
     assert _cells(rows) == [{"name": "bob", "n": 1}, {"name": "ada", "n": 3}]
     assert answers["record"][1]["cells"] == {"name": "ada", "n": 3}
     assert answers["mapping"][0] == 422
+
+
+def test_payload_cache_enforces_byte_bound_and_clears_on_root_switch(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _write(tmp_path, "first.json", [{"t": "a" * 200}])
+    second = _write(tmp_path, "second.json", [{"t": "b" * 200}])
+    sample = parser.parse_structured_bytes(
+        (tmp_path / first).read_bytes(), ".json", serialize=False
+    )
+    one_size = parser._estimated_bytes(sample)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(parser, "STRUCTURED_CACHE_MAX_BYTES", one_size + one_size // 2)
+
+    _ok(client, "rows", first)
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    _ok(client, "rows", second)
+    # Adding the second entry exceeds the byte budget, evicting the LRU first entry.
+    assert len(parser._PAYLOAD_CACHE) == 1  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes <= one_size + one_size // 2  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert len(parser._PAYLOAD_CACHE) == 0  # pyright: ignore[reportPrivateUsage]
+    assert parser._PAYLOAD_CACHE.currbytes == 0  # pyright: ignore[reportPrivateUsage]
+    assert records.RECORDS_CACHE.keys() == []
+
+
+def test_nan_is_null_not_text_and_finite_floats_search_cleanly(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "nums.yaml").write_text(
+        "- name: missing\n  score: .nan\n- name: finite\n  score: 3.125\n",
+        encoding="utf-8",
+    )
+    null_rows = _ok(client, "rows", "nums.yaml", **{"f.score": "null"})
+    assert [row["cells"]["name"] for row in null_rows["rows"]] == ["missing"]
+    empty_contains = _ok(client, "rows", "nums.yaml", **{"f.score": "contains:"})
+    assert [row["cells"]["name"] for row in empty_contains["rows"]] == ["finite"]
+    nan_search = _ok(client, "rows", "nums.yaml", q="NaN")
+    assert nan_search["rows"] == []
+    float_search = _ok(client, "rows", "nums.yaml", q="3.125")
+    assert [row["cells"]["name"] for row in float_search["rows"]] == ["finite"]
+
+
+def test_inflight_parse_across_root_switch_cannot_poison_new_root_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    root_a.mkdir()
+    root_b.mkdir()
+    file_a = root_a / "data.json"
+    file_b = root_b / "data.json"
+    file_a.write_text('[{"secret": "A"}]', encoding="utf-8")
+    file_b.write_text('[{"secret": "B"}]', encoding="utf-8")
+    # Matching size and mtime_ns produce identical filesystem fingerprints across roots.
+    os.utime(file_a, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    os.utime(file_b, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+
+    _clear()
+    server._set_root_dir(root_a)
+    real_parse = structured._parse  # pyright: ignore[reportPrivateUsage]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_parse(ref: Any, ext: str, *, serialize: bool = True) -> parser.StructuredPayload:
+        result = await real_parse(ref, ext, serialize=serialize)
+        entered.set()
+        await release.wait()
+        return result
+
+    monkeypatch.setattr(structured, "_parse", slow_parse)
+
+    async def run() -> Any:
+        ref_a = await structured.resolve_content("data.json")
+        assert ref_a is not None
+        task_a = asyncio.create_task(structured.load_structured_payload(ref_a, serialize=False))
+        await entered.wait()
+        server._set_root_dir(root_b)
+        release.set()
+        payload_a = await task_a
+        assert payload_a.parsed == [{"secret": "A"}]
+        monkeypatch.setattr(structured, "_parse", real_parse)
+        ref_b = await structured.resolve_content("data.json")
+        assert ref_b is not None
+        return await structured.load_structured_payload(ref_b, serialize=False)
+
+    payload_b = asyncio.run(run())
+    assert payload_b.parsed == [{"secret": "B"}]
+
+
+def test_estimated_bytes_caps_yaml_alias_node_inflation() -> None:
+    keys = "".join(f"  k{i}: {i}\n" for i in range(16))
+    doc = f"base: &b\n{keys}items:\n" + "  - *b\n" * 500
+    raw = doc.encode("utf-8")
+    parsed = parser.parse_structured_bytes(raw, ".yaml", serialize=False)
+    assert parsed.node_count > parsed.source_bytes
+    estimated = parser._estimated_bytes(parsed)  # pyright: ignore[reportPrivateUsage]
+    unbounded_nodes = parsed.node_count * parser._HELD_BYTES_PER_NODE  # pyright: ignore[reportPrivateUsage]
+    assert estimated < unbounded_nodes
+
+
+# ── Envelope-wrapped record tables (?table=<json-pointer>) ───
+
+
+def test_json_pointer_encoding_and_decoding() -> None:
+    for segments, pointer in (
+        (("items",), "/items"),
+        (("roster", "companies"), "/roster/companies"),
+        (("a/b", "c~d"), "/a~1b/c~0d"),
+        (("a~1b",), "/a~01b"),
+        (("",), "/"),
+    ):
+        assert records.encode_json_pointer(segments) == pointer
+        assert records.decode_json_pointer(pointer) == segments
+    for invalid in ("", "items", "/bad~2", "/trailing~"):
+        assert records.decode_json_pointer(invalid) is None
+
+
+def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
+    client: TestClient, tmp_path: Path
+) -> None:
+    envelope = {
+        "meta": {"version": 2},
+        "items": [
+            {"name": "Ada", "age": 36, "joined": "2020-01-02"},
+            {"name": "Bob", "age": 41, "joined": "2021-03-04"},
+        ],
+        "roster": {
+            "companies": [
+                {"company": "Acme", "seats": 10},
+                {"company": "Beta", "seats": 25},
+            ],
+            "deep": {"level3": [{"ignored": True}]},
+        },
+        "a/b": {
+            "c~d": [{"tag": "escaped", "n": 7}],
+        },
+        "empty": [],
+        "blanks": [{}],
+        "mixed": [{"a": 1}, "two"],
+    }
+    json_path = _write(tmp_path, "envelope.json", envelope)
+    (tmp_path / "envelope.yaml").write_text(
+        "meta:\n  version: 2\n"
+        "items:\n"
+        "  - name: Ada\n    age: 36\n    joined: 2020-01-02\n"
+        "  - name: Bob\n    age: 41\n    joined: 2021-03-04\n"
+        "roster:\n  companies:\n"
+        "    - company: Acme\n      seats: 10\n"
+        "    - company: Beta\n      seats: 25\n"
+        '"a/b":\n  "c~d":\n    - tag: escaped\n      n: 7\n',
+        encoding="utf-8",
+    )
+
+    for path in (json_path, "envelope.yaml"):
+        listed = _ok(client, "tables", path)["tables"]
+        assert listed == [
+            {
+                "id": "/items",
+                "label": "items",
+                "group": "tables",
+                "keyed": False,
+                "estimate": 2,
+                "path": path,
+            },
+            {
+                "id": "/roster/companies",
+                "label": "roster / companies",
+                "group": "tables",
+                "keyed": False,
+                "estimate": 2,
+                "path": path,
+            },
+            {
+                "id": "/a~1b/c~0d",
+                "label": "a/b / c~d",
+                "group": "tables",
+                "keyed": False,
+                "estimate": 1,
+                "path": path,
+            },
+        ]
+
+        # Empty table param on a mapping still refuses with source_unreadable.
+        status, err = _get(client, "schema", path)
+        assert (status, err["code"]) == (422, "source_unreadable")
+
+        schema = _ok(client, "schema", path, table="/items")
+        assert schema["table"] == "/items"
+        assert {f["name"]: f["type"] for f in schema["fields"]} == {
+            "name": "text",
+            "age": "integer",
+            "joined": "date",
+        }
+
+        rows = _ok(client, "rows", path, table="/items", sort="age", order="desc")
+        assert rows["table"] == "/items"
+        assert _cells(rows) == [
+            {"name": "Bob", "age": 41, "joined": "2021-03-04"},
+            {"name": "Ada", "age": 36, "joined": "2020-01-02"},
+        ]
+
+        nested = _ok(
+            client,
+            "rows",
+            path,
+            table="/roster/companies",
+            **{"f.company": "contains:Be"},
+        )
+        assert nested["table"] == "/roster/companies"
+        assert _cells(nested) == [{"company": "Beta", "seats": 25}]
+
+        escaped = _ok(client, "rows", path, table="/a~1b/c~0d")
+        assert _cells(escaped) == [{"tag": "escaped", "n": 7}]
+
+        rec = _ok(client, "record", path, table="/items", key="@1")
+        assert rec["table"] == "/items"
+        assert rec["cells"] == {"name": "Ada", "age": 36, "joined": "2020-01-02"}
+
+        card = _ok(client, "card", path, table="/items", key="@2")
+        assert card["table"] == "/items"
+        assert card["label"] == "Bob"
+
+    # Unknown, non-qualifying, deeper, or malformed pointers return 404 table_not_found
+    # and do not pollute RECORDS_CACHE.
+    cached_before = set(records.RECORDS_CACHE.keys())
+    for bad_table in (
+        "/missing",
+        "/meta",
+        "/empty",
+        "/blanks",
+        "/mixed",
+        "/roster/deep/level3",
+        "items",
+        "/bad~2",
+    ):
+        status, body = _get(client, "schema", json_path, table=bad_table)
+        assert (status, body["code"]) == (404, "table_not_found"), (bad_table, body)
+    assert set(records.RECORDS_CACHE.keys()) == cached_before
+
+    # A top-level list refuses any non-empty table pointer with 404 table_not_found.
+    top = _write(tmp_path, "top.json", [{"x": 1}])
+    status, body = _get(client, "schema", top, table="/items")
+    assert (status, body["code"]) == (404, "table_not_found")
+
+
+def test_parsed_endpoint_wire_coercion_preserves_native_yaml_dates_for_table(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "events.yaml").write_text(
+        "- name: launch\n  day: 2024-01-02\n  score: .nan\n",
+        encoding="utf-8",
+    )
+    parsed_resp = client.get("/api/plugin/structured/parsed", params={"path": "events.yaml"})
+    assert parsed_resp.status_code == 200, parsed_resp.text
+    assert parsed_resp.json()["parsed"] == [
+        {"name": "launch", "day": "2024-01-02", "score": ".nan"}
+    ]
+
+    assert _types(client, "events.yaml") == {"name": "text", "day": "date", "score": "real"}
+    (row,) = _cells(_ok(client, "rows", "events.yaml"))
+    assert row == {"name": "launch", "day": "2024-01-02", "score": {"real": "nan"}}
+
+
+def test_wrapped_table_resolves_past_64_tables_and_skips_surrogate_keys(
+    client: TestClient, tmp_path: Path
+) -> None:
+    envelope = {f"t{i}": [{"n": i}] for i in range(70)}
+    path = _write(tmp_path, "many_tables.json", envelope)
+    # Direct pointer resolution opens tables past WRAPPED_TABLE_MAX_TABLES cleanly.
+    rows = _ok(client, "rows", path, table="/t65")
+    assert _cells(rows) == [{"n": 65}]
+
+    # Unpaired UTF-16 surrogates in mapping keys must not crash /tables wire encoding.
+    (tmp_path / "surrogate.json").write_text(
+        '{"bad\\ud800key": [{"a": 1}], "good": [{"b": 2}]}',
+        encoding="utf-8",
+    )
+    tables = _ok(client, "tables", "surrogate.json")
+    assert [entry["id"] for entry in tables["tables"]] == ["/good"]
+
+    (tmp_path / "surrogate.yaml").write_text(
+        '"bad\\uD800k":\n  - a: 1\ngood:\n  - b: 2\n',
+        encoding="utf-8",
+    )
+    yaml_tables = _ok(client, "tables", "surrogate.yaml")
+    assert [entry["id"] for entry in yaml_tables["tables"]] == ["/good"]
+
+
+def test_huge_hex_integers_in_yaml_and_jsonc_tables_and_grid_value(
+    client: TestClient, tmp_path: Path
+) -> None:
+    from metabrowser.builtin_plugins.structured.nodes_route import _grid_value
+
+    huge_hex = "0x" + "f" * 4_000
+    assert _grid_value(int(huge_hex, 16)) is False
+
+    # YAML huge hex int is rejected cleanly as source_unreadable (not 500 plugin_error).
+    (tmp_path / "hex_wrapped.yaml").write_text(
+        f"items:\n  - a: {huge_hex}\n",
+        encoding="utf-8",
+    )
+    status, body = _get(client, "rows", "hex_wrapped.yaml", table="/items")
+    assert (status, body["code"]) == (422, "source_unreadable")
+
+    # JSONC <= 8 KiB with huge hex int renders cleanly across schema, rows, record, and card.
+    (tmp_path / "hex_wrapped.json").write_text(
+        f'// jsonc\n{{"items": [{{"a": {huge_hex}, "nested": {{"h": {huge_hex}}}}}]}}\n',
+        encoding="utf-8",
+    )
+    schema = _ok(client, "schema", "hex_wrapped.json", table="/items")
+    assert {f["name"]: f["type"] for f in schema["fields"]} == {"a": "integer", "nested": "json"}
+    rows = _ok(client, "rows", "hex_wrapped.json", table="/items")
+    assert rows["rows"][0]["cells"]["a"] == {"int": huge_hex}
+    rec = _ok(client, "record", "hex_wrapped.json", table="/items", key="@1")
+    assert rec["cells"]["a"] == {"int": huge_hex}
+    assert rec["cells"]["nested"] == {"json": {"h": huge_hex}}
+    card = _ok(client, "card", "hex_wrapped.json", table="/items", key="@1")
+    assert card["label"] == {"int": huge_hex}
+
+
+def test_utf8_bom_json_past_jsonc_limit_opens_as_record_table(
+    client: TestClient, tmp_path: Path
+) -> None:
+    from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
+
+    big_list = [{"id": i, "pad": "x" * 64} for i in range(150)]
+    raw_list = b"\xef\xbb\xbf" + json.dumps(big_list).encode("utf-8")
+    assert len(raw_list) > JSONC_MAX_BYTES
+    (tmp_path / "bom_big.json").write_bytes(raw_list)
+    body = _ok(client, "rows", "bom_big.json", limit="2")
+    assert len(body["rows"]) == 2
+
+    raw_env = b"\xef\xbb\xbf" + json.dumps({"items": big_list}).encode("utf-8")
+    (tmp_path / "bom_env.json").write_bytes(raw_env)
+    env_body = _ok(client, "rows", "bom_env.json", table="/items", limit="2")
+    assert len(env_body["rows"]) == 2
+
+
+def test_wrapped_tables_billed_by_slice_footprint_and_json_length_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A small wrapped table inside a large envelope is billed proportionally, not 100% of envelope.
+    envelope = {
+        "blob": {"data": [{"x": i} for i in range(5_000)]},
+        "small_a": [{"k": 1}, {"k": 2}],
+        "small_b": [{"k": 3}, {"k": 4}],
+    }
+    raw = json.dumps(envelope).encode("utf-8")
+    payload = parser.parse_structured_bytes(raw, ".json", serialize=False)
+    full_est = (
+        payload.source_bytes * records._HELD_BYTES_PER_SOURCE_BYTE
+        + min(payload.node_count, payload.source_bytes) * records._HELD_BYTES_PER_NODE
+    )
+    small = records.build_records(payload, "g", table="/small_a")
+    assert small.parsed_bytes < full_est // 10
+
+    # _json_length stops early once visited nodes exceed _JSON_LENGTH_MAX_NODES and value > bound.
+    monkeypatch.setattr(records, "_JSON_LENGTH_MAX_NODES", 20)
+    huge_nested = [[] for _ in range(500)]
+    built = records.build_records(_payload([{"v": huge_nested}]), "g")
+    cell = built.cells(0, ("v",), max_chars=40)["v"]
+    assert isinstance(cell, dict) and "text" in cell and "length" not in cell

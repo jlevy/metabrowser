@@ -22,6 +22,7 @@ import {
   hasActiveListFilters,
   renderListNavTotalLine,
 } from "./github-list-chrome.js";
+import { issueKeep, prefetchIssueBundle } from "./issue-page.js";
 import {
   displayIssueState,
   issueStateIcon,
@@ -49,8 +50,97 @@ const POLL_INTERVAL_MS = 1_500;
 // The longest delay a browser's timer takes. One past it fires at once.
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const PREFETCH_DEBOUNCE_MS = 150;
-const HIDDEN_START_FALLBACK_MS = 2_000;
+const ISSUE_HOVER_PREFETCH_MS = 60;
+const HIDDEN_START_FALLBACK_MS = 800;
 const AGE_RETELL_MS = 60_000;
+
+/**
+ * @param {unknown} sdk
+ * @returns {{
+ *   registerWarmup?: (
+ *     tier: "T1" | "T2" | "T3",
+ *     id: string,
+ *     fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+ *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+ *   ) => () => void,
+ *   pauseForNavigation?: (reason?: string) => number,
+ *   resumeWhenIdle?: () => void,
+ *   generation?: () => number,
+ *   cancelScope?: (scope: string) => void,
+ *   isPaused?: () => boolean,
+ * } | null}
+ */
+function warmupOf(sdk) {
+  const api = /** @type {any} */ (sdk)?.warmup;
+  return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * @param {ReturnType<typeof warmupOf>} warmup
+ * @param {number | undefined} pauseGen
+ */
+function resumeWarmupIfCurrent(warmup, pauseGen) {
+  if (
+    typeof warmup?.resumeWhenIdle === "function" &&
+    (pauseGen === undefined ||
+      typeof warmup?.generation !== "function" ||
+      warmup.generation() === pauseGen)
+  ) {
+    warmup.resumeWhenIdle();
+  }
+}
+
+/**
+ * Whether Overview's primary projections (`git-pulse` + `updates`) have already settled so
+ * hidden Issues startup need not wait for `metabrowser:overview-primary-settled`.
+ *
+ * @param {MetabrowserObjectsApi | null | undefined} store
+ */
+export function isOverviewPrimarySettled(store) {
+  if (!store || typeof store.peekProjection !== "function") {
+    return false;
+  }
+  const pulseSnap = store.peekProjection({
+    name: "git-pulse",
+    params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+  });
+  if (!pulseSnap || typeof pulseSnap !== "object") {
+    return false;
+  }
+  const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+  if (pulseRec.is_repo === false) {
+    return true;
+  }
+  const progress =
+    pulseRec.progress && typeof pulseRec.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
+      : null;
+  if (progress?.state !== "ready") {
+    return false;
+  }
+  const updatesSnap = store.peekProjection({
+    name: "updates",
+    params: { window: "30d", scope: "default" },
+  });
+  return Boolean(updatesSnap && typeof updatesSnap === "object");
+}
+
+/**
+ * Only defer hidden Issues startup on the Overview route (`/view/` or `/view`) when Overview's
+ * primary projections have not yet settled; non-Overview routes start immediately under T1.
+ *
+ * @param {string} pathname
+ * @param {boolean} panelShown
+ * @param {number | null} currentIssueNumber
+ * @param {MetabrowserObjectsApi | null | undefined} store
+ */
+export function shouldDeferHiddenIssuesStart(pathname, panelShown, currentIssueNumber, store) {
+  if (panelShown || currentIssueNumber !== null) {
+    return false;
+  }
+  const isOverviewRoute = pathname === "/view/" || pathname === "/view";
+  return isOverviewRoute && !isOverviewPrimarySettled(store);
+}
 const ISSUE_FILTER_GROUP = "issues-filter";
 const ISSUE_LISTS = /** @type {const} */ (["open", "closed", "all"]);
 const ISSUE_LIST_LABELS = Object.freeze({ open: "Open", closed: "Closed", all: "All" });
@@ -1340,6 +1430,7 @@ export function mountIssuesPanel(container, ctx, mb) {
 
   /** @param {number} number */
   function openIssueRow(number) {
+    warmupOf(mb)?.pauseForNavigation?.("issue-row-open");
     const hasIssueView =
       typeof mb.getRegisteredView === "function"
         ? mb.getRegisteredView("issue", "issue") !== null
@@ -1847,7 +1938,158 @@ export function mountIssuesPanel(container, ctx, mb) {
     if (panelShown && model.rows.length > 0) {
       queuePanelPrefetch(model.rows);
     }
+    if (model.rows.length > 0 && model.reason !== "not_github") {
+      scheduleTopIssuesWarmup(model.rows);
+    }
   }
+
+  /** @type {string} */
+  let topWarmKey = "";
+  /** @type {(() => void) | null} */
+  let cancelTopWarmup = null;
+  const unsubSavedWarm = mb.savedGitHubData?.subscribe(() => {
+    issueKeep.clear();
+    topWarmKey = "";
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+  });
+
+  /**
+   * Warm the top `ISSUE_PREFETCH_TOP_ROWS` issues into the browser-side `issueKeep` cache
+   * under T2 priority even while `!panelShown`, so clicking top rows paints frame 0 with 0
+   * post-click fetches.
+   *
+   * @param {ReadonlyArray<Record<string, any>>} rows
+   */
+  function scheduleTopIssuesWarmup(rows) {
+    if (disposed) {
+      return;
+    }
+    /** @type {number[]} */
+    const topNums = [];
+    for (const row of rows) {
+      const num = row?.number;
+      if (
+        typeof num === "number" &&
+        Number.isSafeInteger(num) &&
+        num >= 1 &&
+        num !== currentIssueNumber &&
+        !topNums.includes(num)
+      ) {
+        topNums.push(num);
+        if (topNums.length >= ISSUE_PREFETCH_TOP_ROWS) {
+          break;
+        }
+      }
+    }
+    if (topNums.length === 0) {
+      return;
+    }
+    const key = topNums.join(",");
+    if (key === topWarmKey) {
+      return;
+    }
+    topWarmKey = key;
+    cancelTopWarmup?.();
+    cancelTopWarmup = null;
+
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (disposed || warmSignal?.aborted) {
+        return;
+      }
+      if (!panelShown) {
+        controller.prefetchVisible(topNums);
+      }
+      for (const num of topNums) {
+        if (disposed || signal.aborted || warmSignal?.aborted) {
+          return;
+        }
+        await prefetchIssueBundle(num, mb, warmSignal ?? signal);
+      }
+    };
+
+    const warmup = warmupOf(mb);
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelTopWarmup = warmup.registerWarmup("T2", "issues:top-rows", ({ signal: s }) => run(s), {
+        scope: "panel:issues",
+      });
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(
+        () => {
+          void run(ac.signal);
+        },
+        { timeout: 2000 },
+      );
+      cancelTopWarmup = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
+  }
+
+  /** @param {EventTarget | null} target */
+  function issueNumberFromRowTarget(target) {
+    if (!target || typeof (/** @type {any} */ (target).closest) !== "function") {
+      return null;
+    }
+    const row = /** @type {HTMLElement | null} */ (
+      /** @type {Element} */ (target).closest("a.github-issues-row")
+    );
+    if (!row) {
+      return null;
+    }
+    const num = Number(row.dataset?.issueNumber ?? row.getAttribute?.("data-issue-number"));
+    return Number.isSafeInteger(num) && num >= 1 ? num : null;
+  }
+
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let hoverPrefetchTimer = null;
+  listEl.addEventListener(
+    "pointerdown",
+    (event) => {
+      const num = issueNumberFromRowTarget(event.target);
+      if (num === null) {
+        return;
+      }
+      if (hoverPrefetchTimer !== null) {
+        clearTimeout(hoverPrefetchTimer);
+        hoverPrefetchTimer = null;
+      }
+      void prefetchIssueBundle(num, mb, signal);
+      warmupOf(mb)?.pauseForNavigation?.("issue-row-intent");
+    },
+    { passive: true, signal },
+  );
+  listEl.addEventListener(
+    "pointerover",
+    (event) => {
+      const num = issueNumberFromRowTarget(event.target);
+      if (num === null) {
+        return;
+      }
+      if (hoverPrefetchTimer !== null) {
+        clearTimeout(hoverPrefetchTimer);
+      }
+      hoverPrefetchTimer = setTimeout(() => {
+        hoverPrefetchTimer = null;
+        if (!disposed) {
+          void prefetchIssueBundle(num, mb, signal);
+        }
+      }, ISSUE_HOVER_PREFETCH_MS);
+    },
+    { passive: true, signal },
+  );
+  listEl.addEventListener(
+    "pointerout",
+    () => {
+      if (hoverPrefetchTimer !== null) {
+        clearTimeout(hoverPrefetchTimer);
+        hoverPrefetchTimer = null;
+      }
+    },
+    { passive: true, signal },
+  );
 
   /**
    * Pick visible/nearby issue numbers first (current neighbors + top open rows) and hand
@@ -1917,19 +2159,32 @@ export function mountIssuesPanel(container, ctx, mb) {
   let startScheduled = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let deferredStartTimer = null;
+  /** @type {Promise<void> | null} */
+  let initialStartPromise = null;
+
   function ensureStarted() {
     if (startScheduled || disposed) {
-      return;
+      return initialStartPromise ?? Promise.resolve();
     }
     startScheduled = true;
     if (deferredStartTimer !== null) {
       clearTimeout(deferredStartTimer);
       deferredStartTimer = null;
     }
-    controller.start({ shown: panelShown });
+    const warmup = warmupOf(mb);
+    const startGen = panelShown ? warmup?.generation?.() : undefined;
+    initialStartPromise = Promise.resolve(controller.start({ shown: panelShown }))
+      .then(() => undefined)
+      .finally(() => {
+        if (panelShown && !disposed) {
+          resumeWarmupIfCurrent(warmup, startGen);
+        }
+      });
+    return initialStartPromise;
   }
 
-  if (panelShown || currentIssueNumber !== null) {
+  const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+  if (!shouldDeferHiddenIssuesStart(pathname, panelShown, currentIssueNumber, mb.objects ?? null)) {
     ensureStarted();
   } else {
     window.addEventListener("metabrowser:overview-primary-settled", ensureStarted, {
@@ -1963,12 +2218,17 @@ export function mountIssuesPanel(container, ctx, mb) {
 
   return Object.freeze({
     currentFilter: () => controller.query().state,
+    whenReady: () => initialStartPromise ?? Promise.resolve(),
     /** @param {boolean} shown */
     setShown(shown) {
+      const warmup = warmupOf(mb);
+      const showGen = shown === true ? warmup?.generation?.() : undefined;
       const wasShown = panelShown;
       panelShown = shown === true;
+      /** @type {Promise<void> | undefined} */
+      let readyPromise;
       if (panelShown) {
-        ensureStarted();
+        readyPromise = ensureStarted();
         retellVisibleAges();
       }
       controller.setShown(panelShown);
@@ -1988,7 +2248,13 @@ export function mountIssuesPanel(container, ctx, mb) {
         if (rows.length > 0) {
           queuePanelPrefetch(rows);
         }
+        void Promise.resolve(readyPromise).finally(() => {
+          if (panelShown && !disposed) {
+            resumeWarmupIfCurrent(warmup, showGen);
+          }
+        });
       }
+      return readyPromise;
     },
     /** @param {number | null} number @param {{preserveScroll?: boolean, again?: boolean}} [options] */
     setCurrent(number, options = {}) {
@@ -2079,6 +2345,14 @@ export function mountIssuesPanel(container, ctx, mb) {
         clearTimeout(deferredStartTimer);
         deferredStartTimer = null;
       }
+      if (hoverPrefetchTimer !== null) {
+        clearTimeout(hoverPrefetchTimer);
+        hoverPrefetchTimer = null;
+      }
+      cancelTopWarmup?.();
+      cancelTopWarmup = null;
+      unsubSavedWarm?.();
+      warmupOf(mb)?.cancelScope?.("panel:issues");
       unbindFilters?.();
       unbindFilters = null;
       unsub();

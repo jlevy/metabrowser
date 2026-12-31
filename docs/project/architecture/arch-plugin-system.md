@@ -222,7 +222,7 @@ requires = ["table"]
 
 [[kind]]
 id = "delimited"
-match = { exts = [".csv", ".tsv"] }
+match = { exts = [".csv", ".tsv", ".psv"] }
 
 [[table_source]]
 kind = "delimited"
@@ -270,21 +270,26 @@ done in the budget answers no rows and names the field in `sort_refused`, and a 
 that read only part of its content or a cursor from another generation says so.
 `limit` is the rows the page allowed, fewer than asked for when its rows are wide.
 
-Two built-in sources read rows into memory:
+Three built-in sources read rows into memory:
 
-- **`delimited`** (`builtin_plugins/delimited/source.py`): a `.csv` or `.tsv` file as
-  one table.
+- **`delimited`** (`builtin_plugins/delimited/source.py`): a `.csv`, `.tsv`, or `.psv`
+  file as one table.
+- **`unknown-jsonl`** (`builtin_plugins/unknown_jsonl/source.py`): a generic `.jsonl` or
+  `.ndjson` file (not claimed by a specialized log adapter) as one table, preserving
+  malformed or non-object lines honestly with diagnostic fields when mixed with valid
+  objects.
 - **The structured plugin’s record lists** (`builtin_plugins/structured/records.py`): a
-  JSON or YAML file whose top level is a list of mappings as one table, its fields the
-  keys typed from their values (plan Decision 12). It reads the structured plugin’s own
-  parse (`load_structured_payload`), the one the Tree view made when there is one, and
-  without the Tree view’s YAML re-serialization when there is not; any other document is
-  refused with `source_unreadable`, saying why.
+  JSON or YAML file whose top level is a list of mappings (or a mapping envelope holding
+  homogeneous mapping arrays addressed via `?table=<json-pointer>`) as one or more
+  tables, its fields the keys typed from their values (plan Decision 12). It reads the
+  structured plugin’s own parse (`load_structured_payload`), the one the Tree view made
+  when there is one, and without the Tree view’s YAML re-serialization when there is
+  not; any other document is refused with `source_unreadable`, saying why.
 
-Both hold a whole file’s rows in memory and answer through the table plugin’s memory
-engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort indexes,
-cursors, and single-flight parse cache, behind a `MemoryTable` protocol each source
-implements with its rows, sort keys, and cells.
+All three hold a whole file’s rows in memory and answer through the table plugin’s
+memory engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort
+indexes, cursors, and single-flight parse cache, behind a `MemoryTable` protocol each
+source implements with its rows, sort keys, and cells.
 The engine is the built-in sources’ own, not SDK surface.
 
 `tests/test_table_source.py` checks the protocol, `tests/test_delimited_source.py` the
@@ -307,15 +312,21 @@ opener: its file is the store’s marker, and the database it reads is the snaps
 store’s `current` names, under the store’s generation; `tests/test_fsqlite_store.py`
 checks it, and `tests/golden/cli-api-fsqlite.tryscript.md` pins its answers.
 
-**The view.** The table plugin’s `index.js` exports
-`mountTable(container, {path, renderJson})`, the table view, which a source plugin
-registers as its kind’s Table view through `mb.plugins.load("table")`, as
-`builtin_plugins/delimited/index.js` does; the plugin has no kind, so it registers no
-view of its own. `renderJson`, the context’s other member, draws a JSON value in a
-record: the table plugin requires no other plugin, and the structured plugin requires
-it, so the structured kind’s Table view (in `builtin_plugins/structured/index.js`) hands
-the table its inline tree rather than the table loading the structured plugin, which
-would be a cycle discovery refuses.
+**The view.** The table plugin’s `index.js` exports `mountTable(container, options)`,
+the table view, which a source plugin registers as its kind’s Table view through
+`mb.plugins.load("table")`, as `builtin_plugins/delimited/index.js` does; the plugin has
+no kind, so it registers no view of its own.
+Optional hooks let a source plugin keep domain rendering outside the table plugin:
+`renderJson(host, value, meta?)` draws `{json}` record cells with `{ field, record }`
+metadata, `renderMarkdown(host, markdown, meta?)` renders `body_markdown` sections
+lazily with `{ record }` metadata (both returning handles with `dispose()` and optional
+`suspend()`/`resume()`), `live: "external"` delegates change notifications to
+`handle.refresh({ generation, live: true })` under the table’s Pause pill, and
+`catalogAddress` accepts an optional `fragment` alongside `path` and `query`. The table
+plugin requires no other plugin, and the structured plugin requires it, so the
+structured kind’s Table view (in `builtin_plugins/structured/index.js`) hands the table
+its inline tree rather than the table loading the structured plugin, which would be a
+cycle discovery refuses.
 That requirement makes the table plugin a root of the built-in plugin graph: `agents`
 and `diff` require `structured`, and `event_log` and `unknown_jsonl` require `agents`,
 so a table plugin that discovery refused would refuse all of them, and the JSON Tree

@@ -45,6 +45,11 @@ type Segment = str | int
 
 PAGE_MAX = 100
 INLINE_DEPTH_MAX = 4
+WRAPPED_TABLE_MAX_DEPTH = 2
+WRAPPED_TABLE_MAX_TABLES = 64
+WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
+WRAPPED_TABLE_PREVIEW_COLUMNS = 5
+WRAPPED_TABLE_COLUMN_SAMPLE_ROWS = 32
 _JSON_SPACE = re.compile(r"[ \t\r\n]*")
 _NUMERIC = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _PREFIX = "tag:yaml.org,2002:"
@@ -455,8 +460,114 @@ def _count_nodes(docs: Sequence[_Value]) -> int:
     return total
 
 
+def encode_json_pointer(segments: Sequence[str]) -> str:
+    """Encode *segments* as an RFC 6901 JSON Pointer (``~`` -> ``~0``, ``/`` -> ``~1``)."""
+    return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
+
+
+def _is_wrapped_record_array(node: _Value) -> bool:
+    """True for a complete, non-empty array whose elements are all non-empty mappings."""
+    return (
+        not node.partial
+        and node.kind == "array"
+        and bool(node.children)
+        and all(child.kind == "object" and bool(child.children) for child in node.children.values())
+    )
+
+
+def _leading_columns(
+    node: _Value, *, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS
+) -> list[str]:
+    """Collect up to *max_columns* leading field names across the opening rows."""
+    if not node.children:
+        return []
+    columns: list[str] = []
+    seen: set[str] = set()
+    for item in islice(node.children.values(), WRAPPED_TABLE_COLUMN_SAMPLE_ROWS):
+        if not item.children:
+            continue
+        for key in item.children:
+            if isinstance(key, str) and key not in seen:
+                seen.add(key)
+                columns.append(key)
+                if len(columns) >= max_columns:
+                    return columns
+    return columns
+
+
+def _wrapped_table_label(segments: Sequence[str]) -> str:
+    return " / ".join(segment if segment else '""' for segment in segments)
+
+
+def _discover_wrapped_tables(root: _Value) -> list[dict[str, Any]]:
+    """Discover homogeneous arrays of non-empty mappings nested 1-2 levels under *root*."""
+    if root.partial or root.kind != "object" or not root.children:
+        return []
+    found: list[dict[str, Any]] = []
+    scanned = 0
+    for key1, child1 in root.children.items():
+        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+            break
+        scanned += 1
+        if not isinstance(key1, str):
+            continue
+        if _is_wrapped_record_array(child1):
+            found.append(
+                {
+                    "pointer": encode_json_pointer((key1,)),
+                    "label": _wrapped_table_label((key1,)),
+                    "row_count": len(child1.children or {}),
+                    "columns": _leading_columns(child1),
+                }
+            )
+            continue
+        if not child1.partial and child1.kind == "object" and child1.children:
+            for key2, child2 in child1.children.items():
+                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                    break
+                scanned += 1
+                if not isinstance(key2, str):
+                    continue
+                if _is_wrapped_record_array(child2):
+                    found.append(
+                        {
+                            "pointer": encode_json_pointer((key1, key2)),
+                            "label": _wrapped_table_label((key1, key2)),
+                            "row_count": len(child2.children or {}),
+                            "columns": _leading_columns(child2),
+                        }
+                    )
+    return found
+
+
+def _is_record_table(
+    docs: Sequence[_Value],
+    *,
+    document: int,
+    path: Sequence[Segment],
+    truncated_yaml: bool,
+) -> bool:
+    """Whether the projected stream collapses to a top-level list of record mappings."""
+    if truncated_yaml or path or document != 0:
+        return False
+    meaningful = [doc for doc in docs if doc.kind != "null"]
+    if len(meaningful) == 1:
+        root = meaningful[0]
+        return (
+            root.kind == "array"
+            and bool(root.children)
+            and all(child.kind == "object" for child in root.children.values())
+        )
+    return len(meaningful) > 1 and all(doc.kind == "object" for doc in meaningful)
+
+
 def _summary(
-    node: _Value, offsets: _Offsets, presentation: _ValuesPreview | None
+    node: _Value,
+    offsets: _Offsets,
+    presentation: _ValuesPreview | None,
+    *,
+    node_path: Sequence[Segment] = (),
+    allow_wrapped: bool = False,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "kind": node.kind,
@@ -480,10 +591,19 @@ def _summary(
             result["quoted"] = True
     elif presentation and node.children:
         result["preview"], result["preview_tokens"] = presentation.branch(node)
+    if (
+        allow_wrapped
+        and 1 <= len(node_path) <= WRAPPED_TABLE_MAX_DEPTH
+        and all(isinstance(part, str) for part in node_path)
+        and _is_wrapped_record_array(node)
+    ):
+        segments = tuple(part for part in node_path if isinstance(part, str))
+        result["record_table_pointer"] = encode_json_pointer(segments)
+        result["record_table_columns"] = _leading_columns(node)
     return result
 
 
-type _Branch = tuple[dict[str, Any], Iterator[tuple[Segment, _Value]]]
+type _Branch = tuple[dict[str, Any], tuple[Segment, ...], Iterator[tuple[Segment, _Value]]]
 
 
 def _inline_rows(
@@ -491,14 +611,21 @@ def _inline_rows(
     offsets: _Offsets,
     depth: int,
     presentation: _ValuesPreview | None,
+    *,
+    parent_path: Sequence[Segment] = (),
+    allow_wrapped: bool = False,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     level: deque[_Branch] = deque()
+    base = tuple(parent_path)
     for segment, value in page:
-        node = _summary(value, offsets, presentation)
+        child_path = (*base, segment)
+        node = _summary(
+            value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+        )
         rows.append({"segment": segment, "node": node})
         if depth > 1 and value.children:
-            level.append((node, iter(value.children.items())))
+            level.append((node, child_path, iter(value.children.items())))
 
     # Reserve the full root page before sharing its remaining row budget. At each
     # depth a branch draws one row per turn, so a wide first branch cannot crowd
@@ -507,17 +634,20 @@ def _inline_rows(
     for layer in range(2, depth + 1):
         next_level: deque[_Branch] = deque()
         while level and remaining:
-            parent, entries = level.popleft()
+            parent, branch_path, entries = level.popleft()
             entry = next(entries, None)
             if entry is None:
                 continue
             segment, value = entry
-            node = _summary(value, offsets, presentation)
+            child_path = (*branch_path, segment)
+            node = _summary(
+                value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+            )
             parent.setdefault("children", []).append({"segment": segment, "node": node})
             remaining -= 1
-            level.append((parent, entries))
+            level.append((parent, branch_path, entries))
             if layer < depth and value.children:
-                next_level.append((node, iter(value.children.items())))
+                next_level.append((node, child_path, iter(value.children.items())))
         level = next_level
     return rows
 
@@ -792,6 +922,7 @@ def slice_structured(
     copy_row: bool = False,
     tree: bool = False,
     presentation: Format | None = None,
+    allow_record_tables: bool = True,
 ) -> dict[str, Any]:
     """Project one addressed node and page of children from a :class:`ParsedStructured`."""
     if (
@@ -829,8 +960,22 @@ def slice_structured(
     children = node.children or {}
     page = islice(children.items(), min(offset, len(children)), min(offset + limit, len(children)))
     values = _ValuesPreview(presentation) if presentation else None
-    summary = _summary(node, offsets, values)
-    rows = _inline_rows(page, offsets, depth, values)
+    meaningful_docs = [doc for doc in docs if doc.kind != "null"]
+    allow_wrapped = (
+        allow_record_tables
+        and not parsed.truncated_yaml
+        and len(meaningful_docs) == 1
+        and docs[document] is meaningful_docs[0]
+        and meaningful_docs[0].kind == "object"
+    )
+    record_table = allow_record_tables and _is_record_table(
+        docs, document=document, path=path, truncated_yaml=parsed.truncated_yaml
+    )
+    wrapped_tables = (
+        _discover_wrapped_tables(node) if allow_wrapped and not path and not record_table else []
+    )
+    summary = _summary(node, offsets, values, node_path=path, allow_wrapped=allow_wrapped)
+    rows = _inline_rows(page, offsets, depth, values, parent_path=path, allow_wrapped=allow_wrapped)
     return {
         **(
             {"copy_text": _copy_row(parsed.text, node, path[-1] if path else None, parent)}
@@ -841,13 +986,8 @@ def slice_structured(
         "status": "ready",
         **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
         **({"preview": True} if parsed.truncated_yaml else {"document_count": len(docs)}),
-        "record_table": (
-            len(docs) == 1
-            and not path
-            and node.kind == "array"
-            and bool(children)
-            and all(child.kind == "object" for child in children.values())
-        ),
+        "record_table": record_table,
+        **({"record_tables": wrapped_tables} if wrapped_tables else {}),
         "node": summary,
         "children": rows,
         "next_offset": offset + limit if offset + limit < len(children) else None,

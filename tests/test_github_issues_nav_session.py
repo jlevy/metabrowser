@@ -462,3 +462,176 @@ vm.runInContext(fs.readFileSync(path.join(staticDir, "issues-nav.js"), "utf8"), 
         timeout=30,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_pulls_and_issues_nav_register_t1_warmup_prefetch_list_and_pause_for_navigation() -> None:
+    """Pulls and Issues nav hosts register T1 idle warmups calling objects.prefetchList()
+    and pause background warmup on nav trigger pointerdown/click and onShow/open."""
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const staticDir = path.join(process.cwd(), "src/metabrowser/static");
+
+async function checkNav({ scriptName, routeName, globalName, tabId, openMethod, renderKey, expectedWarmupId }) {
+  const registeredWarmups = [];
+  const pauseReasons = [];
+  let resumeCalls = 0;
+  let prefetchListCalls = 0;
+  let mountedViews = 0;
+  const triggerListeners = new Map();
+  let registeredPanel = null;
+  let capturedHost = null;
+
+  const triggerEl = {
+    addEventListener(type, fn) {
+      triggerListeners.set(type, [...(triggerListeners.get(type) ?? []), fn]);
+    },
+  };
+
+  const ctx = vm.createContext({
+    AbortController, Array, Boolean, console, Element: class {}, Error, Map, Object, Promise,
+    RegExp, Set, String, URL, URLSearchParams, setTimeout, clearTimeout,
+    window: {},
+    document: {
+      querySelector(sel) {
+        if (sel === `.nav-tab-bar .tab-btn[data-tab="${tabId}"]`) {
+          return triggerEl;
+        }
+        return null;
+      },
+      getElementById: () => ({ addEventListener() {}, querySelector: () => null, replaceChildren() {} }),
+    },
+  });
+  ctx.window = ctx;
+  ctx.location = { pathname: "/view/", search: "" };
+  ctx.history = { pushState() {} };
+  ctx.addEventListener = () => {};
+  ctx.MetabrowserAssets = {
+    ensureAsset: async () => {
+      vm.runInContext(fs.readFileSync(path.join(staticDir, routeName), "utf8"), ctx);
+    },
+  };
+  ctx.MetabrowserShell = {
+    registerNavPanel: (panel) => { registeredPanel = panel; },
+    removeNavPanel: () => {},
+    activateNavPanel: () => {},
+    rememberMainTabAddress: () => {},
+    [openMethod]: async () => {},
+    shortcuts: () => null,
+  };
+  ctx.metabrowser = {
+    sourceKind: () => "filesystem",
+    ensureKindAssets: async () => {},
+    objects: {
+      prefetchList() {
+        prefetchListCalls += 1;
+      },
+    },
+    warmup: {
+      registerWarmup(tier, id, fn, options) {
+        registeredWarmups.push({ tier, id, fn, options });
+        return () => {};
+      },
+      pauseForNavigation(reason) {
+        pauseReasons.push(reason);
+        return pauseReasons.length;
+      },
+      resumeWhenIdle() {
+        resumeCalls += 1;
+      },
+      generation() {
+        return pauseReasons.length;
+      },
+    },
+    getRegisteredView: () => ({
+      render: async (_c, renderCtx) => {
+        mountedViews += 1;
+        capturedHost = renderCtx[renderKey];
+        return {
+          setShown() {
+            return Promise.resolve();
+          },
+          whenReady() {
+            return Promise.resolve();
+          },
+          setCurrent() {},
+          dispose() {},
+        };
+      },
+    }),
+    whenIdle: () => {
+      throw new Error("should use warmup.registerWarmup instead of whenIdle when warmup is present");
+    },
+  };
+  vm.runInContext(fs.readFileSync(path.join(staticDir, scriptName), "utf8"), ctx);
+  await ctx[globalName].init();
+
+  assert.equal(registeredWarmups.length, 1);
+  assert.equal(registeredWarmups[0].tier, "T1");
+  assert.equal(registeredWarmups[0].id, expectedWarmupId);
+  assert.equal(mountedViews, 0);
+
+  // Execute T1 warmup callback -> returns a Promise awaiting objects.prefetchList() and hidden panel mount.
+  const t1Result = registeredWarmups[0].fn({ signal: new AbortController().signal, generation: 1 });
+  assert.ok(t1Result && typeof t1Result.then === "function", `${tabId}: T1 warmup must return a Promise`);
+  await t1Result;
+  assert.ok(prefetchListCalls >= 1, `${tabId}: T1 warmup must call objects.prefetchList()`);
+  assert.equal(mountedViews, 1, `${tabId}: T1 warmup must pre-mount hidden panel`);
+
+  // Review D1: no bubble-phase click listener on triggerEl that prematurely resumes warmup;
+  // pointerdown pauses and pointercancel restores; onShow resumes once setShown(true) settles.
+  assert.equal((triggerListeners.get("click") ?? []).length, 0, `${tabId}: trigger must not attach bubble click resume`);
+  for (const fn of triggerListeners.get("pointerdown") ?? []) fn();
+  for (const fn of triggerListeners.get("pointercancel") ?? []) fn();
+  const resumesBeforeShow = resumeCalls;
+  assert.ok(resumesBeforeShow >= 1, `${tabId}: pointercancel must resume pointerdown pause`);
+  registeredPanel.onShow();
+  await Promise.resolve();
+  await Promise.resolve();
+  const resumesAfterShow = resumeCalls;
+  assert.ok(resumesAfterShow > resumesBeforeShow, `${tabId}: onShow must resume warmup once setShown settles`);
+  await capturedHost.open({ number: 7, tab: "" });
+  assert.ok(resumeCalls > resumesAfterShow, `${tabId}: open must resume warmup once settled`);
+  assert.ok(pauseReasons.includes(`nav:${tabId}`), `${tabId}: nav triggers must pause warmup`);
+  assert.ok(pauseReasons.includes(`nav:${tabId}:open`), `${tabId}: item open must pause warmup`);
+  ctx[globalName].dispose();
+}
+
+(async () => {
+  await checkNav({
+    scriptName: "pulls-nav.js",
+    routeName: "pull-route.js",
+    globalName: "MetabrowserPullsNav",
+    tabId: "pulls",
+    openMethod: "openPullRequest",
+    renderKey: "pullsNav",
+    expectedWarmupId: "nav:pulls",
+  });
+  await checkNav({
+    scriptName: "issues-nav.js",
+    routeName: "issue-route.js",
+    globalName: "MetabrowserIssuesNav",
+    tabId: "issues",
+    openMethod: "openIssue",
+    renderKey: "issuesNav",
+    expectedWarmupId: "nav:issues",
+  });
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "OK"

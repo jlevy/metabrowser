@@ -659,7 +659,7 @@ implementation beads under epic `mb-szim`:
   [Rendering Large Content](../../../arch-large-content-rendering.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) (external CLI
   subprocesses, `gh_status.py`, `metab doctor`, and macOS `ToolPaths` precedent)
-- [Phase 2 Surface Retention Architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)
+- [Phase 2 Surface Retention Architecture](../done/plan-2026-12-29-phase2-surface-retention-architecture.md)
   (`MetabrowserSurfaceStore` `suspend()`/`resume()`/`dispose()` contract)
 - [Rebuild the Swappable Inventory Backend on fdu](plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
   (decoupled core inventory-swap track)

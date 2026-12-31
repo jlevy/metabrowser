@@ -4415,6 +4415,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   gap: var(--tree-icon-gap);
   font-size: var(--nav-font-size);
   transition: background var(--transition-fast);
+  /* Isolate per-row layout and style work during large-tree updates without
+     paint containment so focus rings and icon badges are never clipped. */
+  contain: layout style;
 }
 .tree-item:hover {
   background: var(--hover-bg);
@@ -4669,6 +4672,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   transition:
     height var(--transition-disclosure),
     visibility var(--transition-disclosure) allow-discrete;
+  /* Scope subtree layout/style work per expanded directory while preserving
+     intrinsic height: auto disclosure transitions. */
+  contain: layout style;
 }
 .tree-folder .tree-item-icon {
   color: var(--text);
@@ -7434,6 +7440,10 @@ pre.code-block.metabrowser-source-lines > code {
   position: relative;
   grid-column: 1;
   grid-row: 1 / span var(--mb-source-parts, 1);
+  /* Reserve expected max line-number digits for truncated files so clicking
+     "Load more" past 99,999 lines never widens the gutter and triggers a
+     full-file WebKit reflow. */
+  min-width: calc(var(--mb-gutter-digits, 0) * 1ch + 2ch);
   padding-right: 2ch;
   color: var(--muted);
   font-family: var(--font-mono);

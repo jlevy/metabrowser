@@ -1,21 +1,24 @@
 # Performance Engineering and Testing Architecture
 
-**Status:** Built and in use: startup-script budgets and three asset loading tiers,
-progressive inventory and single-flight server caches, scoped ETag and `304` validators,
-duplicate-transfer, Commits-waterfall, and scroll-jank fixes, unified preview surface
-retention (`MetabrowserSurfaceStore`) for File, Folder, Commits/Diff, and GitHub Pull
-Request, Stack, Issue, and list surfaces with reversible `suspend()`/`resume()` hooks,
-sibling sub-tab retention, composite-weight `trim()`, and post-paint warm-up, and the
-measurement and audit harnesses (`run.py`, `transitions.mjs`, `scroll-probe.mjs`,
-`click-audit.mjs`, `wkprobe.mjs`, `bench_serving.py`, `bench_navigation.py`,
-`compare_builds.py`, and `scan_bench.py`). Active and planned work—tiered visible-first
-prefetch with `/api/counterpart` caching, parallel `asset-loader.js` bundles, and
-`/api/events` push notifications, wider batched diff hydration and off-main-thread
-highlighting, and macOS `WKWebView` ready-reveal, prewarming, and sticky ports—is
-tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
+**Status:** Built and in use: startup-script budgets and three asset loading tiers with
+parallel `asset-loader.js` bundle loading, progressive inventory and single-flight
+server caches (including revision-scoped `/api/counterpart` caching and points-based
+tiered GitHub prefetch), scoped ETag and `304` validators, duplicate-transfer,
+Commits-waterfall, and scroll-jank fixes, unified preview surface retention
+(`MetabrowserSurfaceStore`) for File, Folder, Commits/Diff, and GitHub Pull Request,
+Stack, Issue, and list surfaces with reversible `suspend()`/`resume()` hooks, sibling
+sub-tab retention, composite-weight `trim()`, and unified top-down warm-up
+(`warmup-scheduler.js`, `T0`–`T5`), wider batched diff hydration, single-pass Split
+intraline diffs, off-main-thread Highlight.js syntax highlighting (`syntax-worker.js`),
+virtualized table row recycling, macOS `WKWebView` ready-time reveal, launch prewarming,
+and sticky ports (`StickyPortStore`), and the measurement and audit harnesses (`run.py`,
+`transitions.mjs`, `scroll-probe.mjs`, `click-audit.mjs`, `wkprobe.mjs`,
+`bench_serving.py`, `bench_navigation.py`, `compare_builds.py`, and `scan_bench.py`).
+Delivery history and remaining follow-ups (such as quiet-desktop macOS paired captures
+and retiring remaining GitHub polling loops) are recorded in
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
 and
-[Phase 2 Unified Surface Retention Architecture](project/specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md).
+[Phase 2 Unified Surface Retention Architecture](project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md).
 
 Metabrowser serves arbitrary local directories, Git revisions, and GitHub repositories
 over loopback HTTP to both a web browser and the native macOS `WKWebView` shell.
@@ -153,7 +156,7 @@ independent `docs` and `files` diff handles), Stack (sibling sub-tab slots), Iss
 Pulls/Issues list surfaces all participate in `MetabrowserSurfaceStore` with reversible
 `suspend()`/`resume()` lifecycles, and composite Pull Request and Stack surfaces also
 implement bounded `trim()`
-([Phase 2 Unified Surface Retention Architecture](project/specs/active/plan-2026-12-29-phase2-surface-retention-architecture.md)).
+([Phase 2 Unified Surface Retention Architecture](project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md)).
 
 ### View-Tab Retention and Plugin Lifecycle
 
@@ -203,11 +206,13 @@ standpoint, three constraints govern every warm-up path:
   any drift fails immediately as `MISSED_PREFETCH` in `click-audit.mjs` or duplicate
   subject-matching requests in `transitions.mjs`.
 
-Active Phase 3 work—consolidating repo-open and page-local warm-up behind
-`warmup-scheduler.js` (`T0`–`T5`), adding `/api/counterpart` server and client caching,
-upgrading `pull_prefetch.py` to points-based tiered concurrency, and pushing GitHub
-refresh updates over `/api/events`—is tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+Repo-open and page-local warm-up run through `static/warmup-scheduler.js` (`T0`–`T5`)
+with `pauseForNavigation()` preemption, revision-scoped `/api/counterpart` server and
+client caching (`counterpart.py` and `static/plugin-sdk-views.js`), parallel
+`asset-loader.js` bundle loading, and points-based tiered concurrency in
+`builtin_plugins/github/pull_prefetch.py` (see
+[Caching and Prefetching Architecture](arch-caching.md#top-down-and-on-demand-prefetching-schemes);
+retiring remaining GitHub polling loops over `/api/events` remains an open follow-up).
 
 ### Large-Page Rendering and Smooth Scrolling
 
@@ -238,14 +243,16 @@ Smooth 60 Hz scrolling enforces four runtime rules:
   batches (`LAYOUT_PROJECTION_BATCH_FILES` and `FOLD_MATERIALIZATION_BATCH_ROWS` in
   `builtin_plugins/diff/diff-view.js`).
 - **Worker isolation:** Rendered Markdown preprocessing shares one lazily constructed
-  Web Worker (`builtin_plugins/markdown/markdown-worker-client.js`) off the main thread.
+  Web Worker (`builtin_plugins/markdown/markdown-worker-client.js`), and large Source
+  and Diff syntax highlighting shares one lazily constructed classic Highlight.js Web
+  Worker (`static/syntax-worker.js`, zero eager startup bytes), keeping heavy parsing
+  off the main thread.
 
-**Active Phase 4 work:** Wider per-frame time-budgeted diff hydration, eliminating Split
-intraline double DOM builds and trapped sticky file bars, measuring `content-visibility`
-across `.diff-file` and PR cards in both Chrome and WebKit, off-main-thread syntax
-highlighting for large Source and Diff views, and table row recycling plus large Files
-tree windowing are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+Wider per-frame time-budgeted diff hydration, single-pass Split intraline diff markup,
+`overflow: clip` on `.diff-file` to preserve sticky file bars, stable Source gutter
+sizing, `table-view.js` virtualized row recycling, and `.tree-node` CSS containment all
+enforce these rules across Chrome and WebKit (completed in
+[Instant Navigation and Smooth Large-Page Scrolling](project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)).
 
 ### Native macOS `WKWebView` Performance
 
@@ -259,15 +266,18 @@ ways that affect both product code and measurement:
   `IDLE_INPUT_QUIET_MS` quiet window, and `perf.js` reports `raf_frame_gaps` (intervals
   exceeding `FRAME_GAP_MS` over `FRAME_SAMPLE_WINDOW_MS`) rather than faking zero Long
   Tasks ([Idle Work](project/architecture/arch-browser-shell.md#idle-work)).
+
 - **Layout cost sensitivity:** WebKit lays out multi-megabyte single text nodes several
   times slower than Chrome; splitting appended chunks at `TEXT_NODE_MAX_LENGTH` closes
   most of that gap
   ([WebKit lays out a long text node slowly](arch-large-content-rendering.md#webkit-lays-out-a-long-text-node-slowly)).
+
 - **Isolated launch lanes and background page disposal:** `ServerSupervisor` separates
   local folders, cached repository mirrors, and cold cloning repositories across three
   disjoint `LaunchLane` port walks so a slow cold clone never blocks local opens
   ([A Server per Folder](project/architecture/arch-macos-app.md#a-server-per-folder)).
   `PageDiscardPolicy` caps live background `WebContent` processes.
+
 - **Native measurement gates:** `make macos-webkit-gate` checks WebKit large-content
   layout against Chrome within paired ratios
   ([Measured in WebKit](project/architecture/arch-macos-app.md#measured-in-webkit)),
@@ -276,12 +286,19 @@ ways that affect both product code and measurement:
   skill) profiles macOS memory pressure and process-tree RSS across `metab` and
   `WebContent` processes.
 
-**Active Phase 5 work:** Revealing `FolderPage` on `metabrowser:first-view-settled`
-instead of `didCommit`, prewarming one blank `WKWebView` at app launch, setting
-`WKPreferences.inactiveSchedulingPolicy` for live background pages, sticky port
-allocation per root so relaunches hit WebKit’s disk cache, and replacing remaining
-`loading="lazy"` image paths that trigger WebKit blank re-fetches are tracked in
-[Instant Navigation and Smooth Large-Page Scrolling](project/specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md).
+- **Ready-time reveal, launch prewarming, background scheduling, and sticky ports:**
+  `FolderPage` holds its opaque `StatusView` cover past `didCommit` until
+  `PageReadyRequests` bridges `metabrowser:first-view-settled` (or non-SPA
+  `DOMContentLoaded`, bounded by `PageReadyRequests.fallbackTimeout`) while
+  `WebContainerView.prepareWebViewForReveal()` keeps `webView.isHidden = false` behind
+  the cover so WebKit paints before reveal.
+  `WebViewPrewarmer` warms WebKit helper processes at app launch, `WebConfiguration`
+  sets `preferences.inactiveSchedulingPolicy = .throttle` for detached background folder
+  pages, `StickyPortStore` persists disjoint per-root loopback ports so relaunches keep
+  origin-keyed `localStorage` and HTTP disk caches warm, and
+  `src/metabrowser/builtin_plugins/pdf/card.js` uses `loading="eager"` behind its
+  `whenNear()` IntersectionObserver to avoid WebKit blank-image traps
+  ([WebKit Differences](project/architecture/arch-macos-app.md#webkit-differences)).
 
 ## Backend Performance Architecture
 
@@ -529,6 +546,9 @@ tracking:
   `REGRESSED`, `IMPROVED`, or `UNCHANGED` (prioritizing regressions whenever busy
   frames, blank frames, or post-click requests increase).
   Optional `--render` outputs a reviewable video take when diagnosing a visual glitch.
+  See
+  [Proposals for upstream `vidtk` transition-performance auditing](project/research/research-2026-12-30-vidtk-transition-performance-proposals.md)
+  for proposed upstream `vidtk` additions generalizing this harness across repositories.
 
 ### Native macOS `WKWebView` and Memory Profiling
 

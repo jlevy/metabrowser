@@ -431,18 +431,22 @@ async function main() {
 
   try {
     const logFd = fs.openSync(serverLog, "w", 0o600);
-    server = spawn(METAB, [CORPUS, "--no-open", "--port", String(port), "--cache-dir", cacheDir], {
-      cwd: CORPUS,
-      detached: true,
-      stdio: ["ignore", logFd, logFd],
-      env: {
-        ...process.env,
-        METABROWSER_CACHE_DIR: cacheDir,
-        METABROWSER_CONFIG_DIR: cfgDir,
-        METABROWSER_STATE_DIR: stateDir,
-        METABROWSER_RECORD_RECENT: "0",
+    server = spawn(
+      METAB,
+      ["serve", CORPUS, "--no-open", "--port", String(port), "--cache-dir", cacheDir],
+      {
+        cwd: CORPUS,
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: {
+          ...process.env,
+          METABROWSER_CACHE_DIR: cacheDir,
+          METABROWSER_CONFIG_DIR: cfgDir,
+          METABROWSER_STATE_DIR: stateDir,
+          METABROWSER_RECORD_RECENT: "0",
+        },
       },
-    });
+    );
     fs.closeSync(logFd);
 
     let spawnError = null;

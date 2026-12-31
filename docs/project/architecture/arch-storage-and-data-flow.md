@@ -9,6 +9,9 @@ design invariants from historical or evolutionary boundaries.
 Subsystem details stay in their owning documents:
 [Caching and Prefetching Architecture](../../arch-caching.md) synthesizes all five
 caching tiers, prefetching schemes, and invalidation rules across browser and server;
+[SQLite Architecture](arch-sqlite.md) defines the taxonomy of external read-only SQLite
+readers and internal `LOCAL_SQLITE_POOL` WAL caches, separate-database rules, schema
+admission, `DirLock` recovery, and network-filesystem safety;
 [Repository Stores and Cache Layout](arch-repository-stores.md) covers layout
 migrations, store keys, SoftSchema records, and the lock hierarchy;
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) covers cloning
@@ -318,7 +321,10 @@ SQLite, indexed by `(kind, entity_key)` in `blob_meta`:
 bounded by `_SNAPSHOT_VALUE_MAX_BYTES`). Because `_FORMAT`, `version("softschema")`,
 `served_root`, and `root` are hashed into the filename, schema changes never need
 migrations: a new format or library version starts a fresh file and rescans local files
-on disk.
+on disk. See
+[SQLite Architecture](arch-sqlite.md#8-format-isolation-and-softschema-parity-status)
+for why this database stays separate from `catalog.sqlite3` and for its planned
+`LOCAL_SQLITE_POOL` operational parity work.
 
 ## End-to-End Data Flows
 

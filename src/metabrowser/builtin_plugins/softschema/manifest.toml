@@ -3,16 +3,47 @@ name = "softschema"
 display_name = "SoftSchema Collections"
 version = "0.0.1"
 sdk_version = "0.10"
-requires = ["structured", "table"]
-python_requires = ["softschema", "starlette"]
+requires = ["markdown", "structured", "table"]
+python_requires = ["pyyaml", "softschema", "starlette"]
 
 [[view]]
 kind = "folder"
 id = "table"
 label = "Table"
+key = "v"
 directory_offer = "metabrowser.builtin_plugins.softschema.source:offers_directory"
 before = "treemap"
 container_class = "content-body table-view-host"
+printable = true
+print_profile = "table"
+render_runtime = "client"
+
+[[view]]
+kind = "markdown"
+id = "record"
+label = "Record"
+offer = "metabrowser.builtin_plugins.softschema.offer:offers_record_file"
+container_class = "content-body"
+printable = true
+print_profile = "document"
+render_runtime = "client"
+
+[[view]]
+kind = "structured"
+id = "record"
+label = "Record"
+offer = "metabrowser.builtin_plugins.softschema.offer:offers_record_file"
+container_class = "content-body"
+printable = true
+print_profile = "table"
+render_runtime = "client"
+
+[[view]]
+kind = "structured"
+id = "schema"
+label = "Schema"
+offer = "metabrowser.builtin_plugins.softschema.offer:offers_schema_file"
+container_class = "content-body"
 printable = true
 print_profile = "table"
 render_runtime = "client"
@@ -25,4 +56,9 @@ adapter = "metabrowser.builtin_plugins.softschema.source:open_directory"
 [[data_hook]]
 route = "collection"
 sidekick = "metabrowser.builtin_plugins.softschema.routes:collection_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "describe"
+sidekick = "metabrowser.builtin_plugins.softschema.routes:describe_handler"
 methods = ["GET"]

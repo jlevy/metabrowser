@@ -73,6 +73,19 @@ def test_view_helpers_are_no_startup_script() -> None:
     assert [entry["src"].partition("?")[0] for entry in bundles["sdk-views"]] == [
         "/static/plugin-sdk-views.js"
     ]
+    assert "/static/syntax-worker.js" not in startup
+    assert [entry["src"].partition("?")[0] for entry in bundles["syntax-worker"]] == [
+        "/static/syntax-worker.js",
+    ]
+    assert "window.METABROWSER_OPTIONAL_SCRIPT_ASSETS = assets;" in html
+    syntax_assets = json.loads(
+        html.split("window.METABROWSER_SYNTAX_SCRIPT_ASSETS = ", 1)[1].split(";", 1)[0]
+    )
+    assert [src.partition("?")[0] for src in syntax_assets] == [
+        "/static/vendor/highlight.min.js",
+        "/static/vendor/highlight-toml.min.js",
+        "/static/syntax/lean.js",
+    ]
     assert [entry["src"].partition("?")[0] for entry in bundles["mustache"]] == [
         "/static/vendor/mustache.min.js"
     ]
