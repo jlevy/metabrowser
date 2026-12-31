@@ -3,7 +3,6 @@ import Foundation
 /// Reports why automatic discovery found no usable metab and where the app watches for it.
 public nonisolated struct SetupGuide: Equatable, Sendable {
     public static let uvInstallCommand = "curl -LsSf https://astral.sh/uv/install.sh | sh"
-    public static let uvHomebrewCommand = "brew install uv"
     public static let metabInstallCommand = "uv tool install metabrowser@latest"
 
     public var binDirectory: String
@@ -151,6 +150,44 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             candidates.append(directory + "/uv")
         }
         return candidates
+    }
+}
+
+/// Compact summary of `Places looked` for Settings > CLI Setup: keeps every standard
+/// location and every non-missing executable found on disk, while collapsing long runs
+/// of missing login-shell `$PATH` entries into one trailing note.
+public nonisolated struct PlacesLookedSummary: Equatable, Sendable {
+    public static let defaultMaxMissingLoginShell = 3
+
+    public var shown: [CandidateOutcome]
+    public var omittedLoginShellMissingCount: Int
+
+    public var omittedNote: String? {
+        guard omittedLoginShellMissingCount > 0 else { return nil }
+        let noun = omittedLoginShellMissingCount == 1 ? "location" : "locations"
+        return "… and the rest of your $PATH (\(omittedLoginShellMissingCount) more \(noun) not found)"
+    }
+
+    public static func summarize(
+        _ tried: [CandidateOutcome],
+        maxMissingLoginShell: Int = defaultMaxMissingLoginShell
+    ) -> PlacesLookedSummary {
+        var shown: [CandidateOutcome] = []
+        var keptLoginShellMissing = 0
+        var omitted = 0
+        for candidate in tried {
+            if candidate.source == .loginShell, candidate.result == .missing {
+                if keptLoginShellMissing < maxMissingLoginShell {
+                    shown.append(candidate)
+                    keptLoginShellMissing += 1
+                } else {
+                    omitted += 1
+                }
+            } else {
+                shown.append(candidate)
+            }
+        }
+        return PlacesLookedSummary(shown: shown, omittedLoginShellMissingCount: omitted)
     }
 }
 

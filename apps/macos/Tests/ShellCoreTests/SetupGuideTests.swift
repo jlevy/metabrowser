@@ -112,8 +112,32 @@ import Testing
 
     @Test func commandConstantsNameTheUvAndMetabInstallCommands() {
         #expect(SetupGuide.uvInstallCommand == "curl -LsSf https://astral.sh/uv/install.sh | sh")
-        #expect(SetupGuide.uvHomebrewCommand == "brew install uv")
         #expect(SetupGuide.metabInstallCommand == "uv tool install metabrowser@latest")
+    }
+
+    @Test func placesLookedSummaryKeepsFoundAndStandardLocationsWhileCollapsingLongMissingPathRuns() {
+        let tried = [
+            CandidateOutcome(path: bin + "/metab", source: .localBin, result: .missing),
+            CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .missing),
+        ] + (0..<10).map {
+            CandidateOutcome(path: "/Volumes/Home/.local/share/tool-\($0)/bin/metab", source: .loginShell, result: .missing)
+        } + [
+            CandidateOutcome(path: "/Volumes/Home/custom/bin/metab", source: .loginShell, result: .tooOld(version: "0.12.0")),
+            CandidateOutcome(path: "/Volumes/Home/untrusted/bin/metab", source: .loginShell, result: .untrusted("group writable")),
+        ]
+
+        let summary = PlacesLookedSummary.summarize(tried)
+        // Keeps both standard locations, first 3 missing loginShell locations, and both non-missing executables.
+        #expect(summary.shown.count == 7)
+        #expect(summary.omittedLoginShellMissingCount == 7)
+        #expect(summary.omittedNote == "… and the rest of your $PATH (7 more locations not found)")
+        #expect(summary.shown.contains { $0.path == "/Volumes/Home/custom/bin/metab" })
+        #expect(summary.shown.contains { $0.path == "/Volumes/Home/untrusted/bin/metab" })
+
+        let short = PlacesLookedSummary.summarize(Array(tried.prefix(5)))
+        #expect(short.shown.count == 5)
+        #expect(short.omittedLoginShellMissingCount == 0)
+        #expect(short.omittedNote == nil)
     }
 
     @Test func guideClassifiesSituationTailorsHeadingAndFlagsAppUpdateHint() {

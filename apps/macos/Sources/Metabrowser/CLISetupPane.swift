@@ -64,12 +64,13 @@ struct CLISetupView: View {
                 ExternalLink(
                     "Installation and troubleshooting on GitHub",
                     destination: ProjectLinks.macosSetupGuide)
-                // The pane is the one scroll owner, including long discovery results.
+                // The pane is the one scroll owner, summarizing long missing `$PATH` runs.
                 if !model.tried.isEmpty {
+                    let summary = PlacesLookedSummary.summarize(model.tried)
                     Divider()
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Places looked").font(SettingsTypography.body).foregroundStyle(.secondary)
-                        ForEach(Array(model.tried.enumerated()), id: \.offset) { _, candidate in
+                        ForEach(Array(summary.shown.enumerated()), id: \.offset) { _, candidate in
                             VStack(alignment: .leading, spacing: 2) {
                                 PathText(path: candidate.path, font: SettingsTypography.monospacedNSFont)
                                 Text(Self.describe(candidate.result))
@@ -77,8 +78,13 @@ struct CLISetupView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        .accessibilityLabel("Places looked")
+                        if let note = summary.omittedNote {
+                            Text(note)
+                                .font(SettingsTypography.body).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .accessibilityLabel("Places looked")
                 }
             }
             .textSelection(.enabled)
@@ -114,10 +120,15 @@ struct CLISetupView: View {
             Text("Install or upgrade metab in your terminal with uv:")
                 .font(SettingsTypography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ExternalLink(
-                "Install uv (docs.astral.sh/uv)",
-                destination: ProjectLinks.uvInstallation)
             CopyableCommand(text: SetupGuide.metabInstallCommand)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("For more about uv and install options, visit:")
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ExternalLink(
+                    "docs.astral.sh/uv",
+                    destination: ProjectLinks.uvInstallation)
+            }
             Divider()
             AgentInstructionsSection(instructions: instructions)
         }

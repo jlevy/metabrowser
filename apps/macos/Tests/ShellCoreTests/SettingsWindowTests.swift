@@ -730,10 +730,8 @@ import Testing
     }
 
     /// One pane scroller reaches the discovery results and every action on a small
-    /// viewport. A shorter discovery result changes the body, never the window.
-    ///
-    /// SwiftUI builds a pane's accessibility elements only for an assistive app, so this
-    /// measures its views.
+    /// viewport, while collapsing long runs of missing login-shell `$PATH` entries into one
+    /// trailing summary line without changing the window frame.
     @Test func aLongPlacesLookedUsesThePanesOnlyScroller() async throws {
         let fixture = await fixture(setup: nil)
         let window = fixture.window
@@ -759,13 +757,21 @@ import Testing
         #expect(await eventually(within: .seconds(10)) { list()?.documentView.map { $0.frame.height > 0 } == true })
         #expect(views(NSScrollView.self, in: window.contentView).count == 1)
         let scroll = try #require(list())
-        let listed = try #require(scroll.documentView).frame.height
-        #expect(listed > 3 * scroll.contentView.bounds.height, "the list scrolls: \(listed)")
-        #expect(views(NSTextField.self, in: scroll.documentView).filter { tried.map(\.path).contains($0.stringValue) }.count == tried.count)
+        let fields = views(NSTextField.self, in: scroll.documentView)
+        let shownPaths = Set(fields.map(\.stringValue))
+        // Shows first 3 missing $PATH locations + both non-missing candidates, and summarizes the rest.
+        #expect(shownPaths.contains("\(home)/.local/share/tool-0/bin/metab"))
+        #expect(shownPaths.contains("\(home)/.local/share/tool-2/bin/metab"))
+        #expect(!shownPaths.contains("\(home)/.local/share/tool-3/bin/metab"))
+        #expect(shownPaths.contains("/opt/homebrew/bin/metab"))
+        #expect(shownPaths.contains("\(home)/bin/metab"))
+        #expect(fields.contains { $0.stringValue == "… and the rest of your $PATH (35 more locations not found)" })
 
         fixture.runtime.tried = Array(tried.suffix(2))
         #expect(await eventually(within: .seconds(10)) {
-            (list()?.documentView?.frame.height ?? .infinity) < listed / 2
+            !views(NSTextField.self, in: scroll.documentView).contains {
+                $0.stringValue.contains("the rest of your $PATH")
+            }
         })
         #expect(window.frame == frame)
     }
@@ -1003,7 +1009,7 @@ import Testing
         defer { window.orderOut(nil) }
 
         try await verifyLink(
-            title: "Install uv (docs.astral.sh/uv)",
+            title: "docs.astral.sh/uv",
             expectedURL: ProjectLinks.uvInstallation,
             in: window.contentView)
         try await verifyLink(

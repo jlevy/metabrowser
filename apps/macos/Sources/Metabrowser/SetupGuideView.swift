@@ -46,13 +46,15 @@ struct SetupGuideView: View {
                 )
                 .font(SettingsTypography.body)
                 .fixedSize(horizontal: false, vertical: true)
-                ExternalLink(
-                    "Install uv (docs.astral.sh/uv)",
-                    destination: ProjectLinks.uvInstallation)
                 CopyableCommand(text: SetupGuide.uvInstallCommand)
-                Text("Or with Homebrew: \(SetupGuide.uvHomebrewCommand) (then run uv tool update-shell once).")
-                    .font(SettingsTypography.body).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("For more about uv and install options, visit:")
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ExternalLink(
+                        "docs.astral.sh/uv",
+                        destination: ProjectLinks.uvInstallation)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
