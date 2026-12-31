@@ -543,6 +543,12 @@ Earlier designs kept with links to their successors.
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
 
+- [Proposals for upstream `vidtk` transition-performance auditing](research/research-2026-12-30-vidtk-transition-performance-proposals.md):
+  proposed upstream `vidtk` features for first-class `[input_anchor, visual_settle]`
+  request attribution, RAIL verdict classification, `vidtk audit --compare`, macOS
+  loopback request proxying and memory telemetry, and a dedicated transition-auditing
+  agent skill
+
 - [Scripted demo videos of the Metabrowser GUI](research/research-2026-11-29-gui-demo-videos.md):
   how others film macOS and web GUIs, ten design questions answered, code sharing with
   fdu’s cli-animate, and a spike plan for one demo toolkit with terminal, web, and macOS

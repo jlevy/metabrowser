@@ -529,6 +529,9 @@ tracking:
   `REGRESSED`, `IMPROVED`, or `UNCHANGED` (prioritizing regressions whenever busy
   frames, blank frames, or post-click requests increase).
   Optional `--render` outputs a reviewable video take when diagnosing a visual glitch.
+  See
+  [Proposals for upstream `vidtk` transition-performance auditing](project/research/research-2026-12-30-vidtk-transition-performance-proposals.md)
+  for proposed upstream `vidtk` additions generalizing this harness across repositories.
 
 ### Native macOS `WKWebView` and Memory Profiling
 

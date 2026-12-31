@@ -632,6 +632,26 @@ async function probeServerCapabilities(baseUrl) {
       (/** @type {Record<string, unknown>} */ pr) =>
         Boolean(pr?.stack) || Boolean(pr?.stack_id) || Boolean(pr?.stack_root),
     );
+  let hasStackGuided = false;
+  if (hasStacks) {
+    const firstStack = stacksList[0];
+    const firstStackNum =
+      firstStack?.number ??
+      firstStack?.root_number ??
+      firstStack?.id ??
+      pullItems.find(
+        (/** @type {Record<string, unknown>} */ pr) =>
+          Boolean(pr?.stack) || Boolean(pr?.stack_id) || Boolean(pr?.stack_root),
+      )?.number;
+    if (firstStack?.has_guided_review === true || firstStack?.guide) {
+      hasStackGuided = true;
+    } else if (firstStackNum != null) {
+      const stackDetail = await fetchJson(
+        `/api/plugin/github/stack?number=${encodeURIComponent(String(firstStackNum))}`,
+      );
+      hasStackGuided = Boolean(stackDetail?.guide);
+    }
+  }
   const guidedIndex = pullItems.findIndex(
     (/** @type {Record<string, unknown>} */ pr) =>
       pr?.has_guided_review === true || pr?.guided_review === true || Boolean(pr?.guide),
@@ -654,6 +674,7 @@ async function probeServerCapabilities(baseUrl) {
     hasGuided: guidedIndex >= 0,
     guidedRowNth: guidedIndex >= 0 ? guidedIndex + 1 : 1,
     hasStacks,
+    hasStackGuided,
     hasIssues: issueItems.length > 0,
     hasTwoIssues: issueItems.length >= 2,
     rootFiles: new Set(rootEntries.filter((/** @type {unknown} */ x) => typeof x === "string")),
@@ -761,6 +782,10 @@ function selectSteps(allSteps, requestedSuite, caps) {
       }
       if (isStackStep && !caps.hasStacks) {
         skipped.push({ label, reason: "no cached PR stacks on server" });
+        continue;
+      }
+      if (label === "stacks.guided.revisit" && !caps.hasStackGuided) {
+        skipped.push({ label, reason: "top cached stack has no Guided Review tab" });
         continue;
       }
       if ((label === "issues.row2" || label === "issues.row1.revisit") && !caps.hasTwoIssues) {

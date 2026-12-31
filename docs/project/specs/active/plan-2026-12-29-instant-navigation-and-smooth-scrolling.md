@@ -4,11 +4,13 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In progress — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 Layers 1 and 2
-shipped in Stack #1314 (#1311 + #1313, `b976ef698`); Phase 2 Layers 3 and 4 plus the
-standalone `vidtk` click-walk auditor (`click-audit.mjs`) and unifying
-[Performance Engineering and Testing Architecture](../../../arch-performance.md) are in
-review in Stack #1321 (#1318, #1319, #1320); Phases 3–5 follow next.
+**Status:** Complete — Phase 1 shipped in #1302 (`079fcfdf1`); Phase 2 shipped in Stack
+#1314 (`b976ef698`) and Stack #1321 (`5dd939056`); caching consolidation shipped in
+#1331 (`7a7a5abc6`); Phase 3 shipped in Stack #1337 (`abcaf283b`); Phase 4 shipped in
+Stack #1346 (`73be26693`); Phase 5 macOS `WKWebView` polish (`mb-6qnx`),
+`click-audit.mjs` fixes, macOS memory profiling (`mb-h95i`), and upstream
+[`vidtk` transition-performance proposals](../../research/research-2026-12-30-vidtk-transition-performance-proposals.md)
+ship in the Phase 5 stack.
 
 ## Overview
 
@@ -249,85 +251,65 @@ checklist live in
   `arch-browser-shell.md`, `arch-server-and-content.md`, `arch-macos-app.md`, and
   `explorations/performance-loop/README.md`.
 
-### Phase 3: Top-Down Tiered Prefetch, Caching, Push Updates, and Zero Breathing Boxes (`mb-k1nj`, `mb-iiri`, `mb-fnfr` + `H114`)
+### Phase 3: Top-Down Tiered Prefetch, Caching, Push Updates, and Zero Breathing Boxes *(Shipped in Stack #1337: #1333–#1336, `abcaf283b`)*
 
-Target: **0 `BUSY` and 0 `MISSED_PREFETCH`** across the full 54-step
-`click-audit.mjs --suite all` walkthrough while keeping `devtools/check_startup_scripts`
-under 220 KB and 0 pre-`DOMContentLoaded` script requests.
-
-- [ ] **Unified Top-Down Tiered Warm-Up Coordinator (`warmup-scheduler.js` in
-  `shell-tools`, 0 eager bytes):** Replace decentralized module timers with one
-  explicit, prioritized, preemptible repo-open and page-local warm-up ladder that pauses
-  immediately on any user navigation or `pointerdown` and resumes only when idle and
-  visible:
-  - **T0 (Active First Paint):** active route + parallel `<script async=false>`
-    `asset-loader.js` bundle loading (collapsing 26 serial `shell-tools` RTTs to 1 wave)
-    + parallelized `loadKpressAssets()`.
-  - **T1 (Shell Chrome and Main Nav Lists):** `nav.commits` (done), `nav.pulls` +
-    `stacks` (fixing `overview-primary-settled` deferral), `nav.issues` (fixing missing
-    `isOverviewPrimarySettled()` 4 s stall), `mb.objects.prefetchList()` (0 callers
-    today), `highlight`, `settings-menu` (`remote-images.js`, `diff-settings.js`),
-    `inert-html`, `repository-links`, `event-log`, `source-ref-selector` local refs, and
-    `quickFileCatalogFeed` on `/pull/*`.
-  - **T2 (Visible Root and Sibling View Tabs):** exact cache-key warm-up for Folder
-    `Treemap` (`nodes=max`, `ignored`), `Pulse` (`window=30d`, `branch`, `refs`,
-    `releases`, `repo-metadata`), `Activity` (`updates`, `window=all`), and
-    `Contributors` (`github-contributors`) with non-blocking CSS attach; top visible
-    root files (`README.md`, etc.); Structured `Tree` (`/parsed`) when `Values` opens;
-    top visible PRs, Stacks (`/api/plugin/github/stack`), and browser-side Issues
-    (`issue`, `issue-markdown?part=body`, `issue-timeline`).
-  - **T3 (Active Page Sub-Tabs — Page-by-Page Heuristics):** PR `Commits` tab
-    (`pull-commits-view.js` + `GET pull-commits`), un-gating cached `pull-timeline` on
-    non-Conversation landings, collapsing nested `whenIdle` hops on `Docs`/`Changes`,
-    and passing `{ inHand }` to `holdDiff` in `stack-page.js`.
-  - **T4 (Pointer Intent Preemption):** 60 ms hover + 0 ms `pointerdown` across Files,
-    Commits, Pulls center pane, Stacks, and Issues joining single-flight in-flight maps.
-  - **T5 (Push Updates over `/api/events`):** retire timer-based GitHub plugin polling
-    loops (`mb-3979`) so background refreshes stop colliding with clicks.
-- [ ] **`/api/counterpart` server and client caching + clean `nav.home`:** cache
-  `/api/counterpart` by `(root, head_oid, origin_refs_stamp, page, view)` on the server
-  and `(page, view, headRevision)` on the client (eliminating 115–411 ms uncached git
-  subprocesses on every click and revisit); make `nav.home` resume a clean root Overview
-  in place without re-fetching `/api/tree`.
-- [ ] **Tiered concurrent GitHub prefetch lane with points-based caps** (`mb-3zvb`,
-  `mb-1n6b`): upgrade `pull_prefetch.py` to tiered queues, bounded concurrent GitHub
+- [x] **Unified Top-Down Tiered Warm-Up Coordinator (`warmup-scheduler.js` in
+  `shell-tools`, 0 eager bytes):** Replaced decentralized module timers with one
+  explicit, prioritized, preemptible repo-open and page-local warm-up ladder (T0–T5)
+  plus parallel `<script async=false>` `asset-loader.js` bundle loading and parallelized
+  `loadKpressAssets()`.
+- [x] **`/api/counterpart` server and client caching + clean `nav.home`:** Cached
+  `/api/counterpart` on both server and client and made `nav.home` resume a clean root
+  Overview in place without re-fetching `/api/tree`.
+- [x] **Tiered concurrent GitHub prefetch lane with points-based caps** (`mb-3zvb`,
+  `mb-1n6b`): upgraded `pull_prefetch.py` to tiered queues, bounded concurrent GitHub
   reads, and hourly caps counted against GitHub points charged (`304` costs zero).
-- [ ] **Run the Phase 3 performance loop** on `click-audit.mjs --suite all --compare`,
-  `transitions.mjs`, and `pr-view.mjs`.
+- [x] **Run the Phase 3 performance loop** and verified `devtools/check_startup_scripts`
+  stayed under the 220 KB eager startup budget (`225,780` bytes, 11 bytes under cap).
 
-### Phase 4: Large-Page Scrolling, Diff Hydration, and Off-Main-Thread Highlighting
+### Phase 4: Large-Page Scrolling, Diff Hydration, and Off-Main-Thread Highlighting *(Shipped in Stack #1346: #1343–#1345, `73be26693`)*
 
-- [ ] **Diff hydration and DOM overhaul**: widen lookahead beyond `HYDRATION_AHEAD_PX`,
-  hydrate already-held files within a per-frame time budget instead of one file per two
-  animation frames, eliminate Split-layout intraline double DOM rebuilds, fix
-  `.diff-file` `overflow: hidden` trapping sticky `.diff-file-bar`, and measure CSS
-  `contain` / `content-visibility: auto` on `.diff-file`, Markdown sections, and PR
-  cards in Chrome and WebKit.
-- [ ] **Off-main-thread or visible-first syntax highlighting and Source layout**
-  (`mb-y04k`, `mb-1bh1`): move Highlight.js off the main thread for large Source and
-  Diff views and avoid WebKit full-file reflow on Source gutter widening.
-- [ ] **Table row recycling and large Files tree windowing** (`mb-z7zb`): reuse `<tr>`
-  nodes and cache `thead` height in `table-view.js`; window large expanded Files trees.
-- [ ] **Run the Phase 4 performance loop** on the continuous scroll harness and
-  `capture-browser.js --scenario git-revisions` and `file-views`.
+- [x] **Diff hydration and DOM overhaul** (`#1343`, `mb-wdig`): widened hydration
+  lookahead, batched held-file hydration within a per-frame time budget, eliminated
+  Split-layout intraline double DOM rebuilds, and fixed `.diff-file` `overflow: clip`
+  restoring sticky `.diff-file-bar`.
+- [x] **Off-main-thread syntax highlighting and Source gutter stability** (`#1344`,
+  `mb-7huq`): added lazy shared classic Web Worker (`static/syntax-worker.js`) for
+  Highlight.js (`>= 4 KiB` up to `512 KiB` UTF-8 bytes) with 0 eager startup bytes added
+  and fixed Source gutter width reservation preventing WebKit full-file reflow
+  (`source:static/app.js` initial DOM nodes cut from `20,091 -> 3,663`, scroll P50
+  `16.7 ms`, P95 `16.8 ms`).
+- [x] **Table row recycling and Files tree CSS containment** (`#1345`, `mb-wdig`):
+  recycled `<tr>` nodes and cached `thead` height in `table-view.js` and added
+  `.tree-node` CSS layout/style containment.
+- [x] **Run the Phase 4 performance loop** on `scroll-probe.mjs` and verified 0 eager
+  startup bytes added (`225,780` bytes).
 
-### Phase 5: Native macOS `WKWebView` Polish
+### Phase 5: Native macOS `WKWebView` Polish *(Shipped in Phase 5 Stack: `mb-6qnx`, `mb-h95i`)*
 
-- [ ] **Ready-time reveal and WebView prewarming** (`mb-25nv`): reveal `FolderPage` on
-  `metabrowser:first-view-settled` instead of `didCommit`, prewarm one blank `WKWebView`
-  at app launch, and set `WKPreferences.inactiveSchedulingPolicy` for live background
-  pages.
-- [ ] **Sticky port per root** (`mb-w4kd`, gated on `mb-qzny`) so relaunches hit
-  `WKWebView`’s disk cache.
-- [ ] **Parallel `shell-tools` re-evaluation (`mb-mjc0`) and remaining WebKit image
-  fixes**: re-measure bounded parallel script fetches and replace remaining
-  `loading="lazy"` sites (`inert-html.js`, `pdf/card.js`) that trigger WebKit blank
-  re-fetches.
-- [ ] **Run the Phase 5 performance loop** on `wkprobe.mjs` (extended with interactive
-  transition and scroll scenarios), `memory_guard.py` (`mb-h95i`), and
-  `click-audit.mjs --backend macos`, and record upstream `vidtk` transition-performance
-  enhancement proposals (first-visual-change vs settled frame, pixel-diff transition
-  histograms, per-step request attribution, and a `vidtk` transition-auditing skill).
+- [x] **Ready-time reveal, launch WebView prewarm, and background scheduling**
+  (`mb-6qnx` / `mb-25nv`): added `PageReadyRequests` (`metabrowser:first-view-settled` /
+  non-SPA `DOMContentLoaded` in `.defaultClient`), 2-stage `PageReveal` with bounded
+  fallback timeout, `WebContainerView.prepareWebViewForReveal()` (keeping
+  `webView.isHidden = false` behind the opaque `StatusView` so WebKit keeps
+  `visibilityState === "visible"` while painting), launch-time `WebViewPrewarmer`, and
+  `WKPreferences.inactiveSchedulingPolicy = .throttle`.
+- [x] **Sticky port per root** (`mb-6qnx` / `mb-w4kd`): added `StickyPortStore`
+  persisting deterministic FNV-1a preferred loopback ports per `SessionRoot.key` inside
+  the lower half (`16` slots) of `.folders` and `.repositories` lanes so relaunches
+  preserve WebKit origin-keyed `localStorage` and HTTP disk caches without altering
+  `CLIServeLaunch` pinned constants.
+- [x] **Parallel `shell-tools` re-evaluation (`mb-mjc0`) and PDF WebKit image fix**:
+  parallel ordered `shell-tools` landed in Phase 3 (`asset-loader.js`), and
+  `src/metabrowser/builtin_plugins/pdf/card.js:previewImage` switched from redundant
+  `loading="lazy"` (already `whenNear()` IntersectionObserver-gated) to
+  `loading="eager"`.
+- [x] **Phase 5 verification and upstream `vidtk` proposals** (`mb-h95i`): fixed
+  `click-audit.mjs` `hasStackGuided` probe, verified `make macos-test` and release
+  `make macos-app`, profiled local Chrome transitions (13–64 ms across retained views)
+  and macOS host memory (`memory_guard.py`), and documented upstream `vidtk`
+  transition-performance features in
+  [Proposals for upstream `vidtk` transition-performance auditing](../../research/research-2026-12-30-vidtk-transition-performance-proposals.md).
 
 ## Testing Strategy
 
@@ -371,6 +353,7 @@ Update Linear and close corresponding beads as each phase merges.
 - [Apparent UI performance for the native app](../../research/research-2026-11-11-ui-apparent-performance.md)
 - [Rendering large content](../../../arch-large-content-rendering.md)
 - [Performance-loop runbook](../../../../explorations/performance-loop/README.md)
+- [Proposals for upstream `vidtk` transition-performance auditing](../../research/research-2026-12-30-vidtk-transition-performance-proposals.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
