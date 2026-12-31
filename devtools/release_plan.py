@@ -29,11 +29,15 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tomllib
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.parser import BytesHeaderParser
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -48,8 +52,9 @@ DOC_PIN_FILES: Final[tuple[str, ...]] = (
 )
 MANIFEST_NAME: Final = "artifact-manifest.json"
 SUMS_NAME: Final = "SHA256SUMS"
-MANIFEST_SCHEMA_VERSION: Final = 1
-EVIDENCE_SCHEMA_VERSION: Final = 1
+MANIFEST_SCHEMA_VERSION: Final = 2
+EVIDENCE_SCHEMA_VERSION: Final = 2
+PACKAGE_VERSION: Final = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.dev[0-9]+(?:\+[a-z0-9.]+)?)?")
 GIT_TIMEOUT_S: Final = 30
 HTTP_TIMEOUT_S: Final = 30
 PYPI_URL_TEMPLATE: Final = "https://pypi.org/pypi/{package}/{version}/json"
@@ -234,102 +239,131 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_manifest(
-    *,
-    dist_dir: Path,
-    commit_sha: str,
-    tag: str,
-    version: str,
-    mode: str,
-) -> Json:
-    """Record built wheel and sdist digests in ``artifact-manifest.json`` and ``SHA256SUMS``."""
-    if not dist_dir.is_dir():
-        raise ReleaseError(f"dist directory not found: {dist_dir}")
-    wheels = sorted(dist_dir.glob("*.whl"))
-    sdists = sorted(dist_dir.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(sdists) != 1:
-        raise ReleaseError(
-            f"expected exactly 1 wheel and 1 sdist in {dist_dir}, "
-            f"found {len(wheels)} wheel(s) and {len(sdists)} sdist(s)"
-        )
-    artifacts: list[Json] = []
-    sum_lines: list[str] = []
-    for artifact in [*wheels, *sdists]:
-        digest = sha256_file(artifact)
-        size_bytes = artifact.stat().st_size
-        kind = "wheel" if artifact.name.endswith(".whl") else "sdist"
-        artifacts.append(
-            {
-                "filename": artifact.name,
-                "kind": kind,
-                "sha256": digest,
-                "size_bytes": size_bytes,
-            }
-        )
-        sum_lines.append(f"{digest}  {artifact.name}")
+@dataclass(frozen=True, slots=True)
+class Build:
+    """Inputs supplied independently of the files downloaded from Actions."""
 
+    root: Path
+    commit_sha: str
+    tag: str
+    version: str
+    mode: str
+    run_id: int
+    build_attempt: int
+
+    def identity(self) -> Json:
+        if self.mode == "release":
+            if not SEMVER_TAG.fullmatch(self.tag) or self.tag != f"v{self.version}":
+                raise ReleaseError(f"release tag {self.tag} does not match version {self.version}")
+        elif self.mode != "rehearsal" or self.tag:
+            raise ReleaseError("only a release may specify a tag")
+        if not PACKAGE_VERSION.fullmatch(self.version) or min(self.run_id, self.build_attempt) < 1:
+            raise ReleaseError("invalid package version, run ID or build attempt")
+        return {
+            "product": "python",
+            "mode": self.mode,
+            "commit_sha": self.commit_sha,
+            "checkout_sha": check_checkout(self.root, self.commit_sha, self.tag),
+            "tag": self.tag,
+            "version": self.version,
+            "run_id": self.run_id,
+            "build_attempt": self.build_attempt,
+        }
+
+
+def _check_metadata(wheel: Path, sdist: Path, version: str) -> None:
+    """Inspect metadata without extracting or executing either downloaded distribution."""
+    stem = f"metabrowser-{version}"
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            names = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+            if names != [f"{stem}.dist-info/METADATA"]:
+                raise ReleaseError(f"unexpected wheel metadata paths: {names}")
+            wheel_info = archive.read(names[0])
+        with tarfile.open(sdist, "r:gz") as bundle:
+            members = [m for m in bundle if m.name.count("/") == 1 and m.name.endswith("/PKG-INFO")]
+            if (
+                len(members) != 1
+                or not members[0].isfile()
+                or members[0].name != f"{stem}/PKG-INFO"
+            ):
+                raise ReleaseError(f"expected one {stem}/PKG-INFO metadata file")
+            stream = bundle.extractfile(members[0])
+            if stream is None:
+                raise ReleaseError(f"missing metadata in {sdist.name}")
+            with stream:
+                sdist_info = stream.read()
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError) as exc:
+        raise ReleaseError(f"cannot inspect distribution metadata: {exc}") from exc
+    for path, content in ((wheel, wheel_info), (sdist, sdist_info)):
+        info = BytesHeaderParser().parsebytes(content)
+        if info.get_all("Name") != ["metabrowser"] or info.get_all("Version") != [version]:
+            raise ReleaseError(f"{path.name} metadata must identify metabrowser=={version}")
+
+
+def artifact(path: Path, kind: str) -> Json:
+    if not path.is_file() or path.is_symlink():
+        raise ReleaseError(f"missing or unsafe {kind} file: {path}")
+    return {
+        "filename": path.name,
+        "kind": kind,
+        "sha256": sha256_file(path),
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def _distributions(dist: Path, version: str) -> tuple[Path, Path]:
+    wheel = dist / f"metabrowser-{version}-py3-none-any.whl"
+    sdist = dist / f"metabrowser-{version}.tar.gz"
+    found = {*dist.glob("*.whl"), *dist.glob("*.tar.gz")}
+    if found != {wheel, sdist}:
+        raise ReleaseError(f"missing or unexpected distribution files for metabrowser=={version}")
+    return wheel, sdist
+
+
+def _checksum_file(artifacts: list[Json]) -> str:
+    return "".join(f"{item['sha256']}  {item['filename']}\n" for item in artifacts)
+
+
+def write_manifest(dist_dir: Path, build: Build) -> Json:
+    """Freeze the two inspected distributions and their producing run."""
+    identity = build.identity()
+    wheel, sdist = _distributions(dist_dir, build.version)
+    artifacts = [artifact(wheel, "wheel"), artifact(sdist, "sdist")]
+    _check_metadata(wheel, sdist, build.version)
     manifest: Json = {
+        **identity,
         "schema_version": MANIFEST_SCHEMA_VERSION,
-        "mode": mode,
-        "commit_sha": commit_sha,
-        "tag": tag,
-        "version": version,
         "built_at_utc": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "artifacts": artifacts,
     }
     (dist_dir / MANIFEST_NAME).write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    (dist_dir / SUMS_NAME).write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
+    (dist_dir / SUMS_NAME).write_text(_checksum_file(artifacts), encoding="utf-8")
     return manifest
 
 
-def verify_manifest(dist_dir: Path) -> Json:
-    """Verify ``dist_dir`` matches ``artifact-manifest.json`` with no tampering or extra files."""
+def verify_manifest(dist_dir: Path, build: Build, manifest_sha256: str) -> Json:
+    """Require the build job's manifest digest, expected identity and exact artifact set."""
+    identity = build.identity()
     manifest_path = dist_dir / MANIFEST_NAME
-    if not manifest_path.is_file():
-        raise ReleaseError(f"missing {MANIFEST_NAME} in {dist_dir}")
+    if sha256_file(manifest_path) != manifest_sha256:
+        raise ReleaseError("manifest SHA-256 differs from the build job's output")
     parsed: object = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(parsed, dict):
         raise ReleaseError(f"{MANIFEST_NAME} must contain a JSON object")
     manifest = cast("Json", parsed)
-    raw_artifacts = manifest.get("artifacts")
-    if not isinstance(raw_artifacts, list) or not raw_artifacts:
-        raise ReleaseError(f"{MANIFEST_NAME} lists no artifacts")
-
-    expected_names: set[str] = set()
-    for raw_item in cast("list[object]", raw_artifacts):
-        if not isinstance(raw_item, dict):
-            raise ReleaseError(f"invalid artifact entry in {MANIFEST_NAME}")
-        item = cast("Json", raw_item)
-        filename = str(item.get("filename") or "")
-        expected_sha = str(item.get("sha256") or "")
-        expected_size = item.get("size_bytes")
-        if not filename or "/" in filename or "\\" in filename:
-            raise ReleaseError(f"unsafe artifact filename in {MANIFEST_NAME}: {filename!r}")
-        expected_names.add(filename)
-        artifact_path = dist_dir / filename
-        if not artifact_path.is_file():
-            raise ReleaseError(f"artifact missing from {dist_dir}: {filename}")
-        actual_sha = sha256_file(artifact_path)
-        if actual_sha != expected_sha:
-            raise ReleaseError(
-                f"SHA-256 mismatch for {filename}: expected {expected_sha}, got {actual_sha}"
-            )
-        actual_size = artifact_path.stat().st_size
-        if actual_size != expected_size:
-            raise ReleaseError(
-                f"size mismatch for {filename}: expected {expected_size}, got {actual_size}"
-            )
-
-    present_dists = {
-        path.name
-        for path in dist_dir.iterdir()
-        if path.is_file() and (path.name.endswith(".whl") or path.name.endswith(".tar.gz"))
-    }
-    extra = sorted(present_dists - expected_names)
-    if extra:
-        raise ReleaseError(f"unexpected distribution file(s) not in {MANIFEST_NAME}: {extra}")
+    for field, expected in {**identity, "schema_version": MANIFEST_SCHEMA_VERSION}.items():
+        if manifest.get(field) != expected:
+            raise ReleaseError(f"{MANIFEST_NAME} disagrees with expected {field} {expected!r}")
+    wheel, sdist = _distributions(dist_dir, build.version)
+    artifacts = [artifact(wheel, "wheel"), artifact(sdist, "sdist")]
+    if manifest.get("artifacts") != artifacts:
+        raise ReleaseError("artifacts differ from manifest (name, kind, size or SHA-256 mismatch)")
+    if (dist_dir / SUMS_NAME).read_text(encoding="utf-8") != _checksum_file(artifacts):
+        raise ReleaseError(f"{SUMS_NAME} disagrees with the verified artifacts")
+    _check_metadata(wheel, sdist, build.version)
     return manifest
 
 
@@ -400,21 +434,21 @@ def classify_pypi_state(
 
 def write_evidence(
     *,
-    manifest_path: Path,
+    dist_dir: Path,
+    build: Build,
+    manifest_sha256: str,
     output_path: Path,
-    mode: str,
+    run_attempt: int,
     pypi_state: str,
     probes: Sequence[str],
 ) -> Json:
     """Write a separate release-evidence JSON file referencing the verified manifest."""
-    manifest = verify_manifest(manifest_path.parent)
+    manifest = verify_manifest(dist_dir, build, manifest_sha256)
     evidence: Json = {
+        **build.identity(),
         "schema_version": EVIDENCE_SCHEMA_VERSION,
-        "mode": mode,
-        "commit_sha": manifest.get("commit_sha", ""),
-        "tag": manifest.get("tag", ""),
-        "version": manifest.get("version", ""),
-        "manifest_sha256": sha256_file(manifest_path),
+        "run_attempt": run_attempt,
+        "manifest_sha256": manifest_sha256,
         "pypi_state": pypi_state,
         "artifacts": manifest.get("artifacts", []),
         "smoke_probes": list(probes),
@@ -454,25 +488,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_reh.add_argument("--skip-main-ancestor-check", action="store_true")
 
     p_write = sub.add_parser("write-manifest")
-    p_write.add_argument("--dist", type=Path, default=Path("dist"))
-    p_write.add_argument("--commit-sha", required=True)
-    p_write.add_argument("--tag", default="")
-    p_write.add_argument("--version", required=True)
-    p_write.add_argument("--mode", choices=("release", "rehearsal"), required=True)
-
     p_verify = sub.add_parser("verify-manifest")
-    p_verify.add_argument("--dist", type=Path, default=Path("dist"))
-
     p_pypi = sub.add_parser("pypi-state")
-    p_pypi.add_argument("--manifest", type=Path, default=Path("dist") / MANIFEST_NAME)
-    p_pypi.add_argument("--package", default="metabrowser")
-
+    p_pypi.add_argument("--require-match", action="store_true")
     p_ev = sub.add_parser("write-evidence")
-    p_ev.add_argument("--manifest", type=Path, default=Path("dist") / MANIFEST_NAME)
     p_ev.add_argument("--output", type=Path, default=Path("release-evidence.json"))
-    p_ev.add_argument("--mode", choices=("release", "rehearsal"), required=True)
     p_ev.add_argument("--pypi-state", required=True)
     p_ev.add_argument("--probe", action="append", default=[])
+    for command in (p_write, p_verify, p_pypi, p_ev):
+        command.add_argument("--dist", type=Path, default=Path("dist"))
+        command.add_argument("--mode", choices=("release", "rehearsal"), required=True)
+        command.add_argument("--commit-sha", default=os.environ.get("RELEASE_COMMIT", ""))
+        command.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
+        command.add_argument("--version", default=os.environ.get("RELEASE_VERSION", ""))
+        command.add_argument("--run-id", type=int, default=os.environ.get("GITHUB_RUN_ID", "0"))
+        command.add_argument(
+            "--run-attempt", type=int, default=os.environ.get("GITHUB_RUN_ATTEMPT", "0")
+        )
+        if command is not p_write:
+            command.add_argument("--manifest-sha256", default=os.environ.get("MANIFEST_SHA256", ""))
+            command.add_argument(
+                "--build-attempt", type=int, default=os.environ.get("BUILD_ATTEMPT", "0")
+            )
 
     args = parser.parse_args(argv)
     try:
@@ -497,42 +534,53 @@ def main(argv: Sequence[str] | None = None) -> int:
             _write_github_output(outputs)
             print(json.dumps(outputs, indent=2, sort_keys=True))
             return 0
-        if args.command == "write-manifest":
-            manifest = write_manifest(
-                dist_dir=args.dist,
-                commit_sha=args.commit_sha,
-                tag=args.tag,
-                version=args.version,
-                mode=args.mode,
+        writing = args.command == "write-manifest"
+        build = Build(
+            ROOT,
+            args.commit_sha,
+            args.tag,
+            args.version,
+            args.mode,
+            args.run_id,
+            args.run_attempt if writing else args.build_attempt,
+        )
+        if args.run_attempt < build.build_attempt:
+            raise ReleaseError("build attempt is newer than this run attempt")
+        if writing:
+            manifest = write_manifest(args.dist, build)
+            _write_github_output(
+                {
+                    "manifest_sha256": sha256_file(args.dist / MANIFEST_NAME),
+                    "build_attempt": str(build.build_attempt),
+                    "version": build.version,
+                }
             )
             print(json.dumps(manifest, indent=2, sort_keys=True))
             return 0
-        if args.command == "verify-manifest":
-            manifest = verify_manifest(args.dist)
-            print(
-                f"release-plan: verified {len(cast('list[object]', manifest['artifacts']))} "
-                f"artifact(s) in {args.dist}"
-            )
-            return 0
-        if args.command == "pypi-state":
-            manifest = verify_manifest(args.manifest.parent)
-            state, note = classify_pypi_state(manifest, package=args.package)
-            _write_github_output({"state": state})
-            print(f"pypi-state: {state} ({note})")
-            if state == "conflict":
-                return 1
-            return 0
         if args.command == "write-evidence":
             evidence = write_evidence(
-                manifest_path=args.manifest,
+                dist_dir=args.dist,
+                build=build,
+                manifest_sha256=args.manifest_sha256,
                 output_path=args.output,
-                mode=args.mode,
+                run_attempt=args.run_attempt,
                 pypi_state=args.pypi_state,
                 probes=args.probe,
             )
             print(json.dumps(evidence, indent=2, sort_keys=True))
             return 0
-    except ReleaseError as exc:
+        manifest = verify_manifest(args.dist, build, args.manifest_sha256)
+        if args.command == "pypi-state":
+            if build.mode != "release":
+                raise ReleaseError("can only verify PyPI state for a release")
+            state, note = classify_pypi_state(manifest)
+            _write_github_output({"state": state})
+            print(f"pypi-state: {state} ({note})")
+            if state == "conflict" or (args.require_match and state != "matches"):
+                return 1
+        else:
+            print(f"release-plan: verified distributions for {build.version} at {build.commit_sha}")
+    except (ReleaseError, OSError, ValueError) as exc:
         print(f"::error::release-plan: {exc}", file=sys.stderr)
         return 1
     return 0

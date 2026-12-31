@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import shlex
 import subprocess
+import tarfile
+import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,8 +20,10 @@ from click.testing import CliRunner
 
 from devtools.release_plan import (
     MANIFEST_NAME,
+    Build,
     ReleaseError,
     classify_pypi_state,
+    sha256_file,
     validate_rehearsal,
     validate_tag,
     verify_manifest,
@@ -175,63 +181,96 @@ def test_rehearsal_checks_the_input_commit_even_when_dispatch_head_differs(
         validate_rehearsal(commit_sha=bad, root=repo, main_ref="main")
 
 
-def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:
-    dist = tmp_path / "dist"
+def _distributions(
+    directory: Path, *, wheel_version: str = "0.19.0", sdist_version: str = "0.19.0"
+) -> Build:
+    repo, sha = _init_release_repo(directory)
+    dist = directory / "dist"
     dist.mkdir()
-    wheel = dist / "metabrowser-0.19.0-py3-none-any.whl"
-    sdist = dist / "metabrowser-0.19.0.tar.gz"
-    wheel.write_bytes(b"wheel-bytes")
-    sdist.write_bytes(b"sdist-bytes")
+    with zipfile.ZipFile(dist / "metabrowser-0.19.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(
+            "metabrowser-0.19.0.dist-info/METADATA",
+            f"Name: metabrowser\nVersion: {wheel_version}\n",
+        )
+    with tarfile.open(dist / "metabrowser-0.19.0.tar.gz", "w:gz") as sdist:
+        metadata = f"Name: metabrowser\nVersion: {sdist_version}\n".encode()
+        member = tarfile.TarInfo("metabrowser-0.19.0/PKG-INFO")
+        member.size = len(metadata)
+        sdist.addfile(member, io.BytesIO(metadata))
+    return Build(repo, sha, "v0.19.0", "0.19.0", "release", 101, 2)
 
-    manifest = write_manifest(
-        dist_dir=dist,
-        commit_sha="a" * 40,
-        tag="v0.19.0",
-        version="0.19.0",
-        mode="release",
-    )
+
+def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:
+    build = _distributions(tmp_path)
+    dist = tmp_path / "dist"
+    wheel = next(dist.glob("*.whl"))
+    manifest = write_manifest(dist, build)
+    digest = sha256_file(dist / MANIFEST_NAME)
     assert len(cast("list[object]", manifest["artifacts"])) == 2
-    assert (dist / "SHA256SUMS").is_file()
-    verified = verify_manifest(dist)
+    verified = verify_manifest(dist, build, digest)
     assert verified["version"] == "0.19.0"
 
-    # Separate evidence record writes cleanly without altering dist/.
     evidence_path = tmp_path / "evidence" / "release-evidence.json"
     evidence = write_evidence(
-        manifest_path=dist / MANIFEST_NAME,
+        dist_dir=dist,
+        build=build,
+        manifest_sha256=digest,
         output_path=evidence_path,
-        mode="release",
+        run_attempt=3,
         pypi_state="absent",
         probes=["metab --help"],
     )
-    assert evidence["version"] == "0.19.0"
-    assert json.loads(evidence_path.read_text(encoding="utf-8"))["pypi_state"] == "absent"
+    assert evidence["run_attempt"] == 3 and evidence["build_attempt"] == 2
+    assert evidence["checkout_sha"] == evidence["commit_sha"] == build.commit_sha
+    assert json.loads(evidence_path.read_text())["manifest_sha256"] == digest
+    assert sha256_file(dist / MANIFEST_NAME) == digest
 
-    # Extra unexpected distribution fails closed.
     extra = dist / "metabrowser-0.19.0-extra.whl"
     extra.write_bytes(b"extra")
-    with pytest.raises(ReleaseError, match="unexpected distribution file"):
-        verify_manifest(dist)
+    with pytest.raises(ReleaseError, match="unexpected distribution"):
+        verify_manifest(dist, build, digest)
     extra.unlink()
-
-    # Tampered bytes fail closed.
     wheel.write_bytes(b"tampered!!!")
     with pytest.raises(ReleaseError, match="SHA-256 mismatch"):
-        verify_manifest(dist)
+        verify_manifest(dist, build, digest)
+
+
+@pytest.mark.parametrize("kind", ["wheel", "sdist"])
+def test_reject_substituted_package_metadata(tmp_path: Path, kind: str) -> None:
+    build = _distributions(tmp_path, **{f"{kind}_version": "0.18.9"})
+    with pytest.raises(ReleaseError, match="metadata"):
+        write_manifest(tmp_path / "dist", build)
+
+
+def test_reject_unrelated_manifest_even_with_valid_files(tmp_path: Path) -> None:
+    build = _distributions(tmp_path)
+    dist = tmp_path / "dist"
+    write_manifest(dist, build)
+    digest = sha256_file(dist / MANIFEST_NAME)
+    for other in (
+        replace(build, run_id=100),
+        replace(build, build_attempt=1),
+        replace(build, mode="rehearsal", tag=""),
+        replace(build, tag="v0.18.0"),
+        replace(build, version="0.18.0"),
+        replace(build, commit_sha="c" * 40),
+    ):
+        with pytest.raises(ReleaseError):
+            verify_manifest(dist, other, digest)
+    with pytest.raises(ReleaseError, match="manifest SHA-256"):
+        verify_manifest(dist, build, "0" * 64)
+
+    # Even a consistent replacement manifest must describe both required distributions.
+    manifest = dist / MANIFEST_NAME
+    forged = json.loads(manifest.read_text())
+    forged["artifacts"][1] = forged["artifacts"][0]
+    manifest.write_text(json.dumps(forged))
+    with pytest.raises(ReleaseError, match="artifacts"):
+        verify_manifest(dist, build, sha256_file(manifest))
 
 
 def test_pypi_state_classifies_absent_matches_and_conflict(tmp_path: Path) -> None:
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "metabrowser-0.19.0-py3-none-any.whl").write_bytes(b"whl")
-    (dist / "metabrowser-0.19.0.tar.gz").write_bytes(b"tgz")
-    manifest = write_manifest(
-        dist_dir=dist,
-        commit_sha="b" * 40,
-        tag="v0.19.0",
-        version="0.19.0",
-        mode="release",
-    )
+    manifest = write_manifest(tmp_path / "dist", _distributions(tmp_path))
     raw_artifacts = manifest["artifacts"]
     assert isinstance(raw_artifacts, list)
     artifacts = cast("list[dict[str, object]]", raw_artifacts)

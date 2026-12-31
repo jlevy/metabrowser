@@ -79,6 +79,12 @@ jobs:
       contents: read
     outputs:
       pypi_state: ${{ steps.pypi-state.outputs.state }}
+    env:
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      MANIFEST_SHA256: ${{ needs.gate.outputs.manifest_sha256 }}
+      BUILD_ATTEMPT: ${{ needs.gate.outputs.build_attempt }}
     steps:
       - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -93,12 +99,9 @@ jobs:
           name: release-dist
           path: dist
 
-      - name: Verify artifact manifest SHA-256 digests before publishing
-        run: python3 -m devtools.release_plan verify-manifest --dist dist
-
-      - name: Check idempotent PyPI state
+      - name: Verify artifact identity and check idempotent PyPI state
         id: pypi-state
-        run: python3 -m devtools.release_plan pypi-state --manifest dist/artifact-manifest.json
+        run: python3 -m devtools.release_plan pypi-state --mode release
 
       - name: Set up clean uv (no cache)
         uses: ./.github/actions/setup-env
@@ -109,7 +112,9 @@ jobs:
 
       - name: Publish to PyPI
         if: steps.pypi-state.outputs.state == 'absent'
-        run: uv --config-file uv.toml publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+        run: |
+          python3 -m devtools.release_plan verify-manifest --mode release
+          uv --config-file uv.toml publish --trusted-publishing always dist/*.whl dist/*.tar.gz
 
   verify-pypi:
     name: Smoke-test published release from PyPI and emit evidence
@@ -118,6 +123,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    env:
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      MANIFEST_SHA256: ${{ needs.gate.outputs.manifest_sha256 }}
+      BUILD_ATTEMPT: ${{ needs.gate.outputs.build_attempt }}
     steps:
       - name: Checkout approved commit
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -140,8 +151,6 @@ jobs:
           cache-mode: "none"
 
       - name: Smoke-test the published release from PyPI
-        env:
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           # The just-published release is newer than the 14-day cool-off, so exempt this
           # one first-party package (dependencies keep the cool-off). Refreshing the
@@ -168,10 +177,9 @@ jobs:
       - name: Emit separate release evidence record
         env:
           PYPI_STATE: ${{ needs.publish-pypi.outputs.pypi_state }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
+          python3 -m devtools.release_plan pypi-state --mode release --require-match
           python3 -m devtools.release_plan write-evidence \
-            --manifest dist/artifact-manifest.json \
             --output release-evidence.json \
             --mode release \
             --pypi-state "$PYPI_STATE" \

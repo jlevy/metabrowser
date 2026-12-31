@@ -9,6 +9,13 @@ name: Release gate (reusable)
 
 on:
   workflow_call:
+    outputs:
+      manifest_sha256:
+        value: ${{ jobs.build.outputs.manifest_sha256 }}
+      build_attempt:
+        value: ${{ jobs.build.outputs.build_attempt }}
+      version:
+        value: ${{ jobs.build.outputs.version }}
     inputs:
       commit_sha:
         description: Full 40-char commit SHA recorded in artifact-manifest.json.
@@ -259,6 +266,14 @@ jobs:
 
   build:
     name: release build-once wheel and sdist
+    outputs:
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      build_attempt: ${{ steps.manifest.outputs.build_attempt }}
+      version: ${{ steps.manifest.outputs.version }}
+    env:
+      RELEASE_COMMIT: ${{ inputs.commit_sha }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      MODE: ${{ inputs.mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -278,20 +293,18 @@ jobs:
       - name: Build, inspect, and smoke-test wheel and sdist
         run: make build
 
-      - name: Write and verify immutable artifact manifest
-        env:
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          MODE: ${{ inputs.mode }}
+      - name: Record inspected distributions and manifest digest
+        id: manifest
         run: |
           version="$(uv --config-file uv.toml run --frozen python -c 'import metabrowser; print(metabrowser.__version__)')"
-          python3 -m devtools.release_plan write-manifest \
-            --dist dist \
-            --commit-sha "$COMMIT_SHA" \
-            --tag "$RELEASE_TAG" \
-            --version "$version" \
-            --mode "$MODE"
-          python3 -m devtools.release_plan verify-manifest --dist dist
+          python3 -m devtools.release_plan write-manifest --version "$version" --mode "$MODE"
+
+      - name: Verify build against manifest before upload
+        env:
+          RELEASE_VERSION: ${{ steps.manifest.outputs.version }}
+          MANIFEST_SHA256: ${{ steps.manifest.outputs.manifest_sha256 }}
+          BUILD_ATTEMPT: ${{ steps.manifest.outputs.build_attempt }}
+        run: python3 -m devtools.release_plan verify-manifest --mode "$MODE"
 
       - name: Upload built distributions and immutable manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
