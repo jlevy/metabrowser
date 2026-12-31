@@ -199,3 +199,50 @@ def test_a_failed_retake_never_exposes_half_a_movie(tmp_path: Path) -> None:
     with film.delivery(movie) as pending:
         pending.write_bytes(b"second take")
     assert movie.read_bytes() == b"second take"
+
+
+def test_clips_manifest_matches_homepage_demos_and_walkthrough_order() -> None:
+    manifest = film.load_manifest()
+    source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = source.split("---\n", 2)
+    homepage_demos = list(yaml.safe_load(front)["demos"])
+    assert list(manifest.films) == homepage_demos
+    assert all(name in manifest.films or name in manifest.extras for name in manifest.order)
+    assert "review" in manifest.extras
+
+
+def test_step_anchored_take_resolution_follows_shifted_timelines(tmp_path: Path) -> None:
+    take = tmp_path / "demo.take"
+    frames = take / "frames"
+    frames.mkdir(parents=True)
+    for idx in range(1, 5):
+        (frames / f"{idx:06d}.jpg").write_bytes(b"jpg")
+    # Simulate a slower retake where every step shifted +11.5 seconds in wall-clock time.
+    lines = [
+        '{"kind":"frame","t":0.0,"file":"000001.jpg"}',
+        '{"kind":"chapter","step":1,"title":"Quick Search"}',
+        '{"kind":"step","step":1,"phase":"begin","t":11.5,"verb":"key","argument":"T"}',
+        '{"kind":"wait","step":1,"t":11.8}',
+        '{"kind":"step","step":1,"phase":"end","t":12.2}',
+        '{"kind":"frame","t":11.5,"file":"000002.jpg"}',
+        '{"kind":"frame","t":12.0,"file":"000003.jpg"}',
+        '{"kind":"frame","t":13.0,"file":"000004.jpg"}',
+    ]
+    (take / "track.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    track = film.parse_take(take)
+    assert (
+        film.resolve_take_anchor(
+            track,
+            film.TakeAnchor(chapter="Quick Search", at="settled", offset=0.2),
+            default_at="begin",
+            label="test",
+        )
+        == 12.0
+    )
+    with pytest.raises(ValueError, match="not found"):
+        film.resolve_take_anchor(
+            track,
+            film.TakeAnchor(chapter="Missing Chapter"),
+            default_at="begin",
+            label="test",
+        )
