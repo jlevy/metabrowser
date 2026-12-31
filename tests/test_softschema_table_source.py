@@ -2026,11 +2026,11 @@ def test_count_level_performance_invariants(
 
 def test_table_view_external_live_recovery_and_lifecycle_invariants() -> None:
     """Verify real table-view.js cold-load recovery, Pause/schema sync, and recordMounts lifecycle."""
-    import shutil
     import subprocess
 
-    node = shutil.which("node")
-    assert node is not None
+    from tests.required_tools import require_node
+
+    node = require_node()
     script = r"""
 import assert from "node:assert/strict";
 import { mountTable } from "./src/metabrowser/builtin_plugins/table/table-view.js";

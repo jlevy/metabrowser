@@ -167,8 +167,8 @@ try {
     plainAssets,
   );
   check(
-    "the plugin's one eager asset is its registration stub",
-    plainAssets.map(([name]) => name.replace(/\?.*$/, "")).join() === "index.js",
+    "no agents plugin asset loads on a plain folder (offer-gated loading)",
+    plainAssets.length === 0,
     plainAssets,
   );
   measure("a plain folder's agents plugin assets (name, encoded bytes)", plainAssets);
