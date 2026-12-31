@@ -15,8 +15,7 @@ export const UI_TIME_MODE = "modified";
 const FOLDER_ROW_LIMIT = 5;
 /** Convert a fraction to the percentage the table displays. */
 const PERCENT_SCALE = 100;
-/** Stable grouping for exact counts in the English-language interface. */
-const COUNT_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+/** @typedef {MetabrowserPublicSdk["formatInteger"]} FormatInteger */
 
 /** @returns {CodeAnalysisState} */
 export function createInitialState() {
@@ -64,13 +63,6 @@ function count(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-/** @param {number | null | undefined} value */
-export function formatCount(value) {
-  return value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : COUNT_FORMAT.format(value);
-}
-
 /** @param {number | null | undefined} ratio */
 export function formatPercent(ratio) {
   if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
@@ -106,19 +98,19 @@ function codeCounts(selected) {
   };
 }
 
-/** @param {ReturnType<typeof codeCounts>} counts */
-function coverageText(counts) {
+/** @param {ReturnType<typeof codeCounts>} counts @param {FormatInteger} formatInteger */
+function coverageText(counts, formatInteger) {
   if (counts.sourceFiles === null || counts.analyzedFiles === null) {
     return "Source-file coverage unavailable";
   }
   const parts = [
-    `${formatCount(counts.analyzedFiles)} of ${formatCount(counts.sourceFiles)} source files measured`,
+    `${formatInteger(counts.analyzedFiles)} of ${formatInteger(counts.sourceFiles)} source files measured`,
   ];
   if (counts.unsupportedFiles !== null && counts.unsupportedFiles > 0) {
-    parts.push(`${formatCount(counts.unsupportedFiles)} unsupported`);
+    parts.push(`${formatInteger(counts.unsupportedFiles)} unsupported`);
   }
   if (counts.missingRecords !== null && counts.missingRecords > 0) {
-    parts.push(`${formatCount(counts.missingRecords)} missing records`);
+    parts.push(`${formatInteger(counts.missingRecords)} missing records`);
   }
   return parts.join(" · ");
 }
@@ -126,8 +118,9 @@ function coverageText(counts) {
 /**
  * Read the selected report totals directly, with visible notes for incomplete reports.
  * @param {Record<string, unknown> | null} report
+ * @param {FormatInteger} formatInteger
  */
-export function buildSummaryModel(report) {
+export function buildSummaryModel(report, formatInteger) {
   const counts = codeCounts(record(codeView(report)?.selected));
   const status = record(report?.status);
   const complete = typeof status?.complete === "boolean" ? status.complete : null;
@@ -141,19 +134,20 @@ export function buildSummaryModel(report) {
   }
   if (errorsCount > 0) {
     notes.push(
-      `${formatCount(errorsCount)} scan ${errorsCount === 1 ? "error" : "errors"} may have left out some paths.`,
+      `${formatInteger(errorsCount)} scan ${errorsCount === 1 ? "error" : "errors"} may have left out some paths.`,
     );
   }
-  return { ...counts, complete, coverageText: coverageText(counts), notes };
+  return { ...counts, complete, coverageText: coverageText(counts, formatInteger), notes };
 }
 
 /**
  * One static language table, ordered by measured source lines with unknowns last.
  * @param {Record<string, unknown> | null} report
+ * @param {FormatInteger} formatInteger
  */
-export function buildCodeLanguageRows(report) {
+export function buildCodeLanguageRows(report, formatInteger) {
   const code = codeView(report);
-  const total = buildSummaryModel(report);
+  const total = buildSummaryModel(report, formatInteger);
   const languages = Array.isArray(code?.languages) ? code.languages : [];
   const rows = languages.map((value) => {
     const language = record(value);
@@ -173,7 +167,7 @@ export function buildCodeLanguageRows(report) {
           ? "Unmeasured"
           : counts.sourceFiles === counts.analyzedFiles
             ? null
-            : coverageText(counts),
+            : coverageText(counts, formatInteger),
     };
   });
   rows.sort((a, b) => {
@@ -191,7 +185,7 @@ export function buildCodeLanguageRows(report) {
     (count(bound?.omitted) ?? 0) > 0;
   const note = limited
     ? omittedCodeLines !== null && omittedCodeLines > 0
-      ? `Partial language table: ${formatCount(omittedCodeLines)} measured code lines are not shown.`
+      ? `Partial language table: ${formatInteger(omittedCodeLines)} measured code lines are not shown.`
       : "Partial language table: FDU omitted some language rows."
     : null;
   return { rows, total, note };
@@ -203,7 +197,7 @@ export function buildCodeLanguageRows(report) {
  * @param {Record<string, unknown> | null} report
  */
 export function buildFolderRows(report) {
-  const totalCodeLines = buildSummaryModel(report).codeLines;
+  const totalCodeLines = codeCounts(record(codeView(report)?.selected)).codeLines;
   const tree = record(record(record(report?.views)?.tree)?.tree);
   const children = Array.isArray(tree?.children) ? tree.children : [];
   const rows = children.flatMap((value) => {

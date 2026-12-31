@@ -79,6 +79,7 @@ function makeHarness(view, answer = (_params) => recording.report_exclude) {
   globalThis.document.body.append(container);
   const sdk = {
     createLoadingProgress: metabrowser.createLoadingProgress,
+    formatInteger: metabrowser.formatInteger,
     filterControls: {
       ...metabrowser.filterControls,
       bind(root, handlers) {
@@ -163,6 +164,7 @@ function assertUnavailable(container) {
 }
 
 function exerciseModels(model) {
+  const summarize = (report) => model.buildSummaryModel(report, metabrowser.formatInteger);
   const selected = {
     source_files: 3,
     analyzed_files: 2,
@@ -201,7 +203,7 @@ function exerciseModels(model) {
     },
   };
   const before = JSON.stringify(mixed);
-  const summary = model.buildSummaryModel(mixed);
+  const summary = summarize(mixed);
   assert.equal(summary.codeLines, 4);
   assert.equal(summary.commentLines, 6);
   assert.equal(summary.blankLines, 1);
@@ -211,7 +213,7 @@ function exerciseModels(model) {
   assert.equal(summary.missingRecords, 1);
   assert.equal(summary.complete, false);
   assert.ok(summary.notes.length > 0, "partial report has a visible qualification");
-  const languages = model.buildCodeLanguageRows(mixed);
+  const languages = model.buildCodeLanguageRows(mixed, metabrowser.formatInteger);
   assert.equal(languages.rows.find((row) => row.language === "shell").codeLines, 0);
   assert.equal(languages.rows.find((row) => row.language === "css").codeLines, null);
   assert.equal(
@@ -226,10 +228,10 @@ function exerciseModels(model) {
     status: { complete: true },
     views: { code: { code: { selected: counts, languages: [] } } },
   });
-  const missing = model.buildSummaryModel(null);
+  const missing = summarize(null);
   assert.equal(missing.codeLines, null);
-  assert.equal(model.buildSummaryModel({ views: {} }).codeLines, null);
-  const empty = model.buildSummaryModel(
+  assert.equal(summarize({ views: {} }).codeLines, null);
+  const empty = summarize(
     withSelected({
       source_files: 0,
       analyzed_files: 0,
@@ -240,7 +242,7 @@ function exerciseModels(model) {
     }),
   );
   assert.equal(empty.codeLines, 0, "measured empty population is zero");
-  const unsupported = model.buildSummaryModel(
+  const unsupported = summarize(
     withSelected({
       source_files: 1,
       analyzed_files: 0,
@@ -252,8 +254,6 @@ function exerciseModels(model) {
     }),
   );
   assert.equal(unsupported.codeLines, null, "unsupported-only population is unmeasured");
-  assert.equal(model.formatCount(null), "—");
-  assert.equal(model.formatCount(0), "0");
 
   const dir = (name, codeLines, children = []) => ({
     kind: "dir",
@@ -320,10 +320,10 @@ async function main() {
   await flush();
   const partial = snapshot(partialHarness.container);
   assert.ok(all(partialHarness.container, "ca-partial-note").length > 0);
-  const unsupportedRow = [...walk(partialHarness.container)].find(
-    (node) => node.dataset.language === "css",
-  );
-  assert.match(unsupportedRow.textContent, /Unmeasured/);
+  const unsupportedRow = partial.language_rows.find((row) => row.language === "css");
+  assert.match(unsupportedRow.label, /Unmeasured/);
+  assert.equal(unsupportedRow.cells[0], "—");
+  assert.equal(partial.language_rows.find((row) => row.language === "shell").cells[0], "0");
   partialHarness.handle.dispose();
   const init = model.createInitialState();
   assert.equal(init.ignored, "exclude");

@@ -5,9 +5,7 @@ import {
   buildCodeLanguageRows,
   buildDiagnosticsModel,
   buildFolderRows,
-  buildSummaryModel,
   createInitialState,
-  formatCount,
   formatPercent,
   normalizeFolderPath,
   reportParams,
@@ -159,12 +157,20 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     );
   }
 
+  /** The SDK formats measured integers. It would turn a missing value into a zero.
+   * @param {number | null} value
+   */
+  function formatCount(value) {
+    return value === null ? "—" : mb.formatInteger(value);
+  }
+
   function renderReport() {
     content.textContent = "";
     if (!report) {
       return;
     }
-    const summary = buildSummaryModel(report);
+    const languages = buildCodeLanguageRows(report, mb.formatInteger);
+    const summary = languages.total;
     const summaryRegion = el(doc, "section", {
       class: "ca-summary",
       "aria-label": "Measured source lines",
@@ -196,7 +202,6 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     }
     content.append(summaryRegion);
 
-    const languages = buildCodeLanguageRows(report);
     const languageSection = section("Code by Language", "code");
     if (languages.note) {
       languageSection.append(el(doc, "p", { class: "ca-partial-note", text: languages.note }));
