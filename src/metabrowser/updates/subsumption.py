@@ -21,6 +21,7 @@ list (never silently discarding merge commits or ref transitions):
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -174,9 +175,25 @@ def _actor_match_rank(first: Actor | None, second: Actor | None) -> int:
     return 2
 
 
-def _subject_pr_number(title: str) -> int | None:
-    match = _PR_SUFFIX_RE.search(title.rstrip())
-    return int(match.group(1)) if match is not None else None
+def _take_nearest(
+    candidates: list[tuple[int, str]], at: int, *, window_s: int | None = None
+) -> str | None:
+    """Consume the closest unclaimed revision, breaking ties by the smallest OID."""
+    if not candidates:
+        return None
+    right = bisect_left(candidates, (at, ""))
+    # The previous timestamp can have several commits. Use its first OID too.
+    if right:
+        left = bisect_left(candidates, (candidates[right - 1][0], ""))
+        before, before_oid = candidates[left]
+        if right == len(candidates) or (at - before, before_oid) < (
+            candidates[right][0] - at,
+            candidates[right][1],
+        ):
+            right = left
+    if window_s is not None and abs(candidates[right][0] - at) > window_s:
+        return None
+    return candidates.pop(right)[1]
 
 
 def _attach_merge_commit(change: UpdateChange, commit_oid: str) -> UpdateChange:
@@ -427,7 +444,6 @@ def apply_subsumption(
 
     # Classify items once for deterministic rule passes.
     commit_by_oid: dict[str, int] = {}
-    commit_indices: list[int] = []
     release_indices: list[int] = []
     tag_indices: list[int] = []
     pr_merged_indices: list[int] = []
@@ -448,7 +464,6 @@ def apply_subsumption(
             oid = _effective_commit_oid(change)
             if oid is not None and oid not in commit_by_oid:
                 commit_by_oid[oid] = idx
-                commit_indices.append(idx)
         elif change.kind == "release":
             release_indices.append(idx)
         elif change.kind == "tag-created":
@@ -628,30 +643,42 @@ def apply_subsumption(
         if target_oid:
             _claim_oid_for_pr(pr_idx, target_oid)
 
-    # Tier 2a: Cryptographic 2-parent merge match (parent_ids[1] == pull_head_oid).
+    # Index only unclaimed commits after each higher-priority pass. The same head
+    # can be merged more than once, so each key retains all candidates in rank order.
+    by_parent: dict[str, list[tuple[int, str]]] = {}
+    for oid, idx in commit_by_oid.items():
+        commit = items[idx]
+        if oid not in claimed_commit_oids and len(commit.parent_ids) >= 2:
+            by_parent.setdefault(commit.parent_ids[1], []).append((commit.at, oid))
+    for candidates in by_parent.values():
+        candidates.sort()
+
+    # Tier 2a: Exact second-parent match, even outside the clock-skew window.
     for pr_idx in pr_merged_indices:
-        if pr_idx in paired_pr_indices:
-            continue
         pr = items[pr_idx]
-        if not pr.pull_head_oid:
+        if pr_idx in paired_pr_indices or not pr.pull_head_oid:
             continue
-        parent_candidates: list[tuple[int, str, int]] = []
-        for c_idx in commit_indices:
-            commit_change = items[c_idx]
-            oid = _effective_commit_oid(commit_change)
-            if oid is None or oid in claimed_commit_oids:
-                continue
-            if (
-                len(commit_change.parent_ids) >= 2
-                and commit_change.parent_ids[1] == pr.pull_head_oid
-            ):
-                parent_candidates.append((abs(commit_change.at - pr.at), oid, c_idx))
-        if parent_candidates:
-            parent_candidates.sort()
-            _delta, matched_oid, _c_idx = parent_candidates[0]
+        candidates = by_parent.get(pr.pull_head_oid)
+        if candidates and (matched_oid := _take_nearest(candidates, pr.at)):
             _claim_oid_for_pr(pr_idx, matched_oid)
 
-    # Tier 2b: Exact default-branch squash-merge subject ` (#<N>)` within +/-120 s.
+    # Tier 2b: Index the exact squash suffix once. Keep untrusted digits as text
+    # even for the activity fallback, which also checks off-branch subjects.
+    by_pull: dict[str, list[tuple[int, str]]] = {}
+    subject_numbers: dict[str, str] = {}
+    for oid, idx in commit_by_oid.items():
+        if oid in claimed_commit_oids:
+            continue
+        commit = items[idx]
+        match = _PR_SUFFIX_RE.search(commit.title.rstrip())
+        if match:
+            number = match.group(1)
+            subject_numbers[oid] = number
+            if commit.on_default_branch:
+                by_pull.setdefault(number, []).append((commit.at, oid))
+    for candidates in by_pull.values():
+        candidates.sort()
+
     for pr_idx in pr_merged_indices:
         if pr_idx in paired_pr_indices:
             continue
@@ -662,33 +689,24 @@ def apply_subsumption(
         )
         if pull_num is None or not base_matches_default:
             continue
-        suffix = f" (#{pull_num})"
-        squash_candidates: list[tuple[int, str, int]] = []
-        for c_idx in commit_indices:
-            commit_change = items[c_idx]
-            oid = _effective_commit_oid(commit_change)
-            if oid is None or oid in claimed_commit_oids:
-                continue
-            if not commit_change.on_default_branch:
-                continue
-            if not commit_change.title.rstrip().endswith(suffix):
-                continue
-            delta = abs(commit_change.at - pr.at)
-            if delta <= SQUASH_PAIR_WINDOW_S:
-                squash_candidates.append((delta, oid, c_idx))
-        if squash_candidates:
-            squash_candidates.sort()
-            _delta, matched_oid, _c_idx = squash_candidates[0]
+        candidates = by_pull.get(str(pull_num))
+        if candidates and (
+            matched_oid := _take_nearest(candidates, pr.at, window_s=SQUASH_PAIR_WINDOW_S)
+        ):
             _claim_oid_for_pr(pr_idx, matched_oid)
 
     # Tier 3: Global minimum-delta matching against remaining unclaimed /activity merge rows.
+    # _deduplicate_exact orders standalone changes by timestamp.
+    activity_times = [items[idx].at for idx in activity_merge_indices]
     activity_pairs: list[tuple[int, int, str, int, str, str, int, int]] = []
     for pr_idx in pr_merged_indices:
         if pr_idx in paired_pr_indices:
             continue
         pr = items[pr_idx]
         pr_num = _effective_pull_number(pr)
-        for act_idx in activity_merge_indices:
+        start = bisect_left(activity_times, pr.at - SQUASH_PAIR_WINDOW_S)
+        stop = bisect_right(activity_times, pr.at + SQUASH_PAIR_WINDOW_S)
+        for act_idx in activity_merge_indices[start:stop]:
             if act_idx in claimed_activity_indices:
                 continue
             act = items[act_idx]
@@ -702,13 +720,9 @@ def apply_subsumption(
             ):
                 continue
             delta = abs(act.at - pr.at)
-            if delta > SQUASH_PAIR_WINDOW_S:
+            subject_num = subject_numbers.get(act_oid)
+            if pr_num is not None and subject_num is not None and subject_num != str(pr_num):
                 continue
-            commit_idx = commit_by_oid.get(act_oid)
-            if commit_idx is not None and pr_num is not None:
-                subject_num = _subject_pr_number(items[commit_idx].title)
-                if subject_num is not None and subject_num != pr_num:
-                    continue
             actor_rank = _actor_match_rank(pr.actor, act.actor)
             activity_pairs.append(
                 (

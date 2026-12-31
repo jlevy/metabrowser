@@ -444,6 +444,50 @@ def test_tier2_squash_merge_subject_matches_only_default_branch_within_120s() ->
     assert "merge_commit" not in by_subj[("pull-request", "93")].detail
 
 
+def test_merge_candidates_rank_once_per_pull_identity_and_never_double_claim() -> None:
+    """Parent matches outrank squash subjects, with equal distances broken by OID."""
+    a, b, c, head = (char * 40 for char in "abcd")
+    changes = [
+        _commit_change(BASE_TS + 1, a, "Shared (#3)", parents=(c, head)),
+        _commit_change(BASE_TS - 1, b, "Other", parents=(c, head)),
+        _commit_change(BASE_TS + 2, c, "Squash (#3)  "),
+        _pull_merged_change(BASE_TS, 2, "Second", pull_head_oid=head),
+        _pull_merged_change(BASE_TS, 1, "First", pull_head_oid=head),
+        _pull_merged_change(BASE_TS, 3, "Third"),
+    ]
+    for order in (changes, changes[::-1]):
+        composed = compose_rows(order, now_s=BASE_TS + 20)
+        assert {
+            row.subject.id: [child.subject.id for child in row.associated]
+            for row in composed.rows
+            if isinstance(row, EventRow)
+        } == {"1": [a], "2": [b], "3": [c]}
+
+
+def test_merge_matching_inspects_each_subject_independently_of_pull_count() -> None:
+    reads = 0
+
+    class Subject(str):
+        def rstrip(self, chars: str | None = None) -> str:
+            nonlocal reads
+            reads += 1
+            return super().rstrip(chars)
+
+    count = 80
+    changes = [
+        _commit_change(BASE_TS, f"{n:040x}", Subject(f"Change (#{n})")) for n in range(1, count + 1)
+    ]
+    changes.extend(_pull_merged_change(BASE_TS, n, "Merged") for n in range(1, count + 1))
+    composed = compose_rows(changes, now_s=BASE_TS)
+    assert len(composed.rows) == count
+    assert all(
+        row.associated[0].subject.id == f"{int(row.subject.id):040x}"
+        for row in composed.rows
+        if isinstance(row, EventRow)
+    )
+    assert reads <= count
+
+
 def test_cross_source_tag_created_deduplication_prefers_authoritative_actor() -> None:
     local_tag = UpdateChange(
         source_id="refs",
