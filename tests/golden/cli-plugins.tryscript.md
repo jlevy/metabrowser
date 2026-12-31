@@ -49,7 +49,7 @@ sqlite        builtin active sqlite                 table                       
 structured    builtin active structured             table                       3     1
 table         builtin active -                      -                           0     5
 text          builtin active -                      -                           1     -
-unknown-jsonl builtin active -                      agents                      2     -
+unknown-jsonl builtin active -                      agents,table                3     -
 ? 0
 ```
 
@@ -616,14 +616,16 @@ $ metab plugins list --json
       "static_root": "[BUILTIN]/unknown_jsonl",
       "kinds": [],
       "requires": [
-        "agents"
+        "agents",
+        "table"
       ],
       "python_requires": [],
       "views": [
         "log",
+        "table",
         "raw"
       ],
-      "view_count": 2,
+      "view_count": 3,
       "data_hooks": [],
       "disabled_data_hooks": []
     }
@@ -845,7 +847,7 @@ plugin requirements:
   softschema: requires structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
   account: octo-reader (token from keyring)

@@ -223,7 +223,7 @@ def test_every_builtin_loads_exactly_the_providers_it_declares() -> None:
         "structured": {"table"},
         "table": set(),
         "text": set(),
-        "unknown_jsonl": {"agents"},
+        "unknown_jsonl": {"agents", "table"},
     }
 
 

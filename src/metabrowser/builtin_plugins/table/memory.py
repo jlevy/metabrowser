@@ -286,6 +286,13 @@ def _filter_test(table: MemoryTable, item: Filter) -> RowTest:
         # that do not compare with each other are not equal and order by their rank.
         if key == NULL_KEY:
             return False
+        if (
+            item.op in ("eq", "ne")
+            and key[0] == 1
+            and wanted[0] == 1
+            and (type(key[1]) is bool) != (type(wanted[1]) is bool)
+        ):
+            return item.op == "ne"
         try:
             return compare(key, wanted)
         except TypeError:

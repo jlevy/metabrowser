@@ -263,7 +263,8 @@ exit: 0
       "remedy": null,
       "static_root": "<BUILTIN>/unknown_jsonl",
       "requires": [
-        "agents"
+        "agents",
+        "table"
       ]
     }
   ],

@@ -418,7 +418,10 @@ class TableSourceSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: str = Field(..., description="A [[kind]].id this plugin declares, or folder.")
+    kind: str = Field(
+        ...,
+        description="A [[kind]].id this plugin declares, or a core-owned kind (folder, unknown-jsonl).",
+    )
     adapter: str = Field(
         ...,
         description=(
@@ -436,6 +439,10 @@ class TableSourceSpec(BaseModel):
 
 # The plugin that owns the table routes; a plugin declaring a [[table_source]] requires it.
 TABLE_PLUGIN = "table"
+
+# Core-owned kinds (not declared via a plugin's [[kind]] block) that a plugin may serve
+# through [[table_source]]. Only "folder" takes an offer predicate.
+_CORE_TABLE_SOURCE_KINDS: frozenset[str] = frozenset({"folder", "unknown-jsonl"})
 
 
 # ── Plugin manifest ────────────────────────────────────────────
@@ -613,7 +620,7 @@ class PluginManifest(BaseModel):
                 spec.offer is not None or spec.directory_offer is not None
             ):
                 problems.append("only a folder table source can declare an offer")
-            if spec.kind not in local_kinds and spec.kind != "folder":
+            if spec.kind not in local_kinds and spec.kind not in _CORE_TABLE_SOURCE_KINDS:
                 problems.append(
                     f"table_source kind '{spec.kind}' is not a [[kind]] this plugin declares"
                 )

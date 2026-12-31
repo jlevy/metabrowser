@@ -37,6 +37,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -486,12 +487,24 @@ def content_generation(handle: TableHandle) -> str:
 # ── Cells ──────────────────────────────────────────────────────
 
 
+def _safe_int_text(value: int) -> str:
+    """Format *value* as decimal text, falling back to hex past Python's str-digit limit."""
+
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            return str(value)
+        except ValueError:
+            return hex(value)
+    return str(value)
+
+
 def integer_cell(value: int) -> Cell:
-    """An integer, or `{int: "<decimal>"}` past what a browser number holds exactly."""
+    """An integer, or `{int: "<decimal-or-hex>"}` past what a browser number holds exactly."""
 
     if -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
         return value
-    return {"int": str(value)}
+    return {"int": _safe_int_text(value)}
 
 
 def real_cell(value: float) -> Cell:
@@ -812,6 +825,12 @@ def check_table_query(query: TableQuery, schema: TableSchema) -> None:
             raise TableQueryError(
                 f"field {item.field!r} is not filterable", param=f"f.{item.field}"
             )
+        if target.list and item.op in ("lt", "le", "gt", "ge"):
+            raise TableQueryError(
+                f"field {item.field!r} is a list and does not support ordering filter {item.op!r}",
+                param=f"f.{item.field}",
+                field=item.field,
+            )
     for name in query.cols or ():
         _known_field(schema, name, "cols")
     if query.ref is not None and not any(query.ref.matches(ref) for ref in schema.references):
@@ -886,7 +905,12 @@ def field_wire(item: TableField) -> dict[str, Any]:
 
 
 def tables_wire(
-    path: str, generation: str, tables: Sequence[TableInfo], *, folder: bool = False
+    path: str,
+    generation: str,
+    tables: Sequence[TableInfo],
+    *,
+    folder: bool = False,
+    query_addressed: bool = False,
 ) -> dict[str, Any]:
     return {
         "type": "table_list",
@@ -899,7 +923,7 @@ def tables_wire(
                 "group": info.group,
                 "keyed": info.keyed,
                 "estimate": info.estimate,
-                "path": path if folder else table_address(path, info.id),
+                "path": path if (folder or query_addressed) else table_address(path, info.id),
             }
             for info in tables
         ],
@@ -1095,12 +1119,15 @@ class OpenedTableSource:
     source: TableSource
     table: str
     folder: bool = False
+    query_addressed: bool = False
 
     @property
     def address(self) -> str:
         """The address the path named: the table's own (:func:`table_address`)."""
 
-        return self.identity if self.folder else table_address(self.identity, self.table)
+        if self.folder or self.query_addressed:
+            return self.identity
+        return table_address(self.identity, self.table)
 
 
 def _open_folder_table_source(
@@ -1179,9 +1206,8 @@ async def open_table_source(
         )
         if folder is not None:
             return folder
-    if selected_table is not None or wait:
-        param = "table" if selected_table is not None else "wait"
-        raise TableQueryError(f"{param} is only accepted for a folder table source", param=param)
+    if wait:
+        raise TableQueryError("wait is only accepted for a folder table source", param="wait")
     table = ""
     ref = await resolve_content(path)
     if ref is None:
@@ -1196,6 +1222,13 @@ async def open_table_source(
         raise TablePathNotFoundError("Not found")
     if declaration is None:
         raise NoTableSourceError(f"files of kind {kind!r} are not tables", kind=kind)
+    is_container = declaration.kind in _REGISTRY.container_kinds
+    if selected_table is not None:
+        if is_container:
+            raise TableQueryError(
+                "table is addressed in the path for this container source", param="table"
+            )
+        table = selected_table
     adapter = load_adapter(declaration)
     handle = TableHandle(
         ref=ref,
@@ -1205,7 +1238,11 @@ async def open_table_source(
         loop=asyncio.get_running_loop(),
     )
     return OpenedTableSource(
-        identity=ref.identity, kind=kind or "", source=adapter(handle), table=table
+        identity=ref.identity,
+        kind=kind or "",
+        source=adapter(handle),
+        table=table,
+        query_addressed=not is_container,
     )
 
 

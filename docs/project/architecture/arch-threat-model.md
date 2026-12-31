@@ -199,7 +199,13 @@ exploits a parser.
   - untrusted Markdown in a long-lived child with a deadline;
   - SQLite in reader processes with resource limits, an opcode budget, a read-only
     authorizer, and no virtual tables for untrusted sources;
-  - YAML front matter through the bounded loader, with an expansion budget;
+  - YAML front matter and structured Tree/record-list YAML through the bounded loader
+    (`frontmatter_yaml.py`, `builtin_plugins/structured/parser.py`), with expansion,
+    depth, node, integer-digit, and canonical YAML re-serialization budgets, plus JSONC
+    capped at `JSONC_MAX_BYTES`;
+  - generic JSONL/NDJSON tables (`builtin_plugins/unknown_jsonl/source.py`) under byte,
+    row, cell, field, nesting-depth, nested-node, and cell-sizing caps, with bounded
+    prefix adapter sniffing (`server.py`);
   - gzip under compressed, decompressed, and time caps;
   - Git object reads under size and time caps.
     The constants are beside their definitions (`settings.py`, `gz_io.py`,
@@ -224,18 +230,21 @@ exploits a parser.
   The renderer is a pinned dependency under the supply-chain cool-off, declared by the
   `pdf` plugin alone.
 - **Evidence.** `tests/test_inert_render_deadline.py`, `tests/test_sqlite_access.py`,
-  `tests/test_frontmatter_bounds.py`, and the alias-bomb test in
-  `tests/test_structured_diff_projection.py`; for the PDF preview,
-  `tests/test_pdf_preview_sandbox.py` (macOS: a render under the probed profile, and a
-  write, a connection, a fork, an exec, and a read of the reader’s file refused under
-  it, each allowed bare), `tests/test_pdf_preview_routes.py` (no image for an untrusted
-  source or a blob without a sandbox, the deadline’s kill, the input bound, the image
-  answer’s headers), and `tests/test_pdf_preview.py` (the rule’s table, the PNG
-  validator).
+  `tests/test_frontmatter_bounds.py`, the alias-bomb, depth, JSONC, and huge-integer
+  tests in `tests/test_structured_plugin.py`, `tests/test_record_list_source.py`,
+  `tests/test_jsonl_table_source.py`, and `tests/test_structured_diff_projection.py`;
+  for the PDF preview, `tests/test_pdf_preview_sandbox.py` (macOS: a render under the
+  probed profile, and a write, a connection, a fork, an exec, and a read of the reader’s
+  file refused under it, each allowed bare), `tests/test_pdf_preview_routes.py` (no
+  image for an untrusted source or a blob without a sandbox, the deadline’s kill, the
+  input bound, the image answer’s headers), and `tests/test_pdf_preview.py` (the rule’s
+  table, the PNG validator).
 - **Residual.** A trusted folder’s Markdown renders in a server thread with no deadline.
-  Accepted: the folder is the reader’s. The structured Tree view parses YAML and JSONC
-  under the 8 MiB input cap only, without the bounded loader.
-  Open; see [Known Gaps](#known-gaps).
+  Accepted: the folder is the reader’s. Structured YAML now runs through the bounded
+  native loader (covering alias/merge expansion, depth, nodes, integer digits, and
+  canonical YAML serialization), but pure-Python `ruamel.yaml` still scans comment-heavy
+  YAML inputs up to `STRUCTURED_PARSE_MAX_BYTES` in-process without a subprocess
+  deadline. Open; see [Known Gaps](#known-gaps).
   A memory-safety bug in PDFium rendering a trusted folder’s PDF runs as the reader.
   Accepted: a trusted folder is the reader’s own files.
 
@@ -327,7 +336,7 @@ Each has a bead, and the fix updates this list.
 | Gap | Threat | Bead |
 | --- | --- | --- |
 | The trusted shell can be framed by another site | T5 | `mb-o1yt` |
-| The structured Tree view’s YAML and JSONC parsing is not under the bounded loader | T7 | `mb-1sbb` |
+| Pure-Python `ruamel.yaml` scans comment-heavy structured YAML up to `STRUCTURED_PARSE_MAX_BYTES` in-process without a deadline (bounded loader, JSONC, depth, node, digit, and re-serialization caps are in place) | T7 | `mb-1sbb` |
 | A served folder’s own textconv and external-diff drivers run under `--untrusted` | T8 | `mb-ejc1` |
 | `/raw` checks a path and then opens it, so a swapped symlink can escape | T4 | `mb-8wb7` |
 | `/raw` types depend on the host’s `mimetypes` database | T2 | `mb-kkvo` |

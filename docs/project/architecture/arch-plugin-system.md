@@ -270,21 +270,26 @@ done in the budget answers no rows and names the field in `sort_refused`, and a 
 that read only part of its content or a cursor from another generation says so.
 `limit` is the rows the page allowed, fewer than asked for when its rows are wide.
 
-Two built-in sources read rows into memory:
+Three built-in sources read rows into memory:
 
 - **`delimited`** (`builtin_plugins/delimited/source.py`): a `.csv`, `.tsv`, or `.psv`
   file as one table.
+- **`unknown-jsonl`** (`builtin_plugins/unknown_jsonl/source.py`): a generic `.jsonl` or
+  `.ndjson` file (not claimed by a specialized log adapter) as one table, preserving
+  malformed or non-object lines honestly with diagnostic fields when mixed with valid
+  objects.
 - **The structured plugin’s record lists** (`builtin_plugins/structured/records.py`): a
-  JSON or YAML file whose top level is a list of mappings as one table, its fields the
-  keys typed from their values (plan Decision 12). It reads the structured plugin’s own
-  parse (`load_structured_payload`), the one the Tree view made when there is one, and
-  without the Tree view’s YAML re-serialization when there is not; any other document is
-  refused with `source_unreadable`, saying why.
+  JSON or YAML file whose top level is a list of mappings (or a mapping envelope holding
+  homogeneous mapping arrays addressed via `?table=<json-pointer>`) as one or more
+  tables, its fields the keys typed from their values (plan Decision 12). It reads the
+  structured plugin’s own parse (`load_structured_payload`), the one the Tree view made
+  when there is one, and without the Tree view’s YAML re-serialization when there is
+  not; any other document is refused with `source_unreadable`, saying why.
 
-Both hold a whole file’s rows in memory and answer through the table plugin’s memory
-engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort indexes,
-cursors, and single-flight parse cache, behind a `MemoryTable` protocol each source
-implements with its rows, sort keys, and cells.
+All three hold a whole file’s rows in memory and answer through the table plugin’s
+memory engine (`builtin_plugins/table/memory.py`): the scan, filters, search, sort
+indexes, cursors, and single-flight parse cache, behind a `MemoryTable` protocol each
+source implements with its rows, sort keys, and cells.
 The engine is the built-in sources’ own, not SDK surface.
 
 `tests/test_table_source.py` checks the protocol, `tests/test_delimited_source.py` the

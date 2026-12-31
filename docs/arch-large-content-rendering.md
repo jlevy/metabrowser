@@ -374,6 +374,9 @@ explicit expansion can be tuned independently.
 | `DELIMITED_MAX_COLUMNS` | `builtin_plugins/delimited/source.py` | The cells of one row of a delimited file read, the header’s among them; past it the table says it was cut |
 | `DELIMITED_TYPE_SAMPLE_ROWS` | `builtin_plugins/delimited/source.py` | Rows of a delimited file whose values decide each column’s type |
 | `DELIMITED_CACHE_MAX_ENTRIES`, `DELIMITED_CACHE_MAX_BYTES` | `builtin_plugins/delimited/source.py` | Server memory for parsed delimited files and their sort indexes, estimated from each file’s rows, cells, and text |
+| `JSONL_PARSE_MAX_BYTES`, `JSONL_MAX_ROWS`, `JSONL_MAX_CELLS`, `JSONL_MAX_FIELDS` | `builtin_plugins/unknown_jsonl/source.py` | The bytes, rows, values, and fields of a generic `.jsonl` or `.ndjson` file read as a table; past any of them the table holds the leading rows or fields and says so |
+| `JSONL_TYPE_SAMPLE_ROWS` | `builtin_plugins/unknown_jsonl/source.py` | Valid object lines whose values decide each JSONL field’s type |
+| `JSONL_CACHE_MAX_ENTRIES`, `JSONL_CACHE_MAX_BYTES` | `builtin_plugins/unknown_jsonl/source.py` | Server memory for parsed JSONL/NDJSON tables and their sort indexes, estimated from each file’s bytes, rows, and cells |
 | `RECORDS_MAX_ROWS`, `RECORDS_MAX_CELLS`, `RECORDS_MAX_FIELDS` | `builtin_plugins/structured/records.py` | The records, top-level values, and fields of a JSON or YAML list read as a table, from the structured plugin’s parse under `STRUCTURED_PARSE_MAX_BYTES`; past any of them the table holds the leading rows or fields and says so |
 | `RECORDS_TYPE_SAMPLE_ROWS` | `builtin_plugins/structured/records.py` | Records whose values decide each field’s type |
 | `RECORDS_CACHE_MAX_ENTRIES`, `RECORDS_CACHE_MAX_BYTES` | `builtin_plugins/structured/records.py` | Server memory for record lists read as tables and their sort indexes, estimated from each parse’s bytes and nodes |

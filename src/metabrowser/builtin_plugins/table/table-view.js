@@ -328,7 +328,7 @@ export function mountTable(container, ctx, host = {}) {
   /** @type {string[]} */
   let columns = [];
   /** @type {Record<string, number>} */
-  let widths = {};
+  let widths = Object.create(null);
   let widthsFiltered = false;
   let lastScrollLeft = 0;
   /** @type {1 | 2} */
@@ -1454,10 +1454,10 @@ export function mountTable(container, ctx, host = {}) {
     // arrives on a new question.
     const filteredNow = isFiltered(state);
     if (!kept && widthsFiltered && !filteredNow) {
-      widths = {};
+      widths = Object.create(null);
       widthsFiltered = false;
     }
-    const baseWidths = !kept && widthsFiltered ? {} : widths;
+    const baseWidths = !kept && widthsFiltered ? Object.create(null) : widths;
     const expand =
       sample.length > 0 && !kept && !widthsFiltered && Object.keys(baseWidths).length > 0
         ? { expandMargin: 4 }
@@ -1774,10 +1774,8 @@ export function mountTable(container, ctx, host = {}) {
    */
   function columnPx(name) {
     const ch = measureCh();
-    return (
-      Math.ceil((widths[name] ?? 8) * (literalField(fieldsByName.get(name)) ? ch.mono : ch.sans)) +
-      ch.pad
-    );
+    const widthCh = Object.hasOwn(widths, name) ? widths[name] : 8;
+    return Math.ceil(widthCh * (literalField(fieldsByName.get(name)) ? ch.mono : ch.sans)) + ch.pad;
   }
 
   /** The row's own column's width in pixels: its largest number, room, and padding; none for keyed rows. */
@@ -2143,7 +2141,8 @@ export function mountTable(container, ctx, host = {}) {
     let needsRecordLink = position === null;
     for (const name of fit.visible) {
       const field = fieldsByName.get(name);
-      const view = presentCell(row.cells[name], field);
+      const cellVal = Object.hasOwn(row.cells, name) ? row.cells[name] : undefined;
+      const view = presentCell(cellVal, field);
       const useRecordLink =
         needsRecordLink &&
         !view.filter &&
@@ -3296,7 +3295,7 @@ export function mountTable(container, ctx, host = {}) {
       field.type === "datetime" ||
       field.type === "unknown" ||
       Boolean(field.list);
-    const hideOrder = field.type === "boolean" || field.type === "json";
+    const hideOrder = field.type === "boolean" || field.type === "json" || Boolean(field.list);
     /** @type {string[]} */
     const allowedOps = [];
     for (const candidate of FILTER_OPS) {
@@ -3730,9 +3729,12 @@ export function mountTable(container, ctx, host = {}) {
       return rowsTsv(names, [{ key: record.key, cells: record.cells }], fields);
     }
     /** @type {Record<string, unknown>} */
-    const out = {};
+    const out = Object.create(null);
     for (const field of fields) {
-      const val = cellExportValue(record.cells[field.name], field);
+      const rawCell = Object.hasOwn(record.cells, field.name)
+        ? record.cells[field.name]
+        : undefined;
+      const val = cellExportValue(rawCell, field);
       if (val !== undefined) {
         out[field.name] = val;
       }
@@ -3849,7 +3851,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const list = el("dl", { class: "table-record-fields" });
     for (const field of fields) {
-      const cell = record.cells[field.name];
+      const cell = Object.hasOwn(record.cells, field.name) ? record.cells[field.name] : undefined;
       const view = presentCell(cell, field);
       const fieldTitle = field.title || field.name;
       const dt = el("dt", {}, fieldTitle, el("span", { class: "table-record-type" }, field.type));
@@ -4104,7 +4106,9 @@ export function mountTable(container, ctx, host = {}) {
   /** @param {RecordAnswer} record */
   function recordLabel(record) {
     const first = fields[0];
-    const view = first ? presentCell(record.cells[first.name], first) : null;
+    const firstCell =
+      first && Object.hasOwn(record.cells, first.name) ? record.cells[first.name] : undefined;
+    const view = first ? presentCell(firstCell, first) : null;
     return view?.text ? view.text : "Record";
   }
 

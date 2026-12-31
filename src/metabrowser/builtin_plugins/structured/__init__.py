@@ -40,6 +40,7 @@ from metabrowser.builtin_plugins.structured.parser import (
     STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
     error_payload,
+    json_safe_tree,
     lookup_structured_payload,
     parse_structured_bytes,
     remember_structured_payload,
@@ -47,6 +48,7 @@ from metabrowser.builtin_plugins.structured.parser import (
     truncated_payload,
 )
 from metabrowser.content_errors import content_error_wire
+from metabrowser.frontmatter_yaml import json_safe_scalar
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
@@ -69,6 +71,11 @@ def _envelope(
     payload: StructuredPayload,
     headers: dict[str, str],
 ) -> JSONResponse:
+    safe_parsed = json_safe_tree(payload.parsed)
+    safe_yaml = str(json_safe_scalar(payload.pretty_yaml)) if payload.pretty_yaml else ""
+    safe_error = (
+        str(json_safe_scalar(payload.parse_error)) if payload.parse_error is not None else None
+    )
     return JSONResponse(
         {
             "type": "structured",
@@ -76,12 +83,12 @@ def _envelope(
             "ext": ext,
             "mtime_hash": fingerprint,
             "size": size,
-            "parsed": payload.parsed,
-            "pretty_yaml": payload.pretty_yaml,
+            "parsed": safe_parsed,
+            "pretty_yaml": safe_yaml,
             "node_count": payload.node_count,
             "max_depth": payload.max_depth,
             "comments_supported": False,
-            "parse_error": payload.parse_error,
+            "parse_error": safe_error,
             "truncated": payload.truncated,
         },
         headers=headers,
@@ -133,13 +140,16 @@ async def parsed_handler(request: Request) -> Response:
         return JSONResponse(
             {**content_error_wire(exc), "path": raw_path}, status_code=exc.http_status
         )
-    return _envelope(
-        path=ref.identity,
-        ext=ext,
-        fingerprint=ref.fingerprint,
-        size=ref.stored_size,
-        payload=payload,
-        headers=headers,
+    return await asyncio.to_thread(
+        functools.partial(
+            _envelope,
+            path=ref.identity,
+            ext=ext,
+            fingerprint=ref.fingerprint,
+            size=ref.stored_size,
+            payload=payload,
+            headers=headers,
+        )
     )
 
 

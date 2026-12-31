@@ -766,6 +766,11 @@ export function formatCount(value) {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** @param {Readonly<Record<string, unknown>>} record @param {string} name @returns {unknown} */
+function ownProp(record, name) {
+  return Object.hasOwn(record, name) ? record[name] : undefined;
+}
+
 /**
  * The text a row's cells copy as: tab-separated values, one row a line, after a header
  * line of the columns. A tab or line break inside a value is a space, so each row stays
@@ -783,7 +788,7 @@ export function rowsTsv(columns, rows, fields) {
     lines.push(
       columns
         .map((name) => {
-          const view = presentCell(row.cells[name], byName.get(name));
+          const view = presentCell(ownProp(row.cells, name), byName.get(name));
           return view.kind === "absent" ? "" : clean(view.text);
         })
         .join("\t"),
@@ -808,7 +813,7 @@ export function rowsCsv(columns, rows, fields) {
     lines.push(
       columns
         .map((name) => {
-          const view = presentCell(row.cells[name], byName.get(name));
+          const view = presentCell(ownProp(row.cells, name), byName.get(name));
           return view.kind === "absent" ? "" : quote(view.text);
         })
         .join(","),
@@ -856,9 +861,9 @@ export function rowsJson(columns, rows, fields) {
   const byName = new Map(fields.map((field) => [field.name, field]));
   const items = rows.map((row) => {
     /** @type {Record<string, unknown>} */
-    const item = {};
+    const item = Object.create(null);
     for (const name of columns) {
-      const val = cellExportValue(row.cells[name], byName.get(name));
+      const val = cellExportValue(ownProp(row.cells, name), byName.get(name));
       if (val !== undefined) {
         item[name] = val;
       }
@@ -1048,10 +1053,10 @@ const HEADER_EXTRA_CH = 3;
  * @param {{expandMargin?: number}} [options]
  * @returns {{widths: Record<string, number>, lines: 1 | 2}}
  */
-export function columnWidths(columns, rows, fields, known = {}, options = {}) {
+export function columnWidths(columns, rows, fields, known = Object.create(null), options = {}) {
   const byName = new Map(fields.map((field) => [field.name, field]));
   /** @type {Record<string, number>} */
-  const widths = {};
+  const widths = Object.create(null);
   /** @type {1 | 2} */
   let lines = 1;
   const expandMargin = options.expandMargin;
@@ -1060,7 +1065,7 @@ export function columnWidths(columns, rows, fields, known = {}, options = {}) {
     const header = (field?.title || name).length + HEADER_EXTRA_CH;
     let longest = 0;
     for (const row of rows) {
-      const view = presentCell(row.cells[name], field);
+      const view = presentCell(ownProp(row.cells, name), field);
       let extra = view.kind === "ref" ? 2 : 0;
       if ((view.cut !== null || view.size !== null) && view.kind === "text") {
         extra += 1;
@@ -1081,7 +1086,7 @@ export function columnWidths(columns, rows, fields, known = {}, options = {}) {
       }
     }
     const natural = Math.max(COLUMN_MIN_CH, Math.min(COLUMN_MAX_CH, Math.max(header, longest)));
-    const prev = known[name];
+    const prev = Object.hasOwn(known, name) ? known[name] : undefined;
     const width =
       prev !== undefined && !(expandMargin !== undefined && natural > prev + expandMargin)
         ? prev
@@ -1113,7 +1118,9 @@ export function columnWidths(columns, rows, fields, known = {}, options = {}) {
  */
 export function fitColumns(input) {
   const px = (/** @type {string} */ name) =>
-    (input.widths[name] ?? COLUMN_MIN_CH) * input.chPx + input.padPx;
+    ((Object.hasOwn(input.widths, name) ? input.widths[name] : undefined) ?? COLUMN_MIN_CH) *
+      input.chPx +
+    input.padPx;
   const visible = [...input.columns];
   const total = () => visible.reduce((sum, name) => sum + px(name), input.fixedPx);
   if (input.chosen || !(input.available > 0)) {

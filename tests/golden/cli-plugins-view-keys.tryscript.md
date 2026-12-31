@@ -83,7 +83,7 @@ plugin requirements:
   softschema: requires structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
   account: octo-reader (token from keyring)
@@ -298,7 +298,7 @@ plugin requirements:
   softschema: requires structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
   account: octo-reader (token from keyring)
